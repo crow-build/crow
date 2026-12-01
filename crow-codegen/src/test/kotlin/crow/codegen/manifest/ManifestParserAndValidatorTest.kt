@@ -10,6 +10,22 @@ import kotlin.test.assertTrue
 
 class ManifestParserAndValidatorTest {
     @Test
+    fun overflowingNumbersAndRunawayNestingAreParseErrorsNotInfinityOrAStackOverflow() {
+        // The LSP and MCP servers parse every message with JsoncParser and write nodes back out:
+        // Infinity isn't JSON, and a few KB of `[[[` used to overflow the stack.
+        val overflow = assertFailsWith<ManifestParseException> {
+            JsoncParser.parse("""{"id": 1e400}""", "rpc")
+        }
+        assertTrue("1e400" in overflow.message.orEmpty(), overflow.message)
+        val deep = assertFailsWith<ManifestParseException> {
+            JsoncParser.parse("[".repeat(5000) + "]".repeat(5000), "rpc")
+        }
+        assertTrue("Nesting deeper than" in deep.message.orEmpty(), deep.message)
+        // 256 levels still parse.
+        JsoncParser.parse("[".repeat(256) + "]".repeat(256), "rpc")
+    }
+
+    @Test
     fun jsoncAndTomlParseToIdenticalManifestAndHash() {
         val jsonc =
             """

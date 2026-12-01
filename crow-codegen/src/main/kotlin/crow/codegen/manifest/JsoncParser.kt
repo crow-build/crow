@@ -24,6 +24,9 @@ public object JsoncParser {
             ?: throw ManifestParseException("Expected top-level JSON object", node.span)
     }
 
+    /** Deepest object/array nesting accepted; real manifests and RPC messages use under 10. */
+    private const val MAX_DEPTH = 256
+
     private class Reader(
         private val src: String,
         private val file: String,
@@ -84,12 +87,27 @@ public object JsoncParser {
             }
         }
 
+        private var depth = 0
+
+        /**
+         * Runs [parse] one container deeper. The parser recurses per object or array, so without a
+         * bound a few KB of `[[[[` from an editor or agent message overflows the stack.
+         */
+        private inline fun <T> nested(parse: () -> T): T {
+            if (++depth > MAX_DEPTH) throw error("Nesting deeper than $MAX_DEPTH levels")
+            try {
+                return parse()
+            } finally {
+                depth--
+            }
+        }
+
         fun parseValue(): ConfigNode {
             skipTrivia()
             if (isEof()) throw error("Unexpected end of input")
             return when (val ch = peek()) {
-                '{' -> parseObject()
-                '[' -> parseArray()
+                '{' -> nested { parseObject() }
+                '[' -> nested { parseArray() }
                 '"' -> parseStringNode()
                 't' -> parseKeyword("true", ConfigNode.BoolNode(true, span()))
                 'f' -> parseKeyword("false", ConfigNode.BoolNode(false, span()))
@@ -241,8 +259,9 @@ public object JsoncParser {
             }
             val raw = src.substring(startPos, pos)
             return if (isFloat) {
+                // `1e400` parses to Infinity, which JSON can't represent when written back out.
                 val d =
-                    raw.toDoubleOrNull()
+                    raw.toDoubleOrNull()?.takeIf { it.isFinite() }
                         ?: throw error("Invalid floating-point number '$raw'", start)
                 ConfigNode.DoubleNode(d, start)
             } else {
