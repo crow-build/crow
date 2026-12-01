@@ -1068,7 +1068,15 @@ assert "\x1b[?25h" in text, f"expected cursor restore after cold start: {text!r}
 assert "Starting crow-daemon" in text, f"expected live Starting crow-daemon frame: {text!r}"
 assert "Started crow-daemon" in text, f"expected settled Started crow-daemon line: {text!r}"
 "#;
-    let mut cmd_tty = Command::new("python3");
+    let mut cmd_tty = {
+            // A PTY test drives the interactive CLI: CI markers (GitHub sets CI=true) would
+            // rightly turn prompts and spinners off.
+            let mut c = Command::new("python3");
+            for v in ["CI", "GITHUB_ACTIONS", "GITLAB_CI", "BUILDKITE", "TF_BUILD", "JENKINS_URL"] {
+                c.env_remove(v);
+            }
+            c
+        };
     cmd_tty
         .arg("-c")
         .arg(py_tty)
@@ -1138,7 +1146,15 @@ assert "\x1b[" not in text, f"NO_COLOR must emit zero ANSI escapes: {text!r}"
 assert "Starting crow-daemon" not in text, f"NO_COLOR must not emit live spinner frames: {text!r}"
 assert "Started crow-daemon" in text, f"NO_COLOR must emit settled Started line: {text!r}"
 "#;
-    let mut cmd_nc = Command::new("python3");
+    let mut cmd_nc = {
+            // A PTY test drives the interactive CLI: CI markers (GitHub sets CI=true) would
+            // rightly turn prompts and spinners off.
+            let mut c = Command::new("python3");
+            for v in ["CI", "GITHUB_ACTIONS", "GITLAB_CI", "BUILDKITE", "TF_BUILD", "JENKINS_URL"] {
+                c.env_remove(v);
+            }
+            c
+        };
     cmd_nc
         .arg("-c")
         .arg(py_nc)

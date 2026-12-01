@@ -33,7 +33,15 @@ mod pty_tests {
         args: &[&str],
         timeout: Duration,
     ) -> Result<(String, String), String> {
-        let mut cmd = Command::new("python3");
+        let mut cmd = {
+            // A PTY test drives the interactive CLI: CI markers (GitHub sets CI=true) would
+            // rightly turn prompts and spinners off.
+            let mut c = Command::new("python3");
+            for v in ["CI", "GITHUB_ACTIONS", "GITLAB_CI", "BUILDKITE", "TF_BUILD", "JENKINS_URL"] {
+                c.env_remove(v);
+            }
+            c
+        };
         cmd.arg("-c").arg(script);
         for a in args {
             cmd.arg(a);
