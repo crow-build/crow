@@ -80,7 +80,7 @@ Root `crow` with no arguments prints a three-line quick start; `crow --help` gro
 
 ## Upgrades
 
-`crow upgrade [version]` installs the latest stable release, or the given version (an rc included):
+`crow upgrade [version]` installs the given version (an rc included), or without one the newest release from the GitHub releases API: a stable install takes only stable releases, an rc install also takes newer rcs (so rc testers can upgrade before any stable release), and neither goes to an older version:
 - refuses when the running `crow` isn't `$CROW_HOME/bin/crow` (installed another way), saying how to upgrade that install;
 - downloads with `curl --proto =https --tlsv1.2 -fsSL --max-time 120`, verifies the archive against `SHA256SUMS.txt` with SHA-256 in Rust, and rejects tar entries that would escape the target;
 - stages into `$CROW_HOME/.upgrade-<pid>/` (same filesystem, so every swap is a `rename`), holds the daemon spawn lock, stops the daemon and waits for its process to exit, swaps `lib/`, `skills/` and `bin/crow`, and restores the previous ones if any step fails.

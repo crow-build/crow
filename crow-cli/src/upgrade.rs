@@ -1,6 +1,8 @@
 //! `crow upgrade [version]` (docs/proposal/CLI.md, "Upgrades"): replaces the install that
-//! `install.sh` made in `$CROW_HOME` with the latest stable release or the given version (an rc
+//! `install.sh` made in `$CROW_HOME` with the newest release or the given version (an rc
 //! included), verified and swapped by rename so a failure leaves the old install in place.
+//! Without a version, a stable install moves to the newest stable release and an rc install to
+//! the newest release of either kind, so rc testers can upgrade before any stable release exists.
 
 use std::env;
 use std::fs;
@@ -12,6 +14,7 @@ use crate::cli::CROW_VERSION;
 use crate::daemon::{self, StopOutcome};
 use crate::discovery::{self, DaemonLock};
 use crate::error::CliError;
+use crate::json::{self, JsonValue};
 use crate::sha256;
 
 const REPO: &str = "crow-build/crow";
@@ -66,6 +69,42 @@ pub fn check_listing(listing: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// A release version ordered for upgrades: `(major, minor, patch, rc)`, with a stable release
+/// (`rc` = `u64::MAX`) after every rc of the same `X.Y.Z`. Other suffixes (`-dryrun.2`) give
+/// `None`: those are rehearsals, never upgrade targets.
+fn version_key(version: &str) -> Option<(u64, u64, u64, u64)> {
+    let (base, pre) = match version.split_once('-') {
+        Some((base, pre)) => (base, Some(pre)),
+        None => (version, None),
+    };
+    let mut parts = base.split('.').map(|p| p.parse::<u64>().ok());
+    let (major, minor, patch) = (parts.next()??, parts.next()??, parts.next()??);
+    if parts.next().is_some() {
+        return None;
+    }
+    let rc = match pre {
+        None => u64::MAX,
+        Some(pre) => pre.strip_prefix("rc.")?.parse().ok()?,
+    };
+    Some((major, minor, patch, rc))
+}
+
+/// The release a version-less `crow upgrade` moves `current` to: the newest of `tags` (`vX.Y.Z`
+/// or `vX.Y.Z-rc.N`) that is newer than `current`, counting rcs only when `current` is an rc.
+/// `None` when nothing is newer, so an upgrade never goes backwards.
+pub fn pick_upgrade(tags: &[String], current: &str) -> Option<String> {
+    let current_key = version_key(current)?;
+    let allow_rc = current_key.3 != u64::MAX;
+    tags.iter()
+        .filter_map(|tag| {
+            let version = tag.strip_prefix('v')?;
+            let key = version_key(version)?;
+            (key > current_key && (allow_rc || key.3 == u64::MAX)).then(|| (key, version.to_string()))
+        })
+        .max()
+        .map(|(_, version)| version)
+}
+
 /// `crow upgrade` only updates the copy `install.sh` put in `$CROW_HOME/bin/crow`; another
 /// install (cargo, a package manager) is upgraded the way it was installed.
 fn check_self(crow_home: &Path) -> Result<(), CliError> {
@@ -108,20 +147,28 @@ impl Curl {
         }
     }
 
-    fn latest_version(&self) -> Result<String, CliError> {
+    /// Tags of the published (non-draft) releases, newest first, from the GitHub API.
+    fn release_tags(&self) -> Result<Vec<String>, CliError> {
+        let unavailable = || {
+            CliError::new("no_release", "Couldn't list Crow releases on GitHub")
+                .with_help(format!("Name a version from https://github.com/{REPO}/releases: crow upgrade <version>"))
+        };
         let out = Command::new("curl")
             .args(self.base_args())
-            .args(["-o", "/dev/null", "-w", "%{url_effective}"])
-            .arg(format!("https://github.com/{REPO}/releases/latest"))
+            .args(["-H", "Accept: application/vnd.github+json"])
+            .arg(format!("https://api.github.com/repos/{REPO}/releases?per_page=50"))
             .output()
             .map_err(|e| CliError::new("curl_missing", format!("Couldn't run curl: {e}")))?;
-        let url = String::from_utf8_lossy(&out.stdout);
-        let tag = url.rsplit('/').next().unwrap_or("");
-        match tag.strip_prefix('v') {
-            Some(v) if out.status.success() && !v.is_empty() => Ok(v.to_string()),
-            _ => Err(CliError::new("no_release", "Couldn't find the latest Crow release")
-                .with_help("Name a version: crow upgrade 0.1.0")),
+        if !out.status.success() {
+            return Err(unavailable());
         }
+        let releases = json::parse(&String::from_utf8_lossy(&out.stdout)).map_err(|_| unavailable())?;
+        let releases = releases.as_array().ok_or_else(unavailable)?;
+        Ok(releases
+            .iter()
+            .filter(|r| r.get("draft").and_then(JsonValue::as_bool) != Some(true))
+            .filter_map(|r| r.get("tag_name").and_then(JsonValue::as_str).map(str::to_string))
+            .collect())
     }
 }
 
@@ -136,7 +183,10 @@ pub fn run(requested: Option<&str>, crow_home: &Path, log: &mut dyn FnMut(&str))
             return Err(CliError::usage("CROW_RELEASE_BASE_URL needs an explicit version")
                 .with_help("crow upgrade <version>"))
         }
-        None => curl.latest_version()?,
+        None => match pick_upgrade(&curl.release_tags()?, CROW_VERSION) {
+            Some(newer) => newer,
+            None => return Ok(Outcome::AlreadyCurrent { version: CROW_VERSION.to_string() }),
+        },
     };
     if version == CROW_VERSION {
         return Ok(Outcome::AlreadyCurrent { version });
@@ -265,6 +315,30 @@ fn io_error(what: &str, e: &std::io::Error) -> CliError {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn tags(names: &[&str]) -> Vec<String> {
+        names.iter().map(|n| n.to_string()).collect()
+    }
+
+    #[test]
+    fn an_rc_install_upgrades_to_the_newest_release_of_either_kind() {
+        let rcs = tags(&["v0.1.0-rc.2", "v0.1.0-rc.10", "v0.1.0-rc.1", "v0.1.0-dryrun.2"]);
+        assert_eq!(pick_upgrade(&rcs, "0.1.0-rc.1"), Some("0.1.0-rc.10".into()));
+        let with_stable = tags(&["v0.1.0", "v0.1.0-rc.3", "v0.2.0-rc.1"]);
+        assert_eq!(pick_upgrade(&with_stable, "0.1.0-rc.2"), Some("0.2.0-rc.1".into()));
+        assert_eq!(pick_upgrade(&tags(&["v0.1.0", "v0.1.0-rc.3"]), "0.1.0-rc.2"), Some("0.1.0".into()));
+    }
+
+    #[test]
+    fn a_stable_install_takes_only_stable_releases_and_never_goes_backwards() {
+        let all = tags(&["v0.2.0-rc.1", "v0.1.1", "v0.1.0", "v0.1.0-rc.9"]);
+        assert_eq!(pick_upgrade(&all, "0.1.0"), Some("0.1.1".into()));
+        assert_eq!(pick_upgrade(&all, "0.1.1"), None);
+        assert_eq!(pick_upgrade(&tags(&["v0.1.0-rc.1"]), "0.1.0-rc.1"), None);
+        assert_eq!(pick_upgrade(&tags(&["v0.1.0-rc.1"]), "0.1.0-rc.2"), None);
+        assert_eq!(pick_upgrade(&tags(&["v0.1.0"]), "0.1.0-dryrun.2"), None);
+        assert_eq!(pick_upgrade(&tags(&["0.2.0", "vbad", "v1.2"]), "0.1.0"), None);
+    }
 
     #[test]
     fn finds_the_checksum_line_for_the_archive() {

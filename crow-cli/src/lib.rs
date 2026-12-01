@@ -181,7 +181,7 @@ where
                                 .str_field("from", &version)
                                 .str_field("to", &version)
                                 .build(),
-                            format!("crow {version} is already installed"),
+                            format!("crow {version} is up to date"),
                         ),
                     };
                     let _ = if json {

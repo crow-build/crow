@@ -26,6 +26,7 @@ If you used a `crow` CLI built from source before `0.1.0`:
 - `--target` is gone from `build`, `run`, `dev` and `add` (Crow targets Android only), and `build` and `run` no longer accept `-- <extra>` arguments (nothing read them). `--` still ends options.
 - `crow add` checks the coordinate, resolves it and updates `crow.lock`; `group:artifact:version` now sets the version instead of becoming part of the name.
 - `crow schema` prints readable JSON; with `--json` the schema is a JSON object, not an escaped string.
+- `crow upgrade` without a version moves an rc install to the newest rc or stable release, and a stable install to the newest stable one.
 - `crow new` starts with no design system: the starter uses core `crow-ui` components only. Pass `--design-system material3` or `--design-system lens` for one.
 
 ### Known Limits in `0.1.0`
