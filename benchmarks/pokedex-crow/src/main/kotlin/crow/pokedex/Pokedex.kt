@@ -510,6 +510,8 @@ private fun PokemonCard(
                 },
             )
         }
+        // White on a light artwork color in dark mode, as in pokedex-compose (`colors.black` is
+        // #ffffff in its dark theme): kept identical so the benchmark compares the same screen.
         Text(
             pokemon.name,
             style =
