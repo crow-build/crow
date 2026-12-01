@@ -504,6 +504,49 @@ class LspAndMcpAuditRegressionTest {
     }
 
     @Test
+    fun mcpOffersItsNewestVersionToUnknownClientsAndAnswersBatches() {
+        val dir = Files.createTempDirectory("crow-mcp-version-").toFile()
+        try {
+            val mcp = CrowMcpServer(defaultProjectDir = dir)
+            // An unknown (newer) client version gets the newest one Crow implements.
+            val init =
+                mcp.handleMessage(
+                    """{"jsonrpc":"2.0","id":1,"method":"initialize","params":""" +
+                        """{"protocolVersion":"2099-01-01","capabilities":{}}}"""
+                )!!
+            val result =
+                (JsoncParser.parse(init, "<init>") as ConfigNode.ObjectNode).entries["result"]
+                    as ConfigNode.ObjectNode
+            assertEquals(
+                CrowMcpServer.SUPPORTED_PROTOCOL_VERSIONS.max(),
+                (result.entries["protocolVersion"] as ConfigNode.StringNode).value,
+            )
+
+            // 2025-03-26 (still negotiated) allows batches: two answers, none for the notification.
+            val batch =
+                mcp.handleMessage(
+                    """[{"jsonrpc":"2.0","id":2,"method":"ping"},""" +
+                        """{"jsonrpc":"2.0","method":"notifications/initialized"},""" +
+                        """{"jsonrpc":"2.0","id":3,"method":"ping"}]"""
+                )!!
+            val replies = (JsoncParser.parse(batch, "<batch>") as ConfigNode.ArrayNode).elements
+            assertEquals(
+                listOf(2L, 3L),
+                replies.map {
+                    ((it as ConfigNode.ObjectNode).entries["id"] as ConfigNode.IntNode).value
+                },
+            )
+            assertEquals(
+                null,
+                mcp.handleMessage("""[{"jsonrpc":"2.0","method":"notifications/initialized"}]"""),
+            )
+            assertTrue("-32600" in mcp.handleMessage("[]").orEmpty())
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
     fun aNegativeContentLengthOrAHeaderFloodEndsTheSessionInsteadOfDesynchronizing() {
         val dir = Files.createTempDirectory("crow-lsp-framing-").toFile()
         try {

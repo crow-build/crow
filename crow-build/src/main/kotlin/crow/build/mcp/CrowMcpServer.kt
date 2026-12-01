@@ -143,6 +143,7 @@ public class CrowMcpServer(
             } catch (t: Throwable) {
                 return rpcError(null, -32700, "Parse error: ${t.message}")
             }
+        if (parsed is ConfigNode.ArrayNode) return handleBatch(parsed)
         val obj =
             parsed as? ConfigNode.ObjectNode
                 ?: return rpcError(null, -32600, "Invalid Request: expected JSON object")
@@ -183,6 +184,20 @@ public class CrowMcpServer(
         } catch (t: Throwable) {
             rpcError(idNode, -32000, t.message ?: t::class.simpleName ?: "Internal MCP error")
         }
+    }
+
+    /**
+     * A JSON-RPC batch, which MCP `2025-03-26` (still negotiated here) allows: every request is
+     * answered in one array, notifications get no entry, and an all-notification batch no reply.
+     */
+    private fun handleBatch(batch: ConfigNode.ArrayNode): String? {
+        if (batch.elements.isEmpty()) return rpcError(null, -32600, "Invalid Request: empty batch")
+        val replies =
+            batch.elements.mapNotNull { element ->
+                if (element is ConfigNode.ObjectNode) handleMessage(element.toCanonicalJson())
+                else rpcError(null, -32600, "Invalid Request: expected JSON object")
+            }
+        return if (replies.isEmpty()) null else replies.joinToString(",", "[", "]")
     }
 
     private fun handleInitialize(params: ConfigNode.ObjectNode): ConfigNode.ObjectNode {
@@ -1000,8 +1015,11 @@ public class CrowMcpServer(
             .toCanonicalJson()
 
     public companion object {
-        /** Default MCP specification version advertised during `initialize`. */
-        public const val PROTOCOL_VERSION: String = "2024-11-05"
+        /**
+         * The newest MCP specification version this server implements: the answer to a client
+         * asking for one it doesn't know (the spec says to offer the latest supported version).
+         */
+        public const val PROTOCOL_VERSION: String = "2025-06-18"
 
         /** MCP specification versions accepted during `initialize` negotiation. */
         public val SUPPORTED_PROTOCOL_VERSIONS: Set<String> =
