@@ -15,6 +15,7 @@ import crow.codegen.manifest.JsoncParser
 import crow.codegen.manifest.ManifestLoader
 import crow.codegen.manifest.toCanonicalJson
 import crow.codegen.routes.RouteSource
+import crow.codegen.routes.RoutesException
 import crow.codegen.routes.generateRoutes
 import crow.live.CompileDiagnostic
 import java.io.BufferedInputStream
@@ -465,6 +466,7 @@ public class CrowLspServer(
 
             // Lightweight codegen (RoutesGenerator + CrowAppGenerator) using overlay text.
             val generated = ArrayList<File>()
+            val routeErrors = ArrayList<CompileDiagnostic>()
             if (manifest != null && (manifest.routes.enabled || manifest.crow.routes)) {
                 val routesDir = resolveConfinedRoutesDir(projectRoot, manifest)
                 if (routesDir != null) {
@@ -485,8 +487,14 @@ public class CrowLspServer(
                         val outFile =
                             File(genDir, "routes/${routesPkg.replace('.', '/')}/Routes.kt")
                         outFile.parentFile.mkdirs()
-                        outFile.writeText(generateRoutes(routeSources, routesPkg))
-                        generated.add(outFile)
+                        try {
+                            outFile.writeText(generateRoutes(routeSources, routesPkg))
+                            generated.add(outFile)
+                        } catch (e: RoutesException) {
+                            // A route file mid-edit (no @Page yet, a duplicate path): report it on
+                            // that file and still analyze the rest, instead of clearing everything.
+                            e.errors.mapTo(routeErrors) { routeDiagnostic(routesDir, it) }
+                        }
                     }
                 }
             }
@@ -539,7 +547,7 @@ public class CrowLspServer(
 
             // Map mirrored overlay paths back to the real file path and filter to the active doc.
             val docPathFilter = activeCanon ?: overlayPathMap.keys.firstOrNull()
-            outcome.diagnostics.mapNotNull { diag ->
+            (outcome.diagnostics + routeErrors).mapNotNull { diag ->
                 val diagCanon =
                     diag.file?.let { runCatching { File(it).canonicalPath }.getOrNull() }
                 val mappedPath =
@@ -624,6 +632,18 @@ public class CrowLspServer(
         }
         cp.addAll(extraClasspath.filter { it.exists() })
         return K2BuildCompiler.ensureKotlinStdlibOnClasspath(cp)
+    }
+
+    /** A `RoutesGenerator` error (`relative/path.kt:line: message`) as a diagnostic on that file. */
+    private fun routeDiagnostic(routesDir: File, error: String): CompileDiagnostic {
+        val match = ROUTE_ERROR.matchEntire(error)
+        return CompileDiagnostic(
+            severity = "error",
+            file = match?.let { File(routesDir, it.groupValues[1]).canonicalPath },
+            line = match?.groupValues?.get(2)?.toInt() ?: 1,
+            column = 1,
+            message = match?.groupValues?.get(3) ?: error,
+        )
     }
 
     private fun publishDiagnostics(
@@ -1503,6 +1523,8 @@ public class CrowLspServer(
 
     public companion object {
         private const val MAX_MESSAGE_BYTES: Int = 16 * 1024 * 1024
+
+        private val ROUTE_ERROR = Regex("""(.+?):(\d+): (.*)""", RegexOption.DOT_MATCHES_ALL)
 
         /** Header lines one frame may have; LSP defines two (Content-Length, Content-Type). */
         private const val MAX_HEADER_LINES: Int = 64

@@ -354,6 +354,98 @@ class CrowLspServerTest {
     }
 
     @Test
+    fun aBrokenRouteFileIsReportedOnThatFileInsteadOfClearingDiagnostics() {
+        val projectDir = tmp.newFolder("lsp-route-error")
+        File(projectDir, "crow.jsonc")
+            .writeText(
+                """{ "schemaVersion": 1, "name": "acme", "package": "com.acme", "crow": "0.1.0",
+                |  "routes": { "enabled": true, "dir": "src/routes" },
+                |  "android": { "applicationId": "com.acme", "minSdk": 26, "compileSdk": 36,
+                |    "targetSdk": 36 } }"""
+                    .trimMargin()
+            )
+        // Mid-edit: a @Page without @Ui makes RoutesGenerator throw.
+        val route =
+            File(projectDir, "src/routes/settings.kt").apply {
+                parentFile.mkdirs()
+                writeText(
+                    "package com.acme.routes\n\nimport crow.router.Page\n\n" +
+                        "@Page\nfun SettingsPage() {}\n"
+                )
+            }
+        val uri = route.canonicalFile.toURI().toString()
+        val testClasspath =
+            System.getProperty("java.class.path")
+                .split(File.pathSeparator)
+                .filter { it.isNotBlank() }
+                .map(::File)
+        val input =
+            buildInput(
+                obj(
+                    "id" to ConfigNode.IntNode(1L),
+                    "jsonrpc" to ConfigNode.StringNode("2.0"),
+                    "method" to ConfigNode.StringNode("initialize"),
+                    "params" to
+                        obj("rootUri" to ConfigNode.StringNode(projectDir.toURI().toString())),
+                ),
+                obj(
+                    "jsonrpc" to ConfigNode.StringNode("2.0"),
+                    "method" to ConfigNode.StringNode("textDocument/didOpen"),
+                    "params" to
+                        obj(
+                            "textDocument" to
+                                obj(
+                                    "languageId" to ConfigNode.StringNode("kotlin"),
+                                    "text" to ConfigNode.StringNode(route.readText()),
+                                    "uri" to ConfigNode.StringNode(uri),
+                                    "version" to ConfigNode.IntNode(1L),
+                                )
+                        ),
+                ),
+                obj(
+                    "id" to ConfigNode.IntNode(2L),
+                    "jsonrpc" to ConfigNode.StringNode("2.0"),
+                    "method" to ConfigNode.StringNode("shutdown"),
+                ),
+                obj(
+                    "jsonrpc" to ConfigNode.StringNode("2.0"),
+                    "method" to ConfigNode.StringNode("exit"),
+                ),
+            )
+        val out = ByteArrayOutputStream()
+        CrowLspServer(
+                defaultWorkspaceDir = projectDir,
+                extraClasspath = testClasspath,
+                asyncDiagnostics = false,
+            )
+            .use { server ->
+                server.dependencyResolver = { _, _, _ -> emptyList() }
+                server.serve(ByteArrayInputStream(input), out)
+            }
+        val diagnostics =
+            parseFrames(out.toByteArray())
+                .filter {
+                    (it.entries["method"] as? ConfigNode.StringNode)?.value ==
+                        "textDocument/publishDiagnostics"
+                }
+                .flatMap {
+                    ((it.entries["params"] as ConfigNode.ObjectNode).entries["diagnostics"]
+                            as ConfigNode.ArrayNode)
+                        .elements
+                }
+                .map { it as ConfigNode.ObjectNode }
+        val routeError =
+            diagnostics.singleOrNull {
+                "is a @Page but not @Ui" in (it.entries["message"] as ConfigNode.StringNode).value
+            }
+        assertNotNull(routeError, "expected the route error, got $diagnostics")
+        val start =
+            ((routeError.entries["range"] as ConfigNode.ObjectNode).entries["start"]
+                as ConfigNode.ObjectNode)
+        assertEquals(5L, (start.entries["line"] as ConfigNode.IntNode).value)
+    }
+
+    @Test
     fun hoverCompletionAndDefinitionResolveCrowPrimitivesComponentsAndRoutes() {
         val projectDir = tmp.newFolder("lsp-nav-project")
         val srcDir = File(projectDir, "src").apply { mkdirs() }
