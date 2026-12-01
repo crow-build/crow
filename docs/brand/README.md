@@ -10,6 +10,8 @@ The mark is the founder's cartoon crow (chosen 2026-12-01), traced to vector as 
 | [crow-icon.svg](crow-icon.svg) | The app icon: the crow on a lime rounded square. Org avatar, plugin icon, PWA. |
 | `crow-icon-{16,32,64,180,192,512,1024}.png`, `crow-{64,512}.png`, `crow-dark-{64,512}.png` | Rendered by the build script with `rsvg-convert`. |
 
+An app's launcher icon (adaptive: lime background, the crow inside the 66 dp safe zone) and its splash mark come from [source/android_icons.py](source/android_icons.py): `python3 docs/brand/source/android_icons.py apps/<app>/src/main/res`.
+
 ## Colors
 
 | Role | Value |
