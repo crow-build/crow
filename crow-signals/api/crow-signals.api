@@ -1,0 +1,594 @@
+public abstract interface class crow/signals/Action {
+	public abstract fun getError ()Ljava/lang/Throwable;
+	public abstract fun invoke (Ljava/lang/Object;)Lkotlinx/coroutines/Deferred;
+	public abstract fun isPending ()Z
+}
+
+public final class crow/signals/ActionKt {
+	public static final fun action (Lkotlin/jvm/functions/Function3;)Lcrow/signals/Action;
+	public static final fun optimistic (Lcrow/signals/Read;)Lcrow/signals/OptimisticSignal;
+	public static final fun until-k1IrOU0 (Lkotlin/time/Duration;Lkotlin/jvm/functions/Function0;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public static synthetic fun until-k1IrOU0$default (Lkotlin/time/Duration;Lkotlin/jvm/functions/Function0;Lkotlin/coroutines/Continuation;ILjava/lang/Object;)Ljava/lang/Object;
+}
+
+public abstract interface class crow/signals/ActionScope : kotlinx/coroutines/CoroutineScope {
+}
+
+public final class crow/signals/ApiKt {
+	public static final fun beginErrorScope (Lkotlin/jvm/functions/Function1;)Ljava/lang/Object;
+	public static final fun beginUntracked ()Ljava/lang/Object;
+	public static final fun bind (Lcrow/signals/Prop;Lcrow/signals/Bindable;I)Lcrow/signals/Disposable;
+	public static synthetic fun bind$default (Lcrow/signals/Prop;Lcrow/signals/Bindable;IILjava/lang/Object;)Lcrow/signals/Disposable;
+	public static final fun bindInt (Lcrow/signals/IntProp;Lcrow/signals/IntBindable;I)Lcrow/signals/Disposable;
+	public static synthetic fun bindInt$default (Lcrow/signals/IntProp;Lcrow/signals/IntBindable;IILjava/lang/Object;)Lcrow/signals/Disposable;
+	public static final fun catchErrors (Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function0;)Ljava/lang/Object;
+	public static final fun contextOf ()Lcrow/signals/Context;
+	public static final fun contextOf (Ljava/lang/Object;)Lcrow/signals/Context;
+	public static final fun currentOwner ()Lcrow/signals/Owner;
+	public static final fun derived (ZLcrow/signals/Equality;Lkotlin/jvm/functions/Function0;)Lcrow/signals/Derived;
+	public static synthetic fun derived$default (ZLcrow/signals/Equality;Lkotlin/jvm/functions/Function0;ILjava/lang/Object;)Lcrow/signals/Derived;
+	public static final fun detachedRoot (Lkotlin/jvm/functions/Function1;)Ljava/lang/Object;
+	public static final fun effect (Lkotlin/jvm/functions/Function0;Lkotlin/jvm/functions/Function3;)Lcrow/signals/Disposable;
+	public static final fun endErrorScope (Ljava/lang/Object;)V
+	public static final fun endUntracked (Ljava/lang/Object;)V
+	public static final fun externalSignal (Ljava/lang/Object;Lcrow/signals/Equality;Lcrow/signals/Lane;)Lcrow/signals/Signal;
+	public static synthetic fun externalSignal$default (Ljava/lang/Object;Lcrow/signals/Equality;Lcrow/signals/Lane;ILjava/lang/Object;)Lcrow/signals/Signal;
+	public static final fun onCleanup (Lkotlin/jvm/functions/Function0;)V
+	public static final fun onSettled (Lkotlin/jvm/functions/Function0;)V
+	public static final fun reaction (Lkotlin/jvm/functions/Function0;)Lcrow/signals/Reaction;
+	public static final fun renderEffect (Lkotlin/jvm/functions/Function0;Lkotlin/jvm/functions/Function3;)Lcrow/signals/Disposable;
+	public static final fun root (Lkotlin/jvm/functions/Function1;)Ljava/lang/Object;
+	public static final fun runWithOwner (Lcrow/signals/Owner;Lkotlin/jvm/functions/Function0;)Ljava/lang/Object;
+	public static final fun signal (Ljava/lang/Object;Lcrow/signals/Equality;ZLcrow/signals/Lane;)Lcrow/signals/Signal;
+	public static synthetic fun signal$default (Ljava/lang/Object;Lcrow/signals/Equality;ZLcrow/signals/Lane;ILjava/lang/Object;)Lcrow/signals/Signal;
+	public static final fun untrack (Lkotlin/jvm/functions/Function0;)Ljava/lang/Object;
+	public static final fun untrackOr (Ljava/lang/Object;Lkotlin/jvm/functions/Function0;)Ljava/lang/Object;
+}
+
+public final class crow/signals/AsyncKt {
+	public static final fun loadingBoundary (Lkotlin/jvm/functions/Function1;)Ljava/lang/Object;
+	public static final fun takeNotReadySource ()Lcrow/signals/Read;
+}
+
+public abstract interface class crow/signals/Bindable {
+	public abstract fun apply (ILjava/lang/Object;)V
+}
+
+public abstract interface class crow/signals/BooleanProp {
+	public abstract fun get ()Z
+}
+
+public abstract interface class crow/signals/BooleanSignal : crow/signals/BooleanProp, crow/signals/Signal {
+	public fun get ()Z
+	public abstract fun getBooleanValue ()Z
+	public fun getValue ()Ljava/lang/Boolean;
+	public synthetic fun getValue ()Ljava/lang/Object;
+	public fun peek ()Ljava/lang/Boolean;
+	public synthetic fun peek ()Ljava/lang/Object;
+	public abstract fun peekBoolean ()Z
+	public synthetic fun set (Ljava/lang/Object;)V
+	public fun set (Z)V
+	public abstract fun setBoolean (Z)V
+	public abstract fun setBooleanValue (Z)V
+	public synthetic fun setValue (Ljava/lang/Object;)V
+	public fun setValue (Z)V
+	public fun update (Lkotlin/jvm/functions/Function1;)V
+	public abstract fun updateBoolean (Lkotlin/jvm/functions/Function1;)V
+}
+
+public final class crow/signals/BooleanSignal$DefaultImpls {
+	public static fun get (Lcrow/signals/BooleanSignal;)Z
+	public static fun getValue (Lcrow/signals/BooleanSignal;)Ljava/lang/Boolean;
+	public static fun invoke (Lcrow/signals/BooleanSignal;)Ljava/lang/Boolean;
+	public static fun peek (Lcrow/signals/BooleanSignal;)Ljava/lang/Boolean;
+	public static fun set (Lcrow/signals/BooleanSignal;Z)V
+	public static fun setValue (Lcrow/signals/BooleanSignal;Z)V
+	public static fun update (Lcrow/signals/BooleanSignal;Lkotlin/jvm/functions/Function1;)V
+}
+
+public final class crow/signals/BooleanSlot : crow/signals/BooleanProp {
+	public fun <init> (Lcrow/signals/BooleanTable;I)V
+	public fun get ()Z
+}
+
+public abstract interface class crow/signals/BooleanTable {
+	public abstract fun boolean (I)Z
+}
+
+public final class crow/signals/Context {
+	public final fun enter (Ljava/lang/Object;)Ljava/lang/Object;
+	public final fun exit (Ljava/lang/Object;)V
+	public final fun getCurrent ()Ljava/lang/Object;
+	public final fun invoke (Ljava/lang/Object;Lkotlin/jvm/functions/Function0;)Ljava/lang/Object;
+}
+
+public final class crow/signals/ContextNotFoundException : java/lang/IllegalStateException {
+	public fun <init> (Ljava/lang/String;)V
+}
+
+public abstract interface class crow/signals/Derived : crow/signals/Read {
+}
+
+public final class crow/signals/Derived$DefaultImpls {
+	public static fun invoke (Lcrow/signals/Derived;)Ljava/lang/Object;
+}
+
+public final class crow/signals/DispatcherKt {
+	public static final fun getCrow (Lkotlinx/coroutines/Dispatchers;)Lkotlinx/coroutines/CoroutineDispatcher;
+}
+
+public abstract interface class crow/signals/Disposable {
+	public abstract fun dispose ()V
+}
+
+public abstract interface class crow/signals/DoubleProp {
+	public abstract fun get ()D
+}
+
+public abstract interface class crow/signals/DoubleSignal : crow/signals/DoubleProp, crow/signals/Signal {
+	public fun get ()D
+	public abstract fun getDoubleValue ()D
+	public fun getValue ()Ljava/lang/Double;
+	public synthetic fun getValue ()Ljava/lang/Object;
+	public fun peek ()Ljava/lang/Double;
+	public synthetic fun peek ()Ljava/lang/Object;
+	public abstract fun peekDouble ()D
+	public fun set (D)V
+	public synthetic fun set (Ljava/lang/Object;)V
+	public abstract fun setDouble (D)V
+	public abstract fun setDoubleValue (D)V
+	public fun setValue (D)V
+	public synthetic fun setValue (Ljava/lang/Object;)V
+	public fun update (Lkotlin/jvm/functions/Function1;)V
+	public abstract fun updateDouble (Lkotlin/jvm/functions/Function1;)V
+}
+
+public final class crow/signals/DoubleSignal$DefaultImpls {
+	public static fun get (Lcrow/signals/DoubleSignal;)D
+	public static fun getValue (Lcrow/signals/DoubleSignal;)Ljava/lang/Double;
+	public static fun invoke (Lcrow/signals/DoubleSignal;)Ljava/lang/Double;
+	public static fun peek (Lcrow/signals/DoubleSignal;)Ljava/lang/Double;
+	public static fun set (Lcrow/signals/DoubleSignal;D)V
+	public static fun setValue (Lcrow/signals/DoubleSignal;D)V
+	public static fun update (Lcrow/signals/DoubleSignal;Lkotlin/jvm/functions/Function1;)V
+}
+
+public final class crow/signals/DoubleSlot : crow/signals/DoubleProp {
+	public fun <init> (Lcrow/signals/DoubleTable;I)V
+	public fun get ()D
+}
+
+public abstract interface class crow/signals/DoubleTable {
+	public abstract fun double (I)D
+}
+
+public abstract interface class crow/signals/EffectScope {
+	public abstract fun onCleanup (Lkotlin/jvm/functions/Function0;)V
+}
+
+public abstract interface class crow/signals/Equality {
+	public static final field Companion Lcrow/signals/Equality$Companion;
+	public abstract fun areEqual (Ljava/lang/Object;Ljava/lang/Object;)Z
+}
+
+public final class crow/signals/Equality$Companion {
+	public final fun getNever ()Lcrow/signals/Equality;
+	public final fun getReferential ()Lcrow/signals/Equality;
+	public final fun getStructural ()Lcrow/signals/Equality;
+}
+
+public abstract interface class crow/signals/FloatProp {
+	public abstract fun get ()F
+}
+
+public abstract interface class crow/signals/FloatSignal : crow/signals/FloatProp, crow/signals/Signal {
+	public fun get ()F
+	public abstract fun getFloatValue ()F
+	public fun getValue ()Ljava/lang/Float;
+	public synthetic fun getValue ()Ljava/lang/Object;
+	public fun peek ()Ljava/lang/Float;
+	public synthetic fun peek ()Ljava/lang/Object;
+	public abstract fun peekFloat ()F
+	public fun set (F)V
+	public synthetic fun set (Ljava/lang/Object;)V
+	public abstract fun setFloat (F)V
+	public abstract fun setFloatValue (F)V
+	public fun setValue (F)V
+	public synthetic fun setValue (Ljava/lang/Object;)V
+	public fun update (Lkotlin/jvm/functions/Function1;)V
+	public abstract fun updateFloat (Lkotlin/jvm/functions/Function1;)V
+}
+
+public final class crow/signals/FloatSignal$DefaultImpls {
+	public static fun get (Lcrow/signals/FloatSignal;)F
+	public static fun getValue (Lcrow/signals/FloatSignal;)Ljava/lang/Float;
+	public static fun invoke (Lcrow/signals/FloatSignal;)Ljava/lang/Float;
+	public static fun peek (Lcrow/signals/FloatSignal;)Ljava/lang/Float;
+	public static fun set (Lcrow/signals/FloatSignal;F)V
+	public static fun setValue (Lcrow/signals/FloatSignal;F)V
+	public static fun update (Lcrow/signals/FloatSignal;Lkotlin/jvm/functions/Function1;)V
+}
+
+public final class crow/signals/FloatSlot : crow/signals/FloatProp {
+	public fun <init> (Lcrow/signals/FloatTable;I)V
+	public fun get ()F
+}
+
+public abstract interface class crow/signals/FloatTable {
+	public abstract fun float (I)F
+}
+
+public final class crow/signals/FlushCascadeException : java/lang/IllegalStateException {
+	public fun <init> (Ljava/lang/String;)V
+}
+
+public abstract interface annotation class crow/signals/GeneratedCodeApi : java/lang/annotation/Annotation {
+}
+
+public final class crow/signals/InspectionKt {
+	public static final fun dependenciesOf (Lcrow/signals/Owner;)Ljava/util/List;
+	public static final fun getCurrentSignalInspector ()Lcrow/signals/SignalInspector;
+	public static final fun installSignalInspector (Lcrow/signals/SignalInspector;)V
+	public static final fun nodeKindOf (Ljava/lang/Object;)Ljava/lang/String;
+	public static final fun parentOwnerOf (Lcrow/signals/Owner;)Lcrow/signals/Owner;
+	public static final fun subscriberCount (Lcrow/signals/Read;)I
+	public static final fun uninstallSignalInspector ()V
+	public static final fun versionOf (Lcrow/signals/Read;)I
+}
+
+public abstract interface class crow/signals/IntBindable {
+	public abstract fun applyInt (II)V
+}
+
+public abstract interface class crow/signals/IntProp {
+	public abstract fun get ()I
+}
+
+public abstract interface class crow/signals/IntSignal : crow/signals/IntProp, crow/signals/Signal {
+	public fun get ()I
+	public abstract fun getIntValue ()I
+	public fun getValue ()Ljava/lang/Integer;
+	public synthetic fun getValue ()Ljava/lang/Object;
+	public fun peek ()Ljava/lang/Integer;
+	public synthetic fun peek ()Ljava/lang/Object;
+	public abstract fun peekInt ()I
+	public fun set (I)V
+	public synthetic fun set (Ljava/lang/Object;)V
+	public abstract fun setInt (I)V
+	public abstract fun setIntValue (I)V
+	public fun setValue (I)V
+	public synthetic fun setValue (Ljava/lang/Object;)V
+	public fun update (Lkotlin/jvm/functions/Function1;)V
+	public abstract fun updateInt (Lkotlin/jvm/functions/Function1;)V
+}
+
+public final class crow/signals/IntSignal$DefaultImpls {
+	public static fun get (Lcrow/signals/IntSignal;)I
+	public static fun getValue (Lcrow/signals/IntSignal;)Ljava/lang/Integer;
+	public static fun invoke (Lcrow/signals/IntSignal;)Ljava/lang/Integer;
+	public static fun peek (Lcrow/signals/IntSignal;)Ljava/lang/Integer;
+	public static fun set (Lcrow/signals/IntSignal;I)V
+	public static fun setValue (Lcrow/signals/IntSignal;I)V
+	public static fun update (Lcrow/signals/IntSignal;Lkotlin/jvm/functions/Function1;)V
+}
+
+public final class crow/signals/IntSlot : crow/signals/IntProp {
+	public fun <init> (Lcrow/signals/IntTable;I)V
+	public fun get ()I
+}
+
+public abstract interface class crow/signals/IntTable {
+	public abstract fun int (I)I
+}
+
+public final class crow/signals/Lane : java/lang/Enum {
+	public static final field Default Lcrow/signals/Lane;
+	public static final field Immediate Lcrow/signals/Lane;
+	public static fun getEntries ()Lkotlin/enums/EnumEntries;
+	public static fun valueOf (Ljava/lang/String;)Lcrow/signals/Lane;
+	public static fun values ()[Lcrow/signals/Lane;
+}
+
+public final class crow/signals/LoadingBoundary : crow/signals/Owner {
+	public final fun isLoading ()Lcrow/signals/Read;
+	public final fun isPending ()Lcrow/signals/Read;
+	public final fun isRevealed ()Z
+}
+
+public final class crow/signals/LocalBooleanSlot : crow/signals/LocalSlot, crow/signals/BooleanProp {
+	public fun <init> (Lcrow/signals/LocalGraph;I)V
+	public fun get ()Z
+}
+
+public final class crow/signals/LocalDoubleSlot : crow/signals/LocalSlot, crow/signals/DoubleProp {
+	public fun <init> (Lcrow/signals/LocalGraph;I)V
+	public fun get ()D
+}
+
+public final class crow/signals/LocalFloatSlot : crow/signals/LocalSlot, crow/signals/FloatProp {
+	public fun <init> (Lcrow/signals/LocalGraph;I)V
+	public fun get ()F
+}
+
+public abstract class crow/signals/LocalGraph : crow/signals/Owner {
+	public fun <init> ()V
+	public fun boolean (I)Z
+	public fun double (I)D
+	public fun float (I)F
+	public fun int (I)I
+	public fun long (I)J
+	public final fun markDirty (J)V
+	public fun maskOf (I)J
+	public fun ref (I)Ljava/lang/Object;
+	public final fun track (I)V
+	public final fun trackMask (J)V
+	protected fun update (J)V
+	public fun write (ILjava/lang/Object;)V
+}
+
+public final class crow/signals/LocalGraphKt {
+	public static final fun isInAction ()Z
+	public static final fun stageLocal (Lcrow/signals/LocalGraph;ILjava/lang/Object;)V
+	public static final fun stagedLocal (Lcrow/signals/LocalGraph;I)Ljava/lang/Object;
+}
+
+public final class crow/signals/LocalIntSlot : crow/signals/LocalSlot, crow/signals/IntProp {
+	public fun <init> (Lcrow/signals/LocalGraph;I)V
+	public fun get ()I
+}
+
+public final class crow/signals/LocalLongSlot : crow/signals/LocalSlot, crow/signals/LongProp {
+	public fun <init> (Lcrow/signals/LocalGraph;I)V
+	public fun get ()J
+}
+
+public final class crow/signals/LocalRefSlot : crow/signals/LocalSlot, crow/signals/Prop {
+	public fun <init> (Lcrow/signals/LocalGraph;I)V
+	public fun get ()Ljava/lang/Object;
+}
+
+public abstract class crow/signals/LocalSlot : crow/signals/Disposable {
+	public final field graph Lcrow/signals/LocalGraph;
+	public final field id I
+	public fun <init> (Lcrow/signals/LocalGraph;I)V
+	public fun dispose ()V
+}
+
+public abstract interface class crow/signals/LongProp {
+	public abstract fun get ()J
+}
+
+public abstract interface class crow/signals/LongSignal : crow/signals/LongProp, crow/signals/Signal {
+	public fun get ()J
+	public abstract fun getLongValue ()J
+	public fun getValue ()Ljava/lang/Long;
+	public synthetic fun getValue ()Ljava/lang/Object;
+	public fun peek ()Ljava/lang/Long;
+	public synthetic fun peek ()Ljava/lang/Object;
+	public abstract fun peekLong ()J
+	public fun set (J)V
+	public synthetic fun set (Ljava/lang/Object;)V
+	public abstract fun setLong (J)V
+	public abstract fun setLongValue (J)V
+	public fun setValue (J)V
+	public synthetic fun setValue (Ljava/lang/Object;)V
+	public fun update (Lkotlin/jvm/functions/Function1;)V
+	public abstract fun updateLong (Lkotlin/jvm/functions/Function1;)V
+}
+
+public final class crow/signals/LongSignal$DefaultImpls {
+	public static fun get (Lcrow/signals/LongSignal;)J
+	public static fun getValue (Lcrow/signals/LongSignal;)Ljava/lang/Long;
+	public static fun invoke (Lcrow/signals/LongSignal;)Ljava/lang/Long;
+	public static fun peek (Lcrow/signals/LongSignal;)Ljava/lang/Long;
+	public static fun set (Lcrow/signals/LongSignal;J)V
+	public static fun setValue (Lcrow/signals/LongSignal;J)V
+	public static fun update (Lcrow/signals/LongSignal;Lkotlin/jvm/functions/Function1;)V
+}
+
+public final class crow/signals/LongSlot : crow/signals/LongProp {
+	public fun <init> (Lcrow/signals/LongTable;I)V
+	public fun get ()J
+}
+
+public abstract interface class crow/signals/LongTable {
+	public abstract fun long (I)J
+}
+
+public final class crow/signals/NoOwnerException : java/lang/IllegalStateException {
+	public fun <init> (Ljava/lang/String;)V
+}
+
+public final class crow/signals/NoStagedValue {
+	public static final field INSTANCE Lcrow/signals/NoStagedValue;
+}
+
+public final class crow/signals/NotReady : java/lang/RuntimeException {
+	public static final field INSTANCE Lcrow/signals/NotReady;
+}
+
+public abstract interface class crow/signals/OptimisticSignal : crow/signals/Read {
+	public abstract fun set (Ljava/lang/Object;)V
+}
+
+public final class crow/signals/OptimisticSignal$DefaultImpls {
+	public static fun invoke (Lcrow/signals/OptimisticSignal;)Ljava/lang/Object;
+}
+
+public abstract class crow/signals/Owner : crow/signals/Disposable {
+	public fun dispose ()V
+	public final fun getActive ()Lcrow/signals/Read;
+	public final fun getCoroutineScope ()Lkotlinx/coroutines/CoroutineScope;
+	public final fun isActive ()Z
+	public final fun isDisposed ()Z
+	public final fun setActive (Z)V
+}
+
+public final class crow/signals/OwnerScopeKt {
+	public static final fun currentCoroutineScope ()Lkotlinx/coroutines/CoroutineScope;
+}
+
+public final class crow/signals/PrimitiveSignalsKt {
+	public static final fun booleanSignal (ZZLcrow/signals/Lane;)Lcrow/signals/BooleanSignal;
+	public static synthetic fun booleanSignal$default (ZZLcrow/signals/Lane;ILjava/lang/Object;)Lcrow/signals/BooleanSignal;
+	public static final fun doubleSignal (DZLcrow/signals/Lane;)Lcrow/signals/DoubleSignal;
+	public static synthetic fun doubleSignal$default (DZLcrow/signals/Lane;ILjava/lang/Object;)Lcrow/signals/DoubleSignal;
+	public static final fun floatSignal (FZLcrow/signals/Lane;)Lcrow/signals/FloatSignal;
+	public static synthetic fun floatSignal$default (FZLcrow/signals/Lane;ILjava/lang/Object;)Lcrow/signals/FloatSignal;
+	public static final fun getValue (Lcrow/signals/BooleanSignal;Ljava/lang/Object;Lkotlin/reflect/KProperty;)Z
+	public static final fun getValue (Lcrow/signals/DoubleSignal;Ljava/lang/Object;Lkotlin/reflect/KProperty;)D
+	public static final fun getValue (Lcrow/signals/FloatSignal;Ljava/lang/Object;Lkotlin/reflect/KProperty;)F
+	public static final fun getValue (Lcrow/signals/IntSignal;Ljava/lang/Object;Lkotlin/reflect/KProperty;)I
+	public static final fun getValue (Lcrow/signals/LongSignal;Ljava/lang/Object;Lkotlin/reflect/KProperty;)J
+	public static final fun intSignal (IZLcrow/signals/Lane;)Lcrow/signals/IntSignal;
+	public static synthetic fun intSignal$default (IZLcrow/signals/Lane;ILjava/lang/Object;)Lcrow/signals/IntSignal;
+	public static final fun longSignal (JZLcrow/signals/Lane;)Lcrow/signals/LongSignal;
+	public static synthetic fun longSignal$default (JZLcrow/signals/Lane;ILjava/lang/Object;)Lcrow/signals/LongSignal;
+	public static final fun setValue (Lcrow/signals/BooleanSignal;Ljava/lang/Object;Lkotlin/reflect/KProperty;Z)V
+	public static final fun setValue (Lcrow/signals/DoubleSignal;Ljava/lang/Object;Lkotlin/reflect/KProperty;D)V
+	public static final fun setValue (Lcrow/signals/FloatSignal;Ljava/lang/Object;Lkotlin/reflect/KProperty;F)V
+	public static final fun setValue (Lcrow/signals/IntSignal;Ljava/lang/Object;Lkotlin/reflect/KProperty;I)V
+	public static final fun setValue (Lcrow/signals/LongSignal;Ljava/lang/Object;Lkotlin/reflect/KProperty;J)V
+}
+
+public abstract interface class crow/signals/Prop {
+	public abstract fun get ()Ljava/lang/Object;
+}
+
+public final class crow/signals/PropsKt {
+	public static final fun readBooleanProp (Lcrow/signals/BooleanProp;Z)Z
+	public static final fun readDoubleProp (Lcrow/signals/DoubleProp;D)D
+	public static final fun readFloatProp (Lcrow/signals/FloatProp;F)F
+	public static final fun readIntProp (Lcrow/signals/IntProp;I)I
+	public static final fun readLongProp (Lcrow/signals/LongProp;J)J
+	public static final fun readProp (Lcrow/signals/Prop;Ljava/lang/Object;)Ljava/lang/Object;
+}
+
+public abstract interface class crow/signals/Reaction : crow/signals/Disposable {
+	public abstract fun track (Lkotlin/jvm/functions/Function0;)Ljava/lang/Object;
+}
+
+public final class crow/signals/ReactiveCycleException : java/lang/IllegalStateException {
+	public fun <init> (Ljava/lang/String;)V
+}
+
+public final class crow/signals/ReactiveWriteInOwnedScopeException : java/lang/IllegalStateException {
+	public fun <init> (Ljava/lang/String;)V
+}
+
+public final class crow/signals/Reactivity {
+	public static final field INSTANCE Lcrow/signals/Reactivity;
+	public final fun getMaxFlushIterations ()I
+	public final fun getScheduler ()Lcrow/signals/Scheduler;
+	public final fun isFlushing ()Z
+	public final fun setMaxFlushIterations (I)V
+	public final fun setScheduler (Lcrow/signals/Scheduler;)V
+}
+
+public abstract interface class crow/signals/Read {
+	public abstract fun getValue ()Ljava/lang/Object;
+	public fun invoke ()Ljava/lang/Object;
+	public abstract fun peek ()Ljava/lang/Object;
+}
+
+public final class crow/signals/Read$DefaultImpls {
+	public static fun invoke (Lcrow/signals/Read;)Ljava/lang/Object;
+}
+
+public final class crow/signals/ReadKt {
+	public static final fun getValue (Lcrow/signals/Read;Ljava/lang/Object;Lkotlin/reflect/KProperty;)Ljava/lang/Object;
+	public static final fun provideDelegate (Lkotlin/jvm/functions/Function0;Ljava/lang/Object;Lkotlin/reflect/KProperty;)Lcrow/signals/Derived;
+	public static final fun setValue (Lcrow/signals/Signal;Ljava/lang/Object;Lkotlin/reflect/KProperty;Ljava/lang/Object;)V
+}
+
+public final class crow/signals/RefSlot : crow/signals/Prop {
+	public fun <init> (Lcrow/signals/RefTable;I)V
+	public fun get ()Ljava/lang/Object;
+}
+
+public abstract interface class crow/signals/RefTable {
+	public abstract fun ref (I)Ljava/lang/Object;
+}
+
+public abstract interface class crow/signals/Resource : crow/signals/Read {
+	public abstract fun await (Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public abstract fun getError ()Ljava/lang/Throwable;
+	public abstract fun isPending ()Z
+	public abstract fun reload ()V
+}
+
+public final class crow/signals/Resource$DefaultImpls {
+	public static fun invoke (Lcrow/signals/Resource;)Ljava/lang/Object;
+}
+
+public final class crow/signals/ResourceKt {
+	public static final fun resource (Ljava/lang/Object;Lkotlin/jvm/functions/Function2;)Lcrow/signals/Resource;
+	public static final fun resource (Lkotlin/jvm/functions/Function0;Ljava/lang/Object;Lkotlin/jvm/functions/Function3;)Lcrow/signals/Resource;
+	public static synthetic fun resource$default (Ljava/lang/Object;Lkotlin/jvm/functions/Function2;ILjava/lang/Object;)Lcrow/signals/Resource;
+	public static synthetic fun resource$default (Lkotlin/jvm/functions/Function0;Ljava/lang/Object;Lkotlin/jvm/functions/Function3;ILjava/lang/Object;)Lcrow/signals/Resource;
+}
+
+public abstract interface class crow/signals/ResourceScope : kotlinx/coroutines/CoroutineScope {
+}
+
+public final class crow/signals/RuntimeKt {
+	public static final fun flush ()V
+	public static final fun flush (Lkotlin/jvm/functions/Function0;)Ljava/lang/Object;
+}
+
+public abstract interface class crow/signals/Scheduler {
+	public static final field Companion Lcrow/signals/Scheduler$Companion;
+	public abstract fun requestFlush ()V
+}
+
+public final class crow/signals/Scheduler$Companion {
+	public final fun getManual ()Lcrow/signals/Scheduler;
+}
+
+public final class crow/signals/ScopeToken {
+	public final field observer Lcrow/signals/Computation;
+	public final field owner Lcrow/signals/Owner;
+	public fun <init> (Lcrow/signals/Computation;Lcrow/signals/Owner;)V
+}
+
+public abstract interface class crow/signals/Signal : crow/signals/Read {
+	public abstract fun getValue ()Ljava/lang/Object;
+	public abstract fun set (Ljava/lang/Object;)V
+	public abstract fun setValue (Ljava/lang/Object;)V
+	public abstract fun update (Lkotlin/jvm/functions/Function1;)V
+}
+
+public final class crow/signals/Signal$DefaultImpls {
+	public static fun invoke (Lcrow/signals/Signal;)Ljava/lang/Object;
+}
+
+public abstract interface annotation class crow/signals/SignalInspection : java/lang/annotation/Annotation {
+}
+
+public abstract interface class crow/signals/SignalInspector {
+	public fun onFlushEnd (IJ)V
+	public fun onFlushStart ()V
+	public fun onLocalGraphDirty (Lcrow/signals/Owner;J)V
+	public fun onOwnerCreated (Lcrow/signals/Owner;Lcrow/signals/Owner;)V
+	public fun onOwnerDisposed (Lcrow/signals/Owner;)V
+	public fun onSignalCreated (Lcrow/signals/Read;Lcrow/signals/Owner;)V
+	public fun onSignalWrite (Lcrow/signals/Read;Ljava/lang/Object;Ljava/lang/Object;)V
+}
+
+public final class crow/signals/SignalInspector$DefaultImpls {
+	public static fun onFlushEnd (Lcrow/signals/SignalInspector;IJ)V
+	public static fun onFlushStart (Lcrow/signals/SignalInspector;)V
+	public static fun onLocalGraphDirty (Lcrow/signals/SignalInspector;Lcrow/signals/Owner;J)V
+	public static fun onOwnerCreated (Lcrow/signals/SignalInspector;Lcrow/signals/Owner;Lcrow/signals/Owner;)V
+	public static fun onOwnerDisposed (Lcrow/signals/SignalInspector;Lcrow/signals/Owner;)V
+	public static fun onSignalCreated (Lcrow/signals/SignalInspector;Lcrow/signals/Read;Lcrow/signals/Owner;)V
+	public static fun onSignalWrite (Lcrow/signals/SignalInspector;Lcrow/signals/Read;Ljava/lang/Object;Ljava/lang/Object;)V
+}
+
+public final class crow/signals/TransitionKt {
+	public static final fun committed (Lkotlin/jvm/functions/Function0;)Ljava/lang/Object;
+	public static final fun handlerView (Lkotlin/jvm/functions/Function0;)Ljava/lang/Object;
+	public static final fun isTransitionPending ()Z
+	public static final fun latest (Lkotlin/jvm/functions/Function0;)Ljava/lang/Object;
+}
+

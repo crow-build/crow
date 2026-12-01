@@ -1,0 +1,35 @@
+---
+title: Crow 0.1.0
+description: Initial public preview of Crow — K2-compiled native Android UI framework, cohesive native stack, and zero-Gradle dev loop.
+date: 2026-12-01T00:00:00.000Z
+packages:
+  crow:
+    version: 0.1.0
+---
+
+Crow `0.1.0` is the first public preview, published on Maven Central under group `build.crow` (BOM: `build.crow:crow-bom:0.1.0`, pinned to Kotlin `2.4.21`) alongside the `crow` CLI and `crow-daemon` installer (`curl -fsSL https://crow.build/install.sh | sh`) and the `build.crow.app` / `build.crow.routes` Gradle plugins.
+
+### What's Included
+
+- **Reactive core & K2 compiler (`crow-signals`, `crow-runtime`, `crow-compiler`)**: Solid 2.0–style fine-grained signals, derived values, split effects, held async transitions, `action` / `optimistic` / `until`, `LocalGraph` lowering, modifier & binding fusion, thunk tables, zero-key `saved()`, and FIR checks (`CR1001`–`CR1003`, `CR2001`–`CR2007`).
+- **Android-native UI engine (`crow-ui`, `crow-motion`, `crow-symbols`)**: Direct HWUI `RenderNode` retained tree, fused modifiers, `LazyColumn`/`LazyRow`/`LazyVerticalGrid`, `HorizontalPager`/`VerticalPager`, `TextField`, API 30+ 1:1 `WindowInsetsAnimation`, unified `Overlay` and unstyled `*Base` components, `crow-style` OKLab state engine, shared elements and container transforms, AGSL `ShaderBrush` and `Modifier.glass`/`GlassGroup`, TalkBack `AccessibilityNodeProvider`, analytic springs, and 3,893 Material Symbols with build-time subsetting.
+- **Application & platform stack**: `crow-router` (file-based routing), `crow-query`, `crow-store` (WAL `FileStoreBackend` + `AndroidKeyStore` `SecretStore`), `crow-state`, `crow-schema`, `crow-inject`, `crow-image`, `crow-color`, `crow-media`, `crow-guide`, and `crow-system` (notifications, `JobScheduler` work, alarms, foreground tasks, and runtime permissions on `ProcessHost`).
+- **Optional design systems**: `crow-material3` (Material 3 + dynamic wallpaper color) and `crow-lens` (shadcn × Liquid Glass), strictly separated from core (`checkCoreIndependence`, `checkDesignSystemHygiene`).
+- **Two build paths, one `crow.jsonc`**: Zero-Gradle `crow` CLI + `crow-daemon` (`crow new`, `crow build`, `crow run`, `crow dev`, `crow test`, `crow format`, `crow mcp`, `crow lsp`) with state-preserving delta-DEX hot reload (median 616 ms edit-to-UI, 20/20 state preserved on Snapdragon 695), plus Gradle `build.crow.app` + AGP for release AABs and Android Studio.
+- **Testing (`crow-ui-test`)**: Headless Robolectric `NATIVE` UI tests with deterministic frame stepping, scripted gestures, semantics dumps, and PNG snapshots.
+
+### CLI changes since the preview builds
+
+If you used a `crow` CLI built from source before `0.1.0`:
+
+- `-v` now means `--verbose`; the version is `-V` / `--version`.
+- `--target` is gone from `build`, `run`, `dev` and `add` (Crow targets Android only), and `build` and `run` no longer accept `-- <extra>` arguments (nothing read them). `--` still ends options.
+- `crow add` checks the coordinate, resolves it and updates `crow.lock`; `group:artifact:version` now sets the version instead of becoming part of the name.
+- `crow schema` prints readable JSON; with `--json` the schema is a JSON object, not an escaped string.
+
+### Known Limits in `0.1.0`
+
+- **Single Kotlin pin**: `crow-compiler` targets Kotlin `2.4.21`.
+- **Test runner split**: `crow test` runs plain-JVM `@Test` suites without Gradle; Robolectric (`crow-ui-test`) suites run via Gradle.
+- **Benchmarks coverage**: Real-device numbers so far come from one Snapdragon 695 phone (E1, E2 cold start, Pokédex, hot reload). Android Go / Pixel 6a runs and real-device Liquid Glass GPU timings are still pending.
+- **Pre-1.0 API**: Public ABIs are tracked in `*/api/*.api` (`checkApi`), but breaking refinements may still land before `1.0.0`.

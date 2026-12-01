@@ -1,0 +1,48 @@
+{
+  "name": "crow-site",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "prepare:assets": "node scripts/prepare.mjs",
+    "generate:schema-doc": "node scripts/generate-crow-jsonc.mjs",
+    "check:schema-doc": "node scripts/generate-crow-jsonc.mjs --check",
+    "check:contrast": "node scripts/check-contrast.mjs",
+    "predev": "npm run prepare:assets",
+    "dev": "fumapress dev",
+    "prebuild": "npm run prepare:assets && npm run check:schema-doc && npm run check:contrast",
+    "build": "fumapress build",
+    "start": "fumapress start",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@base-ui/react": "1.9.0",
+    "@fontsource-variable/geist": "5.3.0",
+    "@fontsource-variable/geist-mono": "5.3.0",
+    "@fumapress/ai": "2.0.1",
+    "@fumapress/feedback": "2.0.1",
+    "@fumapress/tegami": "2.0.1",
+    "@openrouter/ai-sdk-provider": "3.1.0",
+    "ai": "7.0.185",
+    "fumadocs-core": "16.19.8",
+    "fumadocs-mdx": "15.6.4",
+    "fumadocs-ui": "npm:@fumadocs/base-ui@16.19.8",
+    "fumapress": "2.0.3",
+    "lucide-react": "1.84.0",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "tegami": "1.5.0",
+    "waku": "1.0.0-rc.5"
+  },
+  "devDependencies": {
+    "@tailwindcss/vite": "4.3.5",
+    "@types/mdx": "2.0.14",
+    "@types/node": "26.6.11",
+    "@types/react": "19.3.3",
+    "@types/react-dom": "19.3.0",
+    "tailwindcss": "4.3.5",
+    "typescript": "7.0.2",
+    "vite": "8.4.0",
+    "wrangler": "4.169.1"
+  }
+}

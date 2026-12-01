@@ -1,0 +1,9 @@
+{
+  "title": "Start",
+  "pages": [
+    "installation",
+    "first-app",
+    "project-layout",
+    "from-compose"
+  ]
+}

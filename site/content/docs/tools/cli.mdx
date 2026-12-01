@@ -1,0 +1,78 @@
+---
+title: "The crow CLI"
+description: "Create, build, install, run, and test Crow apps without Gradle using the crow CLI and crow-daemon."
+---
+
+Create a new Crow app, add dependencies, build debug or release APKs, install and launch on a phone, and run plain-JVM tests from the terminal without Gradle.
+
+The `crow` binary is a thin native Rust executable. Lightweight checks (`crow doctor`, `crow daemon`, `crow skills`, `crow help`, `crow version`) execute directly in Rust without starting a JVM. Build, test, formatting, and live-reload commands connect over a local socket to `crow-daemon`, a persistent background JVM that keeps the Kotlin K2 compiler, `crow-compiler`, and D8/R8 warm between invocations.
+
+## Create a project with `crow new`
+
+Scaffold a flat Android project with `crow new`:
+
+```bash
+crow new notes-app
+```
+
+By default, `crow new` creates:
+
+- `crow.jsonc` — single manifest for both `crow build` and Gradle (`--toml` generates `crow.toml` instead).
+- `src/main/kotlin/<pkg>/App.kt` — `@CrowApp` entry point (with `@CrowApplication` and `@AppGraph` when `--inject` is set).
+- `src/main/kotlin/<pkg>/home/HomeScreen.kt` and `Counter.kt` — initial feature package with state.
+- `src/test/kotlin/<pkg>/home/CounterTest.kt` — a working plain-JVM unit test runnable with `crow test`.
+- `.agents/skills/` and `.claude/skills/` — the six public Crow Agent Skills (pass `--no-skills` to skip).
+
+Common flags:
+
+```bash
+crow new coffee-journal \
+  --design-system lens \
+  --routes \
+  --inject \
+  --package com.example.coffee
+```
+
+## Add dependencies and lock resolution
+
+Add Crow modules (managed by the Crow BOM) or standard Maven coordinates with `crow add`:
+
+```bash
+crow add crow-query
+crow add crow-store
+crow add org.jetbrains.kotlinx:kotlinx-coroutines-test:1.10.2 --test
+```
+
+The first build resolves dependencies from the repositories in `crow.jsonc` and writes `crow.lock`. Pass `--locked` to `crow build` or `crow test` in CI to require `crow.lock` to match `crow.jsonc` with no network resolution.
+
+## Build, install, and run without Gradle
+
+Build a debug APK or install and launch it directly on a connected phone or emulator:
+
+```bash
+# Build a debug APK
+crow build
+
+# Build, install, and launch on a specific device
+crow run -s <serial>
+
+# Build a release APK with in-process R8 minification
+crow build --release --minify --locked
+```
+
+Under the hood, `crow build` runs Crow's Gradle-free Android pipeline inside `crow-daemon`: manifest validation, `@CrowApp` / `crow-router` codegen, `aapt2` resource compilation and linking, warm Kotlin K2 + `crow-compiler`, in-process D8 (or R8 with `--minify`), and APK packaging/signing. For Google Play Android App Bundles (`.aab`) and release keystore workflows, use Gradle with the same `crow.jsonc` (see [Releasing](/docs/tools/releasing)).
+
+## Run tests and format code
+
+- `crow test [filter]` compiles main and test sources and executes plain-JVM `@Test` suites (`kotlin.test.Test`, JUnit 4, JUnit 5) in-process. Headless UI tests (`crow-ui-test` on Robolectric) run with Gradle — see [Unit tests](/docs/tools/unit-tests) and [UI tests](/docs/tools/ui-tests).
+- `crow format` formats Kotlin sources with `ktfmt` (kotlinlang style); pass `--check` in CI to fail without modifying files.
+- Add `--json` before or after any supported command (`crow --json build`, `crow test --json`) for machine-readable output.
+
+## How `crow-daemon` stays fast
+
+The first command that needs the JVM auto-spawns `crow-daemon`, records its PID and socket in `~/.crow/daemon.json` (or `$CROW_HOME/daemon.json`), and keeps the K2 compiler and D8 warmed across builds. Manage it with `crow daemon status|start|stop|restart|logs`.
+
+## Next
+
+- Edit Kotlin and see updates on your phone in under a second with [Hot reload](/docs/tools/hot-reload).
+- Look up every CLI flag in [CLI commands](/docs/reference/cli-commands).

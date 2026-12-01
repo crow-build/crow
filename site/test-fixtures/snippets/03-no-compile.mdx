@@ -1,0 +1,9 @@
+# Fixture 3: `no-compile` Jetpack Compose comparison block
+
+```kotlin no-compile
+@Composable
+fun ComposeCounter() {
+    var count by remember { mutableIntStateOf(0) }
+    Text("Count: $count")
+}
+```

@@ -1,0 +1,1507 @@
+package crow.build.resolve
+
+import crow.build.android.BuildCancellation
+import crow.build.android.BuildCancelledException
+import crow.build.daemon.DaemonDiscovery
+import crow.codegen.CrowVersion
+import crow.codegen.manifest.ConfigNode
+import crow.codegen.manifest.CrowManifest
+import crow.codegen.manifest.DependencySpec
+import crow.codegen.manifest.JsoncParser
+import crow.codegen.manifest.ManifestLoader
+import crow.codegen.manifest.RepositorySpec
+import java.io.ByteArrayInputStream
+import java.io.File
+import java.io.IOException
+import java.net.URI
+import java.net.URISyntaxException
+import java.net.URLDecoder
+import java.net.http.HttpClient
+import java.net.http.HttpRequest
+import java.net.http.HttpResponse
+import java.nio.ByteBuffer
+import java.nio.file.AtomicMoveNotSupportedException
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
+import java.time.Duration
+import java.util.concurrent.CompletionStage
+import java.util.concurrent.ExecutionException
+import java.util.concurrent.Flow
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.TimeoutException
+import java.util.concurrent.atomic.AtomicLong
+import java.util.concurrent.atomic.AtomicReference
+import javax.xml.parsers.DocumentBuilderFactory
+import org.w3c.dom.Element
+
+/** Target/scope variant query for Gradle Module Metadata (`.module` v1.1) attribute matching. */
+public data class ResolutionQuery(
+    public val variantKey: String,
+    public val preferredUsages: List<String>,
+    public val preferredPlatforms: List<String>,
+    public val preferredJvmEnvironments: List<String> = emptyList(),
+    public val nativeTarget: String? = null,
+) {
+    public companion object {
+        public val AndroidCompile: ResolutionQuery =
+            ResolutionQuery(
+                variantKey = "android-compile",
+                preferredUsages =
+                    listOf("java-api", "kotlin-api", "java-runtime", "kotlin-runtime"),
+                preferredPlatforms = listOf("androidJvm", "jvm"),
+                preferredJvmEnvironments = listOf("android", "standard-jvm"),
+            )
+
+        public val AndroidRuntime: ResolutionQuery =
+            ResolutionQuery(
+                variantKey = "android-runtime",
+                preferredUsages =
+                    listOf("java-runtime", "kotlin-runtime", "java-api", "kotlin-api"),
+                preferredPlatforms = listOf("androidJvm", "jvm"),
+                preferredJvmEnvironments = listOf("android", "standard-jvm"),
+            )
+    }
+}
+
+/** A single resolved binary artifact (JAR, AAR, or KLIB) cached on disk with its SHA-256 digest. */
+public data class ResolvedArtifact(
+    public val group: String,
+    public val artifact: String,
+    public val version: String,
+    public val packaging: String,
+    public val url: String,
+    public val sha256: String,
+    public val localFile: File,
+    public val metadataKind: String,
+    public val dependencies: List<String>,
+    public val unpackedAar: UnpackedAar? = null,
+) {
+    /** Canonical `"group:artifact:version"` Maven coordinate. */
+    public val gav: String
+        get() = "$group:$artifact:$version"
+
+    /** Canonical `"group:artifact"` key. */
+    public val ga: String
+        get() = "$group:$artifact"
+}
+
+/** Complete resolved dependency graph for a target, including updated [CrowLock]. */
+public data class ResolvedGraph(
+    public val lock: CrowLock,
+    public val artifacts: List<ResolvedArtifact>,
+    public val localProjects: List<File>,
+) {
+    /**
+     * All JVM/Android `.jar` classpath files (plain JARs + unpacked AAR `classes.jar` and `libs`
+     * JARs).
+     */
+    public val classpathJars: List<File>
+        get() = buildList {
+            for (art in artifacts) {
+                val aar = art.unpackedAar
+                if (aar != null) {
+                    addAll(aar.jars)
+                } else if (art.localFile.extension.equals("jar", ignoreCase = true)) {
+                    add(art.localFile)
+                }
+            }
+        }
+            .distinctBy { it.canonicalPath }
+
+    /** All unpacked Android `.aar` libraries in deterministic order. */
+    public val unpackedAars: List<UnpackedAar>
+        get() = artifacts.mapNotNull { it.unpackedAar }
+}
+
+/** Thrown when dependency resolution or `--locked` verification fails. */
+public class DependencyResolutionException(message: String, cause: Throwable? = null) :
+    RuntimeException(message, cause)
+
+/**
+ * Zero-Gradle Maven + Gradle Module Metadata (`.module` JSON v1.1) + POM + BOM + `mavenLocal` +
+ * `.aar` dependency resolver (`BUILD.md §5`).
+ */
+public class MavenResolver(
+    public val cacheDir: File = defaultCacheDir(),
+    public val mavenLocalDir: File = File(System.getProperty("user.home"), ".m2/repository"),
+    private val httpClient: HttpClient =
+        HttpClient.newBuilder()
+            .connectTimeout(Duration.ofSeconds(15))
+            .followRedirects(HttpClient.Redirect.NORMAL)
+            .build(),
+) {
+    /**
+     * How long a response body may go without a single new byte before the download fails.
+     * `HttpRequest.timeout` only bounds the wait for headers, so a body that stops arriving used to
+     * block forever (a stalled R8 download hung a test run for 12 minutes, 2026-11-30). This is an
+     * idle limit, not a total one: a large jar on a slow but working network still finishes.
+     */
+    internal var bodyStallTimeout: Duration = Duration.ofSeconds(30)
+
+    /**
+     * Pauses between attempts of a download that failed transiently (a stall, a connection error,
+     * or HTTP 408/429/5xx): one attempt more than there are pauses. Public repositories and home
+     * networks drop a request now and then; a first build must not fail on one such blip.
+     */
+    internal var retryDelays: List<Duration> = listOf(Duration.ofSeconds(1), Duration.ofSeconds(4))
+
+    private data class ModuleDep(
+        val group: String,
+        val artifact: String,
+        val version: String?,
+        val excludes: Set<String> = emptySet(),
+    )
+
+    private data class ParsedModuleVariant(
+        val name: String,
+        val attributes: Map<String, String>,
+        val files: List<Pair<String, String>>, // name to relative url
+        val dependencies: List<ModuleDep>,
+        val availableAtUrl: String?,
+        val availableAtGroup: String?,
+        val availableAtModule: String?,
+        val availableAtVersion: String?,
+    )
+
+    private data class ParsedMetadata(
+        val kind: String, // "module" or "pom"
+        val packaging: String,
+        val artifactUrl: String?,
+        val artifactFileName: String?,
+        val dependencies: List<ModuleDep>,
+        val bomConstraints: Map<String, String>,
+        val properties: Map<String, String> = emptyMap(),
+    )
+
+    /**
+     * Resolves all dependencies declared in [manifest] for [query], optionally enforcing [locked]
+     * mode against [existingLock], and returns a deterministic [ResolvedGraph].
+     */
+    public fun resolve(
+        projectDir: File,
+        manifest: CrowManifest,
+        query: ResolutionQuery,
+        extraDependencies: Map<String, DependencySpec> = emptyMap(),
+        existingLock: CrowLock? = null,
+        locked: Boolean = false,
+    ): ResolvedGraph {
+        if (locked) {
+            val lock =
+                existingLock
+                    ?: throw DependencyResolutionException(
+                        "Missing ${CrowLock.FILENAME} in ${projectDir.canonicalPath} while --locked is enabled."
+                    )
+            lock.verifyMatches(manifest)
+        }
+
+        val combinedDeps = LinkedHashMap<String, DependencySpec>()
+        combinedDeps.putAll(manifest.dependencies)
+        combinedDeps.putAll(extraDependencies)
+
+        val localProjects = ArrayList<File>()
+        val rootRequests = ArrayList<ModuleDep>()
+        val bomMap = HashMap<String, String>()
+
+        // Load Crow BOM if any dependency uses "bom".
+        val needsBom = combinedDeps.values.any { it is DependencySpec.Bom }
+        if (needsBom) {
+            val loadedBom =
+                loadBomConstraints(
+                    group = "build.crow",
+                    artifact = "crow-bom",
+                    version = manifest.crow.version,
+                    repositories = manifest.repositories,
+                    projectDir = projectDir,
+                )
+            bomMap.putAll(loadedBom)
+        }
+
+        for ((rawCoord, spec) in combinedDeps) {
+            val coord = ManifestLoader.normalizeDependencyCoordinate(rawCoord)
+            when (spec) {
+                is DependencySpec.LocalPath -> {
+                    val rawPath = File(spec.path)
+                    val dir =
+                        (if (rawPath.isAbsolute) rawPath else File(projectDir, spec.path))
+                            .canonicalFile
+                    if (!dir.exists()) {
+                        throw DependencyResolutionException(
+                            "Local path dependency '$coord' not found at ${dir.absolutePath}"
+                        )
+                    }
+                    localProjects += dir
+                }
+                is DependencySpec.Bom -> {
+                    val (g, a) = splitGa(coord)
+                    val ver =
+                        manifest.overrides[coord]
+                            ?: bomMap[coord]
+                            ?: (if (g == "build.crow") manifest.crow.version else null)
+                            ?: throw DependencyResolutionException(
+                                "Cannot resolve BOM version for '$coord': not found in build.crow:crow-bom:${manifest.crow.version}"
+                            )
+                    rootRequests += ModuleDep(g, a, ver, spec.excludes.toSet())
+                }
+                is DependencySpec.Version -> {
+                    val (g, a) = splitGa(coord)
+                    val ver = manifest.overrides[coord] ?: spec.version
+                    rootRequests += ModuleDep(g, a, ver, spec.excludes.toSet())
+                }
+            }
+        }
+
+        // Strict --locked mode: resolve exclusively from existingLock (downloading cold-cache
+        // artifacts only from their locked URLs and verifying SHA-256). Never fall through to
+        // mutable repository metadata or accept unlocked artifacts.
+        if (locked) {
+            val lock = requireNotNull(existingLock)
+            if (rootRequests.isEmpty()) {
+                return ResolvedGraph(
+                    lock = lock,
+                    artifacts = emptyList(),
+                    localProjects = localProjects,
+                )
+            }
+            return tryResolveFromLock(
+                lock = lock,
+                query = query,
+                localProjects = localProjects,
+                rootRequests = rootRequests,
+                allowDownload = true,
+            )
+                ?: throw DependencyResolutionException(
+                    "crow.lock is missing one or more required artifacts for variant '${query.variantKey}' (--locked mode). " +
+                        "Re-run without --locked to update crow.lock."
+                )
+        }
+
+        // Fast path: warm lockfile with matching manifestHash & all reachable artifacts cached
+        // locally.
+        if (existingLock != null && existingLock.manifestHash == manifest.manifestHash()) {
+            val fast =
+                tryResolveFromLock(
+                    lock = existingLock,
+                    query = query,
+                    localProjects = localProjects,
+                    rootRequests = rootRequests,
+                    allowDownload = false,
+                )
+            if (fast != null) return fast
+        }
+
+        // Full transitive resolution with highest-version mediation and diamond exclude
+        // intersection.
+        val selectedVersion = LinkedHashMap<String, String>()
+        val excludesByGa = HashMap<String, MutableSet<String>>()
+        val metadataByGav = HashMap<String, ParsedMetadata>()
+        val queue = ArrayDeque<ModuleDep>()
+        val visitedGav = HashSet<String>()
+
+        fun enqueue(dep: ModuleDep, inheritedExcludes: Set<String>) {
+            if (isExcluded(dep.group, dep.artifact, inheritedExcludes)) {
+                return
+            }
+            val ga = "${dep.group}:${dep.artifact}"
+            val ver =
+                manifest.overrides[ga]
+                    ?: dep.version?.takeIf { it.isNotBlank() }
+                    ?: bomMap[ga]
+                    ?: return
+            val pathExcludes =
+                HashSet<String>(inheritedExcludes.size + dep.excludes.size).apply {
+                    addAll(inheritedExcludes)
+                    addAll(dep.excludes)
+                }
+            val existing = selectedVersion[ga]
+            if (existing == null) {
+                selectedVersion[ga] = ver
+                excludesByGa[ga] = pathExcludes
+                queue.addLast(dep.copy(version = ver, excludes = pathExcludes.toSet()))
+            } else {
+                val existingExcludes = excludesByGa.getOrPut(ga) { HashSet(pathExcludes) }
+                val excludesShrunk = existingExcludes.retainAll(pathExcludes)
+                val upgraded = compareVersions(ver, existing) > 0
+                if (upgraded) {
+                    selectedVersion[ga] = ver
+                    queue.addLast(dep.copy(version = ver, excludes = existingExcludes.toSet()))
+                } else if (excludesShrunk) {
+                    // A second path reaches this GA without excluding some transitive dependency:
+                    // re-visit the active version so previously excluded children can be traversed.
+                    visitedGav.remove("$ga:$existing")
+                    queue.addLast(dep.copy(version = existing, excludes = existingExcludes.toSet()))
+                }
+            }
+        }
+
+        for (r in rootRequests) enqueue(r, emptySet())
+
+        while (queue.isNotEmpty()) {
+            BuildCancellation.checkCancelled()
+            val cur = queue.removeFirst()
+            val ga = "${cur.group}:${cur.artifact}"
+            val activeVersion = selectedVersion[ga] ?: continue
+            val gav = "$ga:$activeVersion"
+            if (!visitedGav.add(gav)) continue
+
+            val meta =
+                metadataByGav[gav]
+                    ?: resolveMetadata(
+                            group = cur.group,
+                            artifact = cur.artifact,
+                            version = activeVersion,
+                            repositories = manifest.repositories,
+                            query = query,
+                            projectDir = projectDir,
+                        )
+                        .also { metadataByGav[gav] = it }
+            if (meta.bomConstraints.isNotEmpty()) {
+                for ((k, v) in meta.bomConstraints) bomMap.putIfAbsent(k, v)
+            }
+            val childExcludes = excludesByGa[ga].orEmpty()
+            for (child in meta.dependencies) {
+                enqueue(child, childExcludes)
+            }
+        }
+
+        // Prune unreachable "ghost" dependencies left behind when an earlier lower version of a
+        // library was superseded by a higher version that no longer depends on them.
+        val reachableGa = LinkedHashSet<String>()
+        val pruneQueue = ArrayDeque<String>()
+        for (r in rootRequests) {
+            val ga = "${r.group}:${r.artifact}"
+            if (ga in selectedVersion && reachableGa.add(ga)) {
+                pruneQueue.addLast(ga)
+            }
+        }
+        while (pruneQueue.isNotEmpty()) {
+            val ga = pruneQueue.removeFirst()
+            val ver = selectedVersion[ga] ?: continue
+            val meta = metadataByGav["$ga:$ver"] ?: continue
+            val excl = excludesByGa[ga].orEmpty()
+            for (child in meta.dependencies) {
+                if (isExcluded(child.group, child.artifact, excl)) continue
+                val childGa = "${child.group}:${child.artifact}"
+                if (childGa in selectedVersion && reachableGa.add(childGa)) {
+                    pruneQueue.addLast(childGa)
+                }
+            }
+        }
+
+        // Download / cache binary artifacts & construct CrowLock.
+        val resolvedArtifacts = ArrayList<ResolvedArtifact>()
+        val lockedArtifacts = LinkedHashMap<String, LockedArtifact>()
+        if (existingLock != null && existingLock.manifestHash == manifest.manifestHash()) {
+            // Preserve previously locked variants for OTHER targets, dropping stale entries for
+            // the current variantKey so removed extraDependencies never linger in crow.lock.
+            for ((gav, lockedArt) in existingLock.artifacts) {
+                val otherVariants = lockedArt.variants.filterKeys { it != query.variantKey }
+                if (otherVariants.isNotEmpty()) {
+                    lockedArtifacts[gav] = lockedArt.copy(variants = otherVariants)
+                }
+            }
+        }
+
+        // SHA-256 the existing lock pinned for each remote URL, so a full resolution (after any
+        // crow.jsonc change) reuses the cache instead of downloading every jar again. Local
+        // `file:` artifacts are always read fresh: a republish to mavenLocal keeps the same URL.
+        val lockedShaByRemoteUrl = HashMap<String, String>()
+        existingLock?.artifacts?.values?.forEach { art ->
+            for (v in art.variants.values) {
+                if (!v.url.startsWith("file:")) lockedShaByRemoteUrl[v.url] = v.sha256
+            }
+        }
+
+        for (ga in reachableGa.sorted()) {
+            val version = selectedVersion.getValue(ga)
+            val gav = "$ga:$version"
+            val meta = metadataByGav[gav] ?: continue
+            val (group, artifact) = splitGa(ga)
+            val url = meta.artifactUrl ?: continue
+            val fileName = meta.artifactFileName ?: "$artifact-$version.${meta.packaging}"
+
+            val (localFile, sha256) =
+                cachedRemoteArtifact(url, fileName, lockedShaByRemoteUrl[url])
+                    ?: fetchArtifactFile(url, fileName, expectedSha256 = null)
+            val unpacked =
+                if (
+                    meta.packaging.equals("aar", ignoreCase = true) ||
+                        localFile.extension.equals("aar", ignoreCase = true)
+                ) {
+                    AarUnpacker.unpack(gav, localFile, sha256, cacheDir)
+                } else {
+                    null
+                }
+
+            val excl = excludesByGa[ga].orEmpty()
+            val depGavs =
+                meta.dependencies
+                    .mapNotNull { d ->
+                        if (isExcluded(d.group, d.artifact, excl)) return@mapNotNull null
+                        val dga = "${d.group}:${d.artifact}"
+                        if (dga !in reachableGa) return@mapNotNull null
+                        val dv = selectedVersion[dga] ?: return@mapNotNull null
+                        // A platform (BOM) dependency, such as kotlinx-coroutines-core's
+                        // kotlinx-coroutines-bom, has no artifact and so no crow.lock entry; an
+                        // edge to it
+                        // would make every later fast-path lookup miss.
+                        if (metadataByGav["$dga:$dv"]?.artifactUrl == null) return@mapNotNull null
+                        "$dga:$dv"
+                    }
+                    .distinct()
+                    .sorted()
+
+            resolvedArtifacts +=
+                ResolvedArtifact(
+                    group = group,
+                    artifact = artifact,
+                    version = version,
+                    packaging = meta.packaging,
+                    url = url,
+                    sha256 = sha256,
+                    localFile = localFile,
+                    metadataKind = meta.kind,
+                    dependencies = depGavs,
+                    unpackedAar = unpacked,
+                )
+
+            val prevVariants = lockedArtifacts[gav]?.variants?.toMutableMap() ?: LinkedHashMap()
+            prevVariants[query.variantKey] =
+                LockedVariant(
+                    url = url,
+                    sha256 = sha256,
+                    packaging = meta.packaging,
+                    dependencies = depGavs,
+                )
+            lockedArtifacts[gav] = LockedArtifact(metadata = meta.kind, variants = prevVariants)
+        }
+
+        val lock =
+            CrowLock(
+                lockVersion = 1,
+                manifestHash = manifest.manifestHash(),
+                repositories = manifest.repositories.map { it.url },
+                artifacts = lockedArtifacts,
+            )
+        return ResolvedGraph(
+            lock = lock,
+            artifacts = resolvedArtifacts,
+            localProjects = localProjects,
+        )
+    }
+
+    private fun isExcluded(group: String, artifact: String, excludes: Set<String>): Boolean =
+        excludes.isNotEmpty() &&
+            ("$group:$artifact" in excludes ||
+                "$group:*" in excludes ||
+                "*:$artifact" in excludes ||
+                "*:*" in excludes)
+
+    private fun tryResolveFromLock(
+        lock: CrowLock,
+        query: ResolutionQuery,
+        localProjects: List<File>,
+        rootRequests: List<ModuleDep>,
+        allowDownload: Boolean,
+    ): ResolvedGraph? {
+        if (rootRequests.isEmpty()) {
+            return ResolvedGraph(
+                lock = lock,
+                artifacts = emptyList(),
+                localProjects = localProjects,
+            )
+        }
+        if (lock.artifacts.isEmpty()) return null
+
+        // Index locked entries for this variant by group:artifact.
+        val lockedByGa = LinkedHashMap<String, Pair<String, LockedArtifact>>()
+        for (gav in lock.artifacts.keys.sorted()) {
+            val art = lock.artifacts.getValue(gav)
+            if (query.variantKey !in art.variants) continue
+            val parts = gav.split(':')
+            if (parts.size != 3) return null
+            val ga = "${parts[0]}:${parts[1]}"
+            val existing = lockedByGa[ga]
+            if (
+                existing == null ||
+                    compareVersions(parts[2], existing.first.substringAfterLast(':')) > 0
+            ) {
+                lockedByGa[ga] = gav to art
+            }
+        }
+
+        // Walk ONLY the transitive closure reachable from rootRequests so extra artifacts recorded
+        // by another invocation (such as debug hot-reload's crow-live-android) never leak into
+        // builds that did not request them (such as --release).
+        val reachableGavs = LinkedHashSet<String>()
+        val bfs = ArrayDeque<String>()
+        for (req in rootRequests) {
+            val reqGa = "${req.group}:${req.artifact}"
+            val (gav, _) = lockedByGa[reqGa] ?: return null
+            val lockedVer = gav.substringAfterLast(':')
+            if (req.version != null && compareVersions(lockedVer, req.version) < 0) {
+                return null
+            }
+            if (reachableGavs.add(gav)) bfs.addLast(gav)
+        }
+        while (bfs.isNotEmpty()) {
+            val gav = bfs.removeFirst()
+            val variant = lock.artifacts[gav]?.variants?.get(query.variantKey) ?: return null
+            for (depGav in variant.dependencies) {
+                val depArt = lock.artifacts[depGav]
+                if (depArt != null && query.variantKey in depArt.variants) {
+                    if (reachableGavs.add(depGav)) bfs.addLast(depGav)
+                } else {
+                    val depGa = depGav.substringBeforeLast(':')
+                    val matched = lockedByGa[depGa] ?: return null
+                    if (reachableGavs.add(matched.first)) bfs.addLast(matched.first)
+                }
+            }
+        }
+
+        val resolved = ArrayList<ResolvedArtifact>(reachableGavs.size)
+        for (gav in reachableGavs.sorted()) {
+            val art = lock.artifacts.getValue(gav)
+            val variant = art.variants[query.variantKey] ?: return null
+            val safeSha = validateSha256(variant.sha256)
+            val fileName = validateCacheFileName(variant.url.substringAfterLast('/'))
+            val cached = File(cacheDir, "artifacts/$safeSha/$fileName")
+            // A local (mavenLocal or directory) artifact republished under the same version has new
+            // bytes at the same URL: fall back to full resolution rather than serve the stale copy.
+            if (variant.url.startsWith("file:")) {
+                val source = fileFromFileUrl(variant.url)
+                if (
+                    !source.isFile || !CrowLock.sha256Hex(source).equals(safeSha, ignoreCase = true)
+                )
+                    return null
+            }
+            val localFile =
+                if (cached.isFile) {
+                    val actualSha = CrowLock.sha256Hex(cached)
+                    if (!actualSha.equals(safeSha, ignoreCase = true)) {
+                        throw DependencyResolutionException(
+                            "Checksum mismatch for cached artifact $gav ($fileName): expected $safeSha, actual $actualSha"
+                        )
+                    }
+                    cached
+                } else if (allowDownload) {
+                    fetchArtifactFile(variant.url, fileName, expectedSha256 = safeSha).first
+                } else {
+                    return null
+                }
+            val parts = gav.split(':')
+            if (parts.size != 3) return null
+            val unpacked =
+                if (variant.packaging.equals("aar", ignoreCase = true)) {
+                    AarUnpacker.unpack(gav, localFile, safeSha, cacheDir)
+                } else {
+                    null
+                }
+            resolved +=
+                ResolvedArtifact(
+                    group = parts[0],
+                    artifact = parts[1],
+                    version = parts[2],
+                    packaging = variant.packaging,
+                    url = variant.url,
+                    sha256 = safeSha,
+                    localFile = localFile,
+                    metadataKind = art.metadata,
+                    dependencies = variant.dependencies,
+                    unpackedAar = unpacked,
+                )
+        }
+        return ResolvedGraph(lock = lock, artifacts = resolved, localProjects = localProjects)
+    }
+
+    private fun loadBomConstraints(
+        group: String,
+        artifact: String,
+        version: String,
+        repositories: List<RepositorySpec>,
+        projectDir: File? = null,
+        visitedPoms: Set<String> = emptySet(),
+    ): Map<String, String> {
+        val bomGav = "$group:$artifact:$version"
+        if (bomGav in visitedPoms || visitedPoms.size >= 32) return emptyMap()
+        val nextVisited = visitedPoms + bomGav
+        val out = LinkedHashMap<String, String>()
+        val relBase = mavenRelativeBase(group, artifact, version)
+        // 1. Try .module dependencyConstraints first
+        val modFetch =
+            fetchFirstBytes(repositories, "$relBase/$artifact-$version.module", projectDir)
+        if (modFetch != null) {
+            val root =
+                JsoncParser.parseObject(
+                    modFetch.second.decodeToString(),
+                    "$artifact-$version.module",
+                )
+            val variants = (root.entries["variants"] as? ConfigNode.ArrayNode)?.elements.orEmpty()
+            for (vNode in variants) {
+                val obj = vNode as? ConfigNode.ObjectNode ?: continue
+                val constraints =
+                    (obj.entries["dependencyConstraints"] as? ConfigNode.ArrayNode)
+                        ?.elements
+                        .orEmpty()
+                for (cNode in constraints) {
+                    val cObj = cNode as? ConfigNode.ObjectNode ?: continue
+                    val g = (cObj.entries["group"] as? ConfigNode.StringNode)?.value ?: continue
+                    val m = (cObj.entries["module"] as? ConfigNode.StringNode)?.value ?: continue
+                    val v = extractModuleVersion(cObj.entries["version"]) ?: continue
+                    out["$g:$m"] = v
+                }
+            }
+            if (out.isNotEmpty()) return out
+        }
+        // 2. Fall back to .pom dependencyManagement
+        val pomFetch = fetchFirstBytes(repositories, "$relBase/$artifact-$version.pom", projectDir)
+        if (pomFetch != null) {
+            val pom =
+                parsePom(pomFetch.second.decodeToString(), repositories, nextVisited, projectDir)
+            out.putAll(pom.bomConstraints)
+        }
+        return out
+    }
+
+    private fun resolveMetadata(
+        group: String,
+        artifact: String,
+        version: String,
+        repositories: List<RepositorySpec>,
+        query: ResolutionQuery,
+        projectDir: File? = null,
+        depth: Int = 0,
+    ): ParsedMetadata {
+        if (depth > 4) {
+            throw DependencyResolutionException(
+                "Exceeded Gradle Module Metadata redirect depth for $group:$artifact:$version"
+            )
+        }
+        val relBase = mavenRelativeBase(group, artifact, version)
+
+        // 1. Try Gradle Module Metadata (.module JSON v1.1) first.
+        val modFetch =
+            fetchFirstBytes(repositories, "$relBase/$artifact-$version.module", projectDir)
+        if (modFetch != null) {
+            val (repoBaseUrl, bytes) = modFetch
+            val root = JsoncParser.parseObject(bytes.decodeToString(), "$artifact-$version.module")
+            val variants = parseModuleVariants(root)
+            val best = selectBestVariant(variants, query)
+            if (best != null) {
+                if (
+                    best.availableAtGroup != null &&
+                        best.availableAtModule != null &&
+                        best.availableAtVersion != null
+                ) {
+                    return resolveMetadata(
+                        group = best.availableAtGroup,
+                        artifact = best.availableAtModule,
+                        version = best.availableAtVersion,
+                        repositories = repositories,
+                        query = query,
+                        projectDir = projectDir,
+                        depth = depth + 1,
+                    )
+                }
+                val primaryFile =
+                    best.files.firstOrNull { (name, _) ->
+                        name.endsWith(".aar") || name.endsWith(".jar") || name.endsWith(".klib")
+                    } ?: best.files.firstOrNull()
+                val artifactUrl = primaryFile?.let { (_, relUrl) ->
+                    joinUrl(repoBaseUrl, "$relBase/$relUrl")
+                }
+                val packaging =
+                    primaryFile?.first?.substringAfterLast('.', missingDelimiterValue = "jar")
+                        ?: "jar"
+                return ParsedMetadata(
+                    kind = "module",
+                    packaging = packaging,
+                    artifactUrl = artifactUrl,
+                    artifactFileName = primaryFile?.first,
+                    dependencies = best.dependencies,
+                    bomConstraints = emptyMap(),
+                )
+            }
+        }
+
+        // 2. Fallback to Maven POM (.pom XML).
+        val pomFetch =
+            fetchFirstBytes(repositories, "$relBase/$artifact-$version.pom", projectDir)
+                ?: throw DependencyResolutionException(
+                    "Could not find $group:$artifact:$version (.module or .pom) in repositories: ${repositories.joinToString { it.url }}"
+                )
+        val (repoBaseUrl, pomBytes) = pomFetch
+        val pom = parsePom(pomBytes.decodeToString(), repositories, emptySet(), projectDir)
+        val ext =
+            when (pom.packaging.lowercase()) {
+                "pom" -> null
+                "aar" -> "aar"
+                "bundle",
+                "jar",
+                "" -> "jar"
+                else -> pom.packaging
+            }
+        val fileName = ext?.let { "$artifact-$version.$it" }
+        val artifactUrl = fileName?.let { joinUrl(repoBaseUrl, "$relBase/$it") }
+        return pom.copy(
+            artifactUrl = artifactUrl,
+            artifactFileName = fileName,
+        )
+    }
+
+    private fun parseModuleVariants(root: ConfigNode.ObjectNode): List<ParsedModuleVariant> {
+        val rawVariants = (root.entries["variants"] as? ConfigNode.ArrayNode)?.elements.orEmpty()
+        val out = ArrayList<ParsedModuleVariant>(rawVariants.size)
+        for (vNode in rawVariants) {
+            val obj = vNode as? ConfigNode.ObjectNode ?: continue
+            val name = (obj.entries["name"] as? ConfigNode.StringNode)?.value ?: continue
+            val attrs = LinkedHashMap<String, String>()
+            val attrsObj = obj.entries["attributes"] as? ConfigNode.ObjectNode
+            if (attrsObj != null) {
+                for ((k, v) in attrsObj.entries) {
+                    val s =
+                        when (v) {
+                            is ConfigNode.StringNode -> v.value
+                            is ConfigNode.IntNode -> v.value.toString()
+                            is ConfigNode.BoolNode -> v.value.toString()
+                            else -> null
+                        }
+                    if (s != null) attrs[k] = s
+                }
+            }
+            val files = ArrayList<Pair<String, String>>()
+            val filesArr = (obj.entries["files"] as? ConfigNode.ArrayNode)?.elements.orEmpty()
+            for (fNode in filesArr) {
+                val fObj = fNode as? ConfigNode.ObjectNode ?: continue
+                val fName = (fObj.entries["name"] as? ConfigNode.StringNode)?.value ?: continue
+                val fUrl = (fObj.entries["url"] as? ConfigNode.StringNode)?.value ?: fName
+                files += fName to fUrl
+            }
+            val deps = ArrayList<ModuleDep>()
+            val depsArr = (obj.entries["dependencies"] as? ConfigNode.ArrayNode)?.elements.orEmpty()
+            for (dNode in depsArr) {
+                val dObj = dNode as? ConfigNode.ObjectNode ?: continue
+                val g = (dObj.entries["group"] as? ConfigNode.StringNode)?.value ?: continue
+                val m = (dObj.entries["module"] as? ConfigNode.StringNode)?.value ?: continue
+                val v = extractModuleVersion(dObj.entries["version"])
+                val excludes = HashSet<String>()
+                val exArr = (dObj.entries["excludes"] as? ConfigNode.ArrayNode)?.elements.orEmpty()
+                for (eNode in exArr) {
+                    val eObj = eNode as? ConfigNode.ObjectNode ?: continue
+                    val eg = (eObj.entries["group"] as? ConfigNode.StringNode)?.value ?: "*"
+                    val em = (eObj.entries["module"] as? ConfigNode.StringNode)?.value ?: "*"
+                    excludes += "$eg:$em"
+                }
+                deps += ModuleDep(g, m, v, excludes)
+            }
+            val avail = obj.entries["available-at"] as? ConfigNode.ObjectNode
+            out +=
+                ParsedModuleVariant(
+                    name = name,
+                    attributes = attrs,
+                    files = files,
+                    dependencies = deps,
+                    availableAtUrl = (avail?.entries?.get("url") as? ConfigNode.StringNode)?.value,
+                    availableAtGroup =
+                        (avail?.entries?.get("group") as? ConfigNode.StringNode)?.value,
+                    availableAtModule =
+                        (avail?.entries?.get("module") as? ConfigNode.StringNode)?.value,
+                    availableAtVersion =
+                        (avail?.entries?.get("version") as? ConfigNode.StringNode)?.value,
+                )
+        }
+        return out
+    }
+
+    private fun selectBestVariant(
+        variants: List<ParsedModuleVariant>,
+        query: ResolutionQuery,
+    ): ParsedModuleVariant? {
+        var best: ParsedModuleVariant? = null
+        var bestScore = Int.MIN_VALUE
+
+        for (v in variants) {
+            // Skip documentation/sources/platform-only variants when looking for binaries.
+            val category = v.attributes["org.gradle.category"]
+            if (category == "documentation" || category == "verification") continue
+            val usage = v.attributes["org.gradle.usage"]
+            val platform = v.attributes["org.jetbrains.kotlin.platform.type"]
+            val jvmEnv = v.attributes["org.gradle.jvm.environment"]
+            val nativeTarget = v.attributes["org.jetbrains.kotlin.native.target"]
+
+            // Reject incompatible explicit platform or native target.
+            if (platform != null && platform !in query.preferredPlatforms) continue
+            if (query.nativeTarget != null) {
+                if (nativeTarget != null && nativeTarget != query.nativeTarget) continue
+            } else if (nativeTarget != null) {
+                continue
+            }
+            if (usage != null && usage !in query.preferredUsages) continue
+
+            var score = 0
+            if (usage != null) {
+                val idx = query.preferredUsages.indexOf(usage)
+                if (idx >= 0) score += (query.preferredUsages.size - idx) * 100
+            }
+            if (platform != null) {
+                val idx = query.preferredPlatforms.indexOf(platform)
+                if (idx >= 0) score += (query.preferredPlatforms.size - idx) * 80
+            }
+            if (jvmEnv != null && query.preferredJvmEnvironments.isNotEmpty()) {
+                val idx = query.preferredJvmEnvironments.indexOf(jvmEnv)
+                if (idx >= 0) {
+                    score += (query.preferredJvmEnvironments.size - idx) * 50
+                } else {
+                    score -= 40
+                }
+            }
+            if (query.nativeTarget != null && nativeTarget == query.nativeTarget) {
+                score += 200
+            }
+            // Prefer release buildType on Android when both debug/release exist.
+            val buildType = v.attributes["com.android.build.api.attributes.BuildTypeAttr"]
+            if (buildType == "release") score += 20
+            if (v.files.isNotEmpty() || v.availableAtModule != null) score += 10
+
+            if (score > bestScore) {
+                bestScore = score
+                best = v
+            }
+        }
+        return best
+    }
+
+    private fun extractModuleVersion(node: ConfigNode?): String? =
+        when (node) {
+            is ConfigNode.StringNode -> node.value
+            is ConfigNode.ObjectNode -> {
+                (node.entries["requires"] as? ConfigNode.StringNode)?.value
+                    ?: (node.entries["strictly"] as? ConfigNode.StringNode)?.value
+                    ?: (node.entries["prefers"] as? ConfigNode.StringNode)?.value
+            }
+            else -> null
+        }
+
+    private fun parsePom(
+        xmlText: String,
+        repositories: List<RepositorySpec>,
+        visitedParents: Set<String> = emptySet(),
+        projectDir: File? = null,
+    ): ParsedMetadata {
+        val dbf =
+            DocumentBuilderFactory.newInstance().apply {
+                isNamespaceAware = false
+                // Disable external entities for safe XML parsing.
+                runCatching {
+                    setFeature("http://apache.org/xml/features/disallow-doctype-decl", true)
+                }
+            }
+        val doc = dbf.newDocumentBuilder().parse(ByteArrayInputStream(xmlText.encodeToByteArray()))
+        val root = doc.documentElement
+
+        val props = HashMap<String, String>()
+        val parentBomConstraints = LinkedHashMap<String, String>()
+        val bomConstraints = LinkedHashMap<String, String>()
+
+        val rawGroupId = childText(root, "groupId")
+        val rawArtifactId = childText(root, "artifactId")
+        val rawVersion = childText(root, "version")
+        val selfGav =
+            if (rawGroupId != null && rawArtifactId != null && rawVersion != null) {
+                "$rawGroupId:$rawArtifactId:$rawVersion"
+            } else {
+                null
+            }
+        val nextVisited = if (selfGav != null) visitedParents + selfGav else visitedParents
+
+        // Resolve <parent> if present to inherit properties & dependencyManagement (with cycle
+        // guard).
+        val parentEl = firstChildElement(root, "parent")
+        if (parentEl != null) {
+            val pg = childText(parentEl, "groupId")
+            val pa = childText(parentEl, "artifactId")
+            val pv = childText(parentEl, "version")
+            if (pg != null && pa != null && pv != null) {
+                val parentGav = "$pg:$pa:$pv"
+                if (parentGav !in nextVisited && nextVisited.size < 32) {
+                    val parentRel = "${mavenRelativeBase(pg, pa, pv)}/$pa-$pv.pom"
+                    val parentFetch = fetchFirstBytes(repositories, parentRel, projectDir)
+                    if (parentFetch != null) {
+                        val parentParsed =
+                            parsePom(
+                                parentFetch.second.decodeToString(),
+                                repositories,
+                                nextVisited + parentGav,
+                                projectDir,
+                            )
+                        props.putAll(parentParsed.properties)
+                        parentBomConstraints.putAll(parentParsed.bomConstraints)
+                    }
+                }
+                props["project.parent.groupId"] = pg
+                props["project.parent.artifactId"] = pa
+                props["project.parent.version"] = pv
+            }
+        }
+
+        val groupId = rawGroupId ?: props["project.parent.groupId"].orEmpty()
+        val artifactId = rawArtifactId.orEmpty()
+        val version = rawVersion ?: props["project.parent.version"].orEmpty()
+        val packaging = childText(root, "packaging")?.trim()?.ifEmpty { "jar" } ?: "jar"
+
+        props["project.groupId"] = groupId
+        props["project.artifactId"] = artifactId
+        props["project.version"] = version
+        props["pom.groupId"] = groupId
+        props["pom.artifactId"] = artifactId
+        props["pom.version"] = version
+
+        val propertiesEl = firstChildElement(root, "properties")
+        if (propertiesEl != null) {
+            val children = propertiesEl.childNodes
+            for (i in 0 until children.length) {
+                val n = children.item(i)
+                if (n is Element) {
+                    props[n.tagName] = n.textContent.trim()
+                }
+            }
+        }
+
+        fun subst(raw: String?): String? {
+            if (raw == null) return null
+            var cur = raw.trim()
+            repeat(4) {
+                val next =
+                    Regex("""\$\{([^}]+)\}""").replace(cur) { m ->
+                        props[m.groupValues[1]] ?: m.value
+                    }
+                if (next == cur) return cur
+                cur = next
+            }
+            return cur
+        }
+
+        val dmEl = firstChildElement(root, "dependencyManagement")
+        val dmDepsEl = dmEl?.let { firstChildElement(it, "dependencies") }
+        if (dmDepsEl != null) {
+            for (depEl in childElements(dmDepsEl, "dependency")) {
+                val dg = subst(childText(depEl, "groupId")) ?: continue
+                val da = subst(childText(depEl, "artifactId")) ?: continue
+                val dv = subst(childText(depEl, "version")) ?: continue
+                val scope = subst(childText(depEl, "scope"))?.lowercase()
+                val type = subst(childText(depEl, "type"))?.lowercase()
+                if (scope == "import" && type == "pom") {
+                    for ((k, v) in
+                        loadBomConstraints(dg, da, dv, repositories, projectDir, nextVisited)) {
+                        bomConstraints.putIfAbsent(k, v)
+                    }
+                } else {
+                    bomConstraints.putIfAbsent("$dg:$da", dv)
+                }
+            }
+        }
+        // Parent POM dependencyManagement applies only where this POM did not declare or import
+        // one.
+        for ((k, v) in parentBomConstraints) {
+            bomConstraints.putIfAbsent(k, v)
+        }
+
+        val deps = ArrayList<ModuleDep>()
+        val depsEl = firstChildElement(root, "dependencies")
+        if (depsEl != null) {
+            for (depEl in childElements(depsEl, "dependency")) {
+                val scope = subst(childText(depEl, "scope"))?.lowercase() ?: "compile"
+                if (scope != "compile" && scope != "runtime") continue
+                val optional =
+                    subst(childText(depEl, "optional"))?.equals("true", ignoreCase = true) == true
+                if (optional) continue
+                val dg = subst(childText(depEl, "groupId")) ?: continue
+                val da = subst(childText(depEl, "artifactId")) ?: continue
+                val dv = subst(childText(depEl, "version")) ?: bomConstraints["$dg:$da"]
+                val excludes = HashSet<String>()
+                val exEl = firstChildElement(depEl, "exclusions")
+                if (exEl != null) {
+                    for (e in childElements(exEl, "exclusion")) {
+                        val eg = subst(childText(e, "groupId")) ?: "*"
+                        val ea = subst(childText(e, "artifactId")) ?: "*"
+                        excludes += "$eg:$ea"
+                    }
+                }
+                deps += ModuleDep(dg, da, dv, excludes)
+            }
+        }
+
+        return ParsedMetadata(
+            kind = "pom",
+            packaging = packaging,
+            artifactUrl = null,
+            artifactFileName = null,
+            dependencies = deps,
+            bomConstraints = bomConstraints,
+            properties = props,
+        )
+    }
+
+    private fun fetchFirstBytes(
+        repositories: List<RepositorySpec>,
+        relativePath: String,
+        projectDir: File? = null,
+    ): Pair<String, ByteArray>? {
+        for (repo in repositories) {
+            val base = resolveRepoBase(repo, projectDir)
+            val bytes =
+                try {
+                    readFromRepo(base, relativePath)
+                } catch (_: IOException) {
+                    null
+                }
+            if (bytes != null) return base to bytes
+        }
+        return null
+    }
+
+    private fun resolveRepoBase(repo: RepositorySpec, projectDir: File? = null): String {
+        val raw = repo.url.trim()
+        return if (raw.equals("mavenLocal", ignoreCase = true)) {
+            mavenLocalDir.toURI().toString().trimEnd('/')
+        } else if (raw.startsWith("http://") || raw.startsWith("https://")) {
+            raw.trimEnd('/')
+        } else if (raw.startsWith("file:")) {
+            fileFromFileUrl(raw).toURI().toString().trimEnd('/')
+        } else {
+            val f = File(raw)
+            val resolved = if (f.isAbsolute || projectDir == null) f else File(projectDir, raw)
+            resolved.canonicalFile.toURI().toString().trimEnd('/')
+        }
+    }
+
+    private fun fileFromFileUrl(url: String): File =
+        try {
+            File(URI(url))
+        } catch (_: URISyntaxException) {
+            val stripped = url.removePrefix("file://").removePrefix("file:")
+            File(URLDecoder.decode(stripped, Charsets.UTF_8))
+        }
+
+    private fun readFromRepo(baseUrl: String, relativePath: String): ByteArray? {
+        val fullUrl = joinUrl(baseUrl, relativePath)
+        if (fullUrl.startsWith("file:")) {
+            val f = fileFromFileUrl(fullUrl)
+            return if (f.isFile) f.readBytes() else null
+        }
+        // Check metadata disk cache for HTTP repositories.
+        val cacheKey = CrowLock.sha256Hex(fullUrl.encodeToByteArray())
+        val metaCacheFile = File(cacheDir, "meta/$cacheKey")
+        if (metaCacheFile.isFile) return metaCacheFile.readBytes()
+
+        val resp = httpGet(fullUrl, headerTimeout = Duration.ofSeconds(30))
+        if (resp.statusCode() == 200) {
+            val body = resp.body()
+            writeBytesAtomically(metaCacheFile, body)
+            return body
+        }
+        return null
+    }
+
+    /**
+     * Downloads [url] into the cache as [fileName] unless it's already there, failing unless its
+     * SHA-256 is [sha256]: for pinned tools such as [crow.build.android.R8Toolchain].
+     */
+    internal fun fetchVerified(url: String, fileName: String, sha256: String): File =
+        fetchArtifactFile(url, fileName, sha256).first
+
+    /**
+     * The cached copy of remote [url] pinned to [lockedSha256] by crow.lock, or `null` to download
+     * it.
+     */
+    private fun cachedRemoteArtifact(
+        url: String,
+        fileName: String,
+        lockedSha256: String?,
+    ): Pair<File, String>? {
+        if (lockedSha256 == null) return null
+        val sha = runCatching { validateSha256(lockedSha256) }.getOrNull() ?: return null
+        val cached = File(cacheDir, "artifacts/$sha/${validateCacheFileName(fileName)}")
+        if (!cached.isFile) return null
+        return if (CrowLock.sha256Hex(cached).equals(sha, ignoreCase = true)) cached to sha
+        else null
+    }
+
+    private fun fetchArtifactFile(
+        url: String,
+        fileName: String,
+        expectedSha256: String?,
+    ): Pair<File, String> {
+        val safeFileName = validateCacheFileName(fileName)
+        val normalizedExpected = expectedSha256?.let { validateSha256(it) }
+        if (normalizedExpected != null) {
+            val cached = File(cacheDir, "artifacts/$normalizedExpected/$safeFileName")
+            if (cached.isFile) {
+                val actual = CrowLock.sha256Hex(cached)
+                if (actual.equals(normalizedExpected, ignoreCase = true)) {
+                    return cached to actual
+                }
+                throw DependencyResolutionException(
+                    "Checksum mismatch for $safeFileName: expected $normalizedExpected, actual $actual"
+                )
+            }
+        }
+
+        val bytes =
+            if (url.startsWith("file:")) {
+                val f = fileFromFileUrl(url)
+                if (!f.isFile) throw DependencyResolutionException("Artifact not found at $url")
+                f.readBytes()
+            } else {
+                val resp = httpGet(url, headerTimeout = Duration.ofSeconds(60))
+                if (resp.statusCode() != 200) {
+                    throw DependencyResolutionException(
+                        "HTTP ${resp.statusCode()} fetching artifact $url"
+                    )
+                }
+                resp.body()
+            }
+
+        val sha256 = validateSha256(CrowLock.sha256Hex(bytes))
+        if (normalizedExpected != null && !sha256.equals(normalizedExpected, ignoreCase = true)) {
+            throw DependencyResolutionException(
+                "Checksum mismatch for downloaded $url: expected $normalizedExpected, actual $sha256"
+            )
+        }
+        val dest = File(cacheDir, "artifacts/$sha256/$safeFileName")
+        if (!dest.isFile) {
+            writeBytesAtomically(dest, bytes)
+        }
+        return dest to sha256
+    }
+
+    /**
+     * GETs [url] into memory, retrying transient failures after each of [retryDelays]. The last
+     * attempt's response or failure is what the caller sees, so a 404 or a persistent stall still
+     * fails the build with its own message.
+     */
+    private fun httpGet(url: String, headerTimeout: Duration): HttpResponse<ByteArray> {
+        for (delay in retryDelays) {
+            BuildCancellation.checkCancelled()
+            try {
+                val resp = httpGetOnce(url, headerTimeout)
+                if (resp.statusCode() !in RETRYABLE_STATUSES) return resp
+            } catch (_: StalledDownloadException) {
+                // Retried below.
+            } catch (_: IOException) {
+                // Connection reset, refused, or header timeout: retried below.
+            }
+            try {
+                Thread.sleep(delay.toMillis())
+            } catch (e: InterruptedException) {
+                if (BuildCancellation.isCancelled()) {
+                    throw BuildCancelledException()
+                }
+                Thread.currentThread().interrupt()
+                throw e
+            }
+        }
+        BuildCancellation.checkCancelled()
+        return try {
+            httpGetOnce(url, headerTimeout)
+        } catch (e: StalledDownloadException) {
+            throw DependencyResolutionException(
+                "${e.message} Tried ${retryDelays.size + 1} times; check the network and retry."
+            )
+        }
+    }
+
+    /**
+     * Thrown by [httpGetOnce] when a body stops arriving; a [DependencyResolutionException] for
+     * callers.
+     */
+    private class StalledDownloadException(message: String) : RuntimeException(message)
+
+    /**
+     * One GET of [url] into memory. [headerTimeout] bounds the wait for the response headers; after
+     * that the body fails once it has gone [bodyStallTimeout] without new bytes.
+     */
+    private fun httpGetOnce(url: String, headerTimeout: Duration): HttpResponse<ByteArray> {
+        BuildCancellation.checkCancelled()
+        val req =
+            HttpRequest.newBuilder(URI(url))
+                .timeout(headerTimeout)
+                .header("User-Agent", "crow-build/${CrowVersion.CURRENT}")
+                .GET()
+                .build()
+        // NO_PROGRESS until the headers arrive: before that, headerTimeout is in charge.
+        val lastProgress = AtomicLong(NO_PROGRESS)
+        val bodyRef = AtomicReference<ProgressBody?>(null)
+        val future =
+            httpClient.sendAsync(req) { _ ->
+                lastProgress.set(System.nanoTime())
+                ProgressBody(HttpResponse.BodySubscribers.ofByteArray(), lastProgress).also {
+                    bodyRef.set(it)
+                }
+            }
+        val job = BuildCancellation.currentJob()
+        val cancelHook = Runnable {
+            bodyRef.get()?.cancel()
+            future.cancel(true)
+        }
+        job?.registerCancelHook(cancelHook)
+        val stallNanos = bodyStallTimeout.toNanos()
+        val pollMillis = (bodyStallTimeout.toMillis() / 4).coerceIn(10L, 1_000L)
+        try {
+            while (true) {
+                BuildCancellation.checkCancelled()
+                try {
+                    return future.get(pollMillis, TimeUnit.MILLISECONDS)
+                } catch (_: TimeoutException) {
+                    val since = lastProgress.get()
+                    if (since != NO_PROGRESS && System.nanoTime() - since > stallNanos) {
+                        bodyRef.get()?.cancel()
+                        future.cancel(true)
+                        throw StalledDownloadException(
+                            "Download stalled: no data for ${bodyStallTimeout.seconds} s from $url."
+                        )
+                    }
+                } catch (e: InterruptedException) {
+                    bodyRef.get()?.cancel()
+                    future.cancel(true)
+                    if (BuildCancellation.isCancelled()) {
+                        throw BuildCancelledException()
+                    }
+                    Thread.currentThread().interrupt()
+                    throw e
+                } catch (e: java.util.concurrent.CancellationException) {
+                    if (BuildCancellation.isCancelled()) {
+                        throw BuildCancelledException()
+                    }
+                    throw IOException("GET $url cancelled", e)
+                } catch (e: ExecutionException) {
+                    if (BuildCancellation.isCancelled()) {
+                        throw BuildCancelledException()
+                    }
+                    // Rethrow what httpClient.send would have thrown, so callers' handling is
+                    // unchanged.
+                    throw when (val cause = e.cause) {
+                        is IOException,
+                        is RuntimeException -> cause
+                        else -> IOException("GET $url failed: ${cause?.message}", cause ?: e)
+                    }
+                }
+            }
+        } finally {
+            job?.unregisterCancelHook(cancelHook)
+        }
+    }
+
+    /**
+     * Forwards to [inner], stamping [lastProgress] on every chunk so [httpGet] can spot a stall.
+     */
+    private class ProgressBody(
+        private val inner: HttpResponse.BodySubscriber<ByteArray>,
+        private val lastProgress: AtomicLong,
+    ) : HttpResponse.BodySubscriber<ByteArray> {
+        @Volatile private var subscription: Flow.Subscription? = null
+
+        fun cancel() {
+            subscription?.cancel()
+        }
+
+        override fun getBody(): CompletionStage<ByteArray> = inner.body
+
+        override fun onSubscribe(subscription: Flow.Subscription) {
+            this.subscription = subscription
+            inner.onSubscribe(subscription)
+        }
+
+        override fun onNext(item: List<ByteBuffer>) {
+            lastProgress.set(System.nanoTime())
+            inner.onNext(item)
+        }
+
+        override fun onError(throwable: Throwable) = inner.onError(throwable)
+
+        override fun onComplete() = inner.onComplete()
+    }
+
+    private fun writeBytesAtomically(dest: File, bytes: ByteArray) {
+        val parent = dest.absoluteFile.parentFile
+        parent?.mkdirs()
+        val tmp =
+            File(
+                parent ?: File("."),
+                "${dest.name}.tmp-${ProcessHandle.current().pid()}-${System.nanoTime()}",
+            )
+        try {
+            tmp.writeBytes(bytes)
+            try {
+                Files.move(
+                    tmp.toPath(),
+                    dest.toPath(),
+                    StandardCopyOption.REPLACE_EXISTING,
+                    StandardCopyOption.ATOMIC_MOVE,
+                )
+            } catch (_: AtomicMoveNotSupportedException) {
+                Files.move(tmp.toPath(), dest.toPath(), StandardCopyOption.REPLACE_EXISTING)
+            }
+        } finally {
+            if (tmp.exists()) runCatching { tmp.delete() }
+        }
+    }
+
+    private fun mavenRelativeBase(group: String, artifact: String, version: String): String =
+        "${group.replace('.', '/')}/$artifact/$version"
+
+    private fun joinUrl(base: String, rel: String): String =
+        "${base.trimEnd('/')}/${rel.trimStart('/')}"
+
+    private fun splitGa(coord: String): Pair<String, String> {
+        val idx = coord.indexOf(':')
+        if (idx <= 0 || idx == coord.lastIndex) {
+            throw DependencyResolutionException(
+                "Invalid Maven coordinate '$coord' (expected 'group:artifact')"
+            )
+        }
+        return coord.substring(0, idx) to coord.substring(idx + 1)
+    }
+
+    private fun firstChildElement(parent: Element, name: String): Element? {
+        val list = parent.childNodes
+        for (i in 0 until list.length) {
+            val n = list.item(i)
+            if (n is Element && n.tagName == name) return n
+        }
+        return null
+    }
+
+    private fun childElements(parent: Element, name: String): List<Element> {
+        val out = ArrayList<Element>()
+        val list = parent.childNodes
+        for (i in 0 until list.length) {
+            val n = list.item(i)
+            if (n is Element && n.tagName == name) out += n
+        }
+        return out
+    }
+
+    private fun childText(parent: Element, name: String): String? =
+        firstChildElement(parent, name)?.textContent?.trim()?.takeIf { it.isNotEmpty() }
+
+    public companion object {
+        /**
+         * [httpGet]'s "headers not here yet" marker; never a real [System.nanoTime] reading in
+         * practice.
+         */
+        private const val NO_PROGRESS: Long = Long.MIN_VALUE
+
+        /**
+         * Responses worth another try: request timeout, rate limiting, and server-side failures.
+         */
+        private val RETRYABLE_STATUSES: Set<Int> = setOf(408, 429, 500, 502, 503, 504)
+
+        private val SHA256_REGEX = Regex("""^[0-9a-fA-F]{64}$""")
+
+        internal fun validateSha256(sha256: String): String {
+            if (!SHA256_REGEX.matches(sha256)) {
+                throw DependencyResolutionException(
+                    "Invalid SHA-256 digest '$sha256' (expected 64 hexadecimal characters)"
+                )
+            }
+            return sha256.lowercase()
+        }
+
+        internal fun validateCacheFileName(fileName: String): String {
+            if (
+                fileName.isEmpty() ||
+                    fileName == "." ||
+                    fileName == ".." ||
+                    '/' in fileName ||
+                    '\\' in fileName ||
+                    ".." in fileName ||
+                    '\u0000' in fileName
+            ) {
+                throw DependencyResolutionException("Unsafe artifact file name '$fileName'")
+            }
+            return fileName
+        }
+
+        /**
+         * Default global Crow artifact & metadata cache directory (`$CROW_HOME/cache`, else
+         * `~/.crow/cache`).
+         */
+        public fun defaultCacheDir(): File = File(DaemonDiscovery.defaultCrowHome(), "cache")
+
+        /**
+         * Compares two Maven / semantic versions for Gradle-compatible highest-version mediation.
+         */
+        public fun compareVersions(a: String, b: String): Int {
+            if (a == b) return 0
+            val pa = tokenizeVersion(a)
+            val pb = tokenizeVersion(b)
+            val max = maxOf(pa.size, pb.size)
+            for (i in 0 until max) {
+                val sa = pa.getOrNull(i)
+                val sb = pb.getOrNull(i)
+                if (sa == sb) continue
+                if (sa == null) return if (isQualifier(sb)) 1 else -1
+                if (sb == null) return if (isQualifier(sa)) -1 else 1
+                val na = sa.toLongOrNull()
+                val nb = sb.toLongOrNull()
+                val cmp =
+                    when {
+                        na != null && nb != null -> na.compareTo(nb)
+                        na != null -> 1
+                        nb != null -> -1
+                        else ->
+                            qualifierRank(sa).compareTo(qualifierRank(sb)).takeIf { it != 0 }
+                                ?: sa.lowercase().compareTo(sb.lowercase()).takeIf { it != 0 }
+                                ?: sa.compareTo(sb)
+                    }
+                if (cmp != 0) return cmp
+            }
+            return 0
+        }
+
+        private fun tokenizeVersion(version: String): List<String> {
+            val tokens = ArrayList<String>()
+            val cur = StringBuilder()
+            var lastWasDigit: Boolean? = null
+            for (ch in version) {
+                if (ch == '.' || ch == '-' || ch == '_') {
+                    if (cur.isNotEmpty()) {
+                        tokens += cur.toString()
+                        cur.setLength(0)
+                    }
+                    lastWasDigit = null
+                    continue
+                }
+                val isDigit = ch in '0'..'9'
+                if (lastWasDigit != null && lastWasDigit != isDigit && cur.isNotEmpty()) {
+                    tokens += cur.toString()
+                    cur.setLength(0)
+                }
+                cur.append(ch)
+                lastWasDigit = isDigit
+            }
+            if (cur.isNotEmpty()) tokens += cur.toString()
+            return tokens
+        }
+
+        private fun isQualifier(token: String?): Boolean =
+            token != null && token.toLongOrNull() == null
+
+        private fun qualifierRank(q: String): Int =
+            when (q.lowercase()) {
+                "snapshot" -> 0
+                "alpha",
+                "a" -> 1
+                "beta",
+                "b" -> 2
+                "milestone",
+                "m" -> 3
+                "rc",
+                "cr" -> 4
+                "final",
+                "ga",
+                "release" -> 5
+                else -> 3
+            }
+    }
+}

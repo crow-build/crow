@@ -1,0 +1,234 @@
+public final class crow/color/ColorContrast {
+	public static final field INSTANCE Lcrow/color/ColorContrast;
+	public static final field WCAG_AA F
+	public static final field WCAG_AAA F
+	public static final field WCAG_AA_LARGE F
+	public final fun apcaContrast (II)F
+	public final fun bestOnColor (III)I
+	public static synthetic fun bestOnColor$default (Lcrow/color/ColorContrast;IIIILjava/lang/Object;)I
+	public final fun compositeOver (II)I
+	public final fun ensureContrast (IIF)I
+	public static synthetic fun ensureContrast$default (Lcrow/color/ColorContrast;IIFILjava/lang/Object;)I
+	public final fun meetsWcag (IIF)Z
+	public static synthetic fun meetsWcag$default (Lcrow/color/ColorContrast;IIFILjava/lang/Object;)Z
+	public final fun relativeLuminance (I)D
+	public final fun wcagRatio (II)F
+}
+
+public final class crow/color/ColorHarmonies {
+	public static final field INSTANCE Lcrow/color/ColorHarmonies;
+	public final fun analogous (IF)Ljava/util/List;
+	public static synthetic fun analogous$default (Lcrow/color/ColorHarmonies;IFILjava/lang/Object;)Ljava/util/List;
+	public final fun complementary (I)I
+	public final fun splitComplementary (IF)Ljava/util/List;
+	public static synthetic fun splitComplementary$default (Lcrow/color/ColorHarmonies;IFILjava/lang/Object;)Ljava/util/List;
+	public final fun tetradic (I)Ljava/util/List;
+	public final fun triadic (I)Ljava/util/List;
+}
+
+public final class crow/color/ColorRamp {
+	public fun <init> (Ljava/util/List;)V
+	public final fun sample (F)I
+}
+
+public final class crow/color/ColorSpaceKt {
+	public static final fun blendOklab (IIF)I
+	public static final fun blendOklch (IIFZ)I
+	public static synthetic fun blendOklch$default (IIFZILjava/lang/Object;)I
+	public static final fun normalizeHue (F)F
+	public static final fun toOklab (I)Lcrow/color/OklabColor;
+	public static final fun toOklch (I)Lcrow/color/OklchColor;
+	public static final fun withAlpha (IF)I
+}
+
+public final class crow/color/ColorSwatch {
+	public fun <init> (ILcrow/color/OklchColor;III)V
+	public final fun component1 ()I
+	public final fun component2 ()Lcrow/color/OklchColor;
+	public final fun component3 ()I
+	public final fun component4 ()I
+	public final fun component5 ()I
+	public final fun copy (ILcrow/color/OklchColor;III)Lcrow/color/ColorSwatch;
+	public static synthetic fun copy$default (Lcrow/color/ColorSwatch;ILcrow/color/OklchColor;IIIILjava/lang/Object;)Lcrow/color/ColorSwatch;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getArgb ()I
+	public final fun getOklch ()Lcrow/color/OklchColor;
+	public final fun getOnSubtitleArgb ()I
+	public final fun getOnTextArgb ()I
+	public final fun getPopulation ()I
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class crow/color/DynamicPalette {
+	public static final field Companion Lcrow/color/DynamicPalette$Companion;
+	public fun <init> (IZLcrow/color/PaletteStyle;IIIIIIIIIIIIIIIIILcrow/color/TonalPalette;Lcrow/color/TonalPalette;Lcrow/color/TonalPalette;Lcrow/color/TonalPalette;)V
+	public final fun component1 ()I
+	public final fun component10 ()I
+	public final fun component11 ()I
+	public final fun component12 ()I
+	public final fun component13 ()I
+	public final fun component14 ()I
+	public final fun component15 ()I
+	public final fun component16 ()I
+	public final fun component17 ()I
+	public final fun component18 ()I
+	public final fun component19 ()I
+	public final fun component2 ()Z
+	public final fun component20 ()I
+	public final fun component21 ()Lcrow/color/TonalPalette;
+	public final fun component22 ()Lcrow/color/TonalPalette;
+	public final fun component23 ()Lcrow/color/TonalPalette;
+	public final fun component24 ()Lcrow/color/TonalPalette;
+	public final fun component3 ()Lcrow/color/PaletteStyle;
+	public final fun component4 ()I
+	public final fun component5 ()I
+	public final fun component6 ()I
+	public final fun component7 ()I
+	public final fun component8 ()I
+	public final fun component9 ()I
+	public final fun copy (IZLcrow/color/PaletteStyle;IIIIIIIIIIIIIIIIILcrow/color/TonalPalette;Lcrow/color/TonalPalette;Lcrow/color/TonalPalette;Lcrow/color/TonalPalette;)Lcrow/color/DynamicPalette;
+	public static synthetic fun copy$default (Lcrow/color/DynamicPalette;IZLcrow/color/PaletteStyle;IIIIIIIIIIIIIIIIILcrow/color/TonalPalette;Lcrow/color/TonalPalette;Lcrow/color/TonalPalette;Lcrow/color/TonalPalette;ILjava/lang/Object;)Lcrow/color/DynamicPalette;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getNeutralPalette ()Lcrow/color/TonalPalette;
+	public final fun getOnPrimary ()I
+	public final fun getOnPrimaryContainer ()I
+	public final fun getOnSecondary ()I
+	public final fun getOnSecondaryContainer ()I
+	public final fun getOnSurface ()I
+	public final fun getOnSurfaceVariant ()I
+	public final fun getOnTertiary ()I
+	public final fun getOutline ()I
+	public final fun getOutlineVariant ()I
+	public final fun getPrimary ()I
+	public final fun getPrimaryContainer ()I
+	public final fun getPrimaryPalette ()Lcrow/color/TonalPalette;
+	public final fun getSecondary ()I
+	public final fun getSecondaryContainer ()I
+	public final fun getSecondaryPalette ()Lcrow/color/TonalPalette;
+	public final fun getSeed ()I
+	public final fun getStyle ()Lcrow/color/PaletteStyle;
+	public final fun getSurface ()I
+	public final fun getSurfaceContainer ()I
+	public final fun getSurfaceContainerHigh ()I
+	public final fun getTertiary ()I
+	public final fun getTertiaryPalette ()Lcrow/color/TonalPalette;
+	public fun hashCode ()I
+	public final fun isDark ()Z
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class crow/color/DynamicPalette$Companion {
+	public final fun fromSeed (IZLcrow/color/PaletteStyle;)Lcrow/color/DynamicPalette;
+	public static synthetic fun fromSeed$default (Lcrow/color/DynamicPalette$Companion;IZLcrow/color/PaletteStyle;ILjava/lang/Object;)Lcrow/color/DynamicPalette;
+}
+
+public final class crow/color/ExtractedPalette {
+	public fun <init> (Ljava/util/List;Lcrow/color/ColorSwatch;Lcrow/color/ColorSwatch;Lcrow/color/ColorSwatch;Lcrow/color/ColorSwatch;Lcrow/color/ColorSwatch;Lcrow/color/ColorSwatch;Lcrow/color/ColorSwatch;I)V
+	public final fun component1 ()Ljava/util/List;
+	public final fun component2 ()Lcrow/color/ColorSwatch;
+	public final fun component3 ()Lcrow/color/ColorSwatch;
+	public final fun component4 ()Lcrow/color/ColorSwatch;
+	public final fun component5 ()Lcrow/color/ColorSwatch;
+	public final fun component6 ()Lcrow/color/ColorSwatch;
+	public final fun component7 ()Lcrow/color/ColorSwatch;
+	public final fun component8 ()Lcrow/color/ColorSwatch;
+	public final fun component9 ()I
+	public final fun copy (Ljava/util/List;Lcrow/color/ColorSwatch;Lcrow/color/ColorSwatch;Lcrow/color/ColorSwatch;Lcrow/color/ColorSwatch;Lcrow/color/ColorSwatch;Lcrow/color/ColorSwatch;Lcrow/color/ColorSwatch;I)Lcrow/color/ExtractedPalette;
+	public static synthetic fun copy$default (Lcrow/color/ExtractedPalette;Ljava/util/List;Lcrow/color/ColorSwatch;Lcrow/color/ColorSwatch;Lcrow/color/ColorSwatch;Lcrow/color/ColorSwatch;Lcrow/color/ColorSwatch;Lcrow/color/ColorSwatch;Lcrow/color/ColorSwatch;IILjava/lang/Object;)Lcrow/color/ExtractedPalette;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getDarkMuted ()Lcrow/color/ColorSwatch;
+	public final fun getDarkVibrant ()Lcrow/color/ColorSwatch;
+	public final fun getDominant ()Lcrow/color/ColorSwatch;
+	public final fun getLightMuted ()Lcrow/color/ColorSwatch;
+	public final fun getLightVibrant ()Lcrow/color/ColorSwatch;
+	public final fun getMuted ()Lcrow/color/ColorSwatch;
+	public final fun getSeedColor ()I
+	public final fun getSwatches ()Ljava/util/List;
+	public final fun getVibrant ()Lcrow/color/ColorSwatch;
+	public fun hashCode ()I
+	public final fun toDynamicPalette (ZLcrow/color/PaletteStyle;)Lcrow/color/DynamicPalette;
+	public static synthetic fun toDynamicPalette$default (Lcrow/color/ExtractedPalette;ZLcrow/color/PaletteStyle;ILjava/lang/Object;)Lcrow/color/DynamicPalette;
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class crow/color/ImagePaletteExtractor {
+	public static final field INSTANCE Lcrow/color/ImagePaletteExtractor;
+	public final fun averageRegion ([IIIIIIII)I
+	public static synthetic fun averageRegion$default (Lcrow/color/ImagePaletteExtractor;[IIIIIIIIILjava/lang/Object;)I
+	public final fun extract ([IIIII)Lcrow/color/ExtractedPalette;
+	public static synthetic fun extract$default (Lcrow/color/ImagePaletteExtractor;[IIIIIILjava/lang/Object;)Lcrow/color/ExtractedPalette;
+}
+
+public final class crow/color/OklabColor {
+	public fun <init> (FFFF)V
+	public synthetic fun <init> (FFFFILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()F
+	public final fun component2 ()F
+	public final fun component3 ()F
+	public final fun component4 ()F
+	public final fun copy (FFFF)Lcrow/color/OklabColor;
+	public static synthetic fun copy$default (Lcrow/color/OklabColor;FFFFILjava/lang/Object;)Lcrow/color/OklabColor;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getA ()F
+	public final fun getAlpha ()F
+	public final fun getB ()F
+	public final fun getL ()F
+	public fun hashCode ()I
+	public final fun inSrgbGamut ()Z
+	public final fun toArgb ()I
+	public final fun toOklch ()Lcrow/color/OklchColor;
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class crow/color/OklchColor {
+	public fun <init> (FFFF)V
+	public synthetic fun <init> (FFFFILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()F
+	public final fun component2 ()F
+	public final fun component3 ()F
+	public final fun component4 ()F
+	public final fun copy (FFFF)Lcrow/color/OklchColor;
+	public static synthetic fun copy$default (Lcrow/color/OklchColor;FFFFILjava/lang/Object;)Lcrow/color/OklchColor;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getAlpha ()F
+	public final fun getC ()F
+	public final fun getH ()F
+	public final fun getL ()F
+	public fun hashCode ()I
+	public final fun inSrgbGamut ()Z
+	public final fun maxInGamutChroma ()F
+	public final fun rotateHue (F)Lcrow/color/OklchColor;
+	public final fun toArgb ()I
+	public final fun toOklab ()Lcrow/color/OklabColor;
+	public fun toString ()Ljava/lang/String;
+	public final fun withAlpha (F)Lcrow/color/OklchColor;
+	public final fun withChroma (F)Lcrow/color/OklchColor;
+	public final fun withLightness (F)Lcrow/color/OklchColor;
+}
+
+public final class crow/color/PaletteStyle : java/lang/Enum {
+	public static final field Expressive Lcrow/color/PaletteStyle;
+	public static final field Monochrome Lcrow/color/PaletteStyle;
+	public static final field Neutral Lcrow/color/PaletteStyle;
+	public static final field Tonal Lcrow/color/PaletteStyle;
+	public static final field Vibrant Lcrow/color/PaletteStyle;
+	public static fun getEntries ()Lkotlin/enums/EnumEntries;
+	public static fun valueOf (Ljava/lang/String;)Lcrow/color/PaletteStyle;
+	public static fun values ()[Lcrow/color/PaletteStyle;
+}
+
+public final class crow/color/TonalPalette {
+	public static final field Companion Lcrow/color/TonalPalette$Companion;
+	public fun <init> (FF)V
+	public final fun getChroma ()F
+	public final fun getHue ()F
+	public final fun oklch (I)Lcrow/color/OklchColor;
+	public final fun tone (I)I
+}
+
+public final class crow/color/TonalPalette$Companion {
+	public final fun fromArgb (ILjava/lang/Float;)Lcrow/color/TonalPalette;
+	public static synthetic fun fromArgb$default (Lcrow/color/TonalPalette$Companion;ILjava/lang/Float;ILjava/lang/Object;)Lcrow/color/TonalPalette;
+}
+

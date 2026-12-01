@@ -1,0 +1,43 @@
+{
+  // Raven — flagship native AI chat client (single source of truth for Gradle + crow-build)
+  "name": "raven",
+  "package": "crow.raven",
+  "crow": {
+    "version": "0.1.0",
+    "jvmTarget": 17,
+    "routes": false
+  },
+  "android": {
+    "applicationId": "build.crow.raven",
+    "label": "RavenAI",
+    // Splash and window color before the first frame: Lens's dark background, not wallpaper colors.
+    "background": "#09090B",
+    "minSdk": 26,
+    "targetSdk": 36,
+    "compileSdk": "37.2",
+    "versionCode": 1,
+    "versionName": "0.1.0",
+    "permissions": [
+      "android.permission.INTERNET",
+      "android.permission.ACCESS_NETWORK_STATE"
+    ],
+    // Chats and settings back up to the user's Google account and move to a new phone.
+    // API keys never do: they live encrypted in noBackupFilesDir.
+    "allowBackup": true,
+    "backup": {
+      // Generated images would fill the user's Drive quota; they still move in a device transfer.
+      "excludeFromCloud": ["file:raven/media/"]
+    }
+  },
+  "dependencies": {
+    "crow-ui": "bom",
+    "crow-lens": "bom",
+    "crow-symbols": "bom",
+    "crow-motion": "bom",
+    "crow-store": "bom",
+    "crow-inject": "bom"
+  },
+  "testDependencies": {
+    "crow-ui-test": "bom"
+  }
+}

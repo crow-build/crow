@@ -1,0 +1,102 @@
+---
+title: "Releasing"
+description: "Build signed, R8-shrunk release APKs and Android App Bundles from the same crow.jsonc with Gradle."
+---
+
+Build signed, R8-shrunk release APKs and Google Play Android App Bundles (`.aab`) from your existing `crow.jsonc` using Gradle's `build.crow.app` plugin — or build signed release APKs directly with `crow build --release --minify`.
+
+## Single source of truth (`crow.jsonc` + Gradle)
+
+When a Gradle app module applies `id("build.crow.app")` in a directory containing `crow.jsonc` (or `crow.toml`), the plugin reads `crow.jsonc` as the single source of truth and configures Android Gradle Plugin (`namespace`, `applicationId`, SDK versions, `versionCode`, `versionName`, permissions, dependencies, `crow-compiler`, `crow.routes`, and Material Symbols font subsetting) automatically.
+
+```kts title="build.gradle.kts"
+plugins {
+    id("com.android.application")
+    id("org.jetbrains.kotlin.android")
+    id("build.crow.app")
+}
+```
+
+If a manifest-owned setting is duplicated in `build.gradle.kts`, `build.crow.app` fails early naming both files so configuration never drifts between `crow build` and Gradle.
+
+## Release defaults: R8 shrinking and ProGuard rules
+
+For manifest-driven apps, `build.crow.app` enables release optimization by default:
+
+- `isMinifyEnabled = true` (R8 code shrinking and optimization)
+- `isShrinkResources = true` (Android resource shrinking)
+- `proguard-android-optimize.txt`, plus any project-local files listed in `android.proguardFiles` in `crow.jsonc`
+
+```jsonc title="crow.jsonc"
+{
+  "android": {
+    "versionCode": 12,
+    "versionName": "1.2.0",
+    "proguardFiles": ["proguard-rules.pro"]
+  }
+}
+```
+
+You can still override release build-type flags inside `android { buildTypes { release { ... } } }` in `build.gradle.kts` when needed.
+
+## Signing release builds
+
+### Gradle (`bundleRelease` / `assembleRelease`)
+
+For manifest apps, `build.crow.app` resolves release signing credentials in this order:
+
+1. **Environment variables** (winning per field — ideal for CI):
+   - `CROW_RELEASE_STORE_FILE`
+   - `CROW_RELEASE_STORE_PASSWORD`
+   - `CROW_RELEASE_KEY_ALIAS`
+   - `CROW_RELEASE_KEY_PASSWORD`
+2. **A gitignored `keystore.properties`** in the app module directory:
+
+```properties title="keystore.properties"
+storeFile=../keys/release.jks
+storePassword=change-me
+keyAlias=upload
+keyPassword=change-me
+```
+
+Debug builds, Gradle sync, and unit tests succeed without signing credentials. Before packaging or bundling a release (`bundleRelease`, `assembleRelease`, `packageReleaseBundle`, `signReleaseBundle`), `verifyCrowReleaseSigning` checks that all four fields are present and the keystore file exists on disk — Crow never falls back to a debug keystore for a release build. Setting `android.buildTypes.release.signingConfig` directly in `build.gradle.kts` opts out of this convention.
+
+Build the Play Store bundle or release APK:
+
+```bash
+gradle bundleRelease
+gradle assembleRelease
+```
+
+### Zero-Gradle release APKs (`crow build --release --minify`)
+
+To build a signed, R8-shrunk release APK directly with the CLI (no AAB), add `android.signing` in `crow.jsonc` referencing environment variable names (never plaintext passwords):
+
+```jsonc title="crow.jsonc"
+{
+  "android": {
+    "signing": {
+      "storeFile": "../keys/release.jks",
+      "keyAlias": "upload",
+      "storePasswordEnv": "CROW_RELEASE_STORE_PASSWORD",
+      "keyPasswordEnv": "CROW_RELEASE_KEY_PASSWORD"
+    }
+  }
+}
+```
+
+Then run:
+
+```bash
+crow build --release --minify --locked
+```
+
+## Font subsetting and backup exclusions
+
+- **Material Symbols font subsetting (`symbols`):** Enabled by default (`symbols.subsetFonts: true`). Both `crow build` and `build.crow.app` scan your Kotlin sources for referenced symbols and strip unused glyphs from the bundled variable font. If your app selects icon names dynamically at runtime, list them in `symbols.keep` in `crow.jsonc`.
+- **Backup exclusions (`android.backup`):** `crow-store`'s `SecretStore` and Crow's encrypted saved-state vault live under `noBackupFilesDir` automatically. Exclude large caches or media folders from cloud backup or device-to-device transfer via `android.backup.exclude` and `android.backup.excludeFromCloud` (see [`crow.jsonc`](/docs/reference/crow-jsonc#androidbackup)).
+
+## Next
+
+- Configure Android Studio, Neovim, VS Code, or Zed in [Android Studio and editors](/docs/tools/editors).
+- Look up every release field in [`crow.jsonc`](/docs/reference/crow-jsonc).

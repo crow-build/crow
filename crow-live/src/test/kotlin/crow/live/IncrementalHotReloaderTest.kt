@@ -1,0 +1,388 @@
+package crow.live
+
+import java.io.BufferedInputStream
+import java.io.BufferedOutputStream
+import java.io.DataInputStream
+import java.io.DataOutputStream
+import java.io.File
+import java.net.InetAddress
+import java.net.ServerSocket
+import java.nio.file.Files
+import java.util.concurrent.atomic.AtomicInteger
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
+
+class IncrementalHotReloaderTest {
+    private fun newCompiler(): WarmK2Compiler = WarmK2Compiler.fromCurrentProcess()
+
+    @Test
+    fun singleFileEditCompilesAgainstCachedClassesAndSkipsCommentOnlyEdits() {
+        val dir = Files.createTempDirectory("crow-tier2-inc-").toFile()
+        try {
+            val helperFile =
+                File(dir, "Helper.kt").apply {
+                    writeText(
+                        """
+                        package demo.inc
+
+                        internal fun formatBanner(label: String): String = "[Banner] ${'$'}label"
+                        """
+                            .trimIndent()
+                    )
+                }
+            val screenFile =
+                File(dir, "Screen.kt").apply {
+                    writeText(
+                        """
+                        package demo.inc
+
+                        import crow.runtime.Ui
+
+                        var lastBanner: String = ""
+
+                        @Ui
+                        fun HomeScreen() {
+                            lastBanner = formatBanner("v1")
+                        }
+                        """
+                            .trimIndent()
+                    )
+                }
+
+            IncrementalHotReloader(compiler = newCompiler(), moduleName = "inc_demo").use { reloader
+                ->
+                val warm = reloader.warmUp(listOf(helperFile, screenFile))
+                assertTrue(warm is CompileResult.Success, "Warm-up failed: $warm")
+                assertTrue(reloader.isInitialized)
+                assertTrue("demo.inc.HelperKt" in reloader.cachedClassHashes)
+                assertTrue("demo.inc.ScreenKt" in reloader.cachedClassHashes)
+
+                // 1. Comment & whitespace-only edit (even shifting line numbers) -> 0 changed
+                // classes (clean no-op skip).
+                screenFile.writeText(
+                    """
+                    // Added header comment shifting all line numbers down!
+                    // Another comment line.
+
+                    package demo.inc
+
+                    import crow.runtime.Ui
+
+                    var lastBanner: String = ""
+
+                    @Ui
+                    fun HomeScreen() {
+                        lastBanner = formatBanner("v1")
+                    }
+                    """
+                        .trimIndent()
+                )
+                val noOp =
+                    reloader.compileIncremental(
+                        changedFiles = listOf(screenFile),
+                        allSourceFiles = listOf(helperFile, screenFile),
+                        fallbackToFullOnError = false,
+                    )
+                assertTrue(noOp.ok, "Comment-only incremental compile failed: ${noOp.diagnostics}")
+                assertTrue(noOp.incremental, "Expected single-file incremental compile")
+                assertTrue(noOp.skippedNoOp, "Comment/whitespace edit must be a clean no-op skip")
+                assertEquals(emptyList(), noOp.changedClasses)
+                assertTrue(noOp.deltaClasses.isEmpty())
+
+                // 2. Real @Ui body edit -> compiles ONLY Screen.kt against cached HelperKt
+                // (including internal fn!).
+                screenFile.writeText(
+                    """
+                    package demo.inc
+
+                    import crow.runtime.Ui
+
+                    var lastBanner: String = ""
+
+                    @Ui
+                    fun HomeScreen() {
+                        lastBanner = formatBanner("v2-reloaded")
+                    }
+                    """
+                        .trimIndent()
+                )
+                val inc =
+                    reloader.compileIncremental(
+                        changedFiles = listOf(screenFile),
+                        allSourceFiles = listOf(helperFile, screenFile),
+                        fallbackToFullOnError = false,
+                    )
+                assertTrue(inc.ok, "Single-file incremental compile failed: ${inc.diagnostics}")
+                assertTrue(inc.incremental, "Must compile single file without full fallback")
+                assertFalse(inc.skippedNoOp)
+                assertTrue(
+                    inc.changedClasses.any { it.startsWith("demo.inc.ScreenKt") },
+                    "Expected ScreenKt in changedClasses, got ${inc.changedClasses}",
+                )
+                assertFalse(
+                    inc.deltaClasses.keys.any { it.startsWith("demo.inc.HelperKt") },
+                    "Unchanged HelperKt must NOT be in deltaClasses: ${inc.deltaClasses.keys}",
+                )
+                assertTrue(
+                    inc.affectedHotKeys.any { "HomeScreen" in it },
+                    "Expected @HotComponent key for HomeScreen, got ${inc.affectedHotKeys}",
+                )
+            }
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun keepAliveSocketReusesConnectionAndReconnectsCleanlyOnBrokenPipe() {
+        val acceptCount = AtomicInteger(0)
+        val receivedFrames = AtomicInteger(0)
+        val server = ServerSocket(0, 4, InetAddress.getByName("127.0.0.1"))
+        val worker =
+            Thread(
+                    {
+                        try {
+                            while (!server.isClosed) {
+                                val sock =
+                                    try {
+                                        server.accept()
+                                    } catch (_: Throwable) {
+                                        break
+                                    }
+                                val connIdx = acceptCount.incrementAndGet()
+                                sock.use { s ->
+                                    val inp =
+                                        DataInputStream(BufferedInputStream(s.getInputStream()))
+                                    val out =
+                                        DataOutputStream(BufferedOutputStream(s.getOutputStream()))
+                                    var handledOnThisConn = 0
+                                    while (true) {
+                                        val word =
+                                            try {
+                                                inp.readInt()
+                                            } catch (_: Throwable) {
+                                                break
+                                            }
+                                        if (word == LiveProtocol.CMD_QUIT) break
+                                        val payload = ByteArray(word)
+                                        inp.readFully(payload)
+                                        val total = receivedFrames.incrementAndGet()
+                                        handledOnThisConn++
+                                        val reply =
+                                            """{"ok":true,"reloadedKeys":["demo.ScreenKt#Home"],"elapsedMs":3,"seq":$total}"""
+                                                .encodeToByteArray()
+                                        out.writeInt(reply.size)
+                                        out.write(reply)
+                                        out.flush()
+                                        // After 2 frames on connection #1, close socket to verify
+                                        // clean auto-reconnect on frame #3.
+                                        if (connIdx == 1 && handledOnThisConn == 2) {
+                                            break
+                                        }
+                                    }
+                                }
+                            }
+                        } catch (_: Throwable) {
+                            // Server closed during teardown.
+                        }
+                    },
+                    "mock-keepalive-agent",
+                )
+                .apply {
+                    isDaemon = true
+                    start()
+                }
+
+        val fakeDex =
+            ByteArray(128).apply {
+                "dex\n035\u0000".encodeToByteArray().copyInto(this)
+            }
+
+        try {
+            AndroidHotReloadClient(
+                    compiler = newCompiler(),
+                    port = server.localPort,
+                    keepAlive = true,
+                )
+                .use { client ->
+                    val r1 = client.pushDexBytes(fakeDex)
+                    assertTrue(r1.ok, r1.replyJson)
+                    assertFalse(r1.reusedConnection, "First push must open a fresh TCP socket")
+
+                    val r2 = client.pushDexBytes(fakeDex)
+                    assertTrue(r2.ok, r2.replyJson)
+                    assertTrue(
+                        r2.reusedConnection,
+                        "Second consecutive push must reuse persistent keep-alive TCP socket",
+                    )
+                    assertEquals(
+                        1,
+                        acceptCount.get(),
+                        "Server must have seen only 1 TCP connection across 2 reloads",
+                    )
+
+                    // Give server a brief moment to close connection #1, then push frame #3 ->
+                    // auto-reconnect!
+                    Thread.sleep(40)
+                    val r3 = client.pushDexBytes(fakeDex)
+                    assertTrue(r3.ok, r3.replyJson)
+                    assertEquals(3, receivedFrames.get())
+                    assertEquals(
+                        2,
+                        acceptCount.get(),
+                        "Broken pipe must trigger clean single-retry reconnect",
+                    )
+                }
+        } finally {
+            server.close()
+            worker.join(2_000)
+        }
+    }
+
+    @Test
+    fun endToEndReloadPipelineRecordsDetailedPhaseTimingsAndSkipsNoOp() {
+        val dir = Files.createTempDirectory("crow-tier2-e2e-").toFile()
+        val server = ServerSocket(0, 4, InetAddress.getByName("127.0.0.1"))
+        val receivedDexCount = AtomicInteger(0)
+        val worker =
+            Thread(
+                    {
+                        runCatching {
+                            while (!server.isClosed) {
+                                val sock = server.accept()
+                                sock.use { s ->
+                                    val inp =
+                                        DataInputStream(BufferedInputStream(s.getInputStream()))
+                                    val out =
+                                        DataOutputStream(BufferedOutputStream(s.getOutputStream()))
+                                    while (true) {
+                                        val word =
+                                            runCatching { inp.readInt() }.getOrNull() ?: break
+                                        if (word == LiveProtocol.CMD_QUIT) break
+                                        val payload = ByteArray(word)
+                                        inp.readFully(payload)
+                                        receivedDexCount.incrementAndGet()
+                                        val reply =
+                                            """{"ok":true,"reloadedKeys":["demo.CardKt#Badge"],"elapsedMs":4}"""
+                                                .encodeToByteArray()
+                                        out.writeInt(reply.size)
+                                        out.write(reply)
+                                        out.flush()
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    "mock-e2e-agent",
+                )
+                .apply {
+                    isDaemon = true
+                    start()
+                }
+
+        try {
+            val f1 =
+                File(dir, "Model.kt").apply {
+                    writeText("package demo\ndata class Item(val name: String)\n")
+                }
+            val f2 =
+                File(dir, "Card.kt").apply {
+                    writeText(
+                        """
+                        package demo
+                        import crow.runtime.Ui
+
+                        @Ui
+                        fun Badge(item: Item): String = "Badge:${'$'}{item.name}:v1"
+                        """
+                            .trimIndent()
+                    )
+                }
+
+            val compiler = newCompiler()
+            val dexCalls = AtomicInteger(0)
+            val syntheticDexCompiler: (List<File>, File, Int) -> File = { classFiles, outDir, _ ->
+                dexCalls.incrementAndGet()
+                assertTrue(
+                    classFiles.all { !it.name.startsWith("Item") && !it.name.startsWith("Model") }
+                )
+                File(outDir, "classes.dex").apply {
+                    writeBytes(
+                        ByteArray(160).also { "dex\n035\u0000".encodeToByteArray().copyInto(it) }
+                    )
+                }
+            }
+
+            IncrementalHotReloader(compiler = compiler, moduleName = "e2e_demo").use { reloader ->
+                AndroidHotReloadClient(
+                        compiler = compiler,
+                        port = server.localPort,
+                        keepAlive = true,
+                    )
+                    .use { client ->
+                        assertTrue(reloader.warmUp(listOf(f1, f2)) is CompileResult.Success)
+
+                        // Edit comment only -> zero dexCalls, zero pushes.
+                        f2.writeText(
+                            """
+                            // Comment only!
+                            package demo
+                            import crow.runtime.Ui
+
+                            @Ui
+                            fun Badge(item: Item): String = "Badge:${'$'}{item.name}:v1"
+                            """
+                                .trimIndent()
+                        )
+                        val skipOutcome =
+                            reloader.reload(
+                                changedFiles = listOf(f2),
+                                allSourceFiles = listOf(f1, f2),
+                                dexCompiler = syntheticDexCompiler,
+                                pushClient = client,
+                            )
+                        assertTrue(skipOutcome.ok)
+                        assertTrue(skipOutcome.skippedNoOp)
+                        assertEquals(0, skipOutcome.changedClassCount)
+                        assertEquals(0, skipOutcome.dexBytes)
+                        assertEquals(0, dexCalls.get())
+                        assertEquals(0, receivedDexCount.get())
+
+                        // Real @Ui edit -> 1 dexCall, 1 push, phase timings populated.
+                        f2.writeText(
+                            """
+                            package demo
+                            import crow.runtime.Ui
+
+                            @Ui
+                            fun Badge(item: Item): String = "Badge:${'$'}{item.name}:v2"
+                            """
+                                .trimIndent()
+                        )
+                        val reloadOutcome =
+                            reloader.reload(
+                                changedFiles = listOf(f2),
+                                allSourceFiles = listOf(f1, f2),
+                                dexCompiler = syntheticDexCompiler,
+                                pushClient = client,
+                            )
+                        assertTrue(reloadOutcome.ok, reloadOutcome.message)
+                        assertFalse(reloadOutcome.skippedNoOp)
+                        assertTrue(reloadOutcome.incremental)
+                        assertTrue(reloadOutcome.changedClassCount >= 1)
+                        assertEquals(160, reloadOutcome.dexBytes)
+                        assertEquals(4L, reloadOutcome.applyMs)
+                        assertEquals(listOf("demo.CardKt#Badge"), reloadOutcome.reloadedKeys)
+                        assertEquals(1, dexCalls.get())
+                        assertEquals(1, receivedDexCount.get())
+                    }
+            }
+        } finally {
+            server.close()
+            worker.join(2_000)
+            dir.deleteRecursively()
+        }
+    }
+}

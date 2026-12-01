@@ -1,0 +1,69 @@
+---
+title: "Android Studio and editors"
+description: "Open Crow projects in Android Studio via Gradle or connect Neovim, VS Code, and Zed to crow lsp."
+---
+
+Develop Crow apps in Android Studio via Gradle (`build.crow.app`), or connect Neovim, VS Code, Zed, and any other LSP-capable editor directly to `crow lsp` without Gradle.
+
+## Android Studio (via Gradle)
+
+When your project has a Gradle wrapper and `build.gradle.kts` applying `id("build.crow.app")` alongside `crow.jsonc`, open the directory in Android Studio as a standard Gradle project.
+
+During IDE sync, `build.crow.app` automatically configures `.idea/` (non-destructively, skipped on headless CI):
+
+- Disables Kotlin's built-in `FunctionName` inspection in `.idea/inspectionProfiles/Project_Default.xml` so PascalCase `@Ui` component names are not underlined as warnings (respecting any explicit `FunctionName` setting you already configured).
+- Creates a `.editorconfig` (only if one does not already exist) matching Crow's 2-space Kotlin style and `ktlint_function_naming_ignore_when_annotated_with = Ui`.
+
+Because `crow.jsonc` includes `"$schema": "https://crow.build/schemas/crow.v1.schema.json"`, Android Studio and other JSON-aware editors provide autocomplete and validation for every manifest key automatically.
+
+## Other editors with `crow lsp`
+
+`crow lsp` runs Crow's Language Server Protocol (LSP 3.17) server over stdio (`Content-Length`-framed JSON-RPC 2.0), powered by the warm Kotlin K2 compiler, `crow-compiler`, and `crow-codegen`.
+
+Capabilities provided by `crow lsp`:
+
+- **Live diagnostics (`textDocument/publishDiagnostics`):** Real-time Kotlin K2 errors plus Crow's `CR1001`–`CR2007` diagnostics on unsaved buffers (`didOpen`, `didChange`, `didSave`).
+- **Quick-fix code actions (`textDocument/codeAction`):** One-click fixes for `CR1001` (convert to `val x by { ... }` or `untrack { ... }`) and `CR1002`.
+- **Navigation and intelligence:** `textDocument/hover`, `textDocument/completion`, and `textDocument/definition`, including `@Ui` components, `@Page` file-based routes, and `@Inject` / `@Provides` bindings.
+
+### Neovim (`nvim-lspconfig` / built-in `vim.lsp.config`)
+
+```lua title="init.lua"
+vim.lsp.config("crow", {
+  cmd = { "crow", "lsp" },
+  filetypes = { "kotlin" },
+  root_markers = { "crow.jsonc", "crow.toml" },
+})
+vim.lsp.enable("crow")
+```
+
+### Zed
+
+Configure a custom language server in your Zed settings pointing Kotlin files at `crow lsp`:
+
+```json title="settings.json"
+{
+  "lsp": {
+    "crow": {
+      "binary": {
+        "path": "crow",
+        "arguments": ["lsp"]
+      }
+    }
+  },
+  "languages": {
+    "Kotlin": {
+      "language_servers": ["crow"]
+    }
+  }
+}
+```
+
+### VS Code
+
+Any generic LSP client extension can launch `crow lsp --project ${workspaceFolder}` for `kotlin` files in workspaces containing `crow.jsonc` or `crow.toml`. Pair it with `crow format` on save (or in CI with `crow format --check`).
+
+## Next
+
+- Connect AI coding agents via skills, MCP, and `llms.txt` in [AI agents](/docs/tools/ai-agents).
+- Look up every flag for `crow lsp` in [CLI commands](/docs/reference/cli-commands#crow-lsp).

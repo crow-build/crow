@@ -1,0 +1,32 @@
+{
+  "name": "crow",
+  "version": "0.1.0",
+  "icon": "./docs/brand/crow-icon-512.png",
+  "description": "High-performing Agent Skills for Crow \u2014 fine-grained, K2-compiled zero-recomposition Kotlin UI (core signals/layout/motion/shaders, async/query/store/schema/inject, file-based routing/overlays/guides, Material 3 & Lens Liquid Glass design systems, headless UI testing, and repository contributor workflows).",
+  "author": {
+    "name": "Crow Maintainers"
+  },
+  "homepage": "https://crow.build",
+  "repository": "https://github.com/crow-build/crow",
+  "license": "Apache-2.0",
+  "keywords": [
+    "crow",
+    "kotlin",
+    "android",
+    "signals",
+    "ui",
+    "k2",
+    "material3",
+    "liquid-glass",
+    "agent-skills"
+  ],
+  "skills": [
+    "./.agents/skills/crow-core",
+    "./.agents/skills/crow-app",
+    "./.agents/skills/crow-data",
+    "./.agents/skills/crow-navigation",
+    "./.agents/skills/crow-design-systems",
+    "./.agents/skills/crow-testing",
+    "./.agents/skills/crow-contributing"
+  ]
+}

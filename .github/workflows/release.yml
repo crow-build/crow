@@ -1,0 +1,931 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      dry-run:
+        description: 'Dry-run version (e.g. 0.1.0-dryrun.1): runs steps 1-5, always drops Central deployment and deletes draft'
+        type: string
+        default: ''
+      resume:
+        description: 'Resume steps 8-9 (undraft + site + smoke) for an already-published tag — dispatch from that tag ref (--ref vX.Y.Z or vX.Y.Z-rc.N)'
+        type: string
+        default: ''
+
+permissions:
+  contents: read
+
+# One release at a time: two tags racing would interleave uploads, drafts and site deploys.
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    name: Verify channel, promotion, tests, hygiene, ABI, and installer
+    runs-on: ubuntu-latest
+    outputs:
+      channel: ${{ steps.resolve.outputs.channel }}
+      version: ${{ steps.resolve.outputs.version }}
+      base_version: ${{ steps.resolve.outputs.base_version }}
+      tag: ${{ steps.resolve.outputs.tag }}
+      resume_channel: ${{ steps.resolve.outputs.resume_channel }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Resolve channel, version, and promotion rules
+        id: resolve
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          GRADLE_VER="$(awk -F= '$1 == "crow.version" { print $2; exit }' gradle.properties | tr -d '[:space:]')"
+          CARGO_VER="$(awk -F'"' '/^version[[:space:]]*=/ { print $2; exit }' crow-cli/Cargo.toml)"
+          if [[ "$GRADLE_VER" != "$CARGO_VER" ]]; then
+            echo "error: gradle.properties ($GRADLE_VER) != crow-cli/Cargo.toml ($CARGO_VER)" >&2
+            exit 1
+          fi
+          if [[ "$GRADLE_VER" == *-SNAPSHOT ]]; then
+            echo "error: gradle.properties crow.version cannot be a SNAPSHOT ($GRADLE_VER)" >&2
+            exit 1
+          fi
+
+          DRY_RUN="${{ inputs.dry-run }}"
+          RESUME="${{ inputs.resume }}"
+          CHANNEL=""
+          VERSION=""
+          TAG=""
+          RESUME_CHANNEL=""
+
+          if [[ "${{ github.event_name }}" == "workflow_dispatch" ]]; then
+            if [[ -n "$DRY_RUN" && -n "$RESUME" ]]; then
+              echo "error: specify only one of 'dry-run' or 'resume'" >&2
+              exit 1
+            elif [[ -n "$DRY_RUN" ]]; then
+              VERSION="${DRY_RUN#v}"
+              if [[ ! "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+-dryrun\.[0-9]+$ ]]; then
+                echo "error: dry-run version must match X.Y.Z-dryrun.N (got '$VERSION')" >&2
+                exit 1
+              fi
+              CHANNEL="dry-run"
+              TAG="v${VERSION}"
+            elif [[ -n "$RESUME" ]]; then
+              TAG="$RESUME"
+              VERSION="${TAG#v}"
+              if [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+-rc\.[0-9]+$ ]]; then
+                RESUME_CHANNEL="rc"
+              elif [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+                RESUME_CHANNEL="stable"
+              else
+                echo "error: resume tag must be vX.Y.Z or vX.Y.Z-rc.N (got '$TAG')" >&2
+                exit 1
+              fi
+              CHANNEL="resume"
+            else
+              echo "error: workflow_dispatch requires either 'dry-run' or 'resume'" >&2
+              exit 1
+            fi
+          else
+            TAG="$GITHUB_REF_NAME"
+            VERSION="${TAG#v}"
+            if [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+-rc\.[0-9]+$ ]]; then
+              CHANNEL="rc"
+            elif [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+              CHANNEL="stable"
+            else
+              echo "error: release tag must match vX.Y.Z or vX.Y.Z-rc.N (got '$TAG')" >&2
+              exit 1
+            fi
+          fi
+
+          BASE_VER="${VERSION%%-*}"
+          if [[ "$CHANNEL" != "resume" && "$BASE_VER" != "$GRADLE_VER" ]]; then
+            echo "error: tag base version ($BASE_VER) != gradle.properties ($GRADLE_VER)" >&2
+            exit 1
+          fi
+
+          # Stable releases are strictly promotions: require a published vX.Y.Z-rc.N GitHub release on the same commit.
+          if [[ "$CHANNEL" == "stable" ]]; then
+            HEAD_SHA="$(git rev-parse HEAD)"
+            RC_TAGS="$(git tag --points-at "$HEAD_SHA" "v${BASE_VER}-rc.*")"
+            PROMOTED=0
+            for rc_tag in $RC_TAGS; do
+              IS_DRAFT="$(gh release view "$rc_tag" --json isDraft --jq '.isDraft' 2>/dev/null || echo "missing")"
+              if [[ "$IS_DRAFT" == "false" ]]; then
+                echo "Verified published RC on this commit: $rc_tag ($HEAD_SHA)"
+                PROMOTED=1
+                break
+              fi
+            done
+            if [[ "$PROMOTED" -ne 1 ]]; then
+              echo "error: stable tag $TAG refused — commit $HEAD_SHA has no published v${BASE_VER}-rc.N GitHub release." >&2
+              exit 1
+            fi
+          fi
+
+          {
+            echo "channel=$CHANNEL"
+            echo "version=$VERSION"
+            echo "base_version=$BASE_VER"
+            echo "tag=$TAG"
+            echo "resume_channel=$RESUME_CHANNEL"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Check public repository tree hygiene
+        if: steps.resolve.outputs.channel != 'resume'
+        run: ./scripts/check-public-tree.sh
+
+      - name: Validate Agent Skills and API freshness
+        if: steps.resolve.outputs.channel != 'resume'
+        run: python3 .agents/scripts/validate_skills.py
+
+      - name: Lint and test install.sh and package-cli.sh
+        if: steps.resolve.outputs.channel != 'resume'
+        run: |
+          shellcheck -s sh site/public/install.sh scripts/package-cli.sh scripts/test-install.sh
+          ./scripts/test-install.sh
+
+      - name: Setup Rust toolchain (crow-cli)
+        if: steps.resolve.outputs.channel != 'resume'
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Test crow-cli
+        if: steps.resolve.outputs.channel != 'resume'
+        working-directory: crow-cli
+        run: cargo test
+
+      - name: Setup JDK 17 (Kotlin toolchain)
+        if: steps.resolve.outputs.channel != 'resume'
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Setup JDK 21 (Gradle and AGP runtime)
+        if: steps.resolve.outputs.channel != 'resume'
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Setup Gradle
+        if: steps.resolve.outputs.channel != 'resume'
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: 9.9.0
+
+      - name: Configure Gradle JDK toolchain discovery
+        if: steps.resolve.outputs.channel != 'resume'
+        run: |
+          mkdir -p "$HOME/.gradle"
+          grep -qxF 'org.gradle.java.installations.fromEnv=JAVA_HOME_17_X64,JAVA_HOME_21_X64' "$HOME/.gradle/gradle.properties" 2>/dev/null \
+            || echo 'org.gradle.java.installations.fromEnv=JAVA_HOME_17_X64,JAVA_HOME_21_X64' >> "$HOME/.gradle/gradle.properties"
+
+      - name: Test crow-codegen, build-logic, hygiene, and ABI
+        if: steps.resolve.outputs.channel != 'resume'
+        run: |
+          gradle -p crow-codegen test -Pcrow.version="${{ steps.resolve.outputs.version }}"
+          gradle -p build-logic test -Pcrow.version="${{ steps.resolve.outputs.version }}"
+          gradle checkCorePurity checkCoreIndependence checkDesignSystemHygiene checkApi -Pcrow.version="${{ steps.resolve.outputs.version }}"
+
+  build-daemon:
+    name: Build crow-daemon JARs (${{ needs.verify.outputs.version }})
+    needs: verify
+    if: needs.verify.outputs.channel != 'resume'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup JDK 17 (Kotlin toolchain)
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Setup JDK 21 (Gradle and AGP runtime)
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: 9.9.0
+
+      - name: Configure Gradle JDK toolchain discovery
+        run: |
+          mkdir -p "$HOME/.gradle"
+          grep -qxF 'org.gradle.java.installations.fromEnv=JAVA_HOME_17_X64,JAVA_HOME_21_X64' "$HOME/.gradle/gradle.properties" 2>/dev/null \
+            || echo 'org.gradle.java.installations.fromEnv=JAVA_HOME_17_X64,JAVA_HOME_21_X64' >> "$HOME/.gradle/gradle.properties"
+
+      - name: Build crow-daemon installDist
+        run: gradle :crow-build:installDist -Pcrow.version="${{ needs.verify.outputs.version }}"
+
+      - name: Upload crow-daemon lib JARs
+        uses: actions/upload-artifact@v4
+        with:
+          name: crow-daemon-lib
+          path: crow-build/build/install/crow-daemon/lib/
+          if-no-files-found: error
+
+  build-cli:
+    name: Build CLI archive (${{ matrix.platform }})
+    needs: [verify, build-daemon]
+    if: needs.verify.outputs.channel != 'resume'
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: darwin-arm64
+            runner: macos-15
+            target: aarch64-apple-darwin
+            macos_target: '12.0'
+            musl: false
+          - platform: darwin-x64
+            runner: macos-15
+            target: x86_64-apple-darwin
+            macos_target: '12.0'
+            musl: false
+          - platform: linux-x64
+            runner: ubuntu-latest
+            target: x86_64-unknown-linux-musl
+            macos_target: ''
+            musl: true
+          - platform: linux-arm64
+            runner: ubuntu-24.04-arm
+            target: aarch64-unknown-linux-musl
+            macos_target: ''
+            musl: true
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install musl tools (Linux static binary)
+        if: matrix.musl
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq musl-tools
+
+      - name: Setup Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+
+      - name: Download crow-daemon lib JARs
+        uses: actions/download-artifact@v4
+        with:
+          name: crow-daemon-lib
+          path: daemon-lib
+
+      - name: Stamp version in Cargo.toml and build release binary
+        working-directory: crow-cli
+        env:
+          CROW_VERSION: ${{ needs.verify.outputs.version }}
+          MACOSX_DEPLOYMENT_TARGET: ${{ matrix.macos_target }}
+        run: |
+          python3 -c '
+          import re, sys
+          ver = sys.argv[1]
+          p = "Cargo.toml"
+          txt = open(p, encoding="utf-8").read()
+          out = re.sub(r"^version\s*=\s*\"[^\"]+\"", f"version = \"{ver}\"", txt, count=1, flags=re.M)
+          open(p, "w", encoding="utf-8").write(out)
+          ' "$CROW_VERSION"
+          cargo build --release --target "${{ matrix.target }}"
+
+      - name: Package release archive
+        run: |
+          ./scripts/package-cli.sh \
+            "${{ needs.verify.outputs.version }}" \
+            "${{ matrix.platform }}" \
+            "crow-cli/target/${{ matrix.target }}/release/crow" \
+            "daemon-lib" \
+            "dist"
+
+      - name: Upload CLI archive
+        uses: actions/upload-artifact@v4
+        with:
+          name: crow-cli-${{ matrix.platform }}
+          path: dist/crow-v*.tar.gz
+          if-no-files-found: error
+
+  build-bundle:
+    name: Sign, preflight, and package Central bundle
+    needs: [verify, build-cli]
+    if: needs.verify.outputs.channel != 'resume'
+    runs-on: ubuntu-latest
+    environment: release-staging
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup JDK 17 (Kotlin toolchain)
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Setup JDK 21 (Gradle and AGP runtime)
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: 9.9.0
+
+      - name: Configure Gradle JDK toolchain discovery
+        run: |
+          mkdir -p "$HOME/.gradle"
+          grep -qxF 'org.gradle.java.installations.fromEnv=JAVA_HOME_17_X64,JAVA_HOME_21_X64' "$HOME/.gradle/gradle.properties" 2>/dev/null \
+            || echo 'org.gradle.java.installations.fromEnv=JAVA_HOME_17_X64,JAVA_HOME_21_X64' >> "$HOME/.gradle/gradle.properties"
+
+      - name: Stage, sign, validate, and bundle for Central Portal
+        env:
+          SIGNING_KEY: ${{ secrets.SIGNING_KEY }}
+          SIGNING_PASSWORD: ${{ secrets.SIGNING_PASSWORD }}
+        run: |
+          gradle cleanLocalStaging
+          gradle bundleCentralPortal -Pcrow.version="${{ needs.verify.outputs.version }}" -Pcrow.requireSigning=true
+
+      - name: Download CLI archives for preflight layout verification
+        uses: actions/download-artifact@v4
+        with:
+          pattern: crow-cli-*
+          merge-multiple: true
+          path: cli-dist
+
+      - name: Run release preflight (all .asc primary-key verified + keyservers + CLI archive layout)
+        env:
+          SIGNING_KEY: ${{ secrets.SIGNING_KEY }}
+        run: |
+          ./scripts/release-preflight.sh \
+            --version "${{ needs.verify.outputs.version }}" \
+            --tag "${{ needs.verify.outputs.tag }}" \
+            --cli-dist-dir cli-dist \
+            --require-signing
+
+      - name: Upload signed Central Portal bundle
+        uses: actions/upload-artifact@v4
+        with:
+          name: central-bundle
+          path: build/central-portal/crow-*-central-bundle.zip
+          if-no-files-found: error
+
+      - name: Upload signed Maven repository (rc goes to maven.crow.build)
+        uses: actions/upload-artifact@v4
+        with:
+          name: maven-repo
+          path: build/local-maven-repo/
+          if-no-files-found: error
+
+  upload-and-draft:
+    name: Upload USER_MANAGED to Central & create draft GitHub Release
+    needs: [verify, build-cli, build-bundle]
+    if: needs.verify.outputs.channel != 'resume'
+    runs-on: ubuntu-latest
+    environment: release-staging
+    permissions:
+      contents: write
+    outputs:
+      deployment_id: ${{ steps.upload.outputs.deployment_id }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Setup JDK 17 (Kotlin toolchain)
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Setup JDK 21 (Gradle and AGP runtime)
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: 9.9.0
+
+      - name: Configure Gradle JDK toolchain discovery
+        run: |
+          mkdir -p "$HOME/.gradle"
+          grep -qxF 'org.gradle.java.installations.fromEnv=JAVA_HOME_17_X64,JAVA_HOME_21_X64' "$HOME/.gradle/gradle.properties" 2>/dev/null \
+            || echo 'org.gradle.java.installations.fromEnv=JAVA_HOME_17_X64,JAVA_HOME_21_X64' >> "$HOME/.gradle/gradle.properties"
+
+      - name: Download signed Central bundle and CLI archives
+        uses: actions/download-artifact@v4
+        with:
+          pattern: crow-cli-*
+          merge-multiple: true
+          path: release-assets
+
+      - name: Download signed Central Portal bundle zip
+        uses: actions/download-artifact@v4
+        with:
+          name: central-bundle
+          path: build/central-portal
+
+      - name: Generate and verify SHA256SUMS.txt
+        working-directory: release-assets
+        run: |
+          sha256sum crow-v*.tar.gz | LC_ALL=C sort -k2,2 > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+          sha256sum -c SHA256SUMS.txt
+
+      - name: Upload combined release assets for stranger test
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-assets
+          path: release-assets/
+          if-no-files-found: error
+
+      - name: Upload bundle to Central Portal (USER_MANAGED -> VALIDATED)
+        id: upload
+        # rcs don't go to Maven Central (its monthly limits); they go to maven.crow.build after the stranger test.
+        if: needs.verify.outputs.channel != 'rc'
+        env:
+          MAVEN_CENTRAL_USERNAME: ${{ secrets.MAVEN_CENTRAL_USERNAME }}
+          MAVEN_CENTRAL_PASSWORD: ${{ secrets.MAVEN_CENTRAL_PASSWORD }}
+          SIGNING_KEY: ${{ secrets.SIGNING_KEY }}
+          SIGNING_PASSWORD: ${{ secrets.SIGNING_PASSWORD }}
+        run: |
+          gradle uploadToCentralPortal -x bundleCentralPortal -Pcrow.version="${{ needs.verify.outputs.version }}"
+          DEP_ID="$(tr -d '[:space:]' < build/central-portal/deployment-id.txt)"
+          if [[ -z "$DEP_ID" ]]; then
+            echo "error: empty deployment_id" >&2
+            exit 1
+          fi
+          echo "deployment_id=$DEP_ID" >> "$GITHUB_OUTPUT"
+
+      - name: Build release notes from changelog
+        id: notes
+        run: |
+          python3 - "${{ needs.verify.outputs.channel }}" "${{ needs.verify.outputs.version }}" "${{ needs.verify.outputs.base_version }}" "${{ needs.verify.outputs.tag }}" > release-notes.md <<'PY'
+          import glob, re, subprocess, sys
+          channel, version, base_ver, tag = sys.argv[1:5]
+          body = ""
+          for path in sorted(glob.glob("site/content/changelog/*.mdx")):
+              text = open(path, encoding="utf-8").read()
+              m = re.match(r"^---\n(.*?)\n---\n(.*)", text, re.S)
+              if m and re.search(rf"^\s*version:\s*['\"]?{re.escape(base_ver)}['\"]?\s*$", m.group(1), re.M):
+                  body = m.group(2).strip()
+                  break
+          if channel == "stable":
+              print(body or f"Crow {version}.")
+          else:
+              prev = ""
+              try:
+                  prev = subprocess.check_output(
+                      ["git", "describe", "--tags", "--abbrev=0", "--exclude", tag, "HEAD"],
+                      stderr=subprocess.DEVNULL, text=True
+                  ).strip()
+              except Exception:
+                  prev = ""
+              log_range = f"{prev}..HEAD" if prev else "-n 20"
+              commits = subprocess.check_output(["git", "log", "--oneline", *log_range.split()], text=True).strip()
+              print(f"Pre-release `{version}` (install with `curl -fsSL https://preview.crow.build/install.sh | CROW_VERSION={version} sh`; libraries are on `https://maven.crow.build`, not Maven Central).\n")
+              if body:
+                  print(f"### {base_ver} Changelog\n\n{body}\n")
+              if commits:
+                  hdr = f"### Commits since `{prev}`" if prev else "### Recent Commits"
+                  print(f"{hdr}\n\n```\n{commits}\n```")
+          PY
+
+      - name: Create draft GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          PRERELEASE_FLAG=""
+          if [[ "${{ needs.verify.outputs.channel }}" != "stable" ]]; then
+            PRERELEASE_FLAG="--prerelease"
+          fi
+          gh release create "${{ needs.verify.outputs.tag }}" release-assets/* \
+            --draft \
+            --target "${{ github.sha }}" \
+            $PRERELEASE_FLAG \
+            --title "Crow ${{ needs.verify.outputs.tag }}" \
+            --notes-file release-notes.md
+
+  stranger-test:
+    name: Stranger test against VALIDATED Central (${{ matrix.os }})
+    needs: [verify, upload-and-draft]
+    if: needs.verify.outputs.channel != 'resume'
+    runs-on: ${{ matrix.os }}
+    environment: release-staging
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-15]
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup JDK 17 (Kotlin toolchain)
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Setup JDK 21 (Gradle and AGP runtime)
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: 9.9.0
+
+      - name: Configure Gradle JDK toolchain discovery (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          mkdir -p "$HOME/.gradle"
+          grep -qxF 'org.gradle.java.installations.fromEnv=JAVA_HOME_17_X64,JAVA_HOME_21_X64' "$HOME/.gradle/gradle.properties" 2>/dev/null \
+            || echo 'org.gradle.java.installations.fromEnv=JAVA_HOME_17_X64,JAVA_HOME_21_X64' >> "$HOME/.gradle/gradle.properties"
+
+      - name: Ensure Android SDK platform 36 is installed
+        run: |
+          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
+          if [[ -z "$SDK_ROOT" ]]; then
+            for c in "$HOME/Library/Android/sdk" "$HOME/Android/Sdk" "/usr/local/lib/android/sdk"; do
+              if [[ -d "$c" ]]; then SDK_ROOT="$c"; break; fi
+            done
+          fi
+          if [[ ! -f "$SDK_ROOT/platforms/android-36/android.jar" ]]; then
+            yes | "$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36" "build-tools;36.0.0" >/dev/null
+          fi
+
+      - name: Download draft release assets
+        uses: actions/download-artifact@v4
+        with:
+          name: release-assets
+          path: dist
+
+      - name: Download signed Maven repository (rc)
+        if: needs.verify.outputs.channel == 'rc'
+        uses: actions/download-artifact@v4
+        with:
+          name: maven-repo
+          path: maven-repo
+
+      - name: Run stranger test against draft CLI + built Maven repository (rc)
+        if: needs.verify.outputs.channel == 'rc'
+        run: |
+          ./scripts/stranger-test.sh \
+            --version "${{ needs.verify.outputs.version }}" \
+            --cli-dist-dir "$PWD/dist" \
+            --maven-repo-dir "$PWD/maven-repo"
+
+      - name: Run stranger test against draft CLI + VALIDATED Central deployment
+        if: needs.verify.outputs.channel != 'rc'
+        env:
+          MAVEN_CENTRAL_USERNAME: ${{ secrets.MAVEN_CENTRAL_USERNAME }}
+          MAVEN_CENTRAL_PASSWORD: ${{ secrets.MAVEN_CENTRAL_PASSWORD }}
+        run: |
+          ./scripts/stranger-test.sh \
+            --version "${{ needs.verify.outputs.version }}" \
+            --cli-dist-dir "$PWD/dist" \
+            --central-deployment-url "https://central.sonatype.com/api/v1/publisher/deployment/${{ needs.upload-and-draft.outputs.deployment_id }}/download"
+
+  cleanup:
+    name: Drop Central deployment & delete draft release (dry-run or failure)
+    needs: [verify, upload-and-draft, stranger-test]
+    if: >-
+      always() &&
+      needs.verify.outputs.channel != 'resume' &&
+      needs.upload-and-draft.result != 'skipped' &&
+      (needs.verify.outputs.channel == 'dry-run' || needs.stranger-test.result != 'success')
+    runs-on: ubuntu-latest
+    environment: release-staging
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: 9.9.0
+
+      - name: Drop Central Portal deployment
+        if: needs.upload-and-draft.outputs.deployment_id != ''
+        env:
+          MAVEN_CENTRAL_USERNAME: ${{ secrets.MAVEN_CENTRAL_USERNAME }}
+          MAVEN_CENTRAL_PASSWORD: ${{ secrets.MAVEN_CENTRAL_PASSWORD }}
+        run: |
+          gradle dropCentralDeployment \
+            -Pcrow.deploymentId="${{ needs.upload-and-draft.outputs.deployment_id }}" \
+            -Pcrow.version="${{ needs.verify.outputs.version }}"
+
+      - name: Delete draft GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh release delete "${{ needs.verify.outputs.tag }}" --yes || true
+
+  publish-rc:
+    name: Publish RC to maven.crow.build, undraft pre-release, deploy preview site
+    needs: [verify, upload-and-draft, stranger-test]
+    if: needs.verify.outputs.channel == 'rc'
+    runs-on: ubuntu-latest
+    environment: release-rc
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup JDK 17 (Kotlin toolchain)
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Setup JDK 21 (Gradle and AGP runtime)
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: 9.9.0
+
+      - name: Configure Gradle JDK toolchain discovery
+        run: |
+          mkdir -p "$HOME/.gradle"
+          grep -qxF 'org.gradle.java.installations.fromEnv=JAVA_HOME_17_X64,JAVA_HOME_21_X64' "$HOME/.gradle/gradle.properties" 2>/dev/null \
+            || echo 'org.gradle.java.installations.fromEnv=JAVA_HOME_17_X64,JAVA_HOME_21_X64' >> "$HOME/.gradle/gradle.properties"
+
+      - name: Download signed Maven repository
+        uses: actions/download-artifact@v4
+        with:
+          name: maven-repo
+          path: maven-repo
+
+      - name: Upload RC to maven.crow.build (never overwriting a published version)
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          AWS_DEFAULT_REGION: auto
+          R2_ENDPOINT: https://${{ secrets.CLOUDFLARE_ACCOUNT_ID }}.r2.cloudflarestorage.com
+          VERSION: ${{ needs.verify.outputs.version }}
+        run: |
+          BOM="https://maven.crow.build/build/crow/crow-bom/${VERSION}/crow-bom-${VERSION}.pom"
+          CODE="$(curl -s -o /dev/null -w '%{http_code}' "$BOM")"
+          if [[ "$CODE" != "404" ]]; then
+            echo "error: $VERSION is already on maven.crow.build (HTTP $CODE); published versions are never replaced" >&2
+            exit 1
+          fi
+          aws s3 cp maven-repo/ s3://crow-maven/ --recursive --endpoint-url "$R2_ENDPOINT" \
+            --exclude "*maven-metadata.xml*" --only-show-errors
+          for pom in "$BOM" \
+            "https://maven.crow.build/build/crow/app/build.crow.app.gradle.plugin/${VERSION}/build.crow.app.gradle.plugin-${VERSION}.pom" \
+            "https://maven.crow.build/build/crow/crow-ui/${VERSION}/crow-ui-${VERSION}.pom"; do
+            curl -fsS -o /dev/null "$pom"
+          done
+          echo "Published $VERSION to https://maven.crow.build"
+
+      - name: Undraft GitHub pre-release (not latest)
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh release edit "${{ needs.verify.outputs.tag }}" --draft=false --prerelease --latest=false
+
+      - name: Build and deploy preview.crow.build
+        run: gradle :dokkaGenerate
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: site/package-lock.json
+
+      - name: Deploy preview site
+        working-directory: site
+        env:
+          SITE_URL: https://preview.crow.build
+          DOKKA_REQUIRED: '1'
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          npm ci
+          npm run build
+          npx wrangler deploy -c wrangler.jsonc --env preview
+
+  publish-stable:
+    name: Publish Stable to Central, undraft latest release, deploy crow.build
+    needs: [verify, upload-and-draft, stranger-test]
+    if: needs.verify.outputs.channel == 'stable'
+    runs-on: ubuntu-latest
+    environment: release-publish
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup JDK 17 (Kotlin toolchain)
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Setup JDK 21 (Gradle and AGP runtime)
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: 9.9.0
+
+      - name: Configure Gradle JDK toolchain discovery
+        run: |
+          mkdir -p "$HOME/.gradle"
+          grep -qxF 'org.gradle.java.installations.fromEnv=JAVA_HOME_17_X64,JAVA_HOME_21_X64' "$HOME/.gradle/gradle.properties" 2>/dev/null \
+            || echo 'org.gradle.java.installations.fromEnv=JAVA_HOME_17_X64,JAVA_HOME_21_X64' >> "$HOME/.gradle/gradle.properties"
+
+      - name: Publish stable deployment and wait for repo1.maven.org (45 min cap)
+        env:
+          MAVEN_CENTRAL_USERNAME: ${{ secrets.MAVEN_CENTRAL_USERNAME }}
+          MAVEN_CENTRAL_PASSWORD: ${{ secrets.MAVEN_CENTRAL_PASSWORD }}
+        run: |
+          gradle publishCentralDeployment \
+            -Pcrow.deploymentId="${{ needs.upload-and-draft.outputs.deployment_id }}" \
+            -Pcrow.version="${{ needs.verify.outputs.version }}"
+
+      - name: Undraft GitHub Release as latest
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh release edit "${{ needs.verify.outputs.tag }}" --draft=false --prerelease=false --latest
+
+      - name: Generate Dokka API reference
+        run: gradle :dokkaGenerate
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: site/package-lock.json
+
+      - name: Build and deploy production crow.build
+        working-directory: site
+        env:
+          SITE_URL: https://crow.build
+          DOKKA_REQUIRED: '1'
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          npm ci
+          npm run build
+          npx wrangler deploy -c wrangler.jsonc --env production
+
+  resume-release:
+    name: Resume undraft + site deploy for already-published tag
+    needs: verify
+    if: needs.verify.outputs.channel == 'resume'
+    runs-on: ubuntu-latest
+    environment: release-publish
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout tag
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.verify.outputs.tag }}
+
+      - name: Setup JDK 17 (Kotlin toolchain)
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Setup JDK 21 (Gradle and AGP runtime)
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: 9.9.0
+
+      - name: Configure Gradle JDK toolchain discovery
+        run: |
+          mkdir -p "$HOME/.gradle"
+          grep -qxF 'org.gradle.java.installations.fromEnv=JAVA_HOME_17_X64,JAVA_HOME_21_X64' "$HOME/.gradle/gradle.properties" 2>/dev/null \
+            || echo 'org.gradle.java.installations.fromEnv=JAVA_HOME_17_X64,JAVA_HOME_21_X64' >> "$HOME/.gradle/gradle.properties"
+
+      - name: Confirm every artifact is live on repo1.maven.org (45 min cap)
+        if: needs.verify.outputs.resume_channel == 'stable'
+        run: gradle awaitRepo1Artifacts -Pcrow.version="${{ needs.verify.outputs.version }}"
+
+      - name: Undraft GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          if [[ "${{ needs.verify.outputs.resume_channel }}" == "rc" ]]; then
+            gh release edit "${{ needs.verify.outputs.tag }}" --draft=false --prerelease --latest=false
+          else
+            gh release edit "${{ needs.verify.outputs.tag }}" --draft=false --prerelease=false --latest
+          fi
+
+      - name: Generate Dokka API reference
+        run: gradle :dokkaGenerate
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: site/package-lock.json
+
+      - name: Build and deploy site
+        working-directory: site
+        env:
+          DOKKA_REQUIRED: '1'
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          npm ci
+          if [[ "${{ needs.verify.outputs.resume_channel }}" == "rc" ]]; then
+            SITE_URL=https://preview.crow.build npm run build
+            npx wrangler deploy -c wrangler.jsonc --env preview
+          else
+            SITE_URL=https://crow.build npm run build
+            npx wrangler deploy -c wrangler.jsonc --env production
+          fi
+
+  post-release-smoke:
+    name: Post-release public smoke (crow.build/install.sh + Maven Central)
+    needs: [verify, publish-rc, publish-stable, resume-release]
+    if: >-
+      always() && (
+        (needs.verify.outputs.channel == 'rc' && needs.publish-rc.result == 'success') ||
+        (needs.verify.outputs.channel == 'stable' && needs.publish-stable.result == 'success') ||
+        (needs.verify.outputs.channel == 'resume' && needs.resume-release.result == 'success')
+      )
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup JDK 17 (Kotlin toolchain)
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Setup JDK 21 (Gradle and AGP runtime)
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: 9.9.0
+
+      - name: Configure Gradle JDK toolchain discovery
+        run: |
+          mkdir -p "$HOME/.gradle"
+          grep -qxF 'org.gradle.java.installations.fromEnv=JAVA_HOME_17_X64,JAVA_HOME_21_X64' "$HOME/.gradle/gradle.properties" 2>/dev/null \
+            || echo 'org.gradle.java.installations.fromEnv=JAVA_HOME_17_X64,JAVA_HOME_21_X64' >> "$HOME/.gradle/gradle.properties"
+
+      - name: Ensure Android SDK platform 36 is installed
+        run: |
+          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          if [ ! -f "$SDK_ROOT/platforms/android-36/android.jar" ]; then
+            yes | "$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36" "build-tools;36.0.0" >/dev/null
+          fi
+
+      - name: Run public stranger smoke test
+        run: ./scripts/stranger-test.sh --public --version "${{ needs.verify.outputs.version }}"

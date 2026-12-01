@@ -1,0 +1,168 @@
+---
+title: "Components run once"
+description: "How @Ui functions execute once on mount and wire fine-grained updates directly to UI properties without recomposition."
+---
+
+By the end of this page, you will understand how `@Ui` functions execute, how parameters become live reactive props, when to mark a parameter `@Once`, and how conditional branches and dynamic lists work in a run-once UI engine.
+
+## A `@Ui` function is a mount constructor
+
+A `@Ui` function runs **once**, when it mounts into the UI tree. During that single execution it:
+
+1. Allocates its local state ([signals](/docs/concepts/signals) and derived values).
+2. Creates its child render nodes (`Column`, `Text`, `Button`, and so on).
+3. Wires reactive bindings from signals directly to the node properties that read them.
+
+When a signal later changes, the `@Ui` function does **not** run again. Only the bound properties update in place.
+
+```kotlin title="BadgeCounter.kt"
+import crow.material3.Button // hide
+import crow.runtime.Ui // hide
+import crow.signals.getValue // hide
+import crow.signals.setValue // hide
+import crow.signals.signal // hide
+import crow.ui.Arrangement // hide
+import crow.ui.Row // hide
+import crow.ui.Text // hide
+import crow.ui.dp // hide
+
+@Ui
+fun BadgeCounter() {
+    var count by signal(0)
+    // This line runs once when BadgeCounter mounts, never on tap.
+    val mountedAt = System.currentTimeMillis()
+
+    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        Text("Count: $count")
+        Button(onClick = { count += 1 }) {
+            Text("+1")
+        }
+    }
+}
+```
+
+Because `BadgeCounter` runs once, `mountedAt` is computed once without `remember`, and tapping `+1` updates only the `Text` node's string.
+
+## Parameters are live by default
+
+When you pass an expression that reads a signal to a child `@Ui` function, the child still needs to see updates even though neither the parent nor the child re-runs.
+
+[The Crow compiler](/docs/concepts/compiler) handles this with **dual-slot props**: every regular, non-function, non-`@Once` parameter of a non-inline `@Ui` function receives a hidden nullable getter (`Prop<T>?`, or unboxed `IntProp?`, `LongProp?`, `FloatProp?`, `DoubleProp?`, `BooleanProp?`).
+
+- At the call site, if the caller passes a static literal (`Badge("New", 3)`), the compiler passes the raw value and `null` for the getter.
+- If the caller passes a reactive expression (`Badge(title, unreadCount)`), the compiler passes a getter that reads the expression on demand.
+- Inside the callee, reading the parameter reads through the getter when present, so any binding or derived value inside the child tracks the caller's signal automatically.
+
+```kotlin title="MetricCard.kt"
+import crow.runtime.Ui // hide
+import crow.signals.getValue // hide
+import crow.signals.provideDelegate // hide
+import crow.ui.Column // hide
+import crow.ui.Text // hide
+
+@Ui
+fun MetricCard(label: String, value: Int) {
+    // Both `label` and `value` are live props.
+    val formatted by { "$label: $value" }
+
+    Column {
+        Text(formatted)
+    }
+}
+```
+
+Because `label` and `value` are live props, reading either of them into a plain `val` in the `@Ui` body would freeze the initial value at mount. The compiler catches that mistake at compile time with [`CR1001`](/docs/concepts/compiler#cr1001).
+
+## Marking static parameters `@Once`
+
+Annotate a parameter with `@Once` when the caller passes an object reference or configuration that will not be swapped for a different instance while the component is mounted:
+
+- State holders and repositories (`@Once store: TaskStore`, `@Once state: LazyListState`, `@Once scrollState: ScrollState`).
+- Styling and modifier parameters (`@Once modifier: Modifier = Modifier`, `@Once style: Style`).
+- Callbacks (`@Once onClick: () -> Unit`) — function-typed parameters are already treated as non-prop values, and `@Once` documents that intent clearly.
+- Invariant identifiers or configuration (`@Once taskId: Int`, `@Once singleLine: Boolean = true`).
+
+```kotlin title="TaskHeader.kt"
+import crow.runtime.Once // hide
+import crow.runtime.Ui // hide
+import crow.signals.Read // hide
+import crow.ui.Modifier // hide
+import crow.ui.Text // hide
+
+@Ui
+fun TaskHeader(
+    @Once title: Read<String>,
+    @Once modifier: Modifier = Modifier,
+) {
+    // `title` itself is @Once; reading `title.value` is still reactive.
+    Text(title.value, modifier = modifier)
+}
+```
+
+Marking a `Read<T>` or state holder `@Once` removes unnecessary prop-getter overhead while keeping every `.value` or signal property read inside it fully reactive.
+
+<Callout type="info" title="Injected screens">
+  Parameters of `@Inject @Ui` screen functions (routes, injected state holders, and repositories) are constant for the navigation entry's lifetime, so the compiler treats them as non-reactive without needing live prop getters.
+</Callout>
+
+## Control flow: `if`, `when`, and `For`
+
+Because a `@Ui` body does not re-execute, plain Kotlin statements only run once — except where the compiler or runtime manages a reactive region for you.
+
+### Conditional UI (`if` and `when`)
+
+When an `if` or `when` inside a `@Ui` body builds UI and its condition reads a signal or live prop, the compiler lowers it to `uiIf` (for a single-branch `if`) or `uiSwitch` (for multi-branch `if`/`else` and `when`).
+
+Each branch mounts in its own [owner](/docs/concepts/effects). When the active branch changes, Crow disposes the old branch (cleaning up its effects, bindings, and child nodes) and mounts the new branch once.
+
+```kotlin title="StatusBanner.kt"
+import crow.runtime.Ui // hide
+import crow.ui.Text // hide
+
+@Ui
+fun StatusBanner(isOffline: Boolean) {
+    if (isOffline) {
+        Text("You are offline")
+    } else {
+        Text("Connected")
+    }
+}
+```
+
+### Dynamic lists (`For` and `LazyColumn`)
+
+Never iterate a reactive `List` with `items.forEach { ... }` inside a `@Ui` body. `forEach` runs once at mount and never responds to list changes.
+
+- Use `For(items, key = { it.id }) { item -> ... }` for small, non-scrolling dynamic lists. Crow reconciles items by key, keeps unchanged rows mounted, and passes each item as a live prop so updating one item's fields updates only that row's bindings.
+- Use `LazyColumn`, `LazyRow`, or `LazyVerticalGrid` for scrollable collections ([Lists, grids and pagers](/docs/ui/lists-and-pagers)).
+
+```kotlin title="TagStrip.kt"
+import crow.runtime.For // hide
+import crow.runtime.Ui // hide
+import crow.ui.Arrangement // hide
+import crow.ui.Row // hide
+import crow.ui.Text // hide
+import crow.ui.dp // hide
+
+data class Tag(val id: String, val name: String)
+
+@Ui
+fun TagStrip(tags: List<Tag>) {
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        For(tags, key = { it.id }) { tag ->
+            Text("#${tag.name}")
+        }
+    }
+}
+```
+
+Duplicate keys in `For` or `LazyColumn` throw an exception at runtime, so always pick a stable unique key such as an item ID.
+
+## Passing `@Ui` lambdas
+
+You can pass `@Ui () -> Unit` content lambdas as parameters to `@Ui` functions (like `Column`, `Button`, or your own slot-based layouts). You cannot store a `@Ui` function type in a class property or constructor parameter, because the compiler rewrites `@Ui` function types to carry a hidden `UiScope` parameter across module boundaries. Storing one in a class field is rejected at compile time with [`CR1003`](/docs/concepts/compiler#cr1003).
+
+## Next
+
+- [Signals and derived values](/docs/concepts/signals) — create reactive state, derive cached values, control equality, and batch updates.
+- [Effects and ownership](/docs/concepts/effects) — tie side effects and cleanup callbacks to the component's owner tree.

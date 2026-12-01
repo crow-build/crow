@@ -1,0 +1,4 @@
+{"type":"apk","flavor":"crow","apkBytes":106479}
+{"type":"startup","flavor":"crow","run":1,"totalTimeMs":1045}
+{"type":"startup","flavor":"crow","run":2,"totalTimeMs":853}
+{"type":"scroll","flavor":"crow","run":1,"frameMetrics":{"flavor":"crow","frames":52,"janky16ms":52,"totalP50Ms":152.29,"totalP90Ms":244.81,"totalP99Ms":599.26,"uiP50Ms":1.68,"uiP90Ms":2.62,"rtP50Ms":62.64,"rtP90Ms":86.47},"gfxFrames":52,"gfxJanky":52,"gfxP50Ms":117,"gfxP90Ms":150,"gfxP99Ms":450}

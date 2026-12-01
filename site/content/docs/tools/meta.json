@@ -1,0 +1,13 @@
+{
+  "title": "Tools",
+  "pages": [
+    "cli",
+    "hot-reload",
+    "inspecting-and-debugging",
+    "unit-tests",
+    "ui-tests",
+    "releasing",
+    "editors",
+    "ai-agents"
+  ]
+}

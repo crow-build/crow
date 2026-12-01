@@ -1,0 +1,27 @@
+Crow
+Copyright 2026 The Crow Authors
+
+This product is licensed under the Apache License, Version 2.0 (see LICENSE).
+
+This product includes third-party material:
+
+Material Symbols (crow-symbols/data/*.txt.gz, crow-symbols/data/codepoints.txt)
+  Copyright Google LLC
+  Licensed under the Apache License, Version 2.0
+  Path data extracted from the Material Symbols vector drawables in the Android SDK;
+  see crow-symbols/data/NOTICE.md.
+
+Material Icons "Settings" gear (benchmarks/pokedex-crow/src/main/res/drawable-nodpi/ic_settings.png)
+  Copyright Google LLC
+  Licensed under the Apache License, Version 2.0
+
+Pokédex benchmark app (benchmarks/pokedex-crow)
+  A screen-for-screen rebuild of skydoves/pokedex-compose
+  (https://github.com/skydoves/pokedex-compose), Copyright skydoves (Jaewoong Eum)
+  Licensed under the Apache License, Version 2.0
+
+Backdrop (https://github.com/Kyant0/AndroidLiquidGlass)
+  Copyright Kyant
+  Licensed under the Apache License, Version 2.0
+  The rounded-rectangle normal radius in the HooshOne glass shader
+  (benchmarks/glass-lab/src/hooshone/kotlin/one/hoosh/glass/GlassShader.kt) follows Backdrop's shader.

@@ -1,0 +1,15 @@
+{"package":"com.skydoves.pokedex.compose","metric":"ttid","run":1,"ms":463,"refreshHz":60.0,"batteryTempC":35.8,"thermalStatus":0,"cpuGovernor":"schedutil"}
+{"package":"com.skydoves.pokedex.compose","metric":"ttid","run":2,"ms":501,"refreshHz":60.0,"batteryTempC":35.8,"thermalStatus":0,"cpuGovernor":"schedutil"}
+{"package":"com.skydoves.pokedex.compose","metric":"ttid","run":3,"ms":459,"refreshHz":60.0,"batteryTempC":35.8,"thermalStatus":0,"cpuGovernor":"schedutil"}
+{"package":"com.skydoves.pokedex.compose","metric":"ttid","run":4,"ms":465,"refreshHz":60.0,"batteryTempC":35.8,"thermalStatus":0,"cpuGovernor":"schedutil"}
+{"package":"com.skydoves.pokedex.compose","metric":"ttid","run":5,"ms":453,"refreshHz":60.0,"batteryTempC":35.8,"thermalStatus":0,"cpuGovernor":"schedutil"}
+{"package":"com.skydoves.pokedex.compose","metric":"ttid","run":6,"ms":462,"refreshHz":60.0,"batteryTempC":35.8,"thermalStatus":0,"cpuGovernor":"schedutil"}
+{"package":"com.skydoves.pokedex.compose","metric":"ttid","run":7,"ms":453,"refreshHz":60.0,"batteryTempC":35.9,"thermalStatus":0,"cpuGovernor":"schedutil"}
+{"package":"com.skydoves.pokedex.compose","metric":"ttid","run":8,"ms":481,"refreshHz":60.0,"batteryTempC":35.9,"thermalStatus":0,"cpuGovernor":"schedutil"}
+{"package":"com.skydoves.pokedex.compose","metric":"ttid","run":9,"ms":467,"refreshHz":60.0,"batteryTempC":35.9,"thermalStatus":0,"cpuGovernor":"schedutil"}
+{"package":"com.skydoves.pokedex.compose","metric":"ttid","run":10,"ms":443,"refreshHz":60.0,"batteryTempC":35.9,"thermalStatus":0,"cpuGovernor":"schedutil"}
+{"package":"com.skydoves.pokedex.compose","metric":"scroll","run":1,"frames":998,"janky":13,"p50":10,"p90":18,"p95":23,"p99":31,"pssKb":182261,"refreshHz":60.0,"batteryTempC":35.9,"thermalStatus":0,"cpuGovernor":"schedutil"}
+{"package":"com.skydoves.pokedex.compose","metric":"scroll","run":2,"frames":1033,"janky":98,"p50":22,"p90":28,"p95":30,"p99":32,"pssKb":184824,"refreshHz":60.0,"batteryTempC":36.0,"thermalStatus":0,"cpuGovernor":"schedutil"}
+{"package":"com.skydoves.pokedex.compose","metric":"scroll","run":3,"frames":1029,"janky":5,"p50":13,"p90":17,"p95":19,"p99":23,"pssKb":175146,"refreshHz":60.0,"batteryTempC":36.1,"thermalStatus":0,"cpuGovernor":"schedutil"}
+{"package":"com.skydoves.pokedex.compose","metric":"scroll","run":4,"frames":1026,"janky":9,"p50":15,"p90":25,"p95":26,"p99":29,"pssKb":173057,"refreshHz":60.0,"batteryTempC":36.2,"thermalStatus":0,"cpuGovernor":"schedutil"}
+{"package":"com.skydoves.pokedex.compose","metric":"scroll","run":5,"frames":1032,"janky":3,"p50":14,"p90":17,"p95":19,"p99":23,"pssKb":172997,"refreshHz":60.0,"batteryTempC":36.3,"thermalStatus":0,"cpuGovernor":"schedutil"}

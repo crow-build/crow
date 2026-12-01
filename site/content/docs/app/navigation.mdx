@@ -1,0 +1,198 @@
+---
+title: "Navigation and file routing"
+description: "Navigate screens, tabs, sheets, and deep links with file-based routing (build.crow.routes) or imperative BackStack and NavHost."
+---
+
+Navigate between screens, tabs, sheets, and deep links using either imperative typed stacks (`BackStack` + `NavHost`) or file-based routing (`build.crow.routes` + `RouterHost`), with built-in transitions, shared elements, and predictive back.
+
+Both approaches share the same `BackStack` and `NavHost` engine. Neither is mandatory: use file-based routing when your app is a URL-addressable tree with deep links and tabs, or use typed `BackStack` routes when you want custom transitions, `ResultRoute<T>` return values, or `InjectedNavHost` screen scopes (see [Dependency injection](/docs/app/dependency-injection)).
+
+## Imperative navigation with `BackStack` and `NavHost`
+
+Define your routes as a `sealed interface`, create a `BackStack` (or `savedBackStack` to survive process death), and render it with `NavHost`:
+
+```kotlin
+import crow.runtime.BackStack // hide
+import crow.runtime.ModalRoute // hide
+import crow.runtime.NavHost // hide
+import crow.runtime.ResultRoute // hide
+import crow.runtime.Ui // hide
+import crow.runtime.currentEntry // hide
+import crow.ui.Modifier // hide
+import crow.ui.Text // hide
+import crow.ui.clickable // hide
+import kotlin.time.Duration.Companion.milliseconds // hide
+sealed interface AppRoute {
+    data object Home : AppRoute
+    data class Detail(val id: Int) : AppRoute
+    data class RateModal(val id: Int) : AppRoute, ModalRoute, ResultRoute<Int>
+}
+
+@Ui fun AppNavigation() {
+    val stack = BackStack<AppRoute>(AppRoute.Home)
+    val launchRate = stack.resultLauncher<Int> { rating ->
+        if (rating != null) { /* save rating */ }
+    }
+
+    NavHost(stack = stack, keepAlive = 2, hold = 150.milliseconds) { route ->
+        when (route) {
+            AppRoute.Home -> Text(
+                "Open #42",
+                modifier = Modifier.clickable { stack.push(AppRoute.Detail(42)) },
+            )
+            is AppRoute.Detail -> Text(
+                "Rate item ${route.id}",
+                modifier = Modifier.clickable { launchRate.launch(AppRoute.RateModal(route.id)) },
+            )
+            is AppRoute.RateModal -> {
+                val entry = currentEntry()
+                Text(
+                    "Give 5 stars",
+                    modifier = Modifier.clickable { entry.finish(5) },
+                )
+            }
+        }
+    }
+}
+```
+
+Key behaviors of `BackStack` and `NavHost`:
+
+- **Verbs:** `push(route)`, `pop()`, `replace(route)`, `popTo(inclusive, predicate)`, `set(routes)`, and `retain(keep)`. `entries`, `top`, and `canPop` are tracked properties.
+- **Process-death persistence:** Use `savedBackStack("app_nav", AppRoute.Home, RouteSaver)` to save the stack as a priority key in `SavedStateRegistry` (see [State that survives](/docs/concepts/saved-state)).
+- **Dormancy (`keepAlive`):** Covered entries up to `keepAlive` stay mounted and dormant (`owner.isActive == false`). Entries deeper than `keepAlive` unmount and remount with their saved state when revealed.
+- **Transition hold (`hold`):** When a pushed screen suspends inside `Loading`, `NavHost` keeps the previous screen visible (inert) for up to `hold` (default `150.milliseconds`) before revealing the new screen.
+- **Returning results:** Implement `ResultRoute<T>` on a route. Register a durable `stack.resultLauncher<T> { ... }` (survives remounts) or call `stack.pushForResult(route)` inside a coroutine. Inside the destination, capture `val entry = currentEntry()` at mount and call `entry.finish(result)` or `entry.finish(null)`.
+
+## File-based routing (`crow-router`)
+
+Enable file-based routing in `crow.jsonc`:
+
+```jsonc title="crow.jsonc"
+{
+  "routes": true,
+  "dependencies": {
+    "crow-router": "bom"
+  }
+}
+```
+
+For Gradle projects without `crow.jsonc`, apply `id("build.crow.routes")` and add `crow-router`. Place lowercase route files under `src/main/kotlin/<namespace>/routes/` (files starting with an uppercase letter are ignored as helpers):
+
+| File or folder | Generated URL | Generated `Routes` type | Role |
+| --- | --- | --- | --- |
+| `_layout.kt` | — | Wraps root or tab stack | `@Layout @Ui fun(content)` or `@TabsLayout("a", "b") @Ui fun(tabs: TabsScope)` |
+| `_group_main/` | *(omitted)* | *(omitted)* | Groups tabs or screens without changing URLs |
+| `index.kt` / `brews.kt` | `/` / `/brews` | `Routes.Index` / `Routes.Brews` | Static page (`@Page @Ui fun ...`) |
+| `brew/_id.kt` | `/brew/{id}` | `Routes.Brew.Id(id: Int, ...)` | Path parameter (`id`) plus optional query parameters |
+| `docs/__path.kt` | `/docs/{path...}` | `Routes.Docs.Path(path: List<String>)` | Catch-all rest segment (files only, last segment) |
+| `_error.kt` | — | Ancestor `Errored` boundary | `@Ui fun(error: Throwable, retry: () -> Unit)` |
+| `_not_found.kt` | — | Unmatched URL fallback | `@Ui fun(url: String)` or `@Ui fun()` |
+
+Path parameters define route identity (`String`, `Int`, `Long`, `Boolean`, or `enum`; no `Float`/`Double`). Query parameters must have a default value (or be nullable defaulting to `null`) and update in place without remounting via `router.updateQuery<Routes.X> { it.copy(...) }`.
+
+### Configuring pages, tabs, and guards
+
+Export one non-private `routeConfig` per route file to configure presentation, stack placement, deep links, guards, or tab metadata:
+
+```kotlin
+import crow.router.Presentation // hide
+import crow.router.Route // hide
+import crow.router.RouteStack // hide
+import crow.router.routeConfig // hide
+data class BrewDetail(val id: Int) : Route {
+    override val url: String get() = "/brew/$id"
+}
+data object BrewsHome : Route {
+    override val url: String get() = "/brews"
+}
+
+val brewDetailConfig = routeConfig<BrewDetail> {
+    stack = RouteStack.ActiveTab
+    presentation = Presentation.Push
+    deepLink = true
+    parent = { BrewsHome }
+    guard = { true }
+}
+```
+
+- `deepLink` defaults to `false`. Opt in per route so external links via `Router.open(url)` only reach intended destinations; `parent` builds a synthetic parent stack on cold deep links (up to 16 hops).
+- `guard` is tracked reactively: when a guard flips to `false`, the router prunes matching entries and redirects to `onDenied`.
+- Use `@TabsLayout("brews", "settings")` with `SelectedTab(tabs)` to lazily mount each tab on first visit and keep dormant tabs alive.
+
+### Mounting `RouterHost` and `Link`
+
+Construct a `Router` from the generated `Routes.table`, mount it with `RouterHost`, and capture `val router = router()` at mount time in screens (never call `router()` inside `onClick`). Use `Link(route)` from `crow.ui` for accessible link navigation (`ROLE_LINK` semantics).
+
+```kotlin
+import crow.router.NavDecision // hide
+import crow.router.Route // hide
+import crow.router.RouteTable // hide
+import crow.router.Router // hide
+import crow.router.RouterHost // hide
+import crow.router.TabsBack // hide
+import crow.runtime.Once // hide
+import crow.runtime.Ui // hide
+import crow.ui.Link // hide
+import crow.ui.SlideNavTransition // hide
+import crow.ui.Text // hide
+@Ui fun RoutedApp(@Once table: RouteTable, settingsRoute: Route) {
+    val router = Router(
+        table = table,
+        tabsBack = TabsBack.InitialTab,
+        beforeEnter = { _, _ -> NavDecision.Allow },
+    )
+
+    RouterHost(
+        router = router,
+        transition = SlideNavTransition(),
+        handleDeepLinks = true,
+    )
+
+    Link(settingsRoute) {
+        Text("Settings")
+    }
+}
+```
+
+<Callout type="info">
+For `Presentation.Sheet` with animated exit springs, wrap the sheet in `RouterHost(present = ...)` with a `SheetState`, hide via `sheet.hide()`, and call `router.dismiss()` once `sheet.isVisible` becomes `false` so the sheet animates out before popping. See [Overlays](/docs/ui/overlays).
+</Callout>
+
+## Transitions, shared elements, and predictive back
+
+All three navigation hosts (`NavHost`, `InjectedNavHost`, and `RouterHost`) accept a default `transition` and a per-change `transitionFor = { below, above -> ... }` callback. Returning `null` falls back to the route's configured transition or the host default.
+
+- **Built-in transitions (`crow.ui`):** `SlideNavTransition`, `SlideOverTransition`, `SharedAxisTransition` (`X`, `Y`, `Z`), `FadeThroughTransition`, `FadeTransition`, `ScaleTransition`, `CupertinoSlideTransition`, `MaterialPredictiveTransition`, `StackedCardsTransition`, `Cube3DTransition`, `DepthZoomTransition`, and `ContainerTransformNavTransition`.
+- **Shared elements:** Apply `Modifier.sharedElement(key)` to matching nodes across two screens, or `Modifier.sharedContainer(key)` with `ContainerTransformNavTransition` to morph a card or FAB into a destination screen. See [Motion and shared elements](/docs/ui/motion).
+- **Predictive back:** Register custom back handlers in `@Ui` code with `onBack(enabled = { ... }, preview = { ... }) { ... }`. Handlers unregister automatically on owner disposal and pause when a screen is dormant.
+
+```kotlin
+import crow.runtime.BackEvent // hide
+import crow.runtime.BackPreview // hide
+import crow.runtime.Ui // hide
+import crow.runtime.onBack // hide
+import crow.signals.* // hide
+@Ui fun ExpandablePanel() {
+    var expanded by signal(false)
+    var dragProgress by signal(0f)
+
+    onBack(
+        enabled = { expanded },
+        preview = {
+            object : BackPreview {
+                override fun progress(event: BackEvent) { dragProgress = event.progress }
+                override fun cancel() { dragProgress = 0f }
+                override fun commit() { expanded = false }
+            }
+        },
+    ) {
+        expanded = false
+    }
+}
+```
+
+## Next
+
+- Fetch and cache server data in [Fetching data](/docs/app/data-fetching).
+- Wire per-screen `StateHolder`s with `InjectedNavHost` in [Dependency injection](/docs/app/dependency-injection).

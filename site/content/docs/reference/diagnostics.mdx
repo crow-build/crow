@@ -1,0 +1,350 @@
+---
+title: "Compiler diagnostics"
+description: "Every Crow K2 compiler diagnostic code (CR1001–CR1003, CR2001–CR2007): what triggers it, why it exists, and how to fix it."
+---
+
+Look up every compile-time error emitted by the Crow K2 compiler plugin, why the check exists, and how to fix the code. Reactivity checks (`CR1001`–`CR1003`) guard Crow's run-once UI model; dependency injection checks (`CR2001`–`CR2007`) validate `crow-inject` graphs before your app ever runs.
+
+For the mental model behind reactivity checks, see [The compiler and its diagnostics](/docs/concepts/compiler). For wiring DI graphs, see [Dependency injection](/docs/app/dependency-injection).
+
+## Reactivity and UI (`CR1001`–`CR1003`)
+
+### CR1001
+
+**Reactive read in a one-time `val`.**
+
+- **What triggers it:** Reading a signal, derived value, `Read<T>` implementation (`Resource`, `Animatable`), primitive signal property (`.intValue`, `.booleanValue`, etc.), or live `@Ui` function parameter directly in a local `val` initializer inside a `@Ui` body or `@Ui` lambda.
+- **Why it exists:** A `@Ui` function runs once when the component mounts. A plain `val` captures the value at mount time and freezes it, so the UI silently stops updating.
+- **How to fix it:** Use a derived delegate (`val x by { ... }`) to keep the value live, inline the expression into a `@Ui` call argument or `@Props` modifier, or wrap an intentional one-time snapshot in `untrack { ... }`.
+
+```kotlin expect-error=CR1001
+import crow.runtime.Ui // hide
+import crow.signals.* // hide
+import crow.ui.Text // hide
+@Ui fun Counter() {
+    var count by signal(0)
+    val label = "Count: $count"
+    Text(label)
+}
+```
+
+Fix with a derived value:
+
+```kotlin
+import crow.runtime.Ui // hide
+import crow.signals.* // hide
+import crow.ui.Text // hide
+@Ui fun Counter() {
+    var count by signal(0)
+    val label by { "Count: $count" }
+    Text(label)
+}
+```
+
+### CR1002
+
+**Signal written while building UI.**
+
+- **What triggers it:** Assigning to a signal-delegated local (`count = 1`) or to `.value` / `.intValue` / `.longValue` / `.floatValue` / `.doubleValue` / `.booleanValue` on a signal directly inside a `@Ui` function body or `@Ui` lambda.
+- **Why it exists:** Mounting builds the node tree; mutating reactive state during mount creates hidden side effects and feedback loops.
+- **How to fix it:** Move state writes into event handlers (such as `onClick`), an `effect { ... }`, an `action { ... }`, or replace the write with a derived value (`val x by { ... }`).
+
+```kotlin expect-error=CR1002
+import crow.runtime.Ui // hide
+import crow.signals.* // hide
+import crow.ui.Text // hide
+@Ui fun Counter() {
+    var count by signal(0)
+    count = 1
+    Text("$count")
+}
+```
+
+Fix by writing from an event handler:
+
+```kotlin
+import crow.runtime.Ui // hide
+import crow.signals.* // hide
+import crow.ui.Modifier // hide
+import crow.ui.Text // hide
+import crow.ui.clickable // hide
+@Ui fun Counter() {
+    var count by signal(0)
+    Text("$count", modifier = Modifier.clickable { count += 1 })
+}
+```
+
+### CR1003
+
+**`@Ui` function type stored in a property or constructor parameter.**
+
+- **What triggers it:** Declaring a class property or constructor parameter whose type (directly, nullable, nested in a type argument, or expanded through a `typealias`) is a `@Ui`-annotated function type such as `@Ui () -> Unit`.
+- **Why it exists:** The Crow compiler lowers `@Ui` function parameters by threading the runtime scope through their IR signatures. Class fields and constructor parameters cannot be retyped safely across compilation boundaries.
+- **How to fix it:** Pass `@Ui` lambdas as parameters to `@Ui` functions directly, or store a plain non-`@Ui` model/callback in the class and render it inside a `@Ui` function.
+
+```kotlin expect-error=CR1003
+import crow.runtime.Ui // hide
+class CardSlot(
+    val body: @Ui () -> Unit,
+)
+```
+
+Fix by passing the `@Ui` lambda directly to a `@Ui` function:
+
+```kotlin
+import crow.runtime.Ui // hide
+@Ui fun CardSlot(body: @Ui () -> Unit) {
+    body()
+}
+```
+
+## Dependency injection (`CR2001`–`CR2007`)
+
+### CR2001
+
+**Missing binding.**
+
+- **What triggers it:** An `@AppGraph` entry point, `@Inject` class, `@Provides` function, `@Inject @Ui` screen, or `createGraph` call requires a type that has no matching binding in scope. The message prints the full dependency chain (`Repo -> MissingApi`).
+- **Why it exists:** Missing dependencies are caught at compile time instead of failing at runtime when a screen opens.
+- **How to fix it:** Annotate the implementation with `@Inject`, bind an interface with `@ContributesBinding` or `@Provides`, or pass the external object as an `@AppGraph(inputs = [...])` input to `createGraph`.
+
+```kotlin expect-error=CR2001
+import crow.inject.AppGraph // hide
+import crow.inject.Inject // hide
+interface Api
+@Inject class Repo(val api: Api)
+
+@AppGraph interface RootGraph {
+    val repo: Repo
+}
+```
+
+Fix by contributing a binding for `Api`:
+
+```kotlin
+import crow.inject.App // hide
+import crow.inject.AppGraph // hide
+import crow.inject.ContributesBinding // hide
+import crow.inject.Inject // hide
+interface Api
+@ContributesBinding(App::class) @Inject class RealApi : Api
+@Inject class Repo(val api: Api)
+
+@AppGraph interface RootGraph {
+    val repo: Repo
+}
+```
+
+### CR2002
+
+**Duplicate binding.**
+
+- **What triggers it:** Two bindings register the same `(Type, Qualifier)` key in the same graph, or two `@Inject @Ui` screens register the same route type.
+- **Why it exists:** The compiler cannot choose between two providers for one dependency key.
+- **How to fix it:** Remove one of the bindings, or annotate them with distinct `@Qualifier` annotations.
+
+```kotlin expect-error=CR2002
+import crow.inject.App // hide
+import crow.inject.AppGraph // hide
+import crow.inject.ContributesBinding // hide
+import crow.inject.Inject // hide
+interface Api
+@ContributesBinding(App::class) @Inject class ApiA : Api
+@ContributesBinding(App::class) @Inject class ApiB : Api
+
+@AppGraph interface RootGraph {
+    val api: Api
+}
+```
+
+Fix by distinguishing bindings with a `@Qualifier`:
+
+```kotlin
+import crow.inject.App // hide
+import crow.inject.AppGraph // hide
+import crow.inject.ContributesBinding // hide
+import crow.inject.Inject // hide
+import crow.inject.Qualifier // hide
+@Qualifier annotation class Staging
+
+interface Api
+@ContributesBinding(App::class) @Inject class ApiA : Api
+@Staging @ContributesBinding(App::class) @Inject class ApiB : Api
+
+@AppGraph interface RootGraph {
+    val api: Api
+    @Staging val stagingApi: Api
+}
+```
+
+### CR2003
+
+**Dependency cycle.**
+
+- **What triggers it:** Two or more bindings form a circular dependency chain (`A -> B -> A`) without a lazy break.
+- **Why it exists:** Constructing both objects eagerly causes infinite recursion.
+- **How to fix it:** Break the cycle on at least one edge by injecting `Lazy<T>` or a provider lambda `() -> T`.
+
+```kotlin expect-error=CR2003
+import crow.inject.AppGraph // hide
+import crow.inject.Inject // hide
+@Inject class A(val b: B)
+@Inject class B(val a: A)
+
+@AppGraph interface RootGraph {
+    val a: A
+}
+```
+
+Fix by breaking the cycle with `Lazy<A>`:
+
+```kotlin
+import crow.inject.App // hide
+import crow.inject.AppGraph // hide
+import crow.inject.Inject // hide
+import crow.inject.Scoped // hide
+@Inject @Scoped(App::class) class A(val b: B)
+@Inject @Scoped(App::class) class B(val a: Lazy<A>)
+
+@AppGraph interface RootGraph {
+    val a: A
+}
+```
+
+### CR2004
+
+**Scope violation.**
+
+- **What triggers it:** A longer-lived scope (such as `App`) depends on a shorter-lived scope (such as `Screen` or a `@KeyedScope`), or a screen/holder injects a `@KeyedScope` binding without declaring `@InScope(...)`.
+- **Why it exists:** Holding a reference to a shorter-lived object leaks its state past disposal or crashes when that scope does not exist.
+- **How to fix it:** Narrow the consumer's scope, widen the dependency's scope, or annotate screens and `Screen`-scoped holders that live inside a `ScopeHost` with `@InScope(YourScope::class)`.
+
+```kotlin expect-error=CR2004
+import crow.inject.App // hide
+import crow.inject.AppGraph // hide
+import crow.inject.Inject // hide
+import crow.inject.Scoped // hide
+import crow.inject.Screen // hide
+@Inject @Scoped(Screen::class) class ScreenHolder
+@Inject @Scoped(App::class) class AppService(val holder: ScreenHolder)
+
+@AppGraph interface RootGraph {
+    val service: AppService
+}
+```
+
+Fix by keeping the dependency at or above the consumer's scope:
+
+```kotlin
+import crow.inject.App // hide
+import crow.inject.AppGraph // hide
+import crow.inject.Inject // hide
+import crow.inject.Scoped // hide
+import crow.inject.Screen // hide
+@Inject @Scoped(App::class) class AppService
+@Inject @Scoped(Screen::class) class ScreenHolder(val service: AppService)
+
+@AppGraph interface RootGraph {
+    val service: AppService
+}
+```
+
+### CR2005
+
+**Invalid `@ContributesBinding` declaration.**
+
+- **What triggers it:** A class annotated with `@ContributesBinding` implements zero or multiple direct supertypes without specifying `boundType`, specifies a `boundType` that the class does not implement, or uses an invalid scope.
+- **Why it exists:** The compiler needs one unambiguous supertype to register the binding under.
+- **How to fix it:** Pass `boundType = TargetInterface::class` explicitly when a class has multiple supertypes, and ensure the class actually implements `boundType`.
+
+```kotlin expect-error=CR2005
+import crow.inject.App // hide
+import crow.inject.ContributesBinding // hide
+import crow.inject.Inject // hide
+interface Reader
+interface Writer
+
+@ContributesBinding(App::class)
+@Inject class Storage : Reader, Writer
+```
+
+Fix by specifying `boundType`:
+
+```kotlin
+import crow.inject.App // hide
+import crow.inject.ContributesBinding // hide
+import crow.inject.Inject // hide
+interface Reader
+interface Writer
+
+@ContributesBinding(App::class, boundType = Reader::class)
+@Inject class Storage : Reader, Writer
+```
+
+### CR2006
+
+**Invalid `Overrides` target.**
+
+- **What triggers it:** Calling `replace<T>(...)` inside a subtree `Overrides { ... }` block for a binding scoped at or above the override boundary (such as an `App`-scoped singleton or a `Screen`-scoped holder inside an injected screen).
+- **Why it exists:** Ancestor-scoped bindings are already created and shared above the `Overrides` subtree; overriding them locally would split identity and confuse readers.
+- **How to fix it:** Replace `App`-scoped singletons in `createGraph<G>(...) { replace<T>(fake) }` at the root, or leave bindings unscoped when they are meant to be overridden in a UI subtree.
+
+```kotlin expect-error=CR2006
+import crow.inject.App // hide
+import crow.inject.Inject // hide
+import crow.inject.Overrides // hide
+import crow.inject.Scoped // hide
+import crow.runtime.Ui // hide
+@Inject @Scoped(App::class) class AppSingleton
+
+@Ui fun Preview() {
+    Overrides({ replace<AppSingleton>(AppSingleton()) }) {}
+}
+```
+
+Fix by overriding `App`-scoped bindings in `createGraph`:
+
+```kotlin
+import crow.inject.App // hide
+import crow.inject.AppGraph // hide
+import crow.inject.Inject // hide
+import crow.inject.Scoped // hide
+import crow.inject.createGraph // hide
+@Inject @Scoped(App::class) class AppSingleton
+@AppGraph interface RootGraph {
+    val singleton: AppSingleton
+}
+
+fun testGraph(): RootGraph = createGraph<RootGraph> {
+    replace<AppSingleton>(AppSingleton())
+}
+```
+
+### CR2007
+
+**Invalid `@Inject`, `@AppGraph`, `@KeyedScope`, or `@ScopeKey` declaration.**
+
+- **What triggers it:** Malformed DI declarations, including:
+  - Marking multiple constructors on one class with `@Inject`.
+  - Applying `@AppGraph` to a class instead of an `interface`.
+  - Annotating a non-`@Ui` function with `@Inject`.
+  - Misconfigured `@KeyedScope` or `@ScopeKey` declarations (for example, missing parent scope or non-object scope marker).
+- **Why it exists:** Each annotation has a strict structural contract that the compiler relies on to generate graph code.
+- **How to fix it:** Make `@AppGraph` an `interface`, annotate at most one constructor per class with `@Inject`, and use `@Inject` on functions only alongside `@Ui` (or use `@Provides` for factory functions).
+
+```kotlin expect-error=CR2007
+import crow.inject.AppGraph // hide
+@AppGraph class RootGraph
+```
+
+Fix by declaring `@AppGraph` on an `interface`:
+
+```kotlin
+import crow.inject.AppGraph // hide
+@AppGraph interface RootGraph
+```
+
+## Next
+
+- Read [Benchmarks and methodology](/docs/reference/benchmarks) for measured release performance on Android hardware.
+- Read [The compiler and its diagnostics](/docs/concepts/compiler) to understand how Crow lowers `@Ui` functions.

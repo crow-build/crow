@@ -1,0 +1,86 @@
+---
+title: "UI tests"
+description: "Test real Crow UI trees headlessly on the JVM with deterministic frame stepping, gestures, semantics dumps, and PNG snapshots."
+---
+
+Test real Crow UI trees, layouts, focus, gestures, overlays, theme switches, and PNG snapshots deterministically on the JVM with `crow-ui-test` — no emulator required for behavioral checks.
+
+<Callout type="info">
+**The test runner split:** `crow test` runs plain-JVM `@Test` suites without Gradle (see [Unit tests](/docs/tools/unit-tests)). Headless UI tests with `crow-ui-test` run on Robolectric with Android resources and execute via **Gradle** (`gradle testDebugUnitTest` or `gradle testReleaseUnitTest`).
+</Callout>
+
+## Gradle and Robolectric setup
+
+Add `crow-ui-test` under `testDependencies` in `crow.jsonc` (or `testImplementation("build.crow:crow-ui-test")` in Gradle). When `build.crow.app` reads `crow.jsonc`, it automatically sets `android.testOptions.unitTests.isIncludeAndroidResources = true` so Robolectric tests work without extra Gradle boilerplate.
+
+Create `src/test/resources/robolectric.properties`:
+
+```properties title="src/test/resources/robolectric.properties"
+sdk=34
+graphicsMode=NATIVE
+```
+
+Annotate UI test classes with `@RunWith(RobolectricTestRunner::class)`.
+
+## Writing a headless UI test
+
+Wrap every test session in `headless { ... }.use { app -> ... }`. Closing `HeadlessApp` via `.use` resets `Owner`, `Reactivity.scheduler`, `Motion.clock`, and `Motion.timeScale` so state never leaks between tests.
+
+```kotlin
+import crow.material3.Button // hide
+import crow.material3.MaterialTheme // hide
+import crow.runtime.Ui // hide
+import crow.signals.* // hide
+import crow.ui.Column // hide
+import crow.ui.Text // hide
+import crow.ui.test.headless // hide
+import java.io.File // hide
+@Ui fun CounterScreen() {
+    var count by signal(0)
+    Column {
+        Text("Count: $count")
+        Button(onClick = { count += 1 }) { Text("Increment") }
+    }
+}
+
+fun runCounterUiCheck(outPng: File? = null) {
+    headless(widthDp = 411, heightDp = 891) {
+        MaterialTheme { CounterScreen() }
+    }.use { app ->
+        app.settle()
+        app.tap("Increment")
+        app.settle()
+        check(app.findOrNull("Count: 1") != null)
+
+        app.setDarkTheme(true)
+        app.settle()
+        if (outPng != null) {
+            app.png(outPng)
+        }
+    }
+}
+```
+
+In a real Robolectric test class, put this inside `@Test fun tappingIncrements()` on a class annotated with `@RunWith(RobolectricTestRunner::class)` and run `gradle testDebugUnitTest`.
+
+## `HeadlessApp` API reference
+
+| Category | Key methods |
+| --- | --- |
+| **Frame loop** | `frame(dtMillis = 16L)`, `frames(count)`, `settle(maxFrames = 600)`, `hasPendingWork()` |
+| **Finding & inspecting** | `find(text)`, `findOrNull(text, onScreenOnly = false)`, `findAll(predicate)`, `isOnScreen(bounds)`, `dump(includeAnchors = false)`, `png(file)` |
+| **Touch & keyboard input** | `tap(text)`, `tap(xDp, yDp)`, `drag(...)` *(0 release velocity)*, `fling(...)` *(triggers `OverScroller` momentum)*, `type(text)`, `imeAction(action)`, `key(keyCode, metaState)`, `back()` |
+| **Host & config events** | `resize(widthDp, heightDp)`, `setDarkTheme(Boolean)`, `setFontScale(Float)`, `setLayoutDirection(LayoutDirection)`, `setReducedMotion(Boolean)`, `setLifecycle(HostLifecycle)`, `trimMemory(MemoryPressure)`, `openDeepLink(uri)`, `setPermission(permission, status)` |
+
+### Important rules and gotchas
+
+- **Continuous animations and `settle()`:** `settle()` throws `AssertionError` if an indeterminate spinner, pulsing `SymbolEffect`, or continuous shader keeps scheduling frames. Step explicitly with `app.frames(20)` (or set `Motion.timeScale = 0f`) instead.
+- **Typing requires focus first:** `app.type("hello")` throws `IllegalStateException` unless a `TextFieldNode` is tapped and focused first.
+- **Warm activity recreation with `TestProcessHost`:** Pass the same `TestProcessHost()` into two sequential `headless(processHost = process)` calls to verify that process-scoped state survives activity recreation.
+- **Assert zero subscriber leaks:** After popping a route, dismissing an overlay, or removing a list item, run `app.settle()` and assert `subscriberCount(signal) == 0`.
+- **Software Canvas limits:** `app.png(file)` uses Skia/Minikin software rendering, which draws real text layout, shapes, gradients, and clips accurately, but renders `Modifier.glass` and `ShaderBrush` fallbacks and omits HWUI elevation shadows. Verify glass, AGSL shaders, and GPU shadows on an Android emulator or device.
+
+## Next
+
+- Package signed, R8-shrunk release APKs and AABs in [Releasing](/docs/tools/releasing).
+- Run plain-JVM unit tests without Gradle in [Unit tests](/docs/tools/unit-tests).

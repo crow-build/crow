@@ -1,0 +1,248 @@
+public abstract interface annotation class crow/router/Layout : java/lang/annotation/Annotation {
+}
+
+public abstract class crow/router/NavDecision {
+}
+
+public final class crow/router/NavDecision$Allow : crow/router/NavDecision {
+	public static final field INSTANCE Lcrow/router/NavDecision$Allow;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class crow/router/NavDecision$Cancel : crow/router/NavDecision {
+	public static final field INSTANCE Lcrow/router/NavDecision$Cancel;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class crow/router/NavDecision$Redirect : crow/router/NavDecision {
+	public fun <init> (Lcrow/router/Route;)V
+	public final fun component1 ()Lcrow/router/Route;
+	public final fun copy (Lcrow/router/Route;)Lcrow/router/NavDecision$Redirect;
+	public static synthetic fun copy$default (Lcrow/router/NavDecision$Redirect;Lcrow/router/Route;ILjava/lang/Object;)Lcrow/router/NavDecision$Redirect;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getTo ()Lcrow/router/Route;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class crow/router/NotFoundNode : crow/router/RouteNode {
+	public final fun getSpec ()Lcrow/router/NotFoundSpec;
+	public final fun getUrl ()Ljava/lang/String;
+}
+
+public final class crow/router/NotFoundSpec {
+	public fun <init> (Ljava/lang/String;Lkotlin/jvm/functions/Function2;)V
+	public final fun getPrefix ()Ljava/lang/String;
+	public final fun getRender ()Lkotlin/jvm/functions/Function2;
+}
+
+public abstract interface annotation class crow/router/Page : java/lang/annotation/Annotation {
+	public abstract fun path ()Ljava/lang/String;
+}
+
+public class crow/router/PageNode : crow/router/RouteNode {
+	public final fun getIdentity ()Ljava/lang/Object;
+	public final fun getRoute ()Lcrow/router/Route;
+	public final fun getSpec ()Lcrow/router/RouteSpec;
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class crow/router/Presentation : java/lang/Enum {
+	public static final field Dialog Lcrow/router/Presentation;
+	public static final field FullScreen Lcrow/router/Presentation;
+	public static final field Push Lcrow/router/Presentation;
+	public static final field Sheet Lcrow/router/Presentation;
+	public static fun getEntries ()Lkotlin/enums/EnumEntries;
+	public static fun valueOf (Ljava/lang/String;)Lcrow/router/Presentation;
+	public static fun values ()[Lcrow/router/Presentation;
+}
+
+public abstract interface class crow/router/Route {
+	public abstract fun getUrl ()Ljava/lang/String;
+}
+
+public final class crow/router/RouteCodec {
+	public static final field INSTANCE Lcrow/router/RouteCodec;
+	public final fun boolean (Ljava/lang/String;)Ljava/lang/Boolean;
+	public final fun double (Ljava/lang/String;)Ljava/lang/Double;
+	public final fun enumText (Ljava/lang/Enum;)Ljava/lang/String;
+	public final fun float (Ljava/lang/String;)Ljava/lang/Float;
+	public final fun int (Ljava/lang/String;)Ljava/lang/Integer;
+	public final fun long (Ljava/lang/String;)Ljava/lang/Long;
+}
+
+public final class crow/router/RouteConfig {
+	public fun <init> ()V
+	public final fun getDeepLink ()Z
+	public final fun getGuard ()Lkotlin/jvm/functions/Function0;
+	public final fun getParent ()Lkotlin/jvm/functions/Function1;
+	public final fun getPresentation ()Lcrow/router/Presentation;
+	public final fun getStack ()Lcrow/router/RouteStack;
+	public final fun getTags ()Ljava/util/Set;
+	public final fun getTransition ()Lcrow/runtime/NavTransition;
+	public final fun setDeepLink (Z)V
+	public final fun setGuard (Lkotlin/jvm/functions/Function0;)V
+	public final fun setParent (Lkotlin/jvm/functions/Function1;)V
+	public final fun setPresentation (Lcrow/router/Presentation;)V
+	public final fun setStack (Lcrow/router/RouteStack;)V
+	public final fun setTags (Ljava/util/Set;)V
+	public final fun setTransition (Lcrow/runtime/NavTransition;)V
+	public final fun tab (Lkotlin/jvm/functions/Function1;)V
+}
+
+public abstract class crow/router/RouteNode {
+}
+
+public final class crow/router/RouteSpec {
+	public fun <init> (Ljava/lang/String;Ljava/lang/String;Lkotlin/reflect/KClass;Ljava/util/List;Lcrow/router/RouteConfig;Lkotlin/jvm/functions/Function3;Lkotlin/jvm/functions/Function3;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function2;)V
+	public synthetic fun <init> (Ljava/lang/String;Ljava/lang/String;Lkotlin/reflect/KClass;Ljava/util/List;Lcrow/router/RouteConfig;Lkotlin/jvm/functions/Function3;Lkotlin/jvm/functions/Function3;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function2;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun getChain ()Ljava/util/List;
+	public final fun getConfig ()Lcrow/router/RouteConfig;
+	public final fun getDecode ()Lkotlin/jvm/functions/Function3;
+	public final fun getError ()Lkotlin/jvm/functions/Function3;
+	public final fun getId ()Ljava/lang/String;
+	public final fun getIdentity ()Lkotlin/jvm/functions/Function1;
+	public final fun getPattern ()Ljava/lang/String;
+	public final fun getRender ()Lkotlin/jvm/functions/Function2;
+	public final fun getType ()Lkotlin/reflect/KClass;
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class crow/router/RouteStack : java/lang/Enum {
+	public static final field ActiveTab Lcrow/router/RouteStack;
+	public static final field Own Lcrow/router/RouteStack;
+	public static final field Root Lcrow/router/RouteStack;
+	public static fun getEntries ()Lkotlin/enums/EnumEntries;
+	public static fun valueOf (Ljava/lang/String;)Lcrow/router/RouteStack;
+	public static fun values ()[Lcrow/router/RouteStack;
+}
+
+public final class crow/router/RouteTable {
+	public fun <init> (Ljava/util/List;Ljava/util/List;Ljava/util/List;Lcrow/router/Route;Lkotlin/jvm/functions/Function2;)V
+	public synthetic fun <init> (Ljava/util/List;Ljava/util/List;Ljava/util/List;Lcrow/router/Route;Lkotlin/jvm/functions/Function2;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun getInitial ()Lcrow/router/Route;
+	public final fun getPages ()Ljava/util/List;
+	public final fun getSchema ()Ljava/lang/String;
+	public final fun getTabs ()Ljava/util/Map;
+	public final fun getWrap ()Lkotlin/jvm/functions/Function2;
+	public final fun match (Ljava/lang/String;)Lcrow/router/Route;
+	public final fun notFoundFor (Ljava/lang/String;)Lcrow/router/NotFoundSpec;
+	public final fun plus (Lcrow/router/RouteTable;)Lcrow/router/RouteTable;
+	public final fun specOf (Lcrow/router/Route;)Lcrow/router/RouteSpec;
+	public final fun tabsOf (Lcrow/router/TabStep;)Lcrow/router/TabsSpec;
+}
+
+public final class crow/router/Router {
+	public fun <init> (Lcrow/router/RouteTable;Lcrow/router/TabsBack;Lkotlin/jvm/functions/Function0;Lkotlin/jvm/functions/Function2;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;)V
+	public synthetic fun <init> (Lcrow/router/RouteTable;Lcrow/router/TabsBack;Lkotlin/jvm/functions/Function0;Lkotlin/jvm/functions/Function2;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun back ()Z
+	public final fun dismiss ()Z
+	public final fun flushPending ()V
+	public final fun getCanGoBack ()Z
+	public final fun getCurrent ()Lcrow/router/Route;
+	public final fun getCurrentNode ()Lcrow/router/RouteNode;
+	public final fun getReady ()Lkotlin/jvm/functions/Function0;
+	public final fun getRoot ()Lcrow/runtime/BackStack;
+	public final fun getTable ()Lcrow/router/RouteTable;
+	public final fun getTabsBack ()Lcrow/router/TabsBack;
+	public final fun navigate (Lcrow/router/Route;)Z
+	public final fun navigate (Ljava/lang/String;)Z
+	public final fun open (Ljava/lang/String;Z)Z
+	public static synthetic fun open$default (Lcrow/router/Router;Ljava/lang/String;ZILjava/lang/Object;)Z
+	public final fun popTo (Lcrow/router/Route;)Z
+	public final fun push (Lcrow/router/Route;)Z
+	public final fun replace (Lcrow/router/Route;)Z
+	public final fun updateQuery (Ljava/lang/String;Lkotlin/jvm/functions/Function1;)Z
+}
+
+public final class crow/router/RouterHostKt {
+	public static final fun RouterHost (Lcrow/router/Router;Ljava/lang/String;Lcrow/runtime/NavTransition;Lkotlin/jvm/functions/Function2;ZLkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function4;Lcrow/runtime/UiScope;)V
+	public static synthetic fun RouterHost$default (Lcrow/router/Router;Ljava/lang/String;Lcrow/runtime/NavTransition;Lkotlin/jvm/functions/Function2;ZLkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function4;Lcrow/runtime/UiScope;ILjava/lang/Object;)V
+	public static final fun SelectedTab (Lcrow/router/TabsScope;Lcrow/runtime/UiScope;)V
+	public static final fun getLocalRouter ()Lcrow/signals/Context;
+	public static final fun isRouteFocused ()Z
+	public static final fun router ()Lcrow/router/Router;
+}
+
+public final class crow/router/RoutesKt {
+	public static final fun buildUrl (Ljava/lang/String;Ljava/util/Map;Ljava/util/List;Ljava/util/List;)Ljava/lang/String;
+	public static synthetic fun buildUrl$default (Ljava/lang/String;Ljava/util/Map;Ljava/util/List;Ljava/util/List;ILjava/lang/Object;)Ljava/lang/String;
+	public static final fun percentDecode (Ljava/lang/String;Z)Ljava/lang/String;
+	public static synthetic fun percentDecode$default (Ljava/lang/String;ZILjava/lang/Object;)Ljava/lang/String;
+	public static final fun percentEncode (Ljava/lang/String;)Ljava/lang/String;
+	public static final fun routeConfig (Lkotlin/jvm/functions/Function1;)Lcrow/router/RouteConfig;
+}
+
+public final class crow/router/TabItem {
+	public fun <init> ()V
+	public final fun getBadge ()Lkotlin/jvm/functions/Function0;
+	public final fun getIcon ()Ljava/lang/Object;
+	public final fun getTitle ()Ljava/lang/String;
+	public final fun setBadge (Lkotlin/jvm/functions/Function0;)V
+	public final fun setIcon (Ljava/lang/Object;)V
+	public final fun setTitle (Ljava/lang/String;)V
+}
+
+public final class crow/router/TabSpec {
+	public fun <init> (Ljava/lang/String;Lcrow/router/Route;Lkotlin/jvm/functions/Function2;)V
+	public synthetic fun <init> (Ljava/lang/String;Lcrow/router/Route;Lkotlin/jvm/functions/Function2;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun getItem ()Lcrow/router/TabItem;
+	public final fun getName ()Ljava/lang/String;
+	public final fun getRoot ()Lcrow/router/Route;
+	public final fun getWrap ()Lkotlin/jvm/functions/Function2;
+}
+
+public final class crow/router/TabStep {
+	public fun <init> (Ljava/lang/String;I)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun component2 ()I
+	public final fun copy (Ljava/lang/String;I)Lcrow/router/TabStep;
+	public static synthetic fun copy$default (Lcrow/router/TabStep;Ljava/lang/String;IILjava/lang/Object;)Lcrow/router/TabStep;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getTab ()I
+	public final fun getTabs ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class crow/router/TabsBack : java/lang/Enum {
+	public static final field InitialTab Lcrow/router/TabsBack;
+	public static final field None Lcrow/router/TabsBack;
+	public static fun getEntries ()Lkotlin/enums/EnumEntries;
+	public static fun valueOf (Ljava/lang/String;)Lcrow/router/TabsBack;
+	public static fun values ()[Lcrow/router/TabsBack;
+}
+
+public abstract interface annotation class crow/router/TabsLayout : java/lang/annotation/Annotation {
+	public abstract fun tabs ()[Ljava/lang/String;
+}
+
+public final class crow/router/TabsNode : crow/router/RouteNode {
+	public final fun getReselections ()I
+	public final fun getSelected ()I
+	public final fun getSpec ()Lcrow/router/TabsSpec;
+	public final fun getStacks ()Ljava/util/List;
+	public final fun select (I)V
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class crow/router/TabsScope {
+	public final fun getReselections ()I
+	public final fun getSelected ()I
+	public final fun getTabs ()Ljava/util/List;
+	public final fun select (I)V
+}
+
+public final class crow/router/TabsSpec {
+	public fun <init> (Ljava/lang/String;Ljava/util/List;Ljava/util/List;Lkotlin/jvm/functions/Function2;)V
+	public synthetic fun <init> (Ljava/lang/String;Ljava/util/List;Ljava/util/List;Lkotlin/jvm/functions/Function2;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun getChain ()Ljava/util/List;
+	public final fun getId ()Ljava/lang/String;
+	public final fun getRender ()Lkotlin/jvm/functions/Function2;
+	public final fun getTabs ()Ljava/util/List;
+}
+

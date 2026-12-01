@@ -1,0 +1,15 @@
+{"package":"photon.pokedex","metric":"ttid","run":1,"ms":448,"refreshHz":60.0,"batteryTempC":36.3,"thermalStatus":0,"cpuGovernor":"schedutil"}
+{"package":"photon.pokedex","metric":"ttid","run":2,"ms":395,"refreshHz":60.0,"batteryTempC":36.3,"thermalStatus":0,"cpuGovernor":"schedutil"}
+{"package":"photon.pokedex","metric":"ttid","run":3,"ms":381,"refreshHz":60.0,"batteryTempC":36.3,"thermalStatus":0,"cpuGovernor":"schedutil"}
+{"package":"photon.pokedex","metric":"ttid","run":4,"ms":406,"refreshHz":60.0,"batteryTempC":36.3,"thermalStatus":0,"cpuGovernor":"schedutil"}
+{"package":"photon.pokedex","metric":"ttid","run":5,"ms":405,"refreshHz":60.0,"batteryTempC":36.3,"thermalStatus":0,"cpuGovernor":"schedutil"}
+{"package":"photon.pokedex","metric":"ttid","run":6,"ms":393,"refreshHz":60.0,"batteryTempC":36.3,"thermalStatus":0,"cpuGovernor":"schedutil"}
+{"package":"photon.pokedex","metric":"ttid","run":7,"ms":373,"refreshHz":60.0,"batteryTempC":36.3,"thermalStatus":0,"cpuGovernor":"schedutil"}
+{"package":"photon.pokedex","metric":"ttid","run":8,"ms":370,"refreshHz":60.0,"batteryTempC":36.3,"thermalStatus":0,"cpuGovernor":"schedutil"}
+{"package":"photon.pokedex","metric":"ttid","run":9,"ms":395,"refreshHz":60.0,"batteryTempC":36.3,"thermalStatus":0,"cpuGovernor":"schedutil"}
+{"package":"photon.pokedex","metric":"ttid","run":10,"ms":370,"refreshHz":60.0,"batteryTempC":36.3,"thermalStatus":0,"cpuGovernor":"schedutil"}
+{"package":"photon.pokedex","metric":"scroll","run":1,"frames":1034,"janky":5,"p50":12,"p90":23,"p95":24,"p99":26,"pssKb":153551,"refreshHz":60.0,"batteryTempC":36.3,"thermalStatus":0,"cpuGovernor":"schedutil"}
+{"package":"photon.pokedex","metric":"scroll","run":2,"frames":1028,"janky":5,"p50":9,"p90":12,"p95":14,"p99":17,"pssKb":156595,"refreshHz":60.0,"batteryTempC":36.3,"thermalStatus":0,"cpuGovernor":"schedutil"}
+{"package":"photon.pokedex","metric":"scroll","run":3,"frames":1031,"janky":3,"p50":9,"p90":14,"p95":15,"p99":23,"pssKb":158116,"refreshHz":60.0,"batteryTempC":36.4,"thermalStatus":0,"cpuGovernor":"schedutil"}
+{"package":"photon.pokedex","metric":"scroll","run":4,"frames":1032,"janky":4,"p50":11,"p90":15,"p95":16,"p99":18,"pssKb":162059,"refreshHz":60.0,"batteryTempC":36.4,"thermalStatus":0,"cpuGovernor":"schedutil"}
+{"package":"photon.pokedex","metric":"scroll","run":5,"frames":1035,"janky":2,"p50":14,"p90":18,"p95":23,"p99":27,"pssKb":156891,"refreshHz":60.0,"batteryTempC":36.4,"thermalStatus":0,"cpuGovernor":"schedutil"}

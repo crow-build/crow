@@ -1,0 +1,14 @@
+# Fixture 1: Default compiled snippet with `// hide` scaffolding
+
+```kotlin title="Counter.kt"
+import crow.runtime.Ui // hide
+import crow.signals.* // hide
+import crow.ui.Text // hide
+
+@Ui
+fun Counter() {
+    var count by signal(0)
+    val doubled by { count * 2 }
+    Text("Count: $count (x2: $doubled)")
+}
+```

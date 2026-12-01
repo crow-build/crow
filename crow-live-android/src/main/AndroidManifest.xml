@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <application>
+        <!--
+          Starts CrowDevAgent at launch in any build that includes this library: crow dev builds
+          (crow-build adds it to hot-reload debug builds only). Not exported; the agent itself
+          accepts only adb and the app's own uid.
+        -->
+        <provider
+            android:name="crow.live.android.CrowDevAgentStarter"
+            android:authorities="${applicationId}.crow-dev-agent"
+            android:exported="false" />
+    </application>
+</manifest>

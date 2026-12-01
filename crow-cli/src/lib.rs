@@ -1,0 +1,1395 @@
+//! Thin native Rust CLI launcher for Crow Build and `crow-daemon`.
+//!
+//! Zero external crate dependencies — pure Rust stdlib only.
+
+pub mod cli;
+pub mod completions;
+pub mod daemon;
+pub mod device;
+pub mod diagnostic;
+pub mod discovery;
+pub mod doctor;
+pub mod error;
+pub mod human;
+pub mod json;
+pub mod new_cmd;
+pub mod progress;
+pub mod sha256;
+pub mod prompt;
+pub mod protocol;
+pub mod skills;
+pub mod spec;
+pub mod style;
+pub mod suggest;
+pub mod term;
+pub mod test_output;
+pub mod transport;
+pub mod upgrade;
+
+use std::env;
+use std::fs;
+use std::io::Write;
+use std::path::Path;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{Duration, Instant};
+
+static JOB_SEQ: AtomicU64 = AtomicU64::new(1);
+
+use crate::cli::{Command, DaemonCommand, ParsedInvocation, SkillsCommand, CROW_VERSION};
+use crate::daemon::{DaemonStatus, StopOutcome};
+use crate::doctor::DoctorEnv;
+use crate::error::CliError;
+use crate::json::{JsonObjectBuilder, JsonValue};
+use crate::progress::StepReporter;
+use crate::protocol::{ProtocolError, RpcEvent, RpcOutcome, StepStatus};
+use crate::skills::SkillsError;
+use crate::style::Style;
+use crate::term::{
+    TermCaps, TermProfile, EXIT_DAEMON_STOPPED, EXIT_FAILED, EXIT_INTERRUPTED, EXIT_OK,
+};
+
+/// Executes raw CLI arguments, writing stdout to `out` and stderr to `err`, and returns the
+/// process exit code (`0`, `1`, `2`, `3`, or `130`).
+pub fn run<S, Out, Err>(raw_args: &[S], out: &mut Out, err: &mut Err) -> i32
+where
+    S: AsRef<str>,
+    Out: Write,
+    Err: Write,
+{
+    let parsed = match cli::parse_args(raw_args) {
+        Ok(p) => p,
+        Err(parse_err) => {
+            let caps = TermCaps::detect(parse_err.json, false, parse_err.no_color, false, false);
+            return emit_cli_error(&parse_err.error, parse_err.json, caps.stderr_profile(), out, err);
+        }
+    };
+
+    let caps = TermCaps::detect(
+        parsed.globals.json,
+        parsed.globals.yes,
+        parsed.globals.no_color,
+        parsed.globals.quiet,
+        parsed.globals.verbose,
+    );
+    let crow_home = discovery::resolve_crow_home();
+    let cwd = env::current_dir().unwrap_or_else(|_| std::path::PathBuf::from("."));
+    execute_with_caps(parsed, &crow_home, &cwd, &caps, out, err)
+}
+
+/// Executes a parsed invocation against an explicit `crow_home` and `cwd` using plain non-TTY
+/// terminal capabilities (suitable for deterministic unit and integration tests).
+pub fn execute<Out, Err>(
+    parsed: ParsedInvocation,
+    crow_home: &Path,
+    cwd: &Path,
+    out: &mut Out,
+    err: &mut Err,
+) -> i32
+where
+    Out: Write,
+    Err: Write,
+{
+    let mut caps = TermCaps::non_interactive_plain(parsed.globals.json);
+    caps.quiet = parsed.globals.quiet;
+    caps.verbose = parsed.globals.verbose;
+    caps.no_color_flag = parsed.globals.no_color;
+    caps.yes = parsed.globals.yes;
+    execute_with_caps(parsed, crow_home, cwd, &caps, out, err)
+}
+
+/// Executes a parsed invocation against explicit `crow_home`, `cwd`, and [`TermCaps`].
+pub fn execute_with_caps<Out, Err>(
+    parsed: ParsedInvocation,
+    crow_home: &Path,
+    cwd: &Path,
+    caps: &TermCaps,
+    out: &mut Out,
+    err: &mut Err,
+) -> i32
+where
+    Out: Write,
+    Err: Write,
+{
+    let globals = parsed.globals;
+    match parsed.command {
+        Command::QuickStart => {
+            if globals.json {
+                let text = cli::render_quick_start(TermProfile::plain(80));
+                let payload = JsonObjectBuilder::new()
+                    .bool_field("ok", true)
+                    .str_field("version", CROW_VERSION)
+                    .str_field("quickStart", text)
+                    .build();
+                let _ = writeln!(out, "{}", payload.to_json_string());
+            } else {
+                let _ = writeln!(out, "{}", cli::render_quick_start(caps.stdout_profile()));
+            }
+            EXIT_OK
+        }
+        Command::Help { topic } => {
+            if globals.json {
+                let text = cli::render_help_with_profile(topic.as_deref(), TermProfile::plain(80));
+                let mut b = JsonObjectBuilder::new().bool_field("ok", true);
+                b = match &topic {
+                    Some(t) => b.str_field("topic", t),
+                    None => b.field("topic", JsonValue::Null),
+                };
+                let payload = b.str_field("help", text).build();
+                let _ = writeln!(out, "{}", payload.to_json_string());
+            } else {
+                let _ = writeln!(
+                    out,
+                    "{}",
+                    cli::render_help_with_profile(topic.as_deref(), caps.stdout_profile())
+                );
+            }
+            EXIT_OK
+        }
+        Command::Version => {
+            if globals.json {
+                let payload = JsonObjectBuilder::new()
+                    .bool_field("ok", true)
+                    .str_field("version", CROW_VERSION)
+                    .build();
+                let _ = writeln!(out, "{}", payload.to_json_string());
+            } else {
+                let _ = writeln!(out, "crow {CROW_VERSION}");
+            }
+            EXIT_OK
+        }
+        Command::Upgrade { version, json } => {
+            let profile = caps.stderr_profile();
+            let mut log = |line: &str| {
+                if !json && !caps.quiet {
+                    let _ = writeln!(err, "  {} {line}", Style::new(profile).ok_glyph());
+                }
+            };
+            match upgrade::run(version.as_deref(), crow_home, &mut log) {
+                Ok(outcome) => {
+                    let (payload, text) = match outcome {
+                        upgrade::Outcome::Upgraded { from, to } => (
+                            JsonObjectBuilder::new()
+                                .bool_field("ok", true)
+                                .str_field("from", &from)
+                                .str_field("to", &to)
+                                .build(),
+                            format!("Upgraded crow {from} → {to}"),
+                        ),
+                        upgrade::Outcome::AlreadyCurrent { version } => (
+                            JsonObjectBuilder::new()
+                                .bool_field("ok", true)
+                                .str_field("from", &version)
+                                .str_field("to", &version)
+                                .build(),
+                            format!("crow {version} is already installed"),
+                        ),
+                    };
+                    let _ = if json {
+                        writeln!(out, "{}", payload.to_json_string())
+                    } else {
+                        writeln!(out, "{text}")
+                    };
+                    EXIT_OK
+                }
+                Err(e) => emit_cli_error(&e, json, caps.stderr_profile(), out, err),
+            }
+        }
+        Command::Completions { shell } => {
+            // The parser accepted only a known shell, so the script exists.
+            let _ = write!(out, "{}", completions::script(&shell).unwrap_or_default());
+            EXIT_OK
+        }
+        Command::Doctor { project_dir, json } => {
+            let resolved_project = resolve_path(cwd, &project_dir);
+            let env = DoctorEnv::from_system(resolved_project, crow_home.to_path_buf());
+            let report = doctor::diagnose(&env);
+            if json {
+                let _ = writeln!(out, "{}", report.to_json().to_json_string());
+            } else {
+                let _ = writeln!(out, "{}", report.format_table_styled(caps.stdout_profile()));
+            }
+            if report.all_ok() {
+                EXIT_OK
+            } else {
+                EXIT_FAILED
+            }
+        }
+        Command::Daemon(sub) => execute_daemon_command(sub, crow_home, caps, out, err),
+        Command::Skills(sub) => execute_skills_command(sub, crow_home, cwd, caps, out, err),
+        Command::New {
+            name,
+            design_system,
+            routes,
+            inject,
+            toml,
+            skills,
+            dir,
+            package,
+            json,
+        } => {
+            let args = new_cmd::NewArgs {
+                name,
+                design_system,
+                routes,
+                inject,
+                toml,
+                skills,
+                dir,
+                package,
+                json,
+            };
+            execute_new_command(args, crow_home, cwd, caps, out, err)
+        }
+        Command::Build {
+            release,
+            minify,
+            locked,
+            project_dir,
+            out: out_path,
+            json,
+        } => {
+            let resolved_project = resolve_path_str(cwd, &project_dir);
+            let params = JsonObjectBuilder::new()
+                .str_field("projectDir", resolved_project)
+                .str_field("cwd", cwd.to_string_lossy())
+                .bool_field("release", release)
+                .bool_field("minify", minify)
+                .bool_field("locked", locked)
+                .opt_str_field("out", out_path.as_deref())
+                .bool_field("json", json)
+                .build();
+            route_to_daemon("build/android", params, json, false, crow_home, cwd, caps, out, err)
+        }
+        Command::Run {
+            release,
+            device,
+            project_dir,
+            json,
+        } => {
+            let resolved_project = resolve_path_str(cwd, &project_dir);
+            let selected_device = match device::preflight_device(
+                Path::new(&resolved_project),
+                device.as_deref(),
+                crow_home,
+                caps,
+                err,
+            ) {
+                Ok(serial) => serial,
+                Err(cli_err) => {
+                    return emit_cli_error(&cli_err, json, caps.stderr_profile(), out, err);
+                }
+            };
+            let params = JsonObjectBuilder::new()
+                .str_field("projectDir", resolved_project)
+                .bool_field("release", release)
+                .str_field("device", selected_device)
+                .bool_field("json", json)
+                .build();
+            route_to_daemon("build/run", params, json, false, crow_home, cwd, caps, out, err)
+        }
+        Command::Add {
+            coordinate,
+            version,
+            test,
+            project_dir,
+            json,
+        } => {
+            let resolved_project = resolve_path_str(cwd, &project_dir);
+            let params = JsonObjectBuilder::new()
+                .str_field("projectDir", resolved_project)
+                .str_field("coordinate", coordinate)
+                .opt_str_field("version", version.as_deref())
+                .bool_field("test", test)
+                .bool_field("json", json)
+                .build();
+            route_to_daemon("build/add", params, json, false, crow_home, cwd, caps, out, err)
+        }
+        Command::Schema {
+            out: out_path,
+            project_dir,
+            json,
+        } => {
+            let resolved_project = resolve_path_str(cwd, &project_dir);
+            let params = JsonObjectBuilder::new()
+                .str_field("projectDir", resolved_project)
+                .str_field("cwd", cwd.to_string_lossy())
+                .opt_str_field("out", out_path.as_deref())
+                .bool_field("json", json)
+                .build();
+            route_to_daemon("build/schema", params, json, false, crow_home, cwd, caps, out, err)
+        }
+        Command::Dev {
+            project_dir,
+            port,
+            device,
+            json,
+        } => {
+            let resolved_project = resolve_path_str(cwd, &project_dir);
+            let selected_device = match device::preflight_device(
+                Path::new(&resolved_project),
+                device.as_deref(),
+                crow_home,
+                caps,
+                err,
+            ) {
+                Ok(serial) => serial,
+                Err(cli_err) => {
+                    return emit_cli_error(&cli_err, json, caps.stderr_profile(), out, err);
+                }
+            };
+            let params = JsonObjectBuilder::new()
+                .str_field("projectDir", resolved_project)
+                .int_field("port", i64::from(port))
+                .str_field("device", selected_device)
+                .bool_field("json", json)
+                .build();
+            route_to_daemon("live/dev", params, json, true, crow_home, cwd, caps, out, err)
+        }
+        Command::Inspect {
+            target,
+            host,
+            port,
+            json,
+            filter,
+            out: out_path,
+            duration_ms,
+            x,
+            y,
+            project_dir,
+        } => {
+            let resolved_project = resolve_path_str(cwd, &project_dir);
+            let mut b = JsonObjectBuilder::new()
+                .str_field("projectDir", resolved_project)
+                .str_field("cwd", cwd.to_string_lossy())
+                .str_field("target", target)
+                .str_field("host", host)
+                .int_field("port", i64::from(port))
+                .bool_field("json", json)
+                .opt_str_field("filter", filter.as_deref())
+                .opt_str_field("out", out_path.as_deref())
+                .int_field("durationMs", duration_ms as i64);
+            if let Some(xv) = x {
+                b = b.field("x", JsonValue::Float(xv));
+            }
+            if let Some(yv) = y {
+                b = b.field("y", JsonValue::Float(yv));
+            }
+            route_to_daemon("live/inspect", b.build(), json, false, crow_home, cwd, caps, out, err)
+        }
+        Command::Test {
+            filter,
+            locked,
+            project_dir,
+            json,
+        } => {
+            let resolved_project = resolve_path_str(cwd, &project_dir);
+            let params = JsonObjectBuilder::new()
+                .str_field("projectDir", resolved_project)
+                .opt_str_field("filter", filter.as_deref())
+                .bool_field("locked", locked)
+                .bool_field("json", json)
+                .build();
+            route_to_daemon("build/test", params, json, false, crow_home, cwd, caps, out, err)
+        }
+        Command::Format {
+            paths,
+            check,
+            project_dir,
+            json,
+        } => {
+            let resolved_project = resolve_path_str(cwd, &project_dir);
+            let params = JsonObjectBuilder::new()
+                .str_field("projectDir", resolved_project)
+                .str_field("cwd", cwd.to_string_lossy())
+                .bool_field("check", check)
+                .field(
+                    "paths",
+                    JsonValue::Array(paths.into_iter().map(JsonValue::String).collect()),
+                )
+                .build();
+            route_to_daemon("build/format", params, json, false, crow_home, cwd, caps, out, err)
+        }
+        Command::Mcp {
+            project_dir,
+            host,
+            port,
+        } => {
+            let resolved_project = resolve_path_str(cwd, &project_dir);
+            match daemon::run_mcp_stdio(crow_home, &resolved_project, &host, port) {
+                Ok(code) => code,
+                Err(e) => {
+                    let cli_err = e.to_cli_error();
+                    emit_cli_error(&cli_err, false, caps.stderr_profile(), out, err)
+                }
+            }
+        }
+        Command::Lsp { project_dir } => {
+            let resolved_project = resolve_path_str(cwd, &project_dir);
+            match daemon::run_lsp_stdio(crow_home, &resolved_project) {
+                Ok(code) => code,
+                Err(e) => {
+                    let cli_err = e.to_cli_error();
+                    emit_cli_error(&cli_err, false, caps.stderr_profile(), out, err)
+                }
+            }
+        }
+    }
+}
+
+fn execute_daemon_command<Out, Err>(
+    sub: DaemonCommand,
+    crow_home: &Path,
+    caps: &TermCaps,
+    out: &mut Out,
+    err: &mut Err,
+) -> i32
+where
+    Out: Write,
+    Err: Write,
+{
+    let home = human::home_dir();
+    match sub {
+        DaemonCommand::Status { json } => match daemon::probe_status(crow_home) {
+            DaemonStatus::Running { info, ping_ms } => {
+                if json {
+                    let payload = JsonObjectBuilder::new()
+                        .bool_field("ok", true)
+                        .bool_field("running", true)
+                        .int_field("pid", i64::from(info.pid))
+                        .str_field("transport", info.transport.as_str())
+                        .str_field("endpoint", &info.endpoint)
+                        .int_field("protocolVersion", i64::from(info.protocol_version))
+                        .int_field("pingMs", ping_ms as i64)
+                        .opt_str_field("crowVersion", info.crow_version.as_deref())
+                        .opt_str_field("startedAt", info.started_at.as_deref())
+                        .build();
+                    let _ = writeln!(out, "{}", payload.to_json_string());
+                } else {
+                    let endpoint = human::format_home_path(Path::new(&info.endpoint), home.as_deref());
+                    let _ = writeln!(
+                        out,
+                        "crow-daemon: running (pid {}, {}:{}, ping {})",
+                        info.pid,
+                        info.transport.as_str(),
+                        endpoint,
+                        human::format_duration_ms(ping_ms),
+                    );
+                }
+                EXIT_OK
+            }
+            DaemonStatus::Stopped { reason } => {
+                if json {
+                    let payload = JsonObjectBuilder::new()
+                        .bool_field("ok", true)
+                        .bool_field("running", false)
+                        .str_field("reason", &reason)
+                        .build();
+                    let _ = writeln!(out, "{}", payload.to_json_string());
+                } else {
+                    let _ = writeln!(out, "crow-daemon: stopped ({reason})");
+                }
+                EXIT_DAEMON_STOPPED
+            }
+        },
+        DaemonCommand::Start { json } => {
+            match daemon::ensure_daemon_running_with_caps(crow_home, caps, err) {
+            Ok((info, _stream)) => {
+                if json {
+                    let payload = JsonObjectBuilder::new()
+                        .bool_field("ok", true)
+                        .bool_field("running", true)
+                        .int_field("pid", i64::from(info.pid))
+                        .str_field("transport", info.transport.as_str())
+                        .str_field("endpoint", &info.endpoint)
+                        .int_field("protocolVersion", i64::from(info.protocol_version))
+                        .build();
+                    let _ = writeln!(out, "{}", payload.to_json_string());
+                } else {
+                    let endpoint = human::format_home_path(Path::new(&info.endpoint), home.as_deref());
+                    let _ = writeln!(
+                        out,
+                        "crow-daemon: running (pid {}, {}:{})",
+                        info.pid,
+                        info.transport.as_str(),
+                        endpoint
+                    );
+                }
+                EXIT_OK
+            }
+            Err(e) => emit_cli_error(&e.to_cli_error(), json, caps.stderr_profile(), out, err),
+            }
+        }
+        DaemonCommand::Stop { json } => match daemon::stop_daemon(crow_home) {
+            Ok(StopOutcome::Stopped { pid }) => {
+                if json {
+                    let payload = JsonObjectBuilder::new()
+                        .bool_field("ok", true)
+                        .bool_field("stopped", true)
+                        .int_field("pid", i64::from(pid))
+                        .build();
+                    let _ = writeln!(out, "{}", payload.to_json_string());
+                } else {
+                    let _ = writeln!(out, "crow-daemon: stopped (pid {pid})");
+                }
+                EXIT_OK
+            }
+            Ok(StopOutcome::AlreadyStopped { reason }) => {
+                if json {
+                    let payload = JsonObjectBuilder::new()
+                        .bool_field("ok", true)
+                        .bool_field("stopped", true)
+                        .bool_field("alreadyStopped", true)
+                        .str_field("reason", &reason)
+                        .build();
+                    let _ = writeln!(out, "{}", payload.to_json_string());
+                } else {
+                    // Once, plainly (CLI.md); the why (no daemon.json, a stale pid) is detail.
+                    let _ = writeln!(out, "crow-daemon is already stopped");
+                    if caps.verbose {
+                        let _ = writeln!(err, "  {reason}");
+                    }
+                }
+                EXIT_OK
+            }
+            Err(e) => emit_cli_error(&e.to_cli_error(), json, caps.stderr_profile(), out, err),
+        },
+        DaemonCommand::Restart { json } => {
+            match daemon::stop_daemon(crow_home) {
+                Ok(StopOutcome::Stopped { pid }) => {
+                    daemon::wait_for_pid_exit(pid, Duration::from_secs(3));
+                }
+                Ok(StopOutcome::AlreadyStopped { .. }) => {}
+                Err(e) => {
+                    return emit_cli_error(
+                        &e.to_cli_error(),
+                        json,
+                        caps.stderr_profile(),
+                        out,
+                        err,
+                    );
+                }
+            }
+            execute_daemon_command(DaemonCommand::Start { json }, crow_home, caps, out, err)
+        }
+        DaemonCommand::Logs { lines, json } => {
+            let log_path = discovery::daemon_log_path(crow_home);
+            let tail = daemon::read_log_tail(&log_path, lines);
+            if json {
+                let line_values: Vec<JsonValue> = if tail.is_empty() {
+                    Vec::new()
+                } else {
+                    tail.lines().map(|l| JsonValue::String(l.to_string())).collect()
+                };
+                let payload = JsonObjectBuilder::new()
+                    .bool_field("ok", true)
+                    .str_field("logPath", log_path.to_string_lossy())
+                    .field("lines", JsonValue::Array(line_values))
+                    .build();
+                let _ = writeln!(out, "{}", payload.to_json_string());
+            } else if tail.is_empty() {
+                let shown = human::format_home_path(&log_path, home.as_deref());
+                let _ = writeln!(out, "No logs found at {shown}");
+            } else {
+                let _ = writeln!(out, "{tail}");
+            }
+            EXIT_OK
+        }
+    }
+}
+
+fn execute_skills_command<Out, Err>(
+    sub: SkillsCommand,
+    crow_home: &Path,
+    cwd: &Path,
+    caps: &TermCaps,
+    out: &mut Out,
+    err: &mut Err,
+) -> i32
+where
+    Out: Write,
+    Err: Write,
+{
+    let exe = env::current_exe().ok();
+    let (json, result) = match sub {
+        SkillsCommand::List { project_dir, json } => {
+            let project = skills::resolve_skills_project_dir(cwd, project_dir.as_deref());
+            (json, skills::cmd_list(crow_home, &project, json, exe.as_deref(), out))
+        }
+        SkillsCommand::Add {
+            names,
+            project_dir,
+            json,
+        } => {
+            let project = skills::resolve_skills_project_dir(cwd, project_dir.as_deref());
+            (
+                json,
+                skills::cmd_add(crow_home, &project, &names, json, exe.as_deref(), out),
+            )
+        }
+        SkillsCommand::Update { project_dir, json } => {
+            let project = skills::resolve_skills_project_dir(cwd, project_dir.as_deref());
+            (
+                json,
+                skills::cmd_update(crow_home, &project, json, exe.as_deref(), out),
+            )
+        }
+    };
+
+    match result {
+        Ok(()) => EXIT_OK,
+        Err(e) => {
+            let cli_err = skills_error_to_cli_error(&e);
+            emit_cli_error(&cli_err, json, caps.stderr_profile(), out, err)
+        }
+    }
+}
+
+fn skills_error_to_cli_error(e: &SkillsError) -> CliError {
+    match e {
+        SkillsError::BundledNotFound(msg) => CliError::new("skills_not_found", msg)
+            .with_help("Reinstall Crow to restore the bundled skills directory."),
+        SkillsError::UnknownSkills { valid, .. } => CliError::new("unknown_skill", e.to_string())
+            .with_help(format!("Available skills: {}", valid.join(", "))),
+        SkillsError::Io(msg) => CliError::new("io_error", msg),
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn execute_new_command<Out, Err>(
+    args: new_cmd::NewArgs,
+    crow_home: &Path,
+    cwd: &Path,
+    caps: &TermCaps,
+    out: &mut Out,
+    err: &mut Err,
+) -> i32
+where
+    Out: Write,
+    Err: Write,
+{
+    let json_mode = args.json;
+    let resolved = match new_cmd::resolve_interactive_or_default(&args, cwd, caps, err) {
+        Ok(r) => r,
+        Err(cli_err) => {
+            return emit_cli_error(&cli_err, json_mode, caps.stderr_profile(), out, err);
+        }
+    };
+
+    let target_dir = new_cmd::resolve_target_dir(cwd, resolved.dir.as_deref(), &resolved.name);
+    let existed_before = target_dir.exists();
+    let home = human::home_dir();
+    let display_target = format_display_path(&target_dir, cwd, home.as_deref());
+
+    if !json_mode && !caps.quiet {
+        let summary = new_cmd::render_choices_summary(
+            &resolved,
+            &display_target,
+            caps.stderr_profile(),
+        );
+        let _ = writeln!(err, "{summary}\n");
+        let _ = err.flush();
+    }
+
+    let params = JsonObjectBuilder::new()
+        .str_field("name", &resolved.name)
+        .str_field("designSystem", &resolved.design_system)
+        .bool_field("routes", resolved.routes)
+        .bool_field("inject", resolved.inject)
+        .bool_field("toml", resolved.toml)
+        .opt_str_field("dir", resolved.dir.as_deref())
+        .opt_str_field("package", resolved.rpc_package.as_deref())
+        .str_field("cwd", cwd.to_string_lossy())
+        .bool_field("json", json_mode)
+        .build();
+
+    let outcome = match call_daemon_rpc(
+        "build/new",
+        params,
+        json_mode,
+        false,
+        crow_home,
+        caps,
+        out,
+        err,
+    ) {
+        Ok(o) => o,
+        Err(code) => {
+            if code == EXIT_INTERRUPTED && !existed_before && target_dir.exists() {
+                let _ = fs::remove_dir_all(&target_dir);
+            }
+            return code;
+        }
+    };
+
+    match outcome {
+        RpcOutcome::Success {
+            exit_code,
+            output,
+            mut result,
+        } => {
+            let mut installed_skills: Option<Vec<skills::BundledSkill>> = None;
+            if exit_code == 0 && resolved.install_skills {
+                if term::is_interrupted() {
+                    if !existed_before && target_dir.exists() {
+                        let _ = fs::remove_dir_all(&target_dir);
+                    }
+                    emit_cancelled(json_mode, caps.stderr_profile(), out, err);
+                    return EXIT_INTERRUPTED;
+                }
+                if let Some(proj_dir) = result
+                    .get("projectDir")
+                    .and_then(JsonValue::as_str)
+                    .map(Path::new)
+                    .filter(|p| p.is_dir())
+                {
+                    let skills_start = Instant::now();
+                    let exe = env::current_exe().ok();
+                    match skills::install_all_for_new_project(crow_home, proj_dir, exe.as_deref()) {
+                        Ok(Some(list)) => {
+                            if term::is_interrupted() {
+                                if !existed_before && proj_dir.exists() {
+                                    let _ = fs::remove_dir_all(proj_dir);
+                                }
+                                emit_cancelled(json_mode, caps.stderr_profile(), out, err);
+                                return EXIT_INTERRUPTED;
+                            }
+                            let elapsed_ms = skills_start.elapsed().as_millis() as u64;
+                            if !json_mode && !caps.quiet {
+                                let noun = if list.len() == 1 { "skill" } else { "skills" };
+                                let line = progress::render_settled_step(
+                                    StepStatus::Done,
+                                    &format!("Installed {} Crow {noun}", list.len()),
+                                    Some(elapsed_ms),
+                                    false,
+                                    caps.stderr_profile(),
+                                );
+                                let _ = writeln!(err, "{line}");
+                                let _ = err.flush();
+                            }
+                            installed_skills = Some(list);
+                        }
+                        Ok(None) => {
+                            if !json_mode && !caps.quiet {
+                                let _ = writeln!(
+                                    err,
+                                    "warning: bundled Crow skills not found; skipping skill installation"
+                                );
+                            }
+                        }
+                        Err(e) => {
+                            let cli_err = skills_error_to_cli_error(&e);
+                            return emit_cli_error(
+                                &cli_err,
+                                json_mode,
+                                caps.stderr_profile(),
+                                out,
+                                err,
+                            );
+                        }
+                    }
+                }
+            }
+
+            if json_mode {
+                if let (Some(list), JsonValue::Object(ref mut entries)) =
+                    (&installed_skills, &mut result)
+                {
+                    let names = list
+                        .iter()
+                        .map(|s| JsonValue::String(s.name.clone()))
+                        .collect();
+                    entries.retain(|(k, _)| k != "skillsInstalled");
+                    entries.push(("skillsInstalled".into(), JsonValue::Array(names)));
+                }
+                let normalized = error::normalize_daemon_json_result(result, exit_code);
+                let _ = writeln!(out, "{}", normalized.to_json_string());
+            } else if exit_code == 0 {
+                let actual_dir = result
+                    .get("projectDir")
+                    .and_then(JsonValue::as_str)
+                    .map(Path::new)
+                    .unwrap_or(&target_dir);
+                let display_dir = format_display_path(actual_dir, cwd, home.as_deref());
+                let skill_count = installed_skills.as_ref().map(Vec::len);
+
+                if caps.quiet {
+                    let quiet_line = new_cmd::render_quiet_summary(
+                        &resolved.name,
+                        &display_dir,
+                        caps.stdout_profile(),
+                    );
+                    let _ = write_line(out, &quiet_line);
+                } else if let Some(rel_files) = extract_relative_created_files(&result, actual_dir)
+                {
+                    let _ = writeln!(err);
+                    let _ = err.flush();
+                    let rendered = new_cmd::render_new_complete(
+                        &resolved.name,
+                        &display_dir,
+                        &rel_files,
+                        skill_count,
+                        caps.stdout_profile(),
+                    );
+                    let _ = write_line(out, &rendered);
+                } else if let Some(text) = output {
+                    if !text.is_empty() {
+                        let rendered = match skill_count {
+                            Some(count) => format_new_output_with_skills(&text, count),
+                            None => text,
+                        };
+                        let _ = write_line(out, &rendered);
+                    }
+                }
+            } else {
+                render_failed_rpc_result(&result, output.as_deref(), exit_code, None, cwd, caps, out, err);
+            }
+            exit_code
+        }
+        RpcOutcome::RpcError {
+            code,
+            message,
+            data,
+        } => emit_rpc_error(code, message, data.as_ref(), json_mode, cwd, caps, out, err),
+    }
+}
+
+fn format_display_path(path: &Path, cwd: &Path, home: Option<&Path>) -> String {
+    if path.strip_prefix(cwd).is_ok() {
+        return human::format_path(path, cwd, home);
+    }
+    if let (Ok(canon_path), Ok(canon_cwd)) = (fs::canonicalize(path), fs::canonicalize(cwd)) {
+        if canon_path.strip_prefix(&canon_cwd).is_ok() {
+            return human::format_path(&canon_path, &canon_cwd, home);
+        }
+    }
+    human::format_path(path, cwd, home)
+}
+
+fn extract_relative_created_files(result: &JsonValue, project_dir: &Path) -> Option<Vec<String>> {
+    let arr = result.get("createdFiles")?.as_array()?;
+    if arr.is_empty() {
+        return None;
+    }
+    let canon_proj = fs::canonicalize(project_dir).ok();
+    let mut out = Vec::with_capacity(arr.len());
+    for item in arr {
+        let Some(raw) = item.as_str() else { continue };
+        let p = Path::new(raw);
+        let rel = p
+            .strip_prefix(project_dir)
+            .ok()
+            .or_else(|| {
+                canon_proj
+                    .as_ref()
+                    .and_then(|cp| p.strip_prefix(cp).ok())
+            })
+            .map(|r| r.display().to_string())
+            .unwrap_or_else(|| {
+                p.file_name()
+                    .and_then(|n| n.to_str())
+                    .unwrap_or(raw)
+                    .to_string()
+            });
+        out.push(rel);
+    }
+    if out.is_empty() {
+        None
+    } else {
+        Some(out)
+    }
+}
+
+fn format_new_output_with_skills(output: &str, skill_count: usize) -> String {
+    let noun = if skill_count == 1 { "skill" } else { "skills" };
+    let added = format!(
+        "  + .agents/skills/ ({skill_count} Crow {noun})\n  + .claude/skills/ ({skill_count} Crow {noun})"
+    );
+    let next_note = format!(
+        "      {skill_count} Crow agent {noun} installed in .agents/skills/ and .claude/skills/ ('crow skills update' to refresh)."
+    );
+
+    if let Some(pos) = output.find("\nNext:") {
+        let before = &output[..pos];
+        let after = &output[pos + 1..];
+        format!("{before}\n{added}\n{after}\n{next_note}")
+    } else if output.starts_with("Next:") {
+        format!("{added}\n{output}\n{next_note}")
+    } else {
+        format!("{}\n{added}\n{next_note}", output.trim_end_matches('\n'))
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn call_daemon_rpc<Out, Err>(
+    method: &str,
+    mut params: JsonValue,
+    json_mode: bool,
+    stream_ndjson: bool,
+    crow_home: &Path,
+    caps: &TermCaps,
+    out: &mut Out,
+    err: &mut Err,
+) -> Result<RpcOutcome, i32>
+where
+    Out: Write,
+    Err: Write,
+{
+    let job_id = format!(
+        "cli-{}-{}",
+        std::process::id(),
+        JOB_SEQ.fetch_add(1, Ordering::Relaxed)
+    );
+    if let JsonValue::Object(ref mut entries) = params {
+        if !entries.iter().any(|(k, _)| k == "jobId") {
+            entries.push(("jobId".into(), JsonValue::String(job_id.clone())));
+        }
+        if caps.verbose && !entries.iter().any(|(k, _)| k == "verbose") {
+            entries.push(("verbose".into(), JsonValue::Bool(true)));
+        }
+    }
+
+    let (info, mut stream) = match daemon::ensure_daemon_running_with_caps(crow_home, caps, err) {
+        Ok(pair) => pair,
+        Err(e) => {
+            let code = emit_cli_error(&e.to_cli_error(), json_mode, caps.stderr_profile(), out, err);
+            return Err(code);
+        }
+    };
+
+    let mut steps = StepReporter::new(caps, err);
+    if caps.verbose && !json_mode && !caps.quiet {
+        let home = human::home_dir();
+        let endpoint = human::format_home_path(Path::new(&info.endpoint), home.as_deref());
+        steps.on_daemon_log(&format!(
+            "connected crow-daemon pid={} ({}:{endpoint})",
+            info.pid,
+            info.transport.as_str()
+        ));
+    }
+
+    let outcome = protocol::call_rpc_events(&mut stream, 1, 1, method, params, |ev| {
+        if json_mode {
+            if stream_ndjson {
+                let evt = match ev {
+                    RpcEvent::Progress(p) => {
+                        let status_str = match p.status {
+                            StepStatus::Running => "running",
+                            StepStatus::Done => "done",
+                            StepStatus::Failed => "failed",
+                        };
+                        let mut b = JsonObjectBuilder::new()
+                            .str_field("event", "progress")
+                            .str_field("phase", &p.phase)
+                            .str_field("status", status_str)
+                            .int_field("percent", i64::from(p.percent))
+                            .str_field("message", &p.message);
+                        if let Some(d) = p.duration_ms {
+                            b = b.int_field("durationMs", d as i64);
+                        }
+                        if let Some(c) = p.count {
+                            b = b.int_field("count", c as i64);
+                        }
+                        if p.sub_step {
+                            b = b.bool_field("subStep", true);
+                        }
+                        b.build()
+                    }
+                    RpcEvent::Stdout(line) => JsonObjectBuilder::new()
+                        .str_field("event", "log")
+                        .str_field("stream", "stdout")
+                        .str_field("message", line)
+                        .build(),
+                    RpcEvent::Stderr(line) => JsonObjectBuilder::new()
+                        .str_field("event", "log")
+                        .str_field("stream", "stderr")
+                        .str_field("message", line)
+                        .build(),
+                    RpcEvent::DaemonLog(line) => {
+                        if !caps.verbose {
+                            return;
+                        }
+                        JsonObjectBuilder::new()
+                            .str_field("event", "daemon_log")
+                            .str_field("stream", "stderr")
+                            .str_field("message", line)
+                            .build()
+                    }
+                };
+                let _ = writeln!(out, "{}", evt.to_json_string());
+                let _ = out.flush();
+            }
+            return;
+        }
+        if caps.quiet {
+            if let RpcEvent::Stderr(line) = ev {
+                steps.write_stderr_line(&line);
+            }
+            return;
+        }
+        match ev {
+            RpcEvent::Progress(p) => steps.on_progress(&p),
+            RpcEvent::DaemonLog(line) => steps.on_daemon_log(&line),
+            RpcEvent::Stdout(line) => {
+                steps.clear_live();
+                let _ = write_line(out, &line);
+                let _ = out.flush();
+            }
+            RpcEvent::Stderr(line) => {
+                steps.write_stderr_line(&line);
+            }
+        }
+    });
+    steps.finish();
+
+    match outcome {
+        Ok(o) => {
+            if term::is_interrupted() {
+                drop(stream);
+                let _ = daemon::cancel_job(&info, &job_id);
+                emit_cancelled(json_mode, caps.stderr_profile(), out, err);
+                return Err(EXIT_INTERRUPTED);
+            }
+            Ok(o)
+        }
+        Err(ProtocolError::Interrupted) => {
+            drop(stream);
+            let _ = daemon::cancel_job(&info, &job_id);
+            emit_cancelled(json_mode, caps.stderr_profile(), out, err);
+            Err(EXIT_INTERRUPTED)
+        }
+        Err(e) => {
+            let cli_err = CliError::new("protocol_error", e.to_string());
+            let code = emit_cli_error(&cli_err, json_mode, caps.stderr_profile(), out, err);
+            Err(code)
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn route_to_daemon<Out, Err>(
+    method: &str,
+    params: JsonValue,
+    json_mode: bool,
+    stream_ndjson: bool,
+    crow_home: &Path,
+    cwd: &Path,
+    caps: &TermCaps,
+    out: &mut Out,
+    err: &mut Err,
+) -> i32
+where
+    Out: Write,
+    Err: Write,
+{
+    let outcome = match call_daemon_rpc(
+        method,
+        params,
+        json_mode,
+        stream_ndjson,
+        crow_home,
+        caps,
+        out,
+        err,
+    ) {
+        Ok(o) => o,
+        Err(code) => return code,
+    };
+
+    match outcome {
+        RpcOutcome::Success {
+            exit_code,
+            output,
+            result,
+        } => {
+            if json_mode {
+                let normalized = error::normalize_daemon_json_result(result, exit_code);
+                let _ = writeln!(out, "{}", normalized.to_json_string());
+            } else if exit_code == 0 {
+                render_successful_rpc_result(method, &result, output.as_deref(), cwd, caps, out, err);
+            } else {
+                let stopped = if method == "build/test" {
+                    Some("test compilation failed")
+                } else {
+                    Some("the build stopped")
+                };
+                render_failed_rpc_result(&result, output.as_deref(), exit_code, stopped, cwd, caps, out, err);
+            }
+            exit_code
+        }
+        RpcOutcome::RpcError {
+            code,
+            message,
+            data,
+        } => emit_rpc_error(code, message, data.as_ref(), json_mode, cwd, caps, out, err),
+    }
+}
+
+fn render_successful_rpc_result<Out: Write, Err: Write>(
+    method: &str,
+    result: &JsonValue,
+    output: Option<&str>,
+    cwd: &Path,
+    caps: &TermCaps,
+    out: &mut Out,
+    err: &mut Err,
+) {
+    let home = human::home_dir();
+    if matches!(method, "build/android" | "build/apk") {
+        // Print any non-fatal compiler warnings to stderr (unless --quiet).
+        if !caps.quiet {
+            let diags = diagnostic::parse_diagnostics(result);
+            if !diags.is_empty() {
+                let rendered = diagnostic::render_diagnostics_from_disk(
+                    &diags,
+                    cwd,
+                    home.as_deref(),
+                    caps.stderr_profile(),
+                    None,
+                );
+                if !rendered.is_empty() {
+                    let _ = write_line(err, &rendered);
+                }
+            }
+        }
+        if let Some(apk_path) = result.get("apkPath").and_then(JsonValue::as_str) {
+            let apk_name = result
+                .get("apkName")
+                .and_then(JsonValue::as_str)
+                .filter(|s| !s.is_empty())
+                .map(ToOwned::to_owned)
+                .unwrap_or_else(|| {
+                    Path::new(apk_path)
+                        .file_name()
+                        .and_then(|n| n.to_str())
+                        .unwrap_or(apk_path)
+                        .to_string()
+                });
+            let size_bytes = result
+                .get("apkSizeBytes")
+                .and_then(JsonValue::as_u64)
+                .or_else(|| fs::metadata(apk_path).ok().map(|m| m.len()));
+            let duration_ms = result
+                .get("durationMs")
+                .and_then(JsonValue::as_u64)
+                .unwrap_or(0);
+            let display_path = human::format_path(Path::new(apk_path), cwd, home.as_deref());
+            let summary = progress::render_build_summary(
+                &apk_name,
+                size_bytes,
+                duration_ms,
+                &display_path,
+                caps.stdout_profile(),
+            );
+            let _ = write_line(out, &summary);
+            return;
+        }
+    }
+
+    if method == "build/test" {
+        if let Some(report) = test_output::TestReport::from_json(result) {
+            let rendered = test_output::render_test_report(
+                &report,
+                caps.quiet,
+                caps.stdout_profile(),
+            );
+            let _ = write_line(out, &rendered);
+            return;
+        }
+    }
+
+    if let Some(text) = output {
+        if !text.is_empty() {
+            let _ = write_line(out, text);
+        }
+    }
+}
+
+fn render_failed_rpc_result<Out: Write, Err: Write>(
+    result: &JsonValue,
+    output: Option<&str>,
+    exit_code: i32,
+    stopped_phrase: Option<&str>,
+    cwd: &Path,
+    caps: &TermCaps,
+    out: &mut Out,
+    err: &mut Err,
+) {
+    let home = human::home_dir();
+    let diags = diagnostic::parse_diagnostics(result);
+    if !diags.is_empty() {
+        let rendered = diagnostic::render_diagnostics_from_disk(
+            &diags,
+            cwd,
+            home.as_deref(),
+            caps.stderr_profile(),
+            stopped_phrase,
+        );
+        if !rendered.is_empty() {
+            let _ = write_line(err, &rendered);
+            return;
+        }
+    }
+
+    // Test results are the command's output whether they pass or fail (as with `cargo test`),
+    // so `crow test | grep` always sees the cases; the exit code carries the failure.
+    if let Some(report) = test_output::TestReport::from_json(result) {
+        if !report.cases.is_empty() {
+            let rendered = test_output::render_test_report(
+                &report,
+                caps.quiet,
+                caps.stdout_profile(),
+            );
+            let _ = write_line(out, &rendered);
+            return;
+        }
+    }
+
+    if let Some(cli_err) = cli_error_from_result(result, exit_code) {
+        let rendered = Style::new(caps.stderr_profile()).render_error(&cli_err);
+        let _ = write_line(err, &rendered);
+        return;
+    }
+
+    if let Some(text) = output {
+        if !text.is_empty() {
+            let _ = write_line(err, text);
+        }
+    }
+}
+
+fn cli_error_from_result(result: &JsonValue, exit_code: i32) -> Option<CliError> {
+    let err_obj = result.get("error")?.as_object()?;
+    let kind = err_obj
+        .iter()
+        .rev()
+        .find(|(k, _)| k == "kind")
+        .and_then(|(_, v)| v.as_str())?;
+    let message = err_obj
+        .iter()
+        .rev()
+        .find(|(k, _)| k == "message")
+        .and_then(|(_, v)| v.as_str())?;
+    let mut cli_err = CliError::new(kind, message).with_exit_code(exit_code);
+    if let Some(help) = err_obj
+        .iter()
+        .rev()
+        .find(|(k, _)| k == "help")
+        .and_then(|(_, v)| v.as_str())
+    {
+        cli_err = cli_err.with_help(help);
+    }
+    if let Some(docs) = err_obj
+        .iter()
+        .rev()
+        .find(|(k, _)| k == "docs")
+        .and_then(|(_, v)| v.as_str())
+    {
+        cli_err = cli_err.with_docs(docs);
+    }
+    Some(cli_err)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn emit_rpc_error<Out: Write, Err: Write>(
+    code: i64,
+    message: String,
+    data: Option<&JsonValue>,
+    json_mode: bool,
+    cwd: &Path,
+    caps: &TermCaps,
+    out: &mut Out,
+    err: &mut Err,
+) -> i32 {
+    if !json_mode {
+        if let Some(d) = data {
+            let diags = diagnostic::parse_diagnostics(d);
+            if !diags.is_empty() {
+                let home = human::home_dir();
+                let rendered = diagnostic::render_diagnostics_from_disk(
+                    &diags,
+                    cwd,
+                    home.as_deref(),
+                    caps.stderr_profile(),
+                    Some("the command stopped"),
+                );
+                if !rendered.is_empty() {
+                    let _ = write_line(err, &rendered);
+                    return EXIT_FAILED;
+                }
+            }
+        }
+    }
+    let cli_err = CliError::from_rpc_error(code, message, data);
+    if json_mode {
+        if let Some(diags) = data
+            .and_then(|d| d.get("diagnostics"))
+            .filter(|v| v.as_array().map_or(false, |a| !a.is_empty()))
+        {
+            let envelope = JsonObjectBuilder::new()
+                .bool_field("ok", false)
+                .field("error", cli_err.to_error_object())
+                .field("diagnostics", diags.clone())
+                .build();
+            let _ = writeln!(out, "{}", envelope.to_json_string());
+            return cli_err.exit_code;
+        }
+    }
+    emit_cli_error(&cli_err, json_mode, caps.stderr_profile(), out, err)
+}
+
+fn emit_cli_error<Out: Write, Err: Write>(
+    cli_err: &CliError,
+    json_mode: bool,
+    profile: TermProfile,
+    out: &mut Out,
+    err: &mut Err,
+) -> i32 {
+    if cli_err.exit_code == EXIT_INTERRUPTED {
+        emit_cancelled(json_mode, profile, out, err);
+        return EXIT_INTERRUPTED;
+    }
+    if json_mode {
+        let _ = writeln!(out, "{}", cli_err.to_json_envelope().to_json_string());
+    } else {
+        let rendered = Style::new(profile).render_error(cli_err);
+        let _ = writeln!(err, "{rendered}");
+    }
+    cli_err.exit_code
+}
+
+fn emit_cancelled<Out: Write, Err: Write>(
+    json_mode: bool,
+    profile: TermProfile,
+    out: &mut Out,
+    err: &mut Err,
+) {
+    if json_mode {
+        let _ = writeln!(out, "{}", CliError::interrupted().to_json_envelope().to_json_string());
+    } else {
+        let _ = writeln!(err, "{}", Style::new(profile).render_cancelled());
+    }
+}
+
+fn write_line<W: Write>(w: &mut W, text: &str) -> std::io::Result<()> {
+    w.write_all(text.as_bytes())?;
+    if !text.ends_with('\n') {
+        w.write_all(b"\n")?;
+    }
+    Ok(())
+}
+
+fn resolve_path(cwd: &Path, path: &Path) -> std::path::PathBuf {
+    if path.is_absolute() {
+        path.to_path_buf()
+    } else if path == Path::new(".") {
+        cwd.to_path_buf()
+    } else {
+        cwd.join(path)
+    }
+}
+
+fn resolve_path_str(cwd: &Path, raw: &str) -> String {
+    resolve_path(cwd, Path::new(raw))
+        .to_string_lossy()
+        .into_owned()
+}

@@ -1,0 +1,65 @@
+public final class crow/motion/Animatable : crow/signals/Read {
+	public fun <init> (FF)V
+	public synthetic fun <init> (FFILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun animateTo (FLcrow/motion/Spring;Lkotlin/jvm/functions/Function1;)V
+	public static synthetic fun animateTo$default (Lcrow/motion/Animatable;FLcrow/motion/Spring;Lkotlin/jvm/functions/Function1;ILjava/lang/Object;)V
+	public final fun getTarget ()F
+	public fun getValue ()Ljava/lang/Float;
+	public synthetic fun getValue ()Ljava/lang/Object;
+	public final fun getVelocity ()F
+	public fun invoke ()Ljava/lang/Float;
+	public synthetic fun invoke ()Ljava/lang/Object;
+	public final fun isRunning ()Z
+	public fun peek ()Ljava/lang/Float;
+	public synthetic fun peek ()Ljava/lang/Object;
+	public final fun snapTo (FF)V
+	public static synthetic fun snapTo$default (Lcrow/motion/Animatable;FFILjava/lang/Object;)V
+}
+
+public final class crow/motion/AnimatableKt {
+	public static final fun animateFloat (Lcrow/motion/Spring;FLkotlin/jvm/functions/Function0;)Lcrow/signals/Read;
+	public static synthetic fun animateFloat$default (Lcrow/motion/Spring;FLkotlin/jvm/functions/Function0;ILjava/lang/Object;)Lcrow/signals/Read;
+}
+
+public abstract interface class crow/motion/FrameClock {
+	public abstract fun requestFrame (Lkotlin/jvm/functions/Function1;)V
+}
+
+public final class crow/motion/Motion {
+	public static final field INSTANCE Lcrow/motion/Motion;
+	public final fun getClock ()Lcrow/motion/FrameClock;
+	public final fun getTimeScale ()F
+	public final fun setClock (Lcrow/motion/FrameClock;)V
+	public final fun setTimeScale (F)V
+}
+
+public final class crow/motion/Spring {
+	public static final field Companion Lcrow/motion/Spring$Companion;
+	public fun <init> ()V
+	public synthetic fun <init> (JFILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public synthetic fun <init> (JFLkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun getBounce ()F
+	public final fun getDuration-UwyO8pc ()J
+}
+
+public final class crow/motion/Spring$Companion {
+	public final fun getBouncy ()Lcrow/motion/Spring;
+	public final fun getCalm ()Lcrow/motion/Spring;
+	public final fun getDefault ()Lcrow/motion/Spring;
+	public final fun getGentle ()Lcrow/motion/Spring;
+	public final fun getSnappy ()Lcrow/motion/Spring;
+}
+
+public final class crow/motion/SpringMotion {
+	public fun <init> ()V
+	public final fun getTarget ()F
+	public final fun getValue ()F
+	public final fun getVelocity ()F
+	public final fun isRunning ()Z
+	public final fun sample (JF)Z
+	public static synthetic fun sample$default (Lcrow/motion/SpringMotion;JFILjava/lang/Object;)Z
+	public final fun snap (F)V
+	public final fun start (FLcrow/motion/Spring;F)V
+	public static synthetic fun start$default (Lcrow/motion/SpringMotion;FLcrow/motion/Spring;FILjava/lang/Object;)V
+}
+

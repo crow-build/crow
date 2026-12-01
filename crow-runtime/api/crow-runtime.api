@@ -1,0 +1,1032 @@
+public abstract interface class crow/runtime/AppHost {
+	public fun checkPermission (Ljava/lang/String;)Lcrow/runtime/PermissionStatus;
+	public abstract fun getConfig ()Lcrow/runtime/SystemConfig;
+	public abstract fun getLifecycle ()Lcrow/signals/Read;
+	public abstract fun getWindow ()Lcrow/runtime/WindowController;
+	public fun isInPictureInPicture ()Lcrow/signals/Read;
+	public abstract fun onDeepLink (Lkotlin/jvm/functions/Function1;)Lkotlin/jvm/functions/Function0;
+	public abstract fun onMemoryPressure (Lkotlin/jvm/functions/Function1;)Lkotlin/jvm/functions/Function0;
+	public fun requestPermission (Ljava/lang/String;Lkotlin/jvm/functions/Function1;)V
+	public fun requestPermissions (Ljava/util/List;Lkotlin/jvm/functions/Function1;)V
+}
+
+public final class crow/runtime/AppHost$DefaultImpls {
+	public static fun checkPermission (Lcrow/runtime/AppHost;Ljava/lang/String;)Lcrow/runtime/PermissionStatus;
+	public static fun isInPictureInPicture (Lcrow/runtime/AppHost;)Lcrow/signals/Read;
+	public static fun requestPermission (Lcrow/runtime/AppHost;Ljava/lang/String;Lkotlin/jvm/functions/Function1;)V
+	public static fun requestPermissions (Lcrow/runtime/AppHost;Ljava/util/List;Lkotlin/jvm/functions/Function1;)V
+}
+
+public final class crow/runtime/AppHostKt {
+	public static final fun getLocalAppHost ()Lcrow/signals/Context;
+	public static final fun getLocalProcessHost ()Lcrow/signals/Context;
+}
+
+public final class crow/runtime/BackDispatcher {
+	public fun <init> ()V
+	public final fun cancelGesture ()V
+	public final fun commitGesture ()Z
+	public final fun dispatch ()Z
+	public final fun gestureProgress (Lcrow/runtime/BackEvent;)V
+	public final fun getHasHandler ()Z
+	public final fun startGesture (Lcrow/runtime/BackEvent;)Z
+	public static synthetic fun startGesture$default (Lcrow/runtime/BackDispatcher;Lcrow/runtime/BackEvent;ILjava/lang/Object;)Z
+}
+
+public final class crow/runtime/BackEdge : java/lang/Enum {
+	public static final field Bottom Lcrow/runtime/BackEdge;
+	public static final field End Lcrow/runtime/BackEdge;
+	public static final field None Lcrow/runtime/BackEdge;
+	public static final field Start Lcrow/runtime/BackEdge;
+	public static final field Top Lcrow/runtime/BackEdge;
+	public static fun getEntries ()Lkotlin/enums/EnumEntries;
+	public static fun valueOf (Ljava/lang/String;)Lcrow/runtime/BackEdge;
+	public static fun values ()[Lcrow/runtime/BackEdge;
+}
+
+public final class crow/runtime/BackEvent {
+	public fun <init> (FFLcrow/runtime/BackEdge;FFFFFF)V
+	public synthetic fun <init> (FFLcrow/runtime/BackEdge;FFFFFFILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()F
+	public final fun component2 ()F
+	public final fun component3 ()Lcrow/runtime/BackEdge;
+	public final fun component4 ()F
+	public final fun component5 ()F
+	public final fun component6 ()F
+	public final fun component7 ()F
+	public final fun component8 ()F
+	public final fun component9 ()F
+	public final fun copy (FFLcrow/runtime/BackEdge;FFFFFF)Lcrow/runtime/BackEvent;
+	public static synthetic fun copy$default (Lcrow/runtime/BackEvent;FFLcrow/runtime/BackEdge;FFFFFFILjava/lang/Object;)Lcrow/runtime/BackEvent;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getEdge ()Lcrow/runtime/BackEdge;
+	public final fun getProgress ()F
+	public final fun getStartX ()F
+	public final fun getStartY ()F
+	public final fun getSystemProgress ()F
+	public final fun getTouchX ()F
+	public final fun getTouchY ()F
+	public final fun getVelocityX ()F
+	public final fun getVelocityY ()F
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class crow/runtime/BackKt {
+	public static final fun getLocalBack ()Lcrow/signals/Context;
+	public static final fun getLocalBackLayer ()Lcrow/signals/Context;
+	public static final fun onBack (Lkotlin/jvm/functions/Function0;Lkotlin/jvm/functions/Function0;)V
+	public static final fun onBack (Lkotlin/jvm/functions/Function0;Lkotlin/jvm/functions/Function0;Lkotlin/jvm/functions/Function0;)V
+	public static synthetic fun onBack$default (Lkotlin/jvm/functions/Function0;Lkotlin/jvm/functions/Function0;ILjava/lang/Object;)V
+	public static synthetic fun onBack$default (Lkotlin/jvm/functions/Function0;Lkotlin/jvm/functions/Function0;Lkotlin/jvm/functions/Function0;ILjava/lang/Object;)V
+}
+
+public final class crow/runtime/BackLayer {
+	public fun <init> (J)V
+	public final fun getOrder ()J
+	public final fun setOrder (J)V
+}
+
+public abstract interface class crow/runtime/BackPreview {
+	public abstract fun cancel ()V
+	public fun commit ()V
+	public abstract fun progress (Lcrow/runtime/BackEvent;)V
+}
+
+public final class crow/runtime/BackPreview$DefaultImpls {
+	public static fun commit (Lcrow/runtime/BackPreview;)V
+}
+
+public final class crow/runtime/BackStack {
+	public fun <init> (Ljava/lang/Object;)V
+	public fun <init> (Ljava/lang/Object;I)V
+	public synthetic fun <init> (Ljava/lang/Object;IILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun bringToFront (Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function0;)Lcrow/runtime/NavEntry;
+	public final fun clearForwardHistory ()V
+	public final fun getCanGoForward ()Z
+	public final fun getCanPop ()Z
+	public final fun getEntries ()Ljava/util/List;
+	public final fun getForwardEntries ()Ljava/util/List;
+	public final fun getTop ()Lcrow/runtime/NavEntry;
+	public final fun goForward ()Z
+	public final fun insertBelow (Lcrow/runtime/NavEntry;Ljava/lang/Object;)Lcrow/runtime/NavEntry;
+	public final fun keepSavedValuesUnder (Ljava/lang/String;Lcrow/runtime/SavedStateRegistry;)V
+	public final fun newEntry (Ljava/lang/Object;)Lcrow/runtime/NavEntry;
+	public final fun pop ()Z
+	public final fun popTo (ZLkotlin/jvm/functions/Function1;)Z
+	public static synthetic fun popTo$default (Lcrow/runtime/BackStack;ZLkotlin/jvm/functions/Function1;ILjava/lang/Object;)Z
+	public final fun push (Ljava/lang/Object;)Lcrow/runtime/NavEntry;
+	public final fun pushForResult (Lcrow/runtime/ResultRoute;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public final fun replace (Ljava/lang/Object;)Lcrow/runtime/NavEntry;
+	public final fun restoreState (Ljava/lang/Object;Lcrow/runtime/Saver;Lkotlin/jvm/functions/Function1;)Z
+	public static synthetic fun restoreState$default (Lcrow/runtime/BackStack;Ljava/lang/Object;Lcrow/runtime/Saver;Lkotlin/jvm/functions/Function1;ILjava/lang/Object;)Z
+	public final fun resultLauncher (Lkotlin/jvm/functions/Function1;)Lcrow/runtime/ResultLauncher;
+	public final fun retain (Lkotlin/jvm/functions/Function1;)Z
+	public final fun saveState (Lcrow/runtime/Saver;)Ljava/lang/Object;
+	public final fun set (Ljava/util/List;)V
+	public final fun transform (Lkotlin/jvm/functions/Function1;)V
+}
+
+public abstract interface annotation class crow/runtime/BoundTo : java/lang/annotation/Annotation {
+	public abstract fun slot ()I
+}
+
+public final class crow/runtime/BoundariesKt {
+	public static final fun Errored (Lkotlin/jvm/functions/Function4;Lkotlin/jvm/functions/Function1;Lcrow/runtime/UiScope;)V
+	public static final fun Loading (Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;Lcrow/runtime/UiScope;)V
+	public static final fun loading (Lcrow/runtime/UiScope;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;)V
+}
+
+public final class crow/runtime/ControlFlowKt {
+	public static final fun For (Ljava/util/List;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function3;Lcrow/signals/Prop;Lcrow/runtime/UiScope;)V
+	public static synthetic fun For$default (Ljava/util/List;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function3;Lcrow/signals/Prop;Lcrow/runtime/UiScope;ILjava/lang/Object;)V
+	public static final fun keyedList (Lcrow/runtime/UiScope;Lkotlin/jvm/functions/Function0;Lkotlin/jvm/functions/Function2;Lkotlin/jvm/functions/Function2;)V
+	public static final fun uiIf (Lcrow/runtime/UiScope;Lcrow/signals/BooleanProp;Lkotlin/jvm/functions/Function1;)V
+	public static final fun uiIf (Lcrow/runtime/UiScope;Lcrow/signals/BooleanProp;ZLkotlin/jvm/functions/Function1;)V
+	public static final fun uiSwitch (Lcrow/runtime/UiScope;Lkotlin/jvm/functions/Function0;Lkotlin/jvm/functions/Function2;)V
+}
+
+public abstract interface annotation class crow/runtime/CrowApp : java/lang/annotation/Annotation {
+	public abstract fun activityName ()Ljava/lang/String;
+	public abstract fun edgeToEdge ()Z
+	public abstract fun label ()Ljava/lang/String;
+	public abstract fun process ()Ljava/lang/Class;
+}
+
+public abstract interface annotation class crow/runtime/CrowApplication : java/lang/annotation/Annotation {
+	public abstract fun accessor ()Ljava/lang/String;
+	public abstract fun className ()Ljava/lang/String;
+}
+
+public final class crow/runtime/DisplayCorners {
+	public static final field Companion Lcrow/runtime/DisplayCorners$Companion;
+	public fun <init> ()V
+	public fun <init> (FFFF)V
+	public synthetic fun <init> (FFFFILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()F
+	public final fun component2 ()F
+	public final fun component3 ()F
+	public final fun component4 ()F
+	public final fun copy (FFFF)Lcrow/runtime/DisplayCorners;
+	public static synthetic fun copy$default (Lcrow/runtime/DisplayCorners;FFFFILjava/lang/Object;)Lcrow/runtime/DisplayCorners;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getBottomEnd ()F
+	public final fun getBottomStart ()F
+	public final fun getTopEnd ()F
+	public final fun getTopStart ()F
+	public fun hashCode ()I
+	public final fun isZero ()Z
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class crow/runtime/DisplayCorners$Companion {
+	public final fun getZero ()Lcrow/runtime/DisplayCorners;
+	public final fun uniform (F)Lcrow/runtime/DisplayCorners;
+}
+
+public final class crow/runtime/ErrorState {
+	public final fun getError ()Ljava/lang/Throwable;
+	public final fun retry ()V
+}
+
+public abstract interface annotation class crow/runtime/FusedModifiers : java/lang/annotation/Annotation {
+}
+
+public abstract interface annotation class crow/runtime/FusedTarget : java/lang/annotation/Annotation {
+	public abstract fun function ()Ljava/lang/String;
+}
+
+public final class crow/runtime/GroupingTransformation : crow/runtime/OutputTransformation {
+	public fun <init> ([ILjava/lang/CharSequence;)V
+	public synthetic fun <init> ([ILjava/lang/CharSequence;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun getSeparator ()Ljava/lang/CharSequence;
+	public fun transform (Ljava/lang/CharSequence;)Lcrow/runtime/TransformedText;
+}
+
+public final class crow/runtime/HostLifecycle : java/lang/Enum {
+	public static final field Active Lcrow/runtime/HostLifecycle;
+	public static final field Background Lcrow/runtime/HostLifecycle;
+	public static final field Inactive Lcrow/runtime/HostLifecycle;
+	public static fun getEntries ()Lkotlin/enums/EnumEntries;
+	public static fun valueOf (Ljava/lang/String;)Lcrow/runtime/HostLifecycle;
+	public static fun values ()[Lcrow/runtime/HostLifecycle;
+}
+
+public abstract interface class crow/runtime/HotBody {
+	public abstract fun mount ([Ljava/lang/Object;Lcrow/runtime/UiScope;)V
+}
+
+public abstract interface annotation class crow/runtime/HotComponent : java/lang/annotation/Annotation {
+	public abstract fun key ()Ljava/lang/String;
+}
+
+public abstract interface class crow/runtime/HotLocalStateAccessor {
+	public abstract fun hotReadSlot (Ljava/lang/String;)Ljava/lang/Object;
+	public abstract fun hotSlotNames ()[Ljava/lang/String;
+	public abstract fun hotWriteSlot (Ljava/lang/String;Ljava/lang/Object;)Z
+}
+
+public final class crow/runtime/HotRegistry {
+	public static final field INSTANCE Lcrow/runtime/HotRegistry;
+	public final fun activeKeys ()Ljava/util/Set;
+	public final fun attachLocalGraph (Ljava/lang/String;Lcrow/runtime/HotLocalStateAccessor;)V
+	public final fun bodyOf (Ljava/lang/String;)Lcrow/runtime/HotBody;
+	public final fun getActiveSlotCount ()I
+	public final fun hotContext (Ljava/lang/String;Lkotlin/jvm/functions/Function0;)Lcrow/signals/Context;
+	public final fun hotContextValue (Ljava/lang/String;Ljava/lang/Object;)Lcrow/signals/Context;
+	public final fun hotRetain (Ljava/lang/String;Lkotlin/reflect/KClass;Lkotlin/jvm/functions/Function0;)Ljava/lang/Object;
+	public final fun hotSignal (Ljava/lang/String;Lkotlin/reflect/KClass;ZLjava/lang/String;Lcrow/signals/Equality;ZLcrow/signals/Lane;Lkotlin/jvm/functions/Function0;)Lcrow/signals/Signal;
+	public static synthetic fun hotSignal$default (Lcrow/runtime/HotRegistry;Ljava/lang/String;Lkotlin/reflect/KClass;ZLjava/lang/String;Lcrow/signals/Equality;ZLcrow/signals/Lane;Lkotlin/jvm/functions/Function0;ILjava/lang/Object;)Lcrow/signals/Signal;
+	public final fun isInTransit (Ljava/lang/Object;)Z
+	public final fun mount (Ljava/lang/String;Lcrow/runtime/UiScope;[Ljava/lang/Object;Lcrow/runtime/HotBody;)V
+	public final fun registerBody (Ljava/lang/String;Lcrow/runtime/HotBody;)V
+	public final fun reload (Ljava/util/Map;)Lcrow/runtime/HotReloadReport;
+	public final fun reset ()V
+}
+
+public final class crow/runtime/HotReloadReport {
+	public fun <init> (Ljava/util/List;IIILjava/util/List;Ljava/lang/Throwable;)V
+	public synthetic fun <init> (Ljava/util/List;IIILjava/util/List;Ljava/lang/Throwable;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()Ljava/util/List;
+	public final fun component2 ()I
+	public final fun component3 ()I
+	public final fun component4 ()I
+	public final fun component5 ()Ljava/util/List;
+	public final fun component6 ()Ljava/lang/Throwable;
+	public final fun copy (Ljava/util/List;IIILjava/util/List;Ljava/lang/Throwable;)Lcrow/runtime/HotReloadReport;
+	public static synthetic fun copy$default (Lcrow/runtime/HotReloadReport;Ljava/util/List;IIILjava/util/List;Ljava/lang/Throwable;ILjava/lang/Object;)Lcrow/runtime/HotReloadReport;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getError ()Ljava/lang/Throwable;
+	public final fun getPreservedStates ()I
+	public final fun getReloadedKeys ()Ljava/util/List;
+	public final fun getRemountedSlots ()I
+	public final fun getRetainedInstances ()I
+	public final fun getRolledBackKeys ()Ljava/util/List;
+	public final fun getSucceeded ()Z
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public abstract interface class crow/runtime/InputTransformation {
+	public abstract fun transform (Lcrow/runtime/TextEditScope;Ljava/lang/CharSequence;)V
+}
+
+public abstract interface annotation class crow/runtime/IntrinsicModifier : java/lang/annotation/Annotation {
+	public abstract fun applier ()Ljava/lang/String;
+}
+
+public final class crow/runtime/LayoutDirection : java/lang/Enum {
+	public static final field Ltr Lcrow/runtime/LayoutDirection;
+	public static final field Rtl Lcrow/runtime/LayoutDirection;
+	public static fun getEntries ()Lkotlin/enums/EnumEntries;
+	public static fun valueOf (Ljava/lang/String;)Lcrow/runtime/LayoutDirection;
+	public static fun values ()[Lcrow/runtime/LayoutDirection;
+}
+
+public final class crow/runtime/LazyGridLayout {
+	public fun <init> (IIIII)V
+	public synthetic fun <init> (IIIIIILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun getAtEnd ()Z
+	public final fun getAtStart ()Z
+	public final fun getColumns ()I
+	public final fun getExactScrollOffset ()I
+	public final fun getFirstVisibleIndex ()I
+	public final fun getFirstVisibleOffset ()I
+	public final fun getHorizontalSpacing ()I
+	public final fun getPadEnd ()I
+	public final fun getPadStart ()I
+	public final fun getPlaced ()Ljava/util/List;
+	public final fun getPrefetch ()I
+	public final fun getRetain ()I
+	public final fun getVerticalSpacing ()I
+	public final fun layout (Lcrow/runtime/LazyItems;II)V
+	public final fun scrollBy (I)V
+	public final fun scrollTo (II)V
+	public static synthetic fun scrollTo$default (Lcrow/runtime/LazyGridLayout;IIILjava/lang/Object;)V
+	public final fun setColumns (I)V
+	public final fun setHorizontalSpacing (I)V
+	public final fun setPadEnd (I)V
+	public final fun setPadStart (I)V
+	public final fun setPrefetch (I)V
+	public final fun setRetain (I)V
+	public final fun setVerticalSpacing (I)V
+}
+
+public final class crow/runtime/LazyGridPlaced {
+	public final fun getColumn ()I
+	public final fun getCrossOffset ()I
+	public final fun getCrossSize ()I
+	public final fun getIndex ()I
+	public final fun getKey ()Ljava/lang/Object;
+	public final fun getLine ()I
+	public final fun getLineSize ()I
+	public final fun getOffset ()I
+	public final fun getSize ()I
+}
+
+public abstract interface class crow/runtime/LazyItems {
+	public abstract fun getCount ()I
+	public abstract fun indexOf (Ljava/lang/Object;)I
+	public abstract fun isMounted (I)Z
+	public abstract fun key (I)Ljava/lang/Object;
+	public abstract fun measure (II)I
+	public abstract fun retainOnly (Ljava/util/Set;)V
+	public fun setVisible (Ljava/lang/Object;Z)V
+}
+
+public final class crow/runtime/LazyItems$DefaultImpls {
+	public static fun setVisible (Lcrow/runtime/LazyItems;Ljava/lang/Object;Z)V
+}
+
+public final class crow/runtime/LazyListLayout {
+	public fun <init> ()V
+	public fun <init> (II)V
+	public synthetic fun <init> (IIILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun getAtEnd ()Z
+	public final fun getAtStart ()Z
+	public final fun getExactScrollOffset ()I
+	public final fun getFirstVisibleIndex ()I
+	public final fun getFirstVisibleOffset ()I
+	public final fun getPadEnd ()I
+	public final fun getPadStart ()I
+	public final fun getPinToEnd ()Z
+	public final fun getPlaced ()Ljava/util/List;
+	public final fun getPrefetch ()I
+	public final fun getPreserveAnchor ()Z
+	public final fun getRetain ()I
+	public final fun layout (Lcrow/runtime/LazyItems;II)V
+	public final fun scrollBy (I)V
+	public final fun scrollTo (II)V
+	public static synthetic fun scrollTo$default (Lcrow/runtime/LazyListLayout;IIILjava/lang/Object;)V
+	public final fun setPadEnd (I)V
+	public final fun setPadStart (I)V
+	public final fun setPinToEnd (Z)V
+	public final fun setPrefetch (I)V
+	public final fun setPreserveAnchor (Z)V
+	public final fun setRetain (I)V
+}
+
+public final class crow/runtime/LazyPlaced {
+	public final fun getIndex ()I
+	public final fun getKey ()Ljava/lang/Object;
+	public final fun getOffset ()I
+	public final fun getSize ()I
+}
+
+public abstract interface annotation class crow/runtime/LeafVariant : java/lang/annotation/Annotation {
+	public abstract fun function ()Ljava/lang/String;
+}
+
+public final class crow/runtime/MemoryPressure : java/lang/Enum {
+	public static final field Critical Lcrow/runtime/MemoryPressure;
+	public static final field Moderate Lcrow/runtime/MemoryPressure;
+	public static fun getEntries ()Lkotlin/enums/EnumEntries;
+	public static fun valueOf (Ljava/lang/String;)Lcrow/runtime/MemoryPressure;
+	public static fun values ()[Lcrow/runtime/MemoryPressure;
+}
+
+public abstract interface class crow/runtime/ModalRoute {
+}
+
+public final class crow/runtime/NavEntry {
+	public final fun finish (Ljava/lang/Object;)V
+	public static synthetic fun finish$default (Lcrow/runtime/NavEntry;Ljava/lang/Object;ILjava/lang/Object;)V
+	public final fun getId ()J
+	public final fun getRoute ()Ljava/lang/Object;
+	public final fun isInStack ()Z
+	public fun toString ()Ljava/lang/String;
+}
+
+public abstract interface class crow/runtime/NavTransition {
+	public abstract fun animate (Lcrow/runtime/UiRegion;Lcrow/runtime/ScreenChange;ZLkotlin/jvm/functions/Function0;)V
+	public fun animateDepth (Lcrow/runtime/UiRegion;FFZLkotlin/jvm/functions/Function0;)V
+	public fun bindDepth (Lcrow/runtime/UiRegion;Lkotlin/jvm/functions/Function1;)V
+	public fun getVisibleDepth ()I
+	public fun reset (Lcrow/runtime/UiRegion;)V
+	public fun seek (Lcrow/runtime/UiRegion;Lcrow/runtime/ScreenChange;ZLcrow/runtime/BackEvent;)V
+	public fun seekDepth (Lcrow/runtime/UiRegion;FZLcrow/runtime/BackEvent;)V
+}
+
+public final class crow/runtime/NavTransition$DefaultImpls {
+	public static fun animateDepth (Lcrow/runtime/NavTransition;Lcrow/runtime/UiRegion;FFZLkotlin/jvm/functions/Function0;)V
+	public static fun bindDepth (Lcrow/runtime/NavTransition;Lcrow/runtime/UiRegion;Lkotlin/jvm/functions/Function1;)V
+	public static fun getVisibleDepth (Lcrow/runtime/NavTransition;)I
+	public static fun reset (Lcrow/runtime/NavTransition;Lcrow/runtime/UiRegion;)V
+	public static fun seek (Lcrow/runtime/NavTransition;Lcrow/runtime/UiRegion;Lcrow/runtime/ScreenChange;ZLcrow/runtime/BackEvent;)V
+	public static fun seekDepth (Lcrow/runtime/NavTransition;Lcrow/runtime/UiRegion;FZLcrow/runtime/BackEvent;)V
+}
+
+public final class crow/runtime/NavigationKt {
+	public static final fun NavHost-SYHnMyU (Lcrow/runtime/BackStack;IJLcrow/runtime/NavTransition;Lkotlin/jvm/functions/Function2;Lkotlin/jvm/functions/Function2;Lcrow/runtime/UiScope;)V
+	public static synthetic fun NavHost-SYHnMyU$default (Lcrow/runtime/BackStack;IJLcrow/runtime/NavTransition;Lkotlin/jvm/functions/Function2;Lkotlin/jvm/functions/Function2;Lcrow/runtime/UiScope;ILjava/lang/Object;)V
+	public static final fun currentEntry ()Lcrow/runtime/NavEntry;
+	public static final fun getCurrentEntry ()Lcrow/signals/Context;
+	public static final fun getLocalNavDepth ()Lcrow/signals/Context;
+	public static final fun getLocalNavTransition ()Lcrow/signals/Context;
+	public static final fun getLocalRouteVisibility ()Lcrow/signals/Context;
+	public static final fun navDepth ()Lcrow/signals/Read;
+	public static final fun navHost-45ZY6uE (Lcrow/runtime/UiScope;Lcrow/runtime/BackStack;IJLcrow/runtime/NavTransition;Lkotlin/jvm/functions/Function2;Lkotlin/jvm/functions/Function2;)V
+	public static synthetic fun navHost-45ZY6uE$default (Lcrow/runtime/UiScope;Lcrow/runtime/BackStack;IJLcrow/runtime/NavTransition;Lkotlin/jvm/functions/Function2;Lkotlin/jvm/functions/Function2;ILjava/lang/Object;)V
+	public static final fun navigator ()Lcrow/runtime/BackStack;
+	public static final fun retainedInEntry (Ljava/lang/Object;Lkotlin/jvm/functions/Function0;)Ljava/lang/AutoCloseable;
+	public static final fun routeVisibility ()Lcrow/signals/Read;
+}
+
+public abstract interface class crow/runtime/OffsetMapping {
+	public static final field Companion Lcrow/runtime/OffsetMapping$Companion;
+	public abstract fun originalToTransformed (I)I
+	public abstract fun transformedToOriginal (I)I
+}
+
+public final class crow/runtime/OffsetMapping$Companion {
+	public final fun getIdentity ()Lcrow/runtime/OffsetMapping;
+}
+
+public abstract interface annotation class crow/runtime/Once : java/lang/annotation/Annotation {
+}
+
+public abstract interface annotation class crow/runtime/OnceContent : java/lang/annotation/Annotation {
+}
+
+public final class crow/runtime/OrientationLock : java/lang/Enum {
+	public static final field Landscape Lcrow/runtime/OrientationLock;
+	public static final field Portrait Lcrow/runtime/OrientationLock;
+	public static final field Sensor Lcrow/runtime/OrientationLock;
+	public static final field Unspecified Lcrow/runtime/OrientationLock;
+	public static fun getEntries ()Lkotlin/enums/EnumEntries;
+	public static fun valueOf (Ljava/lang/String;)Lcrow/runtime/OrientationLock;
+	public static fun values ()[Lcrow/runtime/OrientationLock;
+}
+
+public abstract interface class crow/runtime/OutputTransformation {
+	public abstract fun transform (Ljava/lang/CharSequence;)Lcrow/runtime/TransformedText;
+}
+
+public final class crow/runtime/OverlayQueueState {
+	public fun <init> ()V
+	public fun <init> (Lkotlin/jvm/functions/Function2;Lkotlin/jvm/functions/Function2;)V
+	public synthetic fun <init> (Lkotlin/jvm/functions/Function2;Lkotlin/jvm/functions/Function2;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun dismiss (Lcrow/runtime/QueueResult;)V
+	public final fun dismiss (Ljava/lang/Object;Lcrow/runtime/QueueResult;)V
+	public static synthetic fun dismiss$default (Lcrow/runtime/OverlayQueueState;Lcrow/runtime/QueueResult;ILjava/lang/Object;)V
+	public final fun getCurrent ()Lcrow/signals/Read;
+	public final fun getTimeoutScaler ()Lkotlin/jvm/functions/Function2;
+	public final fun setTimeoutScaler (Lkotlin/jvm/functions/Function2;)V
+	public final fun show-hhJSO8g (Ljava/lang/Object;Lkotlin/time/Duration;ZLkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public static synthetic fun show-hhJSO8g$default (Lcrow/runtime/OverlayQueueState;Ljava/lang/Object;Lkotlin/time/Duration;ZLkotlin/coroutines/Continuation;ILjava/lang/Object;)Ljava/lang/Object;
+}
+
+public final class crow/runtime/PanelEntry {
+	public final fun getId ()J
+	public final fun getRoute ()Ljava/lang/Object;
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class crow/runtime/PanelMode : java/lang/Enum {
+	public static final field Dual Lcrow/runtime/PanelMode;
+	public static final field Single Lcrow/runtime/PanelMode;
+	public static final field Triple Lcrow/runtime/PanelMode;
+	public static fun getEntries ()Lkotlin/enums/EnumEntries;
+	public static fun valueOf (Ljava/lang/String;)Lcrow/runtime/PanelMode;
+	public static fun values ()[Lcrow/runtime/PanelMode;
+}
+
+public final class crow/runtime/PanelSlot : java/lang/Enum {
+	public static final field Detail Lcrow/runtime/PanelSlot;
+	public static final field Extra Lcrow/runtime/PanelSlot;
+	public static final field Main Lcrow/runtime/PanelSlot;
+	public static fun getEntries ()Lkotlin/enums/EnumEntries;
+	public static fun valueOf (Ljava/lang/String;)Lcrow/runtime/PanelSlot;
+	public static fun values ()[Lcrow/runtime/PanelSlot;
+}
+
+public final class crow/runtime/PanelState {
+	public fun <init> (Ljava/lang/Object;Ljava/lang/Object;Ljava/lang/Object;Lcrow/runtime/PanelMode;ZZ)V
+	public synthetic fun <init> (Ljava/lang/Object;Ljava/lang/Object;Ljava/lang/Object;Lcrow/runtime/PanelMode;ZZILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun clearDetail (Z)Z
+	public static synthetic fun clearDetail$default (Lcrow/runtime/PanelState;ZILjava/lang/Object;)Z
+	public final fun clearExtra ()Z
+	public final fun focus (Lcrow/runtime/PanelSlot;)V
+	public final fun getCanPop ()Z
+	public final fun getDetail ()Ljava/lang/Object;
+	public final fun getDetailEntry ()Lcrow/runtime/PanelEntry;
+	public final fun getExtra ()Ljava/lang/Object;
+	public final fun getExtraEntry ()Lcrow/runtime/PanelEntry;
+	public final fun getFocusedSlot ()Lcrow/runtime/PanelSlot;
+	public final fun getMain ()Ljava/lang/Object;
+	public final fun getMainEntry ()Lcrow/runtime/PanelEntry;
+	public final fun getMode ()Lcrow/runtime/PanelMode;
+	public final fun getPopDetailInDualMode ()Z
+	public final fun getPopExtraInTripleMode ()Z
+	public final fun keepSavedValuesUnder (Ljava/lang/String;Lcrow/runtime/SavedStateRegistry;)V
+	public final fun pop ()Z
+	public final fun restoreState (Ljava/lang/Object;Lcrow/runtime/Saver;Lcrow/runtime/Saver;Lcrow/runtime/Saver;Lkotlin/jvm/functions/Function1;)Z
+	public static synthetic fun restoreState$default (Lcrow/runtime/PanelState;Ljava/lang/Object;Lcrow/runtime/Saver;Lcrow/runtime/Saver;Lcrow/runtime/Saver;Lkotlin/jvm/functions/Function1;ILjava/lang/Object;)Z
+	public final fun saveState (Lcrow/runtime/Saver;Lcrow/runtime/Saver;Lcrow/runtime/Saver;)Ljava/lang/Object;
+	public final fun setDetail (Ljava/lang/Object;)Lcrow/runtime/PanelEntry;
+	public final fun setExtra (Ljava/lang/Object;)Lcrow/runtime/PanelEntry;
+	public final fun setMain (Ljava/lang/Object;)Lcrow/runtime/PanelEntry;
+	public final fun setMode (Lcrow/runtime/PanelMode;)V
+	public final fun visibleSlots ()Ljava/util/Set;
+}
+
+public final class crow/runtime/PanelsKt {
+	public static final fun panelsHost (Lcrow/runtime/UiScope;Lcrow/runtime/PanelState;Lcrow/runtime/NavTransition;Lkotlin/jvm/functions/Function2;Lkotlin/jvm/functions/Function2;Lkotlin/jvm/functions/Function2;)V
+	public static final fun panelsHost (Lcrow/runtime/UiScope;Lcrow/runtime/UiScope;Lcrow/runtime/UiScope;Lcrow/runtime/PanelState;Lcrow/runtime/NavTransition;Lkotlin/jvm/functions/Function2;Lkotlin/jvm/functions/Function2;Lkotlin/jvm/functions/Function2;)V
+	public static synthetic fun panelsHost$default (Lcrow/runtime/UiScope;Lcrow/runtime/PanelState;Lcrow/runtime/NavTransition;Lkotlin/jvm/functions/Function2;Lkotlin/jvm/functions/Function2;Lkotlin/jvm/functions/Function2;ILjava/lang/Object;)V
+	public static synthetic fun panelsHost$default (Lcrow/runtime/UiScope;Lcrow/runtime/UiScope;Lcrow/runtime/UiScope;Lcrow/runtime/PanelState;Lcrow/runtime/NavTransition;Lkotlin/jvm/functions/Function2;Lkotlin/jvm/functions/Function2;Lkotlin/jvm/functions/Function2;ILjava/lang/Object;)V
+}
+
+public final class crow/runtime/PasswordTransformation : crow/runtime/OutputTransformation {
+	public static final field Companion Lcrow/runtime/PasswordTransformation$Companion;
+	public fun <init> ()V
+	public fun <init> (C)V
+	public synthetic fun <init> (CILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun getMask ()C
+	public fun transform (Ljava/lang/CharSequence;)Lcrow/runtime/TransformedText;
+}
+
+public final class crow/runtime/PasswordTransformation$Companion : crow/runtime/OutputTransformation {
+	public fun transform (Ljava/lang/CharSequence;)Lcrow/runtime/TransformedText;
+}
+
+public final class crow/runtime/PermissionState {
+	public fun <init> (Lcrow/runtime/AppHost;Ljava/lang/String;)V
+	public final fun getPermission ()Ljava/lang/String;
+	public final fun getStatus ()Lcrow/signals/Read;
+	public final fun isGranted ()Z
+	public final fun isPermanentlyDenied ()Z
+	public final fun refresh ()Lcrow/runtime/PermissionStatus;
+	public final fun request (Lkotlin/jvm/functions/Function1;)V
+	public static synthetic fun request$default (Lcrow/runtime/PermissionState;Lkotlin/jvm/functions/Function1;ILjava/lang/Object;)V
+	public final fun requestAndAwait (Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+}
+
+public final class crow/runtime/PermissionStatus : java/lang/Enum {
+	public static final field Denied Lcrow/runtime/PermissionStatus;
+	public static final field Granted Lcrow/runtime/PermissionStatus;
+	public static final field PermanentlyDenied Lcrow/runtime/PermissionStatus;
+	public static fun getEntries ()Lkotlin/enums/EnumEntries;
+	public static fun valueOf (Ljava/lang/String;)Lcrow/runtime/PermissionStatus;
+	public static fun values ()[Lcrow/runtime/PermissionStatus;
+}
+
+public final class crow/runtime/PermissionsKt {
+	public static final fun awaitPermission (Lcrow/runtime/AppHost;Ljava/lang/String;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public static final fun awaitPermissions (Lcrow/runtime/AppHost;[Ljava/lang/String;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public static final fun onPermissionResult (Lcrow/runtime/ProcessHost;Lkotlin/jvm/functions/Function1;)Lkotlin/jvm/functions/Function0;
+	public static final fun rememberPermissionState (Ljava/lang/String;Lcrow/runtime/UiScope;)Lcrow/runtime/PermissionState;
+	public static final fun reportPermissionResult (Lcrow/runtime/ProcessHost;Ljava/util/Map;)V
+}
+
+public final class crow/runtime/PipAction {
+	public fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;ZLkotlin/jvm/functions/Function0;)V
+	public synthetic fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;ZLkotlin/jvm/functions/Function0;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun component2 ()Ljava/lang/String;
+	public final fun component3 ()Ljava/lang/String;
+	public final fun component4 ()Ljava/lang/String;
+	public final fun component5 ()Z
+	public final fun component6 ()Lkotlin/jvm/functions/Function0;
+	public final fun copy (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;ZLkotlin/jvm/functions/Function0;)Lcrow/runtime/PipAction;
+	public static synthetic fun copy$default (Lcrow/runtime/PipAction;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;ZLkotlin/jvm/functions/Function0;ILjava/lang/Object;)Lcrow/runtime/PipAction;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getContentDescription ()Ljava/lang/String;
+	public final fun getEnabled ()Z
+	public final fun getIconName ()Ljava/lang/String;
+	public final fun getId ()Ljava/lang/String;
+	public final fun getOnTrigger ()Lkotlin/jvm/functions/Function0;
+	public final fun getTitle ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class crow/runtime/PipConfig {
+	public fun <init> ()V
+	public fun <init> (ZIILcrow/runtime/PipRect;ZZLjava/util/List;)V
+	public synthetic fun <init> (ZIILcrow/runtime/PipRect;ZZLjava/util/List;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()Z
+	public final fun component2 ()I
+	public final fun component3 ()I
+	public final fun component4 ()Lcrow/runtime/PipRect;
+	public final fun component5 ()Z
+	public final fun component6 ()Z
+	public final fun component7 ()Ljava/util/List;
+	public final fun copy (ZIILcrow/runtime/PipRect;ZZLjava/util/List;)Lcrow/runtime/PipConfig;
+	public static synthetic fun copy$default (Lcrow/runtime/PipConfig;ZIILcrow/runtime/PipRect;ZZLjava/util/List;ILjava/lang/Object;)Lcrow/runtime/PipConfig;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getActions ()Ljava/util/List;
+	public final fun getAspectRatioDenominator ()I
+	public final fun getAspectRatioNumerator ()I
+	public final fun getAutoEnterEnabled ()Z
+	public final fun getEnabled ()Z
+	public final fun getSeamlessResizeEnabled ()Z
+	public final fun getSourceRect ()Lcrow/runtime/PipRect;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class crow/runtime/PipRect {
+	public fun <init> (IIII)V
+	public final fun component1 ()I
+	public final fun component2 ()I
+	public final fun component3 ()I
+	public final fun component4 ()I
+	public final fun copy (IIII)Lcrow/runtime/PipRect;
+	public static synthetic fun copy$default (Lcrow/runtime/PipRect;IIIIILjava/lang/Object;)Lcrow/runtime/PipRect;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getBottom ()I
+	public final fun getHeight ()I
+	public final fun getLeft ()I
+	public final fun getRight ()I
+	public final fun getTop ()I
+	public final fun getWidth ()I
+	public fun hashCode ()I
+	public final fun isValid ()Z
+	public fun toString ()Ljava/lang/String;
+}
+
+public abstract interface annotation class crow/runtime/Preview : java/lang/annotation/Annotation {
+	public abstract fun darkTheme ()Z
+	public abstract fun fontScale ()F
+	public abstract fun heightDp ()I
+	public abstract fun name ()Ljava/lang/String;
+	public abstract fun rtl ()Z
+	public abstract fun widthDp ()I
+}
+
+public abstract interface annotation class crow/runtime/Preview$Container : java/lang/annotation/Annotation {
+	public abstract fun value ()[Lcrow/runtime/Preview;
+}
+
+public abstract interface annotation class crow/runtime/PreviewGraph : java/lang/annotation/Annotation {
+	public abstract fun graph ()Ljava/lang/Class;
+}
+
+public abstract interface class crow/runtime/ProcessHost {
+	public abstract fun get (Lcrow/runtime/ProcessKey;)Ljava/lang/Object;
+	public fun getDataDir ()Ljava/lang/String;
+	public abstract fun getOrPut (Lcrow/runtime/ProcessKey;Lkotlin/jvm/functions/Function0;)Ljava/lang/Object;
+	public abstract fun getOwner ()Lcrow/signals/Owner;
+	public abstract fun getProcessName ()Ljava/lang/String;
+	public abstract fun isDebug ()Z
+	public abstract fun isForeground ()Lcrow/signals/Read;
+	public abstract fun isMainProcess ()Z
+	public abstract fun onMemoryPressure (Lkotlin/jvm/functions/Function1;)Lkotlin/jvm/functions/Function0;
+}
+
+public final class crow/runtime/ProcessHost$DefaultImpls {
+	public static fun getDataDir (Lcrow/runtime/ProcessHost;)Ljava/lang/String;
+}
+
+public final class crow/runtime/ProcessKey {
+	public fun <init> (Ljava/lang/String;)V
+	public final fun getName ()Ljava/lang/String;
+	public fun toString ()Ljava/lang/String;
+}
+
+public abstract interface annotation class crow/runtime/Props : java/lang/annotation/Annotation {
+}
+
+public final class crow/runtime/QueueResult : java/lang/Enum {
+	public static final field ActionPerformed Lcrow/runtime/QueueResult;
+	public static final field Dismissed Lcrow/runtime/QueueResult;
+	public static final field TimedOut Lcrow/runtime/QueueResult;
+	public static fun getEntries ()Lkotlin/enums/EnumEntries;
+	public static fun valueOf (Ljava/lang/String;)Lcrow/runtime/QueueResult;
+	public static fun values ()[Lcrow/runtime/QueueResult;
+}
+
+public final class crow/runtime/ResolvedWindowState {
+	public fun <init> ()V
+	public fun <init> (Lcrow/runtime/SystemBarStyle;Lcrow/runtime/SystemBarStyle;ZZLcrow/runtime/OrientationLock;)V
+	public synthetic fun <init> (Lcrow/runtime/SystemBarStyle;Lcrow/runtime/SystemBarStyle;ZZLcrow/runtime/OrientationLock;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()Lcrow/runtime/SystemBarStyle;
+	public final fun component2 ()Lcrow/runtime/SystemBarStyle;
+	public final fun component3 ()Z
+	public final fun component4 ()Z
+	public final fun component5 ()Lcrow/runtime/OrientationLock;
+	public final fun copy (Lcrow/runtime/SystemBarStyle;Lcrow/runtime/SystemBarStyle;ZZLcrow/runtime/OrientationLock;)Lcrow/runtime/ResolvedWindowState;
+	public static synthetic fun copy$default (Lcrow/runtime/ResolvedWindowState;Lcrow/runtime/SystemBarStyle;Lcrow/runtime/SystemBarStyle;ZZLcrow/runtime/OrientationLock;ILjava/lang/Object;)Lcrow/runtime/ResolvedWindowState;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getKeepScreenOn ()Z
+	public final fun getNavigationBar ()Lcrow/runtime/SystemBarStyle;
+	public final fun getOrientation ()Lcrow/runtime/OrientationLock;
+	public final fun getSecure ()Z
+	public final fun getStatusBar ()Lcrow/runtime/SystemBarStyle;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class crow/runtime/ResultLauncher {
+	public final fun launch (Lcrow/runtime/ResultRoute;)V
+}
+
+public abstract interface class crow/runtime/ResultRoute {
+}
+
+public final class crow/runtime/RouteVisibility : java/lang/Enum {
+	public static final field Focused Lcrow/runtime/RouteVisibility;
+	public static final field Hidden Lcrow/runtime/RouteVisibility;
+	public static final field Visible Lcrow/runtime/RouteVisibility;
+	public static fun getEntries ()Lkotlin/enums/EnumEntries;
+	public static fun valueOf (Ljava/lang/String;)Lcrow/runtime/RouteVisibility;
+	public static fun values ()[Lcrow/runtime/RouteVisibility;
+}
+
+public final class crow/runtime/SavedCodec {
+	public static final field INSTANCE Lcrow/runtime/SavedCodec;
+	public final fun decode ([B)Ljava/lang/Object;
+	public final fun encode (Ljava/lang/Object;)[B
+}
+
+public final class crow/runtime/SavedStateKt {
+	public static final fun getLocalSavedKeyPrefix ()Lcrow/signals/Context;
+	public static final fun getLocalSavedState ()Lcrow/signals/Context;
+	public static final fun saved (Lcrow/runtime/Saver;Ljava/lang/String;Lkotlin/jvm/functions/Function0;)Lcrow/signals/Signal;
+	public static final fun saved (Ljava/lang/Object;Lcrow/runtime/Saver;Ljava/lang/String;)Lcrow/signals/Signal;
+	public static synthetic fun saved$default (Lcrow/runtime/Saver;Ljava/lang/String;Lkotlin/jvm/functions/Function0;ILjava/lang/Object;)Lcrow/signals/Signal;
+	public static synthetic fun saved$default (Ljava/lang/Object;Lcrow/runtime/Saver;Ljava/lang/String;ILjava/lang/Object;)Lcrow/signals/Signal;
+	public static final fun savedBackStack (Ljava/lang/String;Ljava/lang/Object;Lcrow/runtime/Saver;)Lcrow/runtime/BackStack;
+	public static final fun savedEntry (Ljava/lang/String;ZLkotlin/jvm/functions/Function0;)Ljava/lang/Object;
+	public static synthetic fun savedEntry$default (Ljava/lang/String;ZLkotlin/jvm/functions/Function0;ILjava/lang/Object;)Ljava/lang/Object;
+	public static final fun savedKey (Ljava/lang/String;Lkotlin/jvm/functions/Function0;)Ljava/lang/Object;
+	public static final fun savedState (Ljava/lang/String;Lcrow/runtime/Saver;Lkotlin/jvm/functions/Function0;)Lcrow/signals/Signal;
+	public static final fun savedState (Ljava/lang/String;Ljava/lang/Object;Lcrow/runtime/Saver;)Lcrow/signals/Signal;
+	public static synthetic fun savedState$default (Ljava/lang/String;Lcrow/runtime/Saver;Lkotlin/jvm/functions/Function0;ILjava/lang/Object;)Lcrow/signals/Signal;
+	public static synthetic fun savedState$default (Ljava/lang/String;Ljava/lang/Object;Lcrow/runtime/Saver;ILjava/lang/Object;)Lcrow/signals/Signal;
+}
+
+public final class crow/runtime/SavedStateRegistry {
+	public fun <init> ()V
+	public fun <init> (Ljava/util/Map;Ljava/util/Set;)V
+	public synthetic fun <init> (Ljava/util/Map;Ljava/util/Set;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun addClearListener (Lkotlin/jvm/functions/Function0;)Lkotlin/jvm/functions/Function0;
+	public final fun clear ()V
+	public final fun getLiveKeys ()Ljava/util/Set;
+	public final fun getPriorityKeys ()Ljava/util/Set;
+	public final fun getUnclaimedKeys ()Ljava/util/Set;
+	public final fun save ()Ljava/util/Map;
+}
+
+public final class crow/runtime/Saver {
+	public fun <init> (Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;)V
+	public final fun getRestore ()Lkotlin/jvm/functions/Function1;
+	public final fun getSave ()Lkotlin/jvm/functions/Function1;
+}
+
+public final class crow/runtime/ScreenChange : java/lang/Enum {
+	public static final field Cover Lcrow/runtime/ScreenChange;
+	public static final field Enter Lcrow/runtime/ScreenChange;
+	public static final field Exit Lcrow/runtime/ScreenChange;
+	public static final field Reveal Lcrow/runtime/ScreenChange;
+	public static fun getEntries ()Lkotlin/enums/EnumEntries;
+	public static fun valueOf (Ljava/lang/String;)Lcrow/runtime/ScreenChange;
+	public static fun values ()[Lcrow/runtime/ScreenChange;
+}
+
+public final class crow/runtime/SystemBarStyle {
+	public fun <init> ()V
+	public fun <init> (Ljava/lang/Boolean;Z)V
+	public synthetic fun <init> (Ljava/lang/Boolean;ZILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()Ljava/lang/Boolean;
+	public final fun component2 ()Z
+	public final fun copy (Ljava/lang/Boolean;Z)Lcrow/runtime/SystemBarStyle;
+	public static synthetic fun copy$default (Lcrow/runtime/SystemBarStyle;Ljava/lang/Boolean;ZILjava/lang/Object;)Lcrow/runtime/SystemBarStyle;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getDarkIcons ()Ljava/lang/Boolean;
+	public final fun getVisible ()Z
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public abstract interface class crow/runtime/SystemConfig {
+	public abstract fun getDensity ()Lcrow/signals/Read;
+	public fun getDisplayCorners ()Lcrow/signals/Read;
+	public abstract fun getFontScale ()Lcrow/signals/Read;
+	public abstract fun getLayoutDirection ()Lcrow/signals/Read;
+	public abstract fun getLocaleTag ()Lcrow/signals/Read;
+	public abstract fun getReducedMotion ()Lcrow/signals/Read;
+	public abstract fun isDarkTheme ()Lcrow/signals/Read;
+}
+
+public final class crow/runtime/SystemConfig$DefaultImpls {
+	public static fun getDisplayCorners (Lcrow/runtime/SystemConfig;)Lcrow/signals/Read;
+}
+
+public final class crow/runtime/TabEntry {
+	public final fun getId ()J
+	public final fun getKey ()Ljava/lang/Object;
+	public final fun getRoute ()Ljava/lang/Object;
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class crow/runtime/TabSet {
+	public fun <init> ()V
+	public fun <init> (Ljava/util/List;Ljava/lang/Object;I)V
+	public synthetic fun <init> (Ljava/util/List;Ljava/lang/Object;IILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun activate (Ljava/lang/Object;)Z
+	public final fun close (Ljava/lang/Object;)Z
+	public final fun closeAll ()V
+	public final fun closeOthers (Ljava/lang/Object;)V
+	public final fun getActiveEntry ()Lcrow/runtime/TabEntry;
+	public final fun getActiveKey ()Ljava/lang/Object;
+	public final fun getEntries ()Ljava/util/List;
+	public final fun getMaxAlive ()I
+	public final fun keepSavedValuesUnder (Ljava/lang/String;Lcrow/runtime/SavedStateRegistry;)V
+	public final fun move (II)V
+	public final fun open (Ljava/lang/Object;Ljava/lang/Object;Z)Lcrow/runtime/TabEntry;
+	public static synthetic fun open$default (Lcrow/runtime/TabSet;Ljava/lang/Object;Ljava/lang/Object;ZILjava/lang/Object;)Lcrow/runtime/TabEntry;
+	public final fun restoreState (Ljava/lang/Object;Lcrow/runtime/Saver;Lcrow/runtime/Saver;Lkotlin/jvm/functions/Function1;)Z
+	public static synthetic fun restoreState$default (Lcrow/runtime/TabSet;Ljava/lang/Object;Lcrow/runtime/Saver;Lcrow/runtime/Saver;Lkotlin/jvm/functions/Function1;ILjava/lang/Object;)Z
+	public final fun saveState (Lcrow/runtime/Saver;Lcrow/runtime/Saver;)Ljava/lang/Object;
+	public final fun update (Ljava/lang/Object;Ljava/lang/Object;)Z
+}
+
+public final class crow/runtime/TabSetKt {
+	public static final fun tabSetHost (Lcrow/runtime/UiScope;Lcrow/runtime/TabSet;Lkotlin/jvm/functions/Function2;)V
+}
+
+public final class crow/runtime/TextChange {
+	public final fun getFromIme ()Z
+	public final fun getNeedsRestart ()Z
+	public final fun getRewroteComposition ()Z
+	public final fun getTextChanged ()Z
+}
+
+public final class crow/runtime/TextEditScope : java/lang/CharSequence {
+	public final fun charAt (I)C
+	public final fun delete (II)V
+	public fun get (I)C
+	public final fun getComposition-PT-LjYc ()Lcrow/runtime/TextRange;
+	public fun getLength ()I
+	public final fun getSelection-PpAdE4U ()J
+	public final fun insert (ILjava/lang/CharSequence;)V
+	public final fun length ()I
+	public final fun replace (IILjava/lang/CharSequence;)V
+	public final fun revertAllChanges ()V
+	public final fun revertAllChanges-6_DU1wo (Ljava/lang/CharSequence;J)V
+	public final fun select (II)V
+	public static synthetic fun select$default (Lcrow/runtime/TextEditScope;IIILjava/lang/Object;)V
+	public fun subSequence (II)Ljava/lang/CharSequence;
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class crow/runtime/TextRange {
+	public static final synthetic fun box-impl (J)Lcrow/runtime/TextRange;
+	public static fun constructor-impl (II)J
+	public static synthetic fun constructor-impl$default (IIILkotlin/jvm/internal/DefaultConstructorMarker;)J
+	public fun equals (Ljava/lang/Object;)Z
+	public static fun equals-impl (JLjava/lang/Object;)Z
+	public static final fun equals-impl0 (JJ)Z
+	public static final fun getCollapsed-impl (J)Z
+	public static final fun getEnd-impl (J)I
+	public static final fun getLength-impl (J)I
+	public static final fun getMax-impl (J)I
+	public static final fun getMin-impl (J)I
+	public static final fun getStart-impl (J)I
+	public fun hashCode ()I
+	public static fun hashCode-impl (J)I
+	public fun toString ()Ljava/lang/String;
+	public static fun toString-impl (J)Ljava/lang/String;
+	public final synthetic fun unbox-impl ()J
+}
+
+public final class crow/runtime/TextState {
+	public fun <init> ()V
+	public synthetic fun <init> (Ljava/lang/String;JILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public synthetic fun <init> (Ljava/lang/String;JLkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun addChangeListener (Lkotlin/jvm/functions/Function1;)Lkotlin/jvm/functions/Function0;
+	public final fun beginBatch ()V
+	public final fun commitText (Ljava/lang/CharSequence;I)V
+	public final fun deleteRange (II)V
+	public final fun deleteSurroundingText (II)V
+	public final fun deleteSurroundingTextInCodePoints (II)V
+	public final fun edit (Lkotlin/jvm/functions/Function1;)V
+	public final fun endBatch ()V
+	public final fun finishComposingText ()V
+	public final fun getCanRedo ()Z
+	public final fun getCanUndo ()Z
+	public final fun getComposition-PT-LjYc ()Lcrow/runtime/TextRange;
+	public final fun getInputTransformation ()Lcrow/runtime/InputTransformation;
+	public final fun getMaxLength ()I
+	public final fun getSelection-PpAdE4U ()J
+	public final fun getText ()Ljava/lang/String;
+	public final fun redo ()V
+	public final fun setComposingRegion (II)V
+	public final fun setComposingText (Ljava/lang/CharSequence;I)V
+	public final fun setInputTransformation (Lcrow/runtime/InputTransformation;)V
+	public final fun setMaxLength (I)V
+	public final fun setSelection (II)V
+	public final fun setText (Ljava/lang/String;)V
+	public final fun undo ()V
+}
+
+public final class crow/runtime/TextStateKt {
+	public static final fun bindTo (Lcrow/runtime/TextState;Lcrow/signals/Signal;)Lcrow/signals/Disposable;
+}
+
+public final class crow/runtime/TransformedText {
+	public fun <init> (Ljava/lang/CharSequence;Lcrow/runtime/OffsetMapping;)V
+	public synthetic fun <init> (Ljava/lang/CharSequence;Lcrow/runtime/OffsetMapping;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getOffsetMapping ()Lcrow/runtime/OffsetMapping;
+	public final fun getText ()Ljava/lang/CharSequence;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public abstract interface annotation class crow/runtime/Ui : java/lang/annotation/Annotation {
+}
+
+public final class crow/runtime/UiKt {
+	public static final fun currentUiScope ()Lcrow/runtime/UiScope;
+	public static final fun invokeUi (Lkotlin/jvm/functions/Function1;Lcrow/runtime/UiScope;)V
+	public static final fun isLiveProp (Ljava/lang/Object;)Z
+	public static final fun liveIntProp (I)Lcrow/signals/IntProp;
+	public static final fun liveProp (Ljava/lang/Object;)Lcrow/signals/Prop;
+}
+
+public abstract interface class crow/runtime/UiRegion {
+	public abstract fun clear ()V
+	public abstract fun getScope ()Lcrow/runtime/UiScope;
+	public fun moveChild (Lcrow/runtime/UiRegion;Lcrow/runtime/UiRegion;)V
+	public fun openChild (Lcrow/runtime/UiRegion;)Lcrow/runtime/UiRegion;
+	public static synthetic fun openChild$default (Lcrow/runtime/UiRegion;Lcrow/runtime/UiRegion;ILjava/lang/Object;)Lcrow/runtime/UiRegion;
+	public fun removeChild (Lcrow/runtime/UiRegion;)V
+	public fun setDormant (Z)V
+	public fun setInert (Z)V
+	public fun setRevealed (Z)V
+}
+
+public final class crow/runtime/UiRegion$DefaultImpls {
+	public static fun moveChild (Lcrow/runtime/UiRegion;Lcrow/runtime/UiRegion;Lcrow/runtime/UiRegion;)V
+	public static fun openChild (Lcrow/runtime/UiRegion;Lcrow/runtime/UiRegion;)Lcrow/runtime/UiRegion;
+	public static synthetic fun openChild$default (Lcrow/runtime/UiRegion;Lcrow/runtime/UiRegion;ILjava/lang/Object;)Lcrow/runtime/UiRegion;
+	public static fun removeChild (Lcrow/runtime/UiRegion;Lcrow/runtime/UiRegion;)V
+	public static fun setDormant (Lcrow/runtime/UiRegion;Z)V
+	public static fun setInert (Lcrow/runtime/UiRegion;Z)V
+	public static fun setRevealed (Lcrow/runtime/UiRegion;Z)V
+}
+
+public abstract interface class crow/runtime/UiScope {
+	public fun openRegion ()Lcrow/runtime/UiRegion;
+}
+
+public final class crow/runtime/UiScope$DefaultImpls {
+	public static fun openRegion (Lcrow/runtime/UiScope;)Lcrow/runtime/UiRegion;
+}
+
+public abstract interface class crow/runtime/WindowController {
+	public fun enterPictureInPicture ()Z
+	public fun getHasSplashHold ()Z
+	public fun getPipConfig ()Lcrow/signals/Read;
+	public abstract fun getState ()Lcrow/signals/Read;
+	public fun isInPictureInPicture ()Lcrow/signals/Read;
+	public fun isSplashHeld ()Lcrow/signals/Read;
+	public abstract fun registerKeepScreenOn (Lcrow/signals/Owner;Lkotlin/jvm/functions/Function0;)Lkotlin/jvm/functions/Function0;
+	public abstract fun registerOrientation (Lcrow/signals/Owner;JLkotlin/jvm/functions/Function0;)Lkotlin/jvm/functions/Function0;
+	public static synthetic fun registerOrientation$default (Lcrow/runtime/WindowController;Lcrow/signals/Owner;JLkotlin/jvm/functions/Function0;ILjava/lang/Object;)Lkotlin/jvm/functions/Function0;
+	public fun registerPipConfig (Lcrow/signals/Owner;JLkotlin/jvm/functions/Function0;)Lcrow/signals/Disposable;
+	public static synthetic fun registerPipConfig$default (Lcrow/runtime/WindowController;Lcrow/signals/Owner;JLkotlin/jvm/functions/Function0;ILjava/lang/Object;)Lcrow/signals/Disposable;
+	public abstract fun registerSecure (Lcrow/signals/Owner;Lkotlin/jvm/functions/Function0;)Lkotlin/jvm/functions/Function0;
+	public fun registerSplashHold-8Mi8wO0 (Lcrow/signals/Owner;JLkotlin/jvm/functions/Function0;)Lkotlin/jvm/functions/Function0;
+	public static synthetic fun registerSplashHold-8Mi8wO0$default (Lcrow/runtime/WindowController;Lcrow/signals/Owner;JLkotlin/jvm/functions/Function0;ILjava/lang/Object;)Lkotlin/jvm/functions/Function0;
+	public abstract fun registerSystemBars (Lcrow/signals/Owner;JLkotlin/jvm/functions/Function0;Lkotlin/jvm/functions/Function0;)Lkotlin/jvm/functions/Function0;
+	public static synthetic fun registerSystemBars$default (Lcrow/runtime/WindowController;Lcrow/signals/Owner;JLkotlin/jvm/functions/Function0;Lkotlin/jvm/functions/Function0;ILjava/lang/Object;)Lkotlin/jvm/functions/Function0;
+}
+
+public final class crow/runtime/WindowController$DefaultImpls {
+	public static fun enterPictureInPicture (Lcrow/runtime/WindowController;)Z
+	public static fun getHasSplashHold (Lcrow/runtime/WindowController;)Z
+	public static fun getPipConfig (Lcrow/runtime/WindowController;)Lcrow/signals/Read;
+	public static fun isInPictureInPicture (Lcrow/runtime/WindowController;)Lcrow/signals/Read;
+	public static fun isSplashHeld (Lcrow/runtime/WindowController;)Lcrow/signals/Read;
+	public static synthetic fun registerOrientation$default (Lcrow/runtime/WindowController;Lcrow/signals/Owner;JLkotlin/jvm/functions/Function0;ILjava/lang/Object;)Lkotlin/jvm/functions/Function0;
+	public static fun registerPipConfig (Lcrow/runtime/WindowController;Lcrow/signals/Owner;JLkotlin/jvm/functions/Function0;)Lcrow/signals/Disposable;
+	public static synthetic fun registerPipConfig$default (Lcrow/runtime/WindowController;Lcrow/signals/Owner;JLkotlin/jvm/functions/Function0;ILjava/lang/Object;)Lcrow/signals/Disposable;
+	public static fun registerSplashHold-8Mi8wO0 (Lcrow/runtime/WindowController;Lcrow/signals/Owner;JLkotlin/jvm/functions/Function0;)Lkotlin/jvm/functions/Function0;
+	public static synthetic fun registerSplashHold-8Mi8wO0$default (Lcrow/runtime/WindowController;Lcrow/signals/Owner;JLkotlin/jvm/functions/Function0;ILjava/lang/Object;)Lkotlin/jvm/functions/Function0;
+	public static synthetic fun registerSystemBars$default (Lcrow/runtime/WindowController;Lcrow/signals/Owner;JLkotlin/jvm/functions/Function0;Lkotlin/jvm/functions/Function0;ILjava/lang/Object;)Lkotlin/jvm/functions/Function0;
+}
+
+public final class crow/runtime/WindowStateModel : crow/runtime/WindowController {
+	public fun <init> ()V
+	public fun <init> (Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function2;Lkotlin/jvm/functions/Function1;)V
+	public synthetic fun <init> (Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function2;Lkotlin/jvm/functions/Function1;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public fun enterPictureInPicture ()Z
+	public fun getHasSplashHold ()Z
+	public fun getPipConfig ()Lcrow/signals/Read;
+	public fun getState ()Lcrow/signals/Read;
+	public fun isInPictureInPicture ()Lcrow/signals/Read;
+	public fun isSplashHeld ()Lcrow/signals/Read;
+	public fun registerKeepScreenOn (Lcrow/signals/Owner;Lkotlin/jvm/functions/Function0;)Lkotlin/jvm/functions/Function0;
+	public fun registerOrientation (Lcrow/signals/Owner;JLkotlin/jvm/functions/Function0;)Lkotlin/jvm/functions/Function0;
+	public fun registerPipConfig (Lcrow/signals/Owner;JLkotlin/jvm/functions/Function0;)Lcrow/signals/Disposable;
+	public fun registerSecure (Lcrow/signals/Owner;Lkotlin/jvm/functions/Function0;)Lkotlin/jvm/functions/Function0;
+	public fun registerSplashHold-8Mi8wO0 (Lcrow/signals/Owner;JLkotlin/jvm/functions/Function0;)Lkotlin/jvm/functions/Function0;
+	public fun registerSystemBars (Lcrow/signals/Owner;JLkotlin/jvm/functions/Function0;Lkotlin/jvm/functions/Function0;)Lkotlin/jvm/functions/Function0;
+	public final fun releaseSplash ()V
+	public final fun setInPictureInPicture (Z)V
+}
+

@@ -1,0 +1,163 @@
+---
+title: "Lens"
+description: "Build tactile shadcn-inspired interfaces with SDF Liquid Glass surfaces using crow-lens."
+---
+
+By the end of this guide, you will be able to configure `LensTheme`, apply floating Liquid Glass surfaces with `Modifier.glass` and `GlassGroup`, pick between `Liquid`, `Frosted`, and `Clear` glass appearances, and build screens with `crow-lens` components.
+
+## Setup
+
+Add `crow-lens` to your `crow.jsonc`:
+
+```jsonc title="crow.jsonc"
+{
+  "dependencies": {
+    "crow-ui": "bom",
+    "crow-lens": "bom",
+    "crow-symbols": "bom"
+  }
+}
+```
+
+`crow-lens` is an optional design system built on `crow-ui`'s public unstyled components, style engine, and Liquid Glass renderer. It combines restrained neutral Zinc surfaces and crisp hairline borders (inspired by [shadcn/ui](https://ui.shadcn.com)) with refractive floating Liquid Glass chrome.
+
+
+## Theming with `LensTheme`
+
+[`LensTheme`](/api/crow-lens/crow.lens/-lens-theme.html) takes two live signals—`dark` and `accent`—plus a [`LensGlassAppearance`](/api/crow-lens/crow.lens/-lens-glass-appearance/index.html) (`Liquid`, `Frosted`, or `Clear`). Switching any of them updates surfaces and glass chrome in place with zero remounts.
+
+- **[`Lens.colors`](/api/crow-lens/crow.lens/-lens-colors/index.html):** Neutral Zinc surfaces (`background`, `secondaryBackground`, `groupedBackground`, `card`, `separator`/`border`) and layered foregrounds (`label`/`foreground`, `secondaryLabel`/`mutedForeground`). `Lens.colors.accent` automatically adapts the caller's accent lightness in OKLCH via `ColorContrast.ensureContrast` so it reaches at least WCAG AA (`4.5:1`) on every Lens surface, and `onAccent` picks dark or white ink for maximum contrast. Use `LensColors.fromSeed(wallpaperColor())` to borrow a wallpaper's hue while keeping Lens's neutral surfaces.
+- **[`Lens.glass`](/api/crow-lens/crow.lens/-lens-glass-styles/index.html):** Live glass presets (`Lens.glass.chrome` and `Lens.glass.control`) that track `dark` and `LensGlassAppearance`.
+- **[`Lens.typography`](/api/crow-lens/crow.lens/-lens-typography/index.html):** 11 scalable `sp` roles (`largeTitle`, `title1`..`title3`, `headline`, `body`, `callout`, `subheadline`, `footnote`, `caption1`..`caption2`).
+- **[`LensRadius`](/api/crow-lens/crow.lens/-lens-radius/index.html) and [`LensMotion`](/api/crow-lens/crow.lens/-lens-motion/index.html):** Concentric corner radii (`sm`, `md`, `lg`, `xl`, `xxl`, `concentric(outer, inset)`) and spring presets (`smooth`, `snappy`, `bouncy`).
+
+`LensTheme` does not install a Material ripple on `LocalIndication`; tactile glass swell and spring feedback replace ripples.
+
+```kotlin title="LensAppShell.kt"
+import crow.lens.* // hide
+import crow.runtime.Ui // hide
+import crow.signals.getValue // hide
+import crow.signals.setValue // hide
+import crow.signals.signal // hide
+import crow.symbols.Symbols // hide
+import crow.symbols.rounded.Explore // hide
+import crow.symbols.rounded.Home // hide
+import crow.ui.* // hide
+
+@Ui
+fun LensAppShell() {
+    var selectedTab by signal(0)
+    val isDark = systemDarkTheme()
+
+    LensTheme(
+        dark = isDark.value,
+        accent = LensColors.Blue,
+        glass = LensGlassAppearance.Liquid,
+    ) {
+        LensScaffold(
+            topBar = {
+                Toolbar(Modifier.statusBarsPadding().padding(horizontal = 16.dp, vertical = 8.dp)) {
+                    ToolbarTitle("Library")
+                }
+            },
+            bottomBar = {
+                TabBar(
+                    items = listOf(
+                        TabItem("Home", Symbols.Rounded.Home),
+                        TabItem("Explore", Symbols.Rounded.Explore),
+                    ),
+                    selected = selectedTab,
+                    onSelect = { selectedTab = it },
+                )
+            },
+        ) { innerPadding ->
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .verticalScroll()
+                    .padding(innerPadding + PaddingValues(16.dp)),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Card {
+                    CardTitle("Liquid Glass chrome")
+                    CardDescription("Bars float over scrolling content without solid background slabs.")
+                }
+                Button(onClick = {}, variant = ButtonVariant.GlassProminent) {
+                    Text("Continue")
+                }
+            }
+        }
+    }
+}
+```
+
+## Liquid Glass primitives (`Modifier.glass` and `GlassGroup`)
+
+Crow's core Liquid Glass renderer lives in `crow.ui` (`Modifier.glass`, `GlassGroup`, `GlassTone`, `Modifier.scrollEdgeEffect`) and requires no backdrop-capture source modifiers—the renderer automatically samples what is drawn underneath.
+
+- **API-level fallbacks:** On Android 13+ (API 33+) with hardware acceleration, [`Modifier.glass`](/api/crow-ui/crow.ui/glass.html) runs an AGSL SDF lens with refraction, blur, vibrancy, Fresnel rim, and continuous corners. On API 31–32 it uses blur, vibrancy, tint, and rim. Below API 31 or in software/headless rendering it draws `GlassStyle.fallback` plus the rim.
+- **Reactive `style = { ... }` overload:** Whenever a glass surface reads `Lens.glass.chrome`, `Lens.colors.dark`, or an accent signal, use the lambda overload `Modifier.glass(style = { Lens.glass.control }, shape = ...)` so theme and appearance changes update in place.
+- **[`GlassGroup`](/api/crow-ui/crow.ui/-glass-group.html):** Merges glass members closer than `spacing` in a single shader pass with spring morphing keyed by `id`. All members in a `GlassGroup` share one style—keep an independently tinted prominent pill outside the group.
+- **[`GlassTone`](/api/crow-ui/crow.ui/-glass-tone/index.html):** Tracks luminance behind the glass with hysteresis (`prefersDarkContent` switches above `0.6f` and back below `0.45f`). Wrap uniform backgrounds in `LocalSurfaceTone(luminance) { ... }` to skip window sampling.
+
+```kotlin title="FloatingGlassPill.kt"
+import crow.lens.* // hide
+import crow.runtime.Ui // hide
+import crow.symbols.Symbols // hide
+import crow.symbols.rounded.Add // hide
+import crow.symbols.rounded.Search // hide
+import crow.ui.* // hide
+
+@Ui
+fun FloatingGlassControls(onSearch: () -> Unit, onAdd: () -> Unit) {
+    GlassGroup(
+        style = { Lens.glass.control },
+        spacing = 16.dp,
+    ) {
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Box(
+                modifier = Modifier
+                    .size(44.dp)
+                    .glass(style = { Lens.glass.control }, shape = CircleShape, id = "search")
+                    .clickable(onClick = onSearch),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(Symbols.Rounded.Search, contentDescription = "Search")
+            }
+            Box(
+                modifier = Modifier
+                    .size(44.dp)
+                    .glass(style = { Lens.glass.control }, shape = CircleShape, id = "add")
+                    .clickable(onClick = onAdd),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(Symbols.Rounded.Add, contentDescription = "Add")
+            }
+        }
+    }
+}
+```
+
+### Lens surface rules
+
+Follow three layout rules so glass shapes render cleanly:
+
+1. **Floating chrome only:** Top and bottom bars float as discrete glass elements over scrolling content; never place a full-width solid or blurred slab behind a top bar. Use `Modifier.scrollEdgeEffect(ScrollEdge.Top)` if scrolling content needs a gentle edge fade under floating chrome.
+2. **Never chain `.clip(...)` on a `.glass(...)` node:** The glass shader masks its own continuous corners and draws its drop shadow and interactive press swell outside layout bounds. Chaining `.clip(...)` crops corners, shadow, and swell.
+3. **Match shape to content:** Single-element glass controls (an icon button or compact orb) use `CircleShape`; multi-element or text-bearing glass containers (titled pills, action buttons, grouped controls) use rounded corners (`RoundedCornerShape(16.dp)`–`18.dp`).
+
+## Component catalog
+
+| Category | Components (`crow.lens`) |
+|---|---|
+| **Buttons** | `Button` (`Default`, `Secondary`, `Destructive`, `Outline`, `Ghost`, `Link`, `Glass`, `GlassProminent`; sizes `Sm`, `Md`, `Lg`, `IconSm`, `Icon`, `IconLg`) |
+| **Chrome & nav** | `LensScaffold`, `NavigationBar`, `TabBar`, `Tabs` / `TabList` / `TabTrigger` / `TabContent`, `Toolbar`, `ToolbarButton`, `ToolbarTitle`, `Sheet` |
+| **Content** | `Accordion` / `AccordionItem`, `Badge`, `Card` / `CardTitle` / `CardDescription`, `IconTile`, `ListGroup`, `ListRow`, `Skeleton`, `Empty` |
+| **Controls & gestures** | `Switch`, `SegmentedControl`, `Checkbox`, `RadioGroup` / `RadioItem`, `Slider`, `RangeSlider`, `Stepper`, `ProgressBar`, `ActivityIndicator`, `PullToRefreshBox`, `SwipeToDismissRow` |
+| **Fields** | `Input`, `TextArea`, `SearchField`, `ListTextField`, `OtpInput` (`TextState` and `Signal<String>` overloads) |
+| **Overlays & toasts** | `AlertDialog`, `Menu` / `MenuItem` / `MenuDivider`, `Popover`, `Balloon`, `Toaster` / `ToasterState` |
+
+## Next
+
+- Animate variable-font icons and subset symbol fonts in [Icons](/docs/design-systems/icons).
+- Generate perceptual OKLCH palettes and enforce contrast in [Color and contrast](/docs/design-systems/color-and-contrast).

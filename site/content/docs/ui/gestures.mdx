@@ -1,0 +1,235 @@
+---
+title: "Gestures"
+description: "Handle taps, drags, flings, nested scroll, and multi-touch pan/zoom/rotate with Modifier.transformable."
+---
+
+By the end of this guide, you will be able to wire taps, long-presses, and double-taps with `clickable` and `combinedClickable`, track 1D and 2D pointer drags, snap draggable surfaces to discrete anchors with `anchoredDraggable`, intercept descendant scrolling with `NestedScrollConnection`, and support pinch-to-zoom, pan, and rotation with `Modifier.transformable`.
+
+## Taps, long-presses, and double-taps
+
+- **[`Modifier.clickable`](/api/crow-ui/crow.ui/clickable.html):** Handles single taps, makes the node focusable, and registers TalkBack `ACTION_CLICK`.
+- **[`Modifier.combinedClickable`](/api/crow-ui/crow.ui/combined-clickable.html):** Adds `onLongClick` (with optional platform haptic feedback) and `onDoubleClick`, plus accessibility labels (`onClickLabel`, `onLongClickLabel`, `onDoubleClickLabel`). When `onDoubleClick` is `null`, single taps dispatch immediately on release with zero added latency.
+- **`Modifier.onLongPress`:** Attaches a long-press handler without making the node clickable or blocking taps from reaching a clickable ancestor.
+- **`Modifier.onHoverChanged`:** Observes mouse, trackpad, or stylus hover without replacing the node's `Interaction`.
+
+```kotlin title="PhotoActions.kt"
+import crow.runtime.Ui // hide
+import crow.ui.* // hide
+
+@Ui
+fun PhotoActions(
+    onOpen: () -> Unit,
+    onFavorite: () -> Unit,
+    onShowMenu: () -> Unit,
+) {
+    Box(
+        modifier = Modifier
+            .size(120.dp)
+            .background(0xFFE5E7EB.toInt(), RoundedCornerShape(12.dp))
+            .combinedClickable(
+                onClickLabel = "Open photo",
+                onLongClickLabel = "Photo options",
+                onDoubleClickLabel = "Favorite photo",
+                onLongClick = onShowMenu,
+                onDoubleClick = onFavorite,
+                onClick = onOpen,
+            ),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text("Photo")
+    }
+}
+```
+
+Use `Modifier.minimumTouchTarget(48.dp)` on small visual controls to expand hit testing and TalkBack bounds centered on the node without changing layout or visual size. Use `Modifier.consumeTouches()` on overlay surfaces to prevent taps from passing through to content behind.
+
+## Single-axis and 2D drags
+
+### `Modifier.draggable`
+
+[`Modifier.draggable`](/api/crow-ui/crow.ui/draggable.html) tracks single-axis pointer drags (`Orientation.Horizontal` or `Orientation.Vertical`) and feeds pixel deltas into a [`DraggableState`](/api/crow-ui/crow.ui/-draggable-state/index.html).
+
+- **Cross-axis cooperation:** A horizontal `draggable` inside a vertical `LazyColumn` yields vertical movement to the list and locks horizontal movement to itself once touch slop is crossed.
+- **Same-axis cooperation:** Deltas flow through enclosing `NestedScrollConnection`s; any portion not consumed by `dispatchRawDelta` bubbles to ancestor scroll containers.
+- Pass `startDragImmediately = true` for controls like sliders where touch-down should capture immediately (still yielding to perpendicular scrollers until slop).
+
+### `Modifier.draggable2D`
+
+[`Modifier.draggable2D`](/api/crow-ui/crow.ui/draggable2-d.html) tracks free single-finger `(dx, dy)` pixel deltas into a [`Draggable2DState`](/api/crow-ui/crow.ui/-draggable2-d-state/index.html) and delivers 2D release `Velocity(vx, vy)` to `onDragStopped`.
+
+```kotlin title="DraggablePuck.kt"
+import crow.motion.Animatable // hide
+import crow.motion.Spring // hide
+import crow.runtime.Ui // hide
+import crow.signals.onCleanup // hide
+import crow.ui.* // hide
+
+@Ui
+fun DraggablePuck() {
+    val x = Animatable(0f, threshold = 0.5f)
+    val y = Animatable(0f, threshold = 0.5f)
+    onCleanup {
+        x.snapTo(x.target)
+        y.snapTo(y.target)
+    }
+
+    val dragState = Draggable2DState { delta ->
+        x.snapTo(x.peek() + delta.x)
+        y.snapTo(y.peek() + delta.y)
+    }
+
+    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+        Box(
+            modifier = Modifier
+                .size(64.dp)
+                .draggable2D(
+                    state = dragState,
+                    onDragStopped = { velocity ->
+                        x.snapTo(x.peek(), velocity.x)
+                        y.snapTo(y.peek(), velocity.y)
+                        x.animateTo(0f, Spring.Bouncy)
+                        y.animateTo(0f, Spring.Bouncy)
+                    },
+                )
+                .graphicsLayer {
+                    translationX = x.value
+                    translationY = y.value
+                }
+                .background(0xFF111827.toInt(), CircleShape),
+        ) {}
+    }
+}
+```
+
+## Discrete anchor snapping with `anchoredDraggable`
+
+Use [`AnchoredDraggableState`](/api/crow-ui/crow.ui/-anchored-draggable-state/index.html) and [`Modifier.anchoredDraggable`](/api/crow-ui/crow.ui/anchored-draggable.html) for swipe-to-dismiss rows, drawers, and snapping cards. Define anchor offsets with [`DraggableAnchors`](/api/crow-ui/crow.ui/-draggable-anchors.html) (or update them dynamically in `Modifier.onSizeChanged`).
+
+By default, `anchoredDraggable` applies `state.offset` in the layer phase via `Modifier.graphicsLayer`, so dragging and settling run with zero relayout. On release, `settle` picks the destination anchor from `positionalThreshold` and `velocityThreshold`, consults `confirmValueChange`, and springs to the anchor carrying the finger's release velocity.
+
+```kotlin title="SwipeCard.kt"
+import crow.motion.Spring // hide
+import crow.runtime.Ui // hide
+import crow.ui.* // hide
+
+enum class CardAnchor { Rest, Archived }
+
+@Ui
+fun SwipeCard(title: String, onArchive: () -> Unit) {
+    val state = AnchoredDraggableState(
+        initialValue = CardAnchor.Rest,
+        spring = Spring.Snappy,
+        confirmValueChange = { target ->
+            if (target == CardAnchor.Archived) onArchive()
+            true
+        },
+    )
+
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .onSizeChanged { width, _ ->
+                state.updateAnchors(
+                    DraggableAnchors {
+                        CardAnchor.Rest at 0f
+                        CardAnchor.Archived at -width.toFloat()
+                    },
+                )
+            }
+            .anchoredDraggable(state, orientation = Orientation.Horizontal)
+            .background(0xFFF3F4F6.toInt(), RoundedCornerShape(12.dp))
+            .padding(16.dp),
+    ) {
+        Text(title, fontWeight = FontWeight.Medium)
+    }
+}
+```
+
+## Intercepting descendant scroll with `NestedScrollConnection`
+
+Attach [`Modifier.nestedScroll`](/api/crow-ui/crow.ui/nested-scroll.html) to an ancestor container to cooperate with scrollable children (such as collapsing headers, pull-to-refresh, or bottom sheets). Dispatch follows Compose's three-step order with zero per-frame allocations (`Offset` and `Velocity` are packed `Long` value classes):
+
+1. Ancestors' `onPreScroll(available, source)` (outermost first).
+2. The innermost scrollable child.
+3. Ancestors' `onPostScroll(consumed, available, source)` (innermost first), before overscroll absorbs any remainder.
+
+Fling hand-off mirrors this via `onPreFling(available)` (outermost first) and `onPostFling(consumed, available)` (innermost first).
+
+```kotlin title="ScrollDeltaHeader.kt"
+import crow.runtime.Ui // hide
+import crow.signals.getValue // hide
+import crow.signals.setValue // hide
+import crow.signals.signal // hide
+import crow.ui.* // hide
+
+@Ui
+fun ScrollDeltaHeader(items: List<String>) {
+    var headerOffset by signal(0f)
+    val maxCollapsePx = 120f
+
+    val connection = object : NestedScrollConnection {
+        override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
+            val next = (headerOffset + available.y).coerceIn(-maxCollapsePx, 0f)
+            val consumedY = next - headerOffset
+            headerOffset = next
+            return Offset(0f, consumedY)
+        }
+    }
+
+    Box(Modifier.fillMaxSize().nestedScroll(connection)) {
+        LazyColumn(items = items, key = { it }, modifier = Modifier.fillMaxSize()) { item ->
+            Text(item, modifier = Modifier.padding(16.dp))
+        }
+    }
+}
+```
+
+## Multi-touch zoom, pan, and rotation with `Modifier.transformable`
+
+[`Modifier.transformable`](/api/crow-ui/crow.ui/transformable.html) recognizes two-finger pinch-to-zoom, pan, and rotation gestures and feeds incremental deltas (`zoomChange`, `panChange`, `rotationChange`) into a [`TransformableState`](/api/crow-ui/crow.ui/-transformable-state/index.html). Pass `lockRotationOnZoomPan = true` when an image viewer should stay level while zooming and panning.
+
+```kotlin title="ZoomablePhoto.kt"
+import crow.runtime.Ui // hide
+import crow.signals.getValue // hide
+import crow.signals.setValue // hide
+import crow.signals.signal // hide
+import crow.ui.* // hide
+
+@Ui
+fun ZoomablePhoto(url: String) {
+    var zoom by signal(1f)
+    var panX by signal(0f)
+    var panY by signal(0f)
+
+    val transformState = TransformableState { zoomChange, panChange, _ ->
+        zoom = (zoom * zoomChange).coerceIn(1f, 4f)
+        panX += panChange.x
+        panY += panChange.y
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .clip(RectangleShape)
+            .transformable(state = transformState, lockRotationOnZoomPan = true),
+        contentAlignment = Alignment.Center,
+    ) {
+        Image(
+            source = url,
+            contentDescription = "Zoomable photo",
+            modifier = Modifier
+                .fillMaxWidth()
+                .graphicsLayer {
+                    scale = zoom
+                    translationX = panX
+                    translationY = panY
+                },
+        )
+    }
+}
+```
+
+## Next
+
+- Present swipeable sheets, dialogs, and anchored popups in [Overlays](/docs/ui/overlays).
+- Connect `Interaction.PRESSED` and `Interaction.DRAGGED` to reactive styles in [Styling and interaction states](/docs/ui/styling).

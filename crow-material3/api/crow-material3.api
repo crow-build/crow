@@ -1,0 +1,923 @@
+public final class crow/material3/AlertDialogDefaults {
+	public static final field INSTANCE Lcrow/material3/AlertDialogDefaults;
+	public final fun getContainerColor ()I
+	public final fun getIconContentColor ()I
+	public final fun getMaxWidth-r2nrmko ()F
+	public final fun getMinWidth-r2nrmko ()F
+	public final fun getScrimColor ()I
+	public final fun getShadowElevation-r2nrmko ()F
+	public final fun getShape ()Lcrow/ui/Shape;
+	public final fun getTextContentColor ()I
+	public final fun getTitleContentColor ()I
+	public final fun getTonalElevation-r2nrmko ()F
+}
+
+public final class crow/material3/AppBarsKt {
+	public static final fun CenterAlignedTopAppBar (Lkotlin/jvm/functions/Function1;Lcrow/ui/Modifier;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;Lcrow/style/Style;ZLcrow/ui/ScrollBehavior;Lcrow/runtime/UiScope;)V
+	public static synthetic fun CenterAlignedTopAppBar$default (Lkotlin/jvm/functions/Function1;Lcrow/ui/Modifier;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;Lcrow/style/Style;ZLcrow/ui/ScrollBehavior;Lcrow/runtime/UiScope;ILjava/lang/Object;)V
+	public static final fun LargeTopAppBar (Lkotlin/jvm/functions/Function1;Lcrow/ui/Modifier;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;Lcrow/style/Style;ZLcrow/ui/ScrollBehavior;Lcrow/runtime/UiScope;)V
+	public static synthetic fun LargeTopAppBar$default (Lkotlin/jvm/functions/Function1;Lcrow/ui/Modifier;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;Lcrow/style/Style;ZLcrow/ui/ScrollBehavior;Lcrow/runtime/UiScope;ILjava/lang/Object;)V
+	public static final fun MediumTopAppBar (Lkotlin/jvm/functions/Function1;Lcrow/ui/Modifier;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;Lcrow/style/Style;ZLcrow/ui/ScrollBehavior;Lcrow/runtime/UiScope;)V
+	public static synthetic fun MediumTopAppBar$default (Lkotlin/jvm/functions/Function1;Lcrow/ui/Modifier;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;Lcrow/style/Style;ZLcrow/ui/ScrollBehavior;Lcrow/runtime/UiScope;ILjava/lang/Object;)V
+	public static final fun TopAppBar (Lkotlin/jvm/functions/Function1;Lcrow/ui/Modifier;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;Lcrow/style/Style;ZLcrow/ui/ScrollBehavior;Lcrow/runtime/UiScope;)V
+	public static synthetic fun TopAppBar$default (Lkotlin/jvm/functions/Function1;Lcrow/ui/Modifier;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;Lcrow/style/Style;ZLcrow/ui/ScrollBehavior;Lcrow/runtime/UiScope;ILjava/lang/Object;)V
+}
+
+public final class crow/material3/BadgeDefaults {
+	public static final field INSTANCE Lcrow/material3/BadgeDefaults;
+	public final fun getContainerColor ()I
+	public final fun getContentColor ()I
+	public final fun getLargeBadgeShape ()Lcrow/ui/Shape;
+	public final fun getLargeBadgeSize-r2nrmko ()F
+	public final fun getSmallBadgeSize-r2nrmko ()F
+}
+
+public final class crow/material3/BadgesKt {
+	public static final fun Badge (Lcrow/ui/Modifier;IILkotlin/jvm/functions/Function1;Lcrow/signals/IntProp;Lcrow/signals/IntProp;Lcrow/runtime/UiScope;)V
+	public static synthetic fun Badge$default (Lcrow/ui/Modifier;IILkotlin/jvm/functions/Function1;Lcrow/signals/IntProp;Lcrow/signals/IntProp;Lcrow/runtime/UiScope;ILjava/lang/Object;)V
+	public static final fun BadgedBox (Lkotlin/jvm/functions/Function1;Lcrow/ui/Modifier;Lkotlin/jvm/functions/Function1;Lcrow/runtime/UiScope;)V
+	public static synthetic fun BadgedBox$default (Lkotlin/jvm/functions/Function1;Lcrow/ui/Modifier;Lkotlin/jvm/functions/Function1;Lcrow/runtime/UiScope;ILjava/lang/Object;)V
+}
+
+public final class crow/material3/BannerKt {
+	public static final fun NotificationBanner (Lcrow/material3/NotificationBannerData;ZILkotlin/jvm/functions/Function0;Lcrow/ui/Modifier;Lcrow/ui/Shape;IIILcrow/signals/Prop;Lcrow/signals/BooleanProp;Lcrow/signals/IntProp;Lcrow/signals/IntProp;Lcrow/signals/IntProp;Lcrow/signals/IntProp;Lcrow/runtime/UiScope;)V
+	public static synthetic fun NotificationBanner$default (Lcrow/material3/NotificationBannerData;ZILkotlin/jvm/functions/Function0;Lcrow/ui/Modifier;Lcrow/ui/Shape;IIILcrow/signals/Prop;Lcrow/signals/BooleanProp;Lcrow/signals/IntProp;Lcrow/signals/IntProp;Lcrow/signals/IntProp;Lcrow/signals/IntProp;Lcrow/runtime/UiScope;ILjava/lang/Object;)V
+	public static final fun NotificationBannerHost (Lcrow/material3/NotificationBannerHostState;Lcrow/ui/Modifier;ZLkotlin/jvm/functions/Function8;Lcrow/runtime/UiScope;)V
+	public static synthetic fun NotificationBannerHost$default (Lcrow/material3/NotificationBannerHostState;Lcrow/ui/Modifier;ZLkotlin/jvm/functions/Function8;Lcrow/runtime/UiScope;ILjava/lang/Object;)V
+}
+
+public final class crow/material3/BottomSheetDefaults {
+	public static final field INSTANCE Lcrow/material3/BottomSheetDefaults;
+	public final fun DragHandle-UyAq9Po (Lcrow/ui/Modifier;FFLcrow/ui/Shape;ILcrow/signals/IntProp;Lcrow/runtime/UiScope;)V
+	public static synthetic fun DragHandle-UyAq9Po$default (Lcrow/material3/BottomSheetDefaults;Lcrow/ui/Modifier;FFLcrow/ui/Shape;ILcrow/signals/IntProp;Lcrow/runtime/UiScope;ILjava/lang/Object;)V
+	public final fun getContainerColor ()I
+	public final fun getElevation-r2nrmko ()F
+	public final fun getExpandedShape ()Lcrow/ui/Shape;
+	public final fun getScrimColor ()I
+	public final fun getSheetMaxWidth-r2nrmko ()F
+}
+
+public final class crow/material3/BottomSheetsKt {
+	public static final fun ModalBottomSheet-0w_mVW4 (Lkotlin/jvm/functions/Function0;Lcrow/ui/Modifier;Lcrow/ui/SheetState;FLcrow/ui/Shape;IIFILkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;Lcrow/signals/IntProp;Lcrow/signals/IntProp;Lcrow/signals/IntProp;Lcrow/runtime/UiScope;)V
+	public static synthetic fun ModalBottomSheet-0w_mVW4$default (Lkotlin/jvm/functions/Function0;Lcrow/ui/Modifier;Lcrow/ui/SheetState;FLcrow/ui/Shape;IIFILkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;Lcrow/signals/IntProp;Lcrow/signals/IntProp;Lcrow/signals/IntProp;Lcrow/runtime/UiScope;ILjava/lang/Object;)V
+	public static final fun rememberModalBottomSheetState (ZZ)Lcrow/ui/SheetState;
+	public static synthetic fun rememberModalBottomSheetState$default (ZZILjava/lang/Object;)Lcrow/ui/SheetState;
+}
+
+public final class crow/material3/ButtonDefaults {
+	public static final field INSTANCE Lcrow/material3/ButtonDefaults;
+	public final fun getFilled ()Lcrow/style/Style;
+	public final fun getFilledTonal ()Lcrow/style/Style;
+	public final fun getOutlined ()Lcrow/style/Style;
+	public final fun getText ()Lcrow/style/Style;
+}
+
+public final class crow/material3/ButtonsKt {
+	public static final fun Button (Lkotlin/jvm/functions/Function0;Lcrow/ui/Modifier;ZLcrow/style/Style;Lcrow/style/Interaction;Lkotlin/jvm/functions/Function1;Lcrow/signals/BooleanProp;Lcrow/runtime/UiScope;)V
+	public static synthetic fun Button$default (Lkotlin/jvm/functions/Function0;Lcrow/ui/Modifier;ZLcrow/style/Style;Lcrow/style/Interaction;Lkotlin/jvm/functions/Function1;Lcrow/signals/BooleanProp;Lcrow/runtime/UiScope;ILjava/lang/Object;)V
+	public static final fun FilledTonalButton (Lkotlin/jvm/functions/Function0;Lcrow/ui/Modifier;ZLcrow/style/Style;Lcrow/style/Interaction;Lkotlin/jvm/functions/Function1;Lcrow/signals/BooleanProp;Lcrow/runtime/UiScope;)V
+	public static synthetic fun FilledTonalButton$default (Lkotlin/jvm/functions/Function0;Lcrow/ui/Modifier;ZLcrow/style/Style;Lcrow/style/Interaction;Lkotlin/jvm/functions/Function1;Lcrow/signals/BooleanProp;Lcrow/runtime/UiScope;ILjava/lang/Object;)V
+	public static final fun OutlinedButton (Lkotlin/jvm/functions/Function0;Lcrow/ui/Modifier;ZLcrow/style/Style;Lcrow/style/Interaction;Lkotlin/jvm/functions/Function1;Lcrow/signals/BooleanProp;Lcrow/runtime/UiScope;)V
+	public static synthetic fun OutlinedButton$default (Lkotlin/jvm/functions/Function0;Lcrow/ui/Modifier;ZLcrow/style/Style;Lcrow/style/Interaction;Lkotlin/jvm/functions/Function1;Lcrow/signals/BooleanProp;Lcrow/runtime/UiScope;ILjava/lang/Object;)V
+	public static final fun TextButton (Lkotlin/jvm/functions/Function0;Lcrow/ui/Modifier;ZLcrow/style/Style;Lcrow/style/Interaction;Lkotlin/jvm/functions/Function1;Lcrow/signals/BooleanProp;Lcrow/runtime/UiScope;)V
+	public static synthetic fun TextButton$default (Lkotlin/jvm/functions/Function0;Lcrow/ui/Modifier;ZLcrow/style/Style;Lcrow/style/Interaction;Lkotlin/jvm/functions/Function1;Lcrow/signals/BooleanProp;Lcrow/runtime/UiScope;ILjava/lang/Object;)V
+}
+
+public final class crow/material3/CardDefaults {
+	public static final field INSTANCE Lcrow/material3/CardDefaults;
+	public final fun getElevated ()Lcrow/style/Style;
+	public final fun getFilled ()Lcrow/style/Style;
+	public final fun getOutlined ()Lcrow/style/Style;
+}
+
+public final class crow/material3/CardsKt {
+	public static final fun Card (Lcrow/ui/Modifier;Lcrow/style/Style;Lkotlin/jvm/functions/Function1;Lcrow/runtime/UiScope;)V
+	public static final fun Card (Lkotlin/jvm/functions/Function0;Lcrow/ui/Modifier;ZLcrow/style/Style;Lcrow/style/Interaction;Lkotlin/jvm/functions/Function1;Lcrow/signals/BooleanProp;Lcrow/runtime/UiScope;)V
+	public static synthetic fun Card$default (Lcrow/ui/Modifier;Lcrow/style/Style;Lkotlin/jvm/functions/Function1;Lcrow/runtime/UiScope;ILjava/lang/Object;)V
+	public static synthetic fun Card$default (Lkotlin/jvm/functions/Function0;Lcrow/ui/Modifier;ZLcrow/style/Style;Lcrow/style/Interaction;Lkotlin/jvm/functions/Function1;Lcrow/signals/BooleanProp;Lcrow/runtime/UiScope;ILjava/lang/Object;)V
+	public static final fun ElevatedCard (Lcrow/ui/Modifier;Lcrow/style/Style;Lkotlin/jvm/functions/Function1;Lcrow/runtime/UiScope;)V
+	public static final fun ElevatedCard (Lkotlin/jvm/functions/Function0;Lcrow/ui/Modifier;ZLcrow/style/Style;Lcrow/style/Interaction;Lkotlin/jvm/functions/Function1;Lcrow/signals/BooleanProp;Lcrow/runtime/UiScope;)V
+	public static synthetic fun ElevatedCard$default (Lcrow/ui/Modifier;Lcrow/style/Style;Lkotlin/jvm/functions/Function1;Lcrow/runtime/UiScope;ILjava/lang/Object;)V
+	public static synthetic fun ElevatedCard$default (Lkotlin/jvm/functions/Function0;Lcrow/ui/Modifier;ZLcrow/style/Style;Lcrow/style/Interaction;Lkotlin/jvm/functions/Function1;Lcrow/signals/BooleanProp;Lcrow/runtime/UiScope;ILjava/lang/Object;)V
+	public static final fun OutlinedCard (Lcrow/ui/Modifier;Lcrow/style/Style;Lkotlin/jvm/functions/Function1;Lcrow/runtime/UiScope;)V
+	public static final fun OutlinedCard (Lkotlin/jvm/functions/Function0;Lcrow/ui/Modifier;ZLcrow/style/Style;Lcrow/style/Interaction;Lkotlin/jvm/functions/Function1;Lcrow/signals/BooleanProp;Lcrow/runtime/UiScope;)V
+	public static synthetic fun OutlinedCard$default (Lcrow/ui/Modifier;Lcrow/style/Style;Lkotlin/jvm/functions/Function1;Lcrow/runtime/UiScope;ILjava/lang/Object;)V
+	public static synthetic fun OutlinedCard$default (Lkotlin/jvm/functions/Function0;Lcrow/ui/Modifier;ZLcrow/style/Style;Lcrow/style/Interaction;Lkotlin/jvm/functions/Function1;Lcrow/signals/BooleanProp;Lcrow/runtime/UiScope;ILjava/lang/Object;)V
+}
+
+public final class crow/material3/CheckboxDefaults {
+	public static final field INSTANCE Lcrow/material3/CheckboxDefaults;
+	public final fun getBox ()Lcrow/style/Style;
+	public final fun getBoxSize-r2nrmko ()F
+	public final fun getCornerRadius-r2nrmko ()F
+	public final fun getStateLayer ()Lcrow/style/Style;
+	public final fun getStrokeWidth-r2nrmko ()F
+	public final fun getTargetSize-r2nrmko ()F
+}
+
+public final class crow/material3/ChipDefaults {
+	public static final field INSTANCE Lcrow/material3/ChipDefaults;
+	public final fun getAssist ()Lcrow/style/Style;
+	public final fun getFilter ()Lcrow/style/Style;
+	public final fun getInput ()Lcrow/style/Style;
+}
+
+public final class crow/material3/ChipsKt {
+	public static final fun AssistChip (Lkotlin/jvm/functions/Function0;Lkotlin/jvm/functions/Function1;Lcrow/ui/Modifier;ZLkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;Lcrow/style/Style;Lcrow/style/Interaction;Lcrow/signals/BooleanProp;Lcrow/runtime/UiScope;)V
+	public static synthetic fun AssistChip$default (Lkotlin/jvm/functions/Function0;Lkotlin/jvm/functions/Function1;Lcrow/ui/Modifier;ZLkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;Lcrow/style/Style;Lcrow/style/Interaction;Lcrow/signals/BooleanProp;Lcrow/runtime/UiScope;ILjava/lang/Object;)V
+	public static final fun FilterChip (ZLkotlin/jvm/functions/Function0;Lkotlin/jvm/functions/Function1;Lcrow/ui/Modifier;ZLkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;Lcrow/style/Style;Lcrow/style/Interaction;Lcrow/signals/BooleanProp;Lcrow/signals/BooleanProp;Lcrow/runtime/UiScope;)V
+	public static synthetic fun FilterChip$default (ZLkotlin/jvm/functions/Function0;Lkotlin/jvm/functions/Function1;Lcrow/ui/Modifier;ZLkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;Lcrow/style/Style;Lcrow/style/Interaction;Lcrow/signals/BooleanProp;Lcrow/signals/BooleanProp;Lcrow/runtime/UiScope;ILjava/lang/Object;)V
+	public static final fun InputChip (ZLkotlin/jvm/functions/Function0;Lkotlin/jvm/functions/Function1;Lcrow/ui/Modifier;ZLkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;Lcrow/style/Style;Lcrow/style/Interaction;Lcrow/signals/BooleanProp;Lcrow/signals/BooleanProp;Lcrow/runtime/UiScope;)V
+	public static synthetic fun InputChip$default (ZLkotlin/jvm/functions/Function0;Lkotlin/jvm/functions/Function1;Lcrow/ui/Modifier;ZLkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;Lcrow/style/Style;Lcrow/style/Interaction;Lcrow/signals/BooleanProp;Lcrow/signals/BooleanProp;Lcrow/runtime/UiScope;ILjava/lang/Object;)V
+}
+
+public final class crow/material3/ColorScheme {
+	public fun <init> (IIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIII)V
+	public final fun applyFrom (Lcrow/material3/ColorScheme;)V
+	public final fun getBackground ()I
+	public final fun getError ()I
+	public final fun getErrorContainer ()I
+	public final fun getInverseOnSurface ()I
+	public final fun getInversePrimary ()I
+	public final fun getInverseSurface ()I
+	public final fun getOnBackground ()I
+	public final fun getOnError ()I
+	public final fun getOnErrorContainer ()I
+	public final fun getOnPrimary ()I
+	public final fun getOnPrimaryContainer ()I
+	public final fun getOnPrimaryFixed ()I
+	public final fun getOnPrimaryFixedVariant ()I
+	public final fun getOnSecondary ()I
+	public final fun getOnSecondaryContainer ()I
+	public final fun getOnSecondaryFixed ()I
+	public final fun getOnSecondaryFixedVariant ()I
+	public final fun getOnSurface ()I
+	public final fun getOnSurfaceVariant ()I
+	public final fun getOnTertiary ()I
+	public final fun getOnTertiaryContainer ()I
+	public final fun getOnTertiaryFixed ()I
+	public final fun getOnTertiaryFixedVariant ()I
+	public final fun getOutline ()I
+	public final fun getOutlineVariant ()I
+	public final fun getPrimary ()I
+	public final fun getPrimaryContainer ()I
+	public final fun getPrimaryFixed ()I
+	public final fun getPrimaryFixedDim ()I
+	public final fun getScrim ()I
+	public final fun getSecondary ()I
+	public final fun getSecondaryContainer ()I
+	public final fun getSecondaryFixed ()I
+	public final fun getSecondaryFixedDim ()I
+	public final fun getSurface ()I
+	public final fun getSurfaceBright ()I
+	public final fun getSurfaceContainer ()I
+	public final fun getSurfaceContainerHigh ()I
+	public final fun getSurfaceContainerHighest ()I
+	public final fun getSurfaceContainerLow ()I
+	public final fun getSurfaceContainerLowest ()I
+	public final fun getSurfaceDim ()I
+	public final fun getSurfaceTint ()I
+	public final fun getSurfaceVariant ()I
+	public final fun getTertiary ()I
+	public final fun getTertiaryContainer ()I
+	public final fun getTertiaryFixed ()I
+	public final fun getTertiaryFixedDim ()I
+}
+
+public final class crow/material3/DialogsKt {
+	public static final fun AlertDialog-2FfiPwk (ZLkotlin/jvm/functions/Function0;Lkotlin/jvm/functions/Function1;Lcrow/ui/Modifier;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;Lcrow/ui/Shape;IIIIFLcrow/ui/OverlayProperties;Lcrow/signals/BooleanProp;Lcrow/signals/IntProp;Lcrow/signals/IntProp;Lcrow/signals/IntProp;Lcrow/signals/IntProp;Lcrow/runtime/UiScope;)V
+	public static synthetic fun AlertDialog-2FfiPwk$default (ZLkotlin/jvm/functions/Function0;Lkotlin/jvm/functions/Function1;Lcrow/ui/Modifier;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;Lcrow/ui/Shape;IIIIFLcrow/ui/OverlayProperties;Lcrow/signals/BooleanProp;Lcrow/signals/IntProp;Lcrow/signals/IntProp;Lcrow/signals/IntProp;Lcrow/signals/IntProp;Lcrow/runtime/UiScope;ILjava/lang/Object;)V
+	public static final fun BasicAlertDialog (ZLkotlin/jvm/functions/Function0;Lcrow/ui/Modifier;Lcrow/ui/OverlayProperties;ILkotlin/jvm/functions/Function1;Lcrow/signals/BooleanProp;Lcrow/signals/IntProp;Lcrow/runtime/UiScope;)V
+	public static synthetic fun BasicAlertDialog$default (ZLkotlin/jvm/functions/Function0;Lcrow/ui/Modifier;Lcrow/ui/OverlayProperties;ILkotlin/jvm/functions/Function1;Lcrow/signals/BooleanProp;Lcrow/signals/IntProp;Lcrow/runtime/UiScope;ILjava/lang/Object;)V
+}
+
+public final class crow/material3/DividerDefaults {
+	public static final field INSTANCE Lcrow/material3/DividerDefaults;
+	public final fun getColor ()I
+	public final fun getThickness-r2nrmko ()F
+}
+
+public final class crow/material3/DrawerDefaults {
+	public static final field INSTANCE Lcrow/material3/DrawerDefaults;
+	public final fun getEdgeDragWidth-r2nrmko ()F
+	public final fun getMaximumDrawerWidth-r2nrmko ()F
+	public final fun getMinimumDrawerWidth-r2nrmko ()F
+	public final fun getModalContainerColor ()I
+	public final fun getModalDrawerElevation-r2nrmko ()F
+	public final fun getModalShape ()Lcrow/ui/Shape;
+	public final fun getPermanentDrawerElevation-r2nrmko ()F
+	public final fun getPermanentShape ()Lcrow/ui/Shape;
+	public final fun getScrimColor ()I
+	public final fun getStandardContainerColor ()I
+}
+
+public final class crow/material3/DrawerState {
+	public fun <init> ()V
+	public fun <init> (Lcrow/material3/DrawerValue;Lkotlin/jvm/functions/Function1;)V
+	public synthetic fun <init> (Lcrow/material3/DrawerValue;Lkotlin/jvm/functions/Function1;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun close ()V
+	public final fun getAnchoredDraggableState ()Lcrow/ui/AnchoredDraggableState;
+	public final fun getCurrentOffset ()F
+	public final fun getCurrentValue ()Lcrow/material3/DrawerValue;
+	public final fun getOpenness ()F
+	public final fun getTargetValue ()Lcrow/material3/DrawerValue;
+	public final fun isAnimationRunning ()Z
+	public final fun isClosed ()Z
+	public final fun isDragging ()Z
+	public final fun isOpen ()Z
+	public final fun isVisible ()Z
+	public final fun open ()V
+	public final fun snapTo (Lcrow/material3/DrawerValue;)V
+}
+
+public final class crow/material3/DrawerValue : java/lang/Enum {
+	public static final field Closed Lcrow/material3/DrawerValue;
+	public static final field Open Lcrow/material3/DrawerValue;
+	public static fun getEntries ()Lkotlin/enums/EnumEntries;
+	public static fun valueOf (Ljava/lang/String;)Lcrow/material3/DrawerValue;
+	public static fun values ()[Lcrow/material3/DrawerValue;
+}
+
+public final class crow/material3/DynamicColorKt {
+	public static final fun dynamicDarkColorScheme (Landroid/content/Context;)Lcrow/material3/ColorScheme;
+	public static final fun dynamicLightColorScheme (Landroid/content/Context;)Lcrow/material3/ColorScheme;
+}
+
+public final class crow/material3/FabKt {
+	public static final fun ExtendedFloatingActionButton (Lkotlin/jvm/functions/Function0;Lcrow/ui/Modifier;Lcrow/style/Style;Lcrow/style/Interaction;Lkotlin/jvm/functions/Function1;Lcrow/runtime/UiScope;)V
+	public static final fun ExtendedFloatingActionButton (Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function0;Lcrow/ui/Modifier;ZLcrow/style/Style;Lcrow/style/Interaction;Lcrow/signals/BooleanProp;Lcrow/runtime/UiScope;)V
+	public static synthetic fun ExtendedFloatingActionButton$default (Lkotlin/jvm/functions/Function0;Lcrow/ui/Modifier;Lcrow/style/Style;Lcrow/style/Interaction;Lkotlin/jvm/functions/Function1;Lcrow/runtime/UiScope;ILjava/lang/Object;)V
+	public static synthetic fun ExtendedFloatingActionButton$default (Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function0;Lcrow/ui/Modifier;ZLcrow/style/Style;Lcrow/style/Interaction;Lcrow/signals/BooleanProp;Lcrow/runtime/UiScope;ILjava/lang/Object;)V
+	public static final fun FloatingActionButton (Lkotlin/jvm/functions/Function0;Lcrow/ui/Modifier;Lcrow/style/Style;Lcrow/style/Interaction;Lkotlin/jvm/functions/Function1;Lcrow/runtime/UiScope;)V
+	public static synthetic fun FloatingActionButton$default (Lkotlin/jvm/functions/Function0;Lcrow/ui/Modifier;Lcrow/style/Style;Lcrow/style/Interaction;Lkotlin/jvm/functions/Function1;Lcrow/runtime/UiScope;ILjava/lang/Object;)V
+	public static final fun LargeFloatingActionButton (Lkotlin/jvm/functions/Function0;Lcrow/ui/Modifier;Lcrow/style/Style;Lcrow/style/Interaction;Lkotlin/jvm/functions/Function1;Lcrow/runtime/UiScope;)V
+	public static synthetic fun LargeFloatingActionButton$default (Lkotlin/jvm/functions/Function0;Lcrow/ui/Modifier;Lcrow/style/Style;Lcrow/style/Interaction;Lkotlin/jvm/functions/Function1;Lcrow/runtime/UiScope;ILjava/lang/Object;)V
+	public static final fun SmallFloatingActionButton (Lkotlin/jvm/functions/Function0;Lcrow/ui/Modifier;Lcrow/style/Style;Lcrow/style/Interaction;Lkotlin/jvm/functions/Function1;Lcrow/runtime/UiScope;)V
+	public static synthetic fun SmallFloatingActionButton$default (Lkotlin/jvm/functions/Function0;Lcrow/ui/Modifier;Lcrow/style/Style;Lcrow/style/Interaction;Lkotlin/jvm/functions/Function1;Lcrow/runtime/UiScope;ILjava/lang/Object;)V
+}
+
+public final class crow/material3/FloatingActionButtonDefaults {
+	public static final field INSTANCE Lcrow/material3/FloatingActionButtonDefaults;
+	public final fun getExtended ()Lcrow/style/Style;
+	public final fun getLarge ()Lcrow/style/Style;
+	public final fun getSmall ()Lcrow/style/Style;
+	public final fun getStandard ()Lcrow/style/Style;
+}
+
+public final class crow/material3/IconButtonDefaults {
+	public static final field INSTANCE Lcrow/material3/IconButtonDefaults;
+	public final fun getContainerSize-r2nrmko ()F
+	public final fun getFilled ()Lcrow/style/Style;
+	public final fun getFilledContainer ()Lcrow/style/Style;
+	public final fun getFilledToggle ()Lcrow/style/Style;
+	public final fun getFilledToggleContainer ()Lcrow/style/Style;
+	public final fun getFilledTonal ()Lcrow/style/Style;
+	public final fun getFilledTonalContainer ()Lcrow/style/Style;
+	public final fun getFilledTonalToggle ()Lcrow/style/Style;
+	public final fun getFilledTonalToggleContainer ()Lcrow/style/Style;
+	public final fun getIconSize-r2nrmko ()F
+	public final fun getOutlineWidth-r2nrmko ()F
+	public final fun getOutlined ()Lcrow/style/Style;
+	public final fun getOutlinedContainer ()Lcrow/style/Style;
+	public final fun getOutlinedToggle ()Lcrow/style/Style;
+	public final fun getOutlinedToggleContainer ()Lcrow/style/Style;
+	public final fun getStandard ()Lcrow/style/Style;
+	public final fun getStandardContainer ()Lcrow/style/Style;
+	public final fun getStandardToggle ()Lcrow/style/Style;
+	public final fun getStandardToggleContainer ()Lcrow/style/Style;
+	public final fun getTouchTargetSize-r2nrmko ()F
+}
+
+public final class crow/material3/IconButtonsKt {
+	public static final fun FilledIconButton (Lkotlin/jvm/functions/Function0;Lcrow/ui/Modifier;ZLcrow/style/Style;Lcrow/style/Style;Lcrow/style/Interaction;Lkotlin/jvm/functions/Function1;Lcrow/signals/BooleanProp;Lcrow/runtime/UiScope;)V
+	public static synthetic fun FilledIconButton$default (Lkotlin/jvm/functions/Function0;Lcrow/ui/Modifier;ZLcrow/style/Style;Lcrow/style/Style;Lcrow/style/Interaction;Lkotlin/jvm/functions/Function1;Lcrow/signals/BooleanProp;Lcrow/runtime/UiScope;ILjava/lang/Object;)V
+	public static final fun FilledIconToggleButton (ZLkotlin/jvm/functions/Function1;Lcrow/ui/Modifier;ZLcrow/style/Style;Lcrow/style/Style;Lcrow/style/Interaction;Lkotlin/jvm/functions/Function1;Lcrow/signals/BooleanProp;Lcrow/signals/BooleanProp;Lcrow/runtime/UiScope;)V
+	public static synthetic fun FilledIconToggleButton$default (ZLkotlin/jvm/functions/Function1;Lcrow/ui/Modifier;ZLcrow/style/Style;Lcrow/style/Style;Lcrow/style/Interaction;Lkotlin/jvm/functions/Function1;Lcrow/signals/BooleanProp;Lcrow/signals/BooleanProp;Lcrow/runtime/UiScope;ILjava/lang/Object;)V
+	public static final fun FilledTonalIconButton (Lkotlin/jvm/functions/Function0;Lcrow/ui/Modifier;ZLcrow/style/Style;Lcrow/style/Style;Lcrow/style/Interaction;Lkotlin/jvm/functions/Function1;Lcrow/signals/BooleanProp;Lcrow/runtime/UiScope;)V
+	public static synthetic fun FilledTonalIconButton$default (Lkotlin/jvm/functions/Function0;Lcrow/ui/Modifier;ZLcrow/style/Style;Lcrow/style/Style;Lcrow/style/Interaction;Lkotlin/jvm/functions/Function1;Lcrow/signals/BooleanProp;Lcrow/runtime/UiScope;ILjava/lang/Object;)V
+	public static final fun FilledTonalIconToggleButton (ZLkotlin/jvm/functions/Function1;Lcrow/ui/Modifier;ZLcrow/style/Style;Lcrow/style/Style;Lcrow/style/Interaction;Lkotlin/jvm/functions/Function1;Lcrow/signals/BooleanProp;Lcrow/signals/BooleanProp;Lcrow/runtime/UiScope;)V
+	public static synthetic fun FilledTonalIconToggleButton$default (ZLkotlin/jvm/functions/Function1;Lcrow/ui/Modifier;ZLcrow/style/Style;Lcrow/style/Style;Lcrow/style/Interaction;Lkotlin/jvm/functions/Function1;Lcrow/signals/BooleanProp;Lcrow/signals/BooleanProp;Lcrow/runtime/UiScope;ILjava/lang/Object;)V
+	public static final fun IconButton (Lkotlin/jvm/functions/Function0;Lcrow/ui/Modifier;ZLcrow/style/Style;Lcrow/style/Style;Lcrow/style/Interaction;Lkotlin/jvm/functions/Function1;Lcrow/signals/BooleanProp;Lcrow/runtime/UiScope;)V
+	public static synthetic fun IconButton$default (Lkotlin/jvm/functions/Function0;Lcrow/ui/Modifier;ZLcrow/style/Style;Lcrow/style/Style;Lcrow/style/Interaction;Lkotlin/jvm/functions/Function1;Lcrow/signals/BooleanProp;Lcrow/runtime/UiScope;ILjava/lang/Object;)V
+	public static final fun IconToggleButton (ZLkotlin/jvm/functions/Function1;Lcrow/ui/Modifier;ZLcrow/style/Style;Lcrow/style/Style;Lcrow/style/Interaction;Lkotlin/jvm/functions/Function1;Lcrow/signals/BooleanProp;Lcrow/signals/BooleanProp;Lcrow/runtime/UiScope;)V
+	public static synthetic fun IconToggleButton$default (ZLkotlin/jvm/functions/Function1;Lcrow/ui/Modifier;ZLcrow/style/Style;Lcrow/style/Style;Lcrow/style/Interaction;Lkotlin/jvm/functions/Function1;Lcrow/signals/BooleanProp;Lcrow/signals/BooleanProp;Lcrow/runtime/UiScope;ILjava/lang/Object;)V
+	public static final fun OutlinedIconButton (Lkotlin/jvm/functions/Function0;Lcrow/ui/Modifier;ZLcrow/style/Style;Lcrow/style/Style;Lcrow/style/Interaction;Lkotlin/jvm/functions/Function1;Lcrow/signals/BooleanProp;Lcrow/runtime/UiScope;)V
+	public static synthetic fun OutlinedIconButton$default (Lkotlin/jvm/functions/Function0;Lcrow/ui/Modifier;ZLcrow/style/Style;Lcrow/style/Style;Lcrow/style/Interaction;Lkotlin/jvm/functions/Function1;Lcrow/signals/BooleanProp;Lcrow/runtime/UiScope;ILjava/lang/Object;)V
+	public static final fun OutlinedIconToggleButton (ZLkotlin/jvm/functions/Function1;Lcrow/ui/Modifier;ZLcrow/style/Style;Lcrow/style/Style;Lcrow/style/Interaction;Lkotlin/jvm/functions/Function1;Lcrow/signals/BooleanProp;Lcrow/signals/BooleanProp;Lcrow/runtime/UiScope;)V
+	public static synthetic fun OutlinedIconToggleButton$default (ZLkotlin/jvm/functions/Function1;Lcrow/ui/Modifier;ZLcrow/style/Style;Lcrow/style/Style;Lcrow/style/Interaction;Lkotlin/jvm/functions/Function1;Lcrow/signals/BooleanProp;Lcrow/signals/BooleanProp;Lcrow/runtime/UiScope;ILjava/lang/Object;)V
+}
+
+public final class crow/material3/ListItemDefaults {
+	public static final field INSTANCE Lcrow/material3/ListItemDefaults;
+	public final fun getElevation-r2nrmko ()F
+	public final fun getOneLineHeight-r2nrmko ()F
+	public final fun getThreeLineHeight-r2nrmko ()F
+	public final fun getTwoLineHeight-r2nrmko ()F
+	public final fun minHeight-Cw0gGDI (ZZZ)F
+	public static synthetic fun minHeight-Cw0gGDI$default (Lcrow/material3/ListItemDefaults;ZZZILjava/lang/Object;)F
+	public final fun verticalPadding-Cw0gGDI (ZZZ)F
+	public static synthetic fun verticalPadding-Cw0gGDI$default (Lcrow/material3/ListItemDefaults;ZZZILjava/lang/Object;)F
+}
+
+public final class crow/material3/ListItemKt {
+	public static final fun ListItem-6emVm68 (Lkotlin/jvm/functions/Function1;Lcrow/ui/Modifier;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;IFFZLcrow/signals/IntProp;Lcrow/runtime/UiScope;)V
+	public static synthetic fun ListItem-6emVm68$default (Lkotlin/jvm/functions/Function1;Lcrow/ui/Modifier;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;IFFZLcrow/signals/IntProp;Lcrow/runtime/UiScope;ILjava/lang/Object;)V
+}
+
+public final class crow/material3/MaterialTheme {
+	public static final field INSTANCE Lcrow/material3/MaterialTheme;
+	public final fun getColorScheme ()Lcrow/material3/ColorScheme;
+	public final fun getMotionScheme ()Lcrow/style/MotionScheme;
+	public final fun getShapes ()Lcrow/material3/Shapes;
+	public final fun getTypography ()Lcrow/material3/Typography;
+}
+
+public final class crow/material3/MaterialTransitions {
+	public static final field INSTANCE Lcrow/material3/MaterialTransitions;
+	public final fun fadeThrough ()Lcrow/ui/FadeThroughTransition;
+	public final fun predictiveBack ()Lcrow/ui/SpatialNavTransition;
+	public final fun sharedAxis (Lcrow/ui/SharedAxis;)Lcrow/ui/SharedAxisTransition;
+	public static synthetic fun sharedAxis$default (Lcrow/material3/MaterialTransitions;Lcrow/ui/SharedAxis;ILjava/lang/Object;)Lcrow/ui/SharedAxisTransition;
+	public final fun stackedCards (I)Lcrow/ui/SpatialNavTransition;
+	public static synthetic fun stackedCards$default (Lcrow/material3/MaterialTransitions;IILjava/lang/Object;)Lcrow/ui/SpatialNavTransition;
+}
+
+public final class crow/material3/MenuDefaults {
+	public static final field INSTANCE Lcrow/material3/MenuDefaults;
+	public static final field PaneTitle Ljava/lang/String;
+	public final fun getContainerColor ()I
+	public final fun getDropdownMenuItemContentPadding ()Lcrow/ui/PaddingValues;
+	public final fun getItemMinHeight-r2nrmko ()F
+	public final fun getMaxWidth-r2nrmko ()F
+	public final fun getMinWidth-r2nrmko ()F
+	public final fun getShadowElevation-r2nrmko ()F
+	public final fun getShape ()Lcrow/ui/Shape;
+	public final fun getTonalElevation-r2nrmko ()F
+	public final fun getVerticalPadding-r2nrmko ()F
+	public final fun itemColors (IIIIII)Lcrow/material3/MenuItemColors;
+	public static synthetic fun itemColors$default (Lcrow/material3/MenuDefaults;IIIIIIILjava/lang/Object;)Lcrow/material3/MenuItemColors;
+}
+
+public final class crow/material3/MenuItemColors {
+	public fun <init> ()V
+	public fun <init> (IIIIII)V
+	public synthetic fun <init> (IIIIIIILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getDisabledLeadingIconColor ()I
+	public final fun getDisabledTextColor ()I
+	public final fun getDisabledTrailingIconColor ()I
+	public final fun getLeadingIconColor ()I
+	public final fun getTextColor ()I
+	public final fun getTrailingIconColor ()I
+	public fun hashCode ()I
+}
+
+public final class crow/material3/MenusKt {
+	public static final fun DropdownMenu-ucAM7m4 (ZLkotlin/jvm/functions/Function0;Lcrow/ui/AnchorRef;Lcrow/ui/Modifier;Lcrow/ui/PopupSide;Lcrow/ui/PopupAlignment;FLcrow/ui/Shape;IFFLcrow/ui/OverlayProperties;Lkotlin/jvm/functions/Function1;Lcrow/signals/BooleanProp;Lcrow/signals/IntProp;Lcrow/runtime/UiScope;)V
+	public static synthetic fun DropdownMenu-ucAM7m4$default (ZLkotlin/jvm/functions/Function0;Lcrow/ui/AnchorRef;Lcrow/ui/Modifier;Lcrow/ui/PopupSide;Lcrow/ui/PopupAlignment;FLcrow/ui/Shape;IFFLcrow/ui/OverlayProperties;Lkotlin/jvm/functions/Function1;Lcrow/signals/BooleanProp;Lcrow/signals/IntProp;Lcrow/runtime/UiScope;ILjava/lang/Object;)V
+	public static final fun DropdownMenuItem (Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function0;Lcrow/ui/Modifier;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;ZLcrow/material3/MenuItemColors;Lcrow/ui/PaddingValues;Lcrow/style/Interaction;Lcrow/signals/BooleanProp;Lcrow/runtime/UiScope;)V
+	public static synthetic fun DropdownMenuItem$default (Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function0;Lcrow/ui/Modifier;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;ZLcrow/material3/MenuItemColors;Lcrow/ui/PaddingValues;Lcrow/style/Interaction;Lcrow/signals/BooleanProp;Lcrow/runtime/UiScope;ILjava/lang/Object;)V
+}
+
+public final class crow/material3/NavigationBarDefaults {
+	public static final field INSTANCE Lcrow/material3/NavigationBarDefaults;
+	public final fun getContainer ()Lcrow/style/Style;
+	public final fun getHeight-r2nrmko ()F
+	public final fun getIndicator ()Lcrow/style/Style;
+	public final fun getItem ()Lcrow/style/Style;
+	public final fun getLabel ()Lcrow/style/Style;
+}
+
+public final class crow/material3/NavigationBarKt {
+	public static final fun NavigationBar (Lcrow/ui/Modifier;Lcrow/style/Style;ZLcrow/ui/ScrollBehavior;Lkotlin/jvm/functions/Function1;Lcrow/runtime/UiScope;)V
+	public static synthetic fun NavigationBar$default (Lcrow/ui/Modifier;Lcrow/style/Style;ZLcrow/ui/ScrollBehavior;Lkotlin/jvm/functions/Function1;Lcrow/runtime/UiScope;ILjava/lang/Object;)V
+	public static final fun NavigationBarItem (ZLkotlin/jvm/functions/Function0;Lkotlin/jvm/functions/Function1;Lcrow/ui/Modifier;ZLkotlin/jvm/functions/Function1;ZLcrow/style/Interaction;Lcrow/style/Style;Lcrow/style/Style;Lcrow/style/Style;Lcrow/signals/BooleanProp;Lcrow/signals/BooleanProp;Lcrow/runtime/UiScope;)V
+	public static synthetic fun NavigationBarItem$default (ZLkotlin/jvm/functions/Function0;Lkotlin/jvm/functions/Function1;Lcrow/ui/Modifier;ZLkotlin/jvm/functions/Function1;ZLcrow/style/Interaction;Lcrow/style/Style;Lcrow/style/Style;Lcrow/style/Style;Lcrow/signals/BooleanProp;Lcrow/signals/BooleanProp;Lcrow/runtime/UiScope;ILjava/lang/Object;)V
+}
+
+public final class crow/material3/NavigationDrawerItemDefaults {
+	public static final field INSTANCE Lcrow/material3/NavigationDrawerItemDefaults;
+	public final fun getHeight-r2nrmko ()F
+	public final fun getItem ()Lcrow/style/Style;
+	public final fun getItemPadding ()Lcrow/ui/PaddingValues;
+	public final fun getShape ()Lcrow/ui/Shape;
+}
+
+public final class crow/material3/NavigationDrawerKt {
+	public static final fun ModalDrawerSheet-BkkINqY (Lcrow/ui/Modifier;Lcrow/ui/Shape;IIFZLkotlin/jvm/functions/Function1;Lcrow/signals/IntProp;Lcrow/signals/IntProp;Lcrow/runtime/UiScope;)V
+	public static synthetic fun ModalDrawerSheet-BkkINqY$default (Lcrow/ui/Modifier;Lcrow/ui/Shape;IIFZLkotlin/jvm/functions/Function1;Lcrow/signals/IntProp;Lcrow/signals/IntProp;Lcrow/runtime/UiScope;ILjava/lang/Object;)V
+	public static final fun ModalNavigationDrawer (Lkotlin/jvm/functions/Function1;Lcrow/ui/Modifier;Lcrow/material3/DrawerState;ZILkotlin/jvm/functions/Function1;Lcrow/signals/IntProp;Lcrow/runtime/UiScope;)V
+	public static synthetic fun ModalNavigationDrawer$default (Lkotlin/jvm/functions/Function1;Lcrow/ui/Modifier;Lcrow/material3/DrawerState;ZILkotlin/jvm/functions/Function1;Lcrow/signals/IntProp;Lcrow/runtime/UiScope;ILjava/lang/Object;)V
+	public static final fun NavigationDrawerItem (Lkotlin/jvm/functions/Function1;ZLkotlin/jvm/functions/Function0;Lcrow/ui/Modifier;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;ZLcrow/style/Interaction;Lcrow/style/Style;Lcrow/signals/BooleanProp;Lcrow/signals/BooleanProp;Lcrow/runtime/UiScope;)V
+	public static synthetic fun NavigationDrawerItem$default (Lkotlin/jvm/functions/Function1;ZLkotlin/jvm/functions/Function0;Lcrow/ui/Modifier;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;ZLcrow/style/Interaction;Lcrow/style/Style;Lcrow/signals/BooleanProp;Lcrow/signals/BooleanProp;Lcrow/runtime/UiScope;ILjava/lang/Object;)V
+	public static final fun PermanentDrawerSheet-BkkINqY (Lcrow/ui/Modifier;Lcrow/ui/Shape;IIFZLkotlin/jvm/functions/Function1;Lcrow/signals/IntProp;Lcrow/signals/IntProp;Lcrow/runtime/UiScope;)V
+	public static synthetic fun PermanentDrawerSheet-BkkINqY$default (Lcrow/ui/Modifier;Lcrow/ui/Shape;IIFZLkotlin/jvm/functions/Function1;Lcrow/signals/IntProp;Lcrow/signals/IntProp;Lcrow/runtime/UiScope;ILjava/lang/Object;)V
+	public static final fun PermanentNavigationDrawer (Lkotlin/jvm/functions/Function1;Lcrow/ui/Modifier;Lkotlin/jvm/functions/Function1;Lcrow/runtime/UiScope;)V
+	public static synthetic fun PermanentNavigationDrawer$default (Lkotlin/jvm/functions/Function1;Lcrow/ui/Modifier;Lkotlin/jvm/functions/Function1;Lcrow/runtime/UiScope;ILjava/lang/Object;)V
+	public static final fun rememberDrawerState (Lcrow/material3/DrawerValue;Lkotlin/jvm/functions/Function1;)Lcrow/material3/DrawerState;
+	public static synthetic fun rememberDrawerState$default (Lcrow/material3/DrawerValue;Lkotlin/jvm/functions/Function1;ILjava/lang/Object;)Lcrow/material3/DrawerState;
+}
+
+public final class crow/material3/NavigationRailDefaults {
+	public static final field INSTANCE Lcrow/material3/NavigationRailDefaults;
+	public final fun getContainerColor ()I
+	public final fun getIndicator ()Lcrow/style/Style;
+	public final fun getIndicatorHeight-r2nrmko ()F
+	public final fun getIndicatorWidth-r2nrmko ()F
+	public final fun getItem ()Lcrow/style/Style;
+	public final fun getItemHeight-r2nrmko ()F
+	public final fun getLabel ()Lcrow/style/Style;
+	public final fun getWidth-r2nrmko ()F
+}
+
+public final class crow/material3/NavigationRailKt {
+	public static final fun NavigationRail (Lcrow/ui/Modifier;IILkotlin/jvm/functions/Function1;ZLkotlin/jvm/functions/Function1;Lcrow/signals/IntProp;Lcrow/signals/IntProp;Lcrow/runtime/UiScope;)V
+	public static synthetic fun NavigationRail$default (Lcrow/ui/Modifier;IILkotlin/jvm/functions/Function1;ZLkotlin/jvm/functions/Function1;Lcrow/signals/IntProp;Lcrow/signals/IntProp;Lcrow/runtime/UiScope;ILjava/lang/Object;)V
+	public static final fun NavigationRailItem (ZLkotlin/jvm/functions/Function0;Lkotlin/jvm/functions/Function1;Lcrow/ui/Modifier;ZLkotlin/jvm/functions/Function1;ZLcrow/style/Interaction;Lcrow/style/Style;Lcrow/style/Style;Lcrow/style/Style;Lcrow/signals/BooleanProp;Lcrow/signals/BooleanProp;Lcrow/runtime/UiScope;)V
+	public static synthetic fun NavigationRailItem$default (ZLkotlin/jvm/functions/Function0;Lkotlin/jvm/functions/Function1;Lcrow/ui/Modifier;ZLkotlin/jvm/functions/Function1;ZLcrow/style/Interaction;Lcrow/style/Style;Lcrow/style/Style;Lcrow/style/Style;Lcrow/signals/BooleanProp;Lcrow/signals/BooleanProp;Lcrow/runtime/UiScope;ILjava/lang/Object;)V
+}
+
+public final class crow/material3/NavigationSuiteKt {
+	public static final fun NavigationSuiteScaffold (Lkotlin/jvm/functions/Function2;Lcrow/material3/NavigationSuiteType;Lcrow/ui/Modifier;IIZLkotlin/jvm/functions/Function1;Lcrow/signals/Prop;Lcrow/signals/IntProp;Lcrow/signals/IntProp;Lcrow/runtime/UiScope;)V
+	public static synthetic fun NavigationSuiteScaffold$default (Lkotlin/jvm/functions/Function2;Lcrow/material3/NavigationSuiteType;Lcrow/ui/Modifier;IIZLkotlin/jvm/functions/Function1;Lcrow/signals/Prop;Lcrow/signals/IntProp;Lcrow/signals/IntProp;Lcrow/runtime/UiScope;ILjava/lang/Object;)V
+}
+
+public final class crow/material3/NavigationSuiteScaffoldDefaults {
+	public static final field INSTANCE Lcrow/material3/NavigationSuiteScaffoldDefaults;
+	public final fun calculateFromSizeClass (Lcrow/material3/WindowWidthSizeClass;)Lcrow/material3/NavigationSuiteType;
+	public final fun calculateLayoutType-nihZgGQ (F)Lcrow/material3/NavigationSuiteType;
+	public final fun getContainerColor ()I
+	public final fun getContentColor ()I
+}
+
+public final class crow/material3/NavigationSuiteScope {
+	public final fun item (ZLkotlin/jvm/functions/Function0;Lkotlin/jvm/functions/Function1;Lcrow/ui/Modifier;ZLkotlin/jvm/functions/Function1;ZLkotlin/jvm/functions/Function1;Lcrow/signals/BooleanProp;Lcrow/signals/BooleanProp;Lcrow/runtime/UiScope;)V
+	public static synthetic fun item$default (Lcrow/material3/NavigationSuiteScope;ZLkotlin/jvm/functions/Function0;Lkotlin/jvm/functions/Function1;Lcrow/ui/Modifier;ZLkotlin/jvm/functions/Function1;ZLkotlin/jvm/functions/Function1;Lcrow/signals/BooleanProp;Lcrow/signals/BooleanProp;Lcrow/runtime/UiScope;ILjava/lang/Object;)V
+}
+
+public final class crow/material3/NavigationSuiteType : java/lang/Enum {
+	public static final field NavigationBar Lcrow/material3/NavigationSuiteType;
+	public static final field NavigationDrawer Lcrow/material3/NavigationSuiteType;
+	public static final field NavigationRail Lcrow/material3/NavigationSuiteType;
+	public static final field None Lcrow/material3/NavigationSuiteType;
+	public static fun getEntries ()Lkotlin/enums/EnumEntries;
+	public static fun valueOf (Ljava/lang/String;)Lcrow/material3/NavigationSuiteType;
+	public static fun values ()[Lcrow/material3/NavigationSuiteType;
+}
+
+public abstract interface class crow/material3/NotificationBannerData {
+	public abstract fun dismiss ()V
+	public abstract fun getId ()J
+	public abstract fun getVisuals ()Lcrow/material3/NotificationBannerVisuals;
+	public abstract fun performAction ()V
+}
+
+public final class crow/material3/NotificationBannerDefaults {
+	public static final field INSTANCE Lcrow/material3/NotificationBannerDefaults;
+	public static final field MaxVisible I
+	public final fun getActionButtonStyle ()Lcrow/style/Style;
+	public final fun getActionColor ()I
+	public final fun getContainerColor ()I
+	public final fun getContentColor ()I
+	public final fun getSecondaryContentColor ()I
+	public final fun getShape ()Lcrow/ui/Shape;
+}
+
+public final class crow/material3/NotificationBannerDuration : java/lang/Enum {
+	public static final field Indefinite Lcrow/material3/NotificationBannerDuration;
+	public static final field Long Lcrow/material3/NotificationBannerDuration;
+	public static final field Short Lcrow/material3/NotificationBannerDuration;
+	public static fun getEntries ()Lkotlin/enums/EnumEntries;
+	public static fun valueOf (Ljava/lang/String;)Lcrow/material3/NotificationBannerDuration;
+	public static fun values ()[Lcrow/material3/NotificationBannerDuration;
+}
+
+public final class crow/material3/NotificationBannerHostState {
+	public fun <init> ()V
+	public fun <init> (ILkotlin/jvm/functions/Function2;Lkotlin/jvm/functions/Function2;)V
+	public synthetic fun <init> (ILkotlin/jvm/functions/Function2;Lkotlin/jvm/functions/Function2;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun collapse ()V
+	public final fun dismissAll ()V
+	public final fun getBanners ()Lcrow/signals/Read;
+	public final fun getMaxVisible ()I
+	public final fun getVisibleBanners ()Ljava/util/List;
+	public final fun isExpanded ()Z
+	public final fun showBanner (Lcrow/material3/NotificationBannerVisuals;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public final fun showBanner (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Lcrow/material3/NotificationBannerDuration;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public static synthetic fun showBanner$default (Lcrow/material3/NotificationBannerHostState;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Lcrow/material3/NotificationBannerDuration;Lkotlin/coroutines/Continuation;ILjava/lang/Object;)Ljava/lang/Object;
+	public final fun toggleExpanded ()V
+}
+
+public final class crow/material3/NotificationBannerResult : java/lang/Enum {
+	public static final field ActionPerformed Lcrow/material3/NotificationBannerResult;
+	public static final field Dismissed Lcrow/material3/NotificationBannerResult;
+	public static fun getEntries ()Lkotlin/enums/EnumEntries;
+	public static fun valueOf (Ljava/lang/String;)Lcrow/material3/NotificationBannerResult;
+	public static fun values ()[Lcrow/material3/NotificationBannerResult;
+}
+
+public abstract interface class crow/material3/NotificationBannerVisuals {
+	public abstract fun getActionLabel ()Ljava/lang/String;
+	public abstract fun getDetail ()Ljava/lang/String;
+	public abstract fun getDuration ()Lcrow/material3/NotificationBannerDuration;
+	public abstract fun getMessage ()Ljava/lang/String;
+	public abstract fun getTitle ()Ljava/lang/String;
+}
+
+public final class crow/material3/ProgressIndicatorDefaults {
+	public static final field INSTANCE Lcrow/material3/ProgressIndicatorDefaults;
+	public final fun getCircularColor ()I
+	public final fun getCircularDeterminateTrackColor ()I
+	public final fun getLinearColor ()I
+	public final fun getLinearIndicatorHeight-r2nrmko ()F
+	public final fun getLinearTrackColor ()I
+	public final fun getLinearTrackShape ()Lcrow/ui/Shape;
+}
+
+public final class crow/material3/ProgressKt {
+	public static final fun CircularProgressIndicator-HsPMcgI (Lkotlin/jvm/functions/Function0;Lcrow/ui/Modifier;IIFLcrow/signals/IntProp;Lcrow/signals/IntProp;Lcrow/runtime/UiScope;)V
+	public static synthetic fun CircularProgressIndicator-HsPMcgI$default (Lkotlin/jvm/functions/Function0;Lcrow/ui/Modifier;IIFLcrow/signals/IntProp;Lcrow/signals/IntProp;Lcrow/runtime/UiScope;ILjava/lang/Object;)V
+	public static final fun CircularProgressIndicator-JGSq3Lc (Lcrow/ui/Modifier;IFLcrow/signals/IntProp;Lcrow/runtime/UiScope;)V
+	public static synthetic fun CircularProgressIndicator-JGSq3Lc$default (Lcrow/ui/Modifier;IFLcrow/signals/IntProp;Lcrow/runtime/UiScope;ILjava/lang/Object;)V
+	public static final fun LinearProgressIndicator-oXMA-jQ (Lcrow/ui/Modifier;IIFLcrow/ui/Shape;Lcrow/signals/IntProp;Lcrow/signals/IntProp;Lcrow/runtime/UiScope;)V
+	public static synthetic fun LinearProgressIndicator-oXMA-jQ$default (Lcrow/ui/Modifier;IIFLcrow/ui/Shape;Lcrow/signals/IntProp;Lcrow/signals/IntProp;Lcrow/runtime/UiScope;ILjava/lang/Object;)V
+	public static final fun LinearProgressIndicator-yq4Bl0I (Lkotlin/jvm/functions/Function0;Lcrow/ui/Modifier;IIFLcrow/ui/Shape;Lcrow/signals/IntProp;Lcrow/signals/IntProp;Lcrow/runtime/UiScope;)V
+	public static synthetic fun LinearProgressIndicator-yq4Bl0I$default (Lkotlin/jvm/functions/Function0;Lcrow/ui/Modifier;IIFLcrow/ui/Shape;Lcrow/signals/IntProp;Lcrow/signals/IntProp;Lcrow/runtime/UiScope;ILjava/lang/Object;)V
+}
+
+public final class crow/material3/PullToRefreshDefaults {
+	public static final field INSTANCE Lcrow/material3/PullToRefreshDefaults;
+	public final fun Indicator-pg5PWIg (Lcrow/ui/PullToRefreshState;ZLcrow/ui/Modifier;IIFFLcrow/signals/BooleanProp;Lcrow/signals/IntProp;Lcrow/signals/IntProp;Lcrow/runtime/UiScope;)V
+	public static synthetic fun Indicator-pg5PWIg$default (Lcrow/material3/PullToRefreshDefaults;Lcrow/ui/PullToRefreshState;ZLcrow/ui/Modifier;IIFFLcrow/signals/BooleanProp;Lcrow/signals/IntProp;Lcrow/signals/IntProp;Lcrow/runtime/UiScope;ILjava/lang/Object;)V
+	public final fun getContainerColor ()I
+	public final fun getElevation-r2nrmko ()F
+	public final fun getIndicatorColor ()I
+	public final fun getIndicatorContainerSize-r2nrmko ()F
+	public final fun getPositionalThreshold-r2nrmko ()F
+	public final fun getSettleSpring ()Lcrow/motion/Spring;
+	public final fun getShape ()Lcrow/ui/Shape;
+}
+
+public final class crow/material3/PullToRefreshKt {
+	public static final fun PullToRefreshBox-CfWGOTU (ZLkotlin/jvm/functions/Function0;Lcrow/ui/Modifier;Lcrow/ui/PullToRefreshState;Lcrow/ui/Alignment;FLkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;Lcrow/signals/BooleanProp;Lcrow/runtime/UiScope;)V
+	public static synthetic fun PullToRefreshBox-CfWGOTU$default (ZLkotlin/jvm/functions/Function0;Lcrow/ui/Modifier;Lcrow/ui/PullToRefreshState;Lcrow/ui/Alignment;FLkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;Lcrow/signals/BooleanProp;Lcrow/runtime/UiScope;ILjava/lang/Object;)V
+}
+
+public final class crow/material3/RadioButtonDefaults {
+	public static final field INSTANCE Lcrow/material3/RadioButtonDefaults;
+	public final fun getDot ()Lcrow/style/Style;
+	public final fun getDotSize-r2nrmko ()F
+	public final fun getRing ()Lcrow/style/Style;
+	public final fun getRingSize-r2nrmko ()F
+	public final fun getStateLayer ()Lcrow/style/Style;
+	public final fun getStrokeWidth-r2nrmko ()F
+	public final fun getTargetSize-r2nrmko ()F
+}
+
+public final class crow/material3/RichTooltipColors {
+	public fun <init> ()V
+	public fun <init> (IIII)V
+	public synthetic fun <init> (IIIIILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getActionContentColor ()I
+	public final fun getContainerColor ()I
+	public final fun getContentColor ()I
+	public final fun getTitleContentColor ()I
+	public fun hashCode ()I
+}
+
+public final class crow/material3/RippleDefaults {
+	public static final field DraggedAlpha F
+	public static final field FadeInDurationSeconds F
+	public static final field FadeOutDurationSeconds F
+	public static final field FocusedAlpha F
+	public static final field HoveredAlpha F
+	public static final field INSTANCE Lcrow/material3/RippleDefaults;
+	public static final field PressedAlpha F
+	public static final field RadiusDurationSeconds F
+	public static final field StateLayerDurationSeconds F
+	public final fun getBoundedExtraRadius-r2nrmko ()F
+}
+
+public final class crow/material3/RippleKt {
+	public static final fun ripple-RQCmiqw (ZFI)Lcrow/ui/Indication;
+	public static synthetic fun ripple-RQCmiqw$default (ZFIILjava/lang/Object;)Lcrow/ui/Indication;
+}
+
+public final class crow/material3/ScaffoldDefaults {
+	public static final field INSTANCE Lcrow/material3/ScaffoldDefaults;
+	public final fun getContainer ()Lcrow/style/Style;
+}
+
+public final class crow/material3/ScaffoldKt {
+	public static final fun Scaffold (Lcrow/ui/Modifier;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;Lcrow/ui/FabPosition;Lkotlin/jvm/functions/Function1;Lcrow/style/Style;Lcrow/ui/ScrollCoordinator;Lkotlin/jvm/functions/Function3;Lcrow/runtime/UiScope;)V
+	public static synthetic fun Scaffold$default (Lcrow/ui/Modifier;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;Lcrow/ui/FabPosition;Lkotlin/jvm/functions/Function1;Lcrow/style/Style;Lcrow/ui/ScrollCoordinator;Lkotlin/jvm/functions/Function3;Lcrow/runtime/UiScope;ILjava/lang/Object;)V
+	public static final fun expandedByScroll ()Z
+}
+
+public final class crow/material3/SegmentedButtonDefaults {
+	public static final field INSTANCE Lcrow/material3/SegmentedButtonDefaults;
+	public final fun ActiveIcon (Lcrow/runtime/UiScope;)V
+	public final fun Icon (ZLkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;Lcrow/signals/BooleanProp;Lcrow/runtime/UiScope;)V
+	public static synthetic fun Icon$default (Lcrow/material3/SegmentedButtonDefaults;ZLkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;Lcrow/signals/BooleanProp;Lcrow/runtime/UiScope;ILjava/lang/Object;)V
+	public final fun getBaseShape ()Lcrow/ui/Shape;
+	public final fun getBorderWidth-r2nrmko ()F
+	public final fun getHeight-r2nrmko ()F
+	public final fun getIconSize-r2nrmko ()F
+	public final fun getItem ()Lcrow/style/Style;
+	public final fun itemShape (IILcrow/ui/Shape;)Lcrow/ui/Shape;
+	public static synthetic fun itemShape$default (Lcrow/material3/SegmentedButtonDefaults;IILcrow/ui/Shape;ILjava/lang/Object;)Lcrow/ui/Shape;
+}
+
+public final class crow/material3/SegmentedButtonsKt {
+	public static final fun MultiChoiceSegmentedButtonRow (Lcrow/ui/Modifier;Lkotlin/jvm/functions/Function1;Lcrow/runtime/UiScope;)V
+	public static synthetic fun MultiChoiceSegmentedButtonRow$default (Lcrow/ui/Modifier;Lkotlin/jvm/functions/Function1;Lcrow/runtime/UiScope;ILjava/lang/Object;)V
+	public static final fun SegmentedButton (ZLkotlin/jvm/functions/Function0;Lcrow/ui/Shape;Lcrow/ui/Modifier;ZLcrow/style/Style;Lcrow/style/Interaction;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;Lcrow/signals/BooleanProp;Lcrow/signals/BooleanProp;Lcrow/runtime/UiScope;)V
+	public static final fun SegmentedButton (ZLkotlin/jvm/functions/Function1;Lcrow/ui/Shape;Lcrow/ui/Modifier;ZLcrow/style/Style;Lcrow/style/Interaction;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;Lcrow/signals/BooleanProp;Lcrow/signals/BooleanProp;Lcrow/runtime/UiScope;)V
+	public static synthetic fun SegmentedButton$default (ZLkotlin/jvm/functions/Function0;Lcrow/ui/Shape;Lcrow/ui/Modifier;ZLcrow/style/Style;Lcrow/style/Interaction;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;Lcrow/signals/BooleanProp;Lcrow/signals/BooleanProp;Lcrow/runtime/UiScope;ILjava/lang/Object;)V
+	public static synthetic fun SegmentedButton$default (ZLkotlin/jvm/functions/Function1;Lcrow/ui/Shape;Lcrow/ui/Modifier;ZLcrow/style/Style;Lcrow/style/Interaction;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;Lcrow/signals/BooleanProp;Lcrow/signals/BooleanProp;Lcrow/runtime/UiScope;ILjava/lang/Object;)V
+	public static final fun SingleChoiceSegmentedButtonRow (Lcrow/ui/Modifier;Lkotlin/jvm/functions/Function1;Lcrow/runtime/UiScope;)V
+	public static synthetic fun SingleChoiceSegmentedButtonRow$default (Lcrow/ui/Modifier;Lkotlin/jvm/functions/Function1;Lcrow/runtime/UiScope;ILjava/lang/Object;)V
+}
+
+public final class crow/material3/SelectionKt {
+	public static final fun Checkbox (ZLkotlin/jvm/functions/Function1;Lcrow/ui/Modifier;ZLcrow/style/Style;Lcrow/style/Style;Lcrow/style/Interaction;Lcrow/signals/BooleanProp;Lcrow/signals/BooleanProp;Lcrow/runtime/UiScope;)V
+	public static synthetic fun Checkbox$default (ZLkotlin/jvm/functions/Function1;Lcrow/ui/Modifier;ZLcrow/style/Style;Lcrow/style/Style;Lcrow/style/Interaction;Lcrow/signals/BooleanProp;Lcrow/signals/BooleanProp;Lcrow/runtime/UiScope;ILjava/lang/Object;)V
+	public static final fun RadioButton (ZLkotlin/jvm/functions/Function0;Lcrow/ui/Modifier;ZLcrow/style/Style;Lcrow/style/Style;Lcrow/style/Style;Lcrow/style/Interaction;Lcrow/signals/BooleanProp;Lcrow/signals/BooleanProp;Lcrow/runtime/UiScope;)V
+	public static synthetic fun RadioButton$default (ZLkotlin/jvm/functions/Function0;Lcrow/ui/Modifier;ZLcrow/style/Style;Lcrow/style/Style;Lcrow/style/Style;Lcrow/style/Interaction;Lcrow/signals/BooleanProp;Lcrow/signals/BooleanProp;Lcrow/runtime/UiScope;ILjava/lang/Object;)V
+}
+
+public final class crow/material3/Shapes {
+	public fun <init> ()V
+	public fun <init> (Lcrow/ui/Shape;Lcrow/ui/Shape;Lcrow/ui/Shape;Lcrow/ui/Shape;Lcrow/ui/Shape;Lcrow/ui/Shape;)V
+	public synthetic fun <init> (Lcrow/ui/Shape;Lcrow/ui/Shape;Lcrow/ui/Shape;Lcrow/ui/Shape;Lcrow/ui/Shape;Lcrow/ui/Shape;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun getExtraLarge ()Lcrow/ui/Shape;
+	public final fun getExtraSmall ()Lcrow/ui/Shape;
+	public final fun getFull ()Lcrow/ui/Shape;
+	public final fun getLarge ()Lcrow/ui/Shape;
+	public final fun getMedium ()Lcrow/ui/Shape;
+	public final fun getSmall ()Lcrow/ui/Shape;
+}
+
+public final class crow/material3/SliderColors {
+	public fun <init> ()V
+	public fun <init> (IIIIIIIIII)V
+	public synthetic fun <init> (IIIIIIIIIIILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun copy (IIIIIIIIII)Lcrow/material3/SliderColors;
+	public static synthetic fun copy$default (Lcrow/material3/SliderColors;IIIIIIIIIIILjava/lang/Object;)Lcrow/material3/SliderColors;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getActiveTickColor ()I
+	public final fun getActiveTrackColor ()I
+	public final fun getDisabledActiveTickColor ()I
+	public final fun getDisabledActiveTrackColor ()I
+	public final fun getDisabledInactiveTickColor ()I
+	public final fun getDisabledInactiveTrackColor ()I
+	public final fun getDisabledThumbColor ()I
+	public final fun getInactiveTickColor ()I
+	public final fun getInactiveTrackColor ()I
+	public final fun getThumbColor ()I
+	public fun hashCode ()I
+}
+
+public final class crow/material3/SliderDefaults {
+	public static final field INSTANCE Lcrow/material3/SliderDefaults;
+	public final fun colors (IIIIIIIIII)Lcrow/material3/SliderColors;
+	public static synthetic fun colors$default (Lcrow/material3/SliderDefaults;IIIIIIIIIIILjava/lang/Object;)Lcrow/material3/SliderColors;
+	public final fun getStopIndicatorSize-r2nrmko ()F
+	public final fun getThumbHeight-r2nrmko ()F
+	public final fun getThumbPressedWidth-r2nrmko ()F
+	public final fun getThumbTrackGapSize-r2nrmko ()F
+	public final fun getThumbWidth-r2nrmko ()F
+	public final fun getTrackHeight-r2nrmko ()F
+	public final fun getTrackInsideCornerSize-r2nrmko ()F
+	public final fun getValueLabelGap-r2nrmko ()F
+	public final fun getValueLabelMinSize-r2nrmko ()F
+}
+
+public final class crow/material3/SlidersKt {
+	public static final fun RangeSlider (Lkotlin/ranges/ClosedFloatingPointRange;Lkotlin/jvm/functions/Function1;Lcrow/ui/Modifier;ZLkotlin/ranges/ClosedFloatingPointRange;ILkotlin/jvm/functions/Function0;Lcrow/style/Interaction;Lcrow/style/Interaction;Lcrow/material3/SliderColors;Lkotlin/jvm/functions/Function1;Ljava/lang/String;Ljava/lang/String;Lcrow/signals/Prop;Lcrow/signals/BooleanProp;Lcrow/runtime/UiScope;)V
+	public static synthetic fun RangeSlider$default (Lkotlin/ranges/ClosedFloatingPointRange;Lkotlin/jvm/functions/Function1;Lcrow/ui/Modifier;ZLkotlin/ranges/ClosedFloatingPointRange;ILkotlin/jvm/functions/Function0;Lcrow/style/Interaction;Lcrow/style/Interaction;Lcrow/material3/SliderColors;Lkotlin/jvm/functions/Function1;Ljava/lang/String;Ljava/lang/String;Lcrow/signals/Prop;Lcrow/signals/BooleanProp;Lcrow/runtime/UiScope;ILjava/lang/Object;)V
+	public static final fun Slider (FLkotlin/jvm/functions/Function1;Lcrow/ui/Modifier;ZLkotlin/ranges/ClosedFloatingPointRange;ILkotlin/jvm/functions/Function0;Lcrow/style/Interaction;Lcrow/material3/SliderColors;Lkotlin/jvm/functions/Function1;Lcrow/signals/FloatProp;Lcrow/signals/BooleanProp;Lcrow/runtime/UiScope;)V
+	public static synthetic fun Slider$default (FLkotlin/jvm/functions/Function1;Lcrow/ui/Modifier;ZLkotlin/ranges/ClosedFloatingPointRange;ILkotlin/jvm/functions/Function0;Lcrow/style/Interaction;Lcrow/material3/SliderColors;Lkotlin/jvm/functions/Function1;Lcrow/signals/FloatProp;Lcrow/signals/BooleanProp;Lcrow/runtime/UiScope;ILjava/lang/Object;)V
+}
+
+public abstract interface class crow/material3/SnackbarData {
+	public abstract fun dismiss ()V
+	public abstract fun getVisuals ()Lcrow/material3/SnackbarVisuals;
+	public abstract fun performAction ()V
+}
+
+public final class crow/material3/SnackbarDefaults {
+	public static final field INSTANCE Lcrow/material3/SnackbarDefaults;
+	public final fun getActionButtonStyle ()Lcrow/style/Style;
+	public final fun getActionColor ()I
+	public final fun getActionContentColor ()I
+	public final fun getColor ()I
+	public final fun getContentColor ()I
+	public final fun getDismissActionContentColor ()I
+	public final fun getShape ()Lcrow/ui/Shape;
+}
+
+public final class crow/material3/SnackbarDuration : java/lang/Enum {
+	public static final field Indefinite Lcrow/material3/SnackbarDuration;
+	public static final field Long Lcrow/material3/SnackbarDuration;
+	public static final field Short Lcrow/material3/SnackbarDuration;
+	public static fun getEntries ()Lkotlin/enums/EnumEntries;
+	public static fun valueOf (Ljava/lang/String;)Lcrow/material3/SnackbarDuration;
+	public static fun values ()[Lcrow/material3/SnackbarDuration;
+}
+
+public final class crow/material3/SnackbarHostState {
+	public fun <init> ()V
+	public fun <init> (Lkotlin/jvm/functions/Function2;Lkotlin/jvm/functions/Function2;)V
+	public synthetic fun <init> (Lkotlin/jvm/functions/Function2;Lkotlin/jvm/functions/Function2;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun getCurrentSnackbarData ()Lcrow/material3/SnackbarData;
+	public final fun showSnackbar (Lcrow/material3/SnackbarVisuals;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public final fun showSnackbar (Ljava/lang/String;Ljava/lang/String;ZLcrow/material3/SnackbarDuration;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public static synthetic fun showSnackbar$default (Lcrow/material3/SnackbarHostState;Ljava/lang/String;Ljava/lang/String;ZLcrow/material3/SnackbarDuration;Lkotlin/coroutines/Continuation;ILjava/lang/Object;)Ljava/lang/Object;
+}
+
+public final class crow/material3/SnackbarKt {
+	public static final fun Snackbar (Lcrow/material3/SnackbarData;Lcrow/ui/Modifier;ZLcrow/ui/Shape;IIIIILcrow/signals/Prop;Lcrow/signals/IntProp;Lcrow/signals/IntProp;Lcrow/signals/IntProp;Lcrow/signals/IntProp;Lcrow/signals/IntProp;Lcrow/runtime/UiScope;)V
+	public static final fun Snackbar (Lcrow/ui/Modifier;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;ZLcrow/ui/Shape;IIIILkotlin/jvm/functions/Function1;Lcrow/signals/IntProp;Lcrow/signals/IntProp;Lcrow/signals/IntProp;Lcrow/signals/IntProp;Lcrow/runtime/UiScope;)V
+	public static synthetic fun Snackbar$default (Lcrow/material3/SnackbarData;Lcrow/ui/Modifier;ZLcrow/ui/Shape;IIIIILcrow/signals/Prop;Lcrow/signals/IntProp;Lcrow/signals/IntProp;Lcrow/signals/IntProp;Lcrow/signals/IntProp;Lcrow/signals/IntProp;Lcrow/runtime/UiScope;ILjava/lang/Object;)V
+	public static synthetic fun Snackbar$default (Lcrow/ui/Modifier;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;ZLcrow/ui/Shape;IIIILkotlin/jvm/functions/Function1;Lcrow/signals/IntProp;Lcrow/signals/IntProp;Lcrow/signals/IntProp;Lcrow/signals/IntProp;Lcrow/runtime/UiScope;ILjava/lang/Object;)V
+	public static final fun SnackbarHost (Lcrow/material3/SnackbarHostState;Lcrow/ui/Modifier;ZLkotlin/jvm/functions/Function3;Lcrow/runtime/UiScope;)V
+	public static synthetic fun SnackbarHost$default (Lcrow/material3/SnackbarHostState;Lcrow/ui/Modifier;ZLkotlin/jvm/functions/Function3;Lcrow/runtime/UiScope;ILjava/lang/Object;)V
+}
+
+public final class crow/material3/SnackbarResult : java/lang/Enum {
+	public static final field ActionPerformed Lcrow/material3/SnackbarResult;
+	public static final field Dismissed Lcrow/material3/SnackbarResult;
+	public static fun getEntries ()Lkotlin/enums/EnumEntries;
+	public static fun valueOf (Ljava/lang/String;)Lcrow/material3/SnackbarResult;
+	public static fun values ()[Lcrow/material3/SnackbarResult;
+}
+
+public abstract interface class crow/material3/SnackbarVisuals {
+	public abstract fun getActionLabel ()Ljava/lang/String;
+	public abstract fun getDuration ()Lcrow/material3/SnackbarDuration;
+	public abstract fun getMessage ()Ljava/lang/String;
+	public abstract fun getWithDismissAction ()Z
+}
+
+public final class crow/material3/SurfaceKt {
+	public static final fun HorizontalDivider-UO7HKSI (Lcrow/ui/Modifier;FILcrow/signals/IntProp;Lcrow/runtime/UiScope;)V
+	public static synthetic fun HorizontalDivider-UO7HKSI$default (Lcrow/ui/Modifier;FILcrow/signals/IntProp;Lcrow/runtime/UiScope;ILjava/lang/Object;)V
+	public static final fun Surface--FE-KEU (Lcrow/ui/Modifier;Lcrow/ui/Shape;IIFFLkotlin/jvm/functions/Function1;Lcrow/signals/IntProp;Lcrow/signals/IntProp;Lcrow/runtime/UiScope;)V
+	public static synthetic fun Surface--FE-KEU$default (Lcrow/ui/Modifier;Lcrow/ui/Shape;IIFFLkotlin/jvm/functions/Function1;Lcrow/signals/IntProp;Lcrow/signals/IntProp;Lcrow/runtime/UiScope;ILjava/lang/Object;)V
+	public static final fun contentColorFor (Lcrow/material3/ColorScheme;I)I
+	public static final fun surfaceColorAtElevation-0itaOwA (Lcrow/material3/ColorScheme;F)I
+}
+
+public final class crow/material3/SwitchDefaults {
+	public static final field INSTANCE Lcrow/material3/SwitchDefaults;
+	public final fun getThumb ()Lcrow/style/Style;
+	public final fun getTrack ()Lcrow/style/Style;
+}
+
+public final class crow/material3/SwitchKt {
+	public static final fun Switch (ZLkotlin/jvm/functions/Function1;Lcrow/ui/Modifier;ZLcrow/style/Interaction;Lcrow/signals/BooleanProp;Lcrow/signals/BooleanProp;Lcrow/runtime/UiScope;)V
+	public static synthetic fun Switch$default (ZLkotlin/jvm/functions/Function1;Lcrow/ui/Modifier;ZLcrow/style/Interaction;Lcrow/signals/BooleanProp;Lcrow/signals/BooleanProp;Lcrow/runtime/UiScope;ILjava/lang/Object;)V
+}
+
+public final class crow/material3/TabRowDefaults {
+	public static final field INSTANCE Lcrow/material3/TabRowDefaults;
+	public final fun getPrimaryContainerColor ()I
+	public final fun getPrimaryContentColor ()I
+	public final fun getPrimaryIndicatorHeight-r2nrmko ()F
+	public final fun getPrimaryIndicatorMinWidth-r2nrmko ()F
+	public final fun getPrimaryIndicatorShape ()Lcrow/ui/Shape;
+	public final fun getPrimaryTab ()Lcrow/style/Style;
+	public final fun getScrollableEdgePadding-r2nrmko ()F
+	public final fun getScrollableTabMinWidth-r2nrmko ()F
+	public final fun getSecondaryContainerColor ()I
+	public final fun getSecondaryContentColor ()I
+	public final fun getSecondaryIndicatorHeight-r2nrmko ()F
+	public final fun getSecondaryTab ()Lcrow/style/Style;
+	public final fun getTabHeight-r2nrmko ()F
+	public final fun getTabWithIconHeight-r2nrmko ()F
+}
+
+public final class crow/material3/TabsKt {
+	public static final fun PrimaryTabRow (ILcrow/ui/Modifier;IIILkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;Lcrow/signals/IntProp;Lcrow/signals/IntProp;Lcrow/signals/IntProp;Lcrow/signals/IntProp;Lcrow/runtime/UiScope;)V
+	public static synthetic fun PrimaryTabRow$default (ILcrow/ui/Modifier;IIILkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;Lcrow/signals/IntProp;Lcrow/signals/IntProp;Lcrow/signals/IntProp;Lcrow/signals/IntProp;Lcrow/runtime/UiScope;ILjava/lang/Object;)V
+	public static final fun ScrollableTabRow-V85sZBU (ILcrow/ui/Modifier;IIIFFZLcrow/ui/ScrollState;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;Lcrow/signals/IntProp;Lcrow/signals/IntProp;Lcrow/signals/IntProp;Lcrow/signals/IntProp;Lcrow/runtime/UiScope;)V
+	public static synthetic fun ScrollableTabRow-V85sZBU$default (ILcrow/ui/Modifier;IIIFFZLcrow/ui/ScrollState;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;Lcrow/signals/IntProp;Lcrow/signals/IntProp;Lcrow/signals/IntProp;Lcrow/signals/IntProp;Lcrow/runtime/UiScope;ILjava/lang/Object;)V
+	public static final fun SecondaryTabRow (ILcrow/ui/Modifier;IIILkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;Lcrow/signals/IntProp;Lcrow/signals/IntProp;Lcrow/signals/IntProp;Lcrow/signals/IntProp;Lcrow/runtime/UiScope;)V
+	public static synthetic fun SecondaryTabRow$default (ILcrow/ui/Modifier;IIILkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;Lcrow/signals/IntProp;Lcrow/signals/IntProp;Lcrow/signals/IntProp;Lcrow/signals/IntProp;Lcrow/runtime/UiScope;ILjava/lang/Object;)V
+	public static final fun Tab (ZLkotlin/jvm/functions/Function0;Lcrow/ui/Modifier;ZLkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;Lcrow/style/Style;Lcrow/style/Interaction;Lcrow/signals/BooleanProp;Lcrow/signals/BooleanProp;Lcrow/runtime/UiScope;)V
+	public static synthetic fun Tab$default (ZLkotlin/jvm/functions/Function0;Lcrow/ui/Modifier;ZLkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;Lcrow/style/Style;Lcrow/style/Interaction;Lcrow/signals/BooleanProp;Lcrow/signals/BooleanProp;Lcrow/runtime/UiScope;ILjava/lang/Object;)V
+}
+
+public final class crow/material3/TextFieldDefaults {
+	public static final field INSTANCE Lcrow/material3/TextFieldDefaults;
+	public final fun getFilledContainer ()Lcrow/style/Style;
+	public final fun getFilledIndicator ()Lcrow/style/Style;
+	public final fun getFilledShape ()Lcrow/ui/Shape;
+	public final fun getMinHeight-r2nrmko ()F
+	public final fun getOutlinedContainer ()Lcrow/style/Style;
+	public final fun getOutlinedShape ()Lcrow/ui/Shape;
+}
+
+public final class crow/material3/TextFieldsKt {
+	public static final fun OutlinedTextField (Lcrow/runtime/TextState;Lcrow/ui/Modifier;ZLcrow/ui/TextStyle;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;ZLcrow/ui/KeyboardOptions;ZLkotlin/jvm/functions/Function1;Lcrow/runtime/OutputTransformation;Lcrow/style/Interaction;Lcrow/style/Style;Lcrow/signals/BooleanProp;Lcrow/signals/Prop;Lcrow/signals/BooleanProp;Lcrow/runtime/UiScope;)V
+	public static final fun OutlinedTextField (Lcrow/signals/Signal;Lcrow/ui/Modifier;ZLcrow/ui/TextStyle;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;ZLcrow/ui/KeyboardOptions;ZLkotlin/jvm/functions/Function1;Lcrow/runtime/OutputTransformation;Lcrow/style/Interaction;Lcrow/style/Style;Lcrow/signals/BooleanProp;Lcrow/signals/Prop;Lcrow/signals/BooleanProp;Lcrow/runtime/UiScope;)V
+	public static synthetic fun OutlinedTextField$default (Lcrow/runtime/TextState;Lcrow/ui/Modifier;ZLcrow/ui/TextStyle;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;ZLcrow/ui/KeyboardOptions;ZLkotlin/jvm/functions/Function1;Lcrow/runtime/OutputTransformation;Lcrow/style/Interaction;Lcrow/style/Style;Lcrow/signals/BooleanProp;Lcrow/signals/Prop;Lcrow/signals/BooleanProp;Lcrow/runtime/UiScope;ILjava/lang/Object;)V
+	public static synthetic fun OutlinedTextField$default (Lcrow/signals/Signal;Lcrow/ui/Modifier;ZLcrow/ui/TextStyle;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;ZLcrow/ui/KeyboardOptions;ZLkotlin/jvm/functions/Function1;Lcrow/runtime/OutputTransformation;Lcrow/style/Interaction;Lcrow/style/Style;Lcrow/signals/BooleanProp;Lcrow/signals/Prop;Lcrow/signals/BooleanProp;Lcrow/runtime/UiScope;ILjava/lang/Object;)V
+	public static final fun TextField (Lcrow/runtime/TextState;Lcrow/ui/Modifier;ZLcrow/ui/TextStyle;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;ZLcrow/ui/KeyboardOptions;ZLkotlin/jvm/functions/Function1;Lcrow/runtime/OutputTransformation;Lcrow/style/Interaction;Lcrow/style/Style;Lcrow/style/Style;Lcrow/signals/BooleanProp;Lcrow/signals/Prop;Lcrow/signals/BooleanProp;Lcrow/runtime/UiScope;)V
+	public static final fun TextField (Lcrow/signals/Signal;Lcrow/ui/Modifier;ZLcrow/ui/TextStyle;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;ZLcrow/ui/KeyboardOptions;ZLkotlin/jvm/functions/Function1;Lcrow/runtime/OutputTransformation;Lcrow/style/Interaction;Lcrow/style/Style;Lcrow/style/Style;Lcrow/signals/BooleanProp;Lcrow/signals/Prop;Lcrow/signals/BooleanProp;Lcrow/runtime/UiScope;)V
+	public static synthetic fun TextField$default (Lcrow/runtime/TextState;Lcrow/ui/Modifier;ZLcrow/ui/TextStyle;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;ZLcrow/ui/KeyboardOptions;ZLkotlin/jvm/functions/Function1;Lcrow/runtime/OutputTransformation;Lcrow/style/Interaction;Lcrow/style/Style;Lcrow/style/Style;Lcrow/signals/BooleanProp;Lcrow/signals/Prop;Lcrow/signals/BooleanProp;Lcrow/runtime/UiScope;ILjava/lang/Object;)V
+	public static synthetic fun TextField$default (Lcrow/signals/Signal;Lcrow/ui/Modifier;ZLcrow/ui/TextStyle;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;ZLcrow/ui/KeyboardOptions;ZLkotlin/jvm/functions/Function1;Lcrow/runtime/OutputTransformation;Lcrow/style/Interaction;Lcrow/style/Style;Lcrow/style/Style;Lcrow/signals/BooleanProp;Lcrow/signals/Prop;Lcrow/signals/BooleanProp;Lcrow/runtime/UiScope;ILjava/lang/Object;)V
+}
+
+public final class crow/material3/ThemeKt {
+	public static final fun MaterialTheme (Lcrow/material3/ColorScheme;Lcrow/material3/Typography;Lcrow/material3/Shapes;Lcrow/style/MotionScheme;Lkotlin/jvm/functions/Function1;Lcrow/signals/Prop;Lcrow/signals/Prop;Lcrow/runtime/UiScope;)V
+	public static synthetic fun MaterialTheme$default (Lcrow/material3/ColorScheme;Lcrow/material3/Typography;Lcrow/material3/Shapes;Lcrow/style/MotionScheme;Lkotlin/jvm/functions/Function1;Lcrow/signals/Prop;Lcrow/signals/Prop;Lcrow/runtime/UiScope;ILjava/lang/Object;)V
+	public static final fun darkColorScheme (IIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIII)Lcrow/material3/ColorScheme;
+	public static synthetic fun darkColorScheme$default (IIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIILjava/lang/Object;)Lcrow/material3/ColorScheme;
+	public static final fun lightColorScheme (IIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIII)Lcrow/material3/ColorScheme;
+	public static synthetic fun lightColorScheme$default (IIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIILjava/lang/Object;)Lcrow/material3/ColorScheme;
+	public static final fun rememberSystemColorScheme (Lcrow/material3/ColorScheme;Lcrow/material3/ColorScheme;Lcrow/runtime/UiScope;)Lcrow/material3/ColorScheme;
+	public static final fun rememberSystemColorScheme (Lkotlin/jvm/functions/Function0;Lkotlin/jvm/functions/Function0;Lcrow/runtime/UiScope;)Lcrow/material3/ColorScheme;
+	public static synthetic fun rememberSystemColorScheme$default (Lkotlin/jvm/functions/Function0;Lkotlin/jvm/functions/Function0;Lcrow/runtime/UiScope;ILjava/lang/Object;)Lcrow/material3/ColorScheme;
+}
+
+public final class crow/material3/TooltipDefaults {
+	public static final field INSTANCE Lcrow/material3/TooltipDefaults;
+	public static final field PlainTooltipPaneTitle Ljava/lang/String;
+	public static final field RichTooltipPaneTitle Ljava/lang/String;
+	public final fun getPlainTooltipContainerColor ()I
+	public final fun getPlainTooltipContainerShape ()Lcrow/ui/Shape;
+	public final fun getPlainTooltipContentColor ()I
+	public final fun getPlainTooltipHorizontalPadding-r2nrmko ()F
+	public final fun getPlainTooltipMaxWidth-r2nrmko ()F
+	public final fun getPlainTooltipMinHeight-r2nrmko ()F
+	public final fun getPlainTooltipSpacing-r2nrmko ()F
+	public final fun getPlainTooltipVerticalPadding-r2nrmko ()F
+	public final fun getRichTooltipContainerShape ()Lcrow/ui/Shape;
+	public final fun getRichTooltipMaxWidth-r2nrmko ()F
+	public final fun getRichTooltipShadowElevation-r2nrmko ()F
+	public final fun getRichTooltipSpacing-r2nrmko ()F
+	public final fun richTooltipColors (IIII)Lcrow/material3/RichTooltipColors;
+	public static synthetic fun richTooltipColors$default (Lcrow/material3/TooltipDefaults;IIIIILjava/lang/Object;)Lcrow/material3/RichTooltipColors;
+}
+
+public final class crow/material3/TooltipsKt {
+	public static final fun PlainTooltip-BVSCLPc (Lcrow/ui/TooltipState;Lcrow/ui/AnchorRef;Lcrow/ui/Modifier;Lcrow/ui/Shape;IILcrow/ui/PopupSide;Lcrow/ui/PopupAlignment;FLjava/lang/String;Lkotlin/jvm/functions/Function1;Lcrow/signals/IntProp;Lcrow/signals/IntProp;Lcrow/runtime/UiScope;)V
+	public static synthetic fun PlainTooltip-BVSCLPc$default (Lcrow/ui/TooltipState;Lcrow/ui/AnchorRef;Lcrow/ui/Modifier;Lcrow/ui/Shape;IILcrow/ui/PopupSide;Lcrow/ui/PopupAlignment;FLjava/lang/String;Lkotlin/jvm/functions/Function1;Lcrow/signals/IntProp;Lcrow/signals/IntProp;Lcrow/runtime/UiScope;ILjava/lang/Object;)V
+	public static final fun RichTooltip-OmXbZ74 (Lcrow/ui/TooltipState;Lcrow/ui/AnchorRef;Lcrow/ui/Modifier;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;Lcrow/material3/RichTooltipColors;Lcrow/ui/Shape;FFLcrow/ui/PopupSide;Lcrow/ui/PopupAlignment;FZLjava/lang/String;Lkotlin/jvm/functions/Function1;Lcrow/runtime/UiScope;)V
+	public static synthetic fun RichTooltip-OmXbZ74$default (Lcrow/ui/TooltipState;Lcrow/ui/AnchorRef;Lcrow/ui/Modifier;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;Lcrow/material3/RichTooltipColors;Lcrow/ui/Shape;FFLcrow/ui/PopupSide;Lcrow/ui/PopupAlignment;FZLjava/lang/String;Lkotlin/jvm/functions/Function1;Lcrow/runtime/UiScope;ILjava/lang/Object;)V
+	public static final fun richTooltipState-mY9Nd3A (ZZLkotlin/time/Duration;Lcrow/signals/BooleanProp;Lcrow/signals/BooleanProp;Lcrow/signals/Prop;Lcrow/runtime/UiScope;)Lcrow/ui/TooltipState;
+	public static synthetic fun richTooltipState-mY9Nd3A$default (ZZLkotlin/time/Duration;Lcrow/signals/BooleanProp;Lcrow/signals/BooleanProp;Lcrow/signals/Prop;Lcrow/runtime/UiScope;ILjava/lang/Object;)Lcrow/ui/TooltipState;
+}
+
+public final class crow/material3/TopAppBarDefaults {
+	public static final field INSTANCE Lcrow/material3/TopAppBarDefaults;
+	public final fun getActionContent ()Lcrow/style/Style;
+	public final fun getContainer ()Lcrow/style/Style;
+	public final fun getLargeAppBarExpandedHeight-r2nrmko ()F
+	public final fun getLargeTitle ()Lcrow/ui/TextStyle;
+	public final fun getMediumAppBarExpandedHeight-r2nrmko ()F
+	public final fun getTopAppBarExpandedHeight-r2nrmko ()F
+	public final fun scrolledContainer (Lcrow/ui/ScrollBehavior;)Lcrow/style/Style;
+}
+
+public final class crow/material3/Typography {
+	public fun <init> ()V
+	public fun <init> (Lcrow/ui/TextStyle;Lcrow/ui/TextStyle;Lcrow/ui/TextStyle;Lcrow/ui/TextStyle;Lcrow/ui/TextStyle;Lcrow/ui/TextStyle;Lcrow/ui/TextStyle;Lcrow/ui/TextStyle;Lcrow/ui/TextStyle;Lcrow/ui/TextStyle;Lcrow/ui/TextStyle;Lcrow/ui/TextStyle;Lcrow/ui/TextStyle;Lcrow/ui/TextStyle;Lcrow/ui/TextStyle;)V
+	public synthetic fun <init> (Lcrow/ui/TextStyle;Lcrow/ui/TextStyle;Lcrow/ui/TextStyle;Lcrow/ui/TextStyle;Lcrow/ui/TextStyle;Lcrow/ui/TextStyle;Lcrow/ui/TextStyle;Lcrow/ui/TextStyle;Lcrow/ui/TextStyle;Lcrow/ui/TextStyle;Lcrow/ui/TextStyle;Lcrow/ui/TextStyle;Lcrow/ui/TextStyle;Lcrow/ui/TextStyle;Lcrow/ui/TextStyle;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun applyFrom (Lcrow/material3/Typography;)V
+	public final fun getBodyLarge ()Lcrow/ui/TextStyle;
+	public final fun getBodyMedium ()Lcrow/ui/TextStyle;
+	public final fun getBodySmall ()Lcrow/ui/TextStyle;
+	public final fun getDisplayLarge ()Lcrow/ui/TextStyle;
+	public final fun getDisplayMedium ()Lcrow/ui/TextStyle;
+	public final fun getDisplaySmall ()Lcrow/ui/TextStyle;
+	public final fun getHeadlineLarge ()Lcrow/ui/TextStyle;
+	public final fun getHeadlineMedium ()Lcrow/ui/TextStyle;
+	public final fun getHeadlineSmall ()Lcrow/ui/TextStyle;
+	public final fun getLabelLarge ()Lcrow/ui/TextStyle;
+	public final fun getLabelMedium ()Lcrow/ui/TextStyle;
+	public final fun getLabelSmall ()Lcrow/ui/TextStyle;
+	public final fun getTitleLarge ()Lcrow/ui/TextStyle;
+	public final fun getTitleMedium ()Lcrow/ui/TextStyle;
+	public final fun getTitleSmall ()Lcrow/ui/TextStyle;
+}
+
+public final class crow/material3/WindowWidthSizeClass : java/lang/Enum {
+	public static final field Compact Lcrow/material3/WindowWidthSizeClass;
+	public static final field Companion Lcrow/material3/WindowWidthSizeClass$Companion;
+	public static final field Expanded Lcrow/material3/WindowWidthSizeClass;
+	public static final field Medium Lcrow/material3/WindowWidthSizeClass;
+	public static fun getEntries ()Lkotlin/enums/EnumEntries;
+	public static fun valueOf (Ljava/lang/String;)Lcrow/material3/WindowWidthSizeClass;
+	public static fun values ()[Lcrow/material3/WindowWidthSizeClass;
+}
+
+public final class crow/material3/WindowWidthSizeClass$Companion {
+	public final fun fromWidth-nihZgGQ (F)Lcrow/material3/WindowWidthSizeClass;
+	public final fun getCompactMaxWidth-r2nrmko ()F
+	public final fun getMediumMaxWidth-r2nrmko ()F
+}
+

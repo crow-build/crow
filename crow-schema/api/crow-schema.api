@@ -1,0 +1,280 @@
+public abstract interface class crow/schema/AsyncFieldValidator {
+	public abstract fun validate (Ljava/lang/Object;Lkotlin/jvm/functions/Function1;)Lcrow/signals/Disposable;
+}
+
+public final class crow/schema/BooleanSchema : crow/schema/Schema {
+	public final fun mustBeTrue (Ljava/lang/String;)Lcrow/schema/BooleanSchema;
+	public static synthetic fun mustBeTrue$default (Lcrow/schema/BooleanSchema;Ljava/lang/String;ILjava/lang/Object;)Lcrow/schema/BooleanSchema;
+	public synthetic fun safeParse (Ljava/lang/Object;)Lcrow/schema/ParseResult;
+	public fun safeParse (Z)Lcrow/schema/ParseResult;
+}
+
+public final class crow/schema/CoercingSchema {
+	public fun <init> (Lkotlin/jvm/functions/Function1;Lcrow/schema/Schema;)V
+	public final fun parse (Ljava/lang/Object;)Ljava/lang/Object;
+	public final fun safeParse (Ljava/lang/Object;)Lcrow/schema/ParseResult;
+	public final fun then (Lkotlin/jvm/functions/Function1;)Lcrow/schema/CoercingSchema;
+	public final fun toJsonSchema ()Ljava/lang/String;
+}
+
+public final class crow/schema/DoubleSchema : crow/schema/Schema {
+	public final fun max (DLjava/lang/String;)Lcrow/schema/DoubleSchema;
+	public static synthetic fun max$default (Lcrow/schema/DoubleSchema;DLjava/lang/String;ILjava/lang/Object;)Lcrow/schema/DoubleSchema;
+	public final fun min (DLjava/lang/String;)Lcrow/schema/DoubleSchema;
+	public static synthetic fun min$default (Lcrow/schema/DoubleSchema;DLjava/lang/String;ILjava/lang/Object;)Lcrow/schema/DoubleSchema;
+	public final fun positive (Ljava/lang/String;)Lcrow/schema/DoubleSchema;
+	public static synthetic fun positive$default (Lcrow/schema/DoubleSchema;Ljava/lang/String;ILjava/lang/Object;)Lcrow/schema/DoubleSchema;
+	public fun safeParse (D)Lcrow/schema/ParseResult;
+	public synthetic fun safeParse (Ljava/lang/Object;)Lcrow/schema/ParseResult;
+}
+
+public final class crow/schema/EnumSchema : crow/schema/Schema {
+	public synthetic fun decodeSavable$build_crow_crow_schema (Ljava/lang/Object;)Ljava/lang/Object;
+	public synthetic fun encodeSavable$build_crow_crow_schema (Ljava/lang/Object;)Ljava/lang/Object;
+	public final fun parseName (Ljava/lang/String;Z)Lcrow/schema/ParseResult;
+	public static synthetic fun parseName$default (Lcrow/schema/EnumSchema;Ljava/lang/String;ZILjava/lang/Object;)Lcrow/schema/ParseResult;
+	public fun safeParse (Ljava/lang/Enum;)Lcrow/schema/ParseResult;
+	public synthetic fun safeParse (Ljava/lang/Object;)Lcrow/schema/ParseResult;
+}
+
+public final class crow/schema/FieldState {
+	public final fun getDirty ()Lcrow/signals/Read;
+	public final fun getError ()Lcrow/signals/Read;
+	public final fun getIssues ()Lcrow/signals/Read;
+	public final fun getName ()Ljava/lang/String;
+	public final fun getTouched ()Lcrow/signals/Read;
+	public final fun getValid ()Lcrow/signals/Read;
+	public final fun getValidating ()Lcrow/signals/Read;
+	public final fun getValue ()Lcrow/signals/Signal;
+	public final fun onBlur ()V
+	public final fun reset ()V
+	public final fun setExternalError (Ljava/lang/String;)V
+	public final fun setValue (Ljava/lang/Object;)V
+	public final fun touch ()V
+	public final fun validate ()Z
+}
+
+public final class crow/schema/FormState : crow/signals/Disposable {
+	public fun <init> ()V
+	public fun <init> (Lcrow/schema/ValidationMode;)V
+	public synthetic fun <init> (Lcrow/schema/ValidationMode;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun crossField (Ljava/lang/String;Ljava/lang/String;Lkotlin/jvm/functions/Function0;)V
+	public fun dispose ()V
+	public final fun field (Ljava/lang/String;Ljava/lang/Object;Lcrow/schema/Schema;Lcrow/schema/ValidationMode;Lcrow/schema/AsyncFieldValidator;)Lcrow/schema/FieldState;
+	public static synthetic fun field$default (Lcrow/schema/FormState;Ljava/lang/String;Ljava/lang/Object;Lcrow/schema/Schema;Lcrow/schema/ValidationMode;Lcrow/schema/AsyncFieldValidator;ILjava/lang/Object;)Lcrow/schema/FieldState;
+	public final fun getAllIssues ()Lcrow/signals/Read;
+	public final fun getMode ()Lcrow/schema/ValidationMode;
+	public final fun getSubmitCount ()Lcrow/signals/Read;
+	public final fun isDirty ()Lcrow/signals/Read;
+	public final fun isSubmitting ()Lcrow/signals/Read;
+	public final fun isValid ()Lcrow/signals/Read;
+	public final fun isValidating ()Lcrow/signals/Read;
+	public final fun reset ()V
+	public final fun setSubmitting (Z)V
+	public final fun submit (Lkotlin/jvm/functions/Function0;)Z
+	public final fun validateAll ()Z
+}
+
+public final class crow/schema/IntSchema : crow/schema/Schema {
+	public final fun inRange (Lkotlin/ranges/IntRange;Ljava/lang/String;)Lcrow/schema/IntSchema;
+	public static synthetic fun inRange$default (Lcrow/schema/IntSchema;Lkotlin/ranges/IntRange;Ljava/lang/String;ILjava/lang/Object;)Lcrow/schema/IntSchema;
+	public final fun max (ILjava/lang/String;)Lcrow/schema/IntSchema;
+	public static synthetic fun max$default (Lcrow/schema/IntSchema;ILjava/lang/String;ILjava/lang/Object;)Lcrow/schema/IntSchema;
+	public final fun min (ILjava/lang/String;)Lcrow/schema/IntSchema;
+	public static synthetic fun min$default (Lcrow/schema/IntSchema;ILjava/lang/String;ILjava/lang/Object;)Lcrow/schema/IntSchema;
+	public final fun nonNegative (Ljava/lang/String;)Lcrow/schema/IntSchema;
+	public static synthetic fun nonNegative$default (Lcrow/schema/IntSchema;Ljava/lang/String;ILjava/lang/Object;)Lcrow/schema/IntSchema;
+	public final fun positive (Ljava/lang/String;)Lcrow/schema/IntSchema;
+	public static synthetic fun positive$default (Lcrow/schema/IntSchema;Ljava/lang/String;ILjava/lang/Object;)Lcrow/schema/IntSchema;
+	public fun safeParse (I)Lcrow/schema/ParseResult;
+	public synthetic fun safeParse (Ljava/lang/Object;)Lcrow/schema/ParseResult;
+}
+
+public final class crow/schema/ListSchema : crow/schema/Schema {
+	public synthetic fun decodeSavable$build_crow_crow_schema (Ljava/lang/Object;)Ljava/lang/Object;
+	public synthetic fun encodeSavable$build_crow_crow_schema (Ljava/lang/Object;)Ljava/lang/Object;
+	public final fun max (I)Lcrow/schema/ListSchema;
+	public final fun min (I)Lcrow/schema/ListSchema;
+	public final fun nonEmpty ()Lcrow/schema/ListSchema;
+	public synthetic fun safeParse (Ljava/lang/Object;)Lcrow/schema/ParseResult;
+	public fun safeParse (Ljava/util/List;)Lcrow/schema/ParseResult;
+	public final fun unique (Ljava/lang/String;Lkotlin/jvm/functions/Function1;)Lcrow/schema/ListSchema;
+	public static synthetic fun unique$default (Lcrow/schema/ListSchema;Ljava/lang/String;Lkotlin/jvm/functions/Function1;ILjava/lang/Object;)Lcrow/schema/ListSchema;
+}
+
+public final class crow/schema/LongSchema : crow/schema/Schema {
+	public final fun max (JLjava/lang/String;)Lcrow/schema/LongSchema;
+	public static synthetic fun max$default (Lcrow/schema/LongSchema;JLjava/lang/String;ILjava/lang/Object;)Lcrow/schema/LongSchema;
+	public final fun min (JLjava/lang/String;)Lcrow/schema/LongSchema;
+	public static synthetic fun min$default (Lcrow/schema/LongSchema;JLjava/lang/String;ILjava/lang/Object;)Lcrow/schema/LongSchema;
+	public final fun positive (Ljava/lang/String;)Lcrow/schema/LongSchema;
+	public static synthetic fun positive$default (Lcrow/schema/LongSchema;Ljava/lang/String;ILjava/lang/Object;)Lcrow/schema/LongSchema;
+	public fun safeParse (J)Lcrow/schema/ParseResult;
+	public synthetic fun safeParse (Ljava/lang/Object;)Lcrow/schema/ParseResult;
+}
+
+public final class crow/schema/MapSchema : crow/schema/Schema {
+	public synthetic fun decodeSavable$build_crow_crow_schema (Ljava/lang/Object;)Ljava/lang/Object;
+	public synthetic fun encodeSavable$build_crow_crow_schema (Ljava/lang/Object;)Ljava/lang/Object;
+	public final fun maxProperties (I)Lcrow/schema/MapSchema;
+	public final fun minProperties (I)Lcrow/schema/MapSchema;
+	public final fun nonEmpty ()Lcrow/schema/MapSchema;
+	public synthetic fun safeParse (Ljava/lang/Object;)Lcrow/schema/ParseResult;
+	public fun safeParse (Ljava/util/Map;)Lcrow/schema/ParseResult;
+}
+
+public final class crow/schema/ObjectSchemaBuilder {
+	public final fun construct (Lkotlin/jvm/functions/Function1;)V
+	public final fun field (Ljava/lang/String;Lkotlin/jvm/functions/Function1;Lcrow/schema/Schema;Z)V
+	public static synthetic fun field$default (Lcrow/schema/ObjectSchemaBuilder;Ljava/lang/String;Lkotlin/jvm/functions/Function1;Lcrow/schema/Schema;ZILjava/lang/Object;)V
+	public final fun refine (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Lkotlin/jvm/functions/Function1;)V
+	public static synthetic fun refine$default (Lcrow/schema/ObjectSchemaBuilder;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Lkotlin/jvm/functions/Function1;ILjava/lang/Object;)V
+}
+
+public abstract interface class crow/schema/ParseResult {
+	public fun getFirstError ()Ljava/lang/String;
+	public fun getIssuesOrEmpty ()Ljava/util/List;
+	public fun getOrNull ()Ljava/lang/Object;
+	public fun getOrThrow ()Ljava/lang/Object;
+	public fun isSuccess ()Z
+	public fun map (Lkotlin/jvm/functions/Function1;)Lcrow/schema/ParseResult;
+}
+
+public final class crow/schema/ParseResult$DefaultImpls {
+	public static fun getFirstError (Lcrow/schema/ParseResult;)Ljava/lang/String;
+	public static fun getIssuesOrEmpty (Lcrow/schema/ParseResult;)Ljava/util/List;
+	public static fun getOrNull (Lcrow/schema/ParseResult;)Ljava/lang/Object;
+	public static fun getOrThrow (Lcrow/schema/ParseResult;)Ljava/lang/Object;
+	public static fun isSuccess (Lcrow/schema/ParseResult;)Z
+	public static fun map (Lcrow/schema/ParseResult;Lkotlin/jvm/functions/Function1;)Lcrow/schema/ParseResult;
+}
+
+public final class crow/schema/ParseResult$Failure : crow/schema/ParseResult {
+	public fun <init> (Ljava/util/List;)V
+	public final fun component1 ()Ljava/util/List;
+	public final fun copy (Ljava/util/List;)Lcrow/schema/ParseResult$Failure;
+	public static synthetic fun copy$default (Lcrow/schema/ParseResult$Failure;Ljava/util/List;ILjava/lang/Object;)Lcrow/schema/ParseResult$Failure;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun getFirstError ()Ljava/lang/String;
+	public final fun getIssues ()Ljava/util/List;
+	public fun getIssuesOrEmpty ()Ljava/util/List;
+	public synthetic fun getOrNull ()Ljava/lang/Object;
+	public fun getOrNull ()Ljava/lang/Void;
+	public synthetic fun getOrThrow ()Ljava/lang/Object;
+	public fun getOrThrow ()Ljava/lang/Void;
+	public fun hashCode ()I
+	public fun isSuccess ()Z
+	public fun map (Lkotlin/jvm/functions/Function1;)Lcrow/schema/ParseResult;
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class crow/schema/ParseResult$Success : crow/schema/ParseResult {
+	public fun <init> (Ljava/lang/Object;)V
+	public final fun component1 ()Ljava/lang/Object;
+	public final fun copy (Ljava/lang/Object;)Lcrow/schema/ParseResult$Success;
+	public static synthetic fun copy$default (Lcrow/schema/ParseResult$Success;Ljava/lang/Object;ILjava/lang/Object;)Lcrow/schema/ParseResult$Success;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun getFirstError ()Ljava/lang/String;
+	public fun getIssuesOrEmpty ()Ljava/util/List;
+	public fun getOrNull ()Ljava/lang/Object;
+	public fun getOrThrow ()Ljava/lang/Object;
+	public final fun getValue ()Ljava/lang/Object;
+	public fun hashCode ()I
+	public fun isSuccess ()Z
+	public fun map (Lkotlin/jvm/functions/Function1;)Lcrow/schema/ParseResult;
+	public fun toString ()Ljava/lang/String;
+}
+
+public abstract class crow/schema/Schema {
+	public fun <init> ()V
+	public final fun describe (Ljava/lang/String;)Lcrow/schema/Schema;
+	public final fun nullable ()Lcrow/schema/Schema;
+	public final fun parse (Ljava/lang/Object;)Ljava/lang/Object;
+	public final fun refine (Ljava/lang/String;Ljava/lang/String;Lkotlin/jvm/functions/Function1;)Lcrow/schema/Schema;
+	public static synthetic fun refine$default (Lcrow/schema/Schema;Ljava/lang/String;Ljava/lang/String;Lkotlin/jvm/functions/Function1;ILjava/lang/Object;)Lcrow/schema/Schema;
+	public abstract fun safeParse (Ljava/lang/Object;)Lcrow/schema/ParseResult;
+	public final fun toJsonSchema ()Ljava/lang/String;
+}
+
+public final class crow/schema/SchemaSaverKt {
+	public static final fun toSaver (Lcrow/schema/Schema;)Lcrow/runtime/Saver;
+	public static final fun toSaver (Lcrow/schema/Schema;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;)Lcrow/runtime/Saver;
+}
+
+public final class crow/schema/SchemaValidationException : java/lang/IllegalArgumentException {
+	public fun <init> (Ljava/util/List;)V
+	public final fun getIssues ()Ljava/util/List;
+}
+
+public final class crow/schema/Schemas {
+	public static final field INSTANCE Lcrow/schema/Schemas;
+	public final fun boolean ()Lcrow/schema/BooleanSchema;
+	public final fun coerceDouble (Lcrow/schema/DoubleSchema;Ljava/lang/String;)Lcrow/schema/CoercingSchema;
+	public static synthetic fun coerceDouble$default (Lcrow/schema/Schemas;Lcrow/schema/DoubleSchema;Ljava/lang/String;ILjava/lang/Object;)Lcrow/schema/CoercingSchema;
+	public final fun coerceInt (Lcrow/schema/IntSchema;Ljava/lang/String;)Lcrow/schema/CoercingSchema;
+	public static synthetic fun coerceInt$default (Lcrow/schema/Schemas;Lcrow/schema/IntSchema;Ljava/lang/String;ILjava/lang/Object;)Lcrow/schema/CoercingSchema;
+	public final fun discriminatedUnion (Ljava/lang/String;Lkotlin/jvm/functions/Function1;Ljava/util/Map;)Lcrow/schema/Schema;
+	public final fun double ()Lcrow/schema/DoubleSchema;
+	public final fun enumOf (Ljava/util/List;)Lcrow/schema/EnumSchema;
+	public final fun int ()Lcrow/schema/IntSchema;
+	public final fun list (Lcrow/schema/Schema;)Lcrow/schema/ListSchema;
+	public final fun long ()Lcrow/schema/LongSchema;
+	public final fun map (Lcrow/schema/Schema;Lcrow/schema/Schema;)Lcrow/schema/MapSchema;
+	public static synthetic fun map$default (Lcrow/schema/Schemas;Lcrow/schema/Schema;Lcrow/schema/Schema;ILjava/lang/Object;)Lcrow/schema/MapSchema;
+	public final fun objectOf (Lkotlin/jvm/functions/Function1;)Lcrow/schema/Schema;
+	public final fun string ()Lcrow/schema/StringSchema;
+}
+
+public final class crow/schema/StringSchema : crow/schema/Schema {
+	public final fun email (Ljava/lang/String;)Lcrow/schema/StringSchema;
+	public static synthetic fun email$default (Lcrow/schema/StringSchema;Ljava/lang/String;ILjava/lang/Object;)Lcrow/schema/StringSchema;
+	public final fun length (ILjava/lang/String;)Lcrow/schema/StringSchema;
+	public static synthetic fun length$default (Lcrow/schema/StringSchema;ILjava/lang/String;ILjava/lang/Object;)Lcrow/schema/StringSchema;
+	public final fun lowercase ()Lcrow/schema/StringSchema;
+	public final fun matches (Lkotlin/text/Regex;Ljava/lang/String;)Lcrow/schema/StringSchema;
+	public static synthetic fun matches$default (Lcrow/schema/StringSchema;Lkotlin/text/Regex;Ljava/lang/String;ILjava/lang/Object;)Lcrow/schema/StringSchema;
+	public final fun max (ILjava/lang/String;)Lcrow/schema/StringSchema;
+	public static synthetic fun max$default (Lcrow/schema/StringSchema;ILjava/lang/String;ILjava/lang/Object;)Lcrow/schema/StringSchema;
+	public final fun min (ILjava/lang/String;)Lcrow/schema/StringSchema;
+	public static synthetic fun min$default (Lcrow/schema/StringSchema;ILjava/lang/String;ILjava/lang/Object;)Lcrow/schema/StringSchema;
+	public final fun nonBlank (Ljava/lang/String;)Lcrow/schema/StringSchema;
+	public static synthetic fun nonBlank$default (Lcrow/schema/StringSchema;Ljava/lang/String;ILjava/lang/Object;)Lcrow/schema/StringSchema;
+	public final fun oneOf ([Ljava/lang/String;Ljava/lang/String;)Lcrow/schema/StringSchema;
+	public static synthetic fun oneOf$default (Lcrow/schema/StringSchema;[Ljava/lang/String;Ljava/lang/String;ILjava/lang/Object;)Lcrow/schema/StringSchema;
+	public synthetic fun safeParse (Ljava/lang/Object;)Lcrow/schema/ParseResult;
+	public fun safeParse (Ljava/lang/String;)Lcrow/schema/ParseResult;
+	public final fun trim ()Lcrow/schema/StringSchema;
+	public final fun url (Ljava/lang/String;)Lcrow/schema/StringSchema;
+	public static synthetic fun url$default (Lcrow/schema/StringSchema;Ljava/lang/String;ILjava/lang/Object;)Lcrow/schema/StringSchema;
+	public final fun uuid (Ljava/lang/String;)Lcrow/schema/StringSchema;
+	public static synthetic fun uuid$default (Lcrow/schema/StringSchema;Ljava/lang/String;ILjava/lang/Object;)Lcrow/schema/StringSchema;
+}
+
+public final class crow/schema/ValidationIssue {
+	public fun <init> (Ljava/util/List;Ljava/lang/String;Ljava/lang/String;)V
+	public synthetic fun <init> (Ljava/util/List;Ljava/lang/String;Ljava/lang/String;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()Ljava/util/List;
+	public final fun component2 ()Ljava/lang/String;
+	public final fun component3 ()Ljava/lang/String;
+	public final fun copy (Ljava/util/List;Ljava/lang/String;Ljava/lang/String;)Lcrow/schema/ValidationIssue;
+	public static synthetic fun copy$default (Lcrow/schema/ValidationIssue;Ljava/util/List;Ljava/lang/String;Ljava/lang/String;ILjava/lang/Object;)Lcrow/schema/ValidationIssue;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getCode ()Ljava/lang/String;
+	public final fun getMessage ()Ljava/lang/String;
+	public final fun getPath ()Ljava/util/List;
+	public final fun getPathString ()Ljava/lang/String;
+	public fun hashCode ()I
+	public final fun prependPath (Ljava/lang/String;)Lcrow/schema/ValidationIssue;
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class crow/schema/ValidationMode : java/lang/Enum {
+	public static final field OnBlur Lcrow/schema/ValidationMode;
+	public static final field OnChange Lcrow/schema/ValidationMode;
+	public static final field OnSubmit Lcrow/schema/ValidationMode;
+	public static final field OnTouched Lcrow/schema/ValidationMode;
+	public static fun getEntries ()Lkotlin/enums/EnumEntries;
+	public static fun valueOf (Ljava/lang/String;)Lcrow/schema/ValidationMode;
+	public static fun values ()[Lcrow/schema/ValidationMode;
+}
+

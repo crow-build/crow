@@ -1,0 +1,1024 @@
+package crow.build.mcp
+
+import crow.build.android.AndroidBuildOptions
+import crow.build.android.AndroidBuildPipeline
+import crow.build.android.K2BuildCompiler
+import crow.build.android.TestRunner
+import crow.build.live.LoopbackHostValidator
+import crow.build.live.Tier2HotReloadOptions
+import crow.build.live.Tier2HotReloadService
+import crow.codegen.CrowVersion
+import crow.codegen.manifest.ConfigNode
+import crow.codegen.manifest.DependencySpec
+import crow.codegen.manifest.JsoncParser
+import crow.codegen.manifest.ManifestLoader
+import crow.codegen.manifest.toCanonicalJson
+import crow.live.LiveProtocol
+import java.io.BufferedInputStream
+import java.io.BufferedOutputStream
+import java.io.BufferedReader
+import java.io.DataInputStream
+import java.io.DataOutputStream
+import java.io.File
+import java.io.InputStreamReader
+import java.io.OutputStreamWriter
+import java.io.PrintWriter
+import java.io.Reader
+import java.io.Writer
+import java.net.InetSocketAddress
+import java.net.Socket
+import java.nio.file.Files
+import java.nio.file.LinkOption
+import java.nio.file.Path
+import java.util.Base64
+
+/**
+ * First-class Model Context Protocol (MCP) stdio server (`crow mcp`, `ROADMAP.md` Phase 2).
+ *
+ * Speaks standard JSON-RPC 2.0 over newline-delimited stdin/stdout with zero external dependencies
+ * and exposes 9 native Crow engineering tools to coding agents (Antigravity, Cursor, Claude Code,
+ * Codex):
+ * - `crow_build`: zero-Gradle Android APK build (debug or release + R8 `--minify`)
+ * - `crow_test`: zero-Gradle headless JVM test runner with optional filter
+ * - `crow_diagnostics`: fast K2 + `crow-compiler` (`CR1001`–`CR2007`) typecheck
+ * - `crow_hot_reload`: Tier-2 single-file incremental delta-DEX hot reload over keep-alive TCP
+ * - `crow_snapshot`: live `LNode` tree snapshot from a running Android app via `CrowDevAgent`
+ * - `crow_act`: interact with a running Android app (`tap`, `type`, `scroll`, `back`)
+ * - `crow_inspect_signals`: live reactive signal graph snapshot
+ * - `crow_trace`: `.crow-trace` frame & reactive timing capture
+ * - `crow_screenshot`: live PNG screenshot capture (returned as MCP image + optional file path)
+ */
+public class CrowMcpServer(
+    private val defaultProjectDir: File = File("."),
+    private val defaultHost: String = "127.0.0.1",
+    private val defaultPort: Int = 19876,
+    sharedCompiler: K2BuildCompiler = K2BuildCompiler(),
+    private val buildPipeline: AndroidBuildPipeline = AndroidBuildPipeline(sharedCompiler),
+    private val testRunner: TestRunner = TestRunner(sharedCompiler),
+    private val hotReloadService: Tier2HotReloadService = Tier2HotReloadService(),
+) : AutoCloseable {
+    /** Closes any cached Tier-2 hot-reload sessions and keep-alive sockets owned by this server. */
+    override fun close() {
+        runCatching { hotReloadService.close() }
+    }
+
+    /** Runs the blocking stdio JSON-RPC loop until EOF on [input]. */
+    public fun serve(input: Reader, output: Writer) {
+        val reader = if (input is BufferedReader) input else BufferedReader(input)
+        val writer = if (output is PrintWriter) output else PrintWriter(output, true)
+        while (true) {
+            val lineResult = readBoundedLine(reader, MAX_LINE_CHARS) ?: break
+            if (lineResult.oversized) {
+                writer.println(
+                    rpcError(null, -32600, "MCP message too large (exceeds $MAX_LINE_CHARS chars)")
+                )
+                writer.flush()
+                continue
+            }
+            val trimmed = lineResult.line.trim()
+            if (trimmed.isEmpty()) continue
+            val reply = handleMessage(trimmed)
+            if (reply != null) {
+                writer.println(reply)
+                writer.flush()
+            }
+        }
+    }
+
+    private data class BoundedLine(val line: String, val oversized: Boolean)
+
+    private fun readBoundedLine(reader: BufferedReader, maxChars: Int): BoundedLine? {
+        val sb = StringBuilder()
+        var oversized = false
+        var sawAny = false
+        while (true) {
+            val ch = reader.read()
+            if (ch < 0) {
+                return if (!sawAny) null else BoundedLine(sb.toString(), oversized)
+            }
+            sawAny = true
+            if (ch == '\n'.code) {
+                if (sb.isNotEmpty() && sb[sb.length - 1] == '\r') {
+                    sb.setLength(sb.length - 1)
+                }
+                return BoundedLine(sb.toString(), oversized)
+            }
+            if (!oversized) {
+                if (sb.length < maxChars) {
+                    sb.append(ch.toChar())
+                } else {
+                    oversized = true
+                    sb.setLength(0)
+                }
+            }
+        }
+    }
+
+    /**
+     * Serves MCP over standard `System.in` / `System.out`, redirecting `System.out` to `System.err`
+     * for the duration of the session so in-process user `@Test` `println`s and compiler logs never
+     * corrupt the JSON-RPC protocol stream.
+     */
+    public fun serveStdio() {
+        val protocolOut = System.out
+        val protocolWriter = PrintWriter(OutputStreamWriter(protocolOut, Charsets.UTF_8), true)
+        System.setOut(System.err)
+        try {
+            serve(InputStreamReader(System.`in`, Charsets.UTF_8), protocolWriter)
+        } finally {
+            System.setOut(protocolOut)
+        }
+    }
+
+    private class InvalidParamsException(message: String) : RuntimeException(message)
+
+    /**
+     * Handles a single raw JSON-RPC 2.0 MCP message string and returns the JSON response string, or
+     * `null` for notifications (any message omitting `"id"` per JSON-RPC 2.0 §4.1).
+     */
+    public fun handleMessage(rawJson: String): String? {
+        val parsed =
+            try {
+                JsoncParser.parse(rawJson, "<mcp>")
+            } catch (t: Throwable) {
+                return rpcError(null, -32700, "Parse error: ${t.message}")
+            }
+        val obj =
+            parsed as? ConfigNode.ObjectNode
+                ?: return rpcError(null, -32600, "Invalid Request: expected JSON object")
+
+        val isNotification = "id" !in obj.entries
+        val idNode = obj.entries["id"]
+        val method =
+            (obj.entries["method"] as? ConfigNode.StringNode)?.value
+                ?: return if (isNotification) null else rpcError(idNode, -32600, "Missing 'method'")
+        val rawParams = obj.entries["params"]
+        val params =
+            when (rawParams) {
+                null,
+                is ConfigNode.NullNode -> ConfigNode.ObjectNode(emptyMap())
+                is ConfigNode.ObjectNode -> rawParams
+                else ->
+                    return if (isNotification) null
+                    else rpcError(idNode, -32602, "Invalid params: expected JSON object")
+            }
+
+        // Per JSON-RPC 2.0 §4.1, any message omitting "id" is a notification and gets no reply.
+        if (isNotification) {
+            return null
+        }
+
+        return try {
+            val result: ConfigNode =
+                when (method) {
+                    "initialize" -> handleInitialize(params)
+                    "ping" -> ConfigNode.ObjectNode(emptyMap())
+                    "tools/list" -> handleToolsList()
+                    "tools/call" -> handleToolsCall(params)
+                    else -> return rpcError(idNode, -32601, "Method not found: $method")
+                }
+            rpcSuccess(idNode, result)
+        } catch (e: InvalidParamsException) {
+            rpcError(idNode, -32602, e.message ?: "Invalid params")
+        } catch (t: Throwable) {
+            rpcError(idNode, -32000, t.message ?: t::class.simpleName ?: "Internal MCP error")
+        }
+    }
+
+    private fun handleInitialize(params: ConfigNode.ObjectNode): ConfigNode.ObjectNode {
+        val requestedVersion = str(params, "protocolVersion")
+        val negotiated =
+            if (requestedVersion != null && requestedVersion in SUPPORTED_PROTOCOL_VERSIONS) {
+                requestedVersion
+            } else {
+                PROTOCOL_VERSION
+            }
+        return obj(
+            "capabilities" to obj("tools" to obj("listChanged" to ConfigNode.BoolNode(false))),
+            "protocolVersion" to ConfigNode.StringNode(negotiated),
+            "serverInfo" to
+                obj(
+                    "name" to ConfigNode.StringNode("crow-mcp"),
+                    "version" to ConfigNode.StringNode(CrowVersion.CURRENT),
+                ),
+        )
+    }
+
+    private fun handleToolsList(): ConfigNode.ObjectNode {
+        val tools =
+            listOf(
+                toolDef(
+                    name = "crow_build",
+                    description =
+                        "Build a Crow Android APK without Gradle or AGP (debug or release, with optional in-process R8 minification).",
+                    properties =
+                        linkedMapOf(
+                            "projectDir" to
+                                prop(
+                                    "string",
+                                    "Path to the Crow project directory containing crow.jsonc or crow.toml.",
+                                ),
+                            "release" to
+                                prop(
+                                    "boolean",
+                                    "Build a release APK instead of debug (default: false).",
+                                ),
+                            "minify" to
+                                prop(
+                                    "boolean",
+                                    "Enable in-process R8 shrinking and optimization on release builds (default: false).",
+                                ),
+                            "locked" to
+                                prop(
+                                    "boolean",
+                                    "Require crow.lock to match manifest without network resolution (default: false).",
+                                ),
+                        ),
+                ),
+                toolDef(
+                    name = "crow_test",
+                    description =
+                        "Compile and run headless @Test suites for a Crow project in-process without Gradle.",
+                    properties =
+                        linkedMapOf(
+                            "projectDir" to prop("string", "Path to the Crow project directory."),
+                            "filter" to
+                                prop(
+                                    "string",
+                                    "Optional case-insensitive class or method name substring filter.",
+                                ),
+                            "locked" to
+                                prop(
+                                    "boolean",
+                                    "Require crow.lock to match manifest without network resolution (default: false).",
+                                ),
+                        ),
+                ),
+                toolDef(
+                    name = "crow_diagnostics",
+                    description =
+                        "Run a fast Kotlin K2 + crow-compiler (CR1001-CR2007) typecheck without packaging an APK.",
+                    properties =
+                        linkedMapOf(
+                            "projectDir" to prop("string", "Path to the Crow project directory.")
+                        ),
+                ),
+                toolDef(
+                    name = "crow_hot_reload",
+                    description =
+                        "Run a Tier-2 single-file incremental K2 + selective ASM diff + in-process D8 delta-DEX hot reload and push to CrowDevAgent.",
+                    properties =
+                        linkedMapOf(
+                            "projectDir" to prop("string", "Path to the Crow project directory."),
+                            "file" to
+                                prop(
+                                    "string",
+                                    "Optional single changed .kt file path (relative to projectDir or absolute).",
+                                ),
+                            "files" to
+                                obj(
+                                    "description" to
+                                        ConfigNode.StringNode(
+                                            "Optional list of changed .kt file paths (auto-detected if omitted)."
+                                        ),
+                                    "items" to obj("type" to ConfigNode.StringNode("string")),
+                                    "type" to ConfigNode.StringNode("array"),
+                                ),
+                            "host" to prop("string", "CrowDevAgent host (default: 127.0.0.1)."),
+                            "port" to prop("integer", "CrowDevAgent TCP port (default: 19876)."),
+                            "minSdk" to
+                                prop("integer", "Optional Android minSdk override for delta D8."),
+                        ),
+                ),
+                toolDef(
+                    name = "crow_snapshot",
+                    description =
+                        "Capture the live Crow UI LNode tree from a running Android app via CrowDevAgent.",
+                    properties =
+                        linkedMapOf(
+                            "host" to prop("string", "CrowDevAgent host (default: 127.0.0.1)."),
+                            "port" to prop("integer", "CrowDevAgent TCP port (default: 19876)."),
+                            "filter" to
+                                prop(
+                                    "string",
+                                    "Optional case-insensitive node kind/text/description filter.",
+                                ),
+                        ),
+                ),
+                toolDef(
+                    name = "crow_act",
+                    description =
+                        "Drive a running Android Crow app by tapping (nodeId, text, or x/y), typing into a TextField, scrolling, or pressing back.",
+                    properties =
+                        linkedMapOf(
+                            "action" to
+                                prop(
+                                    "string",
+                                    "Action to perform: 'tap', 'type', 'scroll', or 'back'.",
+                                ),
+                            "nodeId" to
+                                prop(
+                                    "string",
+                                    "Optional nodeId path from crow_snapshot (e.g. '0/1/2').",
+                                ),
+                            "text" to
+                                prop(
+                                    "string",
+                                    "Optional case-insensitive text/contentDescription query to locate target node.",
+                                ),
+                            "value" to prop("string", "Text value to type when action is 'type'."),
+                            "append" to
+                                prop(
+                                    "boolean",
+                                    "Append instead of replacing text when action is 'type'.",
+                                ),
+                            "x" to prop("number", "Explicit X coordinate in px for 'tap'."),
+                            "y" to prop("number", "Explicit Y coordinate in px for 'tap'."),
+                            "dx" to prop("number", "Horizontal drag delta in px for 'scroll'."),
+                            "dy" to
+                                prop(
+                                    "number",
+                                    "Vertical drag delta in px for 'scroll' (negative scrolls down).",
+                                ),
+                            "host" to prop("string", "CrowDevAgent host (default: 127.0.0.1)."),
+                            "port" to prop("integer", "CrowDevAgent TCP port (default: 19876)."),
+                        ),
+                    required = listOf("action"),
+                ),
+                toolDef(
+                    name = "crow_inspect_signals",
+                    description =
+                        "Inspect the live reactive signal dependency graph of a running Android Crow app.",
+                    properties =
+                        linkedMapOf(
+                            "host" to prop("string", "CrowDevAgent host (default: 127.0.0.1)."),
+                            "port" to prop("integer", "CrowDevAgent TCP port (default: 19876)."),
+                            "filter" to
+                                prop("string", "Optional case-insensitive signal name filter."),
+                        ),
+                ),
+                toolDef(
+                    name = "crow_trace",
+                    description =
+                        "Capture a .crow-trace reactive and frame timing JSON snapshot from a running Android Crow app.",
+                    properties =
+                        linkedMapOf(
+                            "host" to prop("string", "CrowDevAgent host (default: 127.0.0.1)."),
+                            "port" to prop("integer", "CrowDevAgent TCP port (default: 19876)."),
+                            "durationMs" to
+                                prop(
+                                    "integer",
+                                    "Optional capture window duration in ms (0..10000).",
+                                ),
+                        ),
+                ),
+                toolDef(
+                    name = "crow_screenshot",
+                    description =
+                        "Capture a live PNG screenshot from a running Android Crow app (returns an MCP image block and saves inside the project directory).",
+                    properties =
+                        linkedMapOf(
+                            "host" to
+                                prop(
+                                    "string",
+                                    "CrowDevAgent loopback host: 127.0.0.1, ::1, or localhost (default: 127.0.0.1).",
+                                ),
+                            "port" to prop("integer", "CrowDevAgent TCP port (default: 19876)."),
+                            "out" to
+                                prop(
+                                    "string",
+                                    "Optional file path inside the project directory to save the PNG screenshot (default: .crow/build/crow-screenshot.png).",
+                                ),
+                        ),
+                ),
+            )
+        return obj("tools" to ConfigNode.ArrayNode(tools))
+    }
+
+    private fun handleToolsCall(params: ConfigNode.ObjectNode): ConfigNode.ObjectNode {
+        val name = str(params, "name") ?: throw InvalidParamsException("Missing tool 'name'")
+        val rawArgs = params.entries["arguments"]
+        val args =
+            when (rawArgs) {
+                null,
+                is ConfigNode.NullNode -> ConfigNode.ObjectNode(emptyMap())
+                is ConfigNode.ObjectNode -> rawArgs
+                else -> throw InvalidParamsException("Invalid 'arguments': expected JSON object")
+            }
+        val projectDir = confinedProjectDir(str(args, "projectDir"))
+        if (name in PROJECT_TOOLS) requirePathDependenciesInside(projectDir)
+        val port = requirePort(args, defaultPort)
+
+        return when (name) {
+            "crow_build" -> {
+                val res =
+                    buildPipeline.build(
+                        projectDir = projectDir,
+                        options =
+                            AndroidBuildOptions(
+                                release = bool(args, "release") ?: false,
+                                minify = bool(args, "minify") ?: false,
+                                locked = bool(args, "locked") ?: false,
+                            ),
+                    )
+                val payload =
+                    obj(
+                            "apkPath" to
+                                (res.apkFile?.absolutePath?.let(ConfigNode::StringNode)
+                                    ?: ConfigNode.NullNode()),
+                            "applicationId" to ConfigNode.StringNode(res.applicationId),
+                            "diagnostics" to encodeDiagnostics(res.diagnostics),
+                            "durationMs" to ConfigNode.IntNode(res.durationMs),
+                            "error" to
+                                (res.errorMessage?.let(ConfigNode::StringNode)
+                                    ?: ConfigNode.NullNode()),
+                            "mappingPath" to
+                                (res.mappingFile?.absolutePath?.let(ConfigNode::StringNode)
+                                    ?: ConfigNode.NullNode()),
+                            "ok" to ConfigNode.BoolNode(res.ok),
+                        )
+                        .withPluginWarning()
+                toolResultText(payload.toCanonicalJson(), isError = !res.ok)
+            }
+            "crow_test" -> {
+                val res =
+                    testRunner.run(
+                        projectDir = projectDir,
+                        options =
+                            TestRunner.Options(
+                                filter = str(args, "filter"),
+                                locked = bool(args, "locked") ?: false,
+                            ),
+                    )
+                val payload =
+                    obj(
+                        "cases" to
+                            ConfigNode.ArrayNode(
+                                res.cases.map { c ->
+                                    obj(
+                                        "className" to ConfigNode.StringNode(c.className),
+                                        "durationMs" to ConfigNode.IntNode(c.durationMs),
+                                        "failureMessage" to
+                                            (c.failureMessage?.let(ConfigNode::StringNode)
+                                                ?: ConfigNode.NullNode()),
+                                        "methodName" to ConfigNode.StringNode(c.methodName),
+                                        "passed" to ConfigNode.BoolNode(c.passed),
+                                        "skipped" to ConfigNode.BoolNode(c.skipped),
+                                    )
+                                }
+                            ),
+                        "diagnostics" to encodeDiagnostics(res.diagnostics),
+                        "durationMs" to ConfigNode.IntNode(res.durationMs),
+                        "error" to
+                            (res.errorMessage?.let(ConfigNode::StringNode)
+                                ?: ConfigNode.NullNode()),
+                        "failed" to ConfigNode.IntNode(res.failed.toLong()),
+                        "ok" to ConfigNode.BoolNode(res.ok),
+                        "passed" to ConfigNode.IntNode(res.passed.toLong()),
+                        "skipped" to ConfigNode.IntNode(res.skipped.toLong()),
+                    )
+                toolResultText(payload.toCanonicalJson(), isError = !res.ok)
+            }
+            "crow_diagnostics" -> {
+                val res = buildPipeline.checkDiagnostics(projectDir = projectDir)
+                val payload =
+                    obj(
+                            "diagnostics" to encodeDiagnostics(res.diagnostics),
+                            "durationMs" to ConfigNode.IntNode(res.durationMs),
+                            "error" to
+                                (res.errorMessage?.let(ConfigNode::StringNode)
+                                    ?: ConfigNode.NullNode()),
+                            "ok" to ConfigNode.BoolNode(res.ok),
+                        )
+                        .withPluginWarning()
+                toolResultText(payload.toCanonicalJson(), isError = !res.ok)
+            }
+            "crow_hot_reload" -> {
+                val host = requireLoopbackHost(args, defaultHost)
+                val changedFiles = buildList {
+                    str(args, "file")
+                        ?.takeIf { it.isNotBlank() }
+                        ?.let { raw ->
+                            add(confinedSourceFile(projectDir, raw))
+                        }
+                    (args.entries["files"] as? ConfigNode.ArrayNode)?.elements?.forEach { elem ->
+                        (elem as? ConfigNode.StringNode)
+                            ?.value
+                            ?.takeIf { it.isNotBlank() }
+                            ?.let { raw ->
+                                add(confinedSourceFile(projectDir, raw))
+                            }
+                    }
+                }
+                val res =
+                    hotReloadService.reload(
+                        projectDir = projectDir,
+                        options =
+                            Tier2HotReloadOptions(
+                                changedFiles = changedFiles,
+                                host = host,
+                                port = port,
+                                minSdk = int(args, "minSdk"),
+                            ),
+                    )
+                val payload =
+                    obj(
+                        "applyMs" to ConfigNode.IntNode(res.applyMs),
+                        "changedClassCount" to ConfigNode.IntNode(res.changedClassCount.toLong()),
+                        "compileMs" to ConfigNode.IntNode(res.compileMs),
+                        "dexBytes" to ConfigNode.IntNode(res.dexBytes.toLong()),
+                        "dexMs" to ConfigNode.IntNode(res.dexMs),
+                        "diagnostics" to encodeDiagnostics(res.diagnostics),
+                        "diffMs" to ConfigNode.IntNode(res.diffMs),
+                        "incremental" to ConfigNode.BoolNode(res.incremental),
+                        "message" to ConfigNode.StringNode(res.message),
+                        "ok" to ConfigNode.BoolNode(res.ok),
+                        "pushMs" to ConfigNode.IntNode(res.pushMs),
+                        "reloadedKeys" to
+                            ConfigNode.ArrayNode(res.reloadedKeys.map(ConfigNode::StringNode)),
+                        "reusedConnection" to ConfigNode.BoolNode(res.reusedConnection),
+                        "skippedNoOp" to ConfigNode.BoolNode(res.skippedNoOp),
+                        "totalMs" to ConfigNode.IntNode(res.totalMs),
+                    )
+                toolResultText(payload.toCanonicalJson(), isError = !res.ok)
+            }
+            "crow_snapshot" -> {
+                val host = requireLoopbackHost(args, defaultHost)
+                runDevAgentTool(host, port) {
+                    val filter = str(args, "filter")
+                    val json =
+                        devAgentExchange(host, port) { out, inp ->
+                            out.writeInt(LiveProtocol.CMD_INSPECT_TREE)
+                            val fb = filter?.encodeToByteArray() ?: ByteArray(0)
+                            out.writeInt(fb.size)
+                            if (fb.isNotEmpty()) out.write(fb)
+                            out.flush()
+                            readExpectedBytes(inp, LiveProtocol.EVT_INSPECT_TREE).decodeToString()
+                        }
+                    toolResultText(json, isError = false)
+                }
+            }
+            "crow_act" -> {
+                val action = str(args, "action")?.trim()
+                if (action.isNullOrEmpty()) {
+                    throw InvalidParamsException("Missing required 'action' argument for crow_act")
+                }
+                val host = requireLoopbackHost(args, defaultHost)
+                runDevAgentTool(host, port) {
+                    // Strip transport routing keys before sending action payload to CrowDevAgent.
+                    val filteredEntries =
+                        args.entries.filterKeys {
+                            it != "host" && it != "port" && it != "projectDir"
+                        }
+                    val actionJson = ConfigNode.ObjectNode(filteredEntries).toCanonicalJson()
+                    val json =
+                        devAgentExchange(host, port) { out, inp ->
+                            out.writeInt(LiveProtocol.CMD_ACT)
+                            val payload = actionJson.encodeToByteArray()
+                            out.writeInt(payload.size)
+                            out.write(payload)
+                            out.flush()
+                            readExpectedBytes(inp, LiveProtocol.EVT_ACT_RESULT).decodeToString()
+                        }
+                    val ok = parseTopLevelOk(json)
+                    toolResultText(json, isError = !ok)
+                }
+            }
+            "crow_inspect_signals" -> {
+                val host = requireLoopbackHost(args, defaultHost)
+                runDevAgentTool(host, port) {
+                    val filter = str(args, "filter")
+                    val json =
+                        devAgentExchange(host, port) { out, inp ->
+                            out.writeInt(LiveProtocol.CMD_INSPECT_GRAPH)
+                            val fb = filter?.encodeToByteArray() ?: ByteArray(0)
+                            out.writeInt(fb.size)
+                            if (fb.isNotEmpty()) out.write(fb)
+                            out.flush()
+                            readExpectedBytes(inp, LiveProtocol.EVT_INSPECT_GRAPH).decodeToString()
+                        }
+                    toolResultText(json, isError = false)
+                }
+            }
+            "crow_trace" -> {
+                val host = requireLoopbackHost(args, defaultHost)
+                runDevAgentTool(host, port) {
+                    val durationMs = (int(args, "durationMs") ?: 0).coerceIn(0, 10_000)
+                    val json =
+                        devAgentExchange(host, port) { out, inp ->
+                            out.writeInt(LiveProtocol.CMD_TRACE_CAPTURE)
+                            out.writeInt(durationMs)
+                            out.flush()
+                            readExpectedBytes(inp, LiveProtocol.EVT_TRACE_DATA).decodeToString()
+                        }
+                    toolResultText(json, isError = false)
+                }
+            }
+            "crow_screenshot" -> {
+                val host = requireLoopbackHost(args, defaultHost)
+                val outPath = str(args, "out")
+                val targetFile =
+                    try {
+                        // Always confine to the MCP server's own project directory (never
+                        // caller-supplied projectDir).
+                        resolveConfinedScreenshotFile(projectRoot.toFile(), outPath)
+                    } catch (e: IllegalArgumentException) {
+                        val errPayload =
+                            obj(
+                                "error" to
+                                    ConfigNode.StringNode(
+                                        e.message ?: "Invalid screenshot output path"
+                                    ),
+                                "ok" to ConfigNode.BoolNode(false),
+                            )
+                        return toolResultText(errPayload.toCanonicalJson(), isError = true)
+                    }
+                runDevAgentTool(host, port) {
+                    val pngBytes =
+                        devAgentExchange(host, port) { out, inp ->
+                            out.writeInt(LiveProtocol.CMD_SNAPSHOT_PNG)
+                            out.writeInt(0)
+                            out.flush()
+                            readExpectedBytes(inp, LiveProtocol.EVT_SNAPSHOT_OK)
+                        }
+                    if (pngBytes.isEmpty()) {
+                        return@runDevAgentTool toolResultText(
+                            """{"ok":false,"error":"Target returned empty PNG payload"}""",
+                            isError = true,
+                        )
+                    }
+                    targetFile.parentFile?.mkdirs()
+                    targetFile.writeBytes(pngBytes)
+                    val savedPath = targetFile.absolutePath
+                    val blocks =
+                        listOf(
+                            obj(
+                                "data" to
+                                    ConfigNode.StringNode(
+                                        Base64.getEncoder().encodeToString(pngBytes)
+                                    ),
+                                "mimeType" to ConfigNode.StringNode("image/png"),
+                                "type" to ConfigNode.StringNode("image"),
+                            ),
+                            obj(
+                                "text" to
+                                    ConfigNode.StringNode(
+                                        "Saved screenshot (${pngBytes.size} bytes) to $savedPath"
+                                    ),
+                                "type" to ConfigNode.StringNode("text"),
+                            ),
+                        )
+                    obj(
+                        "content" to ConfigNode.ArrayNode(blocks),
+                        "isError" to ConfigNode.BoolNode(false),
+                    )
+                }
+            }
+            else -> throw InvalidParamsException("Unknown MCP tool '$name'")
+        }
+    }
+
+    private fun runDevAgentTool(
+        host: String,
+        port: Int,
+        block: () -> ConfigNode.ObjectNode,
+    ): ConfigNode.ObjectNode =
+        try {
+            block()
+        } catch (t: Throwable) {
+            val errPayload =
+                obj(
+                    "error" to
+                        ConfigNode.StringNode(
+                            "CrowDevAgent at $host:$port failed: ${t.message ?: t::class.simpleName}"
+                        ),
+                    "ok" to ConfigNode.BoolNode(false),
+                )
+            toolResultText(errPayload.toCanonicalJson(), isError = true)
+        }
+
+    private fun parseTopLevelOk(json: String): Boolean {
+        val parsed =
+            runCatching { JsoncParser.parse(json, "<dev-agent>") }.getOrNull()
+                as? ConfigNode.ObjectNode ?: return false
+        return (parsed.entries["ok"] as? ConfigNode.BoolNode)?.value ?: false
+    }
+
+    private fun <T> devAgentExchange(
+        host: String,
+        port: Int,
+        block: (DataOutputStream, DataInputStream) -> T,
+    ): T {
+        Socket().use { sock ->
+            sock.connect(InetSocketAddress(host, port), 3_000)
+            sock.soTimeout = 15_000
+            sock.tcpNoDelay = true
+            val out = DataOutputStream(BufferedOutputStream(sock.getOutputStream()))
+            val inp = DataInputStream(BufferedInputStream(sock.getInputStream()))
+            return try {
+                block(out, inp)
+            } finally {
+                runCatching {
+                    out.writeInt(LiveProtocol.CMD_QUIT)
+                    out.flush()
+                }
+            }
+        }
+    }
+
+    private fun readExpectedBytes(inp: DataInputStream, expectedEvent: Int): ByteArray {
+        val evt = inp.readInt()
+        val len = inp.readInt()
+        require(evt == expectedEvent) {
+            "Unexpected LiveProtocol event $evt (expected $expectedEvent)"
+        }
+        require(len in 0..MAX_FRAME_BYTES) { "Invalid LiveProtocol frame size: $len" }
+        val payload = ByteArray(len)
+        if (len > 0) inp.readFully(payload)
+        return payload
+    }
+
+    private fun encodeDiagnostics(diags: List<crow.live.CompileDiagnostic>): ConfigNode.ArrayNode =
+        ConfigNode.ArrayNode(
+            diags.map { d ->
+                obj(
+                    "code" to (d.code?.let(ConfigNode::StringNode) ?: ConfigNode.NullNode()),
+                    "column" to ConfigNode.IntNode(d.column.toLong()),
+                    "file" to (d.file?.let(ConfigNode::StringNode) ?: ConfigNode.NullNode()),
+                    "line" to ConfigNode.IntNode(d.line.toLong()),
+                    "message" to ConfigNode.StringNode(d.message),
+                    "severity" to ConfigNode.StringNode(d.severity),
+                )
+            }
+        )
+
+    private fun toolDef(
+        name: String,
+        description: String,
+        properties: LinkedHashMap<String, ConfigNode>,
+        required: List<String> = emptyList(),
+    ): ConfigNode.ObjectNode {
+        val schema = LinkedHashMap<String, ConfigNode>()
+        schema["properties"] = ConfigNode.ObjectNode(properties)
+        if (required.isNotEmpty()) {
+            schema["required"] = ConfigNode.ArrayNode(required.map(ConfigNode::StringNode))
+        }
+        schema["type"] = ConfigNode.StringNode("object")
+        return obj(
+            "description" to ConfigNode.StringNode(description),
+            "inputSchema" to ConfigNode.ObjectNode(schema),
+            "name" to ConfigNode.StringNode(name),
+        )
+    }
+
+    private fun prop(type: String, description: String): ConfigNode.ObjectNode =
+        obj(
+            "description" to ConfigNode.StringNode(description),
+            "type" to ConfigNode.StringNode(type),
+        )
+
+    private fun toolResultText(text: String, isError: Boolean): ConfigNode.ObjectNode =
+        obj(
+            "content" to
+                ConfigNode.ArrayNode(
+                    listOf(
+                        obj(
+                            "text" to ConfigNode.StringNode(text),
+                            "type" to ConfigNode.StringNode("text"),
+                        )
+                    )
+                ),
+            "isError" to ConfigNode.BoolNode(isError),
+        )
+
+    private fun obj(vararg pairs: Pair<String, ConfigNode>): ConfigNode.ObjectNode =
+        ConfigNode.ObjectNode(linkedMapOf(*pairs))
+
+    private fun str(o: ConfigNode.ObjectNode, key: String): String? =
+        (o.entries[key] as? ConfigNode.StringNode)?.value
+
+    private fun bool(o: ConfigNode.ObjectNode, key: String): Boolean? =
+        (o.entries[key] as? ConfigNode.BoolNode)?.value
+
+    private fun int(o: ConfigNode.ObjectNode, key: String): Int? {
+        val raw = (o.entries[key] as? ConfigNode.IntNode)?.value ?: return null
+        return raw.takeIf { it in Int.MIN_VALUE..Int.MAX_VALUE }?.toInt()
+    }
+
+    private fun requirePort(args: ConfigNode.ObjectNode, fallback: Int): Int {
+        val node = args.entries["port"] ?: return fallback
+        if (node is ConfigNode.NullNode) return fallback
+        val raw =
+            (node as? ConfigNode.IntNode)?.value
+                ?: throw InvalidParamsException(
+                    "Invalid 'port' argument (expected integer 1..65535)"
+                )
+        if (raw !in 1L..65535L) {
+            throw InvalidParamsException("Invalid 'port' argument $raw (expected 1..65535)")
+        }
+        return raw.toInt()
+    }
+
+    private fun requireLoopbackHost(args: ConfigNode.ObjectNode, fallback: String): String {
+        val node = args.entries["host"]
+        val raw =
+            when (node) {
+                null,
+                is ConfigNode.NullNode -> fallback
+                is ConfigNode.StringNode -> node.value
+                else ->
+                    throw InvalidParamsException(
+                        "Invalid 'host' argument (expected loopback host: 127.0.0.1, ::1, or localhost)"
+                    )
+            }
+        return try {
+            LoopbackHostValidator.normalizeAndRequireLoopback(raw)
+        } catch (e: IllegalArgumentException) {
+            throw InvalidParamsException(e.message ?: "Invalid 'host' argument '$raw'")
+        }
+    }
+
+    /**
+     * Adds a `warning` field when Crow's compiler plugin wasn't found: a clean result would
+     * otherwise tell the agent its code passed Crow's checks when they never ran (lsp-mcp
+     * review #12).
+     */
+    private val crowPluginFound: Boolean by lazy {
+        K2BuildCompiler.findCrowCompilerPluginJar() != null
+    }
+
+    private fun ConfigNode.ObjectNode.withPluginWarning(): ConfigNode.ObjectNode =
+        if (crowPluginFound) {
+            this
+        } else {
+            ConfigNode.ObjectNode(
+                LinkedHashMap(entries).apply {
+                    put("warning", ConfigNode.StringNode(K2BuildCompiler.MISSING_PLUGIN_MESSAGE))
+                }
+            )
+        }
+
+    /**
+     * The project `crow mcp` was started for (`--project`), canonical. An agent driving this server
+     * may be prompt-injected, so nothing a tool reads, compiles, runs or writes may lie outside it.
+     */
+    private val projectRoot: Path by lazy { defaultProjectDir.canonicalFile.toPath() }
+
+    /**
+     * [raw] (relative to [projectRoot]) resolved through symlinks, or an error if it leaves
+     * [projectRoot].
+     */
+    private fun confinedProjectDir(raw: String?): File {
+        if (raw.isNullOrBlank()) return projectRoot.toFile()
+        val f = File(raw)
+        val resolved =
+            resolveRealPathIncludingDangling(
+                if (f.isAbsolute) f else projectRoot.resolve(raw).toFile()
+            )
+        if (!resolved.startsWith(projectRoot)) {
+            throw InvalidParamsException(
+                "projectDir is outside the project crow mcp was started for: $projectRoot"
+            )
+        }
+        return resolved.toFile()
+    }
+
+    /** A hot-reload input: an existing `.kt` file inside [projectDir], symlinks resolved. */
+    private fun confinedSourceFile(projectDir: File, raw: String): File {
+        val f = File(raw)
+        val resolved =
+            resolveRealPathIncludingDangling(if (f.isAbsolute) f else File(projectDir, raw))
+        if (!resolved.startsWith(projectDir.toPath())) {
+            throw InvalidParamsException("Hot reload file is outside the project: $raw")
+        }
+        if (!Files.isRegularFile(resolved) || !resolved.fileName.toString().endsWith(".kt")) {
+            throw InvalidParamsException("Hot reload file must be an existing .kt file: $raw")
+        }
+        return resolved.toFile()
+    }
+
+    /**
+     * `{ "path": "../shared" }` dependencies are allowed in crow.jsonc (sibling projects in one
+     * workspace), but under `crow mcp` they too must stay inside [projectRoot]: otherwise an agent
+     * could point a build at code anywhere on disk. An unreadable manifest is left to the tool,
+     * which reports the parse error itself.
+     */
+    private fun requirePathDependenciesInside(projectDir: File) {
+        val manifest =
+            runCatching {
+                ManifestLoader.findManifestFile(projectDir)?.let {
+                    ManifestLoader.loadFile(it).manifest
+                }
+            }
+                .getOrNull() ?: return
+        for ((name, spec) in manifest.dependencies + manifest.testDependencies) {
+            if (spec !is DependencySpec.LocalPath) continue
+            val f = File(spec.path)
+            val resolved =
+                resolveRealPathIncludingDangling(
+                    if (f.isAbsolute) f else File(projectDir, spec.path)
+                )
+            if (!resolved.startsWith(projectRoot)) {
+                throw InvalidParamsException(
+                    "Dependency '$name' points outside the project crow mcp was started for ($projectRoot): ${spec.path}"
+                )
+            }
+        }
+    }
+
+    private fun resolveConfinedScreenshotFile(projectDir: File, outPath: String?): File {
+        val canonProject = projectDir.canonicalFile.toPath()
+        val rawTarget =
+            if (outPath.isNullOrBlank()) {
+                File(projectDir, ".crow/build/crow-screenshot.png")
+            } else {
+                val f = File(outPath)
+                if (f.isAbsolute) f else File(projectDir, outPath)
+            }
+        val resolved = resolveRealPathIncludingDangling(rawTarget)
+        if (!resolved.startsWith(canonProject) || resolved == canonProject) {
+            val label = outPath ?: ".crow/build/crow-screenshot.png"
+            throw IllegalArgumentException(
+                "crow_screenshot 'out' path must stay inside project directory ($canonProject); rejected '$label'"
+            )
+        }
+        if (Files.isDirectory(resolved)) {
+            throw IllegalArgumentException(
+                "crow_screenshot 'out' path must be a file path, not a directory: $resolved"
+            )
+        }
+        return resolved.toFile()
+    }
+
+    private fun resolveRealPathIncludingDangling(file: File): Path {
+        var current = file.toPath().toAbsolutePath()
+        var hops = 0
+        while (hops < 40) {
+            val tail = ArrayDeque<Path>()
+            var probe: Path? = current
+            while (probe != null && !Files.exists(probe, LinkOption.NOFOLLOW_LINKS)) {
+                probe.fileName?.let { tail.addFirst(it) }
+                probe = probe.parent
+            }
+            if (probe == null) break
+            if (Files.isSymbolicLink(probe)) {
+                val linkTarget = Files.readSymbolicLink(probe)
+                val base = probe.parent ?: probe
+                var next = if (linkTarget.isAbsolute) linkTarget else base.resolve(linkTarget)
+                for (seg in tail) next = next.resolve(seg)
+                current = next
+                hops++
+                continue
+            }
+            var resolved = probe.toRealPath()
+            for (seg in tail) {
+                resolved = resolved.resolve(seg)
+            }
+            return resolved.normalize()
+        }
+        throw IllegalArgumentException("Too many symlink levels resolving path: ${file.path}")
+    }
+
+    private fun rpcSuccess(idNode: ConfigNode?, result: ConfigNode): String =
+        obj(
+                "id" to (idNode ?: ConfigNode.NullNode()),
+                "jsonrpc" to ConfigNode.StringNode("2.0"),
+                "result" to result,
+            )
+            .toCanonicalJson()
+
+    private fun rpcError(idNode: ConfigNode?, code: Int, message: String): String =
+        obj(
+                "error" to
+                    obj(
+                        "code" to ConfigNode.IntNode(code.toLong()),
+                        "message" to ConfigNode.StringNode(message),
+                    ),
+                "id" to (idNode ?: ConfigNode.NullNode()),
+                "jsonrpc" to ConfigNode.StringNode("2.0"),
+            )
+            .toCanonicalJson()
+
+    public companion object {
+        /** Default MCP specification version advertised during `initialize`. */
+        public const val PROTOCOL_VERSION: String = "2024-11-05"
+
+        /** MCP specification versions accepted during `initialize` negotiation. */
+        public val SUPPORTED_PROTOCOL_VERSIONS: Set<String> =
+            setOf(
+                "2024-11-05",
+                "2025-03-26",
+                "2025-06-18",
+            )
+
+        private const val MAX_FRAME_BYTES: Int = 32 * 1024 * 1024
+        private const val MAX_LINE_CHARS: Int = 16 * 1024 * 1024
+
+        /**
+         * Tools that build, compile or run the project's code, so its path dependencies must stay
+         * inside.
+         */
+        private val PROJECT_TOOLS: Set<String> =
+            setOf("crow_build", "crow_test", "crow_diagnostics", "crow_hot_reload")
+    }
+}

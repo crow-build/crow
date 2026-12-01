@@ -1,0 +1,116 @@
+---
+title: "Color and contrast"
+description: "Generate perceptual OKLab/OKLCH palettes, extract colors from images, and guarantee WCAG and APCA contrast with crow-color."
+---
+
+By the end of this guide, you will be able to manipulate and blend colors in OKLab and OKLCH, check and automatically fix WCAG 2.1 and APCA contrast with `ColorContrast`, generate tonal and semantic palettes with `TonalPalette`, `ColorHarmonies`, and `DynamicPalette`, and extract contrast-verified palettes from artwork with `ImagePaletteExtractor`.
+
+## Perceptual color math in OKLab and OKLCH
+
+`crow-color` is a pure-JVM library with zero Android dependencies, usable in app code, shared logic, and plain JVM unit tests. All packed colors use Crow's standard 32-bit ARGB `Int` (`0xAARRGGBB`).
+
+Working in Björn Ottosson's **OKLab** ([`OklabColor`](/api/crow-color/crow.color/-oklab-color/index.html)) and cylindrical **OKLCH** ([`OklchColor`](/api/crow-color/crow.color/-oklch-color/index.html): perceived lightness `l`, chroma `c`, hue angle `h` in degrees) keeps perceived brightness steady across hues and avoids sRGB's muddy gray midpoints when blending. Out-of-gamut colors project back into sRGB at constant lightness and hue rather than clipping channels independently.
+
+```kotlin title="PerceptualColorMath.kt"
+import crow.color.*
+
+fun buildAccentScale(brandArgb: Int): List<Int> {
+    val base = brandArgb.toOklch()
+    val lighter = base.withLightness((base.l + 0.14f).coerceAtMost(0.95f)).toArgb()
+    val shifted = base.rotateHue(25f).toArgb()
+    val midpoint = blendOklab(brandArgb, shifted, fraction = 0.5f)
+    val ramp = ColorRamp(listOf(lighter, brandArgb, shifted))
+    return listOf(lighter, midpoint, ramp.sample(0.75f))
+}
+```
+
+Use [`withAlpha(color, alpha)`](/api/crow-color/crow.color/with-alpha.html) to adjust opacity (`0f..1f`), [`blendOklab`](/api/crow-color/crow.color/blend-oklab.html) for smooth premultiplied interpolation, [`blendOklch`](/api/crow-color/crow.color/blend-oklch.html) for hue-arc interpolation, and [`ColorRamp`](/api/crow-color/crow.color/-color-ramp/index.html) for multi-stop sampling.
+
+## Checking and solving contrast with `ColorContrast`
+
+[`ColorContrast`](/api/crow-color/crow.color/-color-contrast/index.html) implements both **WCAG 2.1** contrast ratios and **APCA** (WCAG 3 candidate) perceptual lightness contrast (`Lc`), automatically compositing translucent foregrounds over opaque backgrounds first:
+
+- `wcagRatio(fg, bg)` — returns `1f..21f`. Threshold constants: `WCAG_AA` (`4.5f`), `WCAG_AA_LARGE` (`3.0f`), `WCAG_AAA` (`7.0f`).
+- `meetsWcag(fg, bg, minRatio = WCAG_AA)` — boolean check.
+- `apcaContrast(text, bg)` — returns signed `Lc` (positive for dark text on light background, negative for light text on dark background; `abs(Lc) >= 60` for body text, `>= 45` for large headings).
+- `bestOnColor(bg, lightCandidate, darkCandidate)` — picks whichever ink achieves higher APCA contrast against `bg`.
+- `ensureContrast(fg, bg, minRatio = WCAG_AA)` — adjusts `fg`'s OKLCH lightness while preserving exact hue and in-gamut chroma until `fg` on `bg` reaches `minRatio`.
+
+```kotlin title="ReadableChipColors.kt"
+import crow.color.ColorContrast
+import crow.runtime.Ui // hide
+import crow.signals.getValue // hide
+import crow.signals.provideDelegate // hide
+import crow.ui.* // hide
+
+@Ui
+fun ReadableTag(label: String, surfaceColor: Int, rawAccent: Int) {
+    val ink by {
+        ColorContrast.ensureContrast(
+            foregroundArgb = rawAccent,
+            backgroundArgb = surfaceColor,
+            minRatio = ColorContrast.WCAG_AA,
+        )
+    }
+    val badgeText by { ColorContrast.bestOnColor(rawAccent) }
+
+    Row(
+        modifier = Modifier
+            .background(surfaceColor, RoundedCornerShape(10.dp))
+            .padding(horizontal = 12.dp, vertical = 8.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(label, color = ink, fontWeight = FontWeight.Medium)
+        Box(
+            modifier = Modifier
+                .background(rawAccent, RoundedCornerShape(6.dp))
+                .padding(horizontal = 6.dp, vertical = 2.dp),
+        ) {
+            Text("NEW", color = badgeText, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+        }
+    }
+}
+```
+
+## Palettes and color harmonies
+
+- **[`TonalPalette`](/api/crow-color/crow.color/-tonal-palette/index.html):** Builds a 0..100 OKLCH tonal ramp (`TonalPalette.fromArgb(seed).tone(40)`).
+- **[`ColorHarmonies`](/api/crow-color/crow.color/-color-harmonies/index.html):** Computes `complementary`, `analogous`, `triadic`, `splitComplementary`, and `tetradic` hues at balanced perceived lightness.
+- **[`DynamicPalette.fromSeed`](/api/crow-color/crow.color/-dynamic-palette/index.html):** Generates a design-system-agnostic semantic palette (`primary`, `onPrimary`, `primaryContainer`, `secondary`, `tertiary`, `surface`, `onSurface`, `onSurfaceVariant`, …) in five styles ([`PaletteStyle`](/api/crow-color/crow.color/-palette-style/index.html): `Tonal`, `Vibrant`, `Expressive`, `Neutral`, `Monochrome`) where every foreground/background pair is contrast-verified to at least WCAG AA.
+
+```kotlin title="SeedPaletteExample.kt"
+import crow.color.DynamicPalette
+import crow.color.PaletteStyle
+
+fun createBrandPalette(seedArgb: Int, dark: Boolean): DynamicPalette =
+    DynamicPalette.fromSeed(
+        seedArgb = seedArgb,
+        dark = dark,
+        style = PaletteStyle.Expressive,
+    )
+```
+
+## Extracting palettes from artwork with `ImagePaletteExtractor`
+
+[`ImagePaletteExtractor.extract`](/api/crow-color/crow.color/-image-palette-extractor/index.html) clusters an `IntArray` of `0xAARRGGBB` pixels in OKLab/OKLCH space using deterministic strided sampling (capped at 4,096 samples by default). Every returned [`ColorSwatch`](/api/crow-color/crow.color/-color-swatch/index.html) includes pre-solved WCAG AA `onTextArgb` and `onSubtitleArgb` colors, and [`ExtractedPalette.toDynamicPalette`](/api/crow-color/crow.color/-extracted-palette/index.html) turns the artwork's `seedColor` directly into a complete light or dark palette.
+
+Run pixel extraction off the main thread. When loading a remote image for pixel reading, set `allowHardware = false` on `ImageRequest` or `imageResource` (see [Images](/docs/ui/images)) so `Bitmap.getPixels` can read CPU memory.
+
+```kotlin title="ArtworkPalette.kt"
+import android.graphics.Bitmap // hide
+import crow.color.DynamicPalette // hide
+import crow.color.ImagePaletteExtractor // hide
+
+fun extractPaletteFromBitmap(bitmap: Bitmap, dark: Boolean): DynamicPalette {
+    val pixels = IntArray(bitmap.width * bitmap.height)
+    bitmap.getPixels(pixels, 0, bitmap.width, 0, 0, bitmap.width, bitmap.height)
+    val extracted = ImagePaletteExtractor.extract(pixels, bitmap.width, bitmap.height)
+    return extracted.toDynamicPalette(dark = dark)
+}
+```
+
+## Next
+
+- Apply your palettes to custom components in [Unstyled building blocks](/docs/design-systems/unstyled).
+- Feed extracted colors into [Material 3](/docs/design-systems/material3) or [Lens](/docs/design-systems/lens) (`LensColors.fromSeed`).

@@ -1,0 +1,141 @@
+---
+title: "Images"
+description: "Load, cache, size, and display Android resources and network images with crow-image."
+---
+
+By the end of this guide, you will be able to display local resources and remote URLs with `Image`, configure headers, cache policies, and transformations with `ImageRequest`, coordinate loading states with `imageResource`, prefetch images, and customize `ImageLoader` for SVG, video frames, or custom fetchers.
+
+## Displaying images with `Image`
+
+[`Image`](/api/crow-ui/crow.ui/-image.html) decodes and displays images from an HTTP/HTTPS URL, an Android drawable or raw resource ID, a `content://` or `file://` `Uri`, a `File`, a `Bitmap`, a `Drawable`, an [`ImageRequest`](/api/crow-image/crow.image/-image-request/index.html), a `Read<*>` / `Resource<*>` (from `imageResource`), or `null`.
+
+- **`source` is live.** Changing it loads the replacement while keeping the previous image visible until the new bitmap arrives.
+- **Sized decoding.** `Image` waits for its measured box size (or uses explicit `Modifier.size` immediately) and decodes to cover those pixels rather than decoding full-resolution bitmaps unnecessarily.
+- **Animated formats.** Animated GIF and WebP (`AnimatedImageDrawable` on API 28+) pause automatically when the enclosing owner is dormant or off screen.
+
+```kotlin title="PosterCard.kt"
+import crow.runtime.Ui // hide
+import crow.ui.* // hide
+
+@Ui
+fun PosterCard(posterUrl: String, title: String) {
+    Image(
+        source = posterUrl,
+        contentDescription = title,
+        modifier = Modifier
+            .fillMaxWidth()
+            .aspectRatio(2f / 3f)
+            .clip(RoundedCornerShape(12.dp)),
+        contentScale = ContentScale.Crop,
+        placeholder = 0xFFE5E7EB.toInt(),
+        error = 0xFFFEE2E2.toInt(),
+        crossfade = true,
+    )
+}
+```
+
+Pass `contentDescription = null` for purely decorative images so TalkBack skips them. [`ContentScale`](/api/crow-ui/crow.ui/index.html) supports `Fit` (default), `Crop`, `FillBounds`, and `Inside`.
+
+## Typed requests with `ImageRequest`
+
+Use [`ImageRequest`](/api/crow-image/crow.image/-image-request.html) when a load needs HTTP headers, cache policies, CPU-readable software bitmaps (`allowHardware = false`), or post-decode transformations.
+
+Built-in transformations in `crow.image` include [`CircleCropTransformation`](/api/crow-ui/crow.image/-circle-crop-transformation/index.html), [`RoundedCornersTransformation`](/api/crow-ui/crow.image/-rounded-corners-transformation/index.html), [`BlurTransformation`](/api/crow-ui/crow.image/-blur-transformation/index.html), and [`GrayscaleTransformation`](/api/crow-ui/crow.image/-grayscale-transformation/index.html). Transformations automatically ensure a software bitmap and isolate their cache key via `variantKey`.
+
+```kotlin title="AvatarImage.kt"
+import crow.image.CachePolicy // hide
+import crow.image.CircleCropTransformation // hide
+import crow.image.ImageRequest // hide
+import crow.runtime.Ui // hide
+import crow.signals.getValue // hide
+import crow.signals.provideDelegate // hide
+import crow.ui.* // hide
+
+@Ui
+fun AvatarImage(url: String, authToken: String) {
+    val request by {
+        ImageRequest(url) {
+            header("Authorization", "Bearer $authToken")
+            diskCachePolicy = CachePolicy.Enabled
+            transformations(CircleCropTransformation())
+        }
+    }
+    Image(
+        request = request,
+        contentDescription = "Profile photo",
+        modifier = Modifier.size(48.dp),
+        contentScale = ContentScale.Crop,
+    )
+}
+```
+
+[`CachePolicy`](/api/crow-image/crow.image/-cache-policy/index.html) (`Enabled`, `ReadOnly`, `WriteOnly`, `Disabled`) can be set independently for `memoryCachePolicy`, `diskCachePolicy`, and `networkCachePolicy`. Set `allowHardware = false` when passing the decoded bitmap to code that reads pixels on the CPU (such as [`ImagePaletteExtractor`](/docs/design-systems/color-and-contrast)).
+
+## Coordinating async loads with `imageResource`
+
+[`imageResource`](/api/crow-ui/crow.ui/image-resource.html) exposes an image load as a `Resource<Bitmap>` (see [Async: resources, loading and errors](/docs/concepts/async)). A memory-cache hit settles synchronously with no placeholder flash; a cold load suspends under the nearest `Loading` boundary or navigation transition until the bitmap is ready.
+
+```kotlin title="HeroArtwork.kt"
+import crow.runtime.Loading // hide
+import crow.runtime.Ui // hide
+import crow.ui.* // hide
+
+@Ui
+fun HeroArtwork(url: String) {
+    val bitmap = imageResource(source = url, widthPx = 800, heightPx = 600)
+    Loading(
+        fallback = {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(220.dp)
+                    .background(0xFFE5E7EB.toInt()),
+            )
+        },
+    ) {
+        Image(
+            source = bitmap,
+            contentDescription = "Featured artwork",
+            modifier = Modifier.fillMaxWidth().height(220.dp),
+            contentScale = ContentScale.Crop,
+        )
+    }
+}
+```
+
+## Prefetching and custom `ImageLoader` pipelines
+
+[`ImageLoader`](/api/crow-ui/crow.image/-image-loader/index.html) manages a two-tier memory cache (strong LRU up to 1/8 of heap capped at 48 MB, or 16 MB on low-RAM devices, plus weak references), a 100 MB crash-safe [`FileDiskCache`](/api/crow-image/crow.image/-file-disk-cache/index.html) honoring `Cache-Control` and `ETag`/`304`, request coalescing, and priority scheduling.
+
+- **Resolution order:** `Image` and `imageResource` check [`LocalImageLoader`](/api/crow-ui/crow.ui/-local-image-loader.html) first, then the active `ProcessHost` (`ImageLoader.ProcessKey`, automatically trimmed on memory pressure), and fall back to `ImageLoader.get(context)`.
+- **Prefetching:** Call `loader.prefetch(url, widthPx, heightPx)` to warm the cache ahead of navigation or scroll. Cancel the returned [`ImageHandle`](/api/crow-image/crow.image/-image-handle/index.html) if the item leaves scope.
+- **Custom decoders and fetchers:** Build a custom loader with `ImageLoader.Builder(context)` and provide it through `LocalImageLoader`. Register [`SvgDecoder.Factory()`](/api/crow-ui/crow.image/-svg-decoder/index.html) for SVG assets, [`VideoFrameDecoder.Factory()`](/api/crow-ui/crow.image/-video-frame-decoder/index.html) for video thumbnails, or your own [`Fetcher.Factory`](/api/crow-image/crow.image/-fetcher/index.html) / [`Mapper`](/api/crow-image/crow.image/-mapper/index.html) / [`Keyer`](/api/crow-image/crow.image/-keyer/index.html).
+
+```kotlin title="CustomImageHost.kt"
+import crow.image.ImageLoader // hide
+import crow.image.SvgDecoder // hide
+import crow.image.VideoFrameDecoder // hide
+import crow.runtime.Ui // hide
+import crow.ui.* // hide
+
+@Ui
+fun CustomImageHost(content: @Ui () -> Unit) {
+    val context = appContext()
+    val loader = ImageLoader.Builder(context)
+        .memoryCacheMaxBytes(32L * 1024 * 1024)
+        .components {
+            add(SvgDecoder.Factory())
+            add(VideoFrameDecoder.Factory())
+        }
+        .build()
+
+    LocalImageLoader(loader) {
+        content()
+    }
+}
+```
+
+## Next
+
+- Paint custom graphics and run GPU shaders in [Drawing and shaders](/docs/ui/drawing-and-shaders).
+- Extract dynamic palettes from loaded bitmaps in [Color and contrast](/docs/design-systems/color-and-contrast).

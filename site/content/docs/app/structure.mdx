@@ -1,0 +1,125 @@
+---
+title: "App structure"
+description: "Structure growing Crow apps with feature packages, strict import boundaries, and clear state lifetimes."
+---
+
+Lay out a Crow app so it stays easy to change at 3 screens and at 30. Crow has no mandatory architecture module or base classes: signals, `crow-inject`, `crow-query`, `crow-store`, and Crow's navigators already provide the structure.
+
+These conventions are ordered by how much they matter, distilled from `docs/APP-STRUCTURE.md` and used in Crow's reference app Raven (`apps/raven`).
+
+## 1. Package by feature once the app grows
+
+Up to about three screens, a single package is fine. Past that, organize by **feature**, not by horizontal layer (`ui/`, `state/`, `model/`):
+
+<Files>
+  <Folder name="app" defaultOpen>
+    <File name="App.kt" />
+    <Folder name="chat" defaultOpen>
+      <File name="ConversationScreen.kt" />
+      <File name="Composer.kt" />
+      <File name="ConversationState.kt" />
+      <File name="TurnRunner.kt" />
+    </Folder>
+    <Folder name="threads" />
+    <Folder name="settings" />
+    <Folder name="data" />
+    <Folder name="chrome" />
+  </Folder>
+</Files>
+
+- A feature owns its screens, state holders, and pure domain logic.
+- Code shared by two or more features moves to `data/` (shared persistence and backends) or `chrome/` (shared navigation chrome and app-wide UI), not into one of those features.
+- **Avoid a Gradle module per feature.** `crow-build` compiles incrementally; extra modules add wiring cost with no build benefit until code is reused by a second app.
+
+## 2. Import rules
+
+For these rules, any file containing an `@Ui` function is UI; everything else is state, data, or logic.
+
+1. **Features do not import each other's internals.** Put a feature's public surface (routes, screens, interfaces) at the top of `<feature>/` and everything private in `<feature>.internal`. Kotlin's `internal` keyword is module-wide, so in a single-module app a subpackage name provides an enforceable boundary.
+2. **UI never imports a backend.** Screens talk to state holders and repositories, never HTTP clients, databases, or SDKs directly. Screens stay previewable and testable with fakes.
+3. **State and data never import `android.*`, `crow.ui`, or a design system.** Keep `Context`, `crow-material3`, and `crow-lens` out of state holders, repositories, and models. Depend on plain interfaces (`SecretStore`, a `dataDir` string, an API interface) bound once at the root so state and data run in fast JVM tests via `crow test`.
+4. **Logic never imports UI.** Parsers, reducers, merge rules, and schedulers are plain Kotlin classes or functions with no `@Ui` or I/O.
+
+## 3. Where state lives: the lifetime ladder
+
+Put every piece of state on the **lowest rung** that outlives what it needs to:
+
+| Lives as long as | Use | Example |
+| --- | --- | --- |
+| The component is mounted | `var x by signal(...)` in `@Ui` | A pressed flag or unsent draft |
+| The screen, across process death | `var x by saved(...)` in `@Ui` | A scroll anchor or selected tab |
+| The back-stack entry, shared by its parts | `@Inject @Scoped(Screen::class) class XState : StateHolder()` (or `retainedInEntry` without DI) | Conversation view state |
+| A signed-in user session | `@KeyedScope` + `@ScopeKey` + `ScopeHost` | Per-account caches |
+| The OS process | `@Scoped(App::class)` built in `@CrowApplication` | Repositories, stores, runners |
+
+- **Never build process state inside `@Ui fun App()`.** Activity recreation re-runs `App()` and wipes state created there. Build the graph in `@CrowApplication` and pass it as `@Once` (see [The app entry and process](/docs/app/entry-and-process)).
+- **A `StateHolder` is optional.** Use one when several parts of a screen share state or state must survive unmounting below `keepAlive`. A screen with one text field does not need one.
+- **Keep `query(...)` descriptors as top-level `val`s**, never fields on a holder. Host `QueryClient` on `App` (or on the session scope so sign-out clears user data).
+
+## 4. The shape of state
+
+- **Use one signal per field, not one `UiState` data class copied on every change.** Copying a single `UiState` notifies every node reading any field of it. Use a single signal only for fields that must transition atomically together (such as a sealed `SignedOut` / `SignedIn(user, token)`).
+- **Derive instead of copying.** Computed values belong in `val x by { ... }`, never a second signal kept in sync manually.
+- **Pass reactive values (`Read<T>`) through containers and read at the leaf.** Reusable leaf components still accept plain values because the compiler turns their parameters into live getters.
+- **Actions are plain methods** on a holder or repository (`send()`, `rename()`), not a `sealed class` event bus.
+
+```kotlin
+import crow.inject.Inject // hide
+import crow.inject.Scoped // hide
+import crow.inject.Screen // hide
+import crow.inject.StateHolder // hide
+import crow.runtime.saved // hide
+import crow.signals.* // hide
+data class ConversationRoute(val threadId: String)
+data class Message(val id: String, val text: String)
+interface ThreadRepository {
+    fun messages(threadId: String): Read<List<Message>>
+}
+interface TurnRunner {
+    fun isRunning(threadId: String): Boolean
+    fun start(threadId: String, text: String)
+}
+
+@Inject
+@Scoped(Screen::class)
+class ConversationState(
+    private val route: ConversationRoute,
+    private val repo: ThreadRepository,
+    private val runner: TurnRunner,
+) : StateHolder() {
+    var draft by saved("")
+    val messages: Read<List<Message>> = repo.messages(route.threadId)
+    val sending by { runner.isRunning(route.threadId) }
+
+    fun send() {
+        val text = draft.trim()
+        if (text.isEmpty()) return
+        draft = ""
+        runner.start(route.threadId, text)
+    }
+}
+```
+
+## 5. Owned async work, plain logic, and a testable root
+
+- **Reads:** Use `resource { }` or `crow-query` under `Errored { Loading { ... } }` instead of manual `isLoading` / `error` signals (see [Fetching data](/docs/app/data-fetching)).
+- **Writes:** Use `action { }` for pending state, error capture, optimistic rollback, and owner-tied cancellation.
+- **Long-lived coroutines** (streams, debouncing, polling): Launch on `holderScope` inside a `StateHolder`, or capture `val scope = currentCoroutineScope()` at mount in `@Ui` code. Never construct a detached `CoroutineScope` by hand.
+- **Ownership:** Every listener, timer, or effect belongs to an owner (`onCleanup { }` in `@Ui`, `onCleared()` in `StateHolder`). Prove zero leaks in tests by asserting `subscriberCount(signal) == 0` after unmounting a screen.
+- **Testable root:** Inject clocks, ID generators, stores, and backends from `@AppGraph(inputs = [ProcessHost::class])`, and swap them in tests with `createGraph<AppGraph>(TestProcessHost()) { replace<Backend>(FakeBackend()) }.use { ... }`.
+- **Split by job, not line count.** There is no arbitrary file-length limit: a cohesive 500-line screen is fine; a 250-line class that parses, caches, and formats should be three focused classes.
+
+## Anti-patterns at a glance
+
+| Avoid | Why | Prefer |
+| --- | --- | --- |
+| One `UiState` data class + `.copy()` | Every write wakes every reader | One signal per field; sealed state only for coupled fields |
+| A `StateHolder` per screen by rule | Extra indirection with no benefit | Create one when state is shared or outlives unmount |
+| Gradle module per feature | Wiring overhead for one app | Feature packages with `<feature>.internal` |
+| Creating graphs or clients in `@Ui fun App()` | Rebuilt on activity recreation | `@CrowApplication` + `@Once` parameter |
+| `Context` or design-system imports in state/data | Breaks plain-JVM tests | Plain interfaces bound at the root |
+
+## Next
+
+- Explore Crow's unstyled UI layer in [Unstyled building blocks](/docs/design-systems/unstyled).
+- Learn the day-to-day CLI workflow in [The crow CLI](/docs/tools/cli).

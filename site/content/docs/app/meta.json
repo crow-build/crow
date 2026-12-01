@@ -1,0 +1,16 @@
+{
+  "title": "Build the app",
+  "pages": [
+    "entry-and-process",
+    "navigation",
+    "data-fetching",
+    "storage-and-secrets",
+    "forms-and-validation",
+    "dependency-injection",
+    "state-machines",
+    "media",
+    "system",
+    "tips-and-tours",
+    "structure"
+  ]
+}

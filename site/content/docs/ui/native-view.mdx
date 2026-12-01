@@ -1,0 +1,96 @@
+---
+title: "Android Views inside Crow"
+description: "Embed existing Android View widgets cleanly inside a Crow @Ui tree using NativeView."
+---
+
+By the end of this guide, you will be able to embed any platform Android `View` (such as `WebView`, `SurfaceView`, `MapView`, or custom legacy widgets) inside a Crow `@Ui` tree using `NativeView`, update it reactively from signals, and clean up platform resources on unmount.
+
+## Embedding a platform `View` with `NativeView`
+
+[`NativeView`](/api/crow-ui/crow.ui/-native-view.html) hosts an Android `android.view.View` inside the enclosing `CrowView` while participating in Crow's layout, modifier chain, and ownership tree:
+
+- **`factory: (Context) -> V`** runs once at mount on the UI thread with the host's `Context` (the `Activity` context when hosted inside an Activity) and attaches the returned `View` to the host.
+- **`update: (V) -> Unit`** runs inside a tracked `renderEffect` at mount and re-runs on the UI thread whenever any signal it reads changes.
+- **Automatic detach:** When the enclosing owner disposes (such as navigating away or toggling an `if` branch), `NativeView` detaches the `View` from the host automatically.
+- **Overlay layering:** Crow [Overlays](/docs/ui/overlays) (dialogs, modal sheets, popups, tooltips) paint above embedded `NativeView`s and intercept touches over them while open.
+
+```kotlin title="EmbeddedWebPage.kt"
+import android.webkit.WebView // hide
+import android.webkit.WebViewClient // hide
+import crow.runtime.Ui // hide
+import crow.signals.Read // hide
+import crow.ui.* // hide
+
+@Ui
+fun EmbeddedWebPage(url: Read<String>) {
+    NativeView(
+        factory = { context ->
+            WebView(context).apply {
+                webViewClient = WebViewClient()
+                settings.javaScriptEnabled = false
+            }
+        },
+        modifier = Modifier.fillMaxSize(),
+        update = { webView ->
+            val target = url.value
+            if (webView.url != target) {
+                webView.loadUrl(target)
+            }
+        },
+    )
+}
+```
+
+## Cleaning up view-owned resources
+
+`NativeView` removes the `View` from its parent `CrowView` automatically on owner disposal, but views that allocate extra native resources (such as `WebView.destroy()`, `MapView` lifecycle callbacks, or listeners attached to external objects) should register an `onCleanup` callback inside the component (see [Effects and ownership](/docs/concepts/effects)).
+
+Capture the view reference created in `factory`—or store it in a local `var` initialized in `factory`—and tear it down in `onCleanup`:
+
+```kotlin title="ManagedWebView.kt"
+import android.webkit.WebView // hide
+import android.webkit.WebViewClient // hide
+import crow.runtime.Ui // hide
+import crow.signals.Read // hide
+import crow.signals.onCleanup // hide
+import crow.ui.* // hide
+
+@Ui
+fun ManagedWebView(url: Read<String>) {
+    var instance: WebView? = null
+
+    NativeView(
+        factory = { context ->
+            WebView(context).apply {
+                webViewClient = WebViewClient()
+            }.also { instance = it }
+        },
+        modifier = Modifier.fillMaxSize(),
+        update = { webView ->
+            val nextUrl = url.value
+            if (webView.url != nextUrl) webView.loadUrl(nextUrl)
+        },
+    )
+
+    onCleanup {
+        instance?.apply {
+            stopLoading()
+            destroy()
+        }
+        instance = null
+    }
+}
+```
+
+## Guarding `update` against redundant work
+
+Because `update` runs at mount and whenever any signal it reads changes, avoid repeating expensive `View` operations when a property is already equal to the target value (as with `if (webView.url != target)` above). Keep `factory` limited to one-time widget construction and wire reactive state inside `update`.
+
+<Callout type="info">
+`factory`, `modifier`, and `update` are `@Once` parameters captured at mount. Read reactive values (signals, derived values, or live component props) inside `update`, not inside `factory`.
+</Callout>
+
+## Next
+
+- Build reusable custom components on Crow's accessible primitives in [Unstyled building blocks](/docs/design-systems/unstyled).
+- Wire application entry points, `ProcessHost`, and platform window APIs in [The app entry and process](/docs/app/entry-and-process).

@@ -1,0 +1,12 @@
+node_modules/
+dist/
+.waku/
+.fumadocs/
+.wrangler/
+.dev.vars
+public/api/
+public/favicon.svg
+public/crow.svg
+public/crow-dark.svg
+public/crow-icon-*.png
+.DS_Store

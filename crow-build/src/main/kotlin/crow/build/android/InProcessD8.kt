@@ -1,0 +1,397 @@
+package crow.build.android
+
+import crow.build.resolve.CrowLock
+import java.io.File
+import java.lang.reflect.Proxy
+import java.net.URLClassLoader
+import java.nio.file.AtomicMoveNotSupportedException
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
+import java.util.Collections
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicLong
+import java.util.zip.ZipFile
+
+/** Result of an in-process offline `D8` invocation. */
+public data class D8Outcome(
+    public val dexFiles: List<File>,
+    public val durationMs: Long,
+    public val cachedLibCount: Int,
+    public val freshlyDexedLibCount: Int,
+)
+
+/**
+ * Offline-first in-process `D8` driver (`BUILD.md`).
+ *
+ * Loads a D8 jar ([R8Toolchain]'s pinned R8, or the SDK build-tools `lib/d8.jar`) inside an
+ * isolated cached [URLClassLoader] (with parent [ClassLoader.getPlatformClassLoader] so ASM/Kotlin
+ * classes never conflict) and invokes `com.android.tools.r8.D8.run(D8Command)` directly in-process
+ * — zero subprocess spawn, 100% offline.
+ *
+ * Includes a global SHA-256 per-library intermediate DEX cache (`<cacheDir>/dex/<d8
+ * version>/min<minSdk>-<mode>/`) so dependency JARs are only dexed once per D8 version and merged
+ * with app classes on every build.
+ */
+public class InProcessD8(
+    private val d8Jar: File,
+    private val cacheDir: File,
+) {
+    /**
+     * Dexes [appClassDirsOrJars] together with [libraryJars] (pre-dexed and cached per SHA-256)
+     * into [outputDir] containing `classes.dex` (and `classes2.dex`, ... if multidex).
+     */
+    public fun dexAndMerge(
+        appClassDirsOrJars: List<File>,
+        libraryJars: List<File>,
+        androidJar: File,
+        outputDir: File,
+        minSdk: Int = 26,
+        release: Boolean = false,
+    ): D8Outcome {
+        val startNs = System.nanoTime()
+        if (outputDir.exists()) outputDir.deleteRecursively()
+        outputDir.mkdirs()
+
+        val validLibs =
+            libraryJars
+                .filter { it.isFile && it.length() > 0L }
+                .distinctBy { it.canonicalPath }
+                .sortedBy { it.canonicalPath }
+
+        val appInputs = collectClassFilesAndJars(appClassDirsOrJars)
+        require(appInputs.isNotEmpty() || validLibs.isNotEmpty()) {
+            "No .class or .jar inputs provided to InProcessD8"
+        }
+
+        var cachedLibs = 0
+        var freshLibs = 0
+        val preDexedArchives = ArrayList<File>(validLibs.size)
+
+        // 1. Pre-dex each library JAR once into the global SHA-256 DEX cache (intermediate mode).
+        val libCacheDir = libraryDexCacheDir(cacheDir, d8Jar, minSdk, release)
+        for (lib in validLibs) {
+            val sha = CrowLock.sha256Hex(lib)
+            val cachedDexZip = File(libCacheDir, "$sha.dex.zip")
+            if (cachedDexZip.isFile && cachedDexZip.length() > 0L) {
+                cachedLibs++
+                preDexedArchives += cachedDexZip
+            } else {
+                freshLibs++
+                val tmpZip =
+                    File(
+                        libCacheDir,
+                        "$sha.tmp-${ProcessHandle.current().pid()}-${tmpCounter.incrementAndGet()}.zip",
+                    )
+                tmpZip.parentFile?.mkdirs()
+                try {
+                    val args =
+                        ArrayList<String>().apply {
+                            add(if (release) "--release" else "--debug")
+                            add("--intermediate")
+                            add("--min-api")
+                            add(minSdk.toString())
+                            add("--lib")
+                            add(androidJar.absolutePath)
+                            for (other in validLibs) {
+                                if (other.canonicalPath != lib.canonicalPath) {
+                                    add("--classpath")
+                                    add(other.absolutePath)
+                                }
+                            }
+                            add("--output")
+                            add(tmpZip.absolutePath)
+                            add(lib.absolutePath)
+                        }
+                    runD8InProcess(args)
+                    moveFileAtomically(tmpZip, cachedDexZip)
+                } finally {
+                    if (tmpZip.exists()) runCatching { tmpZip.delete() }
+                }
+                preDexedArchives += cachedDexZip
+            }
+        }
+
+        // 2. Dex app classes into an intermediate archive (so desugaring has full classpath), then
+        // merge.
+        val finalInputs = ArrayList<File>()
+        val tmpAppDexDir = Files.createTempDirectory("crow-app-dex-").toFile()
+        try {
+            if (appInputs.isNotEmpty()) {
+                val appDexZip = File(tmpAppDexDir, "app.dex.zip")
+                val appArgs =
+                    ArrayList<String>().apply {
+                        add(if (release) "--release" else "--debug")
+                        if (preDexedArchives.isNotEmpty()) add("--intermediate")
+                        add("--min-api")
+                        add(minSdk.toString())
+                        add("--lib")
+                        add(androidJar.absolutePath)
+                        for (lib in validLibs) {
+                            add("--classpath")
+                            add(lib.absolutePath)
+                        }
+                        add("--output")
+                        add(
+                            if (preDexedArchives.isNotEmpty()) appDexZip.absolutePath
+                            else outputDir.absolutePath
+                        )
+                        for (inp in appInputs) add(inp.absolutePath)
+                    }
+                runD8InProcess(appArgs)
+                if (preDexedArchives.isNotEmpty()) {
+                    finalInputs += appDexZip
+                }
+            }
+
+            if (preDexedArchives.isNotEmpty()) {
+                finalInputs.addAll(preDexedArchives)
+                val mergeArgs =
+                    ArrayList<String>().apply {
+                        add(if (release) "--release" else "--debug")
+                        add("--min-api")
+                        add(minSdk.toString())
+                        add("--output")
+                        add(outputDir.absolutePath)
+                        for (dexIn in finalInputs) add(dexIn.absolutePath)
+                    }
+                runD8InProcess(mergeArgs)
+            }
+        } finally {
+            tmpAppDexDir.deleteRecursively()
+        }
+
+        val dexFiles =
+            outputDir
+                .listFiles()
+                ?.filter { it.isFile && it.extension == "dex" }
+                ?.sortedWith(compareBy({ dexIndexOf(it.name) }, { it.name }))
+                .orEmpty()
+        check(dexFiles.isNotEmpty()) {
+            "InProcessD8 completed without producing classes.dex in ${outputDir.absolutePath}"
+        }
+
+        return D8Outcome(
+            dexFiles = dexFiles,
+            durationMs = (System.nanoTime() - startNs) / 1_000_000L,
+            cachedLibCount = cachedLibs,
+            freshlyDexedLibCount = freshLibs,
+        )
+    }
+
+    /**
+     * Dexes a set of app `.class` files directly into a single delta `classes.dex` in-process (used
+     * by hot-reload without spawning a subprocess).
+     */
+    public fun dexDelta(
+        classFiles: List<File>,
+        classpathJars: List<File>,
+        androidJar: File?,
+        outputDir: File,
+        minSdk: Int = 26,
+    ): File {
+        outputDir.mkdirs()
+        outputDir
+            .listFiles()
+            ?.filter { it.isFile && it.extension == "dex" }
+            ?.forEach { it.delete() }
+        val args =
+            ArrayList<String>().apply {
+                add("--debug")
+                add("--min-api")
+                add(minSdk.toString())
+                if (androidJar != null && androidJar.isFile) {
+                    add("--lib")
+                    add(androidJar.absolutePath)
+                }
+                for (cp in classpathJars) {
+                    if (cp.exists()) {
+                        add("--classpath")
+                        add(cp.absolutePath)
+                    }
+                }
+                add("--output")
+                add(outputDir.absolutePath)
+                for (cf in classFiles) add(cf.absolutePath)
+            }
+        runD8InProcess(args)
+        return File(outputDir, "classes.dex").also {
+            check(it.isFile) { "Delta D8 did not emit classes.dex" }
+        }
+    }
+
+    private fun runD8InProcess(args: List<String>) {
+        val loader = cachedLoaderFor(d8Jar)
+        val errors = Collections.synchronizedList(ArrayList<String>())
+
+        val originClass = loader.loadClass("com.android.tools.r8.origin.Origin")
+        val unknownOrigin = originClass.getMethod("unknown").invoke(null)
+
+        val diagHandlerClass = loader.loadClass("com.android.tools.r8.DiagnosticsHandler")
+        val diagProxy =
+            Proxy.newProxyInstance(loader, arrayOf(diagHandlerClass)) { proxy, method, mArgs ->
+                when (method.name) {
+                    "error" -> {
+                        val diag = mArgs?.firstOrNull()
+                        val msg =
+                            diag
+                                ?.javaClass
+                                ?.getMethod("getDiagnosticMessage")
+                                ?.invoke(diag)
+                                ?.toString() ?: diag?.toString() ?: "Unknown D8 error"
+                        errors += msg
+                        null
+                    }
+                    "warning",
+                    "info" -> null
+                    "modifyDiagnosticsLevel" -> mArgs?.firstOrNull()
+                    "equals" -> proxy === mArgs?.firstOrNull()
+                    "hashCode" -> System.identityHashCode(proxy)
+                    "toString" -> "InProcessD8.DiagnosticsHandler"
+                    else -> null
+                }
+            }
+
+        val d8CommandClass = loader.loadClass("com.android.tools.r8.D8Command")
+        val parseMethod =
+            d8CommandClass.getMethod(
+                "parse",
+                Array<String>::class.java,
+                originClass,
+                diagHandlerClass,
+            )
+        val builder =
+            try {
+                parseMethod.invoke(null, args.toTypedArray(), unknownOrigin, diagProxy)
+            } catch (e: java.lang.reflect.InvocationTargetException) {
+                val cause = e.targetException ?: e
+                val snap = synchronized(errors) { errors.joinToString("\n") }
+                throw IllegalStateException(
+                    "InProcessD8 argument parse failed: ${cause.message}\n$snap",
+                    cause,
+                )
+            }
+        val buildMethod = builder.javaClass.getMethod("build")
+        val command =
+            try {
+                buildMethod.invoke(builder)
+            } catch (e: java.lang.reflect.InvocationTargetException) {
+                val cause = e.targetException ?: e
+                val snap = synchronized(errors) { errors.joinToString("\n") }
+                throw IllegalStateException(
+                    "InProcessD8 command build failed: ${cause.message}\n$snap",
+                    cause,
+                )
+            }
+
+        val d8Class = loader.loadClass("com.android.tools.r8.D8")
+        val runMethod = d8Class.getMethod("run", d8CommandClass)
+        try {
+            runMethod.invoke(null, command)
+        } catch (e: java.lang.reflect.InvocationTargetException) {
+            val cause = e.targetException ?: e
+            val snap = synchronized(errors) { errors.joinToString("\n") }
+            throw IllegalStateException(
+                "InProcessD8 failed: ${cause.message}\n$snap",
+                cause,
+            )
+        }
+        val snapshot = synchronized(errors) { errors.toList() }
+        if (snapshot.isNotEmpty()) {
+            throw IllegalStateException(
+                "InProcessD8 reported errors:\n${snapshot.joinToString("\n")}"
+            )
+        }
+    }
+
+    private fun moveFileAtomically(tmp: File, dest: File) {
+        dest.parentFile?.mkdirs()
+        try {
+            Files.move(
+                tmp.toPath(),
+                dest.toPath(),
+                StandardCopyOption.ATOMIC_MOVE,
+                StandardCopyOption.REPLACE_EXISTING,
+            )
+        } catch (_: AtomicMoveNotSupportedException) {
+            Files.move(tmp.toPath(), dest.toPath(), StandardCopyOption.REPLACE_EXISTING)
+        }
+    }
+
+    private fun collectClassFilesAndJars(inputs: List<File>): List<File> {
+        val out = ArrayList<File>()
+        for (f in inputs) {
+            when {
+                f.isFile && (f.extension == "class" || f.extension == "jar") -> out += f
+                f.isDirectory -> {
+                    f.walkTopDown()
+                        .filter { it.isFile && it.extension == "class" }
+                        .sortedBy { it.canonicalPath }
+                        .forEach { out += it }
+                }
+            }
+        }
+        return out
+    }
+
+    public companion object {
+        private val loaderCache = ConcurrentHashMap<String, URLClassLoader>()
+        private val versionCache = ConcurrentHashMap<String, String>()
+        private val tmpCounter = AtomicLong(0L)
+        private val SAFE_VERSION = Regex("""[A-Za-z0-9._-]+""")
+        private val DEX_INDEX_REGEX = Regex("""^classes(\d*)\.dex$""")
+
+        internal fun dexIndexOf(fileName: String): Int {
+            val m = DEX_INDEX_REGEX.matchEntire(fileName) ?: return Int.MAX_VALUE
+            val digits = m.groupValues[1]
+            return if (digits.isEmpty()) 1 else digits.toIntOrNull() ?: Int.MAX_VALUE
+        }
+
+        /**
+         * Where [d8Jar]'s per-library DEX goes: keyed by D8 version, so a newer D8 never reuses an
+         * older one's.
+         */
+        internal fun libraryDexCacheDir(
+            cacheDir: File,
+            d8Jar: File,
+            minSdk: Int,
+            release: Boolean,
+        ): File =
+            File(cacheDir, "dex/${d8VersionOf(d8Jar)}/min$minSdk-${if (release) "rel" else "dbg"}")
+
+        /**
+         * [d8Jar]'s D8 version and commit (`r8-version.properties`, e.g. `9.4.24-61dc59bf`), or its
+         * size and modification time when it has none: a cache directory name per D8.
+         */
+        internal fun d8VersionOf(d8Jar: File): String {
+            val key = "${d8Jar.canonicalPath}:${d8Jar.lastModified()}:${d8Jar.length()}"
+            return versionCache.computeIfAbsent(key) {
+                val props = runCatching {
+                    ZipFile(d8Jar).use { zip ->
+                        zip.getEntry("r8-version.properties")?.let { e ->
+                            java.util.Properties().apply { zip.getInputStream(e).use(::load) }
+                        }
+                    }
+                }
+                    .getOrNull()
+                val version = props?.getProperty("version.version")
+                val sha = props?.getProperty("version.sha")?.take(8)
+                val id =
+                    when {
+                        version != null && sha != null -> "$version-$sha"
+                        version != null -> version
+                        else -> "jar-${d8Jar.length()}-${d8Jar.lastModified()}"
+                    }
+                id.takeIf { SAFE_VERSION.matches(it) }
+                    ?: "jar-${d8Jar.length()}-${d8Jar.lastModified()}"
+            }
+        }
+
+        internal fun cachedLoaderFor(d8Jar: File): URLClassLoader {
+            require(d8Jar.isFile) { "d8.jar not found at ${d8Jar.absolutePath}" }
+            val key = "${d8Jar.canonicalPath}:${d8Jar.lastModified()}:${d8Jar.length()}"
+            return loaderCache.computeIfAbsent(key) {
+                URLClassLoader(arrayOf(d8Jar.toURI().toURL()), ClassLoader.getPlatformClassLoader())
+            }
+        }
+    }
+}

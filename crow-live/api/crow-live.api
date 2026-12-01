@@ -1,0 +1,374 @@
+public final class crow/live/AndroidHotReloadClient : java/lang/AutoCloseable {
+	public static final field Companion Lcrow/live/AndroidHotReloadClient$Companion;
+	public fun <init> (Lcrow/live/WarmK2Compiler;Ljava/io/File;I)V
+	public synthetic fun <init> (Lcrow/live/WarmK2Compiler;Ljava/io/File;IILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public fun <init> (Lcrow/live/WarmK2Compiler;Ljava/io/File;ILjava/lang/String;Z)V
+	public synthetic fun <init> (Lcrow/live/WarmK2Compiler;Ljava/io/File;ILjava/lang/String;ZILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public fun close ()V
+	public final fun pushDelta (Ljava/util/List;I)Lcrow/live/AndroidHotReloadClient$PushResult;
+	public static synthetic fun pushDelta$default (Lcrow/live/AndroidHotReloadClient;Ljava/util/List;IILjava/lang/Object;)Lcrow/live/AndroidHotReloadClient$PushResult;
+	public final fun pushDexBytes ([B)Lcrow/live/AndroidHotReloadClient$DexPushReply;
+}
+
+public final class crow/live/AndroidHotReloadClient$Companion {
+}
+
+public final class crow/live/AndroidHotReloadClient$DexPushReply {
+	public fun <init> (ZJLjava/lang/String;Z)V
+	public final fun component1 ()Z
+	public final fun component2 ()J
+	public final fun component3 ()Ljava/lang/String;
+	public final fun component4 ()Z
+	public final fun copy (ZJLjava/lang/String;Z)Lcrow/live/AndroidHotReloadClient$DexPushReply;
+	public static synthetic fun copy$default (Lcrow/live/AndroidHotReloadClient$DexPushReply;ZJLjava/lang/String;ZILjava/lang/Object;)Lcrow/live/AndroidHotReloadClient$DexPushReply;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getOk ()Z
+	public final fun getPushMs ()J
+	public final fun getReplyJson ()Ljava/lang/String;
+	public final fun getReusedConnection ()Z
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class crow/live/AndroidHotReloadClient$PushResult {
+	public fun <init> (ZJJJILjava/lang/String;)V
+	public final fun component1 ()Z
+	public final fun component2 ()J
+	public final fun component3 ()J
+	public final fun component4 ()J
+	public final fun component5 ()I
+	public final fun component6 ()Ljava/lang/String;
+	public final fun copy (ZJJJILjava/lang/String;)Lcrow/live/AndroidHotReloadClient$PushResult;
+	public static synthetic fun copy$default (Lcrow/live/AndroidHotReloadClient$PushResult;ZJJJILjava/lang/String;ILjava/lang/Object;)Lcrow/live/AndroidHotReloadClient$PushResult;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getCompileMs ()J
+	public final fun getDexBytes ()I
+	public final fun getDexMs ()J
+	public final fun getMessage ()Ljava/lang/String;
+	public final fun getOk ()Z
+	public final fun getPushMs ()J
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class crow/live/BytecodeDiffer {
+	public static final field INSTANCE Lcrow/live/BytecodeDiffer;
+	public final fun extractHotComponentKeys ([B)Ljava/util/List;
+	public final fun inspect ([B)Lcrow/live/ClassBytecodeInfo;
+	public final fun normalizeAndHash ([B)Ljava/lang/String;
+}
+
+public final class crow/live/ClassBytecodeInfo {
+	public fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/util/List;)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun component2 ()Ljava/lang/String;
+	public final fun component3 ()Ljava/util/List;
+	public final fun copy (Ljava/lang/String;Ljava/lang/String;Ljava/util/List;)Lcrow/live/ClassBytecodeInfo;
+	public static synthetic fun copy$default (Lcrow/live/ClassBytecodeInfo;Ljava/lang/String;Ljava/lang/String;Ljava/util/List;ILjava/lang/Object;)Lcrow/live/ClassBytecodeInfo;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getHotComponentKeys ()Ljava/util/List;
+	public final fun getNormalizedHash ()Ljava/lang/String;
+	public final fun getSourceFile ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class crow/live/CompileDiagnostic {
+	public fun <init> (Ljava/lang/String;Ljava/lang/String;IILjava/lang/String;Ljava/lang/String;)V
+	public synthetic fun <init> (Ljava/lang/String;Ljava/lang/String;IILjava/lang/String;Ljava/lang/String;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun component2 ()Ljava/lang/String;
+	public final fun component3 ()I
+	public final fun component4 ()I
+	public final fun component5 ()Ljava/lang/String;
+	public final fun component6 ()Ljava/lang/String;
+	public final fun copy (Ljava/lang/String;Ljava/lang/String;IILjava/lang/String;Ljava/lang/String;)Lcrow/live/CompileDiagnostic;
+	public static synthetic fun copy$default (Lcrow/live/CompileDiagnostic;Ljava/lang/String;Ljava/lang/String;IILjava/lang/String;Ljava/lang/String;ILjava/lang/Object;)Lcrow/live/CompileDiagnostic;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getCode ()Ljava/lang/String;
+	public final fun getColumn ()I
+	public final fun getFile ()Ljava/lang/String;
+	public final fun getLine ()I
+	public final fun getMessage ()Ljava/lang/String;
+	public final fun getSeverity ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public abstract interface class crow/live/CompileResult {
+	public abstract fun getDiagnostics ()Ljava/util/List;
+	public abstract fun getDurationMs ()J
+}
+
+public final class crow/live/CompileResult$Failure : crow/live/CompileResult {
+	public fun <init> (JLjava/util/List;)V
+	public final fun component1 ()J
+	public final fun component2 ()Ljava/util/List;
+	public final fun copy (JLjava/util/List;)Lcrow/live/CompileResult$Failure;
+	public static synthetic fun copy$default (Lcrow/live/CompileResult$Failure;JLjava/util/List;ILjava/lang/Object;)Lcrow/live/CompileResult$Failure;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun getDiagnostics ()Ljava/util/List;
+	public fun getDurationMs ()J
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class crow/live/CompileResult$Success : crow/live/CompileResult {
+	public fun <init> (Ljava/util/Map;JLjava/util/List;)V
+	public final fun component1 ()Ljava/util/Map;
+	public final fun component2 ()J
+	public final fun component3 ()Ljava/util/List;
+	public final fun copy (Ljava/util/Map;JLjava/util/List;)Lcrow/live/CompileResult$Success;
+	public static synthetic fun copy$default (Lcrow/live/CompileResult$Success;Ljava/util/Map;JLjava/util/List;ILjava/lang/Object;)Lcrow/live/CompileResult$Success;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getClasses ()Ljava/util/Map;
+	public fun getDiagnostics ()Ljava/util/List;
+	public fun getDurationMs ()J
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class crow/live/HotReloadOutcome {
+	public fun <init> (ZZZJJJJJJIILjava/util/List;ZLjava/util/List;Ljava/lang/String;)V
+	public synthetic fun <init> (ZZZJJJJJJIILjava/util/List;ZLjava/util/List;Ljava/lang/String;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()Z
+	public final fun component10 ()I
+	public final fun component11 ()I
+	public final fun component12 ()Ljava/util/List;
+	public final fun component13 ()Z
+	public final fun component14 ()Ljava/util/List;
+	public final fun component15 ()Ljava/lang/String;
+	public final fun component2 ()Z
+	public final fun component3 ()Z
+	public final fun component4 ()J
+	public final fun component5 ()J
+	public final fun component6 ()J
+	public final fun component7 ()J
+	public final fun component8 ()J
+	public final fun component9 ()J
+	public final fun copy (ZZZJJJJJJIILjava/util/List;ZLjava/util/List;Ljava/lang/String;)Lcrow/live/HotReloadOutcome;
+	public static synthetic fun copy$default (Lcrow/live/HotReloadOutcome;ZZZJJJJJJIILjava/util/List;ZLjava/util/List;Ljava/lang/String;ILjava/lang/Object;)Lcrow/live/HotReloadOutcome;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getApplyMs ()J
+	public final fun getChangedClassCount ()I
+	public final fun getCompileMs ()J
+	public final fun getDexBytes ()I
+	public final fun getDexMs ()J
+	public final fun getDiagnostics ()Ljava/util/List;
+	public final fun getDiffMs ()J
+	public final fun getIncremental ()Z
+	public final fun getMessage ()Ljava/lang/String;
+	public final fun getOk ()Z
+	public final fun getPushMs ()J
+	public final fun getReloadedKeys ()Ljava/util/List;
+	public final fun getReusedConnection ()Z
+	public final fun getSkippedNoOp ()Z
+	public final fun getTotalMs ()J
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class crow/live/IncrementalCompileOutcome {
+	public fun <init> (ZZZJJLjava/util/List;Ljava/util/Map;Ljava/util/List;Ljava/util/List;)V
+	public final fun component1 ()Z
+	public final fun component2 ()Z
+	public final fun component3 ()Z
+	public final fun component4 ()J
+	public final fun component5 ()J
+	public final fun component6 ()Ljava/util/List;
+	public final fun component7 ()Ljava/util/Map;
+	public final fun component8 ()Ljava/util/List;
+	public final fun component9 ()Ljava/util/List;
+	public final fun copy (ZZZJJLjava/util/List;Ljava/util/Map;Ljava/util/List;Ljava/util/List;)Lcrow/live/IncrementalCompileOutcome;
+	public static synthetic fun copy$default (Lcrow/live/IncrementalCompileOutcome;ZZZJJLjava/util/List;Ljava/util/Map;Ljava/util/List;Ljava/util/List;ILjava/lang/Object;)Lcrow/live/IncrementalCompileOutcome;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getAffectedHotKeys ()Ljava/util/List;
+	public final fun getChangedClasses ()Ljava/util/List;
+	public final fun getCompileMs ()J
+	public final fun getDeltaClasses ()Ljava/util/Map;
+	public final fun getDiagnostics ()Ljava/util/List;
+	public final fun getDiffMs ()J
+	public final fun getIncremental ()Z
+	public final fun getOk ()Z
+	public final fun getSkippedNoOp ()Z
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class crow/live/IncrementalHotReloader : java/lang/AutoCloseable {
+	public fun <init> (Lcrow/live/WarmK2Compiler;Ljava/lang/String;Ljava/io/File;)V
+	public synthetic fun <init> (Lcrow/live/WarmK2Compiler;Ljava/lang/String;Ljava/io/File;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public fun close ()V
+	public final fun compileIncremental (Ljava/util/List;Ljava/util/List;Z)Lcrow/live/IncrementalCompileOutcome;
+	public static synthetic fun compileIncremental$default (Lcrow/live/IncrementalHotReloader;Ljava/util/List;Ljava/util/List;ZILjava/lang/Object;)Lcrow/live/IncrementalCompileOutcome;
+	public final fun getCachedClassHashes ()Ljava/util/Map;
+	public final fun getClassesDirectory ()Ljava/io/File;
+	public final fun isInitialized ()Z
+	public final fun reload (Ljava/util/List;Ljava/util/List;ILkotlin/jvm/functions/Function3;Lcrow/live/AndroidHotReloadClient;Z)Lcrow/live/HotReloadOutcome;
+	public static synthetic fun reload$default (Lcrow/live/IncrementalHotReloader;Ljava/util/List;Ljava/util/List;ILkotlin/jvm/functions/Function3;Lcrow/live/AndroidHotReloadClient;ZILjava/lang/Object;)Lcrow/live/HotReloadOutcome;
+	public final fun seedFromClassesDir (Ljava/io/File;)I
+	public final fun warmUp (Ljava/util/List;)Lcrow/live/CompileResult;
+}
+
+public final class crow/live/InspectedEdge {
+	public fun <init> (JJ)V
+	public final fun component1 ()J
+	public final fun component2 ()J
+	public final fun copy (JJ)Lcrow/live/InspectedEdge;
+	public static synthetic fun copy$default (Lcrow/live/InspectedEdge;JJILjava/lang/Object;)Lcrow/live/InspectedEdge;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getFromId ()J
+	public final fun getToId ()J
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class crow/live/InspectedNode {
+	public fun <init> (JLjava/lang/Long;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;II)V
+	public final fun component1 ()J
+	public final fun component2 ()Ljava/lang/Long;
+	public final fun component3 ()Ljava/lang/String;
+	public final fun component4 ()Ljava/lang/String;
+	public final fun component5 ()Ljava/lang/String;
+	public final fun component6 ()I
+	public final fun component7 ()I
+	public final fun copy (JLjava/lang/Long;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;II)Lcrow/live/InspectedNode;
+	public static synthetic fun copy$default (Lcrow/live/InspectedNode;JLjava/lang/Long;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;IIILjava/lang/Object;)Lcrow/live/InspectedNode;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getId ()J
+	public final fun getKind ()Ljava/lang/String;
+	public final fun getLabel ()Ljava/lang/String;
+	public final fun getOwnerId ()Ljava/lang/Long;
+	public final fun getSubscriberCount ()I
+	public final fun getValuePreview ()Ljava/lang/String;
+	public final fun getVersion ()I
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class crow/live/InspectedOwner {
+	public fun <init> (JLjava/lang/Long;Ljava/lang/String;ZZ)V
+	public final fun component1 ()J
+	public final fun component2 ()Ljava/lang/Long;
+	public final fun component3 ()Ljava/lang/String;
+	public final fun component4 ()Z
+	public final fun component5 ()Z
+	public final fun copy (JLjava/lang/Long;Ljava/lang/String;ZZ)Lcrow/live/InspectedOwner;
+	public static synthetic fun copy$default (Lcrow/live/InspectedOwner;JLjava/lang/Long;Ljava/lang/String;ZZILjava/lang/Object;)Lcrow/live/InspectedOwner;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getId ()J
+	public final fun getKind ()Ljava/lang/String;
+	public final fun getParentId ()Ljava/lang/Long;
+	public fun hashCode ()I
+	public final fun isActive ()Z
+	public final fun isDisposed ()Z
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class crow/live/LiveProtocol {
+	public static final field CMD_ACT I
+	public static final field CMD_DUMP_TREE I
+	public static final field CMD_HIT_TEST I
+	public static final field CMD_HOT_RESTART I
+	public static final field CMD_INSPECT_GRAPH I
+	public static final field CMD_INSPECT_TREE I
+	public static final field CMD_QUIT I
+	public static final field CMD_RELOAD I
+	public static final field CMD_SNAPSHOT_PNG I
+	public static final field CMD_TRACE_CAPTURE I
+	public static final field EVT_ACT_RESULT I
+	public static final field EVT_HIT_TEST I
+	public static final field EVT_INSPECT_GRAPH I
+	public static final field EVT_INSPECT_TREE I
+	public static final field EVT_SNAPSHOT_OK I
+	public static final field EVT_STATUS I
+	public static final field EVT_TRACE_DATA I
+	public static final field EVT_TREE_DUMP I
+	public static final field INSTANCE Lcrow/live/LiveProtocol;
+}
+
+public final class crow/live/SignalGraphInspector {
+	public static final field INSTANCE Lcrow/live/SignalGraphInspector;
+	public final fun captureGraphSnapshot (Ljava/lang/String;)Lcrow/live/SignalGraphSnapshot;
+	public static synthetic fun captureGraphSnapshot$default (Lcrow/live/SignalGraphInspector;Ljava/lang/String;ILjava/lang/Object;)Lcrow/live/SignalGraphSnapshot;
+	public final fun captureTrace ()Lcrow/live/SignalTrace;
+	public final fun disable ()V
+	public final fun enable (ZI)V
+	public static synthetic fun enable$default (Lcrow/live/SignalGraphInspector;ZIILjava/lang/Object;)V
+	public final fun isEnabled ()Z
+	public final fun startTrace (I)V
+	public static synthetic fun startTrace$default (Lcrow/live/SignalGraphInspector;IILjava/lang/Object;)V
+	public final fun stopTrace ()Lcrow/live/SignalTrace;
+}
+
+public final class crow/live/SignalGraphSnapshot {
+	public fun <init> (ZLjava/util/List;Ljava/util/List;Ljava/util/List;)V
+	public final fun component1 ()Z
+	public final fun component2 ()Ljava/util/List;
+	public final fun component3 ()Ljava/util/List;
+	public final fun component4 ()Ljava/util/List;
+	public final fun copy (ZLjava/util/List;Ljava/util/List;Ljava/util/List;)Lcrow/live/SignalGraphSnapshot;
+	public static synthetic fun copy$default (Lcrow/live/SignalGraphSnapshot;ZLjava/util/List;Ljava/util/List;Ljava/util/List;ILjava/lang/Object;)Lcrow/live/SignalGraphSnapshot;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getEdges ()Ljava/util/List;
+	public final fun getEnabled ()Z
+	public final fun getNodes ()Ljava/util/List;
+	public final fun getOwners ()Ljava/util/List;
+	public fun hashCode ()I
+	public final fun toJson ()Ljava/lang/String;
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class crow/live/SignalTrace {
+	public fun <init> (ZJLjava/util/List;)V
+	public final fun component1 ()Z
+	public final fun component2 ()J
+	public final fun component3 ()Ljava/util/List;
+	public final fun copy (ZJLjava/util/List;)Lcrow/live/SignalTrace;
+	public static synthetic fun copy$default (Lcrow/live/SignalTrace;ZJLjava/util/List;ILjava/lang/Object;)Lcrow/live/SignalTrace;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getCapturedAtMicros ()J
+	public final fun getEnabled ()Z
+	public final fun getEvents ()Ljava/util/List;
+	public fun hashCode ()I
+	public final fun toJson ()Ljava/lang/String;
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class crow/live/TraceEvent {
+	public fun <init> (JJLjava/lang/String;Ljava/lang/Long;Ljava/lang/String;JIJ)V
+	public synthetic fun <init> (JJLjava/lang/String;Ljava/lang/Long;Ljava/lang/String;JIJILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()J
+	public final fun component2 ()J
+	public final fun component3 ()Ljava/lang/String;
+	public final fun component4 ()Ljava/lang/Long;
+	public final fun component5 ()Ljava/lang/String;
+	public final fun component6 ()J
+	public final fun component7 ()I
+	public final fun component8 ()J
+	public final fun copy (JJLjava/lang/String;Ljava/lang/Long;Ljava/lang/String;JIJ)Lcrow/live/TraceEvent;
+	public static synthetic fun copy$default (Lcrow/live/TraceEvent;JJLjava/lang/String;Ljava/lang/Long;Ljava/lang/String;JIJILjava/lang/Object;)Lcrow/live/TraceEvent;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getDetail ()Ljava/lang/String;
+	public final fun getDurationMicros ()J
+	public final fun getKind ()Ljava/lang/String;
+	public final fun getMask ()J
+	public final fun getNodeId ()Ljava/lang/Long;
+	public final fun getRounds ()I
+	public final fun getSeq ()J
+	public final fun getTimestampMicros ()J
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class crow/live/WarmK2Compiler {
+	public static final field Companion Lcrow/live/WarmK2Compiler$Companion;
+	public fun <init> (Ljava/io/File;Ljava/util/List;)V
+	public final fun compile (Ljava/lang/String;Ljava/util/List;Ljava/util/List;Z)Lcrow/live/CompileResult;
+	public static synthetic fun compile$default (Lcrow/live/WarmK2Compiler;Ljava/lang/String;Ljava/util/List;Ljava/util/List;ZILjava/lang/Object;)Lcrow/live/CompileResult;
+}
+
+public final class crow/live/WarmK2Compiler$Companion {
+	public final fun fromCurrentProcess ()Lcrow/live/WarmK2Compiler;
+}
+

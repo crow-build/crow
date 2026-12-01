@@ -1,0 +1,627 @@
+public final class crow/system/ActionEvent {
+	public fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)V
+	public synthetic fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun component2 ()Ljava/lang/String;
+	public final fun component3 ()Ljava/lang/String;
+	public final fun component4 ()Ljava/lang/String;
+	public final fun copy (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)Lcrow/system/ActionEvent;
+	public static synthetic fun copy$default (Lcrow/system/ActionEvent;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;ILjava/lang/Object;)Lcrow/system/ActionEvent;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getHandler ()Ljava/lang/String;
+	public final fun getNotificationId ()Ljava/lang/String;
+	public final fun getPayload ()Ljava/lang/String;
+	public final fun getReplyText ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class crow/system/Alarm {
+	public fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/time/Instant;)V
+	public synthetic fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/time/Instant;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun component2 ()Ljava/lang/String;
+	public final fun component3 ()Ljava/lang/String;
+	public final fun component4 ()Ljava/time/Instant;
+	public final fun copy (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/time/Instant;)Lcrow/system/Alarm;
+	public static synthetic fun copy$default (Lcrow/system/Alarm;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/time/Instant;ILjava/lang/Object;)Lcrow/system/Alarm;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getAt ()Ljava/time/Instant;
+	public final fun getHandler ()Ljava/lang/String;
+	public final fun getName ()Ljava/lang/String;
+	public final fun getPayload ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class crow/system/AlarmScope {
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getCanStartForeground ()Z
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public abstract interface class crow/system/Alarms {
+	public abstract fun cancel (Ljava/lang/String;)V
+	public abstract fun getExactAllowed ()Lcrow/signals/Read;
+	public abstract fun register (Ljava/lang/String;Lkotlin/jvm/functions/Function3;)V
+	public abstract fun set (Lcrow/system/Alarm;)V
+}
+
+public final class crow/system/AlarmsKt {
+	public static final fun getAlarms (Lcrow/runtime/ProcessHost;)Lcrow/system/Alarms;
+	public static final fun getAlarmsProcessKey ()Lcrow/runtime/ProcessKey;
+}
+
+public final class crow/system/Constraints {
+	public fun <init> ()V
+	public fun <init> (Lcrow/system/Network;ZZ)V
+	public synthetic fun <init> (Lcrow/system/Network;ZZILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()Lcrow/system/Network;
+	public final fun component2 ()Z
+	public final fun component3 ()Z
+	public final fun copy (Lcrow/system/Network;ZZ)Lcrow/system/Constraints;
+	public static synthetic fun copy$default (Lcrow/system/Constraints;Lcrow/system/Network;ZZILjava/lang/Object;)Lcrow/system/Constraints;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getBatteryNotLow ()Z
+	public final fun getCharging ()Z
+	public final fun getNetwork ()Lcrow/system/Network;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class crow/system/CrowAlarmReceiver : android/content/BroadcastReceiver {
+	public fun <init> ()V
+	public fun onReceive (Landroid/content/Context;Landroid/content/Intent;)V
+}
+
+public final class crow/system/CrowForegroundService : android/app/Service {
+	public fun <init> ()V
+	public fun onBind (Landroid/content/Intent;)Landroid/os/IBinder;
+	public fun onDestroy ()V
+	public fun onStartCommand (Landroid/content/Intent;II)I
+	public fun onTimeout (I)V
+	public fun onTimeout (II)V
+}
+
+public final class crow/system/CrowJobService : android/app/job/JobService {
+	public fun <init> ()V
+	public fun onStartJob (Landroid/app/job/JobParameters;)Z
+	public fun onStopJob (Landroid/app/job/JobParameters;)Z
+}
+
+public final class crow/system/CrowNotificationReceiver : android/content/BroadcastReceiver {
+	public fun <init> ()V
+	public fun onReceive (Landroid/content/Context;Landroid/content/Intent;)V
+}
+
+public final class crow/system/FakeAlarms : crow/system/Alarms, java/lang/AutoCloseable {
+	public fun <init> (Lcrow/runtime/ProcessHost;Z)V
+	public synthetic fun <init> (Lcrow/runtime/ProcessHost;ZILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun advanceBy-LRDsOJo (J)V
+	public fun cancel (Ljava/lang/String;)V
+	public fun close ()V
+	public fun getExactAllowed ()Lcrow/signals/Read;
+	public final fun getPending ()Ljava/util/List;
+	public final fun reboot-dWUq8MI (Lcrow/runtime/ProcessHost;JZLkotlin/jvm/functions/Function1;)Lcrow/system/FakeAlarms;
+	public static synthetic fun reboot-dWUq8MI$default (Lcrow/system/FakeAlarms;Lcrow/runtime/ProcessHost;JZLkotlin/jvm/functions/Function1;ILjava/lang/Object;)Lcrow/system/FakeAlarms;
+	public fun register (Ljava/lang/String;Lkotlin/jvm/functions/Function3;)V
+	public final fun restart-dWUq8MI (Lcrow/runtime/ProcessHost;JZLkotlin/jvm/functions/Function1;)Lcrow/system/FakeAlarms;
+	public static synthetic fun restart-dWUq8MI$default (Lcrow/system/FakeAlarms;Lcrow/runtime/ProcessHost;JZLkotlin/jvm/functions/Function1;ILjava/lang/Object;)Lcrow/system/FakeAlarms;
+	public fun set (Lcrow/system/Alarm;)V
+	public final fun setExactAllowed (Z)V
+}
+
+public final class crow/system/FakeForeground : crow/system/Foreground, java/lang/AutoCloseable {
+	public fun <init> (Lcrow/runtime/ProcessHost;ZLjava/util/Set;)V
+	public synthetic fun <init> (Lcrow/runtime/ProcessHost;ZLjava/util/Set;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public fun close ()V
+	public final fun getActiveTasks ()Ljava/util/List;
+	public final fun getClock ()Lcrow/system/TestSystemClock;
+	public final fun getPrimaryNotification ()Lcrow/system/Notification;
+	public final fun lastNotificationFor (Ljava/lang/String;)Lcrow/system/Notification;
+	public final fun notificationFor (Ljava/lang/String;)Lcrow/system/Notification;
+	public fun run (Lcrow/system/ForegroundType;Lcrow/system/Notification;ZLkotlin/jvm/functions/Function2;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public final fun setDeclaredTypes (Ljava/util/Set;)V
+	public final fun setStartAllowed (Z)V
+	public fun start (Lcrow/system/ForegroundType;Lcrow/system/Notification;ZLkotlin/jvm/functions/Function2;)Lcrow/system/ForegroundStart;
+	public final fun stopByUser (Ljava/lang/String;)Z
+	public final fun timeOut (Lcrow/system/ForegroundType;)I
+	public final fun timeOut (Ljava/lang/String;)Z
+	public final fun timeOutAll ()I
+}
+
+public final class crow/system/FakeForeground$ActiveTask {
+	public fun <init> (Ljava/lang/String;Lcrow/system/ForegroundType;Lcrow/system/Notification;ZJZ)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun component2 ()Lcrow/system/ForegroundType;
+	public final fun component3 ()Lcrow/system/Notification;
+	public final fun component4 ()Z
+	public final fun component5 ()J
+	public final fun component6 ()Z
+	public final fun copy (Ljava/lang/String;Lcrow/system/ForegroundType;Lcrow/system/Notification;ZJZ)Lcrow/system/FakeForeground$ActiveTask;
+	public static synthetic fun copy$default (Lcrow/system/FakeForeground$ActiveTask;Ljava/lang/String;Lcrow/system/ForegroundType;Lcrow/system/Notification;ZJZILjava/lang/Object;)Lcrow/system/FakeForeground$ActiveTask;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getId ()Ljava/lang/String;
+	public final fun getNotification ()Lcrow/system/Notification;
+	public final fun getStartedAtMillis ()J
+	public final fun getStoppable ()Z
+	public final fun getType ()Lcrow/system/ForegroundType;
+	public fun hashCode ()I
+	public final fun isPrimary ()Z
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class crow/system/FakeNotifications : crow/system/Notifications {
+	public fun <init> (Lcrow/runtime/ProcessHost;)V
+	public fun cancel (Ljava/lang/String;)V
+	public fun channel (Ljava/lang/String;Ljava/lang/String;Lcrow/system/Importance;Ljava/lang/String;)V
+	public fun channelEnabled (Ljava/lang/String;)Lcrow/signals/Read;
+	public fun deleteChannel (Ljava/lang/String;)V
+	public final fun getChannels ()Ljava/util/Map;
+	public final fun getClock ()Lcrow/system/TestSystemClock;
+	public fun getEnabled ()Lcrow/signals/Read;
+	public final fun getOpenedDeepLinks ()Ljava/util/List;
+	public final fun getPosted ()Ljava/util/Map;
+	public fun onAction (Ljava/lang/String;Lkotlin/jvm/functions/Function2;)V
+	public final fun onDeepLink (Lkotlin/jvm/functions/Function1;)Lkotlin/jvm/functions/Function0;
+	public fun post (Lcrow/system/Notification;)Z
+	public final fun reply (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public final fun setChannelEnabled (Ljava/lang/String;Z)V
+	public final fun setEnabled (Z)V
+	public final fun simulateProcessRestart (Lcrow/runtime/ProcessHost;)Lcrow/system/FakeNotifications;
+	public final fun tap (Ljava/lang/String;)Ljava/lang/String;
+	public final fun tap (Ljava/lang/String;Ljava/lang/String;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+}
+
+public final class crow/system/FakeNotifications$Channel {
+	public fun <init> (Ljava/lang/String;Ljava/lang/String;Lcrow/system/Importance;Ljava/lang/String;)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun component2 ()Ljava/lang/String;
+	public final fun component3 ()Lcrow/system/Importance;
+	public final fun component4 ()Ljava/lang/String;
+	public final fun copy (Ljava/lang/String;Ljava/lang/String;Lcrow/system/Importance;Ljava/lang/String;)Lcrow/system/FakeNotifications$Channel;
+	public static synthetic fun copy$default (Lcrow/system/FakeNotifications$Channel;Ljava/lang/String;Ljava/lang/String;Lcrow/system/Importance;Ljava/lang/String;ILjava/lang/Object;)Lcrow/system/FakeNotifications$Channel;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getDescription ()Ljava/lang/String;
+	public final fun getId ()Ljava/lang/String;
+	public final fun getImportance ()Lcrow/system/Importance;
+	public final fun getName ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class crow/system/FakeNotifications$Posted {
+	public fun <init> (Lcrow/system/Notification;JZLjava/util/List;Z)V
+	public synthetic fun <init> (Lcrow/system/Notification;JZLjava/util/List;ZILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()Lcrow/system/Notification;
+	public final fun component2 ()J
+	public final fun component3 ()Z
+	public final fun component4 ()Ljava/util/List;
+	public final fun component5 ()Z
+	public final fun copy (Lcrow/system/Notification;JZLjava/util/List;Z)Lcrow/system/FakeNotifications$Posted;
+	public static synthetic fun copy$default (Lcrow/system/FakeNotifications$Posted;Lcrow/system/Notification;JZLjava/util/List;ZILjava/lang/Object;)Lcrow/system/FakeNotifications$Posted;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getNotification ()Lcrow/system/Notification;
+	public final fun getOnlyAlertOnce ()Z
+	public final fun getPostedAtMillis ()J
+	public final fun getRemoteInputHistory ()Ljava/util/List;
+	public final fun getReplySpinnerActive ()Z
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class crow/system/FakePermissions : crow/system/Permissions, java/lang/AutoCloseable {
+	public fun <init> ()V
+	public fun <init> (Lcrow/runtime/ProcessHost;)V
+	public synthetic fun <init> (Lcrow/runtime/ProcessHost;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun clearOpenedSettings ()V
+	public fun close ()V
+	public final fun deliverPermissionResult (Ljava/lang/String;Lcrow/runtime/PermissionStatus;)V
+	public final fun deliverPermissionResult (Ljava/util/Map;)V
+	public final fun getCanOpenSettings ()Z
+	public final fun getLastOpenedSettings ()Lcrow/system/SpecialAccess;
+	public final fun getOpenedSettings ()Ljava/util/List;
+	public fun openSettings (Lcrow/system/SpecialAccess;)Z
+	public final fun setCanOpenSettings (Z)V
+	public final fun setSpecialAccess (Lcrow/system/SpecialAccess;Z)V
+	public final fun setStatus (Ljava/lang/String;Lcrow/runtime/PermissionStatus;)V
+	public fun special (Lcrow/system/SpecialAccess;)Lcrow/signals/Read;
+	public fun status (Ljava/lang/String;)Lcrow/signals/Read;
+}
+
+public final class crow/system/FakeWork : crow/system/WorkScheduler, java/lang/AutoCloseable {
+	public fun <init> (Lcrow/runtime/ProcessHost;Lcrow/system/TestSystemClock;)V
+	public synthetic fun <init> (Lcrow/runtime/ProcessHost;Lcrow/system/TestSystemClock;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun advanceBy-LRDsOJo (J)V
+	public fun cancel (Ljava/lang/String;)V
+	public fun close ()V
+	public fun enqueue (Lcrow/system/Work;)V
+	public final fun getClock ()Lcrow/system/TestSystemClock;
+	public final fun getPendingWork ()Ljava/util/List;
+	public final fun jobIdFor (Ljava/lang/String;)Ljava/lang/Integer;
+	public fun register (Ljava/lang/String;Lkotlin/jvm/functions/Function2;)V
+	public final fun setConstraints (Lcrow/system/Network;ZZ)V
+	public static synthetic fun setConstraints$default (Lcrow/system/FakeWork;Lcrow/system/Network;ZZILjava/lang/Object;)V
+	public final fun simulateProcessRestart (Z)V
+	public static synthetic fun simulateProcessRestart$default (Lcrow/system/FakeWork;ZILjava/lang/Object;)V
+	public fun status (Ljava/lang/String;)Lcrow/signals/Read;
+	public final fun stopRunning (Ljava/lang/String;)Z
+}
+
+public abstract interface class crow/system/Foreground {
+	public abstract fun run (Lcrow/system/ForegroundType;Lcrow/system/Notification;ZLkotlin/jvm/functions/Function2;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public static synthetic fun run$default (Lcrow/system/Foreground;Lcrow/system/ForegroundType;Lcrow/system/Notification;ZLkotlin/jvm/functions/Function2;Lkotlin/coroutines/Continuation;ILjava/lang/Object;)Ljava/lang/Object;
+	public abstract fun start (Lcrow/system/ForegroundType;Lcrow/system/Notification;ZLkotlin/jvm/functions/Function2;)Lcrow/system/ForegroundStart;
+	public static synthetic fun start$default (Lcrow/system/Foreground;Lcrow/system/ForegroundType;Lcrow/system/Notification;ZLkotlin/jvm/functions/Function2;ILjava/lang/Object;)Lcrow/system/ForegroundStart;
+}
+
+public final class crow/system/Foreground$DefaultImpls {
+	public static synthetic fun run$default (Lcrow/system/Foreground;Lcrow/system/ForegroundType;Lcrow/system/Notification;ZLkotlin/jvm/functions/Function2;Lkotlin/coroutines/Continuation;ILjava/lang/Object;)Ljava/lang/Object;
+	public static synthetic fun start$default (Lcrow/system/Foreground;Lcrow/system/ForegroundType;Lcrow/system/Notification;ZLkotlin/jvm/functions/Function2;ILjava/lang/Object;)Lcrow/system/ForegroundStart;
+}
+
+public abstract interface class crow/system/ForegroundHandle {
+	public abstract fun cancel ()V
+	public abstract fun getResult ()Lcrow/signals/Read;
+}
+
+public final class crow/system/ForegroundKt {
+	public static final fun getForeground (Lcrow/runtime/ProcessHost;)Lcrow/system/Foreground;
+	public static final fun getForegroundProcessKey ()Lcrow/runtime/ProcessKey;
+}
+
+public final class crow/system/ForegroundResult : java/lang/Enum {
+	public static final field Cancelled Lcrow/system/ForegroundResult;
+	public static final field Done Lcrow/system/ForegroundResult;
+	public static final field NotAllowed Lcrow/system/ForegroundResult;
+	public static final field TimedOut Lcrow/system/ForegroundResult;
+	public static fun getEntries ()Lkotlin/enums/EnumEntries;
+	public static fun valueOf (Ljava/lang/String;)Lcrow/system/ForegroundResult;
+	public static fun values ()[Lcrow/system/ForegroundResult;
+}
+
+public abstract interface class crow/system/ForegroundScope {
+	public abstract fun update (Ljava/lang/String;Ljava/lang/Integer;)V
+	public static synthetic fun update$default (Lcrow/system/ForegroundScope;Ljava/lang/String;Ljava/lang/Integer;ILjava/lang/Object;)V
+}
+
+public final class crow/system/ForegroundScope$DefaultImpls {
+	public static synthetic fun update$default (Lcrow/system/ForegroundScope;Ljava/lang/String;Ljava/lang/Integer;ILjava/lang/Object;)V
+}
+
+public abstract interface class crow/system/ForegroundStart {
+}
+
+public final class crow/system/ForegroundStart$NotAllowed : crow/system/ForegroundStart {
+	public static final field INSTANCE Lcrow/system/ForegroundStart$NotAllowed;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class crow/system/ForegroundStart$Started : crow/system/ForegroundStart {
+	public fun <init> (Lcrow/system/ForegroundHandle;)V
+	public final fun component1 ()Lcrow/system/ForegroundHandle;
+	public final fun copy (Lcrow/system/ForegroundHandle;)Lcrow/system/ForegroundStart$Started;
+	public static synthetic fun copy$default (Lcrow/system/ForegroundStart$Started;Lcrow/system/ForegroundHandle;ILjava/lang/Object;)Lcrow/system/ForegroundStart$Started;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getHandle ()Lcrow/system/ForegroundHandle;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class crow/system/ForegroundState : java/lang/Enum {
+	public static final field Cancelled Lcrow/system/ForegroundState;
+	public static final field Done Lcrow/system/ForegroundState;
+	public static final field Running Lcrow/system/ForegroundState;
+	public static final field TimedOut Lcrow/system/ForegroundState;
+	public static fun getEntries ()Lkotlin/enums/EnumEntries;
+	public static fun valueOf (Ljava/lang/String;)Lcrow/system/ForegroundState;
+	public static fun values ()[Lcrow/system/ForegroundState;
+}
+
+public final class crow/system/ForegroundType : java/lang/Enum {
+	public static final field DataSync Lcrow/system/ForegroundType;
+	public static final field MediaProcessing Lcrow/system/ForegroundType;
+	public static final field SpecialUse Lcrow/system/ForegroundType;
+	public static fun getEntries ()Lkotlin/enums/EnumEntries;
+	public static fun valueOf (Ljava/lang/String;)Lcrow/system/ForegroundType;
+	public static fun values ()[Lcrow/system/ForegroundType;
+}
+
+public final class crow/system/Importance : java/lang/Enum {
+	public static final field Default Lcrow/system/Importance;
+	public static final field High Lcrow/system/Importance;
+	public static final field Low Lcrow/system/Importance;
+	public static final field Min Lcrow/system/Importance;
+	public static fun getEntries ()Lkotlin/enums/EnumEntries;
+	public static fun valueOf (Ljava/lang/String;)Lcrow/system/Importance;
+	public static fun values ()[Lcrow/system/Importance;
+}
+
+public final class crow/system/Network : java/lang/Enum {
+	public static final field Connected Lcrow/system/Network;
+	public static final field None Lcrow/system/Network;
+	public static final field Unmetered Lcrow/system/Network;
+	public static fun getEntries ()Lkotlin/enums/EnumEntries;
+	public static fun valueOf (Ljava/lang/String;)Lcrow/system/Network;
+	public static fun values ()[Lcrow/system/Network;
+}
+
+public final class crow/system/Notification {
+	public fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Lcrow/system/NotificationStyle;Ljava/lang/String;ZLjava/lang/Integer;Ljava/util/List;)V
+	public synthetic fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Lcrow/system/NotificationStyle;Ljava/lang/String;ZLjava/lang/Integer;Ljava/util/List;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun component2 ()Ljava/lang/String;
+	public final fun component3 ()Ljava/lang/String;
+	public final fun component4 ()Ljava/lang/String;
+	public final fun component5 ()Lcrow/system/NotificationStyle;
+	public final fun component6 ()Ljava/lang/String;
+	public final fun component7 ()Z
+	public final fun component8 ()Ljava/lang/Integer;
+	public final fun component9 ()Ljava/util/List;
+	public final fun copy (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Lcrow/system/NotificationStyle;Ljava/lang/String;ZLjava/lang/Integer;Ljava/util/List;)Lcrow/system/Notification;
+	public static synthetic fun copy$default (Lcrow/system/Notification;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Lcrow/system/NotificationStyle;Ljava/lang/String;ZLjava/lang/Integer;Ljava/util/List;ILjava/lang/Object;)Lcrow/system/Notification;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getActions ()Ljava/util/List;
+	public final fun getChannel ()Ljava/lang/String;
+	public final fun getId ()Ljava/lang/String;
+	public final fun getOnTap ()Ljava/lang/String;
+	public final fun getOnlyAlertOnce ()Z
+	public final fun getSmallIcon ()Ljava/lang/Integer;
+	public final fun getStyle ()Lcrow/system/NotificationStyle;
+	public final fun getText ()Ljava/lang/String;
+	public final fun getTitle ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class crow/system/NotificationAction {
+	public fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Lcrow/system/ReplyInput;)V
+	public synthetic fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Lcrow/system/ReplyInput;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun component2 ()Ljava/lang/String;
+	public final fun component3 ()Ljava/lang/String;
+	public final fun component4 ()Lcrow/system/ReplyInput;
+	public final fun copy (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Lcrow/system/ReplyInput;)Lcrow/system/NotificationAction;
+	public static synthetic fun copy$default (Lcrow/system/NotificationAction;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Lcrow/system/ReplyInput;ILjava/lang/Object;)Lcrow/system/NotificationAction;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getHandler ()Ljava/lang/String;
+	public final fun getLabel ()Ljava/lang/String;
+	public final fun getPayload ()Ljava/lang/String;
+	public final fun getReply ()Lcrow/system/ReplyInput;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public abstract interface class crow/system/NotificationStyle {
+}
+
+public final class crow/system/NotificationStyle$BigText : crow/system/NotificationStyle {
+	public fun <init> ()V
+	public fun <init> (Ljava/lang/String;)V
+	public synthetic fun <init> (Ljava/lang/String;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun copy (Ljava/lang/String;)Lcrow/system/NotificationStyle$BigText;
+	public static synthetic fun copy$default (Lcrow/system/NotificationStyle$BigText;Ljava/lang/String;ILjava/lang/Object;)Lcrow/system/NotificationStyle$BigText;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getText ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class crow/system/NotificationStyle$Default : crow/system/NotificationStyle {
+	public static final field INSTANCE Lcrow/system/NotificationStyle$Default;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class crow/system/NotificationStyle$Messaging : crow/system/NotificationStyle {
+	public fun <init> (Ljava/util/List;)V
+	public final fun component1 ()Ljava/util/List;
+	public final fun copy (Ljava/util/List;)Lcrow/system/NotificationStyle$Messaging;
+	public static synthetic fun copy$default (Lcrow/system/NotificationStyle$Messaging;Ljava/util/List;ILjava/lang/Object;)Lcrow/system/NotificationStyle$Messaging;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getMessages ()Ljava/util/List;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class crow/system/NotificationStyle$Messaging$Message {
+	public fun <init> (Ljava/lang/String;Ljava/lang/String;J)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun component2 ()Ljava/lang/String;
+	public final fun component3 ()J
+	public final fun copy (Ljava/lang/String;Ljava/lang/String;J)Lcrow/system/NotificationStyle$Messaging$Message;
+	public static synthetic fun copy$default (Lcrow/system/NotificationStyle$Messaging$Message;Ljava/lang/String;Ljava/lang/String;JILjava/lang/Object;)Lcrow/system/NotificationStyle$Messaging$Message;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getSender ()Ljava/lang/String;
+	public final fun getText ()Ljava/lang/String;
+	public final fun getTime ()J
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class crow/system/NotificationStyle$Progress : crow/system/NotificationStyle {
+	public fun <init> ()V
+	public fun <init> (IIZ)V
+	public synthetic fun <init> (IIZILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()I
+	public final fun component2 ()I
+	public final fun component3 ()Z
+	public final fun copy (IIZ)Lcrow/system/NotificationStyle$Progress;
+	public static synthetic fun copy$default (Lcrow/system/NotificationStyle$Progress;IIZILjava/lang/Object;)Lcrow/system/NotificationStyle$Progress;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getCurrent ()I
+	public final fun getIndeterminate ()Z
+	public final fun getMax ()I
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public abstract interface class crow/system/Notifications {
+	public abstract fun cancel (Ljava/lang/String;)V
+	public abstract fun channel (Ljava/lang/String;Ljava/lang/String;Lcrow/system/Importance;Ljava/lang/String;)V
+	public static synthetic fun channel$default (Lcrow/system/Notifications;Ljava/lang/String;Ljava/lang/String;Lcrow/system/Importance;Ljava/lang/String;ILjava/lang/Object;)V
+	public abstract fun channelEnabled (Ljava/lang/String;)Lcrow/signals/Read;
+	public abstract fun deleteChannel (Ljava/lang/String;)V
+	public abstract fun getEnabled ()Lcrow/signals/Read;
+	public abstract fun onAction (Ljava/lang/String;Lkotlin/jvm/functions/Function2;)V
+	public abstract fun post (Lcrow/system/Notification;)Z
+}
+
+public final class crow/system/Notifications$DefaultImpls {
+	public static synthetic fun channel$default (Lcrow/system/Notifications;Ljava/lang/String;Ljava/lang/String;Lcrow/system/Importance;Ljava/lang/String;ILjava/lang/Object;)V
+}
+
+public final class crow/system/NotificationsKt {
+	public static final fun getNotifications (Lcrow/runtime/ProcessHost;)Lcrow/system/Notifications;
+	public static final fun getNotificationsProcessKey ()Lcrow/runtime/ProcessKey;
+}
+
+public abstract interface class crow/system/Permissions {
+	public abstract fun openSettings (Lcrow/system/SpecialAccess;)Z
+	public abstract fun special (Lcrow/system/SpecialAccess;)Lcrow/signals/Read;
+	public abstract fun status (Ljava/lang/String;)Lcrow/signals/Read;
+}
+
+public final class crow/system/PermissionsKt {
+	public static final fun getPermissions (Lcrow/runtime/ProcessHost;)Lcrow/system/Permissions;
+	public static final fun getPermissionsProcessKey ()Lcrow/runtime/ProcessKey;
+}
+
+public final class crow/system/ReplyInput {
+	public fun <init> (Ljava/lang/String;)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun copy (Ljava/lang/String;)Lcrow/system/ReplyInput;
+	public static synthetic fun copy$default (Lcrow/system/ReplyInput;Ljava/lang/String;ILjava/lang/Object;)Lcrow/system/ReplyInput;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getLabel ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class crow/system/ScheduledAlarm {
+	public fun <init> (Lcrow/system/Alarm;ZZ)V
+	public synthetic fun <init> (Lcrow/system/Alarm;ZZILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()Lcrow/system/Alarm;
+	public final fun component2 ()Z
+	public final fun component3 ()Z
+	public final fun copy (Lcrow/system/Alarm;ZZ)Lcrow/system/ScheduledAlarm;
+	public static synthetic fun copy$default (Lcrow/system/ScheduledAlarm;Lcrow/system/Alarm;ZZILjava/lang/Object;)Lcrow/system/ScheduledAlarm;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getAlarm ()Lcrow/system/Alarm;
+	public final fun getExact ()Z
+	public final fun getMissed ()Z
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class crow/system/SpecialAccess : java/lang/Enum {
+	public static final field ExactAlarms Lcrow/system/SpecialAccess;
+	public static final field IgnoreBatteryOptimizations Lcrow/system/SpecialAccess;
+	public static final field Notifications Lcrow/system/SpecialAccess;
+	public static fun getEntries ()Lkotlin/enums/EnumEntries;
+	public static fun valueOf (Ljava/lang/String;)Lcrow/system/SpecialAccess;
+	public static fun values ()[Lcrow/system/SpecialAccess;
+}
+
+public final class crow/system/TestSystemClock {
+	public static final field Companion Lcrow/system/TestSystemClock$Companion;
+	public static final field DEFAULT_INITIAL_TIME_MILLIS J
+	public fun <init> ()V
+	public fun <init> (J)V
+	public synthetic fun <init> (JILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun advanceBy-LRDsOJo (J)V
+	public final fun advanceTo (J)V
+	public final fun getNowMillis ()J
+}
+
+public final class crow/system/TestSystemClock$Companion {
+}
+
+public final class crow/system/Work {
+	public fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Lcrow/system/WorkSchedule;Lcrow/system/Constraints;)V
+	public synthetic fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Lcrow/system/WorkSchedule;Lcrow/system/Constraints;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun component2 ()Ljava/lang/String;
+	public final fun component3 ()Ljava/lang/String;
+	public final fun component4 ()Lcrow/system/WorkSchedule;
+	public final fun component5 ()Lcrow/system/Constraints;
+	public final fun copy (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Lcrow/system/WorkSchedule;Lcrow/system/Constraints;)Lcrow/system/Work;
+	public static synthetic fun copy$default (Lcrow/system/Work;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Lcrow/system/WorkSchedule;Lcrow/system/Constraints;ILjava/lang/Object;)Lcrow/system/Work;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getConstraints ()Lcrow/system/Constraints;
+	public final fun getHandler ()Ljava/lang/String;
+	public final fun getName ()Ljava/lang/String;
+	public final fun getPayload ()Ljava/lang/String;
+	public final fun getSchedule ()Lcrow/system/WorkSchedule;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class crow/system/WorkKt {
+	public static final fun getWork (Lcrow/runtime/ProcessHost;)Lcrow/system/WorkScheduler;
+	public static final fun getWorkProcessKey ()Lcrow/runtime/ProcessKey;
+}
+
+public final class crow/system/WorkResult : java/lang/Enum {
+	public static final field Retry Lcrow/system/WorkResult;
+	public static final field Success Lcrow/system/WorkResult;
+	public static fun getEntries ()Lkotlin/enums/EnumEntries;
+	public static fun valueOf (Ljava/lang/String;)Lcrow/system/WorkResult;
+	public static fun values ()[Lcrow/system/WorkResult;
+}
+
+public abstract interface class crow/system/WorkSchedule {
+	public static final field Companion Lcrow/system/WorkSchedule$Companion;
+}
+
+public final class crow/system/WorkSchedule$Companion {
+	public final fun getMIN_PERIODIC_INTERVAL-UwyO8pc ()J
+}
+
+public final class crow/system/WorkSchedule$Once : crow/system/WorkSchedule {
+	public fun <init> ()V
+	public synthetic fun <init> (JZILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public synthetic fun <init> (JZLkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1-UwyO8pc ()J
+	public final fun component2 ()Z
+	public final fun copy-VtjQ1oo (JZ)Lcrow/system/WorkSchedule$Once;
+	public static synthetic fun copy-VtjQ1oo$default (Lcrow/system/WorkSchedule$Once;JZILjava/lang/Object;)Lcrow/system/WorkSchedule$Once;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getDelay-UwyO8pc ()J
+	public final fun getExpedited ()Z
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class crow/system/WorkSchedule$Periodic : crow/system/WorkSchedule {
+	public synthetic fun <init> (JLkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1-UwyO8pc ()J
+	public final fun copy-LRDsOJo (J)Lcrow/system/WorkSchedule$Periodic;
+	public static synthetic fun copy-LRDsOJo$default (Lcrow/system/WorkSchedule$Periodic;JILjava/lang/Object;)Lcrow/system/WorkSchedule$Periodic;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getEvery-UwyO8pc ()J
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public abstract interface class crow/system/WorkScheduler {
+	public abstract fun cancel (Ljava/lang/String;)V
+	public abstract fun enqueue (Lcrow/system/Work;)V
+	public abstract fun register (Ljava/lang/String;Lkotlin/jvm/functions/Function2;)V
+	public abstract fun status (Ljava/lang/String;)Lcrow/signals/Read;
+}
+
+public final class crow/system/WorkStatus : java/lang/Enum {
+	public static final field Idle Lcrow/system/WorkStatus;
+	public static final field Running Lcrow/system/WorkStatus;
+	public static final field Scheduled Lcrow/system/WorkStatus;
+	public static fun getEntries ()Lkotlin/enums/EnumEntries;
+	public static fun valueOf (Ljava/lang/String;)Lcrow/system/WorkStatus;
+	public static fun values ()[Lcrow/system/WorkStatus;
+}
+

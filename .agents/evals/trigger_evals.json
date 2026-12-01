@@ -1,0 +1,138 @@
+{
+  "version": 1,
+  "description": "Trigger-routing evaluation cases verifying that realistic developer prompts match the intended Crow Agent Skill via frontmatter name + description.",
+  "cases": [
+    {
+      "prompt": "Fix CR1001 reactive read in val error inside my @Ui component using signal and derived",
+      "expected": "crow-core"
+    },
+    {
+      "prompt": "Build a LazyColumn with stickyHeader, pinnedHeader, and HorizontalPager carousel in Crow",
+      "expected": "crow-core"
+    },
+    {
+      "prompt": "Add an AGSL ShaderBrush background and AnimatedVisibility graphicsLayer spring animation",
+      "expected": "crow-core"
+    },
+    {
+      "prompt": "Set up a @CrowApp entry point with ProcessHost and embed a legacy Android View via NativeView inside a Crow screen",
+      "expected": "crow-core"
+    },
+    {
+      "prompt": "Wire TextField with TextState InputTransformation and Image imageResource loading",
+      "expected": "crow-core"
+    },
+    {
+      "prompt": "Fetch paginated server data with crow-query infiniteQuery, QueryClient prefetch, and optimistic action rollback",
+      "expected": "crow-data"
+    },
+    {
+      "prompt": "Persist local documents in crow-store ReactiveStore with StoreCodec, StoreCollection, and O(1) StoreIndex",
+      "expected": "crow-data"
+    },
+    {
+      "prompt": "Validate a signup form with crow-schema FormState, FieldState, and JSON Schema export",
+      "expected": "crow-data"
+    },
+    {
+      "prompt": "Configure crow-inject @AppGraph, @KeyedScope, ScopeHost, StateHolder, and Overrides for test fakes",
+      "expected": "crow-data"
+    },
+    {
+      "prompt": "Handle async resource loading under Loading and Errored boundaries with until and savedState Saver",
+      "expected": "crow-data"
+    },
+    {
+      "prompt": "Set up build.crow.routes file-based routing with _layout, _group_main, _id path params, and RouterHost",
+      "expected": "crow-navigation"
+    },
+    {
+      "prompt": "Add predictive back onBack preview, sharedElement transition, and ResultRoute to BackStack NavHost",
+      "expected": "crow-navigation"
+    },
+    {
+      "prompt": "Build a custom bottom sheet with SheetBase, DialogBase, PopupBase, and AnchorRef",
+      "expected": "crow-navigation"
+    },
+    {
+      "prompt": "Create contextual onboarding tips with TipCenter, InlineTip, TipBalloon, and multi-step TourController spotlight tour",
+      "expected": "crow-navigation"
+    },
+    {
+      "prompt": "Configure deepLink parent chain and Presentation.Sheet in routeConfig for Router Link navigation",
+      "expected": "crow-navigation"
+    },
+    {
+      "prompt": "Create a custom style { } state block with pressed and disabled states on ButtonBase and Interaction",
+      "expected": "crow-design-systems"
+    },
+    {
+      "prompt": "Theme my app with crow-material3 MaterialTheme 48-role ColorScheme.applyFrom and NavigationSuiteScaffold",
+      "expected": "crow-design-systems"
+    },
+    {
+      "prompt": "Build an Apple Liquid Glass screen using crow-lens LensTheme, GlassStyle, and GlassGroup",
+      "expected": "crow-design-systems"
+    },
+    {
+      "prompt": "Use crow-symbols Icon with SymbolEffect bounce and configure symbolFonts variable font subsetting",
+      "expected": "crow-design-systems"
+    },
+    {
+      "prompt": "Extract artwork colors with crow-color ImagePaletteExtractor, check WCAG contrast, and add TalkBack Modifier.semantics",
+      "expected": "crow-design-systems"
+    },
+    {
+      "prompt": "Write a Robolectric headless UI test with crow-ui-test HeadlessApp tap, drag, fling, type, and dump",
+      "expected": "crow-testing"
+    },
+    {
+      "prompt": "Render a Crow screen to PNG using headlessRender and inspect visual output on emulator-5554",
+      "expected": "crow-testing"
+    },
+    {
+      "prompt": "Verify zero reactive leaks using subscriberCount after dismissing an overlay in HeadlessApp",
+      "expected": "crow-testing"
+    },
+    {
+      "prompt": "Test warm Activity recreation and dark theme switching using TestProcessHost and TestAppHost",
+      "expected": "crow-testing"
+    },
+    {
+      "prompt": "Fix HeadlessApp settle timeout caused by indeterminate animations and configure Robolectric NATIVE graphics",
+      "expected": "crow-testing"
+    },
+    {
+      "prompt": "Check module boundaries with checkCorePurity, checkCoreIndependence, and checkDesignSystemHygiene in the Crow repo",
+      "expected": "crow-contributing"
+    },
+    {
+      "prompt": "Update public ABI dumps with checkApi and updateApi after adding a public Crow library API",
+      "expected": "crow-contributing"
+    },
+    {
+      "prompt": "Create an isolated git worktree on agent/<task> and run crow-codegen, build-logic, and crow-cli Rust tests",
+      "expected": "crow-contributing"
+    },
+    {
+      "prompt": "Run the full Gradle verification suite, assemble release APKs, and rebuild apps with --rerun-tasks after editing crow-compiler",
+      "expected": "crow-contributing"
+    },
+    {
+      "prompt": "Run Dokka generation and Maven publishing dry run checks before finishing a Crow framework contribution",
+      "expected": "crow-contributing"
+    },
+    {
+      "prompt": "Where should state live in my Crow app: a StateHolder, saved, or an App-scoped repository? How do I package features?",
+      "expected": "crow-app"
+    },
+    {
+      "prompt": "Split a 700-line ChatState god object and a huge screen into feature packages with clean import rules",
+      "expected": "crow-app"
+    },
+    {
+      "prompt": "Review my Crow app architecture: UiState copy pattern, Gradle feature modules, graph created in App()",
+      "expected": "crow-app"
+    }
+  ]
+}

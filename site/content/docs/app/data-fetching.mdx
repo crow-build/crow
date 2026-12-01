@@ -1,0 +1,183 @@
+---
+title: "Fetching data"
+description: "Cache, revalidate, paginate, prefetch, and invalidate server state with crow-query."
+---
+
+Cache, deduplicate, retry, paginate, prefetch, and optimistically mutate server data on top of Crow's async signals with `crow-query`.
+
+`crow-query` builds directly on `resource`, `action`, `Loading`, and `Errored` from `crow-signals` and `crow-runtime` (see [Async: resources, loading and errors](/docs/concepts/async)). Its caching and invalidation API draws from TanStack Query (see [Acknowledgments](https://github.com/crow-build/crow/blob/main/ACKNOWLEDGMENTS.md)).
+
+## Provide a `QueryClient`
+
+Create one `QueryClient` at the process scope (in `@CrowApplication` or an `@AppGraph` singleton) — or per user session if caches must clear on sign-out — and provide it through `LocalQueryClient`. Wire `ProcessHost.isForeground` and `isNetworkConnected()` so stale queries revalidate automatically on resume and reconnect.
+
+```kotlin
+import crow.query.LocalQueryClient // hide
+import crow.query.QueryClient // hide
+import crow.runtime.ProcessHost // hide
+import crow.runtime.Ui // hide
+import crow.signals.effect // hide
+import crow.signals.onCleanup // hide
+import crow.signals.runWithOwner // hide
+import crow.ui.Text // hide
+fun createQueryClient(process: ProcessHost): QueryClient {
+    val client = QueryClient(maxEntries = 256)
+    runWithOwner(process.owner) {
+        effect({ process.isForeground.value }) { fg, prev ->
+            if (fg && prev == false) client.onForeground()
+        }
+        onCleanup { client.close() }
+    }
+    return client
+}
+
+@Ui fun AppRoot(client: QueryClient) {
+    LocalQueryClient(client) {
+        Text("Queries ready")
+    }
+}
+```
+
+On logout, call `client.clear()` to drop evictable entries and reset active observers. Under memory pressure (`ProcessHost.onMemoryPressure`), call `client.trim()` to evict unobserved entries.
+
+## Define and observe a `query`
+
+Define a `Query<K, T>` as a stateless top-level `val` (never a field on a `StateHolder`), parameterized by a `QueryPolicy` and a suspending fetcher. Observe it inside a `@Ui` component under `Errored` and `Loading` boundaries.
+
+```kotlin
+import crow.query.QueryPolicy // hide
+import crow.query.query // hide
+import crow.runtime.Errored // hide
+import crow.runtime.Loading // hide
+import crow.runtime.Once // hide
+import crow.runtime.Ui // hide
+import crow.signals.* // hide
+import crow.ui.Text // hide
+import kotlin.time.Duration.Companion.minutes // hide
+data class Show(val id: Int, val title: String, val favorited: Boolean)
+interface ShowApi {
+    suspend fun fetchShow(id: Int): Show
+    suspend fun setFavorite(id: Int, fav: Boolean)
+}
+data class ShowKey(val api: ShowApi, val id: Int)
+
+val ShowDetails = query<ShowKey, Show>(
+    policy = QueryPolicy(staleTime = 5.minutes),
+) { key ->
+    key.api.fetchShow(key.id)
+}
+
+@Ui fun ShowScreen(api: ShowApi, showId: Int) {
+    val details = ShowDetails { ShowKey(api, showId) }
+
+    Errored(fallback = { err, retry -> Text("Error: ${err.message}") }) {
+        Loading(fallback = { Text("Loading...") }) {
+            val suffix by { if (details.isFetching) " (refreshing)" else "" }
+            Text("${details.value.title}$suffix")
+        }
+    }
+}
+```
+
+Key properties on `QueryResource<T>` (which extends `Resource<T>`):
+
+- `value` — suspends `Loading` on initial load or an uncached key switch; returns cached data immediately when warm.
+- `isFetching` — `true` during any active request, including silent background revalidation (which never re-shows the `Loading` fallback).
+- `refreshError` — non-null if a background revalidation fails while stale data remains on screen.
+
+`QueryPolicy` defaults: `staleTime = Duration.ZERO`, `gcTime = 5.minutes`, `retries = 3`, `retryDelay = ::exponentialBackoff` (1 s, 2 s, 4 s, capped at 30 s), `revalidateOnForeground = true`, `revalidateOnReconnect = true`.
+
+## Optimistic mutations, invalidation, and prefetch
+
+Always capture `val client = LocalQueryClient.current` at mount time (or inject `QueryClient` directly) before passing it into click handlers or `action { }` blocks — never read `LocalQueryClient.current` inside `onClick`.
+
+```kotlin
+import crow.query.LocalQueryClient // hide
+import crow.query.QueryPolicy // hide
+import crow.query.query // hide
+import crow.runtime.Ui // hide
+import crow.signals.* // hide
+import crow.ui.Modifier // hide
+import crow.ui.Text // hide
+import crow.ui.clickable // hide
+import kotlin.time.Duration.Companion.minutes // hide
+data class Item(val id: Int, val favorited: Boolean) // hide
+interface ItemApi { // hide
+    suspend fun fetch(id: Int): Item // hide
+    suspend fun setFavorite(id: Int, fav: Boolean) // hide
+} // hide
+data class ItemKey(val api: ItemApi, val id: Int) // hide
+val ItemQuery = query<ItemKey, Item>(QueryPolicy(staleTime = 5.minutes)) { it.api.fetch(it.id) } // hide
+@Ui fun FavoriteToggle(api: ItemApi, itemId: Int) {
+    val client = LocalQueryClient.current
+    val key by { ItemKey(api, itemId) }
+    val item = ItemQuery { key }
+
+    val toggle = action { next: Boolean ->
+        val k = ItemKey(api, itemId)
+        ItemQuery.optimistic(k, client) { it.copy(favorited = next) }
+        api.setFavorite(itemId, next)
+        ItemQuery.invalidate(k, client).await()
+    }
+
+    Text(
+        text = if (item.value.favorited) "Favorited" else "Favorite",
+        modifier = Modifier.clickable { toggle(!item.value.favorited) },
+    )
+}
+```
+
+How `Query` cache operations interact:
+
+- `optimistic(key, client) { old -> next }` — overlays the cached value immediately in the current frame; rolls back automatically if the enclosing `action` throws or cancels, and lifts atomically when `invalidate(...).await()` finishes. Calling `optimistic` outside `action { }` throws `IllegalStateException`.
+- `invalidate(key, client)` / `invalidateAll(client)` / `invalidateWhere(client) { predicate }` — marks entries stale, bumps the mutation epoch (so older in-flight responses cannot overwrite newer mutations), and refetches active observers.
+- `prefetch(key, client)` — warms the cache ahead of navigation (for example on tap or scroll near an item).
+- `set(key, value, client)` — writes a new value directly into the cache and cancels any older in-flight fetch.
+- `peek(key, client)` — untracked read of the current cached value without starting a fetch.
+
+## Pagination with `infiniteQuery`
+
+Use `infiniteQuery` for cursor- or page-based lists. `pages.value` is a `List<P>` of loaded pages; `loadMore()` fetches the next page while preserving existing pages.
+
+```kotlin
+import crow.query.QueryPolicy // hide
+import crow.query.infiniteQuery // hide
+import crow.runtime.Loading // hide
+import crow.runtime.Once // hide
+import crow.runtime.Ui // hide
+import crow.signals.* // hide
+import crow.ui.Modifier // hide
+import crow.ui.Text // hide
+import crow.ui.clickable // hide
+import kotlin.time.Duration.Companion.minutes // hide
+interface FeedApi {
+    suspend fun page(cursor: Int): List<String>
+}
+
+val FeedQuery = infiniteQuery<FeedApi, Int, List<String>>(
+    initialCursor = { 0 },
+    nextCursor = { lastPage, allPages -> if (lastPage.isEmpty()) null else allPages.size },
+    policy = QueryPolicy(staleTime = 2.minutes),
+) { api, cursor ->
+    api.page(cursor)
+}
+
+@Ui fun FeedView(@Once api: FeedApi) {
+    val pages = FeedQuery(api)
+
+    Loading(fallback = { Text("Loading feed...") }) {
+        val count by { pages.value.sumOf { it.size } }
+        Text(
+            text = "Loaded $count items" + if (pages.hasMore) " — tap for more" else "",
+            modifier = Modifier.clickable { if (pages.hasMore) pages.loadMore() },
+        )
+    }
+}
+```
+
+Calling `FeedQuery.invalidate(api, client)` refetches the currently displayed pages sequentially from `initialCursor` using `nextCursor`, preventing duplicates or skipped items when server ordering shifts.
+
+## Next
+
+- Persist local reactive records and encrypted secrets in [Storage and secrets](/docs/app/storage-and-secrets).
+- Validate user inputs and forms in [Forms and validation](/docs/app/forms-and-validation).

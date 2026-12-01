@@ -1,0 +1,14 @@
+# Fixture 2: `expect-error=CR1001` diagnostic verification
+
+```kotlin expect-error=CR1001
+import crow.runtime.Ui // hide
+import crow.signals.* // hide
+import crow.ui.Text // hide
+
+@Ui
+fun FrozenRead() {
+    var count by signal(0)
+    val doubled = count * 2
+    Text("$doubled")
+}
+```

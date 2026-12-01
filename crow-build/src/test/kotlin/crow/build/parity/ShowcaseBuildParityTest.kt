@@ -1,0 +1,298 @@
+package crow.build.parity
+
+import crow.build.android.AndroidBuildOptions
+import crow.build.android.AndroidBuildPipeline
+import crow.build.android.AndroidSdkLocator
+import crow.build.android.AndroidSdkTools
+import crow.codegen.manifest.RepositorySpec
+import java.io.File
+import java.nio.file.Files
+import java.util.zip.ZipFile
+import kotlin.test.Test
+import kotlin.test.assertTrue
+import kotlin.test.fail
+
+/**
+ * The parity check of BUILD-PATHS.md §4: `apps/showcase` built by crow-build (the dev path) must be
+ * the app Gradle + AGP builds (the ship path). Run by `gradle checkBuildParity`, which builds
+ * showcase with Gradle and publishes Crow's modules to `build/local-maven-repo` first; skipped
+ * without those (`gradle test`).
+ *
+ * Compared exactly: the merged manifest, badging, resource table, assets and native libraries.
+ * Compared after dropping compiler-synthesized names (lambda classes and methods, whose naming
+ * differs by D8 version): DEX classes and their method signatures. Everything else in the APKs
+ * (Java resources, signatures) is compared too. Each remaining difference must match an entry of
+ * [KNOWN] with its reason; an entry that no longer matches anything fails as well, so fixed
+ * differences come off the list.
+ */
+class ShowcaseBuildParityTest {
+
+    private class Known(val id: String, val reason: String, val matches: (Difference) -> Boolean)
+
+    private data class Difference(val kind: String, val item: String) {
+        override fun toString(): String = "$kind: $item"
+    }
+
+    private companion object {
+        // Lambda classes and methods D8 and kotlinc synthesize ($$ExternalSynthetic, $r8$,
+        // $lambda$, $1).
+        val SYNTHETIC = Regex("""[$][$]|[$]r8[$]|[$]lambda[$]|[$]\d+;$""")
+        val FRAMEWORK_STUB = Regex("""^L(android|dalvik|com/android/tools/r8)/""")
+        val R_CLASS = Regex("""/R(\$[A-Za-z]+)?;$""")
+
+        val KNOWN =
+            listOf(
+                Known(
+                    "api-stubs",
+                    "AGP's build adds synthetic stubs for framework classes newer than minSdk (and R8 " +
+                        "desugaring helpers) so app classes verify on older devices. Both use R8 " +
+                        "${'$'}{crow.build.android.R8Toolchain.VERSION} now, so it's how AGP drives D8; not per-library " +
+                        "global synthetics (checked). Debt: find AGP's mechanism and do the same.",
+                ) {
+                    it.kind == "class only in gradle" && FRAMEWORK_STUB.containsMatchIn(it.item)
+                },
+                Known(
+                    "default-method-copies",
+                    "crow-build's dexing copies ExecutorService.close() into implementing Guava classes; " +
+                        "AGP's doesn't, with the same R8. Same debt as api-stubs.",
+                ) {
+                    it.kind == "methods differ" && it.item.endsWith("crow-only=[close()V]")
+                },
+                Known(
+                    "r-classes",
+                    "crow-build emits the app's own R classes and assigns library R fields in <clinit> " +
+                        "(RClassEmitter); AGP compiles them as constants. Same values at run time.",
+                ) {
+                    (it.kind == "class only in crow-build" && R_CLASS.containsMatchIn(it.item)) ||
+                        (it.kind == "methods differ" &&
+                            R_CLASS.containsMatchIn(it.item.substringBefore(' ')) &&
+                            it.item.endsWith("gradle-only=[] crow-only=[<clinit>()V]"))
+                },
+                Known(
+                    "java-resources",
+                    "crow-build doesn't package Java resources from library JARs (Kotlin builtins, " +
+                        "*.version files, coroutines' DebugProbesKt.bin). Debt: a library that reads its " +
+                        "own resources would break in a crow-build APK.",
+                ) {
+                    it.kind == "file only in gradle" &&
+                        (it.item.startsWith("kotlin/") ||
+                            it.item.endsWith(".version") ||
+                            it.item == "DebugProbesKt.bin")
+                },
+                Known(
+                    "agp-metadata",
+                    "AGP records its own build metadata in the APK.",
+                ) {
+                    it.kind == "file only in gradle" &&
+                        it.item == "META-INF/com/android/build/gradle/app-metadata.properties"
+                },
+                Known(
+                    "v1-signature",
+                    "crow-build always adds a v1 (JAR) signature; AGP signs v2 only when minSdk >= 24. " +
+                        "Debt, minor: skip v1 like AGP.",
+                ) {
+                    it.kind == "file only in crow-build" &&
+                        (it.item == "META-INF/MANIFEST.MF" ||
+                            it.item.endsWith(".SF") ||
+                            it.item.endsWith(".RSA"))
+                },
+            )
+    }
+
+    @Test
+    fun showcaseBuildsTheSameWithCrowBuildAsWithGradle() {
+        val gradleApk = System.getProperty("crow.parity.gradleApk")?.let(::File)
+        val projectDir = System.getProperty("crow.parity.project")?.let(::File)
+        val repo = System.getProperty("crow.parity.repo")?.let(::File)
+        if (gradleApk == null || projectDir == null || repo == null) {
+            println("Skipping ShowcaseBuildParityTest: run `gradle checkBuildParity`")
+            return
+        }
+        assertTrue(gradleApk.isFile, "Gradle's APK is missing: $gradleApk")
+        val sdk = AndroidSdkLocator.locate()
+
+        val work = Files.createTempDirectory("crow-parity").toFile()
+        try {
+            projectDir.copyRecursively(File(work, "app"))
+            val copy =
+                File(work, "app").also {
+                    File(it, "build").deleteRecursively()
+                    File(it, ".crow").deleteRecursively()
+                }
+            val result =
+                AndroidBuildPipeline()
+                    .build(
+                        copy,
+                        AndroidBuildOptions(
+                            writeLockfile = false,
+                            hotReload = false,
+                            extraRepositories =
+                                listOf(RepositorySpec("crowStaging", repo.toURI().toString())),
+                        ),
+                    )
+            val crowApk = result.apkFile
+            if (!result.ok || crowApk == null) fail("crow-build failed: ${result.errorMessage}")
+
+            val differences = compare(Snapshot.of(gradleApk, sdk), Snapshot.of(crowApk, sdk))
+            val unexplained = differences.filter { d -> KNOWN.none { it.matches(d) } }
+            val stale = KNOWN.filter { k -> differences.none(k.matches) }
+            if (unexplained.isNotEmpty() || stale.isNotEmpty()) {
+                fail(
+                    buildString {
+                        if (unexplained.isNotEmpty()) {
+                            append(
+                                "crow-build's showcase differs from Gradle's (${unexplained.size}); fix it or list it in KNOWN with a reason:\n"
+                            )
+                            unexplained.take(50).forEach { append("  ").append(it).append('\n') }
+                        }
+                        if (stale.isNotEmpty()) {
+                            append(
+                                "Known differences that no longer occur; remove them from KNOWN:\n"
+                            )
+                            stale.forEach { append("  ").append(it.id).append('\n') }
+                        }
+                    }
+                )
+            }
+        } finally {
+            work.deleteRecursively()
+        }
+    }
+
+    private class Snapshot(
+        val manifest: List<String>,
+        val badging: List<String>,
+        val resources: List<String>,
+        val files: Set<String>,
+        val classes: Map<String, Set<String>>,
+        val d8Versions: Set<String>,
+    ) {
+        companion object {
+            fun of(apk: File, sdk: AndroidSdkTools): Snapshot {
+                val aapt2 = sdk.aapt2.absolutePath
+                val dexdump = File(sdk.aapt2.parentFile, "dexdump").absolutePath
+                val manifest =
+                    run(aapt2, "dump", "xmltree", "--file", "AndroidManifest.xml", apk.absolutePath)
+                        .lines()
+                        .map { it.replace(Regex("""\(line=\d+\)"""), "").trimEnd() }
+                        .filter { it.isNotBlank() }
+                        .sorted()
+                val badging =
+                    run(aapt2, "dump", "badging", apk.absolutePath)
+                        .lines()
+                        .filter { it.isNotBlank() }
+                        .sorted()
+                val resources =
+                    run(aapt2, "dump", "resources", apk.absolutePath)
+                        .lines()
+                        .map { it.replace(Regex("""0x[0-9a-f]{8}"""), "ID") }
+                        .filter { it.isNotBlank() }
+                        .sorted()
+
+                val files = HashSet<String>()
+                val classes = HashMap<String, MutableSet<String>>()
+                val versions = HashSet<String>()
+                val tmp = Files.createTempDirectory("crow-parity-dex").toFile()
+                try {
+                    ZipFile(apk).use { zip ->
+                        for (entry in zip.entries()) {
+                            if (entry.isDirectory) continue
+                            val name = entry.name
+                            if (name.startsWith("classes") && name.endsWith(".dex")) {
+                                val bytes = zip.getInputStream(entry).use { it.readBytes() }
+                                Regex("""~~D8\{[^}]*"version":"([^"]+)"""")
+                                    .find(String(bytes, Charsets.ISO_8859_1))
+                                    ?.let { versions += it.groupValues[1] }
+                                val dex = File(tmp, name).apply { writeBytes(bytes) }
+                                readDexClasses(
+                                    run(dexdump, "-l", "plain", dex.absolutePath),
+                                    classes,
+                                )
+                            } else if (
+                                !name.startsWith("res/") &&
+                                    name != "resources.arsc" &&
+                                    name != "AndroidManifest.xml"
+                            ) {
+                                files += name
+                            }
+                        }
+                    }
+                } finally {
+                    tmp.deleteRecursively()
+                }
+                return Snapshot(manifest, badging, resources, files, classes, versions)
+            }
+
+            /**
+             * Non-synthetic classes and their non-synthetic method signatures from `dexdump -l
+             * plain`.
+             */
+            private fun readDexClasses(dump: String, out: MutableMap<String, MutableSet<String>>) {
+                var cls: String? = null
+                var method: String? = null
+                for (line in dump.lineSequence()) {
+                    Regex("""^\s*Class descriptor\s*:\s*'(.*)'""").find(line)?.let {
+                        cls = it.groupValues[1].takeUnless { c -> SYNTHETIC.containsMatchIn(c) }
+                        cls?.let { c -> out.getOrPut(c) { HashSet() } }
+                        method = null
+                        return@let
+                    }
+                    Regex("""^\s*name\s*:\s*'(.*)'""").find(line)?.let {
+                        method = it.groupValues[1]
+                        return@let
+                    }
+                    Regex("""^\s*type\s*:\s*'(\(.*)'""").find(line)?.let {
+                        val c = cls ?: return@let
+                        val m = method ?: return@let
+                        val sig = m + it.groupValues[1]
+                        if (!SYNTHETIC.containsMatchIn(sig)) out.getValue(c) += sig
+                    }
+                }
+            }
+
+            private fun run(vararg cmd: String): String {
+                val proc = ProcessBuilder(*cmd).redirectErrorStream(true).start()
+                val out = proc.inputStream.readBytes().toString(Charsets.UTF_8)
+                check(proc.waitFor() == 0) { "${cmd.joinToString(" ")} failed:\n$out" }
+                return out
+            }
+        }
+    }
+
+    private fun compare(gradle: Snapshot, crow: Snapshot): List<Difference> {
+        val out = ArrayList<Difference>()
+        fun lines(kind: String, g: List<String>, c: List<String>) {
+            (g - c.toSet()).forEach { out += Difference("$kind only in gradle", it.trim()) }
+            (c - g.toSet()).forEach { out += Difference("$kind only in crow-build", it.trim()) }
+        }
+        lines("manifest", gradle.manifest, crow.manifest)
+        lines("badging", gradle.badging, crow.badging)
+        lines("resource", gradle.resources, crow.resources)
+        (gradle.files - crow.files).forEach { out += Difference("file only in gradle", it) }
+        (crow.files - gradle.files).forEach { out += Difference("file only in crow-build", it) }
+        (gradle.classes.keys - crow.classes.keys).forEach {
+            out += Difference("class only in gradle", it)
+        }
+        (crow.classes.keys - gradle.classes.keys).forEach {
+            out += Difference("class only in crow-build", it)
+        }
+        for ((cls, gMethods) in gradle.classes) {
+            val cMethods = crow.classes[cls] ?: continue
+            if (gMethods != cMethods) {
+                out +=
+                    Difference(
+                        "methods differ",
+                        "$cls gradle-only=${(gMethods - cMethods).sorted()} crow-only=${(cMethods - gMethods).sorted()}",
+                    )
+            }
+        }
+        if (gradle.d8Versions != crow.d8Versions) {
+            out +=
+                Difference(
+                    "d8 version",
+                    "gradle=${gradle.d8Versions.sorted()} crow-build=${crow.d8Versions.sorted()}",
+                )
+        }
+        return out
+    }
+}

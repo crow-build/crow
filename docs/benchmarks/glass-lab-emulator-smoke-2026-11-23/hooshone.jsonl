@@ -1,0 +1,4 @@
+{"type":"apk","flavor":"hooshone","apkBytes":909302}
+{"type":"startup","flavor":"hooshone","run":1,"totalTimeMs":919}
+{"type":"startup","flavor":"hooshone","run":2,"totalTimeMs":821}
+{"type":"scroll","flavor":"hooshone","run":1,"frameMetrics":{"flavor":"hooshone","frames":71,"janky16ms":71,"totalP50Ms":136.77,"totalP90Ms":215.70,"totalP99Ms":249.46,"uiP50Ms":1.43,"uiP90Ms":4.29,"rtP50Ms":56.53,"rtP90Ms":70.51},"gfxFrames":71,"gfxJanky":71,"gfxP50Ms":97,"gfxP90Ms":150,"gfxP99Ms":200}

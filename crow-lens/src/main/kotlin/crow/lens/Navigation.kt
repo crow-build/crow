@@ -1,0 +1,209 @@
+package crow.lens
+
+import crow.runtime.Once
+import crow.runtime.Ui
+import crow.signals.derived
+import crow.signals.getValue
+import crow.signals.setValue
+import crow.signals.signal
+import crow.ui.Alignment
+import crow.ui.Box
+import crow.ui.Collapsible
+import crow.ui.Column
+import crow.ui.LocalContentColor
+import crow.ui.Modifier
+import crow.ui.Offset
+import crow.ui.PaddingValues
+import crow.ui.RoundedCornerShape
+import crow.ui.Row
+import crow.ui.ScaffoldBase
+import crow.ui.ScrollBehavior
+import crow.ui.ScrollEdge
+import crow.ui.SheetBase
+import crow.ui.SheetState
+import crow.ui.Text
+import crow.ui.WindowInsetsType
+import crow.ui.background
+import crow.ui.clip
+import crow.ui.clipInsets
+import crow.ui.collapsible
+import crow.ui.displayDensity
+import crow.ui.dp
+import crow.ui.fillMaxSize
+import crow.ui.fillMaxWidth
+import crow.ui.glass
+import crow.ui.graphicsLayer
+import crow.ui.height
+import crow.ui.navigationBarsPadding
+import crow.ui.offset
+import crow.ui.onSizeChanged
+import crow.ui.padding
+import crow.ui.scrollEdgeEffect
+import crow.ui.semantics
+import crow.ui.size
+import crow.ui.statusBarsPadding
+import crow.ui.weight
+
+/**
+ * A screen in Lens: [content] under a [topBar] (a [NavigationBar]) and over a [bottomBar] (a
+ * [TabBar]), on the grouped background. Bars connect to the content's scrolling with no wiring (the
+ * large title collapses, the bar's glass fades in); pad the scrollable by `padding` so it starts
+ * below the bars and scrolls under them.
+ */
+@Ui
+public fun LensScaffold(
+    @Once modifier: Modifier = Modifier,
+    topBar: @Ui () -> Unit = {},
+    bottomBar: @Ui () -> Unit = {},
+    content: @Ui (padding: PaddingValues) -> Unit,
+) {
+    ScaffoldBase(
+        modifier.fillMaxSize().background(Lens.colors.groupedBackground),
+        topBar = topBar,
+        bottomBar = bottomBar,
+        content = content,
+    )
+}
+
+/**
+ * Collapsible Lens navigation bar: a large [title] beneath floating glass [leading] and [trailing]
+ * toolbar buttons that collapses into a compact centered title as content scrolls under it while a
+ * soft scroll-edge blur dissolves scrolled content at the top edge. With [largeTitle] off it starts
+ * compact. All scroll motion runs strictly in the hardware layer phase.
+ */
+@Ui
+public fun NavigationBar(
+    title: String,
+    @Once modifier: Modifier = Modifier,
+    @Once largeTitle: Boolean = true,
+    @Once leading: (@Ui () -> Unit)? = null,
+    @Once trailing: (@Ui () -> Unit)? = null,
+    @Once scrollBehavior: ScrollBehavior = Collapsible(),
+) {
+    val b = scrollBehavior
+    var barHeight by signal(0)
+    val density = displayDensity()
+    // Read at draw time, outside this tree's theme scope: captured now (its colors stay live).
+    val colors = Lens.colors
+    Box(
+        modifier
+            .fillMaxWidth()
+            .collapsible(b, minHeight = 52.dp, keepInsets = WindowInsetsType.StatusBars)
+    ) {
+        // Soft scroll-edge dissolve faded in as content passes beneath the bar.
+        Box(
+            Modifier.fillMaxWidth()
+                .height {
+                    (barHeight / density - if (largeTitle) 52f else 0f).coerceAtLeast(0f).dp
+                } // the collapsed bar: the large title row is clipped away
+                .scrollEdgeEffect(ScrollEdge.Top) { colors.groupedBackground }
+                .graphicsLayer {
+                    alpha = if (largeTitle) b.collapsedFraction else if (b.contentUnder) 1f else 0f
+                }
+        )
+        Column(
+            Modifier.fillMaxWidth().statusBarsPadding().onSizeChanged { _, h -> barHeight = h }
+        ) {
+            Row(
+                Modifier.fillMaxWidth().height(52.dp).padding(horizontal = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Box(Modifier.weight(1f)) { if (leading != null) Toolbar { leading() } }
+                // The small title: fades in as the large one is about to leave; hidden from
+                // TalkBack while faded out.
+                Text(
+                    title,
+                    style = Lens.typography.headline,
+                    modifier =
+                        Modifier.semantics { hidden { largeTitle && b.collapsedFraction <= 0.6f } }
+                            .graphicsLayer {
+                                alpha =
+                                    if (largeTitle)
+                                        ((b.collapsedFraction - 0.6f) / 0.4f).coerceIn(0f, 1f)
+                                    else 1f
+                            },
+                )
+                Box(Modifier.weight(1f), contentAlignment = Alignment.CenterEnd) {
+                    if (trailing != null) Toolbar { trailing() }
+                }
+            }
+            if (largeTitle) {
+                // The large title rides up with the bar's edge, cut under the top row, fading;
+                // hidden from TalkBack once collapsed.
+                Box(
+                    Modifier.fillMaxWidth()
+                        .height(52.dp)
+                        .padding(horizontal = 16.dp)
+                        .semantics { hidden { b.collapsedFraction > 0.6f } }
+                        .offset { Offset(0f, -b.offset) }
+                        .clipInsets { top = b.offset }
+                        .graphicsLayer { alpha = 1f - b.collapsedFraction },
+                    contentAlignment = Alignment.CenterStart,
+                ) {
+                    Text(title, style = Lens.typography.largeTitle)
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Tactile Lens bottom sheet: a floating frosted Liquid Glass panel inset from the window's edges
+ * with a centered grabber that transitions smoothly to a solid Zinc surface at full expansion.
+ * Built strictly on core's headless [SheetBase] (drag physics, detents, nested scroll handoff,
+ * predictive back, and scrim dismissal).
+ */
+@Ui
+public fun Sheet(
+    @Once state: SheetState,
+    @Once onDismissRequest: () -> Unit = { state.hide() },
+    @Once showGrabber: Boolean = true,
+    @Once content: @Ui () -> Unit,
+) {
+    val shape = RoundedCornerShape(38.dp)
+    SheetBase(state, onDismissRequest) {
+        Box(Modifier.fillMaxSize().padding(start = 8.dp, end = 8.dp, bottom = 8.dp)) {
+            // Liquid Glass at partial detents (sibling outside the content clip so its drop shadow
+            // isn't clipped); fades to 0 alpha at full expansion so GlassSurface shuts off behind
+            // the solid card.
+            Box(
+                Modifier.fillMaxSize()
+                    .glass(
+                        { if (Lens.colors.dark) LensGlass.PanelDark else LensGlass.Panel },
+                        shape,
+                    )
+                    .graphicsLayer { alpha = 1f - state.expansion }
+            )
+            // Clipped to its shape (content scrolls under the rounded edges, not past them).
+            Box(Modifier.fillMaxSize().clip(shape)) {
+                // Solid as it nears the top: glass at partial heights, a card when full.
+                Box(
+                    Modifier.fillMaxSize()
+                        .background(Lens.colors.secondaryGroupedBackground, shape)
+                        .graphicsLayer { alpha = state.expansion }
+                )
+                Column(Modifier.fillMaxSize()) {
+                    if (showGrabber) {
+                        Box(
+                            Modifier.fillMaxWidth().padding(top = 6.dp, bottom = 4.dp),
+                            contentAlignment = Alignment.TopCenter,
+                        ) {
+                            Box(
+                                Modifier.size(36.dp, 5.dp)
+                                    .background(
+                                        Lens.colors.tertiaryLabel,
+                                        RoundedCornerShape(999.dp),
+                                    )
+                            )
+                        }
+                    }
+                    // The content gets the rest of the panel (bounded, so a list inside can
+                    // scroll).
+                    Box(Modifier.fillMaxWidth().weight(1f).navigationBarsPadding()) {
+                        LocalContentColor(derived { Lens.colors.label }) { content() }
+                    }
+                }
+            }
+        }
+    }
+}

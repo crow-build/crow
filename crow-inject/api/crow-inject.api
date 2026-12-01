@@ -1,0 +1,143 @@
+public final class crow/inject/App : crow/inject/Scope {
+	public static final field INSTANCE Lcrow/inject/App;
+}
+
+public abstract interface annotation class crow/inject/AppGraph : java/lang/annotation/Annotation {
+	public abstract fun inputs ()[Ljava/lang/Class;
+	public abstract fun scope ()Ljava/lang/Class;
+}
+
+public abstract interface annotation class crow/inject/ContributesBinding : java/lang/annotation/Annotation {
+	public abstract fun boundType ()Ljava/lang/Class;
+	public abstract fun scope ()Ljava/lang/Class;
+}
+
+public abstract interface class crow/inject/CrowGraph : java/lang/AutoCloseable {
+	public fun canOverrideInSubtree (Ljava/lang/String;)Z
+	public fun createKeyedScope (Ljava/lang/String;Lcrow/signals/Owner;Lcrow/inject/CrowGraph;)Lcrow/inject/CrowGraph;
+	public abstract fun getOwner ()Lcrow/signals/Owner;
+	public abstract fun getParent ()Lcrow/inject/CrowGraph;
+	public fun getRoutes ()Lcrow/inject/RouteScreenRegistry;
+	public abstract fun getScope ()Lcrow/inject/Scope;
+	public fun readScopeKey (Ljava/lang/String;)Ljava/lang/Object;
+	public abstract fun resolve (Ljava/lang/String;)Ljava/lang/Object;
+	public fun subtreeOverride (Ljava/lang/String;)Ljava/lang/Object;
+}
+
+public final class crow/inject/CrowGraph$DefaultImpls {
+	public static fun canOverrideInSubtree (Lcrow/inject/CrowGraph;Ljava/lang/String;)Z
+	public static fun createKeyedScope (Lcrow/inject/CrowGraph;Ljava/lang/String;Lcrow/signals/Owner;Lcrow/inject/CrowGraph;)Lcrow/inject/CrowGraph;
+	public static fun getRoutes (Lcrow/inject/CrowGraph;)Lcrow/inject/RouteScreenRegistry;
+	public static fun readScopeKey (Lcrow/inject/CrowGraph;Ljava/lang/String;)Ljava/lang/Object;
+	public static fun subtreeOverride (Lcrow/inject/CrowGraph;Ljava/lang/String;)Ljava/lang/Object;
+}
+
+public final class crow/inject/CrowGraphKt {
+	public static final fun InjectHost (Lcrow/inject/CrowGraph;Lkotlin/jvm/functions/Function1;Lcrow/runtime/UiScope;)V
+	public static final fun InjectedNavHost-WPi__2c (Lcrow/runtime/BackStack;IJLcrow/runtime/NavTransition;Lkotlin/jvm/functions/Function2;Lcrow/runtime/UiScope;)V
+	public static synthetic fun InjectedNavHost-WPi__2c$default (Lcrow/runtime/BackStack;IJLcrow/runtime/NavTransition;Lkotlin/jvm/functions/Function2;Lcrow/runtime/UiScope;ILjava/lang/Object;)V
+	public static final fun ScopeHost (Lkotlin/reflect/KClass;Lkotlin/jvm/functions/Function1;Lcrow/runtime/UiScope;)V
+	public static final fun async (Lkotlin/jvm/functions/Function1;)Lcrow/signals/Resource;
+	public static final fun checkGraphOpen (ZLjava/lang/String;)V
+	public static final fun closeSlots (Lcrow/signals/Owner;[Ljava/lang/Object;)V
+	public static final fun createDetachedGraphOwner ()Lcrow/signals/Owner;
+	public static final fun createGraph ([Ljava/lang/Object;Lkotlin/jvm/functions/Function1;)Ljava/lang/Object;
+	public static synthetic fun createGraph$default ([Ljava/lang/Object;Lkotlin/jvm/functions/Function1;ILjava/lang/Object;)Ljava/lang/Object;
+	public static final fun getLocalCrowGraph ()Lcrow/signals/Context;
+	public static final fun initGraphSlot (Lcrow/signals/Owner;Ljava/lang/String;Lkotlin/jvm/functions/Function0;)Ljava/lang/Object;
+	public static final fun injectByKey (Ljava/lang/String;)Ljava/lang/Object;
+	public static final fun mountInjectedScreen (Lcrow/inject/CrowGraph;Lcrow/runtime/UiScope;Lkotlin/jvm/functions/Function1;)V
+	public static final fun obtainScreenGraph (Lkotlin/jvm/functions/Function0;)Lcrow/inject/CrowGraph;
+}
+
+public final class crow/inject/Flow : crow/inject/Scope {
+	public static final field INSTANCE Lcrow/inject/Flow;
+}
+
+public final class crow/inject/Host : crow/inject/Scope {
+	public static final field INSTANCE Lcrow/inject/Host;
+}
+
+public abstract interface annotation class crow/inject/InScope : java/lang/annotation/Annotation {
+	public abstract fun scope ()Ljava/lang/Class;
+}
+
+public abstract interface annotation class crow/inject/Inject : java/lang/annotation/Annotation {
+}
+
+public final class crow/inject/InjectKt {
+	public static final fun Overrides (Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;Lcrow/runtime/UiScope;)V
+}
+
+public final class crow/inject/InjectLock {
+	public fun <init> ()V
+	public final fun withLock (Lkotlin/jvm/functions/Function0;)Ljava/lang/Object;
+}
+
+public abstract interface annotation class crow/inject/KeyedScope : java/lang/annotation/Annotation {
+	public abstract fun parent ()Ljava/lang/Class;
+}
+
+public abstract interface annotation class crow/inject/Provides : java/lang/annotation/Annotation {
+	public abstract fun scope ()Ljava/lang/Class;
+}
+
+public abstract interface annotation class crow/inject/Qualifier : java/lang/annotation/Annotation {
+}
+
+public final class crow/inject/Replacements {
+	public fun <init> ()V
+	public final fun containsTypedKey (Ljava/lang/String;)Z
+	public final fun getTyped (Ljava/lang/String;)Ljava/lang/Object;
+	public final fun hasTypedReplacements ()Z
+	public final fun replaceByKey (Ljava/lang/String;Ljava/lang/Object;)V
+}
+
+public abstract interface class crow/inject/RouteScreenRegistry {
+	public static final field Companion Lcrow/inject/RouteScreenRegistry$Companion;
+	public abstract fun handles (Ljava/lang/Object;)Z
+	public abstract fun mount (Ljava/lang/Object;Lcrow/inject/CrowGraph;Lcrow/runtime/UiScope;)V
+}
+
+public final class crow/inject/RouteScreenRegistry$Companion {
+	public final fun getEmpty ()Lcrow/inject/RouteScreenRegistry;
+}
+
+public class crow/inject/Scope {
+	public fun <init> (Ljava/lang/String;Lcrow/inject/Scope;)V
+	public final fun getName ()Ljava/lang/String;
+	public final fun getParent ()Lcrow/inject/Scope;
+	public fun toString ()Ljava/lang/String;
+}
+
+public abstract interface annotation class crow/inject/ScopeKey : java/lang/annotation/Annotation {
+	public abstract fun scope ()Ljava/lang/Class;
+}
+
+public abstract interface annotation class crow/inject/Scoped : java/lang/annotation/Annotation {
+	public abstract fun scope ()Ljava/lang/Class;
+}
+
+public final class crow/inject/Screen : crow/inject/Scope {
+	public static final field INSTANCE Lcrow/inject/Screen;
+}
+
+public abstract class crow/inject/StateHolder : java/lang/AutoCloseable {
+	public fun <init> ()V
+	public final fun close ()V
+	protected final fun getHolderScope ()Lkotlinx/coroutines/CoroutineScope;
+	protected fun onCleared ()V
+}
+
+public final class crow/inject/Subtree : crow/inject/Scope {
+	public static final field INSTANCE Lcrow/inject/Subtree;
+}
+
+public final class crow/inject/UninitializedSlot {
+	public static final field INSTANCE Lcrow/inject/UninitializedSlot;
+}
+
+public final class crow/inject/Unscoped : crow/inject/Scope {
+	public static final field INSTANCE Lcrow/inject/Unscoped;
+}
+

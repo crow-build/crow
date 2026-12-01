@@ -1,0 +1,89 @@
+public final class crow/live/android/AndroidSignalGraphInspector {
+	public static final field INSTANCE Lcrow/live/android/AndroidSignalGraphInspector;
+	public final fun captureGraphJson (Ljava/lang/String;)Ljava/lang/String;
+	public static synthetic fun captureGraphJson$default (Lcrow/live/android/AndroidSignalGraphInspector;Ljava/lang/String;ILjava/lang/Object;)Ljava/lang/String;
+	public final fun captureTraceJson ()Ljava/lang/String;
+	public final fun disable ()V
+	public final fun enable (ZI)V
+	public static synthetic fun enable$default (Lcrow/live/android/AndroidSignalGraphInspector;ZIILjava/lang/Object;)V
+	public final fun isEnabled ()Z
+	public final fun startTrace (I)V
+	public static synthetic fun startTrace$default (Lcrow/live/android/AndroidSignalGraphInspector;IILjava/lang/Object;)V
+}
+
+public final class crow/live/android/AndroidTreeInspector {
+	public static final field INSTANCE Lcrow/live/android/AndroidTreeInspector;
+	public final fun captureTraceJson (J)Ljava/lang/String;
+	public static synthetic fun captureTraceJson$default (Lcrow/live/android/AndroidTreeInspector;JILjava/lang/Object;)Ljava/lang/String;
+	public final fun dumpTree (Lcrow/ui/node/LNode;)Ljava/lang/String;
+	public final fun hitTestJson (Lcrow/ui/node/LNode;FF)Ljava/lang/String;
+	public final fun inspectGraphJson (Ljava/lang/String;)Ljava/lang/String;
+	public static synthetic fun inspectGraphJson$default (Lcrow/live/android/AndroidTreeInspector;Ljava/lang/String;ILjava/lang/Object;)Ljava/lang/String;
+	public final fun inspectTreeJson (Lcrow/ui/node/LNode;Ljava/lang/String;)Ljava/lang/String;
+	public static synthetic fun inspectTreeJson$default (Lcrow/live/android/AndroidTreeInspector;Lcrow/ui/node/LNode;Ljava/lang/String;ILjava/lang/Object;)Ljava/lang/String;
+	public final fun performActionJson (Lcrow/ui/node/LNode;Ljava/lang/String;Lcrow/ui/node/CrowView;)Ljava/lang/String;
+	public static synthetic fun performActionJson$default (Lcrow/live/android/AndroidTreeInspector;Lcrow/ui/node/LNode;Ljava/lang/String;Lcrow/ui/node/CrowView;ILjava/lang/Object;)Ljava/lang/String;
+}
+
+public final class crow/live/android/CrowDevAgent : java/lang/AutoCloseable {
+	public static final field Companion Lcrow/live/android/CrowDevAgent$Companion;
+	public static final field DEFAULT_PORT I
+	public fun <init> (Lcrow/live/android/DevAgentEndpoint;Ljava/lang/ClassLoader;Lkotlin/jvm/functions/Function0;Lkotlin/jvm/functions/Function0;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function0;)V
+	public synthetic fun <init> (Lcrow/live/android/DevAgentEndpoint;Ljava/lang/ClassLoader;Lkotlin/jvm/functions/Function0;Lkotlin/jvm/functions/Function0;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function0;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun applyDeltaDex ([B)Ljava/lang/String;
+	public fun close ()V
+	public final fun isRunning ()Z
+	public final fun start ()Lcrow/live/android/CrowDevAgent;
+}
+
+public final class crow/live/android/CrowDevAgent$Companion {
+	public final fun discoverHotBodies (Ljava/lang/ClassLoader;Ljava/util/Collection;)Ljava/util/Map;
+	public final fun formatHotReloadReportJson (Lcrow/runtime/HotReloadReport;J)Ljava/lang/String;
+	public final fun loadDeltaDexBodies ([BLjava/lang/ClassLoader;)Ljava/util/Map;
+	public final fun parseDexClassNames ([B)Ljava/util/List;
+}
+
+public final class crow/live/android/CrowDevAgentKt {
+	public static final fun attachDevAgent (Lcrow/runtime/ProcessHost;Lcrow/live/android/DevAgentEndpoint;Lkotlin/jvm/functions/Function0;Lkotlin/jvm/functions/Function0;Lkotlin/jvm/functions/Function0;Lkotlin/jvm/functions/Function1;)Lcrow/live/android/CrowDevAgent;
+	public static synthetic fun attachDevAgent$default (Lcrow/runtime/ProcessHost;Lcrow/live/android/DevAgentEndpoint;Lkotlin/jvm/functions/Function0;Lkotlin/jvm/functions/Function0;Lkotlin/jvm/functions/Function0;Lkotlin/jvm/functions/Function1;ILjava/lang/Object;)Lcrow/live/android/CrowDevAgent;
+	public static final fun devAgentSocketName (Ljava/lang/String;)Ljava/lang/String;
+	public static final fun getCrowDevAgentKey ()Lcrow/runtime/ProcessKey;
+}
+
+public final class crow/live/android/CrowDevAgentStarter : android/content/ContentProvider {
+	public fun <init> ()V
+	public fun delete (Landroid/net/Uri;Ljava/lang/String;[Ljava/lang/String;)I
+	public fun getType (Landroid/net/Uri;)Ljava/lang/String;
+	public fun insert (Landroid/net/Uri;Landroid/content/ContentValues;)Landroid/net/Uri;
+	public fun onCreate ()Z
+	public fun query (Landroid/net/Uri;[Ljava/lang/String;Ljava/lang/String;[Ljava/lang/String;Ljava/lang/String;)Landroid/database/Cursor;
+	public fun update (Landroid/net/Uri;Landroid/content/ContentValues;Ljava/lang/String;[Ljava/lang/String;)I
+}
+
+public abstract class crow/live/android/DevAgentEndpoint {
+}
+
+public final class crow/live/android/DevAgentEndpoint$AbstractSocket : crow/live/android/DevAgentEndpoint {
+	public fun <init> (Ljava/lang/String;)V
+	public final fun getName ()Ljava/lang/String;
+}
+
+public final class crow/live/android/DevAgentProtocol {
+	public static final field CMD_ACT I
+	public static final field CMD_DUMP_TREE I
+	public static final field CMD_HIT_TEST I
+	public static final field CMD_INSPECT_GRAPH I
+	public static final field CMD_INSPECT_TREE I
+	public static final field CMD_QUIT I
+	public static final field CMD_SNAPSHOT_PNG I
+	public static final field CMD_TRACE_CAPTURE I
+	public static final field EVT_ACT_RESULT I
+	public static final field EVT_HIT_TEST I
+	public static final field EVT_INSPECT_GRAPH I
+	public static final field EVT_INSPECT_TREE I
+	public static final field EVT_SNAPSHOT_OK I
+	public static final field EVT_TRACE_DATA I
+	public static final field EVT_TREE_DUMP I
+	public static final field INSTANCE Lcrow/live/android/DevAgentProtocol;
+}
+

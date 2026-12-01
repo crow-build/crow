@@ -1,0 +1,5 @@
+# Keep rules for crow-system Android manifest components (populated as S2-S5 land).
+-keep class crow.system.CrowNotificationReceiver { <init>(); }
+-keep class crow.system.CrowJobService { *; }
+-keep class crow.system.CrowAlarmReceiver { <init>(); }
+-keep class crow.system.CrowForegroundService { *; }

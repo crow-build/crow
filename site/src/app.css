@@ -1,0 +1,306 @@
+@import '@fontsource-variable/geist';
+@import '@fontsource-variable/geist-mono';
+
+@import 'tailwindcss';
+@import 'fumadocs-ui/css/neutral.css';
+@import 'fumadocs-ui/css/preset.css';
+@import 'fumapress/css/preset.css';
+@import '@fumapress/ai/css/preset.css';
+@import '@fumapress/feedback/css/preset.css';
+@import '@fumapress/tegami/css/preset.css';
+
+/*
+ * Crow Visual System (SITE.md §5)
+ * Shared across /, /docs, /changelog, and mirrored in Dokka (/api).
+ * Two colors and a tint: ink (#0B0B0C), paper (#FAFAF7), lime (#C6F432 / #4D6A00 on paper),
+ * and a warm neutral gray ramp. Every text pair >= 4.5:1, UI >= 3:1 (verified by scripts/check-contrast.mjs).
+ */
+
+@theme {
+  --font-sans: 'Geist Variable', ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  --font-mono: 'Geist Mono Variable', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+
+  --color-fd-background: #FAFAF7;
+  --color-fd-foreground: #0B0B0C;
+  --color-fd-card: #F3F2EC;
+  --color-fd-card-foreground: #0B0B0C;
+  --color-fd-popover: #FAFAF7;
+  --color-fd-popover-foreground: #0B0B0C;
+  --color-fd-muted: #F0EFE8;
+  --color-fd-muted-foreground: #55544D;
+  --color-fd-secondary: #ECEAE2;
+  --color-fd-secondary-foreground: #0B0B0C;
+  --color-fd-accent: #E5E3D9;
+  --color-fd-accent-foreground: #0B0B0C;
+  --color-fd-primary: #0B0B0C;
+  --color-fd-primary-foreground: #FAFAF7;
+  --color-fd-border: #D8D6CC;
+  --color-fd-ring: #4D6A00;
+  --color-fd-overlay: rgba(11, 11, 12, 0.32);
+
+  --color-fd-info: #4D6A00;
+  --color-fd-success: #4D6A00;
+  --color-fd-warning: #7A4F00;
+  --color-fd-error: #9E2A1C;
+  --color-fd-idea: #4D6A00;
+  --color-fd-diff-add: rgba(77, 106, 0, 0.12);
+  --color-fd-diff-add-symbol: #4D6A00;
+  --color-fd-diff-remove: rgba(158, 42, 28, 0.12);
+  --color-fd-diff-remove-symbol: #9E2A1C;
+}
+
+:root {
+  --crow-ink: #0B0B0C;
+  --crow-paper: #FAFAF7;
+  --crow-lime: #C6F432;
+  --crow-accent-text: #4D6A00;
+  --crow-border-ui: #858379;
+  --crow-code-bg: #F3F2EC;
+
+  --color-fd-background: #FAFAF7;
+  --color-fd-foreground: #0B0B0C;
+  --color-fd-card: #F3F2EC;
+  --color-fd-card-foreground: #0B0B0C;
+  --color-fd-popover: #FAFAF7;
+  --color-fd-popover-foreground: #0B0B0C;
+  --color-fd-muted: #F0EFE8;
+  --color-fd-muted-foreground: #55544D;
+  --color-fd-secondary: #ECEAE2;
+  --color-fd-secondary-foreground: #0B0B0C;
+  --color-fd-accent: #E5E3D9;
+  --color-fd-accent-foreground: #0B0B0C;
+  --color-fd-primary: #0B0B0C;
+  --color-fd-primary-foreground: #FAFAF7;
+  --color-fd-border: #D8D6CC;
+  --color-fd-ring: #4D6A00;
+
+  --color-fd-info: #4D6A00;
+  --color-fd-success: #4D6A00;
+  --color-fd-warning: #7A4F00;
+  --color-fd-error: #9E2A1C;
+  --color-fd-idea: #4D6A00;
+}
+
+.dark {
+  --crow-accent-text: #C6F432;
+  --crow-border-ui: #706F68;
+  --crow-code-bg: #141416;
+
+  --color-fd-background: #0B0B0C;
+  --color-fd-foreground: #FAFAF7;
+  --color-fd-card: #141416;
+  --color-fd-card-foreground: #FAFAF7;
+  --color-fd-popover: #18181B;
+  --color-fd-popover-foreground: #FAFAF7;
+  --color-fd-muted: #1A1A1D;
+  --color-fd-muted-foreground: #A8A79E;
+  --color-fd-secondary: #1F1F23;
+  --color-fd-secondary-foreground: #FAFAF7;
+  --color-fd-accent: #27272B;
+  --color-fd-accent-foreground: #FAFAF7;
+  --color-fd-primary: #C6F432;
+  --color-fd-primary-foreground: #0B0B0C;
+  --color-fd-border: #2A2A2F;
+  --color-fd-ring: #C6F432;
+  --color-fd-overlay: rgba(0, 0, 0, 0.55);
+
+  --color-fd-info: #C6F432;
+  --color-fd-success: #C6F432;
+  --color-fd-warning: #E3B341;
+  --color-fd-error: #F27466;
+  --color-fd-idea: #C6F432;
+  --color-fd-diff-add: rgba(198, 244, 50, 0.12);
+  --color-fd-diff-add-symbol: #C6F432;
+  --color-fd-diff-remove: rgba(242, 116, 102, 0.14);
+  --color-fd-diff-remove-symbol: #F27466;
+}
+
+.dark #nd-sidebar {
+  --color-fd-muted: #1A1A1D;
+  --color-fd-secondary: #1F1F23;
+  --color-fd-muted-foreground: #A8A79E;
+}
+
+@layer base {
+  html {
+    font-family: var(--font-sans);
+    background-color: var(--color-fd-background);
+    color: var(--color-fd-foreground);
+    scroll-behavior: smooth;
+  }
+
+  body {
+    font-size: 16px;
+    line-height: 1.6;
+    background-color: var(--color-fd-background);
+    color: var(--color-fd-foreground);
+    font-feature-settings: 'cv02', 'cv03', 'cv04', 'cv11';
+  }
+
+  code,
+  pre,
+  kbd,
+  samp {
+    font-family: var(--font-mono);
+  }
+
+  h1,
+  h2,
+  h3,
+  h4 {
+    letter-spacing: -0.025em;
+  }
+
+  ::selection {
+    background-color: rgba(198, 244, 50, 0.42);
+    color: #0B0B0C;
+  }
+
+  .dark ::selection {
+    background-color: rgba(198, 244, 50, 0.28);
+    color: #FAFAF7;
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--color-fd-ring);
+    outline-offset: 2px;
+  }
+}
+
+/* Docs prose refinement: calm rhythm, accessible lime links, matched code surfaces */
+.prose {
+  font-size: 16.5px;
+  line-height: 1.65;
+}
+
+.prose a:not([data-card]) {
+  color: var(--crow-accent-text);
+  text-decoration-color: color-mix(in srgb, var(--crow-accent-text) 45%, transparent);
+  text-underline-offset: 3px;
+}
+
+.prose a:not([data-card]):hover {
+  text-decoration-color: var(--crow-accent-text);
+}
+
+/* Active sidebar item uses accessible accent text */
+#nd-sidebar a[data-active='true'] {
+  color: var(--crow-accent-text);
+  font-weight: 500;
+}
+
+/* Code blocks use our verified code background so Shiki tokens hold >= 4.5:1 */
+figure.shiki,
+figure[data-rehype-pretty-code-figure] {
+  background-color: var(--crow-code-bg) !important;
+  border-color: var(--color-fd-border);
+}
+
+.crow-code-panel {
+  background-color: var(--crow-code-bg);
+}
+
+.crow-code-panel pre {
+  margin: 0 !important;
+  padding: 0 !important;
+  background: transparent !important;
+  font-family: var(--font-mono);
+  font-size: 13.5px;
+  line-height: 1.65;
+}
+
+.crow-code-panel code {
+  background: transparent !important;
+  padding: 0 !important;
+}
+
+.crow-code-panel .shiki,
+.crow-code-panel .shiki span {
+  color: var(--shiki-light);
+  font-style: var(--shiki-light-font-style);
+}
+
+.dark .crow-code-panel .shiki,
+.dark .crow-code-panel .shiki span {
+  color: var(--shiki-dark) !important;
+  font-style: var(--shiki-dark-font-style);
+}
+
+/*
+ * Founder's shape rule (SITE.md §5):
+ * Text buttons are rounded rectangles (never pill/semicircle ends).
+ * Icon-only buttons are circles.
+ */
+.crow-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+  border-radius: 0.5rem;
+  font-size: 0.875rem;
+  font-weight: 500;
+  line-height: 1.25rem;
+  transition: background-color 150ms ease, border-color 150ms ease, color 150ms ease;
+}
+
+.crow-btn-primary {
+  background-color: var(--color-fd-primary);
+  color: var(--color-fd-primary-foreground);
+  border: 1px solid var(--color-fd-primary);
+}
+
+.crow-btn-primary:hover {
+  background-color: color-mix(in srgb, var(--color-fd-primary) 88%, var(--color-fd-background));
+}
+
+.crow-btn-secondary {
+  background-color: transparent;
+  color: var(--color-fd-foreground);
+  border: 1px solid var(--crow-border-ui);
+}
+
+.crow-btn-secondary:hover {
+  background-color: var(--color-fd-card);
+  border-color: var(--color-fd-foreground);
+}
+
+.crow-btn-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 9999px;
+  transition: background-color 150ms ease, border-color 150ms ease, color 150ms ease;
+}
+
+/* Override Fumadocs / Fumapress pill-shaped text buttons (Search, Feedback Good/Bad, Ask AI)
+   so every text button is a rounded rectangle while icon-only buttons stay circular. */
+button[data-search-full],
+button.rounded-full[class*='gap-']:not([data-theme-toggle]):not(.crow-btn-icon) {
+  border-radius: 0.5rem !important;
+}
+
+/* Lime fill on paper always receives a 1px ink border (SITE.md §5) */
+.crow-lime-badge {
+  background-color: var(--crow-lime);
+  color: var(--crow-ink);
+  border: 1px solid var(--crow-ink);
+}
+
+.dark .crow-lime-badge {
+  border-color: var(--crow-lime);
+}
+
+/* Respect reduced motion across the site */
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}

@@ -1,0 +1,192 @@
+package crow.raven.data
+
+/** Role of a message participant in a conversation. */
+public enum class MessageRole {
+    User,
+    Assistant,
+}
+
+/** Lifecycle status of a single chat message. */
+public enum class MessageStatus {
+    Streaming,
+    Complete,
+    Stopped,
+    Refused,
+    Error,
+}
+
+/** Classified failure category for inline error presentation and recovery actions. */
+public enum class ChatErrorKind {
+    Auth,
+    RateLimit,
+    Network,
+    Server,
+    InvalidRequest,
+    /** The OpenRouter account or key has run out of credits (HTTP 402). */
+    Credits,
+    Refusal,
+    MissingKey,
+}
+
+/**
+ * Models offered in Settings, as OpenRouter model ids. GPT-6 Luna is the default; the others are
+ * there to compare against.
+ */
+public enum class ChatModelOption(
+    public val id: String,
+    public val label: String,
+    public val description: String,
+) {
+    GptLuna(
+        id = "openai/gpt-6-luna",
+        label = "GPT-6 Luna",
+        description = "Default",
+    ),
+    GptLunaPro(
+        id = "openai/gpt-6-luna-pro",
+        label = "GPT-6 Luna Pro",
+        description = "OpenAI's larger Luna",
+    ),
+    ClaudeOpus55(
+        id = "anthropic/claude-opus-5.5",
+        label = "Claude Opus 5.5",
+        description = "Anthropic",
+    );
+
+    public companion object {
+        public val Default: ChatModelOption = GptLuna
+
+        public fun fromId(id: String): ChatModelOption =
+            entries.firstOrNull { it.id == id } ?: Default
+    }
+}
+
+/**
+ * Image models on fal.ai, picked in Settings, as fal endpoint ids. Each takes a `prompt`; the GPT
+ * Image models also get their own size and quality settings (see `FalImageBackend`).
+ */
+public enum class ImageModelOption(
+    public val id: String,
+    public val label: String,
+    public val description: String,
+) {
+    GptImage(
+        id = "openai/gpt-image-2.6/flare/text-to-image",
+        label = "GPT Image 2.6",
+        description = "OpenAI · Default",
+    ),
+    GptImageSunburst(
+        id = "openai/gpt-image-2.6/sunburst/text-to-image",
+        label = "GPT Image 2.6 Sunburst",
+        description = "OpenAI · Precision",
+    ),
+    NanoBananaPro(
+        id = "fal-ai/nano-banana-pro",
+        label = "Nano Banana Pro",
+        description = "Google · Design and text",
+    ),
+    Flux3(
+        id = "blackforestlabs/flux-3/text-to-image",
+        label = "FLUX 3",
+        description = "Black Forest Labs",
+    ),
+    Seedream(
+        id = "bytedance/seedream/v5.5/text-to-image",
+        label = "Seedream 5.5",
+        description = "ByteDance",
+    ),
+    MaiImage(
+        id = "microsoft/mai-image-2.7/text-to-image",
+        label = "MAI Image 2.7",
+        description = "Microsoft",
+    ),
+    FluxSchnell(
+        id = "fal-ai/flux/schnell",
+        label = "FLUX.1 schnell",
+        description = "Black Forest Labs · Fast drafts",
+    );
+
+    public companion object {
+        public val Default: ImageModelOption = GptImage
+    }
+}
+
+/** Reasoning effort sent as OpenRouter's `reasoning.effort` on every request. */
+public enum class ChatEffort(
+    public val apiValue: String,
+    public val label: String,
+) {
+    Low("low", "Low"),
+    Medium("medium", "Medium"),
+    High("high", "High");
+
+    public companion object {
+        public val Default: ChatEffort = High
+    }
+}
+
+/**
+ * Accent color picked in Settings, from Lens's accents; drives buttons, links and the send glass.
+ * [Wallpaper] follows the wallpaper's hue through Lens (its [color] is the fallback when the device
+ * reports no wallpaper colors).
+ */
+public enum class ChatAccent(public val color: Int, public val label: String) {
+    Wallpaper(0xFF2563EB.toInt(), "Wallpaper"),
+    Blue(0xFF2563EB.toInt(), "Blue"),
+    Indigo(0xFF4F46E5.toInt(), "Indigo"),
+    Purple(0xFF7C3AED.toInt(), "Purple"),
+    Pink(0xFFE11D48.toInt(), "Pink"),
+    Teal(0xFF0D9488.toInt(), "Teal"),
+    Mint(0xFF10B981.toInt(), "Mint"),
+    Zinc(0xFF18181B.toInt(), "Zinc"),
+}
+
+/** Theme appearance preference stored in Settings. */
+public enum class ThemeMode(public val label: String) {
+    Light("Light"),
+    Dark("Dark"),
+}
+
+/**
+ * How much glass the chrome uses, picked in Settings. Stored as Chat's own setting, not a design
+ * system type, so data and state never import one; `chrome/` maps it to Lens.
+ */
+public enum class GlassLook(public val label: String) {
+    // Same names as Lens's appearances: the stored setting keeps loading after the rename.
+    Liquid("Liquid"),
+    Frosted("Frosted"),
+    Clear("Clear"),
+}
+
+/** Selects between OpenRouter and the offline FakeBackend (debug/demo). */
+public enum class BackendMode(public val label: String) {
+    OpenRouter("OpenRouter"),
+    Fake("FakeBackend (offline)"),
+}
+
+/** Persisted snapshot of one conversation in the list (ordered newest first). */
+public data class Conversation(
+    public val id: String,
+    public val title: String,
+    public val createdAtMs: Long,
+    public val updatedAtMs: Long,
+    public val lastPreview: String = "",
+)
+
+/** Persisted snapshot of one message belonging to a [Conversation]. */
+public data class ChatMessage(
+    public val id: String,
+    public val conversationId: String,
+    public val role: MessageRole,
+    public val text: String,
+    public val thinking: String = "",
+    public val status: MessageStatus = MessageStatus.Complete,
+    public val errorMessage: String? = null,
+    public val errorKind: ChatErrorKind? = null,
+    public val createdAtMs: Long = 0L,
+    /**
+     * When the model answered with an image (its `generate_image` tool): the prompt it wrote. The
+     * image itself is the [MediaItem] made for this message.
+     */
+    public val imagePrompt: String? = null,
+)

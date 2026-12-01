@@ -1,0 +1,139 @@
+---
+title: "State machines"
+description: "Model explicit states, guarded transitions, and async side effects with crow-state."
+---
+
+Model complex multi-step flows (auth handshakes, uploads, wizards, media states) with explicit typed states, guarded transitions, state-scoped timers, and auto-cancelled async services using `crow-state`.
+
+`crow-state` is a pure-JVM module with zero `android.*` dependencies, so every machine can be tested deterministically with `TestMachineClock` under `crow test`. For ordinary screen state, plain signals on a component or `StateHolder` are simpler; reach for `crow-state` when invalid state combinations or cancellation races are a real bug risk.
+
+## Defining a `stateMachine`
+
+Model states and events as `sealed interface`s, then declare transitions, guards, `onEntry` / `onExit`, `after(...)` timers, and `invoke(...)` coroutines inside `stateMachine`. A `StateMachine<S, E>` implements `Read<S>`, so UI components observe `machine.value` directly as a Crow signal.
+
+```kotlin
+import crow.state.StateMachine // hide
+import crow.state.stateMachine // hide
+import kotlin.time.Duration.Companion.seconds // hide
+sealed interface UploadState {
+    data object Idle : UploadState
+    data class Uploading(val file: String) : UploadState
+    data class Done(val file: String, val url: String) : UploadState
+    data class Failed(val file: String, val reason: String) : UploadState
+}
+
+sealed interface UploadEvent {
+    data class Start(val file: String) : UploadEvent
+    data object Cancel : UploadEvent
+    data object Retry : UploadEvent
+}
+
+fun createUploadMachine(
+    uploadFile: suspend (String) -> String,
+): StateMachine<UploadState, UploadEvent> = stateMachine(initial = UploadState.Idle) {
+    state<UploadState.Idle> {
+        on<UploadEvent.Start>(guard = { it.file.isNotBlank() }) { ev ->
+            transitionTo(UploadState.Uploading(ev.file))
+        }
+    }
+
+    state<UploadState.Uploading> {
+        invoke(
+            id = "upload",
+            run = { uploadFile(current.file) },
+            onDone = { url -> transitionTo(UploadState.Done(current.file, url)) },
+            onError = { err -> transitionTo(UploadState.Failed(current.file, err.message ?: "Error")) },
+        )
+        after(30.seconds) {
+            transitionTo(UploadState.Failed(current.file, "Timed out"))
+        }
+        on<UploadEvent.Cancel> {
+            transitionTo(UploadState.Idle)
+        }
+    }
+
+    state<UploadState.Failed> {
+        on<UploadEvent.Retry> {
+            transitionTo(UploadState.Uploading(current.file))
+        }
+    }
+}
+```
+
+How transitions and ownership work:
+
+- **Automatic cancellation:** Each entered state gets a fresh child `Owner`. Leaving a state cancels every `invoke(...)` coroutine and `after(...)` timer started in that state, and discards any stale `onDone`/`onError` callbacks.
+- **External vs internal transitions:** `transitionTo(next)` runs `onExit`, updates the state signal, and runs `onEntry` (re-entering on self-transitions). `stay(next)` updates the state payload in place without restarting `invoke(...)` services or `after(...)` timers.
+- **Dormancy-aware timers:** Pass `pauseWhenInactive = true` to `after(duration)` to pause the timer while the enclosing screen owner is dormant on a back stack and resume with the exact remaining duration.
+- **Hierarchy and diagrams:** Nest compound states with `registerSubstate` (or nested `state<Sub>` blocks) to share parent transitions, and call `machine.toMermaid()` to generate a Mermaid state diagram directly from the live machine definition.
+
+## Orthogonal regions with `parallelStateMachine`
+
+When two state axes evolve independently (for example, network connectivity and playback state), combine them with `parallelStateMachine` and project derived signals across regions:
+
+```kotlin
+import crow.state.RegionKey // hide
+import crow.state.parallelStateMachine // hide
+sealed interface Net { data object Online : Net; data object Offline : Net }
+sealed interface Sync { data object Idle : Sync; data object Syncing : Sync }
+sealed interface AppEv { data object LostNet : AppEv; data object SyncNow : AppEv }
+
+fun createParallelMachine() {
+    val netKey = RegionKey<Net>("net")
+    val syncKey = RegionKey<Sync>("sync")
+
+    val machine = parallelStateMachine<AppEv>("app") {
+        region(netKey, initial = Net.Online) {
+            state<Net.Online> { on<AppEv.LostNet> { transitionTo(Net.Offline) } }
+        }
+        region(syncKey, initial = Sync.Idle) {
+            state<Sync.Idle> { on<AppEv.SyncNow> { transitionTo(Sync.Syncing) } }
+        }
+    }
+
+    val combined = machine.project(netKey, syncKey)
+    machine.send(AppEv.LostNet)
+    machine.dispose()
+}
+```
+
+## Testing deterministically with `TestMachineClock`
+
+Pass a `TestMachineClock` to `stateMachine(initial, clock = clock)` so `after(...)` timeouts advance instantaneously in plain-JVM unit tests without sleeping:
+
+```kotlin
+import crow.state.TestMachineClock // hide
+import crow.state.stateMachine // hide
+import kotlin.time.Duration.Companion.seconds // hide
+sealed interface TimerState { data object Active : TimerState; data object Expired : TimerState }
+sealed interface TimerEvent
+
+fun verifyTimeout(): Boolean {
+    val clock = TestMachineClock()
+    val machine = stateMachine<TimerState, TimerEvent>(
+        initial = TimerState.Active,
+        clock = clock,
+    ) {
+        state<TimerState.Active> {
+            after(5.seconds) { transitionTo(TimerState.Expired) }
+        }
+    }
+    clock.advanceBy(5.seconds)
+    val expired = machine.value == TimerState.Expired
+    machine.dispose()
+    return expired
+}
+```
+
+## `StateStore`, `UndoHistory`, and `TimeTravelController`
+
+For apps that want unidirectional intent dispatch with middleware, undo/redo stacks, or snapshot time-travel, `crow-state` also provides:
+
+- `StateStore<Intent>` — abstract `AutoCloseable` store with `dispatch(intent)`, `handle(intent)`, and composable `StoreMiddleware<Intent>` via `use(...)`.
+- `UndoHistory` (`undoHistory(capacity, capture, restore)`) — reactive `canUndo`, `canRedo`, `undo()`, and `redo()`.
+- `TimeTravelController<Snapshot>` — records timestamped snapshots (with optional `recordingMiddleware`) and supports `stepBack()`, `stepForward()`, and `jumpTo(index)`.
+
+## Next
+
+- Add audio and video playback on Crow signals in [Media playback](/docs/app/media).
+- Learn how to test pure state machines with `crow test` in [Unit tests](/docs/tools/unit-tests).

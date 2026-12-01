@@ -1,0 +1,214 @@
+---
+title: "Dependency injection"
+description: "Wire compile-time dependency graphs, scopes, keyed sessions, and state holders with crow-inject."
+---
+
+Wire process singletons, per-screen `StateHolder`s, keyed user sessions, and testable fakes at compile time with `crow-inject` — with no KSP, no kapt, and no reflection.
+
+`crow-inject` is validated and lowered directly inside Crow's K2 compiler plugin, reporting missing bindings, cycles, and scope violations as [`CR2001`–`CR2007`](/docs/reference/diagnostics#dependency-injection-cr2001cr2007) errors before your app compiles. Its compile-time graph model draws from Metro, Dagger, kotlin-inject, and Koin (see [Acknowledgments](https://github.com/crow-build/crow/blob/main/ACKNOWLEDGMENTS.md)).
+
+## Scope hierarchy
+
+Built-in scopes form a strict parent-to-child tree:
+
+```text
+App (process — @CrowApplication)
+ ├── @KeyedScope(parent = App::class)  (rebuilt whenever @ScopeKey changes)
+ └── Host (Activity / window)
+      ├── Flow (nested feature navigator)
+      └── Screen (one back-stack entry in InjectedNavHost; binds route)
+           └── Subtree (Overrides)
+```
+
+Unscoped bindings (`Unscoped`, the default for `@Inject` and `@Provides`) create a fresh instance per injection. A longer-lived scope may never depend on a shorter-lived scope (`CR2004`).
+
+## Binding classes, interfaces, and providers
+
+- Annotate constructors or classes with `@Inject` (standard `javax.inject.Inject` and `jakarta.inject.Inject` are also accepted).
+- Add `@Scoped(App::class)` (or another scope) to cache one lazily initialized, thread-safe instance per scope graph.
+- Use `@ContributesBinding(App::class)` on an `@Inject` class to bind it to its single direct supertype across modules (pass `boundType = ...` when a class has multiple supertypes).
+- Use `@Provides(scope = ...)` on top-level or `object` functions for third-party types or custom construction, and `@Qualifier` annotations to distinguish bindings of the same type.
+
+```kotlin
+import crow.inject.App // hide
+import crow.inject.AppGraph // hide
+import crow.inject.ContributesBinding // hide
+import crow.inject.Inject // hide
+import crow.inject.Provides // hide
+import crow.inject.Qualifier // hide
+import crow.inject.Scoped // hide
+import crow.query.QueryClient // hide
+@Qualifier annotation class BaseUrl
+
+interface NotesApi {
+    suspend fun list(): List<String>
+}
+
+@ContributesBinding(App::class)
+@Inject
+class HttpNotesApi(@BaseUrl val baseUrl: String) : NotesApi {
+    override suspend fun list(): List<String> = emptyList()
+}
+
+@Provides(App::class)
+@BaseUrl
+fun provideBaseUrl(): String = "https://api.example.com"
+
+@Provides(App::class)
+fun provideQueryClient(): QueryClient = QueryClient()
+
+@AppGraph
+interface NotesGraph {
+    val api: NotesApi
+    val queryClient: QueryClient
+}
+```
+
+`@AppGraph` must be an `interface`. The compiler automatically adds `CrowGraph` (and `AutoCloseable`) as supertypes and generates the concrete implementation wired by `createGraph<NotesGraph>()`.
+
+## `StateHolder` and `InjectedNavHost`
+
+Extend `StateHolder` for screen-scoped state that is shared across parts of a screen or must survive unmounting below `keepAlive`. `StateHolder` provides `holderScope` (a `CoroutineScope` cancelled on clear) and `protected open fun onCleared()`.
+
+Mark screen functions `@Inject @Ui` (`public` or `internal`, never `private`) and annotate their injected parameters `@Once`. `InjectedNavHost` creates a `Screen` child graph per back-stack entry, binds the route automatically, and disposes UI cleanups strictly before `StateHolder.onCleared()`.
+
+```kotlin
+import crow.inject.App // hide
+import crow.inject.AppGraph // hide
+import crow.inject.Inject // hide
+import crow.inject.InjectHost // hide
+import crow.inject.InjectedNavHost // hide
+import crow.inject.Scoped // hide
+import crow.inject.Screen // hide
+import crow.inject.StateHolder // hide
+import crow.inject.createGraph // hide
+import crow.runtime.BackStack // hide
+import crow.runtime.CrowApp // hide
+import crow.runtime.CrowApplication // hide
+import crow.runtime.Once // hide
+import crow.runtime.ProcessHost // hide
+import crow.runtime.Ui // hide
+import crow.runtime.saved // hide
+import crow.signals.* // hide
+import crow.ui.Text // hide
+sealed interface NoteRoute {
+    data class Detail(val id: String) : NoteRoute
+}
+
+@Inject
+@Scoped(Screen::class)
+class NoteDetailModel(val route: NoteRoute.Detail) : StateHolder() {
+    var draft by saved("")
+    override fun onCleared() { /* release screen resources */ }
+}
+
+@Inject
+@Ui fun NoteDetailScreen(@Once route: NoteRoute.Detail, @Once model: NoteDetailModel) {
+    Text("Note ${route.id}: ${model.draft}")
+}
+
+@AppGraph(inputs = [ProcessHost::class])
+interface AppRoot
+
+@CrowApplication
+fun createRootGraph(process: ProcessHost): AppRoot = createGraph<AppRoot>(process)
+
+@CrowApp
+@Ui fun App(@Once graph: AppRoot) {
+    val stack = BackStack<NoteRoute>(NoteRoute.Detail("welcome"))
+    InjectHost(graph) {
+        InjectedNavHost(stack)
+    }
+}
+```
+
+<Callout type="info">
+Only `InjectedNavHost` creates per-entry `Screen` graphs. Under `NavHost` or `RouterHost`, read bindings from the enclosing `InjectHost` using `inject<T>()` or `injectQualified<T, Q>()`.
+</Callout>
+
+## Keyed scopes (`@KeyedScope` + `ScopeHost`)
+
+Use a `@KeyedScope` for state tied to a dynamic key such as the signed-in account. When the `@ScopeKey` function returns a new key (or `null`), `ScopeHost` unmounts its UI subtree first, then closes the previous keyed graph and every `StateHolder` / `AutoCloseable` inside it in reverse topological order.
+
+```kotlin
+import crow.inject.App // hide
+import crow.inject.AppGraph // hide
+import crow.inject.InScope // hide
+import crow.inject.Inject // hide
+import crow.inject.InjectHost // hide
+import crow.inject.KeyedScope // hide
+import crow.inject.ScopeHost // hide
+import crow.inject.ScopeKey // hide
+import crow.inject.Scoped // hide
+import crow.inject.StateHolder // hide
+import crow.runtime.Once // hide
+import crow.runtime.Ui // hide
+import crow.signals.* // hide
+import crow.ui.Text // hide
+@Inject @Scoped(App::class)
+class AuthState {
+    val userId = signal<String?>("ada")
+}
+
+@KeyedScope(parent = App::class)
+object Session
+
+@ScopeKey(Session::class)
+fun sessionKey(auth: AuthState): String? = auth.userId.value
+
+@Inject @Scoped(Session::class)
+class SessionCache(val auth: AuthState) : StateHolder()
+
+@InScope(Session::class)
+@Inject @Ui
+fun ProfileScreen(@Once route: Unit, @Once cache: SessionCache) {
+    Text("Signed in: ${cache.auth.userId.value}")
+}
+
+@AppGraph interface SessionAppGraph {
+    val auth: AuthState
+}
+
+@Ui fun SessionApp(@Once graph: SessionAppGraph) {
+    InjectHost(graph) {
+        ScopeHost(Session::class) {
+            Text("Session active")
+        }
+    }
+}
+```
+
+Annotate both `Screen`-scoped holders and `@Inject @Ui` screens that inject `Session` bindings with `@InScope(Session::class)` so the compiler verifies they only mount inside a matching `ScopeHost`.
+
+## Fakes, `Overrides`, and disposal
+
+In unit tests and previews, replace `App`-scoped dependencies directly in `createGraph` and close the graph with `.use { ... }`:
+
+```kotlin
+import crow.inject.App // hide
+import crow.inject.AppGraph // hide
+import crow.inject.ContributesBinding // hide
+import crow.inject.Inject // hide
+import crow.inject.createGraph // hide
+interface Clock { fun now(): Long }
+@ContributesBinding(App::class) @Inject class SystemClock : Clock {
+    override fun now(): Long = System.currentTimeMillis()
+}
+@AppGraph interface ClockGraph { val clock: Clock }
+
+fun testWithFakeClock(): Long =
+    createGraph<ClockGraph> {
+        replace<Clock>(object : Clock { override fun now() = 1_700_000_000L })
+    }.use { graph ->
+        graph.clock.now()
+    }
+```
+
+Use `Overrides({ replace<T>(value) }) { ... }` in UI subtrees only for unscoped or deeper-scoped bindings; attempting to override an `App`- or `Screen`-scoped ancestor inside `Overrides` fails at compile time with [`CR2006`](/docs/reference/diagnostics#cr2006).
+
+To break intentional dependency cycles (`CR2003`) or defer heavy work, inject `Lazy<T>` or `() -> T`. For async initialization owned by the graph's `Owner`, return `async { ... }` (`Async<T>`) from `@Provides`.
+
+## Next
+
+- Model explicit workflows and async state transitions in [State machines](/docs/app/state-machines).
+- Review every DI error code in [Compiler diagnostics](/docs/reference/diagnostics#dependency-injection-cr2001cr2007).

@@ -1,0 +1,15 @@
+# Fumapress writes only its /assets rule when this file is missing, so it is repeated here.
+/assets/*
+  Cache-Control: public, max-age=31536000, immutable
+
+# Text files are UTF-8; without the charset browsers fall back to Latin-1 and garble "—".
+/*.txt
+  Content-Type: text/plain; charset=utf-8
+
+/*.md
+  Content-Type: text/markdown; charset=utf-8
+
+# `curl -fsSL https://crow.build/install.sh | sh` must always get the current installer.
+/install.sh
+  Content-Type: text/plain; charset=utf-8
+  Cache-Control: no-cache

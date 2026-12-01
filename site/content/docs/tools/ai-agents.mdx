@@ -1,0 +1,131 @@
+---
+title: "AI agents"
+description: "Use Crow's Agent Skills, the crow mcp server, llms.txt, and per-page Markdown endpoints with AI coding agents."
+---
+
+Give AI coding agents accurate knowledge of Crow APIs, live build/test/device control via MCP, and clean Markdown documentation via `/llms.txt` and per-page `.md` endpoints.
+
+Crow is built to be written by both people and agents: reactivity and DI mistakes surface as compile-time error codes ([`CR1001`–`CR2007`](/docs/reference/diagnostics)), six progressive-disclosure Agent Skills teach Crow's APIs, and `crow mcp` lets agents build, test, inspect, tap, and screenshot the running app.
+
+## Agent Skills
+
+Crow ships six public [Agent Skills](https://agentskills.io) grounded directly in Crow's public ABI dumps and compiler rules:
+
+| Skill | What it teaches |
+| --- | --- |
+| `crow-core` | `@Ui`, signals, `CR1001`–`CR1003`, layouts, modifiers, lists, text, images, shaders, motion, `@CrowApp`, `NativeView` |
+| `crow-app` | Feature packages, import boundaries, state lifetime ladder, plain-class logic, testable `@AppGraph`, anti-patterns |
+| `crow-data` | `resource`, `action`, `crow-query`, `crow-store`, `crow-schema`, `crow-inject`, saved state |
+| `crow-navigation` | `build.crow.routes`, `Router`/`RouterHost`, `BackStack`/`NavHost`, overlays, `crow-guide` tips and tours |
+| `crow-design-systems` | `crow-style`, unstyled bases, `crow-material3`, `crow-lens`, `crow-symbols`, `crow-color`, accessibility |
+| `crow-testing` | `crow-ui-test` (`headless { }`), `subscriberCount` leak guards, property tests, emulator visual checks |
+
+### Installing and updating skills
+
+`crow new <name>` installs all six public skills automatically into `.agents/skills/` (discovered by Antigravity, Codex, Cursor, Gemini CLI, and OpenCode) and `.claude/skills/` (discovered by Claude Code). Pass `--no-skills` to `crow new` to skip installation.
+
+In an existing project, manage bundled skills natively with the `crow` CLI (no JVM spawn):
+
+```bash
+crow skills list                     # Show bundled skills and installed versions
+crow skills add                      # Install all six public skills
+crow skills add crow-core crow-data  # Install specific skills only
+crow skills update                   # Update installed Crow skills to the bundled version
+```
+
+`crow skills update` updates only skills declaring `metadata.framework: crow` and replaces each Crow skill directory in full (non-Crow skills are never touched).
+
+You can also install the skills directly from GitHub with the [`skills`](https://github.com/vercel-labs/skills) CLI:
+
+```bash
+npx skills add crow-build/crow
+```
+
+In Claude Code, you can also install Crow's plugin directly from GitHub:
+
+```text
+/plugin install crow --marketplace crow-build/crow
+```
+
+## Model Context Protocol (`crow mcp`)
+
+`crow mcp` starts Crow's stdio JSON-RPC 2.0 MCP server (`crow-build`), exposing nine tools so an agent can verify code and drive a live Android app:
+
+| Tool | Purpose |
+| --- | --- |
+| `crow_build` | Build a debug or release (`minify`) APK without Gradle (`locked` supported). |
+| `crow_test` | Compile and run plain-JVM `@Test` suites with optional substring `filter`. |
+| `crow_diagnostics` | Fast K2 + `crow-compiler` (`CR1001`–`CR2007`) typecheck without packaging an APK. |
+| `crow_hot_reload` | Single-file incremental K2 + ASM diff + D8 delta-DEX hot reload pushed to `CrowDevAgent`. |
+| `crow_snapshot` | Dump the live `LNode` layout and semantics tree from a running app (`filter` supported). |
+| `crow_act` | Drive a running app: `tap` (by `nodeId`, `text`, or `x`/`y`), `type`, `scroll`, or `back`. |
+| `crow_inspect_signals` | Inspect active reactive signals and dependencies (`filter` supported). |
+| `crow_trace` | Capture a `.crow-trace` frame and reactive timing JSON snapshot (`durationMs` 0–10000). |
+| `crow_screenshot` | Capture a live PNG screenshot (returned as an MCP image block and saved in `.crow/build/`). |
+
+Device tools (`crow_hot_reload`, `crow_snapshot`, `crow_act`, `crow_inspect_signals`, `crow_trace`, `crow_screenshot`) talk to `CrowDevAgent` over loopback (`127.0.0.1:19876` by default while `crow dev` is running).
+
+### Client setup
+
+<Tabs items={["Claude Code", "Cursor", "Codex", "Generic stdio"]}>
+  <Tab value="Claude Code">
+    Add the server via the Claude Code CLI or `.mcp.json` in your project root:
+
+    ```bash
+    claude mcp add crow -- crow mcp --project .
+    ```
+
+    ```json title=".mcp.json"
+    {
+      "mcpServers": {
+        "crow": {
+          "command": "crow",
+          "args": ["mcp", "--project", "."]
+        }
+      }
+    }
+    ```
+  </Tab>
+  <Tab value="Cursor">
+    Add `.cursor/mcp.json` in your project root (or `~/.cursor/mcp.json` globally):
+
+    ```json title=".cursor/mcp.json"
+    {
+      "mcpServers": {
+        "crow": {
+          "command": "crow",
+          "args": ["mcp", "--project", "."]
+        }
+      }
+    }
+    ```
+  </Tab>
+  <Tab value="Codex">
+    Register `crow mcp` in `~/.codex/config.toml`:
+
+    ```toml title="~/.codex/config.toml"
+    [mcp_servers.crow]
+    command = "crow"
+    args = ["mcp", "--project", "."]
+    ```
+  </Tab>
+  <Tab value="Generic stdio">
+    Any MCP client that supports stdio transport (including Antigravity and T3 Code) runs:
+
+    ```bash
+    crow mcp --project /path/to/your/app --host 127.0.0.1 --port 19876
+    ```
+  </Tab>
+</Tabs>
+
+## `llms.txt` and per-page Markdown
+
+Every documentation page on `crow.build` is served as clean Markdown alongside a machine-readable index at the site root:
+
+- **Index:** [`/llms.txt`](/llms.txt) lists every documentation page with its title, URL, and description.
+- **Per-page Markdown:** Append `.md` to any documentation URL (for example, [`/docs/tools/ai-agents.md`](/docs/tools/ai-agents.md)) or click **Open → View as Markdown** at the top of any page to fetch clean Markdown directly without HTML navigation chrome.
+
+## Next
+
+- Look up every CLI command and flag in [CLI commands](/docs/reference/cli-commands).
+- Review all compiler error codes in [Compiler diagnostics](/docs/reference/diagnostics).

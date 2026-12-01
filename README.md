@@ -1,0 +1,52 @@
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/brand/crow-dark.svg">
+    <img src="docs/brand/crow.svg" width="96" height="96" alt="Crow">
+  </picture>
+</p>
+
+# Crow
+
+*Unapologetically native Android UI. Zero recomposition. Zero glue. Pure signal.*
+
+Crow is a clean-slate, K2-compiled native Android application framework built for the AI era. Components run once; local reactive state compiles into plain fields and dirty bitmasks; updates touch a single Android `RenderNode` property in the cheapest render phase (`layer < draw < placement < layout < structure`). The runtime handles configuration changes and process death, and routing, state, persistence and dependency injection come built in, so an app needs no ViewModels, lifecycle wiring or glue between libraries.
+
+- **Vision & philosophy:** [docs/VISION.md](docs/VISION.md)
+- **Roadmap:** [docs/ROADMAP.md](docs/ROADMAP.md)
+- **Zero-Gradle Android build engine (`crow.jsonc` / `crow` CLI):** [docs/proposal/BUILD.md](docs/proposal/BUILD.md)
+- **Documentation & developer guide:** [https://crow.build/docs](https://crow.build/docs)
+- **Agent Skills:** installed by `crow new` and managed with `crow skills list|add|update`, or `npx skills add crow-build/crow` for Claude Code, Cursor, Codex, Gemini CLI, Antigravity and other agents ([.agents/README.md](.agents/README.md))
+- **Core RFC:** [docs/proposal/CROW.md](docs/proposal/CROW.md)
+- **Benchmarks:** [docs/benchmarks/](docs/benchmarks/)
+
+## Install (`0.1.0`)
+
+Install the `crow` CLI and daemon into `~/.crow`, scaffold an app, and run it on a connected Android device or emulator:
+
+```bash
+curl -fsSL https://crow.build/install.sh | sh
+crow doctor
+crow new my-app --design-system lens --routes --inject
+cd my-app
+crow test
+crow dev
+```
+
+Libraries publish to Maven Central under group `build.crow`, version `0.1.0` (aligned via `build.crow:crow-bom:0.1.0`). See [Installation](https://crow.build/docs/installation) for Gradle setup and [Quickstart](https://crow.build/docs/quickstart) for your first screen.
+
+## Quick verification (in-repo)
+
+```bash
+# Pure-JVM reactive core (millisecond tests, zero Android dependency)
+gradle :crow-signals:test
+
+# Native Rust CLI (crow-cli)
+cd crow-cli && cargo test
+
+# Full Android-first test & hygiene suite
+gradle checkCorePurity checkCoreIndependence checkDesignSystemHygiene checkApi
+```
+
+Contributing: [CONTRIBUTING.md](CONTRIBUTING.md) · [AGENTS.md](AGENTS.md) · [Code of Conduct](CODE_OF_CONDUCT.md) · [Security](SECURITY.md).
+
+License: [Apache-2.0](LICENSE). Third-party notices: [NOTICE](NOTICE). Projects whose ideas shaped Crow: [ACKNOWLEDGMENTS.md](ACKNOWLEDGMENTS.md).

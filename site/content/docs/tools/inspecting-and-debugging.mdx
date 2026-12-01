@@ -1,0 +1,73 @@
+---
+title: "Inspecting and debugging"
+description: "Inspect live UI trees, diagnose environment issues, manage the daemon, and format code with crow inspect, doctor, daemon, and format."
+---
+
+Inspect the live layout tree, reactive signal graph, hit-test coordinates, screenshots, and frame traces of a running debug app, check your local Android toolchain, manage `crow-daemon`, and format Kotlin sources.
+
+## Inspecting a running app with `crow inspect`
+
+While your debug app is running under `crow dev` (with `CrowDevAgent` forwarded on `127.0.0.1:19876`), query live runtime state from another terminal:
+
+```bash
+# Dump the live LNode layout and semantics tree
+crow inspect tree
+crow inspect tree --filter "Checkout"
+
+# Inspect active signals and derived dependencies (alias: graph)
+crow inspect signals
+crow inspect signals --filter "count"
+
+# Capture a live PNG screenshot (alias: png)
+crow inspect screenshot --out /tmp/screen.png
+
+# Capture a frame and signal trace (.crow-trace JSON) over a 2-second window
+crow inspect trace --duration 2000 --out /tmp/trace.crow-trace
+
+# Hit-test pixel coordinates (x, y) to see which nodes receive touch input
+crow inspect hit-test --x 540 --y 1200
+```
+
+All `crow inspect` subcommands accept `--host <host>` (loopback only, default `127.0.0.1`), `--port <port>` (default `19876`), and `--json` for raw JSON output.
+
+## Diagnosing your environment with `crow doctor`
+
+`crow doctor` runs natively in Rust (zero JVM startup) and checks every prerequisite Crow needs:
+
+- Java 17+ executable lookup
+- `ANDROID_HOME` / `ANDROID_SDK_ROOT`
+- `aapt2`, `d8.jar`, `apksigner`, and `adb`
+- Connected Android devices and emulators
+- `crow-daemon` status and project manifest validity (`--project <dir>`)
+
+```bash
+crow doctor
+crow doctor --json
+```
+
+## Managing `crow-daemon`
+
+`crow-daemon` stays alive in the background to cache the K2 compiler and D8/R8 instances. Its discovery file and logs live in `~/.crow/` (override with `CROW_HOME`):
+
+```bash
+crow daemon status          # Fast PID + RPC ping check (never spawns a JVM)
+crow daemon start           # Ensure daemon is running and print PID/endpoint
+crow daemon stop            # Shut down cleanly
+crow daemon restart         # Stop and start fresh
+crow daemon logs --lines 100
+```
+
+## Formatting code with `crow format`
+
+Format all Kotlin sources in the project with `ktfmt` (kotlinlang style), or pass explicit file/directory paths:
+
+```bash
+crow format
+crow format src/main/kotlin/com/example/app/App.kt
+crow format --check         # Exits non-zero if any file needs formatting
+```
+
+## Next
+
+- Write fast plain-JVM tests with `crow test` in [Unit tests](/docs/tools/unit-tests).
+- Test full UI trees and gestures headlessly in [UI tests](/docs/tools/ui-tests).

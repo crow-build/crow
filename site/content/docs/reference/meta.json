@@ -1,0 +1,11 @@
+{
+  "title": "Reference",
+  "pages": [
+    "[API Reference](/api/)",
+    "cli-commands",
+    "crow-jsonc",
+    "diagnostics",
+    "benchmarks",
+    "[Changelog](/changelog)"
+  ]
+}

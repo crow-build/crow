@@ -1,0 +1,1091 @@
+package crow.ui.node
+
+import android.annotation.TargetApi
+import android.graphics.Canvas
+import android.graphics.Paint
+import android.graphics.text.MeasuredText
+import android.os.Build
+import android.text.BoringLayout
+import android.text.Layout
+import android.text.SpannableString
+import android.text.Spanned
+import android.text.StaticLayout
+import android.text.TextDirectionHeuristics
+import android.text.TextPaint
+import android.text.TextUtils
+import android.text.style.LineHeightSpan
+import crow.signals.Bindable
+import kotlin.math.ceil
+import kotlin.math.min
+
+/**
+ * Immutable text styling descriptor shared across [TextNode] instances (one `TextPaint` per style,
+ * not per node; RFC §10).
+ *
+ * The shared paint's color is updated to each node's effective [TextNode.color] right before
+ * drawing, so nodes can override color individually and a color-only style swap skips re-shaping
+ * and re-layout (see [TextNode.setStyle]). Main-thread only (worker threads in [ParallelShaper]
+ * copy the paint into thread-local instances).
+ *
+ * @param sizePx Text size in pixels.
+ * @param color Default ARGB text color, or [TextNode.COLOR_UNSPECIFIED] to inherit content color.
+ * @param weight Font weight (`100`..`900`, default `400`; API 26–27 maps `>= 600` to bold).
+ * @param align Horizontal paragraph alignment: [ALIGN_START], [ALIGN_CENTER], or [ALIGN_END].
+ * @param lineHeightPx Explicit line height in pixels, or `<= 0f` to use natural font metrics.
+ * @param letterSpacingEm Additional letter spacing in `em` units (`0f` for default).
+ */
+public class TextNodeStyle
+constructor(
+    internal val sizePx: Float,
+    internal val color: Int,
+    internal val weight: Int = 400,
+    internal val align: Int = ALIGN_START,
+    internal val lineHeightPx: Float = 0f,
+    internal val letterSpacingEm: Float = 0f,
+) {
+    internal val paint: TextPaint =
+        TextPaint(TextPaint.ANTI_ALIAS_FLAG).apply {
+            textSize = sizePx
+            this.color = color
+            if (letterSpacingEm != 0f) letterSpacing = letterSpacingEm
+            if (weight != 400) {
+                typeface =
+                    if (android.os.Build.VERSION.SDK_INT >= 28) {
+                        android.graphics.Typeface.create(
+                            android.graphics.Typeface.DEFAULT,
+                            weight,
+                            false,
+                        )
+                    } else {
+                        if (weight >= 600) android.graphics.Typeface.DEFAULT_BOLD
+                        else android.graphics.Typeface.DEFAULT
+                    }
+            }
+        }
+    private val metrics: Paint.FontMetricsInt = paint.fontMetricsInt
+
+    /** Natural height of one line without extra padding (matches `includeFontPadding = false`). */
+    private val naturalLineHeight: Int = metrics.descent - metrics.ascent
+
+    /** Whether an explicit line height was requested (overrides the font's natural metrics). */
+    internal val hasCustomLineHeight: Boolean = lineHeightPx > 0f
+
+    /**
+     * Height of one line without extra padding (matches `includeFontPadding = false`), honoring
+     * [lineHeightPx].
+     */
+    internal val lineHeight: Int =
+        if (hasCustomLineHeight) ceil(lineHeightPx).toInt().coerceAtLeast(1) else naturalLineHeight
+
+    /**
+     * Distance from the top of the line to the baseline (vertically centered when
+     * [hasCustomLineHeight]).
+     */
+    internal val baseline: Int = -metrics.ascent + (lineHeight - naturalLineHeight) / 2
+
+    /** Shared paragraph span applying [lineHeight] to every line of a `StaticLayout`. */
+    internal val lineHeightSpan: LineHeightSpan? =
+        if (hasCustomLineHeight) CustomLineHeightSpan(lineHeight) else null
+
+    internal val layoutAlignment: Layout.Alignment
+        get() =
+            when (align) {
+                ALIGN_CENTER -> Layout.Alignment.ALIGN_CENTER
+                ALIGN_END -> Layout.Alignment.ALIGN_OPPOSITE
+                else -> Layout.Alignment.ALIGN_NORMAL
+            }
+
+    /**
+     * Whether text shaped and laid out with [other] has the same glyphs and positions (only the
+     * color may differ).
+     */
+    internal fun sameLayoutAs(other: TextNodeStyle): Boolean =
+        sizePx == other.sizePx &&
+            weight == other.weight &&
+            align == other.align &&
+            lineHeightPx == other.lineHeightPx &&
+            letterSpacingEm == other.letterSpacingEm
+
+    public companion object {
+        /** Aligns lines to the start edge (maps to `Layout.Alignment.ALIGN_NORMAL`). */
+        public const val ALIGN_START: Int = 0
+
+        /**
+         * Centers lines horizontally within the available width (`Layout.Alignment.ALIGN_CENTER`).
+         */
+        public const val ALIGN_CENTER: Int = 1
+
+        /** Aligns lines to the end edge (`Layout.Alignment.ALIGN_OPPOSITE`). */
+        public const val ALIGN_END: Int = 2
+    }
+}
+
+/**
+ * Applies an explicit line height in px to every line of a [StaticLayout], centering glyphs
+ * vertically within the line box to match the single-line [MeasuredText] fast path.
+ */
+private class CustomLineHeightSpan(private val targetHeight: Int) : LineHeightSpan {
+    override fun chooseHeight(
+        text: CharSequence,
+        start: Int,
+        end: Int,
+        spanstartv: Int,
+        lineHeight: Int,
+        fm: Paint.FontMetricsInt,
+    ) {
+        val originHeight = fm.descent - fm.ascent
+        if (originHeight <= 0) return
+        val diff = targetHeight - originHeight
+        val topAdjust = diff / 2
+        val bottomAdjust = diff - topAdjust
+        fm.ascent -= topAdjust
+        fm.descent += bottomAdjust
+        fm.top = minOf(fm.top, fm.ascent)
+        fm.bottom = maxOf(fm.bottom, fm.descent)
+    }
+}
+
+/**
+ * Text leaf node (RFC §10).
+ *
+ * Non-editable single-line text without newlines on API 29+ that fits within the measured width is
+ * shaped once into a [MeasuredText] (optionally batched off-main via [ParallelShaper]) and drawn
+ * with `drawTextRun`; after recording into a hardware display list, the native `MeasuredText` is
+ * released to save memory and re-shaped only if re-recorded. Multi-line text, editable text, and
+ * API 26–28 use `BoringLayout` or `StaticLayout`.
+ *
+ * Color changes ([setColor], [setContentColor], or a color-only [setStyle]) invalidate the draw
+ * phase only; text or metric changes invalidate layout. Main-thread only.
+ *
+ * @param text Initial text content.
+ * @param style Initial [TextNodeStyle].
+ */
+public class TextNode constructor(text: CharSequence, style: TextNodeStyle) :
+    LNode(TEXT), Bindable<CharSequence> {
+    /** Current text content. Update via [setText] or [apply]. */
+    public var text: CharSequence = text
+        internal set
+
+    /** The style the text is shaped, measured and (unless [setColor] overrides it) colored with. */
+    public var style: TextNodeStyle = style
+        internal set
+
+    /** Maximum number of visible lines (always at least 1). */
+    public var maxLines: Int = Int.MAX_VALUE
+        internal set
+
+    /**
+     * Minimum number of lines whose height is reserved (always at least 1, capped by [maxLines]).
+     */
+    public var minLines: Int = 1
+        internal set
+
+    /** Whether text wraps at soft line breaks when it exceeds the available width. */
+    public var softWrap: Boolean = true
+        internal set
+
+    /**
+     * Visual overflow behavior: [OVERFLOW_CLIP], [OVERFLOW_ELLIPSIS], [OVERFLOW_START_ELLIPSIS], or
+     * [OVERFLOW_MIDDLE_ELLIPSIS].
+     */
+    public var overflow: Int = OVERFLOW_CLIP
+        internal set
+
+    private var colorOverride = COLOR_UNSPECIFIED
+    private var contentColor = COLOR_UNSPECIFIED
+    private var textBrush: crow.ui.Brush? = null
+    internal var shimmer: crow.ui.TextShimmerState? = null
+        private set
+
+    private var shaderOffsetMatrix: android.graphics.Matrix? = null
+
+    /**
+     * Optional [crow.ui.Brush] painting the glyphs; when non-null, [color] is ignored for glyph
+     * fill.
+     */
+    public val brush: crow.ui.Brush?
+        get() = textBrush
+
+    /**
+     * The color the text is drawn in: the override from [setColor] if any, else the style's, else
+     * the content color around it ([setContentColor]: a button's label), else black.
+     */
+    public val color: Int
+        get() =
+            when {
+                colorOverride != COLOR_UNSPECIFIED -> colorOverride
+                style.color != COLOR_UNSPECIFIED -> style.color
+                contentColor != COLOR_UNSPECIFIED -> contentColor
+                else -> 0xFF000000.toInt()
+            }
+
+    private var chars: CharArray? = null
+    private var measured: Any? = null // MeasuredText on API 29+
+    private var measuredTextWidth = 0f
+    private var singleLine = false
+    private var clipToBox = false
+
+    private var layout: Layout? = null
+    private var layoutMaxWidth = -1
+    private var layoutRtl = false
+
+    private var cachedMaxWidthPx: Float = -1f
+    private var cachedMinWidthPx: Int = -1
+
+    /** Binding target: the text. */
+    public override fun apply(slot: Int, value: CharSequence) {
+        setText(value)
+    }
+
+    /** Replaces the text (layout phase). */
+    public fun setText(value: CharSequence) {
+        if (value == text) return
+        text = value
+        chars = null
+        measured = null
+        layout = null
+        cachedMaxWidthPx = -1f
+        cachedMinWidthPx = -1
+        // A node never measured has nothing to invalidate (it is born dirty): its binding's first
+        // apply must not count as a change (layer promotion) or allocate the node's extension.
+        if (neverMeasured) return
+        invalidateLayout()
+    }
+
+    /**
+     * Replaces [style]. If the new style has identical layout metrics (`sizePx`, `weight`, `align`,
+     * `lineHeightPx`, and `letterSpacingEm`), shaped glyphs and layouts are kept and only the draw
+     * phase is invalidated when the effective [color] changes; otherwise cached shaping/layout is
+     * discarded and layout is invalidated. Main-thread only.
+     */
+    public fun setStyle(value: TextNodeStyle) {
+        val old = style
+        if (value === old) return
+        val oldColor = color
+        style = value
+        if (value.sameLayoutAs(old)) {
+            // Shaped glyphs and layouts stay valid: they don't depend on the color, which every
+            // draw sets on the paint it draws with.
+            if (color != oldColor && !neverMeasured) invalidateDraw()
+            return
+        }
+        chars = null
+        measured = null
+        layout = null
+        cachedMaxWidthPx = -1f
+        cachedMinWidthPx = -1
+        if (neverMeasured) return
+        invalidateLayout()
+    }
+
+    /** Overrides the style's color ([COLOR_UNSPECIFIED] goes back to it). Draw phase only. */
+    public fun setColor(value: Int) {
+        if (value == colorOverride) return
+        val oldColor = color
+        colorOverride = value
+        // Like setText: a node never measured was never drawn, so its first binding apply isn't a
+        // change.
+        if (color != oldColor && !neverMeasured) invalidateDraw()
+    }
+
+    /**
+     * The color of the content around this text (`LocalContentColor`), used when nothing more
+     * specific is set. Draw phase only.
+     */
+    public fun setContentColor(value: Int) {
+        if (value == contentColor) return
+        val oldColor = color
+        contentColor = value
+        if (color != oldColor && !neverMeasured) invalidateDraw()
+    }
+
+    /**
+     * Sets the [crow.ui.Brush] painting this text's glyphs (`null` restores solid [color]). Draw
+     * phase only: never invalidates layout or discards shaped glyphs.
+     */
+    public fun setBrush(value: crow.ui.Brush?) {
+        setBrush(value, crow.signals.currentOwner())
+    }
+
+    /**
+     * A [crow.ui.ShaderBrush]'s uniforms read signals while drawing, so the first one gives this
+     * node a draw reaction. It's created in [owner] (the composing component's) so it is disposed
+     * with the component even when the brush arrives later from a style effect. Other brushes need
+     * no reaction: a plain Text pays nothing.
+     */
+    internal fun setBrush(value: crow.ui.Brush?, owner: crow.signals.Owner?) {
+        val changed =
+            if (value is crow.ui.ShaderBrush || textBrush is crow.ui.ShaderBrush) {
+                textBrush !== value
+            } else {
+                textBrush != value
+            }
+        textBrush = value
+        if (value is crow.ui.ShaderBrush && extOrNull?.drawReaction == null) {
+            ext().drawReaction =
+                crow.signals.runWithOwner(owner) { crow.signals.reaction { invalidateDraw() } }
+        }
+        if (changed && !neverMeasured) invalidateDraw()
+    }
+
+    internal fun setShimmer(state: crow.ui.TextShimmerState?) {
+        if (shimmer === state) return
+        shimmer = state
+        if (!neverMeasured) invalidateDraw()
+    }
+
+    /** Sets the maximum number of lines (layout phase). Values below 1 are coerced to 1. */
+    public fun setMaxLines(value: Int) {
+        val clamped = value.coerceAtLeast(1)
+        if (clamped == maxLines) return
+        maxLines = clamped
+        layout = null
+        if (neverMeasured) return
+        invalidateLayout()
+    }
+
+    /**
+     * Sets the minimum number of lines to reserve height for (layout phase). Values below 1 are
+     * coerced to 1.
+     */
+    public fun setMinLines(value: Int) {
+        val clamped = value.coerceAtLeast(1)
+        if (clamped == minLines) return
+        minLines = clamped
+        if (neverMeasured) return
+        invalidateLayout()
+    }
+
+    /** Sets whether text wraps at soft line breaks (layout phase). */
+    public fun setSoftWrap(value: Boolean) {
+        if (value == softWrap) return
+        softWrap = value
+        layout = null
+        if (neverMeasured) return
+        invalidateLayout()
+    }
+
+    /**
+     * Sets how visual overflow is handled (layout phase): [OVERFLOW_CLIP], [OVERFLOW_ELLIPSIS],
+     * [OVERFLOW_START_ELLIPSIS], or [OVERFLOW_MIDDLE_ELLIPSIS]. Main-thread only.
+     */
+    public fun setOverflow(value: Int) {
+        if (value == overflow) return
+        overflow = value
+        layout = null
+        if (neverMeasured) return
+        invalidateLayout()
+    }
+
+    /**
+     * Binding target for `Int` slots: [SLOT_COLOR], [SLOT_MAX_LINES], [SLOT_MIN_LINES], or [LNode]
+     * slots.
+     */
+    public override fun applyInt(slot: Int, value: Int) {
+        when (slot) {
+            SLOT_COLOR -> setColor(value)
+            SLOT_MAX_LINES -> setMaxLines(value)
+            SLOT_MIN_LINES -> setMinLines(value)
+            else -> super.applyInt(slot, value)
+        }
+    }
+
+    /** Number of times [measureContent] has run on this node (for tests). */
+    internal var measureCount: Int = 0
+        private set
+
+    /** Number of times [shapeWith] has shaped this node's text (for tests). */
+    internal var shapeCount: Int = 0
+        private set
+
+    private val effectiveMinLines: Int
+        get() = min(minLines, maxLines)
+
+    override fun intrinsicContentWidth(max: Boolean, maxHeight: Int): Int {
+        if (text.isEmpty()) return 0
+        return if (max || !softWrap) {
+            ceil(unwrappedMaxWidthPx()).toInt()
+        } else {
+            computeMinWidthPx()
+        }
+    }
+
+    override fun intrinsicContentHeight(max: Boolean, maxWidth: Int): Int {
+        val minL = effectiveMinLines
+        if (text.isEmpty()) return minL * style.lineHeight
+        if (text.indexOf('\n') < 0) {
+            if (maxWidth == INFINITE || !softWrap || unwrappedMaxWidthPx() <= maxWidth) {
+                return minL * style.lineHeight
+            }
+        }
+        // Never overwrite `layout` or `layoutMaxWidth`: a clean node whose next measure returns
+        // early must continue drawing (and reporting lineCount for) its measured width.
+        val current = layout
+        val l =
+            if (current != null && layoutMaxWidth == maxWidth) current else buildLayout(maxWidth)
+        val visibleLines = min(l.lineCount, maxLines)
+        val layoutHeight =
+            if (visibleLines < l.lineCount && visibleLines > 0) {
+                l.getLineBottom(visibleLines - 1)
+            } else {
+                l.height
+            }
+        var h = layoutHeight
+        if (visibleLines < minL) {
+            h += (minL - visibleLines) * style.lineHeight
+        }
+        return h
+    }
+
+    private fun unwrappedMaxWidthPx(): Float {
+        if (text.isEmpty()) return 0f
+        val cached = cachedMaxWidthPx
+        if (cached >= 0f) return cached
+        val w =
+            if (
+                Build.VERSION.SDK_INT >= 29 &&
+                    !editable &&
+                    !keepLayout &&
+                    text !is Spanned &&
+                    text.indexOf('\n') < 0
+            ) {
+                if (measured == null) shape()
+                measuredTextWidth
+            } else {
+                Layout.getDesiredWidth(text, style.paint)
+            }
+        cachedMaxWidthPx = w
+        return w
+    }
+
+    private fun computeMinWidthPx(): Int {
+        if (text.isEmpty()) return 0
+        val cached = cachedMinWidthPx
+        if (cached >= 0) return cached
+        val str = text as? String ?: text.toString()
+        val iterator = android.icu.text.BreakIterator.getLineInstance()
+        iterator.setText(str)
+        val paint = style.paint
+        var maxW = 0f
+        var start = iterator.first()
+        var end = iterator.next()
+        while (end != android.icu.text.BreakIterator.DONE) {
+            var trimEnd = end
+            while (trimEnd > start && Character.isWhitespace(str[trimEnd - 1])) {
+                trimEnd--
+            }
+            if (trimEnd > start) {
+                val w = Layout.getDesiredWidth(str, start, trimEnd, paint)
+                if (w > maxW) maxW = w
+            }
+            start = end
+            end = iterator.next()
+        }
+        return ceil(maxW).toInt().also { cachedMinWidthPx = it }
+    }
+
+    override fun measureContent(maxWidth: Int, maxHeight: Int) {
+        measureCount++
+        val minL = effectiveMinLines
+        if (text.isEmpty()) {
+            // Nothing to shape (MeasuredText rejects empty text): reserve effectiveMinLines.
+            singleLine = true
+            clipToBox = false
+            contentWidth = 0
+            contentHeight = minL * style.lineHeight
+            return
+        }
+        val rtl = effectiveRtl()
+        if (
+            Build.VERSION.SDK_INT >= 29 &&
+                !editable &&
+                !keepLayout &&
+                text !is Spanned &&
+                text.indexOf('\n') < 0 &&
+                !containsRtlChars(text)
+        ) {
+            if (measured == null) shape()
+            if (measuredTextWidth <= maxWidth) {
+                singleLine = true
+                clipToBox = false
+                layoutRtl = rtl
+                contentWidth = min(ceil(measuredTextWidth).toInt(), maxWidth)
+                contentHeight = minL * style.lineHeight
+                return
+            }
+        }
+        singleLine = false
+        var current = layout
+        if (current == null || layoutMaxWidth != maxWidth || layoutRtl != rtl) {
+            current = buildLayout(maxWidth, rtl)
+            layout = current
+            layoutMaxWidth = maxWidth
+            layoutRtl = rtl
+        }
+        val visibleLines = min(current.lineCount, maxLines)
+        var w = 0
+        for (line in 0 until visibleLines) w = maxOf(w, ceil(current.getLineWidth(line)).toInt())
+        // Aligned lines are placed within the layout's width, so the text takes all of it.
+        contentWidth =
+            if (style.align != TextNodeStyle.ALIGN_START && maxWidth != INFINITE) maxWidth
+            else min(w, maxWidth)
+        // Android's StaticLayout ignores setMaxLines when ellipsize is null, so cap height at
+        // the last visible line and clip any remaining lines in drawContent.
+        val layoutHeight =
+            if (visibleLines < current.lineCount && visibleLines > 0) {
+                current.getLineBottom(visibleLines - 1)
+            } else {
+                current.height
+            }
+        var h = layoutHeight
+        if (visibleLines < minL) {
+            h += (minL - visibleLines) * style.lineHeight
+        }
+        contentHeight = h
+        clipToBox =
+            overflow == OVERFLOW_CLIP &&
+                (visibleLines < current.lineCount ||
+                    w > contentWidth ||
+                    (!softWrap && w > maxWidth) ||
+                    layoutHeight > maxHeight)
+    }
+
+    /**
+     * Number of visible laid-out lines (for tests and diagnostics; 1 on the single-line fast path).
+     */
+    internal val lineCount: Int
+        get() = if (singleLine) 1 else min(layout?.lineCount ?: 0, maxLines)
+
+    /** Number of ellipsized characters on [line] (0 when not ellipsized or on the fast path). */
+    internal fun ellipsisCount(line: Int): Int =
+        if (singleLine) 0 else (layout?.getEllipsisCount(line) ?: 0)
+
+    /** Offset of the first ellipsized character on [line] (0 when not ellipsized). */
+    internal fun ellipsisStart(line: Int): Int =
+        if (singleLine) 0 else (layout?.getEllipsisStart(line) ?: 0)
+
+    /** Width of the single-line shaped text or the widest laid-out line, in px (for tests). */
+    internal val laidOutMaxLineWidth: Float
+        get() =
+            if (singleLine) measuredTextWidth
+            else {
+                val l = layout ?: return 0f
+                var max = 0f
+                for (i in 0 until l.lineCount) max = maxOf(max, l.getLineWidth(i))
+                max
+            }
+
+    /**
+     * True when the next measure would shape this text (single line, API 29+, pure LTR, not shaped
+     * yet).
+     */
+    internal val needsShaping: Boolean
+        get() =
+            Build.VERSION.SDK_INT >= 29 &&
+                !editable &&
+                !keepLayout &&
+                text !is Spanned &&
+                measured == null &&
+                text.isNotEmpty() &&
+                text.indexOf('\n') < 0 &&
+                !containsRtlChars(text)
+
+    /**
+     * Keeps a platform [Layout] even for single-line non-editable text so [offsetAt], [caretX],
+     * [lineOf], [lineTop], and [lineBottom] work for clickable inline spans and selectable text.
+     */
+    public var keepLayout: Boolean = false
+        set(value) {
+            if (field == value) return
+            field = value
+            measured = null
+            layout = null
+            cachedMaxWidthPx = -1f
+            cachedMinWidthPx = -1
+            if (!neverMeasured) invalidateLayout()
+        }
+
+    /**
+     * Editable text keeps a platform [Layout] (no shaped-glyph release) so the caret, the selection
+     * and taps can be mapped between offsets and positions ([caretX], [offsetAt]).
+     */
+    public var editable: Boolean = false
+        set(value) {
+            if (field == value) return
+            field = value
+            measured = null
+            layout = null
+            cachedMaxWidthPx = -1f
+            cachedMinWidthPx = -1
+            invalidateLayout()
+        }
+
+    private fun editableLayout(): Layout? {
+        val current = layout
+        if (current != null) return current
+        if (layoutMaxWidth < 0) return null
+        return buildLayout(layoutMaxWidth).also { layout = it }
+    }
+
+    /**
+     * Returns the X coordinate of the caret before character [offset] (clamped to
+     * `0..text.length`), relative to the text content box, or `0f` if no platform [Layout] has been
+     * built (requires [editable] = `true` or a multi-line layout pass). Main-thread only.
+     */
+    public fun caretX(offset: Int): Float =
+        editableLayout()?.getPrimaryHorizontal(offset.coerceIn(0, text.length)) ?: 0f
+
+    /**
+     * Returns the 0-based line index containing character [offset] (clamped to `0..text.length`),
+     * or `0` if no platform [Layout] has been built. Main-thread only.
+     */
+    public fun lineOf(offset: Int): Int =
+        editableLayout()?.getLineForOffset(offset.coerceIn(0, text.length)) ?: 0
+
+    /**
+     * Returns the top Y coordinate of [line] in pixels relative to the text content box, or `0` if
+     * no platform [Layout] has been built. Main-thread only.
+     */
+    public fun lineTop(line: Int): Int = editableLayout()?.getLineTop(line) ?: 0
+
+    /**
+     * Returns the bottom Y coordinate of [line] in pixels relative to the text content box, or one
+     * line height if no platform [Layout] has been built. Main-thread only.
+     */
+    public fun lineBottom(line: Int): Int =
+        editableLayout()?.getLineBottom(line) ?: style.lineHeight
+
+    /**
+     * Returns the start character offset of [line], or `0` if no platform [Layout] has been built.
+     */
+    public fun lineStart(line: Int): Int = editableLayout()?.getLineStart(line) ?: 0
+
+    /**
+     * Returns the exclusive end character offset of [line], or `text.length` if no platform
+     * [Layout] has been built.
+     */
+    public fun lineEnd(line: Int): Int = editableLayout()?.getLineEnd(line) ?: text.length
+
+    /**
+     * Computes visual selection rectangle bounds (`[left, top, right, bottom]` per line) for the
+     * half-open character range `[start, end)` in content-box coordinates, accurately handling
+     * multi-line soft wraps, trailing wrap boundaries, and RTL/BiDi runs.
+     */
+    internal fun forEachSelectionLineRect(
+        start: Int,
+        end: Int,
+        onRect: (left: Float, top: Float, right: Float, bottom: Float) -> Unit,
+    ) {
+        val l = editableLayout() ?: return
+        val len = text.length
+        val selStart = start.coerceIn(0, len)
+        val selEnd = end.coerceIn(selStart, len)
+        if (selStart >= selEnd || l.lineCount <= 0) return
+        val firstLine = l.getLineForOffset(selStart)
+        val lastLine = l.getLineForOffset(selEnd - 1)
+        val visibleLimit = min(l.lineCount, maxLines) - 1
+        val clampedLast = min(lastLine, visibleLimit)
+        if (firstLine > clampedLast) return
+
+        for (line in firstLine..clampedLast) {
+            val rtlLine = l.getParagraphDirection(line) == Layout.DIR_RIGHT_TO_LEFT
+            val lineEnd = l.getLineEnd(line)
+            val xStart: Float =
+                if (line == firstLine) {
+                    l.getPrimaryHorizontal(selStart)
+                } else {
+                    if (rtlLine) l.getLineRight(line) else l.getLineLeft(line)
+                }
+            val xEnd: Float =
+                if (line == lastLine) {
+                    if (selEnd >= lineEnd && line < l.lineCount - 1) {
+                        if (rtlLine) l.getLineLeft(line) else l.getLineRight(line)
+                    } else {
+                        l.getPrimaryHorizontal(selEnd)
+                    }
+                } else {
+                    if (rtlLine) l.getLineLeft(line) else l.getLineRight(line)
+                }
+            val left = minOf(xStart, xEnd)
+            val right = maxOf(xStart, xEnd)
+            val top = l.getLineTop(line).toFloat()
+            val bottom = l.getLineBottom(line).toFloat()
+            if (right > left && bottom > top) {
+                onRect(left, top, right, bottom)
+            }
+        }
+    }
+
+    /**
+     * Returns the character offset closest to ([x], [y]) in content-box coordinates, or
+     * `text.length` if no platform [Layout] has been built. Main-thread only.
+     */
+    public fun offsetAt(x: Float, y: Float): Int {
+        val l = editableLayout() ?: return text.length
+        return l.getOffsetForHorizontal(l.getLineForVertical(y.toInt()), x)
+    }
+
+    /**
+     * Returns the character index under ([x], [y]) in content-box coordinates, or `-1` if the point
+     * lies outside the visible laid-out line bounds horizontally or vertically. Resolves the actual
+     * glyph covering [x] (not merely the nearest caret boundary) so taps on the right half of a
+     * link's final character hit that character rather than the exclusive end offset.
+     */
+    public fun characterOffsetAtOrNull(x: Float, y: Float): Int {
+        val l = editableLayout() ?: return -1
+        val maxY = min(l.height, contentHeight)
+        if (y < 0f || y >= maxY) return -1
+        val line = l.getLineForVertical(y.toInt())
+        if (line >= maxLines) return -1
+        val lineLeft = l.getLineLeft(line)
+        val lineRight = l.getLineRight(line)
+        if (x < lineLeft || x > lineRight) return -1
+        val lineStart = l.getLineStart(line)
+        val lineVisibleEnd = l.getLineVisibleEnd(line)
+        if (lineStart >= lineVisibleEnd) return -1
+        val caret = l.getOffsetForHorizontal(line, x)
+        val rtl = l.getParagraphDirection(line) == Layout.DIR_RIGHT_TO_LEFT
+        val candidate =
+            if (caret >= lineVisibleEnd) {
+                lineVisibleEnd - 1
+            } else if (caret <= lineStart) {
+                lineStart
+            } else {
+                val caretX = l.getPrimaryHorizontal(caret)
+                val before = if (rtl) x > caretX else x < caretX
+                if (before) caret - 1 else caret
+            }
+        return if (candidate in lineStart until lineVisibleEnd && candidate in 0 until text.length)
+            candidate
+        else -1
+    }
+
+    @TargetApi(29) private fun shape() = shapeWith(style.paint)
+
+    /**
+     * Shapes the text with [paint] (the style's paint, or a worker thread's copy of it). Touches
+     * only this node's own fields, so distinct nodes can be shaped on different threads
+     * ([ParallelShaper]) while the main thread waits.
+     */
+    @TargetApi(29)
+    internal fun shapeWith(paint: Paint) {
+        shapeCount++
+        val array =
+            CharArray(text.length).also { text.toString().toCharArray(it, 0, 0, text.length) }
+        chars = array
+        val mt =
+            MeasuredText.Builder(array)
+                .appendStyleRun(paint, array.size, false)
+                .setComputeLayout(true)
+                .build()
+        measured = mt
+        measuredTextWidth = if (array.isEmpty()) 0f else mt.getWidth(0, array.size)
+        cachedMaxWidthPx = measuredTextWidth
+    }
+
+    private fun truncateAt(): TextUtils.TruncateAt? =
+        when (overflow) {
+            OVERFLOW_ELLIPSIS -> TextUtils.TruncateAt.END
+            OVERFLOW_START_ELLIPSIS -> TextUtils.TruncateAt.START
+            OVERFLOW_MIDDLE_ELLIPSIS -> TextUtils.TruncateAt.MIDDLE
+            else -> null
+        }
+
+    private fun containsRtlChars(cs: CharSequence): Boolean {
+        for (i in 0 until cs.length) {
+            val ch = cs[i]
+            if (
+                ch >= '\u0590' &&
+                    (ch <= '\u08FF' || ch in '\uFB1D'..'\uFDFF' || ch in '\uFE70'..'\uFEFF')
+            ) {
+                return true
+            }
+        }
+        return false
+    }
+
+    private fun buildLayout(maxWidth: Int, rtl: Boolean = effectiveRtl()): Layout {
+        val paint = style.paint
+        val truncate = truncateAt()
+        val hasLineHeight = style.lineHeightSpan != null
+        if (!rtl && !hasLineHeight && maxLines == Int.MAX_VALUE && truncate == null && softWrap) {
+            val boring = BoringLayout.isBoring(text, paint)
+            if (boring != null && boring.width <= maxWidth) {
+                return BoringLayout.make(
+                    text,
+                    paint,
+                    maxWidth,
+                    style.layoutAlignment,
+                    1f,
+                    0f,
+                    boring,
+                    false,
+                )
+            }
+        }
+        val source: CharSequence =
+            if (hasLineHeight) {
+                SpannableString(text).apply {
+                    setSpan(style.lineHeightSpan, 0, length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                }
+            } else {
+                text
+            }
+        val unbounded = maxWidth == INFINITE
+        // When softWrap is false without ellipsizing, lay out at the natural unwrapped width so
+        // lines only break at explicit '\n' and drawContent clips horizontally to contentWidth.
+        val layoutWidth =
+            when {
+                unbounded -> ceil(Layout.getDesiredWidth(source, paint)).toInt().coerceAtLeast(0)
+                !softWrap && truncate == null ->
+                    maxOf(maxWidth, ceil(Layout.getDesiredWidth(source, paint)).toInt())
+                else -> maxOf(0, maxWidth)
+            }
+        val effectiveMaxLines = if (!softWrap && truncate != null) 1 else maxLines
+        // The paragraph's direction comes from its content (an English sentence in an RTL layout
+        // keeps its period at the end); RTL is only the fallback for text with no strong
+        // characters.
+        // Start/End stay layout-relative, as everywhere in Crow: platform alignment is relative to
+        // the paragraph, so flip it when an RTL layout holds an LTR paragraph.
+        val heuristic =
+            if (rtl) TextDirectionHeuristics.FIRSTSTRONG_RTL
+            else TextDirectionHeuristics.FIRSTSTRONG_LTR
+        val alignment =
+            if (rtl && !heuristic.isRtl(source, 0, source.length)) {
+                when (style.layoutAlignment) {
+                    Layout.Alignment.ALIGN_NORMAL -> Layout.Alignment.ALIGN_OPPOSITE
+                    Layout.Alignment.ALIGN_OPPOSITE -> Layout.Alignment.ALIGN_NORMAL
+                    else -> style.layoutAlignment
+                }
+            } else {
+                style.layoutAlignment
+            }
+        val builder =
+            StaticLayout.Builder.obtain(source, 0, source.length, paint, layoutWidth)
+                .setAlignment(alignment)
+                .setTextDirection(heuristic)
+                .setIncludePad(false)
+                .setMaxLines(effectiveMaxLines)
+        if (truncate != null && (!unbounded || effectiveMaxLines < Int.MAX_VALUE)) {
+            builder.setEllipsize(truncate)
+            builder.setEllipsizedWidth(if (unbounded) layoutWidth else maxOf(0, maxWidth))
+        }
+        return builder.build()
+    }
+
+    private fun applyTextPaint(
+        paint: Paint,
+        boxW: Float,
+        boxH: Float,
+        rtl: Boolean,
+        hardwareAccelerated: Boolean,
+        contentOffsetX: Float = 0f,
+    ): Boolean {
+        val sh = shimmer
+        if (sh != null && sh.applyTo(paint, color, boxW, boxH, rtl, contentOffsetX)) {
+            return true
+        }
+        val b = textBrush
+        if (b != null) {
+            crow.ui.applyBrushToPaint(this, paint, b, boxW, boxH, hardwareAccelerated)
+            if (contentOffsetX != 0f) {
+                val s = paint.shader
+                if (s != null) {
+                    val m =
+                        shaderOffsetMatrix
+                            ?: android.graphics.Matrix().also { shaderOffsetMatrix = it }
+                    m.setTranslate(contentOffsetX, 0f)
+                    s.setLocalMatrix(m)
+                }
+            }
+            return true
+        }
+        paint.color = color
+        return false
+    }
+
+    override fun drawContent(canvas: Canvas, ox: Float, oy: Float) {
+        if (text.isEmpty()) return
+        val bx = ox + contentInsetLeft
+        val by = oy + contentInsetTop
+        var x = bx
+        val rtl = effectiveRtl()
+        val boxW = (measuredWidth - contentInsetLeft - contentInsetRight).coerceAtLeast(0)
+        val boxH = (measuredHeight - contentInsetTop - contentInsetBottom).coerceAtLeast(0)
+        if (singleLine && !editable) {
+            // One line in a wider box: place it per the logical alignment (Start/End mirror in
+            // RTL).
+            val free = boxW - contentWidth
+            if (free > 0) {
+                when (style.align) {
+                    TextNodeStyle.ALIGN_CENTER -> x += free / 2f
+                    TextNodeStyle.ALIGN_END -> if (!rtl) x += free.toFloat()
+                    else -> if (rtl) x += free.toFloat()
+                }
+            }
+        }
+        if (
+            singleLine &&
+                !editable &&
+                !keepLayout &&
+                text !is Spanned &&
+                Build.VERSION.SDK_INT >= 29
+        ) {
+            drawMeasured(canvas, bx, by, x, boxW.toFloat(), boxH.toFloat(), rtl)
+            return
+        }
+        val l = layout ?: return
+        // Wrapped RTL ALIGN_START text whose measured box is narrower than StaticLayout's width
+        // aligns to the StaticLayout's right edge: shift left so it sits flush inside this node's
+        // box.
+        val drawX =
+            if (layoutRtl && style.align == TextNodeStyle.ALIGN_START && boxW < l.width) {
+                x + (boxW - l.width).toFloat()
+            } else {
+                x
+            }
+        val contentOffsetX = bx - drawX
+        // A layout draws with the paint it was built with, which may be an earlier style's (a
+        // color-only style change keeps the layout): configure this node's fill on that paint.
+        val hasBrush =
+            applyTextPaint(
+                l.paint,
+                boxW.toFloat(),
+                boxH.toFloat(),
+                rtl,
+                canvas.isHardwareAccelerated,
+                contentOffsetX,
+            )
+        val saved = canvas.save()
+        canvas.translate(drawX, by)
+        try {
+            if (clipToBox) {
+                canvas.clipRect(0f, 0f, boxW.toFloat(), boxH.toFloat())
+            }
+            l.draw(canvas)
+        } finally {
+            if (hasBrush) {
+                if (contentOffsetX != 0f && shimmer == null) l.paint.shader?.setLocalMatrix(null)
+                l.paint.shader = null
+            }
+            canvas.restoreToCount(saved)
+        }
+    }
+
+    @TargetApi(29)
+    private fun drawMeasured(
+        canvas: Canvas,
+        bx: Float,
+        by: Float,
+        x: Float,
+        boxW: Float,
+        boxH: Float,
+        rtl: Boolean,
+    ) {
+        if (measured == null) shape() // released after an earlier recording; shape again
+        val mt = measured as MeasuredText? ?: return
+        val n = chars?.size ?: return
+        val paint = style.paint
+        // Single-line shimmer fast path: translate the canvas by tx and draw glyphs at x - bx - tx
+        // so the cached LinearGradient sweeps across the text without calling setLocalMatrix or
+        // discarding its native SkShader (0 bytes allocated per frame).
+        val sh = shimmer
+        if (sh != null) {
+            val tx = sh.applyForCanvasTranslate(paint, color, boxW, boxH, rtl)
+            if (!tx.isNaN()) {
+                val saved = canvas.save()
+                canvas.translate(bx + tx, by)
+                try {
+                    if (n > 0)
+                        canvas.drawTextRun(
+                            mt,
+                            0,
+                            n,
+                            0,
+                            n,
+                            x - bx - tx,
+                            style.baseline.toFloat(),
+                            false,
+                            paint,
+                        )
+                } finally {
+                    paint.shader = null
+                    canvas.restoreToCount(saved)
+                }
+                return
+            }
+        }
+        // The paint is shared by every node of this style: configure this node's fill per draw.
+        val hasBrush = applyTextPaint(paint, boxW, boxH, rtl, canvas.isHardwareAccelerated)
+        if (hasBrush) {
+            val saved = canvas.save()
+            canvas.translate(bx, by)
+            try {
+                if (n > 0)
+                    canvas.drawTextRun(
+                        mt,
+                        0,
+                        n,
+                        0,
+                        n,
+                        x - bx,
+                        style.baseline.toFloat(),
+                        false,
+                        paint,
+                    )
+            } finally {
+                paint.shader = null
+                canvas.restoreToCount(saved)
+            }
+        } else {
+            if (n > 0) canvas.drawTextRun(mt, 0, n, 0, n, x, by + style.baseline, false, paint)
+        }
+        // Once static glyphs are in a display list, drop native shaping data to save memory.
+        // Keep shaped text alive when a brush, shimmer, or tracked draw reaction may re-record.
+        if (
+            canvas.isHardwareAccelerated &&
+                textBrush == null &&
+                shimmer == null &&
+                extOrNull?.drawReaction == null
+        ) {
+            measured = null
+        }
+    }
+
+    public companion object {
+        /**
+         * [TextNode.applyInt] slot: the text color override ([TextNode.setColor]). Starts at `10`
+         * so `TextNode` slots never collide with [LNode] slots (`SLOT_BACKGROUND = 0`, `SLOT_BORDER
+         * = 1`).
+         */
+        public const val SLOT_COLOR: Int = 10
+
+        /** [TextNode.applyInt] slot: the maximum number of lines ([TextNode.setMaxLines]). */
+        public const val SLOT_MAX_LINES: Int = 11
+
+        /** [TextNode.applyInt] slot: the minimum number of lines ([TextNode.setMinLines]). */
+        public const val SLOT_MIN_LINES: Int = 12
+
+        /**
+         * [TextNode.overflow] mode: clip overflowing text at the node's bounds without an ellipsis.
+         */
+        public const val OVERFLOW_CLIP: Int = 0
+
+        /**
+         * [TextNode.overflow] mode: truncate the last visible line with a trailing ellipsis (`…`).
+         */
+        public const val OVERFLOW_ELLIPSIS: Int = 1
+
+        /** [TextNode.overflow] mode: truncate single-line text with a leading ellipsis (`…`). */
+        public const val OVERFLOW_START_ELLIPSIS: Int = 2
+
+        /** [TextNode.overflow] mode: truncate single-line text with a middle ellipsis (`…`). */
+        public const val OVERFLOW_MIDDLE_ELLIPSIS: Int = 3
+
+        /**
+         * "No override: use the style's color." A fully transparent color nobody draws on purpose
+         * (transparent text is `0`), so a fade to transparent never collides with it.
+         */
+        public const val COLOR_UNSPECIFIED: Int = 0x00000001
+    }
+}

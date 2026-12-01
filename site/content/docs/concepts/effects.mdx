@@ -1,0 +1,194 @@
+---
+title: "Effects and ownership"
+description: "Manage reactive side effects, reactions, cleanup callbacks, and hierarchical owner scopes."
+---
+
+By the end of this page, you will know how Crow's ownership tree prevents reactive leaks, how split `effect`s and `reaction`s work, how to register cleanup callbacks with `onCleanup`, and how to run owner-bound coroutines with `currentCoroutineScope()`.
+
+## Ownership trees
+
+Every reactive scope in Crow has an `Owner`. Components, `if`/`when` branches, `For` items, navigation entries, and `root { }` blocks each create an `Owner` nested under their parent.
+
+When an `Owner` is disposed — because a branch flipped, a list row was removed, or a screen popped — Crow automatically:
+
+1. Disposes every child `Owner` (depth-first).
+2. Runs every `onCleanup { }` callback registered on it.
+3. Unsubscribes every `effect`, `renderEffect`, `reaction`, `bind`, and `derived` owned by it.
+4. Cancels in-flight `resource`, `action`, and `owner.coroutineScope` coroutines.
+
+Creating an `effect`, `renderEffect`, `reaction`, `resource`, `action`, or `onCleanup` outside an active owner throws `NoOwnerException`. In plain JVM code or tests outside a `@Ui` component, create a top-level owner with `root { dispose -> ... }` (or `detachedRoot { dispose -> ... }` when you want manual lifetime independent of any enclosing owner).
+
+## Split `effect`
+
+Crow uses split effects (from [SolidJS](https://www.solidjs.com) 2.0): tracking dependencies and running side effects are two separate lambdas.
+
+```kotlin title="AnalyticsEffect.kt"
+import crow.runtime.Once // hide
+import crow.runtime.Ui // hide
+import crow.signals.effect // hide
+// hide
+interface Subscription { fun cancel() } // hide
+interface TickerFeed { fun subscribe(symbol: String): Subscription } // hide
+
+@Ui
+fun StockTicker(symbol: String, @Once feed: TickerFeed) {
+    effect({ symbol }) { current, previous ->
+        val sub = feed.subscribe(current)
+        onCleanup { sub.cancel() }
+    }
+}
+```
+
+How `effect(track, run)` behaves:
+
+- **`track` runs first and tracks every reactive read inside it.** It is read-only; writing a regular signal inside `track` throws `ReactiveWriteInOwnedScopeException`.
+- **`run` receives `(value, prev)` and executes after the render phase, untracked.** Writes to signals are allowed in `run` (though deriving state with `val by { }` is usually cleaner than synchronizing signals in an effect).
+- **`onCleanup` inside `run` uses `EffectScope.onCleanup`.** It runs right before the next `run` execution and again when the enclosing owner is disposed.
+- **Effects do not deduplicate values by equality.** Every time a tracked dependency changes, `track` re-runs and schedules `run`. Put a `val by { }` derived value in front if you only want `run` to execute when a computed value changes.
+
+## `onCleanup` and `onSettled`
+
+- **`onCleanup { ... }`** registers teardown work on the current owner. Call it directly in a `@Ui` body to release listeners, timers, or resources when the component unmounts.
+- **`onSettled { ... }`** runs a callback once after the current (or next) flush finishes — Crow's equivalent of `onMount`. If the owner is disposed before the flush settles, the callback is skipped; any `onCleanup` called inside `onSettled` attaches to that owner.
+
+```kotlin title="MountLifecycle.kt"
+import crow.runtime.Once // hide
+import crow.runtime.Ui // hide
+import crow.signals.onCleanup // hide
+import crow.signals.onSettled // hide
+// hide
+interface FocusRequester { fun requestFocus() } // hide
+interface ListenerHandle { fun close() } // hide
+interface SensorHub { fun register(): ListenerHandle } // hide
+
+@Ui
+fun SensorPanel(@Once hub: SensorHub, @Once focus: FocusRequester) {
+    val handle = hub.register()
+    onCleanup { handle.close() }
+
+    onSettled {
+        focus.requestFocus()
+    }
+}
+```
+
+## `renderEffect` and `reaction`
+
+Application code almost always uses `effect`. Crow provides two lower-level primitives for UI bindings and custom drawing:
+
+- **`renderEffect(track, apply)`** runs synchronously during the **render phase** of a flush, before user `effect`s. Built-in UI property bindings sit on this phase.
+- **`reaction(onInvalidate)`** tracks reads made by on-demand work outside the flush (such as drawing a `Canvas` or measuring text). Call `reaction.track { ... }` when that work runs; the first time any read dependency changes, `onInvalidate()` fires once in the render phase and tracking stops until the next `track { }` call.
+
+```kotlin title="ReactionExample.kt"
+import crow.signals.reaction
+import crow.signals.root
+import crow.signals.signal
+
+fun trackDrawPass() {
+    root { dispose ->
+        val color = signal(0xFF0B0B0C.toInt())
+        var redrawRequested = false
+
+        val drawReaction = reaction { redrawRequested = true }
+        drawReaction.track {
+            // Reads `color` during a custom draw pass.
+            val current = color.value
+            check(current != 0)
+        }
+
+        color.value = 0xFFC6F432.toInt()
+        crow.signals.flush()
+        check(redrawRequested)
+
+        dispose()
+    }
+}
+```
+
+## Owner-bound coroutines (`currentCoroutineScope`)
+
+For async work that reads data, use [`resource`](/docs/concepts/async) or `crow-query`. For mutations, use [`action`](/docs/concepts/async). For work that yields no value — such as collecting a stream, debouncing input, or polling — launch on an owner-bound `CoroutineScope`:
+
+- In `@Ui` code, capture `val scope = currentCoroutineScope()` **while mounting**, then call `scope.launch { ... }` inside click handlers or callbacks. Click handlers do not run with an active owner, so calling `currentCoroutineScope()` inside `onClick` throws `NoOwnerException`.
+- In a `StateHolder` (`crow-inject`), use `holderScope`.
+
+```kotlin title="OwnerCoroutine.kt"
+import crow.material3.Button // hide
+import crow.runtime.Once // hide
+import crow.runtime.Ui // hide
+import crow.signals.currentCoroutineScope // hide
+import crow.ui.Text // hide
+import kotlinx.coroutines.launch // hide
+// hide
+interface SyncService { suspend fun syncNow() } // hide
+
+@Ui
+fun SyncButton(@Once service: SyncService) {
+    val scope = currentCoroutineScope()
+
+    Button(onClick = {
+        scope.launch { service.syncNow() }
+    }) {
+        Text("Sync now")
+    }
+}
+```
+
+The owner's `CoroutineScope` uses `SupervisorJob() + Dispatchers.Crow` and cancels automatically when the owner is disposed. Uncaught exceptions in coroutines launched on it are routed to the nearest [`Errored`](/docs/concepts/async) boundary.
+
+## Context values (`contextOf`)
+
+`Context<T>` passes values down an ownership subtree without threading them through every parameter (themes, `LocalAppHost`, `LocalSavedState`, `LocalQueryClient`, and `navigator()` all use `Context`):
+
+```kotlin title="ThemeContext.kt"
+import crow.runtime.Ui // hide
+import crow.signals.Context // hide
+import crow.signals.contextOf // hide
+import crow.ui.Text // hide
+
+val LocalGreeting: Context<String> = contextOf("Hello")
+
+@Ui
+fun GreetingCard() {
+    LocalGreeting("Welcome") {
+        GreetingLabel()
+    }
+}
+
+@Ui
+fun GreetingLabel() {
+    Text(LocalGreeting.current)
+}
+```
+
+Look up `Context.current` while mounting (in the `@Ui` body), not inside `onClick` lambdas — or pass a reactive `Signal` / object with signal properties through the context so readers update automatically.
+
+## Proving zero leaks in tests
+
+Because every subscription is tied to its owner, tests can prove that unmounting a component or popping a screen leaves zero dangling subscribers using `subscriberCount(signal)` from `crow.signals`:
+
+```kotlin title="ZeroLeakCheck.kt"
+import crow.signals.SignalInspection
+import crow.signals.effect
+import crow.signals.root
+import crow.signals.signal
+import crow.signals.subscriberCount
+
+@OptIn(SignalInspection::class)
+fun assertNoLeakAfterDispose() {
+    val count = signal(0)
+    root { dispose ->
+        effect({ count.value }) { _, _ -> }
+        check(subscriberCount(count) == 1)
+        dispose()
+    }
+    check(subscriberCount(count) == 0)
+}
+```
+
+See [UI tests](/docs/tools/ui-tests) for running leak assertions across full headless Android screens.
+
+## Next
+
+- [Async: resources, loading and errors](/docs/concepts/async) — handle loading states, held transitions, error boundaries, and optimistic mutations.
+- [State that survives](/docs/concepts/saved-state) — preserve state across configuration changes and process death.

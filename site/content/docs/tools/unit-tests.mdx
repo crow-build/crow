@@ -1,0 +1,80 @@
+---
+title: "Unit tests"
+description: "Write and run fast plain-JVM unit tests for signals, state machines, schemas, and domain logic with crow test."
+---
+
+Write plain-JVM unit tests for signals, derived values, state holders, schemas, state machines, and repositories, assert zero reactive leaks with `subscriberCount`, and run them in milliseconds with `crow test`.
+
+<Callout type="info">
+**The test runner split:** `crow test` compiles and runs **plain-JVM `@Test` suites** without Gradle. Headless Android UI tests (`crow-ui-test` on Robolectric) require Android resources and run with **Gradle** (`gradle testDebugUnitTest` or `testReleaseUnitTest`). See [UI tests](/docs/tools/ui-tests).
+</Callout>
+
+## Running tests with `crow test`
+
+Place unit tests under `src/test/kotlin/`. `crow test` compiles your main sources (including generated `@CrowApp` and route code) and test sources with `crow-compiler`, discovers `@Test` methods (`kotlin.test.Test`, `org.junit.Test`, and `org.junit.jupiter.api.Test`) along with `@Before` / `@After` hooks and `@Ignore` / `@Disabled`, and runs them in an isolated JVM classloader.
+
+```bash
+# Run all plain-JVM unit tests
+crow test
+
+# Filter by class or method substring (case-insensitive)
+crow test Counter
+crow test --filter "leak"
+
+# Require crow.lock to match crow.jsonc with no network resolution
+crow test --locked --json
+```
+
+Because `crow-signals`, `crow-runtime`, `crow-query`, `crow-schema`, `crow-state`, and `crow-inject` are plain JVM libraries with zero `android.*` references, keeping state holders, repositories, and domain logic free of `android.*` imports lets your entire business logic test suite run under `crow test` (see [App structure](/docs/app/structure)).
+
+## Testing signals and asserting zero leaks
+
+Wrap reactive graphs in `root { ... }` during tests, call `flush()` when testing batched effects, and assert `subscriberCount(signal) == 0` after disposing an owner so leaked subscriptions fail CI immediately:
+
+```kotlin
+import crow.signals.SignalInspection // hide
+import crow.signals.derived // hide
+import crow.signals.effect // hide
+import crow.signals.flush // hide
+import crow.signals.root // hide
+import crow.signals.signal // hide
+import crow.signals.subscriberCount // hide
+@OptIn(SignalInspection::class)
+fun verifyCounterAndCleanup() {
+    val count = signal(0)
+    val doubled = derived(lazy = true) { count.value * 2 }
+    var seen = -1
+
+    val dispose = root { dispose ->
+        effect({ doubled.value }) { value, _ -> seen = value }
+        dispose
+    }
+
+    count.value = 3
+    flush()
+    check(seen == 6)
+
+    dispose()
+    check(subscriberCount(doubled) == 0)
+    check(subscriberCount(count) == 0)
+}
+```
+
+## Testing DI graphs, queries, stores, and state machines
+
+Swap real platform backends for in-memory fakes so tests never touch disk, network, or wall clocks:
+
+- **DI (`crow-inject`):** `createGraph<AppGraph>(TestProcessHost()) { replace<Api>(FakeApi()) }.use { graph -> ... }`
+- **Persistence (`crow-store`):** `ReactiveStore(InMemoryStoreBackend())` and `InMemorySecretStore()`
+- **Queries (`crow-query`):** a fresh `QueryClient(clock = fakeClock)` per test
+- **State machines (`crow-state`):** `TestMachineClock()` with `clock.advanceBy(...)`
+- **Navigation flows (`crow-ui-test`):** `TestNavRuntime` drives `BackStack`, `PanelState`, `TabSet`, predictive back scrubbing, and simulated process death on the plain JVM without Robolectric.
+
+## Property tests for stateful algorithms
+
+For reducers, parsers, ordering rules, or caches with invariants, write seeded property tests using `kotlin.random.Random(seed)` and include the failing `seed` and operation trace in assertion messages so failures reproduce deterministically.
+
+## Next
+
+- Test full rendered UI trees, gestures, semantics, and PNG snapshots in [UI tests](/docs/tools/ui-tests).
+- Structure state and logic to stay plain-JVM testable in [App structure](/docs/app/structure).

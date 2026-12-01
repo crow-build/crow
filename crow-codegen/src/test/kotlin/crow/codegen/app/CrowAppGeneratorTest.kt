@@ -1,0 +1,387 @@
+package crow.codegen.app
+
+import java.io.File
+import java.nio.file.Files
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+
+class CrowAppGeneratorTest {
+    @Test
+    fun parsesAnnotatedEntryAndGeneratesActivityAndManifest() {
+        val sources =
+            listOf(
+                AppSource(
+                    "com/example/App.kt",
+                    """
+                    package com.example
+
+                    import crow.runtime.CrowApp
+                    import crow.runtime.Ui
+
+                    // @CrowApp in a comment must be ignored
+                    @CrowApp(label = "My App", edgeToEdge = false, activityName = "MainActivity")
+                    @Ui
+                    public fun MyAppRoot() {}
+                    """
+                        .trimIndent(),
+                )
+            )
+        val entry = findCrowAppEntry(sources)
+        assertEquals("com.example", entry.packageName)
+        assertEquals("MyAppRoot", entry.functionName)
+        assertEquals("My App", entry.label)
+        assertEquals(false, entry.edgeToEdge)
+        assertEquals("MainActivity", entry.activityName)
+
+        val kt = generateCrowActivityKotlin(entry, "com.example")
+        assertTrue("public class MainActivity : CrowActivity()" in kt, kt)
+        assertTrue("override val edgeToEdge: Boolean = false" in kt, kt)
+        assertTrue("MyAppRoot()" in kt, kt)
+
+        val xml = generateCrowAppManifest(entry, "com.example")
+        assertTrue("""android:name="com.example.MainActivity"""" in xml, xml)
+        assertTrue("""android:label="My App"""" in xml, xml)
+        assertTrue("""android:enableOnBackInvokedCallback="true"""" in xml, xml)
+        assertTrue("""android:allowBackup="false"""" in xml, xml)
+        assertTrue("""android:supportsRtl="true"""" in xml, xml)
+        assertTrue("""android:theme="@style/Crow.Theme"""" in xml, xml)
+        assertTrue("""android:windowSoftInputMode="adjustResize"""" in xml, xml)
+        assertTrue("""android.intent.action.MAIN""" in xml, xml)
+        assertTrue("""android:name="com.example.CrowApplication"""" !in xml, xml)
+    }
+
+    @Test
+    fun generatesTier2aAndTier2bApplicationAndMediaManifestContributions() {
+        val plan =
+            findCrowAppPlan(
+                sources =
+                    listOf(
+                        AppSource(
+                            "crow/folio/FolioProcess.kt",
+                            """
+                            package crow.folio
+                            import crow.runtime.ProcessHost
+                            class FolioProcess(val process: ProcessHost)
+                            """
+                                .trimIndent(),
+                        ),
+                        AppSource(
+                            "crow/folio/FolioEntry.kt",
+                            """
+                            package crow.folio
+                            import crow.runtime.CrowApp
+                            import crow.runtime.Ui
+                            @CrowApp(label = "Folio", process = FolioProcess::class)
+                            @Ui fun FolioApp(app: FolioProcess) {}
+                            """
+                                .trimIndent(),
+                        ),
+                    ),
+                applicationNameOverride = "FolioApplication",
+                accessorOverride = "folio",
+            )
+        val proc = assertNotNull(plan.process)
+        assertEquals("FolioApplication", proc.className)
+        assertEquals("folio", proc.accessor)
+        assertEquals("FolioProcess(processHost)", proc.initExpression)
+
+        val appKt = generateCrowApplicationKotlin(proc, "crow.folio")
+        assertTrue("public class FolioApplication : CrowBaseApplication()" in appKt, appKt)
+        assertTrue("public val android.content.Context.folio: FolioProcess" in appKt, appKt)
+
+        val actKt = generateCrowActivityKotlin(assertNotNull(plan.app), "crow.folio", proc)
+        assertTrue("FolioApp((application as FolioApplication).instance)" in actKt, actKt)
+
+        val xml =
+            generateCrowAppManifest(
+                plan = plan,
+                targetPackage = "crow.folio",
+                options =
+                    CrowManifestOptions(
+                        media =
+                            CrowMediaManifestConfig(backgroundAudio = true, pictureInPicture = true)
+                    ),
+            )
+        assertTrue("""android:name="crow.folio.FolioApplication"""" in xml, xml)
+        assertTrue("""android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK""" in xml, xml)
+        assertTrue("""android:name="crow.media.CrowMediaSessionService"""" in xml, xml)
+        assertTrue("""android:supportsPictureInPicture="true"""" in xml, xml)
+
+        val unitOnly =
+            findCrowAppPlan(
+                listOf(
+                    AppSource(
+                        "app/Init.kt",
+                        """
+                        package com.example
+                        import crow.runtime.CrowApplication
+                        import crow.runtime.ProcessHost
+
+                        @CrowApplication(className = "BgApplication")
+                        fun initTelemetry(process: ProcessHost) {}
+                        """
+                            .trimIndent(),
+                    )
+                )
+            )
+        assertNull(unitOnly.app)
+        assertEquals("BgApplication", assertNotNull(unitOnly.process).className)
+    }
+
+    @Test
+    fun detectsLauncherIconsAndRejectsManifestConflicts() {
+        val dir = Files.createTempDirectory("crow-codegen-res-icons").toFile()
+        try {
+            assertEquals(null to null, detectLauncherIcons(dir))
+            val mipmap = File(dir, "mipmap-anydpi-v26").apply { mkdirs() }
+            File(mipmap, "ic_launcher.xml").writeText("<adaptive-icon/>")
+            File(mipmap, "ic_launcher_round.xml").writeText("<adaptive-icon/>")
+            assertEquals(
+                "@mipmap/ic_launcher" to "@mipmap/ic_launcher_round",
+                detectLauncherIcons(dir),
+            )
+        } finally {
+            dir.deleteRecursively()
+        }
+
+        val attrs =
+            parseSourceManifestApplicationAttributes(
+                """<manifest><application android:label="Custom" android:theme="@style/Custom" /></manifest>"""
+            )
+        assertEquals(setOf("android:label", "android:theme"), attrs)
+
+        val err =
+            assertFailsWith<CrowAppException> {
+                checkManifestApplicationNameConflict(
+                    """<manifest><application android:name=".LegacyApp" /></manifest>""",
+                    "com.example.CrowApplication",
+                )
+            }
+        assertTrue(".LegacyApp" in err.message.orEmpty())
+    }
+
+    @Test
+    fun findCrowAppPlanOrNullReturnsNullWithoutEntryPointAndStillThrowsOnInvalidAnnotations() {
+        val plainSources =
+            listOf(
+                AppSource(
+                    "com/example/MainActivity.kt",
+                    """
+                    package com.example
+                    class MainActivity
+                    """
+                        .trimIndent(),
+                )
+            )
+        assertNull(findCrowAppPlanOrNull(plainSources))
+        assertFailsWith<CrowAppException> { findCrowAppPlan(plainSources) }
+
+        val invalidSources =
+            listOf(
+                AppSource(
+                    "com/example/Bad.kt",
+                    """
+                    package com.example
+                    import crow.runtime.CrowApp
+                    @CrowApp
+                    class NotAFunction
+                    """
+                        .trimIndent(),
+                )
+            )
+        assertFailsWith<CrowAppException> { findCrowAppPlanOrNull(invalidSources) }
+    }
+
+    @Test
+    fun systemManifestContributorEmitsExactAlarmsForegroundServicePermissionsAndSpecialUseProperty() {
+        val processPlan =
+            findCrowAppPlan(
+                listOf(
+                    AppSource(
+                        "com/example/App.kt",
+                        """
+                        package com.example
+                        import crow.runtime.CrowApp
+                        import crow.runtime.CrowApplication
+                        import crow.runtime.ProcessHost
+                        import crow.runtime.Ui
+
+                        @CrowApplication
+                        fun initProcess(process: ProcessHost) {}
+
+                        @CrowApp
+                        @Ui fun Root() {}
+                        """
+                            .trimIndent(),
+                    )
+                )
+            )
+
+        // Exact alarms + dataSync + specialUse + mediaProcessing.
+        val fullXml =
+            generateCrowAppManifest(
+                plan = processPlan,
+                targetPackage = "com.example",
+                options =
+                    CrowManifestOptions(
+                        system =
+                            CrowSystemManifestConfig(
+                                exactAlarms = true,
+                                foregroundTypes =
+                                    listOf("dataSync", "specialUse", "mediaProcessing"),
+                                specialUseReason = "Agent & inbox <sync>",
+                            )
+                    ),
+            )
+        assertTrue("""android.permission.SCHEDULE_EXACT_ALARM""" in fullXml, fullXml)
+        assertTrue("""android.permission.FOREGROUND_SERVICE"""" in fullXml, fullXml)
+        assertTrue("""android.permission.FOREGROUND_SERVICE_DATA_SYNC""" in fullXml, fullXml)
+        assertTrue("""android.permission.FOREGROUND_SERVICE_SPECIAL_USE""" in fullXml, fullXml)
+        assertTrue("""android.permission.FOREGROUND_SERVICE_MEDIA_PROCESSING""" in fullXml, fullXml)
+        assertTrue("""android:name="crow.system.CrowForegroundService"""" in fullXml, fullXml)
+        assertTrue("""android:exported="false"""" in fullXml, fullXml)
+        assertTrue(
+            """android:foregroundServiceType="dataSync|specialUse|mediaProcessing"""" in fullXml,
+            fullXml,
+        )
+        assertTrue(
+            """android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"""" in fullXml,
+            fullXml,
+        )
+        assertTrue("""android:value="Agent &amp; inbox &lt;sync&gt;"""" in fullXml, fullXml)
+
+        // Without specialUse: no PROPERTY_SPECIAL_USE_FGS_SUBTYPE and no SCHEDULE_EXACT_ALARM.
+        val syncOnlyXml =
+            generateCrowAppManifest(
+                plan = processPlan,
+                targetPackage = "com.example",
+                options =
+                    CrowManifestOptions(
+                        system =
+                            CrowSystemManifestConfig(
+                                exactAlarms = false,
+                                foregroundTypes = listOf("dataSync"),
+                            )
+                    ),
+            )
+        assertTrue("""android.permission.SCHEDULE_EXACT_ALARM""" !in syncOnlyXml, syncOnlyXml)
+        assertTrue(
+            """android.permission.FOREGROUND_SERVICE_DATA_SYNC""" in syncOnlyXml,
+            syncOnlyXml,
+        )
+        assertTrue(
+            """android:name="crow.system.CrowForegroundService"""" in syncOnlyXml,
+            syncOnlyXml,
+        )
+        assertTrue("""android:exported="false"""" in syncOnlyXml, syncOnlyXml)
+        assertTrue("""android:foregroundServiceType="dataSync"""" in syncOnlyXml, syncOnlyXml)
+        assertTrue("""PROPERTY_SPECIAL_USE_FGS_SUBTYPE""" !in syncOnlyXml, syncOnlyXml)
+
+        // Exact alarms only: no foreground service or FOREGROUND_SERVICE permission.
+        val alarmOnlyXml =
+            generateCrowAppManifest(
+                plan = processPlan,
+                targetPackage = "com.example",
+                options =
+                    CrowManifestOptions(system = CrowSystemManifestConfig(exactAlarms = true)),
+            )
+        assertTrue("""android.permission.SCHEDULE_EXACT_ALARM""" in alarmOnlyXml, alarmOnlyXml)
+        assertTrue("""CrowForegroundService""" !in alarmOnlyXml, alarmOnlyXml)
+        assertTrue("""FOREGROUND_SERVICE""" !in alarmOnlyXml, alarmOnlyXml)
+
+        // Contributor validation rejects invalid type and missing/forbidden specialUseReason.
+        assertFailsWith<CrowAppException> {
+            CrowSystemManifestContributor.validate(
+                CrowSystemManifestConfig(foregroundTypes = listOf("shortService"))
+            )
+        }
+        assertFailsWith<CrowAppException> {
+            CrowSystemManifestContributor.validate(
+                CrowSystemManifestConfig(foregroundTypes = listOf("specialUse"))
+            )
+        }
+        assertFailsWith<CrowAppException> {
+            CrowSystemManifestContributor.validate(
+                CrowSystemManifestConfig(
+                    foregroundTypes = listOf("dataSync"),
+                    specialUseReason = "Unneeded",
+                )
+            )
+        }
+    }
+
+    @Test
+    fun systemRequiresGeneratedOrManifestConfiguredCrowApplication() {
+        val tier1Plan =
+            findCrowAppPlan(
+                listOf(
+                    AppSource(
+                        "com/example/App.kt",
+                        """
+                        package com.example
+                        import crow.runtime.CrowApp
+                        import crow.runtime.Ui
+                        @CrowApp @Ui fun Root() {}
+                        """
+                            .trimIndent(),
+                    )
+                )
+            )
+        val tier2Plan =
+            findCrowAppPlan(
+                listOf(
+                    AppSource(
+                        "com/example/App.kt",
+                        """
+                        package com.example
+                        import crow.runtime.CrowApp
+                        import crow.runtime.CrowApplication
+                        import crow.runtime.Ui
+                        @CrowApplication fun boot() {}
+                        @CrowApp @Ui fun Root() {}
+                        """
+                            .trimIndent(),
+                    )
+                )
+            )
+        val enabled = CrowSystemManifestConfig(exactAlarms = true)
+        val fgEnabled = CrowSystemManifestConfig(foregroundTypes = listOf("dataSync"))
+        val disabled = CrowSystemManifestConfig()
+
+        // Tier 1 without manifest android:name fails with instructions.
+        for (cfg in listOf(enabled, fgEnabled)) {
+            val ex =
+                assertFailsWith<CrowAppException> {
+                    checkSystemRequiresCrowApplication(cfg, tier1Plan, null)
+                }
+            val msg = ex.message.orEmpty()
+            assertTrue("@CrowApplication" in msg && "CrowApplication" in msg, msg)
+        }
+        // User manifest without android:name on <application> still fails.
+        assertFailsWith<CrowAppException> {
+            checkSystemRequiresCrowApplication(
+                enabled,
+                tier1Plan,
+                """<manifest><application android:label="Demo" /></manifest>""",
+            )
+        }
+
+        // Disabled system config is allowed on Tier 1.
+        checkSystemRequiresCrowApplication(disabled, tier1Plan, null)
+
+        // Generated CrowApplication (Tier 2) passes.
+        checkSystemRequiresCrowApplication(enabled, tier2Plan, null)
+        checkSystemRequiresCrowApplication(fgEnabled, tier2Plan, null)
+
+        // Manually declared <application android:name="..."> (Tier 3) passes.
+        checkSystemRequiresCrowApplication(
+            enabled,
+            null,
+            """<manifest><application android:name=".MyCrowApplication" /></manifest>""",
+        )
+    }
+}

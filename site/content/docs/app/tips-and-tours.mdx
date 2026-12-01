@@ -1,0 +1,159 @@
+---
+title: "Tips and guided tours"
+description: "Guide users with contextual inline tips, anchored balloons, and multi-step onboarding tours using crow-guide."
+---
+
+Show rule-driven contextual tips inline or in anchored balloons, and run multi-step cross-screen spotlight tours with `crow-guide`.
+
+`crow-guide` sits on top of Crow's signal engine and overlay system (`AnchorRef`, `BalloonBase`, `SpotlightScrim`; see [Overlays](/docs/ui/overlays)). Its tip-rule and balloon model draws from Apple's TipKit and skydoves/Balloon (see [Acknowledgments](https://github.com/crow-build/crow/blob/main/ACKNOWLEDGMENTS.md)).
+
+## Defining tips, events, and `TipCenter`
+
+Declare `TipEvent`s and `Tip`s with priority and reactive rules (`tipRules`), then create one `TipCenter` (persisted via `FileTipStore` on Android or `InMemoryTipStore` in tests) and provide it through `LocalTipCenter`.
+
+```kotlin
+import crow.guide.InMemoryTipStore // hide
+import crow.guide.InvalidationReason // hide
+import crow.guide.LocalTipCenter // hide
+import crow.guide.Tip // hide
+import crow.guide.TipCenter // hide
+import crow.guide.TipEvent // hide
+import crow.guide.tipRules // hide
+import crow.runtime.Ui // hide
+import crow.signals.* // hide
+import crow.ui.Text // hide
+import kotlin.time.Duration.Companion.hours // hide
+object AppTips {
+    val NoteCreated = TipEvent("note_created")
+    val hasPinnedNote = signal(false)
+
+    val PinNoteTip = Tip(
+        id = "pin_note",
+        priority = 10,
+        rules = tipRules {
+            event(NoteCreated) { count >= 2 }
+            state { !hasPinnedNote.value }
+            maxDisplays(3)
+            notBefore(24.hours, sinceInstall = true)
+        },
+    )
+}
+
+@Ui fun GuideRoot() {
+    val center = TipCenter(
+        store = InMemoryTipStore(),
+        maxTipsPerSession = 1,
+        quietWindowMs = 600L,
+    )
+    LocalTipCenter(center) {
+        Text("App content")
+    }
+}
+```
+
+When the user completes the taught action, call `center.invalidate(AppTips.PinNoteTip, InvalidationReason.ActionPerformed)` so the tip never appears again. Record user events with `center.record(AppTips.NoteCreated)`.
+
+## Inline tips and anchored tip balloons
+
+Render a tip either inline in your layout with `InlineTip`, or anchored to a button with `TipBalloon` (which waits for `anchor.isAttached` and `quietWindowMs` before rendering on `OverlayTier.BalloonOrTooltip`):
+
+```kotlin
+import crow.guide.InlineTip // hide
+import crow.guide.Tip // hide
+import crow.guide.TipBalloon // hide
+import crow.runtime.Ui // hide
+import crow.ui.AnchorRef // hide
+import crow.ui.Modifier // hide
+import crow.ui.PopupSide // hide
+import crow.ui.Text // hide
+import crow.ui.anchor // hide
+import crow.ui.clickable // hide
+@Ui fun ToolbarWithTips(tip: Tip) {
+    val pinAnchor = AnchorRef()
+
+    InlineTip(tip) {
+        Text("Tip: Pin important notes", modifier = Modifier.clickable { dismiss() })
+    }
+
+    Text("Pin", modifier = Modifier.anchor(pinAnchor))
+
+    TipBalloon(
+        tip = tip,
+        anchor = pinAnchor,
+        side = PopupSide.Below,
+    ) {
+        Text("Tap Pin to keep this note at the top.")
+    }
+}
+```
+
+Remember: attach each `AnchorRef` to at most one live node at a time (allocating one `AnchorRef()` per item in a list).
+
+## Multi-step guided tours (`tour`, `TourController`, `TourHost`)
+
+Define a tour with `tour(id) { step(...) }`, create a `TourController` connected to your `TipCenter` (and optionally a `Router` for cross-screen steps), tag target nodes with `Modifier.tourTarget(controller, stepId)`, and mount one `TourHost` near the root of your app:
+
+```kotlin
+import crow.guide.TipCenter // hide
+import crow.guide.TourController // hide
+import crow.guide.TourHost // hide
+import crow.guide.TourInteraction // hide
+import crow.guide.tour // hide
+import crow.guide.tourTarget // hide
+import crow.runtime.Once // hide
+import crow.runtime.Ui // hide
+import crow.ui.Box // hide
+import crow.ui.Column // hide
+import crow.ui.Modifier // hide
+import crow.ui.PopupSide // hide
+import crow.ui.SpotlightShape // hide
+import crow.ui.Text // hide
+import crow.ui.clickable // hide
+val WelcomeTour = tour(id = "welcome_v1") {
+    step(
+        id = "compose",
+        title = "Create a note",
+        body = "Tap here to start writing.",
+        shape = SpotlightShape.Circle,
+        side = PopupSide.Above,
+        interaction = TourInteraction.Block,
+        targetTimeoutMs = 3_000L,
+    )
+    step(
+        id = "search",
+        title = "Search anywhere",
+        body = "Find notes by title or tag.",
+        shape = SpotlightShape.RoundedRect,
+        side = PopupSide.Below,
+    )
+}
+
+@Ui fun TourShell(@Once center: TipCenter) {
+    val controller = TourController(tour = WelcomeTour, tipCenter = center)
+
+    Box {
+        Column {
+            Text("New", modifier = Modifier.tourTarget(controller, "compose"))
+            Text("Search", modifier = Modifier.tourTarget(controller, "search"))
+        }
+
+        TourHost(controller = controller) {
+            Column {
+                Text("${index + 1} / $totalSteps: ${step.title}")
+                Text(step.body)
+                Text("Next", modifier = Modifier.clickable { next() })
+                Text("Skip", modifier = Modifier.clickable { skip() })
+            }
+        }
+    }
+}
+```
+
+`TourController` navigates to each step's optional `route` via `Router`, runs its optional suspending `prepare` block, waits for `anchor.isAttached` (pausing its timeout while a route is loading or transitioning), calls `anchor.bringIntoView()`, and auto-skips targets that do not appear within `targetTimeoutMs` so users are never stuck.
+
+In unit tests, remember that `TipCenter` defaults to `maxTipsPerSession = 1` and `quietWindowMs = 600L` — pass `quietWindowMs = 0L` (or `TipOverride.ShowAll` / `TipOverride.HideAll`) and a test `CoroutineDispatcher` to `TourController`.
+
+## Next
+
+- Put all of Crow's pieces together cleanly in [App structure](/docs/app/structure).
+- Learn about the underlying overlay tiers and `SpotlightScrim` in [Overlays](/docs/ui/overlays).

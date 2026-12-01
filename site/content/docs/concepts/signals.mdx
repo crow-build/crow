@@ -1,0 +1,206 @@
+---
+title: "Signals and derived values"
+description: "Create reactive state with signal, derive values with val by { }, and batch updates cleanly."
+---
+
+By the end of this page, you will know how to create reactive state with `signal` and primitive signals, compute cached values with `val by { }` and `derived`, read without subscribing via `untrack` and `peek`, and understand how Crow batches and flushes updates.
+
+Crow's reactive core lives in `crow-signals`, a plain-JVM module with zero `android.*` dependencies. Its design follows [SolidJS](https://www.solidjs.com) 2.0 semantics: fine-grained dependency tracking, lazy memoized derivations, equality checks, and glitch-free flushes.
+
+## Creating signals
+
+A `Signal<T>` holds a single mutable value and tracks who reads it. Most code uses Kotlin property delegation:
+
+```kotlin title="CounterState.kt"
+import crow.signals.getValue
+import crow.signals.setValue
+import crow.signals.signal
+
+class CounterState {
+    var count by signal(0)
+    var step by signal(1)
+
+    fun increment() {
+        count += step
+    }
+}
+```
+
+You can also keep the `Signal<T>` object directly (for example, to pass it to `OutlinedTextField(value = draft)` or expose it as a read-only `Read<T>`):
+
+```kotlin title="DirectSignal.kt"
+import crow.signals.Read
+import crow.signals.Signal
+import crow.signals.signal
+
+class SearchState {
+    private val _query: Signal<String> = signal("")
+    val query: Read<String> get() = _query
+
+    fun updateQuery(next: String) {
+        _query.value = next // or _query.set(next) / _query.update { ... }
+    }
+}
+```
+
+### Equality
+
+By default, `signal` compares writes using structural equality (`Equality.Structural`, i.e. `==`). Writing a value equal to the current value notifies nobody.
+
+You can pass a custom `Equality<T>`:
+
+- `Equality.Structural` (default) — compares with `==`.
+- `Equality.Referential` — compares with `===`.
+- `Equality.Never` — notifies subscribers on every write.
+
+```kotlin title="SignalEquality.kt"
+import crow.signals.Equality
+import crow.signals.signal
+
+val pulse = signal(0, equality = Equality.Never)
+```
+
+### Primitive signals (zero boxing)
+
+For hot paths or numeric state outside a compiled `@Ui` local graph, `crow-signals` provides unboxed primitive signals: `intSignal`, `longSignal`, `floatSignal`, `doubleSignal`, and `booleanSignal`. They work with `by` delegation and also expose unboxed getters and setters (`intValue`, `peekInt()`, `updateInt { ... }`).
+
+```kotlin title="PrimitiveSignals.kt"
+import crow.signals.floatSignal
+import crow.signals.getValue
+import crow.signals.intSignal
+import crow.signals.setValue
+
+class PlaybackCounters {
+    var frame by intSignal(0)
+    var progress by floatSignal(0f)
+}
+```
+
+### Lanes (`Default` vs `Immediate`)
+
+Every signal belongs to a `Lane`:
+
+- `Lane.Default` (default) — participates in held async transitions ([Async: resources, loading and errors](/docs/concepts/async)). If writing a `Default` signal causes an already-loaded `resource` to reload, both the write and the resource wait together in the committed view until the new data lands.
+- `Lane.Immediate` — never held by transitions. Use it for direct manipulation (drag offsets, text being typed, scroll positions, motion state) that must appear on screen immediately.
+
+```kotlin title="ImmediateLane.kt"
+import crow.signals.Lane
+import crow.signals.floatSignal
+
+val dragOffsetPx = floatSignal(0f, lane = Lane.Immediate)
+```
+
+## Derived values (`val by { }` and `derived`)
+
+A derived value computes a result from one or more signals, caches it, and recomputes only when a dependency changes and someone reads it (or an effect depends on it). If the recomputed result equals the previous value, downstream subscribers do not run.
+
+Use the `val x by { ... }` shorthand in `@Ui` functions and plain classes:
+
+```kotlin title="CartTotals.kt"
+import crow.signals.getValue
+import crow.signals.provideDelegate
+import crow.signals.setValue
+import crow.signals.signal
+
+class CartTotals {
+    var subtotalCents by signal(2500)
+    var taxRate by signal(0.08)
+
+    val taxCents by { (subtotalCents * taxRate).toInt() }
+    val totalCents by { subtotalCents + taxCents }
+}
+```
+
+To pass `lazy` or a custom `Equality`, call `derived(...)` directly:
+
+```kotlin title="LazyDerived.kt"
+import crow.signals.Equality
+import crow.signals.derived
+import crow.signals.signal
+
+val items = signal(listOf("a", "b"))
+val summary = derived(lazy = true, equality = Equality.Structural) {
+    "${items.value.size} items"
+}
+```
+
+- When created inside an [owner](/docs/concepts/effects) with `lazy = false` (the default), a `Derived` evaluates eagerly and stays alive as long as its owner.
+- With `lazy = true` or when created outside an owner (such as a property on a plain Kotlin class), a `Derived` computes on first read and detaches from its sources when nothing observes it, so it cannot leak through upstream signals.
+- Reading a derived value that cycles back to itself throws `ReactiveCycleException`.
+
+<Callout type="info" title="One signal per field">
+  Prefer one signal per independent field over a single `UiState` data class copied on every change. Copying a whole data class notifies every reader of that signal, even nodes whose displayed fields did not change ([App structure](/docs/app/structure)).
+</Callout>
+
+## Reading without tracking: `untrack` and `peek`
+
+Every read inside a derived lambda, an `effect`'s track lambda, or a live UI binding automatically subscribes that computation to the signal. When you need the current value **without** subscribing:
+
+- Call `signal.peek()` on a `Read<T>` or `Signal<T>`.
+- Wrap a block of reads in `untrack { ... }`.
+
+```kotlin title="UntrackExample.kt"
+import crow.runtime.Ui // hide
+import crow.signals.getValue // hide
+import crow.signals.setValue // hide
+import crow.signals.signal // hide
+import crow.signals.untrack // hide
+import crow.ui.Text // hide
+
+@Ui
+fun InitialSnapshot() {
+    var count by signal(10)
+    // Deliberate one-time mount snapshot (satisfies CR1001).
+    val startingCount = untrack { count }
+
+    Text("Started at $startingCount, now $count")
+}
+```
+
+## Batching, scheduling, and `flush()`
+
+Writes to signals take effect immediately when you read the signal back, while **reactions** (UI bindings and effects) are coalesced into a single flush.
+
+- **On Android:** `CrowView` installs `AndroidScheduler`, which schedules a flush once per dirty batch on the main looper and at the start of every `Choreographer` frame, and flushes synchronously after input and back handlers. Writing three signals in one `onClick` handler runs downstream derived values, render bindings, and effects **once** with a consistent snapshot.
+- **In plain JVM unit tests:** `Reactivity.scheduler` defaults to `Scheduler.Manual`. Signals and derived values are always up to date when read, and you call `flush()` explicitly when testing effects or reactions:
+
+```kotlin title="ManualFlushExample.kt"
+import crow.signals.effect
+import crow.signals.flush
+import crow.signals.getValue
+import crow.signals.root
+import crow.signals.setValue
+import crow.signals.signal
+
+fun verifyBatching(): List<Int> {
+    val log = mutableListOf<Int>()
+    root { dispose ->
+        var a by signal(1)
+        var b by signal(2)
+        effect({ a + b }) { sum, _ -> log += sum }
+
+        flush() // initial run: log = [3]
+
+        a = 10
+        b = 20
+        flush() // one batched run: log = [3, 30] (never sees intermediate 12)
+
+        dispose()
+    }
+    return log
+}
+```
+
+Each `flush()` runs in a strict order:
+
+1. Queued coroutine continuations and dirty `resource` restarts.
+2. Render-phase work (`LocalGraph` updates, `bind` bindings, `renderEffect`s, and `reaction` invalidations).
+3. User `effect` track halves, followed by their untracked `run` bodies.
+4. `onSettled` callbacks once all rounds settle.
+
+If a reaction repeatedly triggers new writes past `Reactivity.maxFlushIterations` (default `100`), Crow stops the loop and throws `FlushCascadeException`.
+
+## Next
+
+- [Effects and ownership](/docs/concepts/effects) — learn how `effect`, `reaction`, `onCleanup`, `onSettled`, `Context`, and `currentCoroutineScope()` tie work to owners.
+- [Async: resources, loading and errors](/docs/concepts/async) — load async data with `resource`, `Loading`, `Errored`, and `action`.

@@ -1,0 +1,71 @@
+---
+title: "Hot reload"
+description: "Edit Kotlin and see updates on a real Android phone in under a second while keeping app state with crow dev."
+---
+
+Run `crow dev` to build and launch your app once, then push incremental Kotlin edits to your running Android phone or emulator in under a second while preserving component state.
+
+On the measured Snapdragon 695 reference phone (`apps/showcase`, 20 runs), `crow dev` updated the running UI in a median of **616 ms** (range 558–764 ms) with state preserved in **20 of 20** runs. See [Benchmarks and methodology](/docs/reference/benchmarks#crow-dev-hot-reload) for the stage breakdown and raw data.
+
+## Starting a `crow dev` session
+
+Connect an Android phone over USB (with USB debugging enabled) or boot an emulator, then run:
+
+```bash
+crow dev
+```
+
+Pass `-s <serial>` when multiple devices are connected, or `--port <port>` to change the loopback TCP port (default `19876`):
+
+```bash
+crow dev -s emulator-5554 --port 19876
+```
+
+`crow dev` performs these steps:
+
+1. Builds a debug APK with `crow-live-android` included and `CrowDevAgentStarter` wired automatically.
+2. Installs and launches the app on the target device and sets up `adb forward` on the loopback port.
+3. Watches your Kotlin source roots. On each save, `crow-daemon` runs an incremental K2 compile, diffs normalized bytecode via ASM, dexes only changed classes with in-process D8, and pushes the delta `classes.dex` over a keep-alive TCP connection to `CrowDevAgent` on the device.
+4. Keeps running until you press `Ctrl-C`.
+
+## What preserves state vs what requires a restart
+
+In debug builds with hot reload enabled (`android.hotReload: true`, the default in [`crow.jsonc`](/docs/reference/crow-jsonc#android)), Crow's compiler lowers top-level `@Ui` functions into stable shells backed by `HotRegistry` and rewrites local state hooks so state survives across classloader generations. Release builds (`hotReload = false`) omit all hot-reload hooks completely.
+
+**Preserved across reloads:**
+
+- Local `var x by signal(...)` values inside `@Ui` functions (matched by key, static `KClass`, nullability, and generic signature).
+- Stateful UI controllers created inside `@Ui` functions: `TextState`, `BackStack`, `ScrollState`, `LazyListState`, `LazyGridState`, and `PagerState`.
+- Top-level `contextOf(...)` `Context` identities and `@CrowApplication` process-scoped singletons (`ProcessHost`, stores, DI graphs).
+- Component body changes inside top-level `@Ui` functions (including `@Inject @Ui` screens).
+
+**Requires a fresh `crow run` / restart (or resets state):**
+
+- Changing a `signal(...)` type or narrowing its nullability resets that signal to its new initial value rather than throwing `ClassCastException` or `NullPointerException`.
+- Changing `crow.jsonc` dependencies, Android permissions, XML resources, `@CrowApp` / `@CrowApplication` signatures, or native libraries requires rebuilding and reinstalling the APK.
+- Inline, generic, or non-`Unit`-returning `@Ui` functions are not split into reload shells; editing them reloads their enclosing top-level `@Ui` caller.
+
+If a reload throws while remounting a component, `HotRegistry` rolls back the affected keys and reports the error without crashing the process.
+
+## Disabling hot reload in a debug build
+
+To inspect a debug APK without hot-reload shells (for example, to compare bytecode against a Gradle debug build), set `"hotReload": false` under `"android"` in `crow.jsonc`:
+
+```jsonc title="crow.jsonc"
+{
+  "android": {
+    "hotReload": false
+  }
+}
+```
+
+## Troubleshooting
+
+- **Device not detected or `adb forward` fails:** Run `crow doctor` to verify `adb` and attached devices, and pass `-s <serial>` if both a phone and an emulator are connected.
+- **Connection refused on `127.0.0.1:19876`:** Confirm the app built by `crow dev` is running in the foreground and that `android.hotReload` is not `false`.
+- **Stale daemon after upgrading `crow`:** Run `crow daemon restart` and inspect `crow daemon logs` if reloads still fail.
+
+## Next
+
+- Inspect the live UI tree, signals, and traces while `crow dev` is running in [Inspecting and debugging](/docs/tools/inspecting-and-debugging).
+- Connect AI agents to live hot reload and inspection in [AI agents](/docs/tools/ai-agents).

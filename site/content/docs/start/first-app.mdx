@@ -1,0 +1,430 @@
+---
+title: "Your first app"
+description: "Build a runnable two-screen Android app with crow new, signals, a list, navigation, and a JVM test."
+---
+
+By the end of this tutorial, you will have a runnable two-screen Android app (`tasks`) with reactive state in a plain Kotlin class, a scrolling `LazyColumn`, navigation between a list screen and a detail screen, a passing plain-JVM test, and a built debug APK.
+
+This tutorial assumes you have installed the `crow` CLI ([Installation](/docs/start/installation)).
+
+<Steps>
+  <Step>
+    ### Create the project
+
+    Scaffold a new app with Material 3:
+
+    ```bash
+    crow new tasks
+    cd tasks
+    ```
+
+    `crow new` creates `crow.jsonc`, an app entry point, a starter `home/` feature package, a plain-JVM test, and Crow's Agent Skills:
+
+    ```text
+    Created Crow project 'tasks' in ./tasks
+      + crow.jsonc
+      + src/main/kotlin/com/example/tasks/App.kt
+      + src/main/kotlin/com/example/tasks/home/HomeScreen.kt
+      + src/main/kotlin/com/example/tasks/home/Counter.kt
+      + src/test/kotlin/com/example/tasks/home/CounterTest.kt
+      + .gitignore
+      + .agents/skills/ (6 Crow skills)
+      + .claude/skills/ (6 Crow skills)
+    Next: cd ./tasks && crow build
+          6 Crow agent skills installed in .agents/skills/ and .claude/skills/ ('crow skills update' to refresh).
+    ```
+
+    Run the starter test once to confirm your toolchain works:
+
+    ```bash
+    crow test
+    ```
+
+    ```text
+    Loading manifest for tests
+    Resolving test classpath
+    Compiling main sources
+    Compiling test sources
+    Discovering @Test methods
+    Executing 1 test(s)
+    Tests finished: 1 passed, 0 failed, 0 skipped
+    Tests passed: 1/1
+    ```
+  </Step>
+
+  <Step>
+    ### Add the state class
+
+    Remove the starter `home/` feature files so we can build a `tasks/` feature in its place:
+
+    ```bash
+    rm -rf src/main/kotlin/com/example/tasks/home src/test/kotlin/com/example/tasks/home
+    mkdir -p src/main/kotlin/com/example/tasks/tasks src/test/kotlin/com/example/tasks/tasks
+    ```
+
+    Create `TaskStore.kt`. State and business logic live in a plain Kotlin class with no `android.*` or `crow.ui` imports, so `crow test` runs it directly on the JVM without an emulator.
+
+    ```kotlin title="src/main/kotlin/com/example/tasks/tasks/TaskStore.kt"
+    package com.example.tasks.tasks
+
+    import crow.signals.getValue
+    import crow.signals.provideDelegate
+    import crow.signals.setValue
+    import crow.signals.signal
+
+    data class Task(
+        val id: Int,
+        val title: String,
+        val notes: String = "",
+        val done: Boolean = false,
+    )
+
+    class TaskStore {
+        var items by signal(
+            listOf(
+                Task(1, "Try Crow", "Edit a screen and watch it hot-reload on your phone."),
+                Task(2, "Add a detail screen", "Push a route with BackStack and NavHost."),
+            )
+        )
+            private set
+
+        val remainingCount by { items.count { !it.done } }
+
+        private var nextId = 3
+
+        fun add(title: String, notes: String = "") {
+            val trimmed = title.trim()
+            if (trimmed.isEmpty()) return
+            items = items + Task(id = nextId++, title = trimmed, notes = notes.trim())
+        }
+
+        fun toggle(id: Int) {
+            items = items.map { task ->
+                if (task.id == id) task.copy(done = !task.done) else task
+            }
+        }
+
+        fun find(id: Int): Task? = items.firstOrNull { it.id == id }
+    }
+    ```
+
+    `items` is a [signal](/docs/concepts/signals), and `remainingCount` is a derived value (`val by { }`). Whenever `items` changes, `remainingCount` recomputes on demand and notifies only the UI properties that read it.
+  </Step>
+
+  <Step>
+    ### Define the routes
+
+    Crow includes typed navigation (`BackStack` and `NavHost`) in `crow-runtime`, which `crow-ui` already provides. Define two routes in `TaskRoutes.kt`:
+
+    ```kotlin title="src/main/kotlin/com/example/tasks/tasks/TaskRoutes.kt"
+    package com.example.tasks.tasks
+
+    sealed interface TaskRoute {
+        data object List : TaskRoute
+        data class Detail(val id: Int) : TaskRoute
+    }
+    ```
+  </Step>
+
+  <Step>
+    ### Build the list screen
+
+    Create `TaskListScreen.kt`. It has a top bar showing `store.remainingCount`, an input row with `OutlinedTextField` and `Button`, and a `LazyColumn` of tasks.
+
+    Notice two Crow rules at work here:
+    - `@Once` on `store` tells the compiler that the `TaskStore` reference itself is constant for this screen's lifetime; reads of `store.items` and `store.remainingCount` are still reactive.
+    - `navigator<TaskRoute>()` is captured at the top of the `@Ui` function (at mount time), then called inside the click handler.
+
+    ```kotlin title="src/main/kotlin/com/example/tasks/tasks/TaskListScreen.kt"
+    package com.example.tasks.tasks
+
+    import crow.material3.Button
+    import crow.material3.Checkbox
+    import crow.material3.HorizontalDivider
+    import crow.material3.ListItem
+    import crow.material3.OutlinedTextField
+    import crow.material3.Scaffold
+    import crow.material3.TopAppBar
+    import crow.runtime.Once
+    import crow.runtime.Ui
+    import crow.runtime.navigator
+    import crow.signals.signal
+    import crow.ui.Alignment
+    import crow.ui.Arrangement
+    import crow.ui.Column
+    import crow.ui.LazyColumn
+    import crow.ui.Modifier
+    import crow.ui.Row
+    import crow.ui.Text
+    import crow.ui.clickable
+    import crow.ui.dp
+    import crow.ui.fillMaxSize
+    import crow.ui.fillMaxWidth
+    import crow.ui.padding
+    import crow.ui.weight
+
+    @Ui
+    fun TaskListScreen(@Once store: TaskStore) {
+        val nav = navigator<TaskRoute>()
+        val draft = signal("")
+
+        Scaffold(
+            topBar = {
+                TopAppBar(title = { Text("Tasks (${store.remainingCount} open)") })
+            },
+        ) { innerPadding ->
+            Column(
+                modifier = Modifier.fillMaxSize().padding(innerPadding).padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    OutlinedTextField(
+                        value = draft,
+                        modifier = Modifier.weight(1f),
+                        placeholder = { Text("New task") },
+                    )
+                    Button(
+                        onClick = {
+                            store.add(draft.value)
+                            draft.value = ""
+                        }
+                    ) {
+                        Text("Add")
+                    }
+                }
+
+                LazyColumn(modifier = Modifier.fillMaxWidth().weight(1f)) {
+                    items(store.items, key = { it.id }) { task ->
+                        ListItem(
+                            headlineContent = { Text(task.title) },
+                            supportingContent = { Text(if (task.done) "Done" else "Open") },
+                            leadingContent = {
+                                Checkbox(
+                                    checked = task.done,
+                                    onCheckedChange = { store.toggle(task.id) },
+                                )
+                            },
+                            modifier = Modifier.fillMaxWidth().clickable {
+                                nav.push(TaskRoute.Detail(task.id))
+                            },
+                        )
+                        HorizontalDivider()
+                    }
+                }
+            }
+        }
+    }
+    ```
+
+    `LazyColumn` requires a bounded height on its main axis; `Modifier.weight(1f)` gives it the remaining height inside the `Column` ([Lists, grids and pagers](/docs/ui/lists-and-pagers)).
+  </Step>
+
+  <Step>
+    ### Build the detail screen
+
+    Create `TaskDetailScreen.kt`. Each field of the task is derived with `val by { }` so toggling the task updates only the status label and button text in place:
+
+    ```kotlin title="src/main/kotlin/com/example/tasks/tasks/TaskDetailScreen.kt"
+    package com.example.tasks.tasks
+
+    import crow.material3.Button
+    import crow.material3.MaterialTheme
+    import crow.material3.Scaffold
+    import crow.material3.TextButton
+    import crow.material3.TopAppBar
+    import crow.runtime.Once
+    import crow.runtime.Ui
+    import crow.runtime.navigator
+    import crow.signals.getValue
+    import crow.signals.provideDelegate
+    import crow.ui.Arrangement
+    import crow.ui.Column
+    import crow.ui.Modifier
+    import crow.ui.Text
+    import crow.ui.dp
+    import crow.ui.fillMaxSize
+    import crow.ui.padding
+
+    @Ui
+    fun TaskDetailScreen(@Once taskId: Int, @Once store: TaskStore) {
+        val nav = navigator<TaskRoute>()
+        val title by { store.find(taskId)?.title ?: "Task" }
+        val notes by { store.find(taskId)?.notes ?: "" }
+        val done by { store.find(taskId)?.done ?: false }
+
+        Scaffold(
+            topBar = {
+                TopAppBar(
+                    title = { Text(title) },
+                    navigationIcon = {
+                        TextButton(onClick = { nav.pop() }) { Text("Back") }
+                    },
+                )
+            },
+        ) { innerPadding ->
+            Column(
+                modifier = Modifier.fillMaxSize().padding(innerPadding).padding(24.dp),
+                verticalArrangement = Arrangement.spacedBy(16.dp),
+            ) {
+                Text(
+                    text = if (done) "Status: Done" else "Status: Open",
+                    style = MaterialTheme.typography.labelLarge,
+                )
+                if (notes.isNotEmpty()) {
+                    Text(notes, style = MaterialTheme.typography.bodyLarge)
+                }
+                Button(onClick = { store.toggle(taskId) }) {
+                    Text(if (done) "Mark open" else "Mark done")
+                }
+            }
+        }
+    }
+    ```
+  </Step>
+
+  <Step>
+    ### Wire navigation in `App.kt`
+
+    Update `App.kt` to create a `BackStack` starting on `TaskRoute.List` and render both screens inside `NavHost`:
+
+    ```kotlin title="src/main/kotlin/com/example/tasks/App.kt"
+    package com.example.tasks
+
+    import com.example.tasks.tasks.TaskDetailScreen
+    import com.example.tasks.tasks.TaskListScreen
+    import com.example.tasks.tasks.TaskRoute
+    import com.example.tasks.tasks.TaskStore
+    import crow.material3.MaterialTheme
+    import crow.runtime.BackStack
+    import crow.runtime.CrowApp
+    import crow.runtime.NavHost
+    import crow.runtime.Preview
+    import crow.runtime.Ui
+
+    @CrowApp(label = "Tasks")
+    @Ui
+    fun App() {
+        val store = TaskStore()
+        val stack = BackStack<TaskRoute>(TaskRoute.List)
+
+        MaterialTheme {
+            NavHost(stack) { route ->
+                when (route) {
+                    TaskRoute.List -> TaskListScreen(store)
+                    is TaskRoute.Detail -> TaskDetailScreen(route.id, store)
+                }
+            }
+        }
+    }
+
+    @Preview(name = "Light · Phone", widthDp = 390, heightDp = 844)
+    @Preview(name = "Dark · Phone", widthDp = 390, heightDp = 844, darkTheme = true)
+    @Ui
+    fun AppPreview() {
+        App()
+    }
+    ```
+
+    <Callout type="info" title="State lifetime">
+      In this tutorial, `TaskStore()` lives in `App()`. For production apps whose state must outlive activity recreation, move stores into a `@CrowApplication` process host or `@AppGraph` ([State that survives](/docs/concepts/saved-state), [App structure](/docs/app/structure)).
+    </Callout>
+  </Step>
+
+  <Step>
+    ### Write and run a unit test
+
+    Create `TaskStoreTest.kt` to verify adding tasks, ignoring blank titles, and updating `remainingCount`:
+
+    ```kotlin title="src/test/kotlin/com/example/tasks/tasks/TaskStoreTest.kt"
+    package com.example.tasks.tasks
+
+    import kotlin.test.Test
+    import kotlin.test.assertEquals
+
+    class TaskStoreTest {
+        @Test
+        fun addsTasksAndIgnoresBlankTitles() {
+            val store = TaskStore()
+            val before = store.items.size
+
+            store.add("   ")
+            assertEquals(before, store.items.size)
+
+            store.add("Ship 0.1.0", "Verify APK and tests")
+            assertEquals(before + 1, store.items.size)
+            assertEquals(before + 1, store.remainingCount)
+        }
+
+        @Test
+        fun togglingUpdatesRemainingCount() {
+            val store = TaskStore()
+            val firstId = store.items.first().id
+            val beforeRemaining = store.remainingCount
+
+            store.toggle(firstId)
+            assertEquals(true, store.find(firstId)?.done)
+            assertEquals(beforeRemaining - 1, store.remainingCount)
+        }
+    }
+    ```
+
+    Run the test suite with `crow test`:
+
+    ```bash
+    crow test
+    ```
+
+    ```text
+    Loading manifest for tests
+    Resolving test classpath
+    Compiling main sources
+    Compiling test sources
+    Discovering @Test methods
+    Executing 2 test(s)
+    Tests finished: 2 passed, 0 failed, 0 skipped
+    Tests passed: 2/2
+    ```
+  </Step>
+
+  <Step>
+    ### Build and run on a device
+
+    Compile and package the debug APK without Gradle:
+
+    ```bash
+    crow build
+    ```
+
+    ```text
+    Loading manifest from tasks
+    Locating Android SDK tools
+    Resolving dependencies
+    Generating @CrowApp Android entry points
+    Merging Android manifests
+    Compiling and linking resources with aapt2
+    Synthesizing R.class bytecode via ASM
+    Compiling Kotlin sources with K2
+    Dexing bytecode in-process with D8
+    Packaging aligned APK and signing
+    Built tasks-debug.apk in 3280ms
+    Built Android APK: ./.crow/build/android/debug/tasks-debug.apk (3280 ms)
+    ```
+
+    To install on a connected Android phone or emulator and hot-reload edits as you save:
+
+    ```bash
+    crow dev
+    ```
+
+    Edit a string in `TaskListScreen.kt` and save. `crow dev` compiles a delta DEX and pushes it to the running app while keeping your task list intact ([Hot reload](/docs/tools/hot-reload)).
+  </Step>
+</Steps>
+
+## Next
+
+- [Project layout and `crow.jsonc`](/docs/start/project-layout) — understand every file in your project and how `crow.jsonc` drives both the CLI and Gradle.
+- [Components run once](/docs/concepts/components) — learn how `@Ui` functions execute and why they never re-run.

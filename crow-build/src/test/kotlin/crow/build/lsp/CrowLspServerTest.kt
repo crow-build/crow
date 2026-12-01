@@ -1,0 +1,597 @@
+package crow.build.lsp
+
+import crow.build.android.K2BuildCompiler
+import crow.codegen.manifest.ConfigNode
+import crow.codegen.manifest.JsoncParser
+import crow.codegen.manifest.toCanonicalJson
+import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
+import java.io.File
+import java.nio.charset.StandardCharsets
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
+import kotlin.test.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+
+class CrowLspServerTest {
+
+    @get:Rule val tmp: TemporaryFolder = TemporaryFolder()
+
+    private fun frame(obj: ConfigNode.ObjectNode): ByteArray {
+        val body = obj.toCanonicalJson().toByteArray(StandardCharsets.UTF_8)
+        val header = "Content-Length: ${body.size}\r\n\r\n".toByteArray(StandardCharsets.US_ASCII)
+        return header + body
+    }
+
+    private fun parseFrames(bytes: ByteArray): List<ConfigNode.ObjectNode> {
+        val out = ArrayList<ConfigNode.ObjectNode>()
+        var pos = 0
+        while (pos < bytes.size) {
+            val headerEnd = indexOfHeaderEnd(bytes, pos)
+            if (headerEnd < 0) break
+            val headerStr = String(bytes, pos, headerEnd - pos, StandardCharsets.US_ASCII)
+            val lenLine = headerStr.lines().first { it.lowercase().startsWith("content-length:") }
+            val contentLen = lenLine.substringAfter(":").trim().toInt()
+            val bodyStart = headerEnd + 4
+            val bodyStr = String(bytes, bodyStart, contentLen, StandardCharsets.UTF_8)
+            out.add(JsoncParser.parseObject(bodyStr, "lsp-response"))
+            pos = bodyStart + contentLen
+        }
+        return out
+    }
+
+    private fun indexOfHeaderEnd(bytes: ByteArray, start: Int): Int {
+        for (i in start..bytes.size - 4) {
+            if (
+                bytes[i] == '\r'.code.toByte() &&
+                    bytes[i + 1] == '\n'.code.toByte() &&
+                    bytes[i + 2] == '\r'.code.toByte() &&
+                    bytes[i + 3] == '\n'.code.toByte()
+            ) {
+                return i
+            }
+        }
+        return -1
+    }
+
+    private fun obj(vararg pairs: Pair<String, ConfigNode>): ConfigNode.ObjectNode =
+        ConfigNode.ObjectNode(linkedMapOf(*pairs))
+
+    private fun buildInput(vararg messages: ConfigNode.ObjectNode): ByteArray {
+        val baos = ByteArrayOutputStream()
+        for (m in messages) baos.write(frame(m))
+        return baos.toByteArray()
+    }
+
+    @Test
+    fun initializeCapabilitiesShutdownAndExitCodes() {
+        val projectDir = tmp.newFolder("lsp-lifecycle")
+        val input =
+            buildInput(
+                obj(
+                    "id" to ConfigNode.IntNode(1L),
+                    "jsonrpc" to ConfigNode.StringNode("2.0"),
+                    "method" to ConfigNode.StringNode("initialize"),
+                    "params" to
+                        obj("rootUri" to ConfigNode.StringNode(projectDir.toURI().toString())),
+                ),
+                obj(
+                    "jsonrpc" to ConfigNode.StringNode("2.0"),
+                    "method" to ConfigNode.StringNode("initialized"),
+                    "params" to obj(),
+                ),
+                obj(
+                    "id" to ConfigNode.IntNode(2L),
+                    "jsonrpc" to ConfigNode.StringNode("2.0"),
+                    "method" to ConfigNode.StringNode("unknown/method"),
+                    "params" to obj(),
+                ),
+                obj(
+                    "id" to ConfigNode.IntNode(3L),
+                    "jsonrpc" to ConfigNode.StringNode("2.0"),
+                    "method" to ConfigNode.StringNode("shutdown"),
+                ),
+                obj(
+                    "jsonrpc" to ConfigNode.StringNode("2.0"),
+                    "method" to ConfigNode.StringNode("exit"),
+                ),
+            )
+        val outBytes = ByteArrayOutputStream()
+        val exitCode =
+            CrowLspServer(defaultWorkspaceDir = projectDir).use { server ->
+                server.serve(ByteArrayInputStream(input), outBytes)
+            }
+        assertEquals(0, exitCode)
+        val frames = parseFrames(outBytes.toByteArray())
+        assertEquals(3, frames.size, "Notifications must not produce responses; got $frames")
+
+        val initResult = frames[0].entries["result"] as ConfigNode.ObjectNode
+        val caps = initResult.entries["capabilities"] as ConfigNode.ObjectNode
+        assertTrue((caps.entries["hoverProvider"] as ConfigNode.BoolNode).value)
+        assertTrue((caps.entries["definitionProvider"] as ConfigNode.BoolNode).value)
+        assertNotNull(caps.entries["completionProvider"])
+        assertNotNull(caps.entries["codeActionProvider"])
+
+        val unknownErr = frames[1].entries["error"] as ConfigNode.ObjectNode
+        assertEquals(-32601L, (unknownErr.entries["code"] as ConfigNode.IntNode).value)
+
+        assertTrue(frames[2].entries["result"] is ConfigNode.NullNode)
+
+        // Exit without shutdown returns 1.
+        val ungracefulInput =
+            buildInput(
+                obj(
+                    "jsonrpc" to ConfigNode.StringNode("2.0"),
+                    "method" to ConfigNode.StringNode("exit"),
+                )
+            )
+        val ungracefulCode =
+            CrowLspServer(defaultWorkspaceDir = projectDir).use {
+                it.serve(ByteArrayInputStream(ungracefulInput), ByteArrayOutputStream())
+            }
+        assertEquals(1, ungracefulCode)
+    }
+
+    @Test
+    fun liveDiagnosticsDetectCR1001AndCodeActionFixesItWithoutMutatingDisk() {
+        val projectDir = tmp.newFolder("lsp-diag-project")
+        val srcDir = File(projectDir, "src").apply { mkdirs() }
+        val screenFile = File(srcDir, "CounterScreen.kt")
+        val diskCleanSource =
+            """
+            package com.example.lsp
+
+            import crow.runtime.Ui
+            import crow.signals.getValue
+            import crow.signals.provideDelegate
+            import crow.signals.signal
+
+            @Ui
+            fun CounterScreen() {
+                val count = signal(0)
+                val doubled by { count.value * 2 }
+                println(doubled)
+            }
+            """
+                .trimIndent()
+        screenFile.writeText(diskCleanSource)
+        val docUri = screenFile.canonicalFile.toURI().toString()
+
+        // Unsaved overlay introduces CR1001 (`val doubled = count.value * 2` on 0-based line 10).
+        val unsavedBadSource =
+            """
+            package com.example.lsp
+
+            import crow.runtime.Ui
+            import crow.signals.getValue
+            import crow.signals.provideDelegate
+            import crow.signals.signal
+
+            @Ui
+            fun CounterScreen() {
+                val count = signal(0)
+                val doubled = count.value * 2
+                println(doubled)
+            }
+            """
+                .trimIndent()
+
+        val testClasspath =
+            System.getProperty("java.class.path")
+                .split(File.pathSeparator)
+                .filter { it.isNotBlank() }
+                .map(::File)
+        val pluginJar = K2BuildCompiler.findCrowCompilerPluginJar()
+        assertNotNull(pluginJar, "crow-compiler plugin JAR must be discoverable in tests")
+
+        val input =
+            buildInput(
+                obj(
+                    "id" to ConfigNode.IntNode(1L),
+                    "jsonrpc" to ConfigNode.StringNode("2.0"),
+                    "method" to ConfigNode.StringNode("initialize"),
+                    "params" to
+                        obj("rootUri" to ConfigNode.StringNode(projectDir.toURI().toString())),
+                ),
+                obj(
+                    "jsonrpc" to ConfigNode.StringNode("2.0"),
+                    "method" to ConfigNode.StringNode("textDocument/didOpen"),
+                    "params" to
+                        obj(
+                            "textDocument" to
+                                obj(
+                                    "languageId" to ConfigNode.StringNode("kotlin"),
+                                    "text" to ConfigNode.StringNode(unsavedBadSource),
+                                    "uri" to ConfigNode.StringNode(docUri),
+                                    "version" to ConfigNode.IntNode(1L),
+                                )
+                        ),
+                ),
+                obj(
+                    "id" to ConfigNode.IntNode(2L),
+                    "jsonrpc" to ConfigNode.StringNode("2.0"),
+                    "method" to ConfigNode.StringNode("textDocument/codeAction"),
+                    "params" to
+                        obj(
+                            "context" to
+                                obj(
+                                    "diagnostics" to
+                                        ConfigNode.ArrayNode(
+                                            listOf(
+                                                obj(
+                                                    "code" to ConfigNode.StringNode("CR1001"),
+                                                    "message" to
+                                                        ConfigNode.StringNode(
+                                                            "CR1001: stale signal read"
+                                                        ),
+                                                    "range" to
+                                                        obj(
+                                                            "end" to
+                                                                obj(
+                                                                    "character" to
+                                                                        ConfigNode.IntNode(20L),
+                                                                    "line" to
+                                                                        ConfigNode.IntNode(10L),
+                                                                ),
+                                                            "start" to
+                                                                obj(
+                                                                    "character" to
+                                                                        ConfigNode.IntNode(4L),
+                                                                    "line" to
+                                                                        ConfigNode.IntNode(10L),
+                                                                ),
+                                                        ),
+                                                )
+                                            )
+                                        )
+                                ),
+                            "range" to
+                                obj(
+                                    "end" to
+                                        obj(
+                                            "character" to ConfigNode.IntNode(20L),
+                                            "line" to ConfigNode.IntNode(10L),
+                                        ),
+                                    "start" to
+                                        obj(
+                                            "character" to ConfigNode.IntNode(4L),
+                                            "line" to ConfigNode.IntNode(10L),
+                                        ),
+                                ),
+                            "textDocument" to obj("uri" to ConfigNode.StringNode(docUri)),
+                        ),
+                ),
+                obj(
+                    "jsonrpc" to ConfigNode.StringNode("2.0"),
+                    "method" to ConfigNode.StringNode("textDocument/didChange"),
+                    "params" to
+                        obj(
+                            "contentChanges" to
+                                ConfigNode.ArrayNode(
+                                    listOf(obj("text" to ConfigNode.StringNode(diskCleanSource)))
+                                ),
+                            "textDocument" to
+                                obj(
+                                    "uri" to ConfigNode.StringNode(docUri),
+                                    "version" to ConfigNode.IntNode(2L),
+                                ),
+                        ),
+                ),
+                obj(
+                    "id" to ConfigNode.IntNode(3L),
+                    "jsonrpc" to ConfigNode.StringNode("2.0"),
+                    "method" to ConfigNode.StringNode("shutdown"),
+                ),
+                obj(
+                    "jsonrpc" to ConfigNode.StringNode("2.0"),
+                    "method" to ConfigNode.StringNode("exit"),
+                ),
+            )
+
+        val outBytes = ByteArrayOutputStream()
+        val rc =
+            CrowLspServer(
+                    defaultWorkspaceDir = projectDir,
+                    extraClasspath = testClasspath,
+                    crowCompilerPluginJar = pluginJar,
+                    asyncDiagnostics = false,
+                )
+                .use { it.serve(ByteArrayInputStream(input), outBytes) }
+        assertEquals(0, rc)
+
+        // Disk file must never be mutated by overlay analysis.
+        assertEquals(diskCleanSource, screenFile.readText())
+
+        val frames = parseFrames(outBytes.toByteArray())
+        val diagNotifications = frames.filter {
+            (it.entries["method"] as? ConfigNode.StringNode)?.value ==
+                "textDocument/publishDiagnostics"
+        }
+        assertEquals(2, diagNotifications.size)
+
+        val firstDiags =
+            ((diagNotifications[0].entries["params"] as ConfigNode.ObjectNode)
+                    .entries["diagnostics"]
+                    as ConfigNode.ArrayNode)
+                .elements
+        val cr1001 = firstDiags.firstOrNull {
+            ((it as ConfigNode.ObjectNode).entries["code"] as? ConfigNode.StringNode)?.value ==
+                "CR1001"
+        }
+        assertNotNull(cr1001, "Expected CR1001 diagnostic on unsaved overlay; got: $firstDiags")
+
+        // Verify quick-fix CodeAction rewrites `val doubled = count.value * 2` -> `val doubled by {
+        // count.value * 2 }`.
+        val codeActionResp = frames.first { (it.entries["id"] as? ConfigNode.IntNode)?.value == 2L }
+        val actions = (codeActionResp.entries["result"] as ConfigNode.ArrayNode).elements
+        assertTrue(actions.size >= 2, "Expected both 'by { }' and 'untrack { }' quick-fixes")
+        val preferred = actions[0] as ConfigNode.ObjectNode
+        assertTrue((preferred.entries["isPreferred"] as ConfigNode.BoolNode).value)
+        val changes =
+            ((preferred.entries["edit"] as ConfigNode.ObjectNode).entries["changes"]
+                    as ConfigNode.ObjectNode)
+                .entries[docUri]
+                as ConfigNode.ArrayNode
+        val newText =
+            ((changes.elements.first() as ConfigNode.ObjectNode).entries["newText"]
+                    as ConfigNode.StringNode)
+                .value
+        assertEquals("    val doubled by { count.value * 2 }", newText)
+
+        // Second didChange (clean overlay) clears diagnostics.
+        val secondDiags =
+            ((diagNotifications[1].entries["params"] as ConfigNode.ObjectNode)
+                    .entries["diagnostics"]
+                    as ConfigNode.ArrayNode)
+                .elements
+        assertTrue(
+            secondDiags.isEmpty(),
+            "Clean overlay should clear diagnostics, got: $secondDiags",
+        )
+    }
+
+    @Test
+    fun hoverCompletionAndDefinitionResolveCrowPrimitivesComponentsAndRoutes() {
+        val projectDir = tmp.newFolder("lsp-nav-project")
+        val srcDir = File(projectDir, "src").apply { mkdirs() }
+        val routesDir = File(projectDir, "src/routes").apply { mkdirs() }
+        val usersDir = File(routesDir, "users").apply { mkdirs() }
+
+        val settingsRoute =
+            File(routesDir, "settings.kt").apply {
+                writeText(
+                    """
+                    package com.acme.routes
+
+                    import crow.router.Page
+                    import crow.runtime.Ui
+
+                    @Page
+                    @Ui
+                    fun SettingsPage() {}
+                    """
+                        .trimIndent()
+                )
+            }
+        val userDetailRoute =
+            File(usersDir, "_id.kt").apply {
+                writeText(
+                    """
+                    package com.acme.routes.users
+
+                    @Page
+                    @Ui
+                    fun UserDetailPage() {}
+                    """
+                        .trimIndent()
+                )
+            }
+        val badgeFile =
+            File(srcDir, "StatusBadge.kt").apply {
+                writeText(
+                    """
+                    package com.acme
+
+                    @Ui
+                    fun StatusBadge(label: String) {}
+                    """
+                        .trimIndent()
+                )
+            }
+        val mainFile =
+            File(srcDir, "HomeScreen.kt").apply {
+                writeText(
+                    """
+                    package com.acme
+
+                    @Ui
+                    fun HomeScreen() {
+                        val count = signal(0)
+                        StatusBadge("ok")
+                        Link("/settings")
+                        Link("/users/42")
+                        val m = Modifier.
+                        val r = Link("
+                    }
+                    """
+                        .trimIndent()
+                )
+            }
+
+        val mainUri = mainFile.canonicalFile.toURI().toString()
+        val input =
+            buildInput(
+                obj(
+                    "id" to ConfigNode.IntNode(1L),
+                    "jsonrpc" to ConfigNode.StringNode("2.0"),
+                    "method" to ConfigNode.StringNode("initialize"),
+                    "params" to
+                        obj("rootUri" to ConfigNode.StringNode(projectDir.toURI().toString())),
+                ),
+                // Hover on `signal` (line 4, char 18)
+                obj(
+                    "id" to ConfigNode.IntNode(2L),
+                    "jsonrpc" to ConfigNode.StringNode("2.0"),
+                    "method" to ConfigNode.StringNode("textDocument/hover"),
+                    "params" to
+                        obj(
+                            "position" to
+                                obj(
+                                    "character" to ConfigNode.IntNode(18L),
+                                    "line" to ConfigNode.IntNode(4L),
+                                ),
+                            "textDocument" to obj("uri" to ConfigNode.StringNode(mainUri)),
+                        ),
+                ),
+                // Definition on `StatusBadge` (line 5, char 8)
+                obj(
+                    "id" to ConfigNode.IntNode(3L),
+                    "jsonrpc" to ConfigNode.StringNode("2.0"),
+                    "method" to ConfigNode.StringNode("textDocument/definition"),
+                    "params" to
+                        obj(
+                            "position" to
+                                obj(
+                                    "character" to ConfigNode.IntNode(8L),
+                                    "line" to ConfigNode.IntNode(5L),
+                                ),
+                            "textDocument" to obj("uri" to ConfigNode.StringNode(mainUri)),
+                        ),
+                ),
+                // Definition on `"/settings"` (line 6, char 12)
+                obj(
+                    "id" to ConfigNode.IntNode(4L),
+                    "jsonrpc" to ConfigNode.StringNode("2.0"),
+                    "method" to ConfigNode.StringNode("textDocument/definition"),
+                    "params" to
+                        obj(
+                            "position" to
+                                obj(
+                                    "character" to ConfigNode.IntNode(12L),
+                                    "line" to ConfigNode.IntNode(6L),
+                                ),
+                            "textDocument" to obj("uri" to ConfigNode.StringNode(mainUri)),
+                        ),
+                ),
+                // Definition on dynamic route `"/users/42"` (line 7, char 12)
+                obj(
+                    "id" to ConfigNode.IntNode(5L),
+                    "jsonrpc" to ConfigNode.StringNode("2.0"),
+                    "method" to ConfigNode.StringNode("textDocument/definition"),
+                    "params" to
+                        obj(
+                            "position" to
+                                obj(
+                                    "character" to ConfigNode.IntNode(12L),
+                                    "line" to ConfigNode.IntNode(7L),
+                                ),
+                            "textDocument" to obj("uri" to ConfigNode.StringNode(mainUri)),
+                        ),
+                ),
+                // Completion after `Modifier.` (line 8, char 21)
+                obj(
+                    "id" to ConfigNode.IntNode(6L),
+                    "jsonrpc" to ConfigNode.StringNode("2.0"),
+                    "method" to ConfigNode.StringNode("textDocument/completion"),
+                    "params" to
+                        obj(
+                            "position" to
+                                obj(
+                                    "character" to ConfigNode.IntNode(21L),
+                                    "line" to ConfigNode.IntNode(8L),
+                                ),
+                            "textDocument" to obj("uri" to ConfigNode.StringNode(mainUri)),
+                        ),
+                ),
+                // Completion inside `Link("` (line 9, char 18)
+                obj(
+                    "id" to ConfigNode.IntNode(7L),
+                    "jsonrpc" to ConfigNode.StringNode("2.0"),
+                    "method" to ConfigNode.StringNode("textDocument/completion"),
+                    "params" to
+                        obj(
+                            "position" to
+                                obj(
+                                    "character" to ConfigNode.IntNode(18L),
+                                    "line" to ConfigNode.IntNode(9L),
+                                ),
+                            "textDocument" to obj("uri" to ConfigNode.StringNode(mainUri)),
+                        ),
+                ),
+                obj(
+                    "id" to ConfigNode.IntNode(8L),
+                    "jsonrpc" to ConfigNode.StringNode("2.0"),
+                    "method" to ConfigNode.StringNode("shutdown"),
+                ),
+                obj(
+                    "jsonrpc" to ConfigNode.StringNode("2.0"),
+                    "method" to ConfigNode.StringNode("exit"),
+                ),
+            )
+
+        val outBytes = ByteArrayOutputStream()
+        val rc =
+            CrowLspServer(defaultWorkspaceDir = projectDir).use {
+                it.serve(ByteArrayInputStream(input), outBytes)
+            }
+        assertEquals(0, rc)
+
+        val byId =
+            parseFrames(outBytes.toByteArray()).associateBy {
+                (it.entries["id"] as? ConfigNode.IntNode)?.value
+            }
+
+        val hoverVal =
+            ((byId[2L]!!.entries["result"] as ConfigNode.ObjectNode).entries["contents"]
+                    as ConfigNode.ObjectNode)
+                .entries["value"]
+                as ConfigNode.StringNode
+        assertTrue("signal(initial)" in hoverVal.value)
+
+        val badgeLoc = byId[3L]!!.entries["result"] as ConfigNode.ObjectNode
+        assertEquals(
+            badgeFile.canonicalFile.toURI().toString(),
+            (badgeLoc.entries["uri"] as ConfigNode.StringNode).value,
+        )
+
+        val settingsLoc = byId[4L]!!.entries["result"] as ConfigNode.ObjectNode
+        assertEquals(
+            settingsRoute.canonicalFile.toURI().toString(),
+            (settingsLoc.entries["uri"] as ConfigNode.StringNode).value,
+        )
+
+        val userLoc = byId[5L]!!.entries["result"] as ConfigNode.ObjectNode
+        assertEquals(
+            userDetailRoute.canonicalFile.toURI().toString(),
+            (userLoc.entries["uri"] as ConfigNode.StringNode).value,
+        )
+
+        val modLabels =
+            ((byId[6L]!!.entries["result"] as ConfigNode.ObjectNode).entries["items"]
+                    as ConfigNode.ArrayNode)
+                .elements
+                .map {
+                    ((it as ConfigNode.ObjectNode).entries["label"] as ConfigNode.StringNode).value
+                }
+        assertTrue(
+            "glass" in modLabels && "animateBounds" in modLabels,
+            "Expected Modifier completions, got $modLabels",
+        )
+
+        val routeLabels =
+            ((byId[7L]!!.entries["result"] as ConfigNode.ObjectNode).entries["items"]
+                    as ConfigNode.ArrayNode)
+                .elements
+                .map {
+                    ((it as ConfigNode.ObjectNode).entries["label"] as ConfigNode.StringNode).value
+                }
+        assertTrue(
+            "/settings" in routeLabels && "/users/:id" in routeLabels,
+            "Expected route completions, got $routeLabels",
+        )
+        assertFalse(routeLabels.isEmpty())
+    }
+}

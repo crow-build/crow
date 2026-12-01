@@ -1,0 +1,4 @@
+{"type":"apk","flavor":"kyant","apkBytes":909290}
+{"type":"startup","flavor":"kyant","run":1,"totalTimeMs":869}
+{"type":"startup","flavor":"kyant","run":2,"totalTimeMs":928}
+{"type":"scroll","flavor":"kyant","run":1,"frameMetrics":{"flavor":"kyant","frames":82,"janky16ms":82,"totalP50Ms":132.59,"totalP90Ms":207.69,"totalP99Ms":374.99,"uiP50Ms":1.16,"uiP90Ms":2.60,"rtP50Ms":57.63,"rtP90Ms":75.52},"gfxFrames":84,"gfxJanky":84,"gfxP50Ms":101,"gfxP90Ms":150,"gfxP99Ms":300}

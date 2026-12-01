@@ -1,0 +1,131 @@
+---
+title: "Media playback"
+description: "Play audio and video and integrate Android MediaSession controls on Crow signals with crow-media."
+---
+
+Play audio and video backed by AndroidX Media3 / ExoPlayer while reading playback position, buffering, tracks, subtitles, and queue state as Crow signals with `crow-media`.
+
+`crow-media` wraps Media3 with a signal-first `CrowPlayer` interface, a process-scoped `CrowMediaRuntime` registry for background audio and lock-screen controls, unstyled video surfaces and gestures, and a deterministic `TestCrowPlayer` for tests.
+
+## Enabling background audio and Picture-in-Picture
+
+Add `crow-media` to `crow.jsonc` and opt into background audio or Picture-in-Picture under `android.media`:
+
+```jsonc title="crow.jsonc"
+{
+  "android": {
+    "media": {
+      "backgroundAudio": true,
+      "pictureInPicture": true
+    }
+  },
+  "dependencies": {
+    "crow-media": "bom"
+  }
+}
+```
+
+When `backgroundAudio` is `true`, Crow adds `FOREGROUND_SERVICE` and `FOREGROUND_SERVICE_MEDIA_PLAYBACK` permissions and registers `crow.media.CrowMediaSessionService` in the generated manifest automatically. When `pictureInPicture` is `true`, Crow sets `android:supportsPictureInPicture="true"` on the generated activity.
+
+## Obtaining a `CrowPlayer` and binding playback signals
+
+Call `rememberMediaPlayer(key = "main")` inside a `@Ui` function to obtain a process-scoped `CrowPlayer` stored on `ProcessHost` via `MediaProcessKey`. Because it lives in `CrowMediaRuntime` on `ProcessHost`, playback survives activity recreation and route transitions, and `CrowMediaSessionService` shares the exact same player instance without static singletons.
+
+Every playback property on `CrowPlayer` is a tracked `Read<T>` signal (`isPlaying`, `playbackState`, `positionMs`, `bufferedPositionMs`, `durationMs`, `currentItem`, `queue`, `currentQueueIndex`, `playbackSpeed`, `volume`, `isMuted`, `videoSize`, `tracks`, `cues`, `chapters`):
+
+```kotlin
+import crow.media.CrowPlayer // hide
+import crow.media.MediaItem // hide
+import crow.media.PlaybackState // hide
+import crow.media.formatMediaTime // hide
+import crow.media.rememberMediaPlayer // hide
+import crow.runtime.Ui // hide
+import crow.ui.Column // hide
+import crow.ui.Modifier // hide
+import crow.ui.Text // hide
+import crow.ui.clickable // hide
+@Ui fun AudioBar(track: MediaItem) {
+    val player: CrowPlayer = rememberMediaPlayer(key = "audio")
+
+    Column {
+        Text(player.currentItem.value?.title ?: track.title)
+        Text(
+            "${formatMediaTime(player.positionMs.value)} / ${formatMediaTime(player.durationMs.value)}"
+        )
+        Text(
+            text = when (player.playbackState.value) {
+                PlaybackState.Buffering -> "Buffering..."
+                is PlaybackState.Error -> "Playback error"
+                else -> if (player.isPlaying.value) "Pause" else "Play"
+            },
+            modifier = Modifier.clickable {
+                if (player.currentItem.value == null) {
+                    player.setMediaItem(track)
+                    player.play()
+                } else {
+                    player.togglePlayPause()
+                }
+            },
+        )
+    }
+}
+```
+
+For playlists, use `player.setQueue(items, startIndex = 0, startPositionMs = 0L)`, `skipToNext()`, and `skipToPrevious()`.
+
+## Video surface, subtitles, controls, and fullscreen
+
+Compose video playback from four focused building blocks in `crow.media`:
+
+- `VideoSurface(player, modifier, surfaceType = VideoSurfaceType.Surface, contentScale = VideoContentScale.Fit)` — attaches a native Android `SurfaceView` (preferred for DRM and HDR) or `TextureView` (for transforms/clipping inside scrolling lists).
+- `SubtitleOverlay(player)` — renders live `player.cues` with customizable `SubtitleStyle`.
+- `VideoGestures(player, modifier, state)` — handles double-tap seek, horizontal scrub with chapter snapping, vertical brightness/volume drags, and pinch-to-fit/crop.
+- `rememberPlayerControlsScope(player)` + `PlayerControlsOverlay` and `FullscreenVideoOverlay` — manage auto-hiding controls, scrub preview state, orientation locks, and Picture-in-Picture entry (`controls.enterPictureInPicture()`).
+
+```kotlin
+import crow.media.CrowPlayer // hide
+import crow.media.SubtitleOverlay // hide
+import crow.media.VideoContentScale // hide
+import crow.media.VideoSurface // hide
+import crow.media.VideoSurfaceType // hide
+import crow.media.rememberMediaPlayer // hide
+import crow.runtime.Ui // hide
+import crow.ui.Box // hide
+import crow.ui.Modifier // hide
+import crow.ui.fillMaxSize // hide
+@Ui fun VideoPlayerView() {
+    val player: CrowPlayer = rememberMediaPlayer(key = "video")
+
+    Box(Modifier.fillMaxSize()) {
+        VideoSurface(
+            player = player,
+            modifier = Modifier.fillMaxSize(),
+            surfaceType = VideoSurfaceType.Surface,
+            contentScale = VideoContentScale.Fit,
+        )
+        SubtitleOverlay(player = player, modifier = Modifier.fillMaxSize())
+    }
+}
+```
+
+## Testing with `TestCrowPlayer`
+
+`TestCrowPlayer` implements `CrowPlayer` in memory with zero ExoPlayer or codec setup. Pre-register it in `CrowMediaRuntime` on `TestProcessHost` (under `MediaProcessKey`), or pass it directly to player UI components:
+
+```kotlin
+import crow.media.MediaItem // hide
+import crow.media.TestCrowPlayer // hide
+fun testSeekAndAdvance(): Long {
+    val player = TestCrowPlayer()
+    player.setMediaItem(MediaItem(id = "ep1", uri = "https://example.com/ep1.mp3", title = "Episode 1"))
+    player.setDurationMs(120_000L)
+    player.play()
+    player.advanceBy(15_000L)
+    return player.positionMs.value
+}
+```
+
+## Next
+
+- Schedule notifications, background jobs, alarms, and foreground tasks in [System services](/docs/app/system).
+- Test video and audio UI headlessly in [UI tests](/docs/tools/ui-tests).

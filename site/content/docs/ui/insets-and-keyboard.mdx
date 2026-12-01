@@ -1,0 +1,182 @@
+---
+title: "Window insets and the keyboard"
+description: "Handle edge-to-edge system bars, cutout insets, and 1:1 IME animations with windowInsets()."
+---
+
+By the end of this guide, you will be able to draw edge-to-edge behind system bars, pad layouts and scroll containers for system bars and display cutouts, switch system bar icon contrast per screen, and drive 1:1 keyboard animations with `windowInsets()`.
+
+## Edge-to-edge windows
+
+Crow apps draw edge-to-edge behind transparent status and navigation bars so scrims, sheets, and scrolling lists extend to the screen edges.
+
+Apps using `@CrowApp` (`CrowActivity`) configure edge-to-edge automatically. If you host Crow inside a custom `Activity`, call [`Activity.enableEdgeToEdge()`](/api/crow-ui/crow.ui/enable-edge-to-edge.html) on the main thread in `onCreate` before `setContentView`. It configures transparent bars, cutout layout modes (`LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS` on API 30+, `SHORT_EDGES` on API 28–29), and initial bar icon contrast from the system night mode.
+
+## Inset padding modifiers
+
+The simplest way to keep content clear of system chrome is with the inset padding modifiers. Each reads the current insets synchronously at mount and updates only that node in the layout phase when insets change (rotation, bar visibility, or keyboard animation).
+
+| Modifier | Inset type | Typical use |
+|---|---|---|
+| [`Modifier.safeDrawingPadding()`](/api/crow-ui/crow.ui/safe-drawing-padding.html) | `SystemBars or Ime or DisplayCutout` | Standalone screen with no edge-to-edge scroll |
+| [`Modifier.systemBarsPadding()`](/api/crow-ui/crow.ui/system-bars-padding.html) | `StatusBars or NavigationBars` | Full-screen content that handles IME separately |
+| [`Modifier.statusBarsPadding()`](/api/crow-ui/crow.ui/status-bars-padding.html) | `StatusBars` | Top app bars whose background extends behind the status bar |
+| [`Modifier.navigationBarsPadding()`](/api/crow-ui/crow.ui/navigation-bars-padding.html) | `NavigationBars` | Bottom bars and sheets |
+| [`Modifier.imePadding()`](/api/crow-ui/crow.ui/ime-padding.html) | `Ime` | Chat composer bars and bottom action rows |
+| [`Modifier.windowInsetsPadding(type)`](/api/crow-ui/crow.ui/window-insets-padding.html) | Any [`WindowInsetsType`](/api/crow-ui/crow.ui/-window-insets-type/index.html) union | Custom combinations like `StatusBars or DisplayCutout` |
+
+Place inset padding **after** `.background(...)` when the background should bleed behind the system bar, and **before** `.background(...)` when the entire surface should sit inside the safe area.
+
+```kotlin title="EdgeToEdgeHeader.kt"
+import crow.runtime.Ui // hide
+import crow.ui.* // hide
+
+@Ui
+fun EdgeToEdgeHeader(title: String) {
+    Column(Modifier.fillMaxSize()) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(0xFF111827.toInt())
+                .windowInsetsPadding(WindowInsetsType.StatusBars or WindowInsetsType.DisplayCutout)
+                .padding(horizontal = 16.dp, vertical = 14.dp),
+        ) {
+            Text(title, color = 0xFFFFFFFF.toInt(), fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
+        }
+        Box(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .padding(16.dp),
+        ) {
+            Text("Content stays inside the safe area.")
+        }
+    }
+}
+```
+
+Available [`WindowInsetsType`](/api/crow-ui/crow.ui/-window-insets-type/index.html) flags are `StatusBars`, `NavigationBars`, `Ime`, `DisplayCutout`, `SystemGestures`, plus the unions `SystemBars` (`StatusBars or NavigationBars`) and `SafeDrawing` (`SystemBars or Ime or DisplayCutout`). Combine any flags with `or`; querying a combined type returns the maximum inset across its constituent kinds on each edge.
+
+## Scrollable content padding with `asPaddingValues`
+
+For scrollable lists, apply insets to `contentPadding` rather than padding the container itself so items scroll cleanly behind transparent bars while resting inside the safe area at the top and bottom.
+
+Call [`windowInsets()`](/api/crow-ui/crow.ui/window-insets.html) at mount to get the host's [`WindowInsetsState`](/api/crow-ui/crow.ui/-window-insets-state/index.html), then call `asPaddingValues(type)`. It converts pixels to `Dp` using the host density, maps physical left/right insets to logical `start`/`end` for RTL, and stays live when combined with `+`.
+
+```kotlin title="EdgeToEdgeFeed.kt"
+import crow.runtime.Ui // hide
+import crow.ui.* // hide
+
+@Ui
+fun EdgeToEdgeFeed(items: List<String>) {
+    val insets = windowInsets()
+    LazyColumn(
+        items = items,
+        key = { it },
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = insets.asPaddingValues(WindowInsetsType.SystemBars) +
+            PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+    ) { item ->
+        Text(item, modifier = Modifier.padding(vertical = 10.dp))
+    }
+}
+```
+
+## 1:1 IME keyboard animations
+
+On Android 11 (API 30) and later, Crow hooks `WindowInsetsAnimation` directly into [`WindowInsetsState`](/api/crow-ui/crow.ui/-window-insets-state/index.html). Every property is backed by `Lane.Immediate` signals:
+
+- `insets.bottom(WindowInsetsType.Ime)` — live keyboard height in pixels on every animation frame.
+- `insets.isImeVisible` — `true` while the IME bottom inset is greater than `0`.
+- `insets.isImeAnimating` — `true` while the keyboard animation is in flight.
+- `insets.imeAnimationProgress` — `0f..1f` interpolation progress (`1f` when settled visible, `0f` when settled hidden).
+
+To move a floating composer or action bar with the keyboard without re-laying out the screen every frame, read `insets.bottom(WindowInsetsType.Ime)` inside `Modifier.offset { }`, or use `Modifier.imePadding()` when the list above should shrink as the keyboard rises.
+
+```kotlin title="ChatComposerBar.kt"
+import crow.runtime.TextState // hide
+import crow.runtime.Ui // hide
+import crow.ui.* // hide
+
+@Ui
+fun ChatComposerBar(onSend: (String) -> Unit) {
+    val insets = windowInsets()
+    val draft = TextState()
+    val focus = focusController()
+
+    Column(Modifier.fillMaxSize()) {
+        Box(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth()
+                .statusBarsPadding()
+                .padding(16.dp),
+        ) {
+            Text(if (insets.isImeVisible) "Keyboard open" else "Keyboard closed")
+        }
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(0xFFF3F4F6.toInt())
+                .windowInsetsPadding(WindowInsetsType.NavigationBars or WindowInsetsType.Ime)
+                .padding(horizontal = 12.dp, vertical = 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            TextField(
+                state = draft,
+                modifier = Modifier.weight(1f),
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
+                onImeAction = {
+                    val text = draft.text.trim()
+                    if (text.isNotEmpty()) {
+                        onSend(text)
+                        draft.setText("")
+                        focus.clearFocus()
+                    }
+                    true
+                },
+                placeholder = { Text("Message…") },
+            )
+        }
+    }
+}
+```
+
+<Callout type="warn">
+On API 26–29, Android does not report `WindowInsetsType.Ime` separately from `NavigationBars` and does not dispatch `WindowInsetsAnimation`. `WindowInsetsState` still updates when the system window insets change, and `safeDrawingPadding()` / `navigationBarsPadding()` cover the bottom inset on those versions.
+</Callout>
+
+## Controlling system bar icons with `SystemBars`
+
+Use [`SystemBars`](/api/crow-ui/crow.ui/-system-bars.html) inside any screen or overlay to declare status and navigation bar icon contrast and visibility. Registrations are owner-scoped and ordered by overlay layer: a dark modal sheet calling `SystemBars(darkIcons = false)` switches icons to light while open and restores the underlying screen's contrast automatically when it closes or becomes dormant.
+
+```kotlin title="DarkPlayerScreen.kt"
+import crow.runtime.SystemBarStyle // hide
+import crow.runtime.Ui // hide
+import crow.ui.* // hide
+
+@Ui
+fun DarkPlayerScreen(immersive: Boolean) {
+    SystemBars(
+        statusBar = { SystemBarStyle(darkIcons = false, visible = !immersive) },
+        navigationBar = { SystemBarStyle(darkIcons = false, visible = !immersive) },
+    )
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(0xFF09090B.toInt())
+            .safeDrawingPadding(),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text("Now playing", color = 0xFFFFFFFF.toInt())
+    }
+}
+```
+
+For uniform settings across both bars, use the shorthand `SystemBars(darkIcons = !isDark, visible = true)` — both parameters are live props and update the window in place when a theme signal flips.
+
+## Next
+
+- Build virtualized scrolling feeds, sticky headers, and carousels in [Lists, grids and pagers](/docs/ui/lists-and-pagers).
+- Configure IME options, focus, and keyboard dismissal in [Text and input](/docs/ui/text-and-input).

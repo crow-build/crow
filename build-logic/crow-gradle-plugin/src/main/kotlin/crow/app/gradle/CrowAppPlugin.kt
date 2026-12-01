@@ -1,0 +1,1286 @@
+package crow.app.gradle
+
+import com.android.build.api.dsl.ApplicationExtension
+import com.android.build.api.variant.ApplicationAndroidComponentsExtension
+import crow.codegen.app.CrowBackupResources
+import crow.codegen.app.CrowThemeConfig
+import crow.codegen.app.CrowThemeResources
+import crow.codegen.app.buildSourceManifestOverlayModel
+import crow.codegen.app.checkSourceManifestTheme
+import crow.codegen.app.renderCrowManifest
+import crow.codegen.manifest.AndroidBackupConfig
+import crow.codegen.manifest.CrowToolchainConfig
+import crow.codegen.manifest.LoadedManifest
+import crow.codegen.manifest.ManifestLoader
+import crow.codegen.manifest.ManifestParseException
+import crow.codegen.manifest.ManifestValidationException
+import crow.routes.gradle.RoutesExtension
+import java.io.File
+import org.gradle.api.Action
+import org.gradle.api.DefaultTask
+import org.gradle.api.GradleException
+import org.gradle.api.JavaVersion
+import org.gradle.api.Plugin
+import org.gradle.api.Project
+import org.gradle.api.artifacts.ExternalModuleDependency
+import org.gradle.api.artifacts.ModuleDependency
+import org.gradle.api.artifacts.ProjectDependency
+import org.gradle.api.file.DirectoryProperty
+import org.gradle.api.file.RegularFileProperty
+import org.gradle.api.provider.ListProperty
+import org.gradle.api.provider.Property
+import org.gradle.api.tasks.CacheableTask
+import org.gradle.api.tasks.Input
+import org.gradle.api.tasks.InputDirectory
+import org.gradle.api.tasks.InputFile
+import org.gradle.api.tasks.Optional
+import org.gradle.api.tasks.OutputDirectory
+import org.gradle.api.tasks.OutputFile
+import org.gradle.api.tasks.PathSensitive
+import org.gradle.api.tasks.PathSensitivity
+import org.gradle.api.tasks.TaskAction
+import org.jetbrains.kotlin.gradle.dsl.KotlinBaseExtension
+import org.jetbrains.kotlin.gradle.plugin.KotlinBasePlugin
+import org.jetbrains.kotlin.gradle.plugin.getKotlinPluginVersion
+import org.jetbrains.kotlin.gradle.tasks.KotlinJvmCompile
+
+/**
+ * Gradle plugin for Crow Android applications (`docs/proposal/BUILD-PATHS.md §3`,
+ * `docs/proposal/APP-HOST.md §6`, `docs/proposal/APP-PROCESS.md §6`).
+ *
+ * When a `crow.jsonc` (or `crow.toml`) manifest exists in the project directory, `crow.app` treats
+ * it as the single source of truth and configures AGP, dependencies, the Crow compiler plugin,
+ * permissions, routes, and Material Symbols font subsetting from it — failing the build if any
+ * manifest-owned setting is also set in `build.gradle.kts`.
+ *
+ * Notes on manifest-driven defaults and conflict detection:
+ * - `android.testOptions.unitTests.isIncludeAndroidResources` is enabled automatically (`true`) for
+ *   every manifest app so Robolectric (`crow-ui-test`) unit tests work without extra Gradle
+ *   boilerplate, even though `crow.jsonc` does not expose a knob for it.
+ * - `android.buildTypes.release` defaults to R8 code shrinking (`isMinifyEnabled = true`), resource
+ *   shrinking (`isShrinkResources = true`), and `proguard-android-optimize.txt` (plus any
+ *   `android.proguardFiles` listed in `crow.jsonc`). Build scripts can still override those flags
+ *   or add extra ProGuard files inside `android { buildTypes { release { ... } } }`.
+ * - Release signing follows a fixed convention for manifest apps: credentials are read from
+ *   environment variables (`CROW_RELEASE_STORE_FILE`, `CROW_RELEASE_STORE_PASSWORD`,
+ *   `CROW_RELEASE_KEY_ALIAS`, `CROW_RELEASE_KEY_PASSWORD`, winning per field) or a gitignored
+ *   `keystore.properties` in the app module directory (`storeFile`, `storePassword`, `keyAlias`,
+ *   `keyPassword`). Setting `android.buildTypes.release.signingConfig` directly in
+ *   `build.gradle.kts` opts out. Debug builds and unit tests work without signing secrets; release
+ *   bundling/packaging tasks fail with a clear error if secrets are missing (never falling back to
+ *   the debug keystore).
+ * - `android.compileOptions` (`sourceCompatibility` / `targetCompatibility`) is applied from
+ *   `crow.jvmTarget` when the plugin applies and verified against the finalized AGP values before
+ *   variant tasks run; if `build.gradle.kts` sets a different `JavaVersion`, the build fails naming
+ *   both files. Because AGP does not distinguish an explicit assignment of the same version from
+ *   the pre-applied value, a duplicate `compileOptions` entry with the *same* `JavaVersion` cannot
+ *   be detected.
+ *
+ * Also scans `src/main/kotlin` at build time and generates `@CrowApp` / `@CrowApplication` entry
+ * points and a merged `AndroidManifest.xml` overlay.
+ *
+ * ```kotlin
+ * plugins { id("build.crow.app") }
+ * ```
+ */
+public class CrowAppPlugin : Plugin<Project> {
+    override fun apply(project: Project) {
+        applyWithKotlinVersionProvider(project, ::detectProjectKotlinPluginVersion)
+    }
+
+    internal fun applyWithKotlinVersionProvider(
+        project: Project,
+        kotlinVersionProvider: (Project) -> String?,
+    ) {
+        val pinnedKotlinVersion = CrowToolchainConfig().kotlinVersion
+        checkKotlinPluginVersionCompatibility(
+            detectedVersion = kotlinVersionProvider(project),
+            pinnedVersion = pinnedKotlinVersion,
+        )
+        project.plugins.withType(KotlinBasePlugin::class.java).configureEach {
+            checkKotlinPluginVersionCompatibility(
+                detectedVersion = pluginVersion,
+                pinnedVersion = pinnedKotlinVersion,
+            )
+        }
+
+        val loadedManifest: LoadedManifest? =
+            try {
+                val manifestFile = ManifestLoader.findManifestFile(project.projectDir)
+                manifestFile?.let { ManifestLoader.loadFile(it) }
+            } catch (e: ManifestParseException) {
+                throw GradleException(
+                    "Failed to parse Crow manifest in ${project.projectDir}: ${e.message}",
+                    e,
+                )
+            } catch (e: ManifestValidationException) {
+                throw GradleException(
+                    "Invalid Crow manifest in ${project.projectDir}:\n${e.message}",
+                    e,
+                )
+            }
+
+        val crowGroup = project.providers.gradleProperty("crow.group").orElse("build.crow").get()
+        val manifestPlan: CrowManifestGradlePlan? = loadedManifest?.let { loaded ->
+            buildManifestGradlePlan(
+                loaded = loaded,
+                crowGroup = crowGroup,
+                hasSiblingProject = { path -> project.rootProject.findProject(path) != null },
+            )
+        }
+
+        val mediaExtension =
+            project.extensions.create("crowMedia", CrowMediaManifestExtension::class.java)
+        val systemExtension =
+            project.extensions.create("crowSystem", CrowSystemManifestExtension::class.java)
+        val splashExtension = project.objects.newInstance(CrowSplashManifestExtension::class.java)
+        val extension =
+            project.extensions.create(
+                "crowApp",
+                CrowAppExtension::class.java,
+                mediaExtension,
+                systemExtension,
+                splashExtension,
+            )
+
+        if (manifestPlan != null) {
+            // Leave manifest-owned properties unset during build.gradle.kts evaluation so any
+            // duplicate assignment in build.gradle.kts is detected reliably in finalizeDsl.
+            systemExtension.foregroundTypes.unsetConvention()
+            extension.sourceDir.convention(project.layout.projectDirectory.dir("src/main/kotlin"))
+            extension.permissions.unsetConvention()
+            extension.configureIde.convention(true)
+        } else {
+            mediaExtension.backgroundAudio.convention(false)
+            mediaExtension.pictureInPicture.convention(false)
+            systemExtension.exactAlarms.convention(false)
+            systemExtension.foregroundTypes.convention(emptyList())
+            splashExtension.enabled.convention(false)
+            extension.sourceDir.convention(project.layout.projectDirectory.dir("src/main/kotlin"))
+            extension.theme.convention(CrowThemeResources.THEME)
+            extension.background.convention(CrowThemeResources.DEFAULT_BACKGROUND)
+            extension.supportsRtl.convention(true)
+            extension.allowBackup.convention(false)
+            extension.permissions.convention(emptyList())
+            extension.configureIde.convention(true)
+        }
+
+        var routesAppliedByBuildScript = project.plugins.hasPlugin("build.crow.routes")
+        var applyingRoutesFromManifest = false
+        project.plugins.withId("build.crow.routes") {
+            if (!applyingRoutesFromManifest) {
+                routesAppliedByBuildScript = true
+            }
+        }
+
+        if (manifestPlan != null) {
+            if (!project.plugins.hasPlugin("com.android.application")) {
+                project.plugins.apply("com.android.application")
+            }
+            if (manifestPlan.subsetSymbolFonts) {
+                val symbolFontsScript = project.rootProject.file("gradle/symbol-fonts.gradle.kts")
+                if (
+                    symbolFontsScript.isFile && project.extensions.findByName("symbolFonts") == null
+                ) {
+                    project.apply(mapOf("from" to symbolFontsScript))
+                }
+            }
+        }
+
+        // Register com.android.application callbacks BEFORE applying crow.routes so CrowAppPlugin's
+        // finalizeDsl always runs before RoutesPlugin's finalizeDsl.
+        project.plugins.withId("com.android.application") {
+            val androidDsl = project.extensions.getByType(ApplicationExtension::class.java)
+            if (manifestPlan != null) {
+                // Apply jvmTarget early so any conflicting compileOptions assignment in
+                // build.gradle.kts overrides it and is caught once AGP finalizes CompileOptions.
+                val javaVer = JavaVersion.toVersion(manifestPlan.jvmTarget)
+                androidDsl.compileOptions.sourceCompatibility = javaVer
+                androidDsl.compileOptions.targetCompatibility = javaVer
+                (project.extensions.findByName("kotlin") as? KotlinBaseExtension)?.jvmToolchain(
+                    manifestPlan.jvmTarget
+                )
+                // The app's code compiles under crow.jsonc's name, as crow-build compiles it:
+                // Kotlin
+                // mangles internal members with the module name, so the two APKs only match if it's
+                // the same (checkBuildParity). Test compilations keep their own names; they reach
+                // the
+                // app's internals through its class files, which carry the main module name.
+                project.tasks.withType(KotlinJvmCompile::class.java).configureEach {
+                    if (!name.contains("UnitTest") && !name.contains("AndroidTest")) {
+                        compilerOptions.moduleName.set(manifestPlan.kotlinModuleName)
+                    }
+                }
+
+                // Enable R8 code + resource shrinking on release builds by default for manifest
+                // apps; build.gradle.kts can still override these flags or append ProGuard files.
+                androidDsl.buildTypes.getByName("release") {
+                    isMinifyEnabled = true
+                    isShrinkResources = true
+                    proguardFiles(
+                        androidDsl.getDefaultProguardFile("proguard-android-optimize.txt")
+                    )
+                }
+            }
+
+            val components =
+                project.extensions.getByType(ApplicationAndroidComponentsExtension::class.java)
+            val mainManifest = project.layout.projectDirectory.file("src/main/AndroidManifest.xml")
+            val mainResDir = project.layout.projectDirectory.dir("src/main/res")
+            val rootDir = project.rootDir
+            var compileOptionsVerified = false
+            var releaseSigningActive = false
+
+            val verifyReleaseSigning =
+                if (manifestPlan != null) {
+                    project.tasks.register(
+                        VERIFY_RELEASE_SIGNING_TASK_NAME,
+                        VerifyCrowReleaseSigningTask::class.java,
+                    ) {
+                        group = "verification"
+                        description =
+                            "Verifies release signing credentials and keystore file before packaging or bundling a release build."
+                        outputs.upToDateWhen { false }
+                    }
+                } else {
+                    null
+                }
+
+            components.finalizeDsl { dsl ->
+                if (manifestPlan != null) {
+                    applyManifestToAndroidDsl(
+                        project = project,
+                        plan = manifestPlan,
+                        dsl = dsl,
+                        extension = extension,
+                        mediaExtension = mediaExtension,
+                        systemExtension = systemExtension,
+                        crowGroup = crowGroup,
+                        routesAppliedByBuildScript = routesAppliedByBuildScript,
+                    )
+                    if (verifyReleaseSigning != null) {
+                        releaseSigningActive =
+                            configureReleaseSigning(
+                                project = project,
+                                dsl = dsl,
+                                verifyTask = verifyReleaseSigning,
+                            )
+                    }
+                }
+
+                if (extension.configureIde.get()) {
+                    val isIdeSync =
+                        System.getProperty("idea.sync.active") == "true" ||
+                            System.getProperty("idea.active") == "true"
+                    ensureCrowIdeConfig(rootDir, isIdeSync)
+                }
+                if (!mainManifest.asFile.exists()) {
+                    val baseManifest =
+                        project.layout.buildDirectory
+                            .file("generated/crow/app/base/AndroidManifest.xml")
+                            .get()
+                            .asFile
+                    baseManifest.parentFile.mkdirs()
+                    val stub =
+                        """<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" />
+"""
+                    if (!baseManifest.isFile || baseManifest.readText() != stub) {
+                        baseManifest.writeText(stub)
+                    }
+                    dsl.sourceSets.getByName("main").manifest.srcFile(baseManifest)
+                }
+            }
+            components.onVariants(components.selector().all()) { variant ->
+                if (manifestPlan != null && !compileOptionsVerified) {
+                    compileOptionsVerified = true
+                    val expectedJavaVer = JavaVersion.toVersion(manifestPlan.jvmTarget)
+                    val actualSource = androidDsl.compileOptions.sourceCompatibility
+                    val actualTarget = androidDsl.compileOptions.targetCompatibility
+                    if (actualSource != expectedJavaVer || actualTarget != expectedJavaVer) {
+                        throw GradleException(
+                            formatManifestGradleConflicts(
+                                manifestFileName = manifestPlan.manifestFileName,
+                                buildFileName = project.buildFile.name,
+                                conflicts =
+                                    listOf(
+                                        ManifestGradleConflict(
+                                            "jvmTarget",
+                                            "crow.jvmTarget",
+                                            "android.compileOptions",
+                                        )
+                                    ),
+                            )
+                        )
+                    }
+                }
+
+                val cap = variant.name.replaceFirstChar { it.uppercaseChar() }
+                if (
+                    releaseSigningActive &&
+                        verifyReleaseSigning != null &&
+                        variant.buildType == "release"
+                ) {
+                    val guardedTasks = releaseSigningGuardedTaskNames(cap)
+                    project.tasks
+                        .matching { it.name in guardedTasks }
+                        .configureEach {
+                            dependsOn(verifyReleaseSigning)
+                        }
+                }
+                val genKotlin =
+                    project.tasks.register(
+                        "generateCrowApp${cap}Kotlin",
+                        GenerateCrowAppKotlin::class.java,
+                    ) {
+                        group = "build"
+                        description =
+                            "Generates CrowActivity and CrowApplication subclasses for @CrowApp/@CrowApplication ($cap)"
+                        sourceDir.set(extension.sourceDir)
+                        packageName.set(extension.packageName.orElse(variant.namespace))
+                        applicationName.set(extension.applicationName)
+                        accessor.set(extension.accessor)
+                        if (mainManifest.asFile.exists()) {
+                            sourceManifest.set(mainManifest)
+                        }
+                        outputDir.set(
+                            project.layout.buildDirectory.dir(
+                                "generated/crow/app/${variant.name}/kotlin"
+                            )
+                        )
+                    }
+                val genManifest =
+                    project.tasks.register(
+                        "generateCrowApp${cap}Manifest",
+                        GenerateCrowAppManifest::class.java,
+                    ) {
+                        group = "build"
+                        description =
+                            "Generates the AndroidManifest.xml overlay for @CrowApp/@CrowApplication ($cap)"
+                        sourceDir.set(extension.sourceDir)
+                        packageName.set(extension.packageName.orElse(variant.namespace))
+                        applicationName.set(extension.applicationName)
+                        accessor.set(extension.accessor)
+                        label.set(extension.label)
+                        theme.set(extension.theme)
+                        icon.set(extension.icon)
+                        roundIcon.set(extension.roundIcon)
+                        supportsRtl.set(extension.supportsRtl)
+                        allowBackup.set(extension.allowBackup)
+                        backupRules.set(manifestPlan?.backup != null)
+                        permissions.set(extension.permissions)
+                        mediaBackgroundAudio.set(mediaExtension.backgroundAudio)
+                        mediaPictureInPicture.set(mediaExtension.pictureInPicture)
+                        systemExactAlarms.set(systemExtension.exactAlarms)
+                        systemForegroundTypes.set(systemExtension.foregroundTypes)
+                        systemSpecialUseReason.set(systemExtension.specialUseReason)
+                        if (mainManifest.asFile.exists()) {
+                            sourceManifest.set(mainManifest)
+                        }
+                        if (mainResDir.asFile.exists()) {
+                            resDir.set(mainResDir)
+                        }
+                        outputFile.set(
+                            project.layout.buildDirectory.file(
+                                "generated/crow/app/${variant.name}/AndroidManifest.xml"
+                            )
+                        )
+                    }
+                val genTheme =
+                    project.tasks.register(
+                        "generateCrowApp${cap}ThemeResources",
+                        GenerateCrowThemeResources::class.java,
+                    ) {
+                        group = "build"
+                        description = "Generates Crow.Theme (window and splash) resources ($cap)"
+                        theme.set(extension.theme)
+                        background.set(extension.background)
+                        backgroundDark.set(extension.backgroundDark)
+                        splashEnabled.set(extension.splash.enabled)
+                        splashIcon.set(extension.splash.icon)
+                        splashIconBackground.set(extension.splash.iconBackground)
+                        appIcon.set(extension.icon)
+                        if (mainResDir.asFile.exists()) {
+                            resDir.set(mainResDir)
+                        }
+                        outputDir.set(
+                            project.layout.buildDirectory.dir(
+                                "generated/crow/app/${variant.name}/res"
+                            )
+                        )
+                    }
+                variant.sources.res?.addGeneratedSourceDirectory(
+                    genTheme,
+                    GenerateCrowThemeResources::outputDir,
+                )
+                manifestPlan?.backup?.let { backup ->
+                    val genBackup =
+                        project.tasks.register(
+                            "generateCrowApp${cap}BackupResources",
+                            GenerateCrowBackupResources::class.java,
+                        ) {
+                            group = "build"
+                            description =
+                                "Generates the backup rules from crow.jsonc android.backup ($cap)"
+                            exclude.set(backup.exclude)
+                            excludeFromCloud.set(backup.excludeFromCloud)
+                            outputDir.set(
+                                project.layout.buildDirectory.dir(
+                                    "generated/crow/app/${variant.name}/backup-res"
+                                )
+                            )
+                        }
+                    variant.sources.res?.addGeneratedSourceDirectory(
+                        genBackup,
+                        GenerateCrowBackupResources::outputDir,
+                    )
+                }
+                variant.sources.kotlin?.addGeneratedSourceDirectory(
+                    genKotlin,
+                    GenerateCrowAppKotlin::outputDir,
+                )
+                variant.sources.manifests.addGeneratedManifestFile(
+                    genManifest,
+                    GenerateCrowAppManifest::outputFile,
+                )
+            }
+        }
+
+        if (
+            manifestPlan != null &&
+                manifestPlan.routesEnabled &&
+                !project.plugins.hasPlugin("build.crow.routes")
+        ) {
+            applyingRoutesFromManifest = true
+            try {
+                project.plugins.apply("build.crow.routes")
+            } finally {
+                applyingRoutesFromManifest = false
+            }
+            val routesExt = project.extensions.getByType(RoutesExtension::class.java)
+            // Clear RoutesPlugin's defaults for fields owned by crow.jsonc so any build.gradle.kts
+            // assignment (even with the same value) makes isPresent == true in finalizeDsl.
+            if (manifestPlan.routesDir != null) {
+                routesExt.routesDir.unsetConvention()
+            }
+            if (manifestPlan.routesPackageName != null) {
+                routesExt.packageName.unsetConvention()
+            }
+        }
+    }
+
+    private fun applyManifestToAndroidDsl(
+        project: Project,
+        plan: CrowManifestGradlePlan,
+        dsl: ApplicationExtension,
+        extension: CrowAppExtension,
+        mediaExtension: CrowMediaManifestExtension,
+        systemExtension: CrowSystemManifestExtension,
+        crowGroup: String,
+        routesAppliedByBuildScript: Boolean,
+    ) {
+        val mainDepCoords =
+            collectDeclaredDependencyCoordinates(
+                project = project,
+                configNames = listOf("implementation", "api", "compileOnly", "runtimeOnly"),
+                crowGroup = crowGroup,
+            )
+        val testDepCoords =
+            collectDeclaredDependencyCoordinates(
+                project = project,
+                configNames = listOf("testImplementation", "testCompileOnly", "testRuntimeOnly"),
+                crowGroup = crowGroup,
+            )
+        val compilerPluginAlreadySet =
+            project.configurations
+                .filter { it.name.startsWith("kotlinCompilerPluginClasspath") }
+                .any { cfg -> cfg.dependencies.any { it.name == "crow-compiler" } }
+
+        val routesExt = project.extensions.findByType(RoutesExtension::class.java)
+        val routesDirSet =
+            routesExt != null && plan.routesDir != null && routesExt.routesDir.isPresent
+        val routesPkgSet =
+            routesExt != null && plan.routesPackageName != null && routesExt.packageName.isPresent
+
+        val symbolFontsExt = project.extensions.findByName("symbolFonts")
+        val symbolFontsKeepSet = readSymbolFontsKeptSymbols(symbolFontsExt).isNotEmpty()
+
+        val snapshot =
+            GradleBuildScriptSnapshot(
+                buildFileName = project.buildFile.name,
+                namespace = dsl.namespace,
+                applicationId = dsl.defaultConfig.applicationId,
+                compileSdkSet =
+                    dsl.compileSdk != null ||
+                        dsl.compileSdkPreview != null ||
+                        dsl.compileSdkMinor != null,
+                minSdkSet = dsl.defaultConfig.minSdk != null,
+                targetSdkSet =
+                    dsl.defaultConfig.targetSdk != null ||
+                        dsl.defaultConfig.targetSdkPreview != null,
+                versionCode = dsl.defaultConfig.versionCode,
+                versionName = dsl.defaultConfig.versionName,
+                crowAppPackageNameSet = extension.packageName.isPresent,
+                crowAppPermissionsSet = extension.permissions.isPresent,
+                crowAppLabelSet = extension.label.isPresent,
+                crowAppThemeSet = extension.theme.isPresent,
+                crowAppBackgroundSet = extension.background.isPresent,
+                crowAppBackgroundDarkSet = extension.backgroundDark.isPresent,
+                crowAppSplashSet = extension.splash.enabled.isPresent,
+                crowAppSplashIconSet = extension.splash.icon.isPresent,
+                crowAppSplashIconBackgroundSet = extension.splash.iconBackground.isPresent,
+                crowAppIconSet = extension.icon.isPresent,
+                crowAppRoundIconSet = extension.roundIcon.isPresent,
+                crowAppSupportsRtlSet = extension.supportsRtl.isPresent,
+                crowAppAllowBackupSet = extension.allowBackup.isPresent,
+                crowMediaBackgroundAudioSet = mediaExtension.backgroundAudio.isPresent,
+                crowMediaPictureInPictureSet = mediaExtension.pictureInPicture.isPresent,
+                crowSystemExactAlarmsSet = systemExtension.exactAlarms.isPresent,
+                crowSystemForegroundTypesSet = systemExtension.foregroundTypes.isPresent,
+                crowSystemSpecialUseReasonSet = systemExtension.specialUseReason.isPresent,
+                routesPluginAppliedInBuildScript = routesAppliedByBuildScript,
+                routesDirSet = routesDirSet,
+                routesPackageSet = routesPkgSet,
+                compilerPluginConfiguredInBuildScript = compilerPluginAlreadySet,
+                declaredMainDependencyCoordinates = mainDepCoords,
+                declaredTestDependencyCoordinates = testDepCoords,
+                symbolFontsKeepSet = symbolFontsKeepSet,
+            )
+
+        checkNoManifestGradleConflicts(plan, snapshot)
+
+        // 1. AGP Android identity & SDK configuration
+        dsl.namespace = plan.namespace
+        if (plan.compileSdkMinor > 0) {
+            dsl.compileSdk {
+                version =
+                    release(plan.compileSdk) {
+                        minorApiLevel = plan.compileSdkMinor
+                    }
+            }
+        } else {
+            dsl.compileSdk = plan.compileSdk
+        }
+        dsl.defaultConfig.applicationId = plan.applicationId
+        dsl.defaultConfig.minSdk = plan.minSdk
+        dsl.defaultConfig.targetSdk = plan.targetSdk
+        dsl.defaultConfig.versionCode = plan.versionCode
+        dsl.defaultConfig.versionName = plan.versionName
+
+        if (!dsl.testOptions.unitTests.isIncludeAndroidResources) {
+            dsl.testOptions.unitTests.isIncludeAndroidResources = true
+        }
+        if (plan.proguardFiles.isNotEmpty()) {
+            val releaseType = dsl.buildTypes.getByName("release")
+            releaseType.proguardFiles(*plan.proguardFiles.map { project.file(it) }.toTypedArray())
+        }
+
+        // 2. CrowApp / CrowMedia manifest overlay properties
+        extension.permissions.convention(plan.permissions)
+        plan.label?.let { extension.label.convention(it) }
+        extension.theme.convention(plan.theme)
+        extension.background.convention(plan.background)
+        plan.backgroundDark?.let { extension.backgroundDark.convention(it) }
+        extension.splash.enabled.convention(plan.splash != null)
+        plan.splash?.icon?.let { extension.splash.icon.convention(it) }
+        plan.splash?.iconBackground?.let { extension.splash.iconBackground.convention(it) }
+        plan.icon?.let { extension.icon.convention(it) }
+        plan.roundIcon?.let { extension.roundIcon.convention(it) }
+        extension.supportsRtl.convention(plan.supportsRtl)
+        extension.allowBackup.convention(plan.allowBackup)
+        mediaExtension.backgroundAudio.convention(plan.mediaBackgroundAudio)
+        mediaExtension.pictureInPicture.convention(plan.mediaPictureInPicture)
+        systemExtension.exactAlarms.convention(plan.systemExactAlarms)
+        systemExtension.foregroundTypes.convention(plan.systemForegroundTypes)
+        plan.systemForegroundSpecialUseReason?.let {
+            systemExtension.specialUseReason.convention(it)
+        }
+
+        // 3. Routes configuration (locked after applying from manifest)
+        if (plan.routesEnabled && routesExt != null) {
+            plan.routesDir?.let {
+                routesExt.routesDir.set(project.layout.projectDirectory.dir(it))
+                routesExt.routesDir.disallowChanges()
+            }
+            plan.routesPackageName?.let {
+                routesExt.packageName.set(it)
+                routesExt.packageName.disallowChanges()
+            }
+        }
+
+        // 4. Material Symbols keep rules
+        if (plan.symbolKeep.isNotEmpty() && symbolFontsExt != null) {
+            addSymbolFontsKeep(symbolFontsExt, plan.symbolKeep)
+        }
+
+        // 5. Dependencies & testDependencies
+        val allProjectDirs =
+            project.rootProject.allprojects.associate { it.projectDir.canonicalFile to it.path }
+        addResolvedDependencies(
+            project,
+            "implementation",
+            plan.implementationDependencies,
+            allProjectDirs,
+            plan.manifestFileName,
+        )
+        addResolvedDependencies(
+            project,
+            "testImplementation",
+            plan.testDependencies,
+            allProjectDirs,
+            plan.manifestFileName,
+        )
+        if (plan.testDependencies.isNotEmpty()) {
+            val kotlinTestCoord = "org.jetbrains.kotlin:kotlin-test-junit"
+            val hasKotlinTest =
+                plan.testDependencies.any { it.coordinate == kotlinTestCoord } ||
+                    kotlinTestCoord in testDepCoords
+            if (!hasKotlinTest) {
+                project.dependencies.add(
+                    "testImplementation",
+                    "$kotlinTestCoord:${plan.kotlinVersion}",
+                )
+            }
+        }
+
+        // 6. Crow K2 compiler plugin
+        project.configurations
+            .matching { it.name.startsWith("kotlinCompilerPluginClasspath") }
+            .configureEach {
+                when (val cp = plan.compilerPlugin) {
+                    is ResolvedCompilerPlugin.SiblingProject -> {
+                        dependencies.add(
+                            project.dependencies.project(mapOf("path" to cp.projectPath))
+                        )
+                    }
+                    is ResolvedCompilerPlugin.External -> {
+                        dependencies.add(project.dependencies.create(cp.notation))
+                    }
+                }
+            }
+    }
+
+    private fun configureReleaseSigning(
+        project: Project,
+        dsl: ApplicationExtension,
+        verifyTask: org.gradle.api.tasks.TaskProvider<VerifyCrowReleaseSigningTask>,
+    ): Boolean {
+        val releaseBuildType = dsl.buildTypes.getByName("release")
+        if (releaseBuildType.signingConfig != null) {
+            // Build script explicitly set android.buildTypes.release.signingConfig — stay out.
+            return false
+        }
+
+        val propsFile = project.layout.projectDirectory.file(KEYSTORE_PROPERTIES_FILE)
+        val propsText = project.providers.fileContents(propsFile).asText.orNull
+        val resolution =
+            resolveReleaseSigning(
+                projectPath = project.path,
+                projectDir = project.projectDir,
+                envLookup = { envName -> project.providers.environmentVariable(envName).orNull },
+                propertiesText = propsText,
+            )
+        when (resolution) {
+            is ReleaseSigningResolution.Configured -> {
+                val signing = dsl.signingConfigs.maybeCreate(CROW_RELEASE_SIGNING_CONFIG_NAME)
+                signing.storeFile = resolution.storeFile
+                signing.storePassword = resolution.storePassword
+                signing.keyAlias = resolution.keyAlias
+                signing.keyPassword = resolution.keyPassword
+                releaseBuildType.signingConfig = signing
+
+                verifyTask.configure {
+                    failureMessage.set(null as String?)
+                    keystoreFilePath.set(resolution.storeFile.absolutePath)
+                }
+            }
+            is ReleaseSigningResolution.Missing -> {
+                verifyTask.configure {
+                    failureMessage.set(resolution.errorMessage)
+                    keystoreFilePath.set(null as String?)
+                }
+            }
+        }
+        return true
+    }
+
+    private fun collectDeclaredDependencyCoordinates(
+        project: Project,
+        configNames: List<String>,
+        crowGroup: String,
+    ): Set<String> {
+        val coords = HashSet<String>()
+        for (cfgName in configNames) {
+            val cfg = project.configurations.findByName(cfgName) ?: continue
+            for (dep in cfg.dependencies) {
+                when (dep) {
+                    is ProjectDependency -> {
+                        val projectName = dep.path.substringAfterLast(':')
+                        coords += normalizeGradleDependencyCoordinate(null, projectName, crowGroup)
+                    }
+                    is ExternalModuleDependency -> {
+                        coords +=
+                            normalizeGradleDependencyCoordinate(dep.group, dep.name, crowGroup)
+                    }
+                    else -> {
+                        coords +=
+                            normalizeGradleDependencyCoordinate(dep.group, dep.name, crowGroup)
+                    }
+                }
+            }
+        }
+        return coords
+    }
+
+    private fun addResolvedDependencies(
+        project: Project,
+        configurationName: String,
+        deps: List<ResolvedGradleDependency>,
+        allProjectDirs: Map<java.io.File, String>,
+        manifestFileName: String,
+    ) {
+        val addedBoms = HashSet<String>()
+        for (dep in deps) {
+            val gradleDep =
+                when (dep) {
+                    is ResolvedGradleDependency.SiblingProject -> {
+                        project.dependencies.project(mapOf("path" to dep.projectPath))
+                    }
+                    is ResolvedGradleDependency.BomManaged -> {
+                        if (addedBoms.add(dep.bomCoordinate)) {
+                            project.dependencies.add(
+                                configurationName,
+                                project.dependencies.platform(dep.bomCoordinate),
+                            )
+                        }
+                        project.dependencies.create(dep.coordinate)
+                    }
+                    is ResolvedGradleDependency.External -> {
+                        project.dependencies.create(dep.notation)
+                    }
+                    is ResolvedGradleDependency.LocalProjectPath -> {
+                        val siblingPath =
+                            resolveLocalProjectPath(project.projectDir, dep.path, allProjectDirs)
+                                ?: throw GradleException(
+                                    "Local path dependency '${dep.coordinate}' (path = '${dep.path}') in $manifestFileName " +
+                                        "does not match any Gradle project in settings.gradle.kts."
+                                )
+                        project.dependencies.project(mapOf("path" to siblingPath))
+                    }
+                }
+            if (dep.excludes.isNotEmpty() && gradleDep is ModuleDependency) {
+                for (ex in dep.excludes) {
+                    val parts = ex.split(':')
+                    val map = LinkedHashMap<String, String>()
+                    if (parts.isNotEmpty() && parts[0].isNotBlank()) map["group"] = parts[0]
+                    if (parts.size > 1 && parts[1].isNotBlank()) map["module"] = parts[1]
+                    if (map.isNotEmpty()) gradleDep.exclude(map)
+                }
+            }
+            project.dependencies.add(configurationName, gradleDep)
+        }
+    }
+
+    private fun readSymbolFontsKeptSymbols(symbolFontsExt: Any?): List<String> {
+        if (symbolFontsExt == null) return emptyList()
+        return runCatching {
+                val prop =
+                    symbolFontsExt.javaClass.getMethod("getKeptSymbols").invoke(symbolFontsExt)
+                        as? ListProperty<*>
+                prop?.orNull?.map { it.toString() }.orEmpty()
+            }
+            .getOrDefault(emptyList())
+    }
+
+    private fun addSymbolFontsKeep(symbolFontsExt: Any, entries: List<String>) {
+        @Suppress("UNCHECKED_CAST") // SymbolFontsExtension.keptSymbols is ListProperty<String>.
+        val prop =
+            symbolFontsExt.javaClass.getMethod("getKeptSymbols").invoke(symbolFontsExt)
+                as ListProperty<String>
+        prop.addAll(entries)
+    }
+}
+
+private fun detectProjectKotlinPluginVersion(project: Project): String? {
+    project.plugins
+        .withType(KotlinBasePlugin::class.java)
+        .firstOrNull()
+        ?.pluginVersion
+        ?.takeIf { it.isNotBlank() }
+        ?.let {
+            return it
+        }
+    return runCatching { project.getKotlinPluginVersion() }.getOrNull()?.takeIf { it.isNotBlank() }
+}
+
+/**
+ * Media manifest contributor DSL for `crow.app` (`crowMedia { backgroundAudio = true;
+ * pictureInPicture = true }`).
+ */
+public abstract class CrowMediaManifestExtension {
+    /**
+     * Emits `FOREGROUND_SERVICE_MEDIA_PLAYBACK` and `crow.media.CrowMediaSessionService`. Defaults
+     * to `false`.
+     */
+    public abstract val backgroundAudio: Property<Boolean>
+
+    /**
+     * Emits `android:supportsPictureInPicture="true"` on the generated Activity. Defaults to
+     * `false`.
+     */
+    public abstract val pictureInPicture: Property<Boolean>
+}
+
+/**
+ * System manifest contributor DSL for `crow.app` (`crowSystem { exactAlarms = true; foregroundTypes
+ * = listOf("dataSync") }`).
+ */
+public abstract class CrowSystemManifestExtension {
+    /** Emits `android.permission.SCHEDULE_EXACT_ALARM`. Defaults to `false`. */
+    public abstract val exactAlarms: Property<Boolean>
+
+    /**
+     * Foreground service types declared for `crow.system.CrowForegroundService` (`dataSync`,
+     * `specialUse`, `mediaProcessing`). Empty by default.
+     */
+    public abstract val foregroundTypes: ListProperty<String>
+
+    /**
+     * Play-review subtype description for `android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE`. Required
+     * when `specialUse` is listed in [foregroundTypes], and forbidden otherwise.
+     */
+    public abstract val specialUseReason: Property<String>
+}
+
+/**
+ * Splash screen configuration DSL for `crow.app` (`crowApp { splash {
+ * icon.set("@drawable/splash_icon"); iconBackground.set("#1F1F23") } }`).
+ */
+public abstract class CrowSplashManifestExtension {
+    /**
+     * Whether `android.splash` is enabled (set automatically when `crowApp { splash { ... } }` is
+     * called).
+     */
+    public abstract val enabled: Property<Boolean>
+
+    /**
+     * Optional `@drawable/...` or `@mipmap/...` resource reference (defaults to `crowApp.icon`).
+     */
+    public abstract val icon: Property<String>
+
+    /** Optional `#RRGGBB` / `#AARRGGBB` circular backdrop behind [icon]. */
+    public abstract val iconBackground: Property<String>
+}
+
+/** Optional configuration DSL for [CrowAppPlugin]. */
+public abstract class CrowAppExtension
+@javax.inject.Inject
+constructor(
+    /** Nested view of the project's `crowMedia { }` manifest contributor extension. */
+    public val crowMedia: CrowMediaManifestExtension,
+    /** Nested view of the project's `crowSystem { }` manifest contributor extension. */
+    public val crowSystem: CrowSystemManifestExtension,
+    /** Nested `splash { }` configuration for `Crow.Theme` (`docs/proposal/SPLASH.md` §1). */
+    public val splash: CrowSplashManifestExtension,
+) {
+    /**
+     * Configures `crow-media` manifest contributions (background audio service &
+     * Picture-in-Picture).
+     */
+    public fun crowMedia(action: Action<in CrowMediaManifestExtension>) {
+        action.execute(crowMedia)
+    }
+
+    /**
+     * Configures `crow-system` manifest contributions (exact alarms & foreground service types).
+     */
+    public fun crowSystem(action: Action<in CrowSystemManifestExtension>) {
+        action.execute(crowSystem)
+    }
+
+    /** Configures `Crow.Theme` splash screen resources (`docs/proposal/SPLASH.md` §1). */
+    public fun splash(action: Action<in CrowSplashManifestExtension>) {
+        splash.enabled.set(true)
+        action.execute(splash)
+    }
+
+    /** Package for generated classes (defaults to the Android `namespace`). */
+    public abstract val packageName: Property<String>
+
+    /**
+     * Kotlin source directory scanned for `@CrowApp` and `@CrowApplication` (defaults to
+     * `src/main/kotlin`).
+     */
+    public abstract val sourceDir: DirectoryProperty
+
+    /**
+     * Optional override for the generated `CrowApplication` class name (defaults to
+     * `"CrowApplication"`).
+     */
+    public abstract val applicationName: Property<String>
+
+    /**
+     * Optional override for the generated `Context.<accessor>` extension name (defaults to
+     * `"crowApp"`, `""` to omit).
+     */
+    public abstract val accessor: Property<String>
+
+    /** Optional `<application android:label>` override (defaults to `@CrowApp.label`). */
+    public abstract val label: Property<String>
+
+    /** `<application android:theme>` (defaults to the generated `@style/Crow.Theme`). */
+    public abstract val theme: Property<String>
+
+    /**
+     * Window and splash background of the generated `Crow.Theme` (`#RRGGBB` or `#AARRGGBB`, default
+     * black): what shows before the first frame instead of wallpaper colors.
+     */
+    public abstract val background: Property<String>
+
+    /**
+     * Optional dark-mode window and splash background of the generated `Crow.Theme` (`#RRGGBB` or
+     * `#AARRGGBB`), emitted in `values-night/crow_theme.xml`.
+     */
+    public abstract val backgroundDark: Property<String>
+
+    /** Optional `<application android:icon>` (e.g. `"@mipmap/ic_launcher"`). */
+    public abstract val icon: Property<String>
+
+    /** Optional `<application android:roundIcon>` (e.g. `"@mipmap/ic_launcher_round"`). */
+    public abstract val roundIcon: Property<String>
+
+    /** Whether `<application android:supportsRtl>` is enabled (defaults to `true`). */
+    public abstract val supportsRtl: Property<Boolean>
+
+    /** Whether `<application android:allowBackup>` is enabled (defaults to `false`). */
+    public abstract val allowBackup: Property<Boolean>
+
+    /**
+     * Android permissions to emit as `<uses-permission>` entries (for example
+     * `"android.permission.INTERNET"`).
+     */
+    public abstract val permissions: ListProperty<String>
+
+    /**
+     * Automatically configures `.idea/inspectionProfiles/` (suppressing Kotlin's `FunctionName`
+     * warning on PascalCase `@Ui` functions) and seeds `.editorconfig` during Android Studio /
+     * IntelliJ Gradle sync so deleting `.idea/` regenerates Crow's IDE settings cleanly. Defaults
+     * to `true`.
+     */
+    public abstract val configureIde: Property<Boolean>
+}
+
+@CacheableTask
+public abstract class GenerateCrowAppKotlin : DefaultTask() {
+    @get:InputDirectory
+    @get:PathSensitive(PathSensitivity.RELATIVE)
+    public abstract val sourceDir: DirectoryProperty
+
+    @get:Input @get:Optional public abstract val packageName: Property<String>
+
+    @get:Input @get:Optional public abstract val applicationName: Property<String>
+
+    @get:Input @get:Optional public abstract val accessor: Property<String>
+
+    @get:InputFile
+    @get:Optional
+    @get:PathSensitive(PathSensitivity.RELATIVE)
+    public abstract val sourceManifest: RegularFileProperty
+
+    @get:OutputDirectory public abstract val outputDir: DirectoryProperty
+
+    @TaskAction
+    public fun generate() {
+        val root = sourceDir.get().asFile
+        val sources =
+            root
+                .walkTopDown()
+                .filter { it.isFile && it.extension == "kt" }
+                .map { AppSource(it.relativeTo(root).invariantSeparatorsPath, it.readText()) }
+                .toList()
+        val hasUserManifest = sourceManifest.orNull?.asFile?.isFile == true
+        val plan =
+            try {
+                findCrowAppPlanOrNull(
+                    sources = sources,
+                    applicationNameOverride = applicationName.orNull,
+                    accessorOverride = accessor.orNull,
+                )
+            } catch (e: CrowAppException) {
+                throw GradleException(
+                    "@CrowApp codegen failed:\n" + e.errors.joinToString("\n") { "  $it" }
+                )
+            }
+        if (plan == null) {
+            if (hasUserManifest) {
+                val out = outputDir.get().asFile
+                out.deleteRecursively()
+                out.mkdirs()
+                return
+            }
+            throw GradleException(
+                "@CrowApp codegen failed:\n  No @CrowApp or @CrowApplication function found. " +
+                    "Annotate a top-level @Ui fun App() with @CrowApp (or provide src/main/AndroidManifest.xml)."
+            )
+        }
+        val pkg = packageName.orNull?.takeIf { it.isNotBlank() } ?: plan.defaultPackageName
+        val out = outputDir.get().asFile
+        out.deleteRecursively()
+        val pkgDir = if (pkg.isEmpty()) out else out.resolve(pkg.replace('.', '/'))
+        pkgDir.mkdirs()
+
+        plan.process?.let { proc ->
+            val appCode = generateCrowApplicationKotlin(proc, pkg)
+            pkgDir.resolve("${proc.className}.kt").writeText(appCode)
+        }
+        plan.app?.let { entry ->
+            val actCode = generateCrowActivityKotlin(entry, pkg, plan.process)
+            pkgDir.resolve("${entry.activityName}.kt").writeText(actCode)
+        }
+    }
+}
+
+@CacheableTask
+/** Writes the `Crow.Theme` resources from [CrowThemeResources] for one variant. */
+public abstract class GenerateCrowThemeResources : DefaultTask() {
+    @get:Input @get:Optional public abstract val theme: Property<String>
+
+    @get:Input public abstract val background: Property<String>
+
+    @get:Input @get:Optional public abstract val backgroundDark: Property<String>
+
+    @get:Input @get:Optional public abstract val splashEnabled: Property<Boolean>
+
+    @get:Input @get:Optional public abstract val splashIcon: Property<String>
+
+    @get:Input @get:Optional public abstract val splashIconBackground: Property<String>
+
+    @get:Input @get:Optional public abstract val appIcon: Property<String>
+
+    @get:InputDirectory
+    @get:Optional
+    @get:PathSensitive(PathSensitivity.RELATIVE)
+    public abstract val resDir: DirectoryProperty
+
+    @get:OutputDirectory public abstract val outputDir: DirectoryProperty
+
+    @TaskAction
+    public fun generate() {
+        val enabled =
+            splashEnabled.getOrElse(false) || splashIcon.isPresent || splashIconBackground.isPresent
+        val configuredTheme = theme.getOrElse(CrowThemeResources.THEME)
+        if (enabled && configuredTheme != CrowThemeResources.THEME) {
+            throw GradleException(CrowThemeResources.CUSTOM_THEME_WITH_SPLASH_ERROR)
+        }
+        val resolvedSplashIcon =
+            if (enabled) {
+                splashIcon.orNull
+                    ?: appIcon.orNull
+                    ?: detectLauncherIcons(resDir.orNull?.asFile).first
+            } else {
+                null
+            }
+        val config =
+            CrowThemeConfig(
+                background = background.get(),
+                backgroundDark = backgroundDark.orNull,
+                splash = enabled,
+                splashIcon = resolvedSplashIcon,
+                splashIconBackground = if (enabled) splashIconBackground.orNull else null,
+                splashIconAnimated =
+                    CrowThemeResources.isAnimatedVectorIcon(
+                        resDir.orNull?.asFile,
+                        resolvedSplashIcon,
+                    ),
+            )
+        val files =
+            try {
+                CrowThemeResources.files(config)
+            } catch (e: IllegalArgumentException) {
+                throw GradleException("Invalid Crow theme configuration: ${e.message}", e)
+            }
+        val root = outputDir.get().asFile
+        root.deleteRecursively()
+        for ((path, content) in files) {
+            File(root, path).apply { parentFile.mkdirs() }.writeText(content)
+        }
+    }
+}
+
+@CacheableTask
+/** Writes the backup rules from [CrowBackupResources] for one variant. */
+public abstract class GenerateCrowBackupResources : DefaultTask() {
+    @get:Input public abstract val exclude: ListProperty<String>
+
+    @get:Input public abstract val excludeFromCloud: ListProperty<String>
+
+    @get:OutputDirectory public abstract val outputDir: DirectoryProperty
+
+    @TaskAction
+    public fun generate() {
+        val root = outputDir.get().asFile
+        root.deleteRecursively()
+        val backup =
+            AndroidBackupConfig(exclude = exclude.get(), excludeFromCloud = excludeFromCloud.get())
+        for ((path, content) in CrowBackupResources.files(backup)) {
+            File(root, path).apply { parentFile.mkdirs() }.writeText(content)
+        }
+    }
+}
+
+public abstract class GenerateCrowAppManifest : DefaultTask() {
+    @get:InputDirectory
+    @get:PathSensitive(PathSensitivity.RELATIVE)
+    public abstract val sourceDir: DirectoryProperty
+
+    @get:Input @get:Optional public abstract val packageName: Property<String>
+
+    @get:Input @get:Optional public abstract val applicationName: Property<String>
+
+    @get:Input @get:Optional public abstract val accessor: Property<String>
+
+    @get:Input @get:Optional public abstract val label: Property<String>
+
+    @get:Input public abstract val theme: Property<String>
+
+    @get:Input @get:Optional public abstract val icon: Property<String>
+
+    @get:Input @get:Optional public abstract val roundIcon: Property<String>
+
+    @get:Input public abstract val supportsRtl: Property<Boolean>
+
+    @get:Input public abstract val allowBackup: Property<Boolean>
+
+    /** Whether `crow.jsonc` has `android.backup`, so the manifest points at the generated rules. */
+    @get:Input public abstract val backupRules: Property<Boolean>
+
+    @get:Input public abstract val permissions: ListProperty<String>
+
+    @get:Input public abstract val mediaBackgroundAudio: Property<Boolean>
+
+    @get:Input public abstract val mediaPictureInPicture: Property<Boolean>
+
+    @get:Input public abstract val systemExactAlarms: Property<Boolean>
+
+    @get:Input public abstract val systemForegroundTypes: ListProperty<String>
+
+    @get:Input @get:Optional public abstract val systemSpecialUseReason: Property<String>
+
+    @get:InputFile
+    @get:Optional
+    @get:PathSensitive(PathSensitivity.RELATIVE)
+    public abstract val sourceManifest: RegularFileProperty
+
+    @get:InputDirectory
+    @get:Optional
+    @get:PathSensitive(PathSensitivity.RELATIVE)
+    public abstract val resDir: DirectoryProperty
+
+    @get:OutputFile public abstract val outputFile: RegularFileProperty
+
+    @TaskAction
+    public fun generate() {
+        val root = sourceDir.get().asFile
+        val sources =
+            root
+                .walkTopDown()
+                .filter { it.isFile && it.extension == "kt" }
+                .map { AppSource(it.relativeTo(root).invariantSeparatorsPath, it.readText()) }
+                .toList()
+        val manifestXml = sourceManifest.orNull?.asFile?.takeIf { it.isFile }?.readText()
+        val plan =
+            try {
+                findCrowAppPlanOrNull(
+                    sources = sources,
+                    applicationNameOverride = applicationName.orNull,
+                    accessorOverride = accessor.orNull,
+                )
+            } catch (e: CrowAppException) {
+                throw GradleException(
+                    "@CrowApp manifest codegen failed:\n" + e.errors.joinToString("\n") { "  $it" }
+                )
+            }
+        val systemConfig =
+            CrowSystemManifestConfig(
+                exactAlarms = systemExactAlarms.getOrElse(false),
+                foregroundTypes = systemForegroundTypes.getOrElse(emptyList()),
+                specialUseReason = systemSpecialUseReason.orNull,
+            )
+        try {
+            if (systemConfig.hasAnyConfig) {
+                CrowSystemManifestContributor.validate(systemConfig)
+            }
+            checkSystemRequiresCrowApplication(
+                system = systemConfig,
+                plan = plan,
+                sourceManifestXml = manifestXml,
+            )
+            checkSourceManifestTheme(manifestXml, theme.get())
+        } catch (e: CrowAppException) {
+            throw GradleException(
+                "@CrowApp manifest validation failed:\n" + e.errors.joinToString("\n") { "  $it" }
+            )
+        }
+        if (plan == null) {
+            if (manifestXml != null) {
+                val overlay =
+                    renderCrowManifest(
+                        buildSourceManifestOverlayModel(
+                            theme = theme.get(),
+                            permissions = permissions.getOrElse(emptyList()),
+                            backgroundAudio = mediaBackgroundAudio.getOrElse(false),
+                            system = systemConfig,
+                            existingAppAttrs =
+                                parseSourceManifestApplicationAttributes(manifestXml),
+                        )
+                    )
+                val file = outputFile.get().asFile
+                file.parentFile.mkdirs()
+                file.writeText(overlay)
+                return
+            }
+            throw GradleException(
+                "@CrowApp manifest codegen failed:\n  No @CrowApp or @CrowApplication function found. " +
+                    "Annotate a top-level @Ui fun App() with @CrowApp (or provide src/main/AndroidManifest.xml)."
+            )
+        }
+        val pkg = packageName.orNull?.takeIf { it.isNotBlank() } ?: plan.defaultPackageName
+        plan.process?.let { proc ->
+            try {
+                checkManifestApplicationNameConflict(
+                    sourceManifestXml = manifestXml,
+                    generatedApplicationName =
+                        if (pkg.isEmpty()) ".${proc.className}" else "$pkg.${proc.className}",
+                )
+            } catch (e: CrowAppException) {
+                throw GradleException(
+                    "@CrowApp manifest validation failed:\n" +
+                        e.errors.joinToString("\n") { "  $it" }
+                )
+            }
+        }
+        val existingAttrs = parseSourceManifestApplicationAttributes(manifestXml)
+        val (detectedIcon, detectedRoundIcon) = detectLauncherIcons(resDir.orNull?.asFile)
+        val options =
+            CrowManifestOptions(
+                label = label.orNull,
+                theme = theme.get(),
+                icon = icon.orNull ?: detectedIcon,
+                roundIcon = roundIcon.orNull ?: detectedRoundIcon,
+                supportsRtl = supportsRtl.get(),
+                allowBackup = allowBackup.get(),
+                backupRules = backupRules.get(),
+                permissions = permissions.getOrElse(emptyList()),
+                media =
+                    CrowMediaManifestConfig(
+                        backgroundAudio = mediaBackgroundAudio.getOrElse(false),
+                        pictureInPicture = mediaPictureInPicture.getOrElse(false),
+                    ),
+                system = systemConfig,
+            )
+        val xml = generateCrowAppManifest(plan, pkg, options, existingAttrs)
+        val file = outputFile.get().asFile
+        file.parentFile.mkdirs()
+        file.writeText(xml)
+    }
+}

@@ -1,0 +1,288 @@
+package crow.ui
+
+import crow.runtime.Once
+import crow.runtime.Ui
+import crow.runtime.isLiveProp
+import crow.signals.derived
+import crow.signals.renderEffect
+import crow.signals.untrack
+import crow.style.Interaction
+import crow.style.Style
+import crow.style.contentColor
+import crow.style.style
+import crow.ui.node.LNode
+
+/**
+ * Unstyled toggle (RFC §13.1): provides checked/selected state wiring, click handling, focus,
+ * [LocalIndication] feedback, and semantics with no visual chrome of its own; appearance comes from
+ * [style].
+ *
+ * Tapping invokes [onCheckedChange] on the UI thread with `!checked` (the caller owns the state).
+ * [checked] drives [Interaction.SELECTED] so [style]'s `selected { }` block and descendant nodes
+ * sharing [interaction] (such as a switch's thumb) update in place. [role] configures the
+ * accessibility role ([LNode.ROLE_SWITCH], [LNode.ROLE_CHECKBOX], [LNode.ROLE_RADIO], or
+ * [LNode.ROLE_TAB], which announces *selected* rather than *checked*). Like [ButtonBase], the
+ * style's resolved content color and base text style cascade into [content] via [LocalContentColor]
+ * and [LocalTextStyle].
+ *
+ * [checked] and [enabled] are live; [onCheckedChange], [modifier], [style], [interaction], and
+ * [role] are `@Once`. Prefer [SwitchBase], [CheckboxBase], and [RadioButtonBase] when you want the
+ * standard role pre-configured. Must be called on the UI thread inside a `@Ui` scope.
+ */
+@Ui
+public fun ToggleBase(
+    checked: Boolean,
+    @Once onCheckedChange: (Boolean) -> Unit,
+    @Once modifier: Modifier = Modifier,
+    @Once style: Style = Style.None,
+    enabled: Boolean = true,
+    @Once interaction: Interaction = Interaction(),
+    @Once role: Int = LNode.ROLE_SWITCH,
+    content: @Ui () -> Unit = {},
+) {
+    fun setEnabled(on: Boolean) {
+        interaction.set(Interaction.DISABLED, !on)
+        if (!on) {
+            interaction.set(Interaction.PRESSED, false)
+            interaction.set(Interaction.HOVERED, false)
+        }
+    }
+    setEnabled(untrack { enabled })
+    if (isLiveProp(enabled))
+        renderEffect({ enabled }) { on, prev -> if (prev != null) setEnabled(on) }
+    val initialChecked = untrack { checked }
+    interaction.set(Interaction.SELECTED, initialChecked)
+    val checkedIsLive = isLiveProp(checked)
+    if (checkedIsLive)
+        renderEffect({ checked }) { on, prev ->
+            if (prev != null) interaction.set(Interaction.SELECTED, on)
+        }
+    val styleContentColor = style.contentColor(interaction)
+    val parentContentColor = LocalContentColor.current
+    val contentColor =
+        if (parentContentColor == null) {
+            styleContentColor
+        } else {
+            derived {
+                val c = styleContentColor.value
+                if (c != Unspecified) c else parentContentColor.value
+            }
+        }
+    val textStyle = style.textStyle
+    val defaultIndication = LocalIndication.current
+    val tab = role == LNode.ROLE_TAB
+    LocalContentColor(contentColor) {
+        Box(
+            modifier
+                .interaction(interaction)
+                .clickable { if (!interaction.has(Interaction.DISABLED)) onCheckedChange(!checked) }
+                .semantics {
+                    this.role = role
+                    if (checkedIsLive) {
+                        if (tab) selected { checked } else checked { checked }
+                    } else {
+                        if (tab) selected = initialChecked else this.checked = initialChecked
+                    }
+                }
+                .let {
+                    if (defaultIndication != null)
+                        it.defaultIndication(interaction, defaultIndication)
+                    else it
+                }
+                .style(style, interaction),
+            contentAlignment = Alignment.Center,
+        ) {
+            if (textStyle != null) LocalTextStyle(textStyle) { content() } else content()
+        }
+    }
+}
+
+/**
+ * An unstyled switch: [ToggleBase] with the switch role. The look (track, thumb) comes from styles.
+ */
+@Ui
+public fun SwitchBase(
+    checked: Boolean,
+    @Once onCheckedChange: (Boolean) -> Unit,
+    @Once modifier: Modifier = Modifier,
+    @Once style: Style = Style.None,
+    enabled: Boolean = true,
+    @Once interaction: Interaction = Interaction(),
+    content: @Ui () -> Unit = {},
+) {
+    ToggleBase(checked, onCheckedChange, modifier, style, enabled, interaction, LNode.ROLE_SWITCH) {
+        content()
+    }
+}
+
+/** An unstyled checkbox: [ToggleBase] with the checkbox role. */
+@Ui
+public fun CheckboxBase(
+    checked: Boolean,
+    @Once onCheckedChange: (Boolean) -> Unit,
+    @Once modifier: Modifier = Modifier,
+    @Once style: Style = Style.None,
+    enabled: Boolean = true,
+    @Once interaction: Interaction = Interaction(),
+    content: @Ui () -> Unit = {},
+) {
+    ToggleBase(
+        checked,
+        onCheckedChange,
+        modifier,
+        style,
+        enabled,
+        interaction,
+        LNode.ROLE_CHECKBOX,
+    ) {
+        content()
+    }
+}
+
+/**
+ * A headless radio button: tapping calls [onClick] (it selects; it never deselects itself: the
+ * group's state does that), and [selected] shows through [Interaction.SELECTED].
+ */
+@Ui
+public fun RadioButtonBase(
+    selected: Boolean,
+    @Once onClick: () -> Unit,
+    @Once modifier: Modifier = Modifier,
+    @Once style: Style = Style.None,
+    enabled: Boolean = true,
+    @Once interaction: Interaction = Interaction(),
+    content: @Ui () -> Unit = {},
+) {
+    ToggleBase(selected, { onClick() }, modifier, style, enabled, interaction, LNode.ROLE_RADIO) {
+        content()
+    }
+}
+
+/**
+ * A headless radio group: a column of [RadioButtonBase]s that accessibility services announce as
+ * one group. Exclusivity is the caller's state (`selected = option == choice`), as in Compose.
+ */
+@Ui
+public fun RadioGroup(@Once modifier: Modifier = Modifier, content: @Ui () -> Unit) {
+    Column(modifier.semanticsRole(LNode.ROLE_RADIO_GROUP)) { content() }
+}
+
+/** Sets a node's semantics role without making it clickable (a group, a progress indicator). */
+internal class RoleModifier(outer: Modifier, private val role: Int) : Modifier(outer) {
+    override fun applySelf(node: LNode, env: UiEnv) {
+        node.role = role
+    }
+}
+
+/**
+ * Assigns an accessibility [role] (such as [LNode.ROLE_RADIO_GROUP] or [LNode.ROLE_PROGRESS]; RFC
+ * §8.8) to this node without making it interactive. Read once at mount.
+ */
+public fun Modifier.semanticsRole(role: Int): Modifier = RoleModifier(this, role)
+
+/**
+ * Exposes a numeric value within `[min, max]` (such as progress or a slider level) to accessibility
+ * services (RFC §8.8). [current] is tracked in a semantics-phase render effect scoped to the node's
+ * owner; [min], [max], and [step] are read once at mount.
+ *
+ * When [onSetValue] is non-null, the control is exposed as adjustable ([LNode.ROLE_SLIDER] if no
+ * role is already set): TalkBack vertical swipes and volume keys step it by [step] (1/20 of the
+ * range when `0f`), and Switch Access / Voice Access can set values directly. [onSetValue] runs on
+ * the UI thread with the requested value already clamped to `[min, max]` (snap to discrete stops
+ * yourself). When [onSetValue] is `null`, defaults to [LNode.ROLE_PROGRESS] if no role is set.
+ */
+public fun Modifier.rangeSemantics(
+    min: Float = 0f,
+    max: Float = 1f,
+    step: Float = 0f,
+    onSetValue: ((Float) -> Unit)? = null,
+    current: () -> Float,
+): Modifier = RangeModifier(this, min, max, step, onSetValue, current)
+
+/**
+ * Exposes a numeric value within a live `[min, max]` range (such as either thumb of a
+ * [RangeSliderBase], whose upper or lower bound tracks the opposite thumb) to accessibility
+ * services (RFC §8.8).
+ *
+ * Both [range] and [current] are tracked in a semantics-phase render effect scoped to the node's
+ * owner, updating the node's accessibility bounds and current value in place whenever either
+ * changes. [step] is read once at mount.
+ *
+ * When [onSetValue] is non-null, the control is exposed as adjustable ([LNode.ROLE_SLIDER] if no
+ * role is already set): TalkBack vertical swipes and volume keys step it by [step] (1/20 of the
+ * current span when `0f`), and Switch Access / Voice Access can set values directly. [onSetValue]
+ * runs on the UI thread with the requested value already clamped to the live range (snap to
+ * discrete stops yourself). When [onSetValue] is `null`, defaults to [LNode.ROLE_PROGRESS] if no
+ * role is set.
+ */
+public fun Modifier.rangeSemantics(
+    range: () -> ClosedFloatingPointRange<Float>,
+    step: Float = 0f,
+    onSetValue: ((Float) -> Unit)? = null,
+    current: () -> Float,
+): Modifier = DynamicRangeModifier(this, range, step, onSetValue, current)
+
+internal class RangeModifier(
+    outer: Modifier,
+    private val min: Float,
+    private val max: Float,
+    private val step: Float,
+    private val onSetValue: ((Float) -> Unit)?,
+    private val current: () -> Float,
+) : Modifier(outer) {
+    override fun applySelf(node: LNode, env: UiEnv) {
+        if (node.role == LNode.ROLE_NONE)
+            node.role = if (onSetValue != null) LNode.ROLE_SLIDER else LNode.ROLE_PROGRESS
+        if (onSetValue != null) node.setRangeAdjust(step, onSetValue)
+        val range =
+            FloatArray(3).also {
+                it[1] = min
+                it[2] = max
+            }
+        renderEffect({ current() }) { v, _ ->
+            range[0] = v
+            if (node.rangeInfo !== range) node.rangeInfo = range
+            else node.notifyAccessibilityChange()
+        }
+    }
+}
+
+internal class DynamicRangeModifier(
+    outer: Modifier,
+    private val range: () -> ClosedFloatingPointRange<Float>,
+    private val step: Float,
+    private val onSetValue: ((Float) -> Unit)?,
+    private val current: () -> Float,
+) : Modifier(outer) {
+    override fun applySelf(node: LNode, env: UiEnv) {
+        if (node.role == LNode.ROLE_NONE)
+            node.role = if (onSetValue != null) LNode.ROLE_SLIDER else LNode.ROLE_PROGRESS
+        if (onSetValue != null) node.setRangeAdjust(step, onSetValue)
+        val info = FloatArray(3)
+        var prevCur = Float.NaN
+        var prevMin = Float.NaN
+        var prevMax = Float.NaN
+        var version = 0
+        renderEffect({
+            val r = range()
+            val min = r.start
+            val max = r.endInclusive.coerceAtLeast(min)
+            val cur = current().coerceIn(min, max)
+            if (cur != prevCur || min != prevMin || max != prevMax) {
+                prevCur = cur
+                prevMin = min
+                prevMax = max
+                info[0] = cur
+                info[1] = min
+                info[2] = max
+                version++
+            }
+            version
+        }) { v, prev ->
+            if (prev == null || v != prev) {
+                if (node.rangeInfo !== info) node.rangeInfo = info
+                else node.notifyAccessibilityChange()
+            }
+        }
+    }
+}

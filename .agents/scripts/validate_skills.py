@@ -1,0 +1,417 @@
+#!/usr/bin/env python3
+"""
+Validate Crow Agent Skills against:
+  1. agentskills.io specification (frontmatter, naming, lengths, progressive disclosure)
+  2. Link and file hygiene (no broken links, no unlinked orphan references/scripts)
+  3. Script permissions and bash/python syntax checks
+  4. Multi-agent discovery manifests (.claude/skills symlink, .claude-plugin/*, .github/plugin.json)
+  5. Crow API freshness against committed */api/*.api dumps, crow-compiler diagnostics, and build-logic plugins
+  6. Trigger-routing evaluation against .agents/evals/trigger_evals.json
+
+Zero external dependencies (Python 3 stdlib only).
+"""
+
+from __future__ import annotations
+
+import json
+import math
+import os
+import re
+import stat
+import subprocess
+import sys
+from collections import Counter
+from pathlib import Path
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+SKILLS_ROOT = REPO_ROOT / ".agents" / "skills"
+EVALS_FILE = REPO_ROOT / ".agents" / "evals" / "trigger_evals.json"
+
+NAME_RE = re.compile(r"^[a-z0-9]+(-[a-z0-9]+)*$")
+MD_LINK_RE = re.compile(r"\[[^\]]*\]\(([^)#\s]+)(?:#[^)]*)?\)")
+MAX_SKILL_LINES = 500
+TARGET_SKILL_LINES = 260
+MAX_NAME_LEN = 64
+MAX_DESC_LEN = 1024
+
+# Ground-truth API symbols verified against */api/*.api dumps, crow-compiler, and build-logic.
+EXPECTED_ABI_SYMBOLS = [
+    ("crow-signals", "subscriberCount"),
+    ("crow-signals", "externalSignal"),
+    ("crow-signals", "OptimisticSignal"),
+    ("crow-runtime", "CrowApp"),
+    ("crow-runtime", "CrowApplication"),
+    ("crow-runtime", "ProcessHost"),
+    ("crow-runtime", "SavedStateRegistry"),
+    ("crow-runtime", "BackStack"),
+    ("crow-runtime", "TextState"),
+    ("crow-query", "QueryClient"),
+    ("crow-query", "InfiniteQuery"),
+    ("crow-store", "ReactiveStore"),
+    ("crow-store", "StoreCollection"),
+    ("crow-store", "StoreIndex"),
+    ("crow-store", "FileStoreBackend"),
+    ("crow-schema", "FormState"),
+    ("crow-schema", "FieldState"),
+    ("crow-schema", "Schemas"),
+    ("crow-inject", "AppGraph"),
+    ("crow-inject", "ContributesBinding"),
+    ("crow-inject", "StateHolder"),
+    ("crow-inject", "CrowGraph"),
+    ("crow-inject", "InjectedNavHost"),
+    ("crow-inject", "RouteScreenRegistry"),
+    ("crow-inject", "KeyedScope"),
+    ("crow-inject", "ScopeHost"),
+    ("crow-inject", "Overrides"),
+    ("crow-router", "RouterHost"),
+    ("crow-router", "TabsScope"),
+    ("crow-router", "RouteConfig"),
+    ("crow-guide", "TipCenter"),
+    ("crow-guide", "TourController"),
+    ("crow-guide", "TourHost"),
+    ("crow-motion", "Animatable"),
+    ("crow-motion", "Spring"),
+    ("crow-image", "ImageEngine"),
+    ("crow-color", "OklchColor"),
+    ("crow-color", "ColorContrast"),
+    ("crow-color", "ImagePaletteExtractor"),
+    ("crow-ui", "LazyListScope"),
+    ("crow-ui", "PagerPageScope"),
+    ("crow-ui", "ShaderBrush"),
+    ("crow-ui", "GlassStyle"),
+    ("crow-ui", "GlassGroup"),
+    ("crow-ui", "OverlayTier"),
+    ("crow-ui", "SheetBase"),
+    ("crow-ui", "BalloonBase"),
+    ("crow-ui", "SpotlightScrim"),
+    ("crow-ui", "ScaffoldBase"),
+    ("crow-ui-test", "HeadlessApp"),
+    ("crow-ui-test", "TestProcessHost"),
+    ("crow-ui-test", "TestNavRuntime"),
+    ("crow-material3", "NavigationSuiteScaffold"),
+    ("crow-material3", "ColorScheme"),
+    ("crow-lens", "LensTheme"),
+    ("crow-lens", "LensColors"),
+    ("crow-symbols", "KeepSymbols"),
+    ("crow-build", "CrowManifest"),
+    ("crow-build", "AndroidBuildPipeline"),
+    ("crow-build", "CrowDaemonServer"),
+    ("crow-live", "WarmK2Compiler"),
+    ("crow-live", "AndroidHotReloadClient"),
+    ("crow-live-android", "CrowDevAgent"),
+]
+
+
+def parse_frontmatter(text: str) -> tuple[dict[str, str], str]:
+    """Parse minimal YAML frontmatter (supports scalar, >- / > / | block scalars, and nested metadata)."""
+    if not text.startswith("---\n"):
+        raise ValueError("Missing opening '---' YAML frontmatter delimiter")
+    end = text.find("\n---\n", 4)
+    if end == -1:
+        raise ValueError("Missing closing '---' YAML frontmatter delimiter")
+    fm_lines = text[4:end].splitlines()
+    body = text[end + 5 :]
+
+    data: dict[str, str] = {}
+    i = 0
+    while i < len(fm_lines):
+        line = fm_lines[i]
+        if not line.strip() or line.lstrip().startswith("#"):
+            i += 1
+            continue
+        if line[0].isspace():
+            # Nested mapping line (e.g. under metadata:)
+            i += 1
+            continue
+        if ":" not in line:
+            raise ValueError(f"Malformed frontmatter line: {line!r}")
+        key, raw_val = line.split(":", 1)
+        key = key.strip()
+        raw_val = raw_val.strip()
+        if raw_val in (">-", ">", "|-", "|"):
+            block: list[str] = []
+            i += 1
+            while i < len(fm_lines) and (fm_lines[i].startswith("  ") or fm_lines[i].strip() == ""):
+                block.append(fm_lines[i].strip())
+                i += 1
+            joiner = " " if raw_val.startswith(">") else "\n"
+            data[key] = joiner.join(part for part in block if part).strip()
+        else:
+            data[key] = raw_val.strip("\"'")
+            i += 1
+    return data, body
+
+
+def tokenize(text: str) -> list[str]:
+    return re.findall(r"[a-z0-9_@.-]+", text.lower())
+
+
+def validate() -> int:
+    errors: list[str] = []
+    warnings: list[str] = []
+
+    if not SKILLS_ROOT.is_dir():
+        print(f"ERROR: Skills directory not found at {SKILLS_ROOT}", file=sys.stderr)
+        return 1
+
+    skill_dirs = sorted(p for p in SKILLS_ROOT.iterdir() if p.is_dir())
+    if not skill_dirs:
+        errors.append("No skill directories found under .agents/skills/")
+
+    skill_meta: dict[str, dict[str, str]] = {}
+    total_startup_chars = 0
+
+    print("=== 1. Skill Spec, Progressive Disclosure & Link Hygiene ===")
+    for sdir in skill_dirs:
+        skill_md = sdir / "SKILL.md"
+        if not skill_md.is_file():
+            errors.append(f"{sdir.relative_to(REPO_ROOT)}: missing SKILL.md")
+            continue
+
+        raw = skill_md.read_text(encoding="utf-8")
+        lines = raw.splitlines()
+        if len(lines) > MAX_SKILL_LINES:
+            errors.append(f"{skill_md.relative_to(REPO_ROOT)}: {len(lines)} lines exceeds max {MAX_SKILL_LINES}")
+        elif len(lines) > TARGET_SKILL_LINES:
+            warnings.append(f"{skill_md.relative_to(REPO_ROOT)}: {len(lines)} lines exceeds soft target {TARGET_SKILL_LINES}")
+
+        try:
+            fm, _ = parse_frontmatter(raw)
+        except ValueError as exc:
+            errors.append(f"{skill_md.relative_to(REPO_ROOT)}: {exc}")
+            continue
+
+        name = fm.get("name", "")
+        desc = fm.get("description", "")
+        if not name:
+            errors.append(f"{skill_md.relative_to(REPO_ROOT)}: missing required 'name'")
+        else:
+            if name != sdir.name:
+                errors.append(f"{skill_md.relative_to(REPO_ROOT)}: frontmatter name '{name}' != directory '{sdir.name}'")
+            if len(name) > MAX_NAME_LEN or not NAME_RE.match(name):
+                errors.append(f"{skill_md.relative_to(REPO_ROOT)}: invalid skill name '{name}'")
+
+        if not desc:
+            errors.append(f"{skill_md.relative_to(REPO_ROOT)}: missing required 'description'")
+        else:
+            if len(desc) > MAX_DESC_LEN:
+                errors.append(f"{skill_md.relative_to(REPO_ROOT)}: description length {len(desc)} > {MAX_DESC_LEN}")
+            if "use " not in desc.lower():
+                warnings.append(f"{skill_md.relative_to(REPO_ROOT)}: description should explicitly state when to use it")
+
+        skill_meta[sdir.name] = {"name": name, "description": desc}
+        total_startup_chars += len(name) + len(desc)
+
+        # Verify links in SKILL.md and track referenced files
+        linked_files: set[Path] = set()
+        for md_file in [skill_md, *sorted((sdir / "references").glob("*.md") if (sdir / "references").is_dir() else [])]:
+            content = md_file.read_text(encoding="utf-8")
+            # Strip fenced code blocks before scanning links and legacy photon mentions
+            stripped = re.sub(r"```.*?```", "", content, flags=re.DOTALL)
+            for match in MD_LINK_RE.finditer(stripped):
+                target = match.group(1)
+                if target.startswith(("http://", "https://", "mailto:")):
+                    continue
+                resolved = (md_file.parent / target).resolve()
+                if not resolved.exists():
+                    errors.append(f"{md_file.relative_to(REPO_ROOT)}: broken link '{target}'")
+                else:
+                    linked_files.add(resolved)
+
+            # Reject any legacy photon references in skills
+            for lineno, line in enumerate(content.splitlines(), start=1):
+                if re.search(r"\bphoton\b", line, re.IGNORECASE):
+                    errors.append(
+                        f"{md_file.relative_to(REPO_ROOT)}:{lineno}: unexpected legacy 'photon' reference: {line.strip()}"
+                    )
+
+        # Ensure every file in references/ and scripts/ is linked from SKILL.md (no orphans)
+        for sub in ("references", "scripts"):
+            sub_dir = sdir / sub
+            if sub_dir.is_dir():
+                for child in sorted(sub_dir.iterdir()):
+                    if child.is_file() and child.resolve() not in linked_files:
+                        errors.append(f"{child.relative_to(REPO_ROOT)}: unlinked orphan file (not referenced in SKILL.md)")
+
+        # Check script permissions & syntax
+        scripts_dir = sdir / "scripts"
+        if scripts_dir.is_dir():
+            for script in sorted(scripts_dir.iterdir()):
+                if not script.is_file():
+                    continue
+                mode = script.stat().st_mode
+                if not (mode & stat.S_IXUSR):
+                    errors.append(f"{script.relative_to(REPO_ROOT)}: script is not executable (+x)")
+                first_line = script.read_text(encoding="utf-8").splitlines()[0] if script.stat().st_size else ""
+                if not first_line.startswith("#!"):
+                    errors.append(f"{script.relative_to(REPO_ROOT)}: missing shebang")
+                if script.suffix == ".sh":
+                    proc = subprocess.run(["bash", "-n", str(script)], capture_output=True, text=True)
+                    if proc.returncode != 0:
+                        errors.append(f"{script.relative_to(REPO_ROOT)}: bash syntax error: {proc.stderr.strip()}")
+                elif script.suffix == ".py":
+                    proc = subprocess.run([sys.executable, "-m", "py_compile", str(script)], capture_output=True, text=True)
+                    if proc.returncode != 0:
+                        errors.append(f"{script.relative_to(REPO_ROOT)}: python syntax error: {proc.stderr.strip()}")
+
+        ref_count = len(list((sdir / "references").glob("*.md"))) if (sdir / "references").is_dir() else 0
+        script_count = len(list((sdir / "scripts").iterdir())) if (sdir / "scripts").is_dir() else 0
+        print(f"  [OK] {sdir.name:20s} SKILL.md={len(lines):3d} lines  desc={len(desc):3d} chars  refs={ref_count}  scripts={script_count}")
+
+    print(f"  Startup metadata footprint: {total_startup_chars} chars (~{total_startup_chars // 4} tokens) across {len(skill_meta)} skills")
+
+    # Verify .agents/README.md links
+    agents_readme = REPO_ROOT / ".agents" / "README.md"
+    if not agents_readme.is_file():
+        errors.append("Missing .agents/README.md")
+    else:
+        stripped = re.sub(r"```.*?```", "", agents_readme.read_text(encoding="utf-8"), flags=re.DOTALL)
+        for match in MD_LINK_RE.finditer(stripped):
+            target = match.group(1)
+            if target.startswith(("http://", "https://", "mailto:")):
+                continue
+            if not (agents_readme.parent / target).resolve().exists():
+                errors.append(f".agents/README.md: broken link '{target}'")
+
+    print("\n=== 2. Multi-Agent Discovery & Manifest Integrity ===")
+    claude_skills_link = REPO_ROOT / ".claude" / "skills"
+    if not claude_skills_link.is_symlink():
+        errors.append(".claude/skills must be a symlink to ../.agents/skills")
+    elif claude_skills_link.resolve() != SKILLS_ROOT.resolve():
+        errors.append(f".claude/skills points to {claude_skills_link.resolve()}, expected {SKILLS_ROOT.resolve()}")
+    else:
+        print(f"  [OK] .claude/skills -> {os.readlink(claude_skills_link)}")
+
+    discovered_names = set(skill_meta.keys())
+    for manifest_rel in (".claude-plugin/plugin.json", ".github/plugin.json"):
+        manifest_path = REPO_ROOT / manifest_rel
+        if not manifest_path.is_file():
+            errors.append(f"Missing manifest: {manifest_rel}")
+            continue
+        try:
+            payload = json.loads(manifest_path.read_text(encoding="utf-8"))
+        except json.JSONDecodeError as exc:
+            errors.append(f"{manifest_rel}: invalid JSON: {exc}")
+            continue
+        listed_paths = payload.get("skills", [])
+        listed_names: set[str] = set()
+        for rel_skill in listed_paths:
+            resolved = (REPO_ROOT / rel_skill).resolve()
+            if not (resolved / "SKILL.md").is_file():
+                errors.append(f"{manifest_rel}: skill path '{rel_skill}' does not contain SKILL.md")
+            listed_names.add(resolved.name)
+        if listed_names != discovered_names:
+            errors.append(f"{manifest_rel}: skill set {sorted(listed_names)} != discovered {sorted(discovered_names)}")
+        if "icon" in payload:
+            icon_path = (REPO_ROOT / payload["icon"]).resolve()
+            if not icon_path.is_file():
+                errors.append(f"{manifest_rel}: icon '{payload['icon']}' does not exist")
+        print(f"  [OK] {manifest_rel} ({len(listed_names)} skills verified)")
+
+    marketplace_path = REPO_ROOT / ".claude-plugin" / "marketplace.json"
+    if not marketplace_path.is_file():
+        errors.append("Missing .claude-plugin/marketplace.json")
+    else:
+        try:
+            mp = json.loads(marketplace_path.read_text(encoding="utf-8"))
+            if not mp.get("plugins"):
+                errors.append(".claude-plugin/marketplace.json: empty 'plugins' array")
+            else:
+                print(f"  [OK] .claude-plugin/marketplace.json ({len(mp['plugins'])} plugin entry)")
+        except json.JSONDecodeError as exc:
+            errors.append(f".claude-plugin/marketplace.json: invalid JSON: {exc}")
+
+    print("\n=== 3. Crow API Freshness Check (ABI Dumps + Compiler + Plugins) ===")
+    abi_cache: dict[str, str] = {}
+    missing_symbols: list[str] = []
+    for mod, symbol in EXPECTED_ABI_SYMBOLS:
+        if mod not in abi_cache:
+            api_dir = REPO_ROOT / mod / "api"
+            api_files = sorted(api_dir.rglob("*.api")) if api_dir.is_dir() else []
+            if not api_files:
+                errors.append(f"Missing ABI dump for module '{mod}': {api_dir.relative_to(REPO_ROOT)}")
+                abi_cache[mod] = ""
+            else:
+                abi_cache[mod] = "\n".join(p.read_text(encoding="utf-8") for p in api_files)
+        if symbol not in abi_cache[mod]:
+            missing_symbols.append(f"{mod}:{symbol}")
+
+    if missing_symbols:
+        errors.append(f"API symbols missing from ABI dumps: {', '.join(missing_symbols)}")
+    else:
+        print(f"  [OK] All {len(EXPECTED_ABI_SYMBOLS)} key API symbols verified against */api/*.api dumps")
+
+    # Verify CR1001-CR1003 and CR2001-CR2007 in crow-compiler
+    compiler_src = "\n".join(
+        p.read_text(encoding="utf-8")
+        for p in (REPO_ROOT / "crow-compiler" / "src").rglob("*.kt")
+    )
+    for code in ("CR1001", "CR1002", "CR1003", "CR2001", "CR2002", "CR2003", "CR2004", "CR2005", "CR2006", "CR2007"):
+        if code not in compiler_src:
+            errors.append(f"Compiler diagnostic {code} not found in crow-compiler/src")
+    print("  [OK] Compiler diagnostics CR1001-CR1003 and CR2001-CR2007 verified in crow-compiler")
+
+    # Verify build.crow.app and build.crow.routes plugin IDs in build-logic/crow-gradle-plugin
+    bl_gradle = (REPO_ROOT / "build-logic" / "crow-gradle-plugin" / "build.gradle.kts").read_text(encoding="utf-8")
+    for pid in ("build.crow.app", "build.crow.routes"):
+        if f'"{pid}"' not in bl_gradle:
+            errors.append(f"Gradle plugin ID '{pid}' not found in build-logic/crow-gradle-plugin/build.gradle.kts")
+    print("  [OK] Gradle plugins build.crow.app and build.crow.routes verified in build-logic/crow-gradle-plugin")
+
+    print("\n=== 4. Trigger-Routing Evaluation ===")
+    if not EVALS_FILE.is_file():
+        errors.append(f"Missing trigger eval suite: {EVALS_FILE.relative_to(REPO_ROOT)}")
+    else:
+        eval_data = json.loads(EVALS_FILE.read_text(encoding="utf-8"))
+        cases = eval_data.get("cases", [])
+        # Build TF-IDF vectors over skill name + description
+        skill_tokens = {
+            name: tokenize(f"{name} {meta['description']}")
+            for name, meta in skill_meta.items()
+        }
+        doc_freq: Counter[str] = Counter()
+        for toks in skill_tokens.values():
+            for tok in set(toks):
+                doc_freq[tok] += 1
+        num_docs = len(skill_tokens)
+
+        passed = 0
+        for idx, case in enumerate(cases, start=1):
+            prompt_toks = set(tokenize(case["prompt"]))
+            expected = case["expected"]
+            scores: dict[str, float] = {}
+            for sname, stoks in skill_tokens.items():
+                scount = Counter(stoks)
+                score = 0.0
+                for t in prompt_toks:
+                    if t in scount:
+                        idf = math.log((num_docs + 1) / (doc_freq[t] + 1)) + 1.0
+                        score += (1.0 + math.log(scount[t])) * idf
+                scores[sname] = score
+            ranked = sorted(scores.items(), key=lambda kv: (-kv[1], kv[0]))
+            winner, top_score = ranked[0]
+            if winner == expected and top_score > 0:
+                passed += 1
+            else:
+                errors.append(
+                    f"Eval #{idx} misrouted: expected={expected}, got={winner} "
+                    f"(scores={[(k, round(v, 2)) for k, v in ranked[:3]]}) prompt={case['prompt']!r}"
+                )
+        print(f"  [OK] Trigger-routing accuracy: {passed}/{len(cases)} ({(100.0 * passed / max(len(cases), 1)):.1f}%)")
+
+    print("\n=== Summary ===")
+    if warnings:
+        for w in warnings:
+            print(f"  WARN: {w}")
+    if errors:
+        for e in errors:
+            print(f"  ERROR: {e}", file=sys.stderr)
+        print(f"FAILED with {len(errors)} error(s).", file=sys.stderr)
+        return 1
+
+    print("ALL SKILL VALIDATION CHECKS PASSED.")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(validate())

@@ -1,0 +1,1614 @@
+package crow.build.lsp
+
+import crow.build.android.AndroidSdkLocator
+import crow.build.android.K2BuildCompiler
+import crow.build.resolve.CrowLock
+import crow.build.resolve.MavenResolver
+import crow.build.resolve.ResolutionQuery
+import crow.codegen.CrowVersion
+import crow.codegen.app.AppSource
+import crow.codegen.app.findCrowAppPlan
+import crow.codegen.app.generateCrowActivityKotlin
+import crow.codegen.app.generateCrowApplicationKotlin
+import crow.codegen.manifest.ConfigNode
+import crow.codegen.manifest.JsoncParser
+import crow.codegen.manifest.ManifestLoader
+import crow.codegen.manifest.toCanonicalJson
+import crow.codegen.routes.RouteSource
+import crow.codegen.routes.generateRoutes
+import crow.live.CompileDiagnostic
+import java.io.BufferedInputStream
+import java.io.ByteArrayOutputStream
+import java.io.File
+import java.io.InputStream
+import java.io.OutputStream
+import java.io.PrintStream
+import java.net.URI
+import java.nio.charset.StandardCharsets
+import java.nio.file.FileVisitResult
+import java.nio.file.Files
+import java.nio.file.Path
+import java.nio.file.SimpleFileVisitor
+import java.nio.file.attribute.BasicFileAttributes
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
+
+/**
+ * First-class Crow Language Server Protocol (LSP 3.17) server backed by Crow's warm
+ * [K2BuildCompiler], `:crow-compiler` (`CR1001`–`CR2007`), and `crow-codegen` (`crow.routes` /
+ * `@CrowApp`).
+ *
+ * Speaks standard `Content-Length`-framed JSON-RPC 2.0 over stdio (`crow lsp` / `CrowDaemonMain
+ * --lsp`). Supports:
+ * - Lifecycle (`initialize`, `initialized`, `shutdown`, `exit`)
+ * - Full document sync (`didOpen`, `didChange`, `didSave`, `didClose`)
+ * - Live K2 + Crow `CR1001`–`CR2007` diagnostics (`textDocument/publishDiagnostics`) on unsaved
+ *   overlay buffers
+ * - Quick-fix code actions (`textDocument/codeAction`) for `CR1001` (`by { }` / `untrack { }`) &
+ *   `CR1002`
+ * - Crow-aware `textDocument/hover`, `textDocument/completion`, and `textDocument/definition`
+ *   (including `@Ui` components, `@Page` file-based routes, and `@Inject`/`@Provides` bindings).
+ */
+public class CrowLspServer(
+    private val defaultWorkspaceDir: File = File("."),
+    private val compiler: K2BuildCompiler = K2BuildCompiler(),
+    private val extraClasspath: List<File> = emptyList(),
+    private val crowCompilerPluginJar: File? = null,
+    private val asyncDiagnostics: Boolean = false,
+) : AutoCloseable {
+
+    private data class OpenDocument(
+        val uri: String,
+        val file: File?,
+        val version: Int,
+        val text: String,
+    )
+
+    private data class FileFingerprint(
+        val exists: Boolean,
+        val sha256: String?,
+    )
+
+    private data class ClasspathCacheKey(
+        val projectRootPath: String,
+        val jsonc: FileFingerprint,
+        val toml: FileFingerprint,
+        val lock: FileFingerprint,
+    )
+
+    private data class CachedClasspath(
+        val key: ClasspathCacheKey,
+        val androidJar: File?,
+        val resolvedJars: List<File>,
+    )
+
+    private val openDocuments = ConcurrentHashMap<String, OpenDocument>()
+    private val latestDiagnostics = ConcurrentHashMap<String, List<CompileDiagnostic>>()
+    private val classpathCache = ConcurrentHashMap<String, CachedClasspath>()
+    private val classpathCacheLocks = ConcurrentHashMap<String, Any>()
+    private val writeLock = Any()
+    private val diagExecutor =
+        if (asyncDiagnostics) {
+            Executors.newSingleThreadExecutor { r ->
+                Thread(r, "crow-lsp-diagnostics").apply { isDaemon = true }
+            }
+        } else {
+            null
+        }
+
+    @Volatile private var workspaceDir: File = defaultWorkspaceDir.canonicalFile
+
+    @Volatile private var initialized: Boolean = false
+
+    @Volatile private var shutdownRequested: Boolean = false
+
+    private val analysisGenerations = ConcurrentHashMap<String, AtomicInteger>()
+
+    /** Testable dependency resolution hook (defaults to [MavenResolver.resolve]). */
+    internal var dependencyResolver:
+        (
+            projectRoot: File,
+            manifest: crow.codegen.manifest.CrowManifest,
+            existingLock: CrowLock?,
+        ) -> List<File> =
+        { projectRoot, manifest, existingLock ->
+            MavenResolver()
+                .resolve(
+                    projectDir = projectRoot,
+                    manifest = manifest,
+                    query = ResolutionQuery.AndroidRuntime,
+                    existingLock = existingLock,
+                    locked = existingLock != null,
+                )
+                .classpathJars
+        }
+
+    /**
+     * Runs the blocking LSP loop on process stdin/stdout with stdout isolation: `System.out` is
+     * redirected to `System.err` while serving so compiler/daemon logs never corrupt
+     * `Content-Length` JSON-RPC frames. Returns `0` on clean `shutdown` + `exit`, or `1` if `exit`
+     * arrived without `shutdown`.
+     */
+    public fun serveStdio(): Int {
+        val rawOut: PrintStream = System.out
+        System.setOut(System.err)
+        return try {
+            serve(BufferedInputStream(System.`in`), rawOut)
+        } finally {
+            rawOut.flush()
+            System.setOut(rawOut)
+            close()
+        }
+    }
+
+    /**
+     * Runs the blocking `Content-Length`-framed LSP loop reading from [input] and writing responses
+     * and server notifications to [output]. Returns `0` when cleanly shut down, `1` on ungraceful
+     * `exit` before `shutdown`.
+     */
+    public fun serve(input: InputStream, output: OutputStream): Int {
+        val bufferedIn = if (input is BufferedInputStream) input else BufferedInputStream(input)
+        while (true) {
+            val rawMessage =
+                try {
+                    readFramedMessage(bufferedIn)
+                } catch (e: IllegalArgumentException) {
+                    System.err.println("crow-lsp framing error: ${e.message}")
+                    break
+                } ?: break
+            val parsedAny = runCatching {
+                JsoncParser.parse(rawMessage, "lsp-request")
+            }
+                .getOrElse { err ->
+                    writeFramedMessage(
+                        output,
+                        rpcError(ConfigNode.NullNode(), -32700, "Parse error: ${err.message}"),
+                    )
+                    continue
+                }
+            val parsed =
+                parsedAny as? ConfigNode.ObjectNode
+                    ?: run {
+                        writeFramedMessage(
+                            output,
+                            rpcError(
+                                ConfigNode.NullNode(),
+                                -32600,
+                                "Invalid Request: expected JSON object",
+                            ),
+                        )
+                        continue
+                    }
+
+            val method = (parsed.entries["method"] as? ConfigNode.StringNode)?.value
+            val hasId = "id" in parsed.entries
+            val idNode = parsed.entries["id"] ?: ConfigNode.NullNode()
+            val params =
+                (parsed.entries["params"] as? ConfigNode.ObjectNode)
+                    ?: ConfigNode.ObjectNode(emptyMap())
+
+            if (method == null) {
+                if (hasId) {
+                    writeFramedMessage(
+                        output,
+                        rpcError(idNode, -32600, "Invalid Request: missing 'method'"),
+                    )
+                }
+                continue
+            }
+
+            if (method == "exit") {
+                return if (shutdownRequested) 0 else 1
+            }
+
+            if (!hasId) {
+                if (initialized && !shutdownRequested) {
+                    handleNotification(method, params, output)
+                }
+                continue
+            }
+
+            val response =
+                try {
+                    if (shutdownRequested) {
+                        rpcError(idNode, -32600, "Server is shutting down")
+                    } else if (!initialized && method != "initialize") {
+                        rpcError(idNode, -32002, "Server not initialized")
+                    } else {
+                        handleRequest(idNode, method, params)
+                    }
+                } catch (t: Throwable) {
+                    rpcError(
+                        idNode,
+                        -32603,
+                        t.message ?: t::class.simpleName ?: "Internal LSP error",
+                    )
+                }
+            writeFramedMessage(output, response)
+        }
+        return if (shutdownRequested) 0 else 1
+    }
+
+    override fun close() {
+        diagExecutor?.shutdownNow()
+        diagExecutor?.awaitTermination(2, TimeUnit.SECONDS)
+    }
+
+    private fun handleRequest(
+        idNode: ConfigNode,
+        method: String,
+        params: ConfigNode.ObjectNode,
+    ): ConfigNode.ObjectNode {
+        val result: ConfigNode =
+            when (method) {
+                "initialize" -> handleInitialize(params)
+                "shutdown" -> {
+                    shutdownRequested = true
+                    ConfigNode.NullNode()
+                }
+                "textDocument/hover" -> handleHover(params)
+                "textDocument/completion" -> handleCompletion(params)
+                "textDocument/definition" -> handleDefinition(params)
+                "textDocument/codeAction" -> handleCodeAction(params)
+                else -> return rpcError(idNode, -32601, "Method not found: '$method'")
+            }
+        return obj(
+            "id" to idNode,
+            "jsonrpc" to ConfigNode.StringNode("2.0"),
+            "result" to result,
+        )
+    }
+
+    private fun handleNotification(
+        method: String,
+        params: ConfigNode.ObjectNode,
+        output: OutputStream,
+    ) {
+        when (method) {
+            "initialized",
+            "$/cancelRequest",
+            "$/setTrace" -> Unit
+            "textDocument/didOpen" -> {
+                val td = params.entries["textDocument"] as? ConfigNode.ObjectNode ?: return
+                val uri = str(td, "uri") ?: return
+                val text = str(td, "text") ?: return
+                val version = int(td, "version") ?: 0
+                val file = uriToFile(uri)
+                val doc = OpenDocument(uri = uri, file = file, version = version, text = text)
+                openDocuments[uri] = doc
+                scheduleDiagnostics(doc, output)
+            }
+            "textDocument/didChange" -> {
+                val td = params.entries["textDocument"] as? ConfigNode.ObjectNode ?: return
+                val uri = str(td, "uri") ?: return
+                val version = int(td, "version") ?: ((openDocuments[uri]?.version ?: 0) + 1)
+                val changes =
+                    (params.entries["contentChanges"] as? ConfigNode.ArrayNode)?.elements.orEmpty()
+                val latestText =
+                    changes
+                        .mapNotNull { (it as? ConfigNode.ObjectNode)?.let { c -> str(c, "text") } }
+                        .lastOrNull() ?: return
+                val prev = openDocuments[uri]
+                val doc =
+                    OpenDocument(
+                        uri = uri,
+                        file = prev?.file ?: uriToFile(uri),
+                        version = version,
+                        text = latestText,
+                    )
+                openDocuments[uri] = doc
+                scheduleDiagnostics(doc, output)
+            }
+            "textDocument/didSave" -> {
+                val td = params.entries["textDocument"] as? ConfigNode.ObjectNode ?: return
+                val uri = str(td, "uri") ?: return
+                val existing = openDocuments[uri]
+                val savedText =
+                    str(params, "text")
+                        ?: existing?.text
+                        ?: readWorkspaceFile(uriToFile(uri))
+                        ?: return
+                val doc =
+                    OpenDocument(
+                        uri = uri,
+                        file = existing?.file ?: uriToFile(uri),
+                        version = existing?.version ?: 0,
+                        text = savedText,
+                    )
+                openDocuments[uri] = doc
+                scheduleDiagnostics(doc, output)
+            }
+            "textDocument/didClose" -> {
+                val td = params.entries["textDocument"] as? ConfigNode.ObjectNode ?: return
+                val uri = str(td, "uri") ?: return
+                openDocuments.remove(uri)
+                latestDiagnostics.remove(uri)
+                publishDiagnostics(output, uri, version = null, diagnostics = emptyList())
+            }
+        }
+    }
+
+    private fun handleInitialize(params: ConfigNode.ObjectNode): ConfigNode.ObjectNode {
+        val rootUri = str(params, "rootUri")
+        val rootPath = str(params, "rootPath")
+        val wsFolderUri =
+            (params.entries["workspaceFolders"] as? ConfigNode.ArrayNode)
+                ?.elements
+                ?.firstOrNull()
+                ?.let { (it as? ConfigNode.ObjectNode)?.let { f -> str(f, "uri") } }
+
+        val resolvedRoot =
+            (wsFolderUri ?: rootUri)?.let(::uriToFile)
+                ?: rootPath?.takeIf { it.isNotBlank() }?.let(::File)
+        if (resolvedRoot != null) {
+            workspaceDir = resolvedRoot.canonicalFile
+        }
+        initialized = true
+
+        return obj(
+            "capabilities" to
+                obj(
+                    "codeActionProvider" to
+                        obj(
+                            "codeActionKinds" to
+                                ConfigNode.ArrayNode(listOf(ConfigNode.StringNode("quickfix")))
+                        ),
+                    "completionProvider" to
+                        obj(
+                            "resolveProvider" to ConfigNode.BoolNode(false),
+                            "triggerCharacters" to
+                                ConfigNode.ArrayNode(
+                                    listOf(".", "@", "\"", "/").map(ConfigNode::StringNode)
+                                ),
+                        ),
+                    "definitionProvider" to ConfigNode.BoolNode(true),
+                    "hoverProvider" to ConfigNode.BoolNode(true),
+                    "textDocumentSync" to
+                        obj(
+                            "change" to ConfigNode.IntNode(1L), // Full text sync
+                            "openClose" to ConfigNode.BoolNode(true),
+                            "save" to obj("includeText" to ConfigNode.BoolNode(true)),
+                        ),
+                ),
+            "serverInfo" to
+                obj(
+                    "name" to ConfigNode.StringNode("crow-lsp"),
+                    "version" to ConfigNode.StringNode(CrowVersion.CURRENT),
+                ),
+        )
+    }
+
+    // --- Real-Time K2 + Crow Diagnostics ----------------------------------------------------
+
+    private fun scheduleDiagnostics(doc: OpenDocument, output: OutputStream) {
+        val genCounter = analysisGenerations.computeIfAbsent(doc.uri) { AtomicInteger(0) }
+        val gen = genCounter.incrementAndGet()
+        val task = Runnable {
+            if (shutdownRequested) return@Runnable
+            if (asyncDiagnostics && genCounter.get() != gen) return@Runnable
+            val current = openDocuments[doc.uri] ?: return@Runnable
+            if (current.version != doc.version) return@Runnable
+            val diags = analyzeDocumentDiagnostics(current)
+            // Re-check document version & shutdown state before publishing to avoid stale
+            // diagnostics.
+            if (shutdownRequested || openDocuments[doc.uri]?.version != doc.version) return@Runnable
+            latestDiagnostics[doc.uri] = diags
+            publishDiagnostics(output, doc.uri, doc.version, diags)
+        }
+        val exec = diagExecutor
+        if (exec != null) {
+            exec.submit(task)
+        } else {
+            task.run()
+        }
+    }
+
+    private fun analyzeDocumentDiagnostics(doc: OpenDocument): List<CompileDiagnostic> {
+        val targetFile = doc.file?.canonicalFile
+        if (targetFile != null && targetFile.extension != "kt") return emptyList()
+        // A file outside the workspace has no project: no manifest, no dependency resolution, no
+        // compile.
+        if (targetFile != null && !isInWorkspace(targetFile)) return emptyList()
+        val projectRoot = findProjectRoot(doc.file) ?: workspaceDir
+
+        val tempRoot = Files.createTempDirectory("crow-lsp-overlay-").toFile()
+        return try {
+            val overlayDir = File(tempRoot, "src").apply { mkdirs() }
+            val genDir = File(tempRoot, "gen").apply { mkdirs() }
+            val outClassesDir = File(tempRoot, "classes").apply { mkdirs() }
+
+            val manifest = runCatching {
+                if (ManifestLoader.findManifestFile(projectRoot) != null) {
+                    ManifestLoader.load(projectRoot).manifest
+                } else {
+                    null
+                }
+            }
+                .getOrNull()
+
+            // Collect project Kotlin sources, replacing any currently open document with its
+            // in-memory overlay file (zero writes to the user's workspace).
+            val overlayPathMap =
+                LinkedHashMap<String, String>() // overlayCanonical -> originalCanonical
+            val diskSources = discoverProjectSources(projectRoot, manifest)
+            val openByCanonical =
+                openDocuments.values
+                    .mapNotNull { od -> od.file?.canonicalPath?.let { it to od } }
+                    .toMap()
+
+            val compileSources = ArrayList<File>()
+            val seenCanonicals = HashSet<String>()
+
+            for (src in diskSources) {
+                val canon = src.canonicalPath
+                seenCanonicals.add(canon)
+                val openOverlay = openByCanonical[canon]
+                if (openOverlay != null) {
+                    val mirrored = writeOverlayFile(overlayDir, projectRoot, src, openOverlay.text)
+                    overlayPathMap[mirrored.canonicalPath] = canon
+                    compileSources.add(mirrored)
+                } else {
+                    compileSources.add(src)
+                }
+            }
+
+            // Include the active document even if it isn't saved on disk yet or lives outside src/.
+            val activeCanon = targetFile?.canonicalPath
+            if (activeCanon == null || activeCanon !in seenCanonicals) {
+                val fallbackFile = targetFile ?: File(projectRoot, "Untitled.kt")
+                val mirrored = writeOverlayFile(overlayDir, projectRoot, fallbackFile, doc.text)
+                overlayPathMap[mirrored.canonicalPath] = activeCanon ?: mirrored.canonicalPath
+                compileSources.add(mirrored)
+            }
+
+            // Lightweight codegen (RoutesGenerator + CrowAppGenerator) using overlay text.
+            val generated = ArrayList<File>()
+            if (manifest != null && (manifest.routes.enabled || manifest.crow.routes)) {
+                val routesDir = resolveConfinedRoutesDir(projectRoot, manifest)
+                if (routesDir != null) {
+                    val routeSources =
+                        walkKotlinFilesNoFollow(routesDir)
+                            .sortedBy { it.canonicalPath }
+                            .map { f ->
+                                val text = openByCanonical[f.canonicalPath]?.text ?: f.readText()
+                                RouteSource(
+                                    f.relativeTo(routesDir).path.replace(File.separatorChar, '/'),
+                                    text,
+                                )
+                            }
+                            .toList()
+                    if (routeSources.isNotEmpty()) {
+                        val routesPkg =
+                            manifest.routes.packageName ?: "${manifest.packageName}.routes"
+                        val outFile =
+                            File(genDir, "routes/${routesPkg.replace('.', '/')}/Routes.kt")
+                        outFile.parentFile.mkdirs()
+                        outFile.writeText(generateRoutes(routeSources, routesPkg))
+                        generated.add(outFile)
+                    }
+                }
+            }
+            if (manifest != null) {
+                val appSources = compileSources.map { f ->
+                    val origPath = overlayPathMap[f.canonicalPath] ?: f.canonicalPath
+                    val rel = runCatching {
+                        File(origPath).relativeTo(projectRoot).path
+                    }.getOrElse { f.name }
+                    AppSource(rel.replace(File.separatorChar, '/'), f.readText())
+                }
+                val plan = runCatching { findCrowAppPlan(appSources) }.getOrNull()
+                if (plan != null) {
+                    val targetPkg = manifest.packageName.ifBlank { plan.defaultPackageName }
+                    plan.process?.let { proc ->
+                        val out =
+                            File(genDir, "app/${targetPkg.replace('.', '/')}/${proc.className}.kt")
+                        out.parentFile.mkdirs()
+                        out.writeText(generateCrowApplicationKotlin(proc, targetPkg))
+                        generated.add(out)
+                    }
+                    plan.app?.let { entry ->
+                        val out =
+                            File(
+                                genDir,
+                                "app/${targetPkg.replace('.', '/')}/${entry.activityName}.kt",
+                            )
+                        out.parentFile.mkdirs()
+                        out.writeText(generateCrowActivityKotlin(entry, targetPkg, plan.process))
+                        generated.add(out)
+                    }
+                }
+            }
+
+            val classpath = resolveAnalysisClasspath(projectRoot, manifest)
+            val moduleName =
+                manifest?.kotlinModuleName
+                    ?: projectRoot.name.replace(Regex("[^A-Za-z0-9_]"), "_").ifBlank { "crow_lsp" }
+            val outcome =
+                compiler.compile(
+                    moduleName = moduleName,
+                    sources = compileSources + generated,
+                    classpath = classpath,
+                    outputDir = outClassesDir,
+                    jvmTarget = manifest?.crow?.jvmTarget ?: 17,
+                    crowCompilerPluginJar =
+                        crowCompilerPluginJar ?: K2BuildCompiler.findCrowCompilerPluginJar(),
+                    hotReload = false,
+                )
+
+            // Map mirrored overlay paths back to the real file path and filter to the active doc.
+            val docPathFilter = activeCanon ?: overlayPathMap.keys.firstOrNull()
+            outcome.diagnostics.mapNotNull { diag ->
+                val diagCanon =
+                    diag.file?.let { runCatching { File(it).canonicalPath }.getOrNull() }
+                val mappedPath =
+                    if (diagCanon != null) overlayPathMap[diagCanon] ?: diagCanon else null
+                if (docPathFilter != null && mappedPath != null && mappedPath != docPathFilter) {
+                    null
+                } else {
+                    diag.copy(file = mappedPath ?: doc.file?.absolutePath)
+                }
+            }
+        } catch (e: Exception) {
+            System.err.println("crow-lsp diagnostics error: ${e.message ?: e::class.simpleName}")
+            emptyList()
+        } finally {
+            tempRoot.deleteRecursively()
+        }
+    }
+
+    private fun fingerprintFile(file: File): FileFingerprint {
+        if (!file.isFile) return FileFingerprint(exists = false, sha256 = null)
+        val sha256 = runCatching { CrowLock.sha256Hex(file) }.getOrNull()
+        return FileFingerprint(exists = true, sha256 = sha256)
+    }
+
+    private fun resolveAnalysisClasspath(
+        projectRoot: File,
+        manifest: crow.codegen.manifest.CrowManifest?,
+    ): List<File> {
+        val cp = ArrayList<File>()
+        if (manifest != null) {
+            val canonicalRoot = runCatching {
+                projectRoot.canonicalPath
+            }.getOrElse { projectRoot.absolutePath }
+            val cacheKey =
+                ClasspathCacheKey(
+                    projectRootPath = canonicalRoot,
+                    jsonc = fingerprintFile(File(projectRoot, ManifestLoader.JSONC_FILENAME)),
+                    toml = fingerprintFile(File(projectRoot, ManifestLoader.TOML_FILENAME)),
+                    lock = fingerprintFile(File(projectRoot, CrowLock.FILENAME)),
+                )
+            val lockObj = classpathCacheLocks.computeIfAbsent(canonicalRoot) { Any() }
+            val cached =
+                synchronized(lockObj) {
+                    val existing = classpathCache[canonicalRoot]
+                    if (existing != null && existing.key == cacheKey) {
+                        existing
+                    } else {
+                        val androidJar = runCatching {
+                            AndroidSdkLocator.locate(projectDir = projectRoot)
+                                .androidJar(
+                                    manifest.android.compileSdk,
+                                    manifest.android.compileSdkMinor,
+                                )
+                        }
+                            .getOrNull()
+                            ?.takeIf { it.isFile }
+                        val lockFile = File(projectRoot, CrowLock.FILENAME)
+                        val existingLock = CrowLock.readOrNull(lockFile)
+                        val resolved = runCatching {
+                            dependencyResolver(projectRoot, manifest, existingLock)
+                        }
+                        // Only a successful resolution is cached: a failure (offline, a repository
+                        // hiccup) must be retried on the next edit, not pinned until the manifest
+                        // changes.
+                        CachedClasspath(cacheKey, androidJar, resolved.getOrDefault(emptyList()))
+                            .also {
+                                if (resolved.isSuccess) classpathCache[canonicalRoot] = it
+                                else classpathCache.remove(canonicalRoot)
+                            }
+                    }
+                }
+            cached.androidJar?.takeIf { it.isFile }?.let { cp.add(it) }
+
+            listOf(
+                    File(projectRoot, ".crow/build/android/debug/r-classes.jar"),
+                    File(projectRoot, ".crow/build/android/release/r-classes.jar"),
+                )
+                .firstOrNull { it.isFile }
+                ?.let { cp.add(it) }
+
+            cp.addAll(cached.resolvedJars)
+        }
+        cp.addAll(extraClasspath.filter { it.exists() })
+        return K2BuildCompiler.ensureKotlinStdlibOnClasspath(cp)
+    }
+
+    private fun publishDiagnostics(
+        output: OutputStream,
+        uri: String,
+        version: Int?,
+        diagnostics: List<CompileDiagnostic>,
+    ) {
+        val docLines = openDocuments[uri]?.text?.lines().orEmpty()
+        val items = diagnostics.map { d ->
+            val zeroLine = (d.line - 1).coerceAtLeast(0)
+            val zeroCol = (d.column - 1).coerceAtLeast(0)
+            val lineText = docLines.getOrNull(zeroLine).orEmpty()
+            val endCol =
+                if (lineText.isNotEmpty() && zeroCol < lineText.length) {
+                    var end = zeroCol
+                    while (
+                        end < lineText.length &&
+                            (lineText[end].isLetterOrDigit() ||
+                                lineText[end] == '_' ||
+                                lineText[end] == '.')
+                    ) {
+                        end++
+                    }
+                    if (end == zeroCol) (zeroCol + 1).coerceAtMost(lineText.length) else end
+                } else {
+                    zeroCol + 1
+                }
+            val severity =
+                when (d.severity.uppercase()) {
+                    "ERROR",
+                    "EXCEPTION" -> 1L
+                    "WARNING",
+                    "STRONG_WARNING" -> 2L
+                    else -> 3L
+                }
+            val map =
+                linkedMapOf<String, ConfigNode>(
+                    "message" to ConfigNode.StringNode(d.message),
+                    "range" to lspRange(zeroLine, zeroCol, zeroLine, endCol),
+                    "severity" to ConfigNode.IntNode(severity),
+                    "source" to ConfigNode.StringNode("crow"),
+                )
+            d.code?.let { map["code"] = ConfigNode.StringNode(it) }
+            ConfigNode.ObjectNode(map)
+        }
+        val params =
+            linkedMapOf<String, ConfigNode>(
+                "diagnostics" to ConfigNode.ArrayNode(items),
+                "uri" to ConfigNode.StringNode(uri),
+            )
+        if (version != null) {
+            params["version"] = ConfigNode.IntNode(version.toLong())
+        }
+        val notification =
+            obj(
+                "jsonrpc" to ConfigNode.StringNode("2.0"),
+                "method" to ConfigNode.StringNode("textDocument/publishDiagnostics"),
+                "params" to ConfigNode.ObjectNode(params),
+            )
+        writeFramedMessage(output, notification)
+    }
+
+    // --- Quick-Fix Code Actions -------------------------------------------------------------
+
+    private fun handleCodeAction(params: ConfigNode.ObjectNode): ConfigNode.ArrayNode {
+        val td =
+            params.entries["textDocument"] as? ConfigNode.ObjectNode
+                ?: return ConfigNode.ArrayNode(emptyList())
+        val uri = str(td, "uri") ?: return ConfigNode.ArrayNode(emptyList())
+        val text = loadDocumentText(uri) ?: return ConfigNode.ArrayNode(emptyList())
+        val lines = text.lines()
+
+        val context = params.entries["context"] as? ConfigNode.ObjectNode
+        val contextDiags =
+            (context?.entries?.get("diagnostics") as? ConfigNode.ArrayNode)?.elements.orEmpty()
+        val reqRange = params.entries["range"] as? ConfigNode.ObjectNode
+        val reqStartLine =
+            ((reqRange?.entries?.get("start") as? ConfigNode.ObjectNode)?.let { int(it, "line") })
+                ?: 0
+
+        val actions = ArrayList<ConfigNode>()
+
+        // Collect (code, zeroBasedLine, rawDiagnosticObj) from client context diagnostics or cached
+        // compiler diags.
+        data class DiagRef(val code: String, val line: Int, val rawObj: ConfigNode.ObjectNode?)
+
+        val refs = ArrayList<DiagRef>()
+        for (el in contextDiags) {
+            val dObj = el as? ConfigNode.ObjectNode ?: continue
+            val code =
+                (dObj.entries["code"] as? ConfigNode.StringNode)?.value
+                    ?: extractCrowCode(str(dObj, "message").orEmpty())
+                    ?: continue
+            val dLine =
+                ((dObj.entries["range"] as? ConfigNode.ObjectNode)?.entries?.get("start")
+                        as? ConfigNode.ObjectNode)
+                    ?.let { int(it, "line") } ?: reqStartLine
+            refs.add(DiagRef(code, dLine, dObj))
+        }
+        if (refs.isEmpty()) {
+            for (d in latestDiagnostics[uri].orEmpty()) {
+                val code = d.code ?: continue
+                val zeroLine = (d.line - 1).coerceAtLeast(0)
+                if (zeroLine == reqStartLine) {
+                    refs.add(DiagRef(code, zeroLine, null))
+                }
+            }
+        }
+
+        for (ref in refs) {
+            val lineText = lines.getOrNull(ref.line) ?: continue
+            when (ref.code) {
+                "CR1001" -> {
+                    val m = VAL_ASSIGN_REGEX.matchEntire(lineText)
+                    if (m != null) {
+                        val indent = m.groupValues[1]
+                        val name = m.groupValues[2]
+                        val (expr, commentSuffix) = splitTrailingLineComment(m.groupValues[4])
+                        val fullLineRange = lspRange(ref.line, 0, ref.line, lineText.length)
+
+                        // Preferred quick-fix: `val x by { expr }`
+                        val reactiveEdit = "${indent}val $name by { $expr }$commentSuffix"
+                        actions.add(
+                            buildCodeAction(
+                                title =
+                                    "Convert '$name' to reactive derived property (`val $name by { ... }`)",
+                                uri = uri,
+                                range = fullLineRange,
+                                newText = reactiveEdit,
+                                isPreferred = true,
+                                diagnostic = ref.rawObj,
+                            )
+                        )
+
+                        // Alternative quick-fix: `val x = untrack { expr }`
+                        val typePart = m.groupValues[3]
+                        val untrackEdit =
+                            "${indent}val $name$typePart = untrack { $expr }$commentSuffix"
+                        actions.add(
+                            buildCodeAction(
+                                title =
+                                    "Wrap '$name' initializer in `untrack { ... }` (mount-time snapshot)",
+                                uri = uri,
+                                range = fullLineRange,
+                                newText = untrackEdit,
+                                isPreferred = false,
+                                diagnostic = ref.rawObj,
+                            )
+                        )
+                    }
+                }
+                "CR1002" -> {
+                    val trimmed = lineText.trim()
+                    if (trimmed.isNotEmpty()) {
+                        val indent = lineText.takeWhile { it == ' ' || it == '\t' }
+                        val (stmt, commentSuffix) = splitTrailingLineComment(trimmed)
+                        val fullLineRange = lspRange(ref.line, 0, ref.line, lineText.length)
+                        val wrapped = "${indent}effect({ Unit }) { _, _ -> $stmt }$commentSuffix"
+                        actions.add(
+                            buildCodeAction(
+                                title = "Move signal write into `effect` (fix CR1002)",
+                                uri = uri,
+                                range = fullLineRange,
+                                newText = wrapped,
+                                isPreferred = true,
+                                diagnostic = ref.rawObj,
+                            )
+                        )
+                    }
+                }
+            }
+        }
+
+        return ConfigNode.ArrayNode(actions)
+    }
+
+    private fun buildCodeAction(
+        title: String,
+        uri: String,
+        range: ConfigNode.ObjectNode,
+        newText: String,
+        isPreferred: Boolean,
+        diagnostic: ConfigNode.ObjectNode?,
+    ): ConfigNode.ObjectNode {
+        val textEdit =
+            obj(
+                "newText" to ConfigNode.StringNode(newText),
+                "range" to range,
+            )
+        val map =
+            linkedMapOf<String, ConfigNode>(
+                "edit" to obj("changes" to obj(uri to ConfigNode.ArrayNode(listOf(textEdit)))),
+                "isPreferred" to ConfigNode.BoolNode(isPreferred),
+                "kind" to ConfigNode.StringNode("quickfix"),
+                "title" to ConfigNode.StringNode(title),
+            )
+        if (diagnostic != null) {
+            map["diagnostics"] = ConfigNode.ArrayNode(listOf(diagnostic))
+        }
+        return ConfigNode.ObjectNode(map)
+    }
+
+    // --- Hover ------------------------------------------------------------------------------
+
+    private fun handleHover(params: ConfigNode.ObjectNode): ConfigNode {
+        val (uri, line, col) = extractTextDocPosition(params) ?: return ConfigNode.NullNode()
+        val text = loadDocumentText(uri) ?: return ConfigNode.NullNode()
+        val lineText = text.lines().getOrNull(line) ?: return ConfigNode.NullNode()
+
+        val token = extractTokenAt(lineText, col) ?: return ConfigNode.NullNode()
+        val docMarkdown =
+            CROW_HOVER_DOCS[token]
+                ?: CROW_HOVER_DOCS[token.removePrefix("@")]
+                ?: lookupWorkspaceSymbolHover(uri, token)
+                ?: return ConfigNode.NullNode()
+
+        return obj(
+            "contents" to
+                obj(
+                    "kind" to ConfigNode.StringNode("markdown"),
+                    "value" to ConfigNode.StringNode(docMarkdown),
+                )
+        )
+    }
+
+    // --- Completion -------------------------------------------------------------------------
+
+    private fun handleCompletion(params: ConfigNode.ObjectNode): ConfigNode.ObjectNode {
+        val (uri, line, col) =
+            extractTextDocPosition(params)
+                ?: return obj(
+                    "isIncomplete" to ConfigNode.BoolNode(false),
+                    "items" to ConfigNode.ArrayNode(emptyList()),
+                )
+        val text = loadDocumentText(uri).orEmpty()
+        val lineText = text.lines().getOrNull(line).orEmpty()
+        val prefix = lineText.substring(0, col.coerceIn(0, lineText.length))
+
+        val items = ArrayList<ConfigNode>()
+
+        when {
+            ROUTE_STRING_COMPLETION_REGEX.containsMatchIn(prefix) -> {
+                val routes =
+                    discoverRouteDefinitions(findProjectRoot(uriToFile(uri)) ?: workspaceDir)
+                for ((routePath, loc) in routes) {
+                    items.add(
+                        completionItem(
+                            label = routePath,
+                            kind = 17L, // File
+                            detail = "Crow @Page route (${loc.file.name})",
+                            documentation = "Navigates to `${loc.file.name}`",
+                        )
+                    )
+                }
+            }
+            prefix.endsWith("Modifier.") || MODIFIER_CHAIN_REGEX.containsMatchIn(prefix) -> {
+                for ((name, detail) in MODIFIER_COMPLETIONS) {
+                    items.add(completionItem(label = name, kind = 2L, detail = detail))
+                }
+            }
+            prefix.trimEnd().endsWith("@") || ANNOTATION_PREFIX_REGEX.containsMatchIn(prefix) -> {
+                for ((name, detail) in ANNOTATION_COMPLETIONS) {
+                    items.add(completionItem(label = name, kind = 7L, detail = detail))
+                }
+            }
+            else -> {
+                for ((name, detail) in CORE_DSL_COMPLETIONS) {
+                    items.add(completionItem(label = name, kind = 3L, detail = detail))
+                }
+                val root = findProjectRoot(uriToFile(uri)) ?: workspaceDir
+                for ((symName, def) in discoverWorkspaceSymbols(root)) {
+                    items.add(
+                        completionItem(
+                            label = symName,
+                            kind = 3L,
+                            detail = "${def.kind} (${def.file.name})",
+                            documentation = "```kotlin\n${def.signature}\n```",
+                        )
+                    )
+                }
+            }
+        }
+
+        return obj(
+            "isIncomplete" to ConfigNode.BoolNode(false),
+            "items" to ConfigNode.ArrayNode(items),
+        )
+    }
+
+    private fun completionItem(
+        label: String,
+        kind: Long,
+        detail: String,
+        documentation: String? = null,
+    ): ConfigNode.ObjectNode {
+        val map =
+            linkedMapOf<String, ConfigNode>(
+                "detail" to ConfigNode.StringNode(detail),
+                "kind" to ConfigNode.IntNode(kind),
+                "label" to ConfigNode.StringNode(label),
+            )
+        if (documentation != null) {
+            map["documentation"] =
+                obj(
+                    "kind" to ConfigNode.StringNode("markdown"),
+                    "value" to ConfigNode.StringNode(documentation),
+                )
+        }
+        return ConfigNode.ObjectNode(map)
+    }
+
+    // --- Go to Definition -------------------------------------------------------------------
+
+    private fun handleDefinition(params: ConfigNode.ObjectNode): ConfigNode {
+        val (uri, line, col) = extractTextDocPosition(params) ?: return ConfigNode.NullNode()
+        val text = loadDocumentText(uri) ?: return ConfigNode.NullNode()
+        val lineText = text.lines().getOrNull(line) ?: return ConfigNode.NullNode()
+        val projectRoot = findProjectRoot(uriToFile(uri)) ?: workspaceDir
+
+        // 1. Check if cursor is inside a quoted route path (e.g. `Link("/settings")` or
+        // `push("/users/42")`).
+        val quoted = extractQuotedStringAt(lineText, col)
+        if (quoted != null && quoted.startsWith("/")) {
+            val routes = discoverRouteDefinitions(projectRoot)
+            val matched = matchRoutePath(quoted, routes)
+            if (matched != null) {
+                return lspLocation(matched.file, matched.line, matched.col, matched.nameLength)
+            }
+        }
+
+        // 2. Resolve workspace `@Ui` functions, `@Provides`/`@ContributesBinding` symbols, or
+        // classes.
+        val token = extractTokenAt(lineText, col)?.removePrefix("@") ?: return ConfigNode.NullNode()
+        val symbols = discoverWorkspaceSymbols(projectRoot)
+        val def = symbols[token] ?: return ConfigNode.NullNode()
+        return lspLocation(def.file, def.line, def.col, token.length)
+    }
+
+    // --- Workspace Indexing Helpers ---------------------------------------------------------
+
+    private data class SymbolDef(
+        val name: String,
+        val kind: String,
+        val signature: String,
+        val file: File,
+        val line: Int,
+        val col: Int,
+    )
+
+    private data class RouteDef(
+        val routePath: String,
+        val file: File,
+        val line: Int,
+        val col: Int,
+        val nameLength: Int,
+    )
+
+    private fun lookupWorkspaceSymbolHover(uri: String, token: String): String? {
+        val root = findProjectRoot(uriToFile(uri)) ?: workspaceDir
+        val def = discoverWorkspaceSymbols(root)[token] ?: return null
+        return "**${def.kind}** `${def.name}` (`${def.file.name}:${def.line + 1}`)\n\n```kotlin\n${def.signature}\n```"
+    }
+
+    private fun discoverWorkspaceSymbols(projectRoot: File): Map<String, SymbolDef> {
+        val result = LinkedHashMap<String, SymbolDef>()
+        val manifest = runCatching {
+            if (ManifestLoader.findManifestFile(projectRoot) != null)
+                ManifestLoader.load(projectRoot).manifest
+            else null
+        }
+            .getOrNull()
+        val sources = discoverProjectSources(projectRoot, manifest)
+        val openByCanon =
+            openDocuments.values
+                .mapNotNull { od -> od.file?.canonicalPath?.let { it to od.text } }
+                .toMap()
+
+        for (src in sources) {
+            val text =
+                openByCanon[src.canonicalPath]
+                    ?: runCatching { src.readText() }.getOrNull()
+                    ?: continue
+            val lines = text.lines()
+            var prevAnn: String? = null
+            for (idx in lines.indices) {
+                val l = lines[idx]
+                val trimmed = l.trim()
+                if (
+                    trimmed.startsWith("@Ui") ||
+                        trimmed.startsWith("@Page") ||
+                        trimmed.startsWith("@Provides") ||
+                        trimmed.startsWith("@ContributesBinding") ||
+                        trimmed.startsWith("@AppGraph") ||
+                        trimmed.startsWith("@Inject")
+                ) {
+                    prevAnn = trimmed
+                }
+                val funMatch = FUN_DECL_REGEX.find(l)
+                if (funMatch != null) {
+                    val name = funMatch.groupValues[1]
+                    val col = l.indexOf(name).coerceAtLeast(0)
+                    val kind =
+                        when {
+                            l.contains("@Ui") || prevAnn?.startsWith("@Ui") == true ->
+                                "@Ui component"
+                            l.contains("@Page") || prevAnn?.startsWith("@Page") == true ->
+                                "@Page route"
+                            l.contains("@Provides") || prevAnn?.startsWith("@Provides") == true ->
+                                "@Provides binding"
+                            else -> "fun"
+                        }
+                    result.putIfAbsent(name, SymbolDef(name, kind, trimmed, src, idx, col))
+                    prevAnn = null
+                    continue
+                }
+                val clsMatch = CLASS_DECL_REGEX.find(l)
+                if (clsMatch != null) {
+                    val name = clsMatch.groupValues[2]
+                    val col = l.indexOf(name).coerceAtLeast(0)
+                    val kind =
+                        when {
+                            l.contains("@ContributesBinding") ||
+                                prevAnn?.startsWith("@ContributesBinding") == true ->
+                                "@ContributesBinding"
+                            l.contains("@AppGraph") || prevAnn?.startsWith("@AppGraph") == true ->
+                                "@AppGraph"
+                            l.contains("@Inject") || prevAnn?.startsWith("@Inject") == true ->
+                                "@Inject class"
+                            else -> clsMatch.groupValues[1]
+                        }
+                    result.putIfAbsent(name, SymbolDef(name, kind, trimmed, src, idx, col))
+                    prevAnn = null
+                    continue
+                }
+                if (
+                    trimmed.isNotEmpty() &&
+                        !trimmed.startsWith("@") &&
+                        !trimmed.startsWith("//") &&
+                        !trimmed.startsWith("*")
+                ) {
+                    prevAnn = null
+                }
+            }
+        }
+        return result
+    }
+
+    private fun discoverRouteDefinitions(projectRoot: File): Map<String, RouteDef> {
+        val result = LinkedHashMap<String, RouteDef>()
+        val manifest = runCatching {
+            if (ManifestLoader.findManifestFile(projectRoot) != null)
+                ManifestLoader.load(projectRoot).manifest
+            else null
+        }
+            .getOrNull()
+        val routesDir = resolveConfinedRoutesDir(projectRoot, manifest) ?: return result
+
+        val openByCanon =
+            openDocuments.values
+                .mapNotNull { od -> od.file?.canonicalPath?.let { it to od.text } }
+                .toMap()
+
+        walkKotlinFilesNoFollow(routesDir)
+            .sortedBy { it.canonicalPath }
+            .forEach { file ->
+                val rel =
+                    file
+                        .relativeTo(routesDir)
+                        .path
+                        .replace(File.separatorChar, '/')
+                        .removeSuffix(".kt")
+                val baseName = rel.substringAfterLast('/')
+                if (
+                    baseName.startsWith("_layout") ||
+                        baseName.startsWith("_error") ||
+                        baseName.startsWith("_not_found")
+                ) {
+                    return@forEach
+                }
+                val segments =
+                    rel.split('/').filter { it.isNotEmpty() && !it.startsWith("_group_") }
+                val routePath = buildString {
+                    append('/')
+                    val mapped = segments.mapNotNull { seg ->
+                        when {
+                            seg == "index" -> null
+                            seg.startsWith("__") -> "*${seg.removePrefix("__")}"
+                            seg.startsWith("_") -> ":${seg.removePrefix("_")}"
+                            else -> seg
+                        }
+                    }
+                    append(mapped.joinToString("/"))
+                }
+                val text =
+                    openByCanon[file.canonicalPath]
+                        ?: runCatching { file.readText() }.getOrNull().orEmpty()
+                val lines = text.lines()
+                var pageLine = 0
+                var pageCol = 0
+                var nameLen = file.nameWithoutExtension.length
+                for (i in lines.indices) {
+                    val m = FUN_DECL_REGEX.find(lines[i])
+                    if (m != null) {
+                        pageLine = i
+                        pageCol = lines[i].indexOf(m.groupValues[1]).coerceAtLeast(0)
+                        nameLen = m.groupValues[1].length
+                        break
+                    }
+                }
+                result[routePath] = RouteDef(routePath, file, pageLine, pageCol, nameLen)
+            }
+        return result
+    }
+
+    private fun matchRoutePath(requested: String, routes: Map<String, RouteDef>): RouteDef? {
+        val clean = requested.substringBefore('?').substringBefore('#').trimEnd('/').ifEmpty { "/" }
+        routes[clean]?.let {
+            return it
+        }
+        val reqSegs = clean.split('/').filter { it.isNotEmpty() }
+        for ((pattern, def) in routes) {
+            val patSegs = pattern.split('/').filter { it.isNotEmpty() }
+            if (patSegs.lastOrNull()?.startsWith("*") == true && reqSegs.size >= patSegs.size - 1) {
+                val prefixMatch =
+                    patSegs.dropLast(1).zip(reqSegs).all { (p, r) -> p.startsWith(":") || p == r }
+                if (prefixMatch) return def
+            }
+            if (patSegs.size == reqSegs.size) {
+                val ok = patSegs.zip(reqSegs).all { (p, r) -> p.startsWith(":") || p == r }
+                if (ok) return def
+            }
+        }
+        return null
+    }
+
+    private fun resolveConfinedRoutesDir(
+        projectRoot: File,
+        manifest: crow.codegen.manifest.CrowManifest?,
+    ): File? {
+        val canonRoot = projectRoot.canonicalFile.toPath()
+        // The build's own places, so editor and build agree; never outside the project.
+        return crow.build.android.routesDirCandidates(projectRoot, manifest).firstOrNull { dir ->
+            dir.isDirectory &&
+                runCatching {
+                        dir.canonicalFile.toPath().startsWith(canonRoot)
+                    }
+                    .getOrDefault(false)
+        }
+    }
+
+    private fun walkKotlinFilesNoFollow(root: File): List<File> {
+        val out = ArrayList<File>()
+        runCatching {
+            Files.walkFileTree(
+                root.toPath(),
+                object : SimpleFileVisitor<Path>() {
+                    override fun visitFile(
+                        path: Path,
+                        attrs: BasicFileAttributes,
+                    ): FileVisitResult {
+                        if (attrs.isRegularFile) {
+                            val f = path.toFile()
+                            if (f.extension == "kt") out.add(f)
+                        }
+                        return FileVisitResult.CONTINUE
+                    }
+
+                    override fun visitFileFailed(
+                        path: Path,
+                        exc: java.io.IOException,
+                    ): FileVisitResult = FileVisitResult.CONTINUE
+                },
+            )
+        }
+        return out
+    }
+
+    private fun discoverProjectSources(
+        projectRoot: File,
+        manifest: crow.codegen.manifest.CrowManifest?,
+    ): List<File> {
+        val candidates = ArrayList<File>()
+        val roots =
+            if (manifest != null) {
+                listOfNotNull(
+                        File(projectRoot, "src"),
+                        File(projectRoot, "src/main/kotlin"),
+                        resolveConfinedRoutesDir(projectRoot, manifest),
+                    )
+                    .filter { it.isDirectory }
+                    .distinctBy { it.canonicalPath }
+            } else {
+                listOf(File(projectRoot, "src/main/kotlin"), File(projectRoot, "src"))
+                    .filter { it.isDirectory }
+                    .distinctBy { it.canonicalPath }
+            }
+        for (r in roots) {
+            walkKotlinFilesNoFollow(r)
+                .filter { !isTestSource(projectRoot, it) }
+                .forEach { candidates.add(it) }
+        }
+        return candidates.distinctBy { it.canonicalPath }.sortedBy { it.canonicalPath }
+    }
+
+    private fun isTestSource(projectRoot: File, file: File): Boolean {
+        val rel = runCatching {
+            file.canonicalFile
+                .relativeTo(projectRoot.canonicalFile)
+                .path
+                .replace(File.separatorChar, '/')
+        }
+            .getOrElse {
+                return false
+            }
+        return rel.startsWith("src/test/") || rel.startsWith("test/") || rel.startsWith(".crow/")
+    }
+
+    private fun writeOverlayFile(
+        overlayDir: File,
+        projectRoot: File,
+        original: File,
+        text: String,
+    ): File {
+        val rel = runCatching {
+            original.canonicalFile.relativeTo(projectRoot.canonicalFile).path
+        }.getOrElse { original.name }.replace("..", "_up_")
+        val dest = File(overlayDir, rel)
+        dest.parentFile?.mkdirs()
+        dest.writeText(text)
+        return dest
+    }
+
+    /**
+     * The nearest directory with a crow.jsonc between [file] and the workspace root, never above
+     * the root: a manifest outside the workspace the editor opened is not trusted (it could name
+     * repositories to fetch from or code to compile), so a file outside the workspace has no
+     * project.
+     */
+    private fun findProjectRoot(file: File?): File? {
+        val start = file?.canonicalFile?.parentFile
+        if (start != null && !isInWorkspace(start)) return null
+        var cur: File? = start
+        while (cur != null) {
+            if (ManifestLoader.findManifestFile(cur) != null) return cur
+            if (cur == workspaceDir) return workspaceDir
+            cur = cur.parentFile
+        }
+        return workspaceDir
+    }
+
+    private fun loadDocumentText(uri: String): String? =
+        openDocuments[uri]?.text ?: readWorkspaceFile(uriToFile(uri))
+
+    private fun isInWorkspace(file: File): Boolean =
+        file.canonicalFile.toPath().startsWith(workspaceDir.toPath())
+
+    /**
+     * [file]'s text if it is a regular file inside the workspace and at most [MAX_DOCUMENT_BYTES]:
+     * a request naming a huge file (or one outside the workspace) gets no content instead of an
+     * OOM.
+     */
+    private fun readWorkspaceFile(file: File?): String? {
+        val f = file?.canonicalFile ?: return null
+        if (!isInWorkspace(f) || !f.isFile || f.length() > MAX_DOCUMENT_BYTES) return null
+        return runCatching { f.readText() }.getOrNull()
+    }
+
+    private fun extractTextDocPosition(params: ConfigNode.ObjectNode): Triple<String, Int, Int>? {
+        val td = params.entries["textDocument"] as? ConfigNode.ObjectNode ?: return null
+        val uri = str(td, "uri") ?: return null
+        val pos = params.entries["position"] as? ConfigNode.ObjectNode ?: return null
+        val line = int(pos, "line") ?: return null
+        val col = int(pos, "character") ?: return null
+        return Triple(uri, line, col)
+    }
+
+    private fun splitTrailingLineComment(raw: String): Pair<String, String> {
+        var inString = false
+        var escaped = false
+        var i = 0
+        while (i < raw.length - 1) {
+            val c = raw[i]
+            if (inString) {
+                if (escaped) {
+                    escaped = false
+                } else if (c == '\\') {
+                    escaped = true
+                } else if (c == '"') {
+                    inString = false
+                }
+            } else {
+                if (c == '"') {
+                    inString = true
+                } else if (c == '/' && raw[i + 1] == '/') {
+                    val code = raw.substring(0, i).trim()
+                    val comment = " " + raw.substring(i).trim()
+                    return code to comment
+                }
+            }
+            i++
+        }
+        return raw.trim() to ""
+    }
+
+    private fun extractTokenAt(line: String, col: Int): String? {
+        if (line.isEmpty()) return null
+        val idx = col.coerceIn(0, line.length - 1)
+        val isIdent: (Char) -> Boolean = { it.isLetterOrDigit() || it == '_' || it == '@' }
+        var start = idx
+        if (!isIdent(line[start]) && start > 0 && isIdent(line[start - 1])) {
+            start--
+        }
+        if (!isIdent(line[start])) return null
+        var end = start
+        while (start > 0 && isIdent(line[start - 1])) start--
+        if (end < line.length && line[end] == '@') end++
+        while (end < line.length && (line[end].isLetterOrDigit() || line[end] == '_')) end++
+        return line.substring(start, end).takeIf { it.isNotEmpty() }
+    }
+
+    private fun extractQuotedStringAt(line: String, col: Int): String? {
+        if (line.isEmpty()) return null
+        val clamped = col.coerceIn(0, line.length)
+        var left = clamped - 1
+        while (left >= 0 && line[left] != '"') left--
+        if (left < 0) return null
+        var right = clamped
+        while (right < line.length && line[right] != '"') right++
+        if (right >= line.length || right <= left) return null
+        return line.substring(left + 1, right)
+    }
+
+    private fun extractCrowCode(msg: String): String? = CROW_CODE_REGEX.find(msg)?.value
+
+    private fun uriToFile(uri: String): File? = runCatching {
+        if (uri.startsWith("file:")) File(URI(uri)) else File(uri)
+    }
+        .getOrNull()
+
+    private fun lspLocation(file: File, line: Int, col: Int, length: Int): ConfigNode.ObjectNode =
+        obj(
+            "range" to lspRange(line, col, line, col + length.coerceAtLeast(1)),
+            "uri" to ConfigNode.StringNode(file.canonicalFile.toURI().toString()),
+        )
+
+    private fun lspRange(
+        startLine: Int,
+        startChar: Int,
+        endLine: Int,
+        endChar: Int,
+    ): ConfigNode.ObjectNode =
+        obj(
+            "end" to
+                obj(
+                    "character" to ConfigNode.IntNode(endChar.toLong()),
+                    "line" to ConfigNode.IntNode(endLine.toLong()),
+                ),
+            "start" to
+                obj(
+                    "character" to ConfigNode.IntNode(startChar.toLong()),
+                    "line" to ConfigNode.IntNode(startLine.toLong()),
+                ),
+        )
+
+    // --- Content-Length Framing -------------------------------------------------------------
+
+    private fun writeFramedMessage(output: OutputStream, payload: ConfigNode.ObjectNode) {
+        val bytes = payload.toCanonicalJson().toByteArray(StandardCharsets.UTF_8)
+        val header = "Content-Length: ${bytes.size}\r\n\r\n".toByteArray(StandardCharsets.US_ASCII)
+        synchronized(writeLock) {
+            output.write(header)
+            output.write(bytes)
+            output.flush()
+        }
+    }
+
+    private fun readFramedMessage(input: InputStream): String? {
+        var contentLength = -1
+        while (true) {
+            val line = readHeaderLine(input) ?: return null
+            if (line.isEmpty()) {
+                if (contentLength >= 0) break
+                continue
+            }
+            val colon = line.indexOf(':')
+            if (colon > 0) {
+                val key = line.substring(0, colon).trim().lowercase()
+                val value = line.substring(colon + 1).trim()
+                if (key == "content-length") {
+                    val parsedLen =
+                        value.toIntOrNull()
+                            ?: throw IllegalArgumentException(
+                                "Invalid Content-Length header: '$value'"
+                            )
+                    if (contentLength >= 0 && parsedLen != contentLength) {
+                        throw IllegalArgumentException(
+                            "Conflicting Content-Length headers: $contentLength vs $parsedLen"
+                        )
+                    }
+                    contentLength = parsedLen
+                }
+            }
+        }
+        require(contentLength in 0..MAX_MESSAGE_BYTES) {
+            "LSP Content-Length out of bounds: $contentLength (max $MAX_MESSAGE_BYTES)"
+        }
+        val body = ByteArray(contentLength)
+        var offset = 0
+        while (offset < contentLength) {
+            val n = input.read(body, offset, contentLength - offset)
+            if (n < 0) return null
+            offset += n
+        }
+        return String(body, StandardCharsets.UTF_8)
+    }
+
+    private fun readHeaderLine(input: InputStream): String? {
+        val buf = ByteArrayOutputStream(64)
+        while (true) {
+            val b = input.read()
+            if (b < 0) {
+                return if (buf.size() == 0) null
+                else buf.toString(StandardCharsets.US_ASCII.name()).trimEnd('\r')
+            }
+            if (b == '\n'.code) {
+                return buf.toString(StandardCharsets.US_ASCII.name()).trimEnd('\r')
+            }
+            if (buf.size() >= MAX_HEADER_LINE_BYTES) {
+                throw IllegalArgumentException(
+                    "LSP header line exceeds $MAX_HEADER_LINE_BYTES bytes"
+                )
+            }
+            buf.write(b)
+        }
+    }
+
+    private fun rpcError(id: ConfigNode, code: Int, message: String): ConfigNode.ObjectNode =
+        obj(
+            "error" to
+                obj(
+                    "code" to ConfigNode.IntNode(code.toLong()),
+                    "message" to ConfigNode.StringNode(message),
+                ),
+            "id" to id,
+            "jsonrpc" to ConfigNode.StringNode("2.0"),
+        )
+
+    private fun obj(vararg pairs: Pair<String, ConfigNode>): ConfigNode.ObjectNode =
+        ConfigNode.ObjectNode(linkedMapOf(*pairs))
+
+    private fun str(node: ConfigNode.ObjectNode, key: String): String? =
+        (node.entries[key] as? ConfigNode.StringNode)?.value
+
+    private fun int(node: ConfigNode.ObjectNode, key: String): Int? {
+        val raw = (node.entries[key] as? ConfigNode.IntNode)?.value ?: return null
+        return raw.takeIf { it in Int.MIN_VALUE..Int.MAX_VALUE }?.toInt()
+    }
+
+    public companion object {
+        private const val MAX_MESSAGE_BYTES: Int = 16 * 1024 * 1024
+
+        /**
+         * The largest file the server reads from disk for a document (hover, definition, didSave).
+         */
+        private const val MAX_DOCUMENT_BYTES: Long = 16L * 1024 * 1024
+        private const val MAX_HEADER_LINE_BYTES: Int = 8192
+
+        private val CROW_CODE_REGEX: Regex = Regex("""CR\d{4}""")
+        private val VAL_ASSIGN_REGEX: Regex =
+            Regex("""^(\s*)val\s+([A-Za-z_][A-Za-z0-9_]*)(\s*:\s*[^=]+)?\s*=\s*(.+)$""")
+        private val FUN_DECL_REGEX: Regex =
+            Regex("""\bfun\s+(?:<[^>]+>\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*\(""")
+        private val CLASS_DECL_REGEX: Regex =
+            Regex("""\b(class|interface|object)\s+([A-Za-z_][A-Za-z0-9_]*)""")
+        private val ROUTE_STRING_COMPLETION_REGEX: Regex =
+            Regex("""(?:Link|push|replace|navigate)\s*\(\s*"[^"]*$""")
+        private val MODIFIER_CHAIN_REGEX: Regex =
+            Regex("""Modifier(?:\.[A-Za-z0-9_]+\([^)]*\))*\.[A-Za-z0-9_]*$""")
+        private val ANNOTATION_PREFIX_REGEX: Regex = Regex("""@[A-Za-z0-9_]*$""")
+
+        private val ANNOTATION_COMPLETIONS: List<Pair<String, String>> =
+            listOf(
+                "Ui" to "Marks a Crow zero-recomposition UI component function",
+                "Once" to "Marks a @Ui parameter as mount-time static (no reactive prop wrapper)",
+                "CrowApp" to "Declares the Android Activity entry point (crow.app codegen)",
+                "CrowApplication" to "Declares the process-scoped Application class",
+                "Page" to "Marks a file-based route screen (crow.routes)",
+                "Layout" to "Marks a shared route layout wrapper (_layout.kt)",
+                "TabsLayout" to "Marks a persistent tab-bar layout (_layout.kt)",
+                "AppGraph" to "Declares a compile-time crow-inject root dependency graph",
+                "Inject" to "Marks a constructor-injected class for crow-inject",
+                "Scoped" to "Scopes a binding to the enclosing crow-inject scope",
+                "Provides" to "Provides a dependency instance inside a bindings module",
+                "ContributesBinding" to "Contributes an implementation binding into a scope",
+                "KeyedScope" to "Declares a parameterized DI scope (e.g. per-user/per-chat)",
+                "Preview" to "Marks a @Ui function for headless preview discovery",
+            )
+
+        private val MODIFIER_COMPLETIONS: List<Pair<String, String>> =
+            listOf(
+                "padding" to "Adds inner padding around content (dp)",
+                "fillMaxSize" to "Fills available width and height",
+                "fillMaxWidth" to "Fills available width",
+                "fillMaxHeight" to "Fills available height",
+                "size" to "Sets fixed width and height",
+                "width" to "Sets fixed or reactive width",
+                "height" to "Sets fixed or reactive height",
+                "weight" to "Distributes remaining Row/Column space proportionally",
+                "background" to "Fills background color and optional shape",
+                "border" to "Draws hairline or styled border stroke",
+                "clip" to "Clips content to a Shape",
+                "clickable" to "Handles tap gestures with TalkBack click semantics",
+                "glass" to "Applies zero-wiring AGSL Liquid Glass refraction & blur",
+                "blur" to "Applies hardware RenderEffect Gaussian blur (API 31+)",
+                "contentShader" to "Applies custom AGSL RenderEffect shader to subtree (API 33+)",
+                "animateBounds" to "Spring-animates layout bounds changes in layer phase",
+                "transformable" to "Multi-touch pinch-zoom, rotation, and pan gestures",
+                "graphicsLayer" to "Layer-phase alpha, scale, rotation, and translation",
+                "offset" to "Layer-phase pixel offset without re-layout",
+                "semantics" to "TalkBack roles, labels, state descriptions, and custom actions",
+                "verticalScroll" to "Scrolls content vertically without an extra wrapper node",
+                "horizontalScroll" to "Scrolls content horizontally without an extra wrapper node",
+                "safeDrawingPadding" to "Applies system bar + display cutout + IME safe insets",
+                "imePadding" to "Applies 1:1 animated keyboard (IME) bottom inset padding",
+                "drawBehind" to "Custom Canvas drawing behind the node's content",
+                "onPlaced" to "Receives measured coordinates after layout placement",
+            )
+
+        private val CORE_DSL_COMPLETIONS: List<Pair<String, String>> =
+            listOf(
+                "Box" to "Stacked container layout (crow.ui)",
+                "Row" to "Horizontal flex layout (crow.ui)",
+                "Column" to "Vertical flex layout (crow.ui)",
+                "Spacer" to "Empty spacing element (crow.ui)",
+                "Text" to "Text leaf supporting String and AnnotatedText (crow.ui)",
+                "SelectableText" to "Rich text with drag selection handles (crow.ui)",
+                "TextField" to "Direct InputConnection text input (crow.ui)",
+                "LazyColumn" to "Virtualized vertical list with reverseLayout & scrollToEnd",
+                "LazyRow" to "Virtualized horizontal list",
+                "LazyVerticalGrid" to "Virtualized multi-column grid",
+                "HorizontalPager" to "Paged horizontal swipe container",
+                "For" to "Keyed reactive list renderer",
+                "ButtonBase" to "Headless accessible pressable control",
+                "SwitchBase" to "Headless accessible toggle switch",
+                "DisclosureBase" to "Headless collapsible section with TalkBack state",
+                "PullToRefreshBase" to "Headless pull-to-refresh gesture container",
+                "SwipeToDismissBase" to "Headless swipe-to-dismiss gesture container",
+                "signal" to "Creates a fine-grained reactive Signal<T> (crow.signals)",
+                "derived" to "Creates a lazy memoized Derived<T> (crow.signals)",
+                "effect" to "Registers a split owner-scoped reactive side effect",
+                "saved" to "Compiler-keyed process-death-safe reactive state",
+                "untrack" to "Reads signals without subscribing (mount-time snapshot)",
+                "resource" to "Async reactive resource with Loading/Errored boundaries",
+                "query" to "Cached server-state query (crow.query)",
+                "windowInsets" to "Reactive system bar & 1:1 IME animation insets",
+                "hapticFeedback" to "Captures Android HapticFeedback handle for event handlers",
+            )
+
+        private val CROW_HOVER_DOCS: Map<String, String> =
+            mapOf(
+                "Ui" to
+                    "**`@Ui`** — Marks a Crow component function. Components run **once at mount** and compile reactive reads into direct leaf property updates with zero recomposition.",
+                "Once" to
+                    "**`@Once`** — Marks a `@Ui` parameter as static at mount time (recommended for callbacks, `Modifier`, `Style`, and state holders).",
+                "CrowApp" to
+                    "**`@CrowApp`** — Declares the Android Activity entry point generated by `crow-codegen` / `build.crow.app` with zero manifest/Activity boilerplate.",
+                "Page" to
+                    "**`@Page`** — Marks a file-based route screen under `src/routes/` compiled into typed `Routes` by `crow-codegen`.",
+                "signal" to
+                    "**`signal(initial)`** — Creates a Solid 2.0–style fine-grained reactive signal. Use `var x by signal(...)` and derive with `val y by { ... }`.",
+                "effect" to
+                    "**`effect({ tracked }) { value, prev -> ... }`** — Owner-scoped split side effect; automatically disposes cleanups on re-run and unmount.",
+                "saved" to
+                    "**`saved(initial)`** — Compiler-keyed process-death-safe signal persisted into `SavedStateRegistry`.",
+                "untrack" to
+                    "**`untrack { ... }`** — Evaluates a block without subscribing to signals read inside it (suppresses `CR1001` for intentional mount-time snapshots).",
+                "glass" to
+                    "**`Modifier.glass(...)`** — Zero-wiring AGSL Liquid Glass refraction & blur (API 33+ HWUI, API 31–32 blur/rim, software fallback).",
+                "CR1001" to
+                    "**`CR1001` (Stale Signal Read):** A plain `val` read a reactive signal inside a `@Ui` body. Change it to `val x by { ... }` (reactive) or `untrack { ... }` (one-time snapshot).",
+                "CR1002" to
+                    "**`CR1002` (Signal Write in `@Ui` Body):** Writing a signal during mount causes unpredictable state. Move the write into an event handler or `effect`.",
+                "CR1003" to
+                    "**`CR1003` (`@Ui` Lambda Stored in Field):** Storing `@Ui () -> Unit` in a class property breaks Crow's static IR lowering. Pass `@Ui` lambdas as parameters of `@Ui` functions.",
+            )
+    }
+}

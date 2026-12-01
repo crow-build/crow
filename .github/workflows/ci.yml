@@ -1,0 +1,374 @@
+name: CI
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+    branches:
+      - main
+  schedule:
+    # Nightly emulator smoke run at 04:00 UTC.
+    - cron: '0 4 * * *'
+  workflow_dispatch:
+    inputs:
+      run_emulator:
+        description: 'Run the Android emulator smoke job'
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+jobs:
+  checks:
+    name: Tests, hygiene, ABI, release APKs, publish dry run
+    runs-on: ubuntu-latest
+    if: github.event_name != 'schedule'
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Check public repository tree hygiene
+        run: ./scripts/check-public-tree.sh
+
+      - name: Validate Agent Skills and API freshness
+        run: python3 .agents/scripts/validate_skills.py
+
+      - name: Lint and test install.sh and package-cli.sh
+        run: |
+          shellcheck -s sh site/public/install.sh scripts/package-cli.sh scripts/test-install.sh
+          ./scripts/test-install.sh
+
+      - name: Setup Rust toolchain (crow-cli)
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Rust build (crow-cli)
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: crow-cli
+
+      - name: Test crow-cli
+        working-directory: crow-cli
+        run: cargo test
+
+      - name: Setup JDK 17 (Kotlin toolchain)
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Setup JDK 21 (Gradle and AGP runtime)
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: 9.9.0
+
+      - name: Configure Gradle JDK toolchain discovery
+        run: |
+          mkdir -p "$HOME/.gradle"
+          grep -qxF 'org.gradle.java.installations.fromEnv=JAVA_HOME_17_X64,JAVA_HOME_21_X64' "$HOME/.gradle/gradle.properties" 2>/dev/null \
+            || echo 'org.gradle.java.installations.fromEnv=JAVA_HOME_17_X64,JAVA_HOME_21_X64' >> "$HOME/.gradle/gradle.properties"
+
+      - name: Test crow-codegen and build-logic
+        run: |
+          gradle -p crow-codegen test
+          gradle -p build-logic test
+
+      - name: Run unit tests, hygiene checks, ABI validation, and local publish dry run
+        run: |
+          gradle cleanLocalStaging
+          gradle \
+            :crow-signals:test \
+            :crow-runtime:test \
+            :crow-router:test \
+            :crow-image:test \
+            :crow-query:test \
+            :crow-store:testReleaseUnitTest \
+            :crow-state:test \
+            :crow-color:test \
+            :crow-schema:test \
+            :crow-inject:test \
+            :crow-motion:test \
+            :crow-compiler:test \
+            :crow-live:test \
+            :crow-build:test \
+            :crow-ui:testReleaseUnitTest \
+            :crow-ui-test:testReleaseUnitTest \
+            :crow-live-android:testReleaseUnitTest \
+            :crow-guide:testReleaseUnitTest \
+            :crow-media:testReleaseUnitTest \
+            :crow-material3:testReleaseUnitTest \
+            :crow-lens:testReleaseUnitTest \
+            :crow-symbols:testReleaseUnitTest \
+            :crow-system:testReleaseUnitTest \
+            :benchmarks:e1:testGapDebugUnitTest \
+            checkCorePurity \
+            checkCoreIndependence \
+            checkDesignSystemHygiene \
+            checkApi \
+            validateLocalStaging \
+            -Pcrow.fuzz.seeds=100000
+
+      - name: Assemble release benchmark APKs
+        run: |
+          gradle \
+            :benchmarks:e1:assembleGapRelease \
+            :benchmarks:pokedex-crow:assembleRelease
+
+  history:
+    name: Public history (one root commit)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout with full history
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Check the public history
+        run: ./scripts/check-public-history.sh
+
+  stranger-test:
+    name: Stranger test (install -> crow new -> build -> test -> Gradle plugin)
+    runs-on: ubuntu-latest
+    if: github.event_name != 'schedule'
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Rust toolchain (crow-cli)
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Rust build (crow-cli)
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: crow-cli
+
+      - name: Setup JDK 17 (Kotlin toolchain)
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Setup JDK 21 (Gradle and AGP runtime)
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: 9.9.0
+
+      - name: Configure Gradle JDK toolchain discovery
+        run: |
+          mkdir -p "$HOME/.gradle"
+          grep -qxF 'org.gradle.java.installations.fromEnv=JAVA_HOME_17_X64,JAVA_HOME_21_X64' "$HOME/.gradle/gradle.properties" 2>/dev/null \
+            || echo 'org.gradle.java.installations.fromEnv=JAVA_HOME_17_X64,JAVA_HOME_21_X64' >> "$HOME/.gradle/gradle.properties"
+
+      - name: Ensure Android SDK platform 36 is installed
+        run: |
+          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          if [ ! -f "$SDK_ROOT/platforms/android-36/android.jar" ]; then
+            yes | "$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36" "build-tools;36.0.0" >/dev/null
+          fi
+
+      - name: Run stranger test
+        run: ./scripts/stranger-test.sh
+
+  headless-render:
+    name: Headless render
+    runs-on: ubuntu-latest
+    if: github.event_name != 'schedule'
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup JDK 17 (Kotlin toolchain)
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Setup JDK 21 (Gradle and AGP runtime)
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: 9.9.0
+
+      - name: Configure Gradle JDK toolchain discovery
+        run: |
+          mkdir -p "$HOME/.gradle"
+          grep -qxF 'org.gradle.java.installations.fromEnv=JAVA_HOME_17_X64,JAVA_HOME_21_X64' "$HOME/.gradle/gradle.properties" 2>/dev/null \
+            || echo 'org.gradle.java.installations.fromEnv=JAVA_HOME_17_X64,JAVA_HOME_21_X64' >> "$HOME/.gradle/gradle.properties"
+
+      - name: Render demo gallery screen headless
+        run: gradle :benchmarks:e1:headlessRender -Pscreen=gallery
+
+      - name: Upload headless render artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: headless-render-gallery
+          path: benchmarks/e1/build/headless/
+          if-no-files-found: error
+
+  site:
+    name: Site build, snippet check, API reference, and link check
+    runs-on: ubuntu-latest
+    if: github.event_name != 'schedule'
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup JDK 17 (Kotlin toolchain)
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Setup JDK 21 (Gradle and AGP runtime)
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: 9.9.0
+
+      - name: Configure Gradle JDK toolchain discovery
+        run: |
+          mkdir -p "$HOME/.gradle"
+          grep -qxF 'org.gradle.java.installations.fromEnv=JAVA_HOME_17_X64,JAVA_HOME_21_X64' "$HOME/.gradle/gradle.properties" 2>/dev/null \
+            || echo 'org.gradle.java.installations.fromEnv=JAVA_HOME_17_X64,JAVA_HOME_21_X64' >> "$HOME/.gradle/gradle.properties"
+
+      - name: Ensure Android SDK platform 36 is installed
+        run: |
+          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          if [ ! -f "$SDK_ROOT/platforms/android-36/android.jar" ]; then
+            yes | "$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36" "build-tools;36.0.0" >/dev/null
+          fi
+
+      - name: Verify site Kotlin snippets with crow-compiler
+        run: gradle :checkSiteSnippets
+
+      - name: Landing page data is generated from the compiler and the raw benchmarks
+        run: |
+          gradle :generateSiteCounterArtifact
+          node site/scripts/extract-benchmarks.mjs
+          git diff --exit-code -- site/src/components/home/counter-artifact.generated.ts site/src/components/home/benchmarks.generated.ts \
+            || { echo "::error::Regenerate with 'gradle :generateSiteCounterArtifact' and 'node site/scripts/extract-benchmarks.mjs'"; exit 1; }
+
+      - name: Generate Dokka API reference
+        run: gradle :dokkaGenerate
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: site/package-lock.json
+
+      - name: Install dependencies
+        working-directory: site
+        run: npm ci
+
+      - name: Build site and verify links
+        working-directory: site
+        env:
+          DOKKA_REQUIRED: '1'
+        run: npm run build
+
+  emulator:
+    name: Emulator smoke run (scheduled)
+    runs-on: ubuntu-latest
+    if: (github.event_name == 'schedule' && github.repository == 'crow-build/crow') || (github.event_name == 'workflow_dispatch' && inputs.run_emulator)
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Enable KVM group permissions
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - name: Setup JDK 17 (Kotlin toolchain)
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Setup JDK 21 (Gradle and AGP runtime)
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: 9.9.0
+
+      - name: Configure Gradle JDK toolchain discovery
+        run: |
+          mkdir -p "$HOME/.gradle"
+          grep -qxF 'org.gradle.java.installations.fromEnv=JAVA_HOME_17_X64,JAVA_HOME_21_X64' "$HOME/.gradle/gradle.properties" 2>/dev/null \
+            || echo 'org.gradle.java.installations.fromEnv=JAVA_HOME_17_X64,JAVA_HOME_21_X64' >> "$HOME/.gradle/gradle.properties"
+
+      - name: Assemble release APKs
+        run: |
+          gradle \
+            :benchmarks:e1:assembleGapRelease \
+            :benchmarks:pokedex-crow:assembleRelease
+
+      - name: Boot emulator and smoke-launch apps
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          arch: x86_64
+          profile: pixel_6
+          emulator-options: -no-snapshot-save -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim
+          disable-animations: true
+          script: |
+            mkdir -p build/emulator-screenshots
+            adb install -r benchmarks/e1/build/outputs/apk/gap/release/e1-gap-release.apk
+            adb install -r benchmarks/pokedex-crow/build/outputs/apk/release/pokedex-crow-release.apk
+
+            adb logcat -c
+            adb shell monkey -p crow.bench.e1 -c android.intent.category.LAUNCHER 1
+            sleep 4
+            adb exec-out screencap -p > build/emulator-screenshots/e1.png
+
+            adb shell monkey -p crow.pokedex -c android.intent.category.LAUNCHER 1
+            sleep 4
+            adb exec-out screencap -p > build/emulator-screenshots/pokedex.png
+
+            adb logcat -d -s AndroidRuntime:E > build/emulator-screenshots/crashes.log
+            if grep -q "FATAL EXCEPTION" build/emulator-screenshots/crashes.log; then
+              cat build/emulator-screenshots/crashes.log
+              exit 1
+            fi
+
+      - name: Upload emulator screenshots and logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: emulator-smoke
+          path: build/emulator-screenshots/

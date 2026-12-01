@@ -1,0 +1,101 @@
+---
+name: crow-core
+description: >-
+  Build reactive UI with Crow's K2-compiled zero-recomposition engine: @Ui components,
+  signals (signal, val by { }, effect, reaction, saved), CR1001/CR1002/CR1003 compiler
+  diagnostics, layouts (Box, Row, Column, FlowRow, Layout, ScaffoldBase), Modifier chains,
+  LazyColumn/LazyRow/LazyVerticalGrid DSL (reverseLayout/scrollToEnd), HorizontalPager/VerticalPager,
+  AnnotatedText/SelectableText, TextField, windowInsets()/1:1 IME animations,
+  Image/imageResource, Canvas/drawBehind/AGSL ShaderBrush, Modifier.blur/contentShader/
+  animateBounds/transformable, crow-motion (Spring, Animatable, AnimatedVisibility,
+  AnimatedContent, graphicsLayer), @CrowApp/ProcessHost, hapticFeedback/NetworkMonitor,
+  and NativeView. Use whenever writing,
+  debugging, or migrating Crow UI screens, components, layouts, lists, animations,
+  shaders, or app entry points.
+license: Apache-2.0
+metadata:
+  framework: crow
+  version: "0.1.0"
+---
+
+# Crow Core UI & Reactive Engine
+
+Crow keeps Jetpack Compose's authoring feel (`@Ui`, `Column`, `Modifier.padding()`) while compiling reactivity into a SolidJS 2.0–style fine-grained signal graph. **Components run once at mount** — only the exact node properties that read changed signals update. Zero recomposition, zero slot table, zero ViewModels.
+
+## Non-Negotiable Mental Model
+
+1. **Mount once, update properties in place.** A `@Ui fun` builds its nodes and reactive bindings once. If you read a signal into a plain `val` in a `@Ui` body, it is frozen forever (and rejected by `CR1001`).
+2. **Derive with `by { }`, never plain `val`.**
+   ```kotlin
+   var count by signal(0)
+   val doubled by { count * 2 }       // ✅ reactive Derived<Int>
+   val snap = untrack { count }       // ✅ intentional one-time read
+   // val bad = count * 2             // ❌ CR1001 compile error
+   ```
+3. **Mutate only in handlers or effects.** Writing a signal directly in a `@Ui` body fails with `CR1002`.
+4. **Never store `@Ui` lambdas in class fields.** Storing `@Ui () -> Unit` in a property or constructor fails with `CR1003`. Pass `@Ui` lambdas as parameters of `@Ui` functions.
+5. **Annotate static params `@Once`.** Unannotated `@Ui` params compile to live reactive props. Mark callbacks, `Modifier`, `Style`, state holders (`ScrollState`, `LazyListState`, `TextState`), and invariant configs `@Once` to avoid unnecessary prop wrappers.
+6. **Use reactive control flow, never imperative loops over reactive lists.**
+   - `if` / `when` inside `@Ui` are compiler-lowered to `uiSwitch` when conditions read reactive values.
+   - Use `For(items, key = { it.id }) { item -> ... }` for small dynamic lists; use `LazyColumn` / `LazyRow` / `LazyVerticalGrid` for scrollable collections. Never call `items.forEach { ... }` on a reactive `List` — it only runs once at mount.
+7. **Always bind lazy & scroll containers on their main axis.** `LazyColumn` and `LazyVerticalGrid` require bounded height (`fillMaxSize()`, `weight(1f)`, or `height(...)`); `LazyRow` and `HorizontalScroll` require bounded width.
+8. **Animate in the cheapest phase.**
+   - **Layer phase** (zero layout, zero redraw): `Modifier.graphicsLayer { }`, `Modifier.offset { }`, `PagerPageScope.pager*`.
+   - **Draw phase** (re-records only that node): `Modifier.drawBehind`, `Modifier.drawWithContent`, `Canvas`, `ShaderBrush` uniforms, `Modifier.background(color)` / `border`.
+   - **Layout phase** (re-measures): `Modifier.width { }`, `Modifier.height { }`, `Modifier.size({ }, { })`.
+
+## Compose → Crow Quick Map (Don't Hallucinate!)
+
+`crow-ui` uses **Compose-aligned** layout/modifier names — never use `gap`, `Modifier.rounded`, `Modifier.margin`, `Modifier.Empty`, or `Box(center = true)`:
+
+| Don't write (hallucinated / Compose-only) | Write in Crow (`crow.ui`) |
+|---|---|
+| `Row(gap = 10.dp, alignment = Alignment.Center)` | `Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically)` *(defaults to `Alignment.Top` like Compose)* |
+| `Column(gap = 8.dp)` | `Column(verticalArrangement = Arrangement.spacedBy(8.dp))` |
+| `Modifier.rounded(8.dp)` / `Modifier.clip()` | `Modifier.clip(RoundedCornerShape(8.dp))` or `Modifier.background(color, RoundedCornerShape(8.dp))` |
+| `Box(center = true)` / `Box(alignment = ...)` | `Box(contentAlignment = Alignment.Center)` |
+| `Spacer(Modifier.height(12.dp))` | Works identically! Also supports `Spacer(12.dp)` square shorthand and `Spacer(Modifier.weight(1f))` |
+| `Column(Modifier.verticalScroll(state))` | Works identically (zero extra wrapper node)! `VerticalScroll { }` / `HorizontalScroll { }` also work |
+| `Text("Hi", fontSize = 16.sp, fontWeight = ...)` | Works identically! (`color` is ARGB `Int`, `style` is optional `TextStyle`) |
+| `Layout(measurePolicy = { m, c -> ... }) { }` (`Constraints`) | `Layout(modifier, measurePolicy = { measurables, maxW, maxH -> ... layout(w, h) { p.placeRelative(x, y) } }) { }` *(max-only `Int`s, `UnboundedSize`, `Modifier.layoutId`)* |
+| `remember { mutableStateOf(0) }` / `derivedStateOf` | `var x by signal(0)` / `val y by { x * 2 }` *(no `remember`, no `ColumnScope`/`RowScope`)* |
+
+## Compiler Diagnostics Quick Fix Table
+
+| Code | Cause | Fix |
+|---|---|---|
+| `CR1001` | Plain `val` reads a reactive signal, `Read.value`, or live `@Ui` param directly in a `@Ui` body | Use `val x by { ... }` for reactive derivation, or `untrack { ... }` for a deliberate mount-time snapshot |
+| `CR1002` | Signal or `.value` written directly inside a `@Ui` body | Move the write into an `onClick`/event handler, `effect`, or `renderEffect`, or make it a `val x by { ... }` derived value |
+| `CR1003` | Class property or constructor param has a `@Ui` function type | Pass the `@Ui` lambda as a parameter to a `@Ui` function instead of storing it on a class |
+
+## Minimal App Entry Point (`build.crow.app`)
+
+With `id("build.crow.app")`, no `Activity`, `Application`, or `AndroidManifest.xml` boilerplate is required:
+
+```kotlin
+@CrowApp(label = "MyApp", process = AppStore::class)
+@Ui fun MyApp(@Once store: AppStore) {
+    // Runs inside CrowActivity; AppStore is created once per OS process with ProcessHost.
+    Column(Modifier.fillMaxSize().safeDrawingPadding().padding(16.dp), Arrangement.spacedBy(12.dp)) {
+        var count by saved(0) // compiler-keyed; survives process death
+        Text("Count: $count")
+        // ...
+    }
+}
+```
+
+## Critical Footguns to Avoid
+
+- **`Modifier.graphicsLayer` + `Modifier.style` on the same node:** Layer properties overwrite instead of composing. Wrap in an outer `Box` when combining both on one visual element.
+- **Duplicate keys in `For` / `LazyColumn` / `saved()`:** Duplicate keys throw `IllegalArgumentException` / `IllegalStateException`. Wrap repeated stateful subtrees in `savedKey("tab_name") { ... }`.
+- **Context reads in `onClick` handlers:** Ambient lookups like `LocalQueryClient.current`, `router()`, or `currentEntry()` require an active `Owner` — capture them at component mount time, not inside click lambdas.
+- **`TextField(Signal<String>)` input filtering:** Do not rewrite the signal inside an `effect` to filter characters (fights IME composition/cursor). Use `TextState` + `InputTransformation` instead.
+- **Raw `Animatable` cleanup:** Unlike `animateFloat { ... }`, a manually created `Animatable` is not owner-bound; call `onCleanup { anim.snapTo(anim.target) }` if you allocate one in a component.
+- **`ShaderBrush` allocation:** Instantiate `ShaderBrush(agsl, fallback) { ... }` once outside `drawBehind` / `Canvas` blocks; read reactive uniforms inside its `uniforms` lambda.
+
+## Progressive Disclosure — Load Only What You Need
+
+- **Signals, effects, owners, contexts, `saved()`, and compiler rules:** Read [references/signals-and-compiler.md](references/signals-and-compiler.md)
+- **Layouts, modifiers, `LazyColumn`/`LazyListScope` DSL, `HorizontalPager`, `TextField`, `Image`, `ScaffoldBase`:** Read [references/layout-lists-pager.md](references/layout-lists-pager.md)
+- **Motion (`crow-motion`, `AnimatedVisibility`, `AnimatedContent`), `Canvas`/`DrawScope`, AGSL `ShaderBrush`:** Read [references/motion-graphics-shaders.md](references/motion-graphics-shaders.md)
+- **`@CrowApp`, `CrowApplication`, `ProcessHost`, `NativeView`, and Compose-to-Crow cheat sheet:** Read [references/app-host-and-native-views.md](references/app-host-and-native-views.md)

@@ -1,0 +1,198 @@
+---
+title: "Text and input"
+description: "Display styled and selectable text and collect user input with Text, AnnotatedText, SelectableText, and TextField."
+---
+
+By the end of this guide, you will be able to display plain and styled text with `Text`, build inline spans and clickable links with `AnnotatedText`, allow text copying with `SelectableText`, and wire single-line or multi-line `TextField` inputs with transformations, IME actions, and focus control.
+
+## Plain text with `Text`
+
+[`Text`](/api/crow-ui/crow.ui/-text.html) renders strings directly onto a `TextNode`. Its `text`, `style`, `color`, `maxLines`, `minLines`, `softWrap`, and `overflow` parameters are live: updating only `color` repaints in the draw phase without re-measuring, while changing `text` or line limits re-measures only that text node.
+
+When `color` is `Unspecified` (the default), `Text` uses `style.color`, then falls back to `LocalContentColor`, and finally black. Convenience overrides (`fontSize`, `fontWeight`, `textAlign`, `lineHeight`, `letterSpacing`) are `@Once` and merge over `style` at mount.
+
+```kotlin title="ArticleSummary.kt"
+import crow.runtime.Ui // hide
+import crow.ui.* // hide
+
+@Ui
+fun ArticleSummary(title: String, excerpt: String) {
+    Column(
+        modifier = Modifier.fillMaxWidth().padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        Text(
+            text = title,
+            fontSize = 20.sp,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+        )
+        Text(
+            text = excerpt,
+            fontSize = 15.sp,
+            lineHeight = 22.sp,
+            color = 0xFF4B5563.toInt(),
+            maxLines = 3,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+```
+
+[`TextOverflow`](/api/crow-ui/crow.ui/-text-overflow/index.html) supports `Clip`, `Ellipsis`, `StartEllipsis`, and `MiddleEllipsis`. Visual truncation never changes the string exposed to TalkBack—screen readers always receive the full text.
+
+## Rich spans and links with `AnnotatedText`
+
+Use [`buildAnnotatedText`](/api/crow-ui/crow.ui/build-annotated-text.html) to mix inline [`SpanStyle`](/api/crow-ui/crow.ui/index.html) runs (bold, italic, monospace, color, background highlight, underline, strikethrough) and semantic annotations inside a single [`Text`](/api/crow-ui/crow.ui/-text.html).
+
+When you pass `onLinkClick`, tapping any annotated span resolves the character offset from the laid-out `StaticLayout` and calls `onLinkClick(tag, value)`. Crow also exposes every annotated span as a custom TalkBack action labeled with its span text so assistive technologies can activate links without pointer coordinates.
+
+```kotlin title="TermsNotice.kt"
+import crow.runtime.Ui // hide
+import crow.ui.* // hide
+
+@Ui
+fun TermsNotice(onOpenUrl: (String) -> Unit) {
+    val copy = buildAnnotatedText {
+        append("By continuing you agree to the ")
+        withLink("https://crow.build/terms", SpanStyle(color = 0xFF2563EB.toInt(), underline = true)) {
+            append("Terms")
+        }
+        append(" and ")
+        withStyle(SpanStyle(monospace = true, background = 0xFFE5E7EB.toInt())) {
+            append("Apache-2.0")
+        }
+        append(" license.")
+    }
+    Text(
+        text = copy,
+        fontSize = 14.sp,
+        onLinkClick = { tag, value ->
+            if (tag == AnnotatedText.LINK_TAG) onOpenUrl(value)
+        },
+    )
+}
+```
+
+## Selectable non-editable text with `SelectableText`
+
+Wrap read-only copy that users may want to highlight and copy in [`SelectableText`](/api/crow-ui/crow.ui/-selectable-text.html). Long-pressing selects the word under the finger (or the entire text when triggered via TalkBack) and highlights it in `drawBehind` using [`LocalTextSelectionColors`](/api/crow-ui/crow.ui/-local-text-selection-colors.html) with zero relayout.
+
+Pass `copyOnLongPress = true` to copy the selected text directly to the Android clipboard, or pass a [`TextSelectionState`](/api/crow-ui/crow.ui/-text-selection-state/index.html) to observe `selectedText` and call `selectAll()` or `clear()`.
+
+```kotlin title="TokenPreview.kt"
+import crow.runtime.Ui // hide
+import crow.ui.* // hide
+
+@Ui
+fun TokenPreview(token: String) {
+    val selection = TextSelectionState()
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        SelectableText(
+            text = token,
+            state = selection,
+            copyOnLongPress = true,
+            style = TextStyle(fontSizeSp = 14f),
+        )
+        if (selection.hasSelection) {
+            Text("Selected: ${selection.selectedText.value}", fontSize = 12.sp)
+        }
+    }
+}
+```
+
+## Editable input with `TextField`
+
+[`TextField`](/api/crow-ui/crow.ui/-text-field.html) is Crow's unstyled editable text input. It fills available width by default and supports two state models:
+
+1. **`TextField(state = TextState(...))`** — recommended whenever you need input filtering, length limits, cursor/selection inspection, or undo/redo. [`TextState`](/api/crow-runtime/crow.runtime/-text-state/index.html) is an immediate-lane source of truth so filters run before commit and never fight the Android IME's composing span.
+2. **`TextField(value = signal(""))`** — convenience two-way binding for plain string signals. Do not rewrite the signal inside an `effect` to filter characters; use `TextState` + `InputTransformation` instead.
+
+### Filtering input and formatting output
+
+- [`InputTransformation`](/api/crow-runtime/crow.runtime/-input-transformation/index.html) runs on `TextState.inputTransformation` before each edit commits, letting you strip disallowed characters or normalize case. Combine with `TextState.maxLength` for hard character caps.
+- [`OutputTransformation`](/api/crow-runtime/crow.runtime/-output-transformation/index.html) transforms only what is drawn while keeping `TextState.text` and the IME buffer raw. Built-ins include [`PasswordTransformation`](/api/crow-runtime/crow.runtime/-password-transformation/index.html) (which also disables copy and cut in the toolbar and shortcuts) and [`GroupingTransformation`](/api/crow-runtime/crow.runtime/-grouping-transformation/index.html) (for phone or card spacing).
+
+```kotlin title="SignInInputs.kt"
+import crow.runtime.GroupingTransformation // hide
+import crow.runtime.InputTransformation // hide
+import crow.runtime.PasswordTransformation // hide
+import crow.runtime.TextState // hide
+import crow.runtime.Ui // hide
+import crow.ui.* // hide
+
+@Ui
+fun SignInInputs(onSubmit: (phone: String, password: String) -> Unit) {
+    val phone = TextState().apply {
+        maxLength = 10
+        inputTransformation = InputTransformation { edit, _ ->
+            val current = edit.toString()
+            val digits = current.filter(Char::isDigit)
+            if (digits != current) edit.replace(0, edit.length, digits)
+        }
+    }
+    val password = TextState()
+    val passwordFocus = FocusRequester()
+    val focus = focusController()
+
+    Column(
+        modifier = Modifier.fillMaxWidth().padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        TextField(
+            state = phone,
+            modifier = Modifier
+                .fillMaxWidth()
+                .border(1.dp, 0xFFD1D5DB.toInt(), RoundedCornerShape(8.dp))
+                .padding(12.dp),
+            keyboardOptions = KeyboardOptions(
+                type = KeyboardType.Phone,
+                imeAction = ImeAction.Next,
+            ),
+            onImeAction = {
+                passwordFocus.requestFocus()
+                true
+            },
+            placeholder = { Text("415 555 0199") },
+            outputTransformation = GroupingTransformation(3, 3, 4),
+        )
+        TextField(
+            state = password,
+            modifier = Modifier
+                .fillMaxWidth()
+                .focusRequester(passwordFocus)
+                .border(1.dp, 0xFFD1D5DB.toInt(), RoundedCornerShape(8.dp))
+                .padding(12.dp),
+            keyboardOptions = KeyboardOptions(
+                type = KeyboardType.Password,
+                imeAction = ImeAction.Done,
+            ),
+            onImeAction = {
+                focus.clearFocus()
+                onSubmit(phone.text, password.text)
+                true
+            },
+            placeholder = { Text("Password") },
+            outputTransformation = PasswordTransformation,
+        )
+    }
+}
+```
+
+<Callout type="info">
+For styled floating-label or outlined inputs, use `crow.material3.TextField` / `OutlinedTextField` ([Material 3](/docs/design-systems/material3)) or `crow.lens.Input` / `TextArea` / `SearchField` / `OtpInput` ([Lens](/docs/design-systems/lens)), all of which wrap `crow.ui.TextField`.
+</Callout>
+
+## Focus, IME actions, and keyboard dismissal
+
+- **`KeyboardOptions`** sets `type` (`Text`, `Number`, `Decimal`, `Phone`, `Email`, `Password`, `Uri`), `imeAction` (`Default`, `Done`, `Next`, `Previous`, `Search`, `Send`, `Go`, `None`), `capitalization`, and `autoCorrect`.
+- **`onImeAction`** receives the [`ImeAction`](/api/crow-ui/crow.ui/-ime-action/index.html) first; return `true` to consume it. If unhandled, `ImeAction.Next` advances focus and other actions clear focus.
+- **[`FocusRequester`](/api/crow-ui/crow.ui/-focus-requester/index.html)** attached via [`Modifier.focusRequester`](/api/crow-ui/crow.ui/focus-requester.html) moves focus with `requestFocus()` (which also opens the soft keyboard on a `TextField`) and releases it with `freeFocus()`.
+- **[`focusController()`](/api/crow-ui/crow.ui/focus-controller.html)** captured at mount returns a [`FocusController`](/api/crow-ui/crow.ui/-focus-controller/index.html) whose `clearFocus()` clears whichever node holds focus and hides the soft keyboard.
+- **`Modifier.onFocusChanged { focused -> ... }`** runs on focus gain or blur (useful for blur-time validation). **`Modifier.onKeyEvent { event -> ... }`** intercepts hardware keyboard shortcuts while the node or a descendant has focus.
+
+## Next
+
+- Validate multi-field forms and schemas in [Forms and validation](/docs/app/forms-and-validation).
+- Load and cache local and remote images in [Images](/docs/ui/images).

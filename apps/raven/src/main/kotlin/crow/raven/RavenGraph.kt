@@ -1,0 +1,122 @@
+package crow.raven
+
+import crow.inject.App
+import crow.inject.AppGraph
+import crow.inject.Provides
+import crow.inject.createGraph
+import crow.raven.backend.ChatBackends
+import crow.raven.backend.FakeBackend
+import crow.raven.backend.FakeImageBackend
+import crow.raven.backend.FalImageBackend
+import crow.raven.backend.OpenRouterBackend
+import crow.raven.conversation.ConversationState
+import crow.raven.conversation.TurnRunner
+import crow.raven.data.ChatKeys
+import crow.raven.data.ChatSettings
+import crow.raven.data.ConversationRepository
+import crow.raven.data.ImageStore
+import crow.raven.data.MediaRepository
+import crow.raven.data.SecretApiKeyStore
+import crow.raven.data.openChatStore
+import crow.raven.models.ModelCatalog
+import crow.raven.models.OpenRouterModelSource
+import crow.runtime.CrowApplication
+import crow.runtime.ProcessHost
+import crow.signals.effect
+import crow.signals.onCleanup
+import crow.signals.runWithOwner
+import crow.store.ReactiveStore
+import crow.ui.secrets
+import java.io.File
+
+/**
+ * Raven's dependencies, one per process (APP-STRUCTURE.md §3, §7). Tests and previews build it with
+ * fakes: `createGraph<RavenGraph>(TestProcessHost()) { replace<ReactiveStore>(…) }`.
+ */
+@AppGraph(inputs = [ProcessHost::class])
+public interface RavenGraph {
+    public val store: ReactiveStore
+    public val settings: ChatSettings
+    public val keys: ChatKeys
+    public val images: ImageStore
+    public val conversation: ConversationState
+    public val models: ModelCatalog
+}
+
+/**
+ * Builds the graph when the process starts (a window recreated later reuses it), saves pending
+ * writes whenever the app goes to the background, and closes everything with the process.
+ */
+@CrowApplication
+public fun createRavenGraph(process: ProcessHost): RavenGraph {
+    val graph = createGraph<RavenGraph>(process)
+    runWithOwner(process.owner) {
+        effect({ process.isForeground.value }) { foreground, previous ->
+            if (!foreground && previous == true) graph.store.flushDisk()
+        }
+        onCleanup { graph.close() }
+    }
+    return graph
+}
+
+/** Chat's files live in `files/raven/`; `crow.jsonc` keeps `media/` out of cloud backup. */
+private fun chatDir(process: ProcessHost): File =
+    File(checkNotNull(process.dataDir) { "Chat needs a data directory" }, "raven")
+
+@Provides(App::class)
+public fun chatStore(process: ProcessHost): ReactiveStore = openChatStore(chatDir(process))
+
+@Provides(App::class)
+public fun conversationRepository(store: ReactiveStore): ConversationRepository =
+    ConversationRepository(store)
+
+@Provides(App::class)
+public fun chatSettings(store: ReactiveStore): ChatSettings = ChatSettings(store)
+
+@Provides(App::class)
+public fun imageStore(store: ReactiveStore, process: ProcessHost): ImageStore =
+    ImageStore(MediaRepository(store), File(chatDir(process), "media"))
+
+/** The keys live in the encrypted [crow.store.SecretStore], never in the plaintext store. */
+@Provides(App::class)
+public fun chatKeys(process: ProcessHost): ChatKeys =
+    ChatKeys(
+        openRouter = SecretApiKeyStore(process.secrets, OPENROUTER_KEY),
+        fal = SecretApiKeyStore(process.secrets, FAL_KEY),
+    )
+
+@Provides(App::class)
+public fun chatBackends(): ChatBackends =
+    ChatBackends(
+        chat = OpenRouterBackend(),
+        fakeChat = FakeBackend(),
+        image = FalImageBackend(),
+        fakeImage = FakeImageBackend(),
+    )
+
+/** Replies run on the process's scope: a reply keeps streaming while the window is recreated. */
+@Provides(App::class)
+public fun turnRunner(
+    settings: ChatSettings,
+    keys: ChatKeys,
+    backends: ChatBackends,
+    images: ImageStore,
+    process: ProcessHost,
+): TurnRunner = TurnRunner(settings, keys, backends, images, process.owner.coroutineScope)
+
+@Provides(App::class)
+public fun conversationState(
+    repository: ConversationRepository,
+    runner: TurnRunner,
+): ConversationState = ConversationState(repository, runner)
+
+/**
+ * The model list refreshes on the process's scope: leaving the picker doesn't drop a fetch halfway.
+ */
+@Provides(App::class)
+public fun modelCatalog(store: ReactiveStore, process: ProcessHost): ModelCatalog =
+    ModelCatalog(store, OpenRouterModelSource(), process.owner.coroutineScope)
+
+/** SecretStore names of the bring-your-own keys. */
+private const val OPENROUTER_KEY = "openrouter.apiKey"
+private const val FAL_KEY = "fal.apiKey"

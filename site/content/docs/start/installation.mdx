@@ -1,0 +1,196 @@
+---
+title: "Installation"
+description: "Install the crow CLI for zero-Gradle development or configure Gradle with crow-bom and build.crow.app."
+---
+
+By the end of this page, you will have either the `crow` CLI installed for zero-Gradle development or a Gradle project configured with `build.crow:crow-bom` and `build.crow.app`.
+
+Crow supports two build paths from one [`crow.jsonc`](/docs/start/project-layout) manifest: the `crow` CLI for daily development and hot reload, and Gradle for Android Studio, UI tests, and Play Store releases (`.aab`).
+
+## Prerequisites
+
+- **JDK 17 or newer** (JDK 21 is tested in CI).
+- **Android SDK** with platform tools (`adb`), build-tools (`aapt2`, `d8`, `apksigner`), and Android API 36 (`compileSdk 36`). Set `ANDROID_HOME` or `ANDROID_SDK_ROOT` if the SDK is not at the default location.
+- **macOS or Linux** (`arm64` or `x64`) for the `crow` CLI installer.
+
+<Tabs items={["crow CLI (recommended)", "Gradle"]}>
+  <Tab value="crow CLI (recommended)">
+    ### Install the CLI and daemon
+
+    Run the installer script on macOS or Linux. It downloads the release archive for your OS and architecture, verifies its SHA-256 checksum, and installs `bin/crow`, `lib/` (`crow-daemon`), and `skills/` into `~/.crow`.
+
+    ```bash
+    curl -fsSL https://crow.build/install.sh | sh
+    ```
+
+    Optional environment variables:
+
+    | Variable | Purpose | Default |
+    |---|---|---|
+    | `CROW_HOME` | Install directory | `$HOME/.crow` |
+    | `CROW_VERSION` | Pin a specific version (for example `0.1.0`) | Latest GitHub release |
+    | `CROW_RELEASE_BASE_URL` | Mirror or offline archive URL (requires `CROW_VERSION`) | GitHub releases |
+
+    Add `~/.crow/bin` to your `PATH` if the installer prints a reminder:
+
+    ```bash
+    export PATH="$HOME/.crow/bin:$PATH"
+    ```
+
+    ### Verify your environment
+
+    Run `crow doctor` to check your JDK, Android SDK tools, and daemon status:
+
+    ```bash
+    crow --version
+    crow doctor
+    ```
+
+    Example output:
+
+    ```text
+    crow 0.1.0
+    Crow Doctor
+    -----------
+    [OK]   java         Java 21.0.2 (major=21) at /path/to/jdk
+    [OK]   Android SDK  /path/to/Android/sdk
+    [OK]   aapt2        /path/to/Android/sdk/build-tools/37.0.0/aapt2
+    [OK]   d8.jar       /path/to/Android/sdk/build-tools/37.0.0/lib/d8.jar
+    [OK]   apksigner    /path/to/Android/sdk/build-tools/37.0.0/apksigner
+    [OK]   adb          /path/to/Android/sdk/platform-tools/adb
+    [OK]   crow-daemon  stopped (auto-starts on demand)
+    ```
+
+    `crow-daemon` starts automatically on your first `crow new`, `crow build`, `crow test`, or `crow dev` call and stays warm between commands.
+  </Tab>
+
+  <Tab value="Gradle">
+    Crow publishes libraries and Gradle plugins to Maven Central under group `build.crow`, version `0.1.0`. The Gradle plugin bundles Kotlin `2.4.21` (which matches `crow-compiler`) and targets Android Gradle Plugin `9.5.3`.
+
+    ### 1. Configure plugin repositories
+
+    Add Maven Central and Google's Maven repository in `settings.gradle.kts`:
+
+    ```kts title="settings.gradle.kts"
+    pluginManagement {
+        repositories {
+            google()
+            mavenCentral()
+            gradlePluginPortal()
+        }
+    }
+
+    dependencyResolutionManagement {
+        repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
+        repositories {
+            google()
+            mavenCentral()
+        }
+    }
+
+    rootProject.name = "my-app"
+    include(":app")
+    ```
+
+    ### 2. Apply `build.crow.app`
+
+    You can drive Gradle from `crow.jsonc` (recommended when you also use the `crow` CLI) or configure everything in `build.gradle.kts`.
+
+    #### With `crow.jsonc` (single source of truth)
+
+    Place a `crow.jsonc` file in your app module directory (`app/crow.jsonc`). Declare the Android Gradle Plugin and `build.crow.app` once in the root build file, since `build.crow.app` applies AGP but doesn't bring its own copy:
+
+    ```kts title="build.gradle.kts"
+    plugins {
+        id("com.android.application") version "9.5.3" apply false
+        id("build.crow.app") version "0.1.0" apply false
+    }
+    ```
+
+    Then `app/build.gradle.kts` needs only the plugin:
+
+    ```kts title="app/build.gradle.kts"
+    plugins {
+        id("build.crow.app")
+    }
+    ```
+
+    When `crow.jsonc` is present, `build.crow.app`:
+
+    - Applies `com.android.application` automatically.
+    - Reads `applicationId`, `namespace`, SDK levels, version info, permissions, and ProGuard files from `crow.jsonc`.
+    - Resolves `"bom"` dependencies through `build.crow:crow-bom:0.1.0` and wires `build.crow:crow-compiler:0.1.0`.
+    - Applies `build.crow.routes` if `routes.enabled` is `true` in `crow.jsonc`.
+    - Enables `android.testOptions.unitTests.isIncludeAndroidResources = true` for Robolectric UI tests and R8 minification/resource shrinking on `release`.
+    - Fails the build if a setting owned by `crow.jsonc` is also set in `build.gradle.kts`.
+
+    #### Without `crow.jsonc` (pure Gradle)
+
+    If you prefer to manage all Android settings in Gradle, declare `build.crow:crow-bom:0.1.0`, `build.crow:crow-compiler:0.1.0`, and your Crow modules directly:
+
+    ```kts title="app/build.gradle.kts"
+    plugins {
+        id("com.android.application") version "9.5.3"
+        id("build.crow.app") version "0.1.0"
+    }
+
+    android {
+        namespace = "com.example.myapp"
+        compileSdk = 36
+
+        defaultConfig {
+            applicationId = "com.example.myapp"
+            minSdk = 26
+            targetSdk = 36
+            versionCode = 1
+            versionName = "1.0.0"
+        }
+
+        compileOptions {
+            sourceCompatibility = JavaVersion.VERSION_17
+            targetCompatibility = JavaVersion.VERSION_17
+        }
+    }
+
+    dependencies {
+        kotlinCompilerPluginClasspath("build.crow:crow-compiler:0.1.0")
+
+        implementation(platform("build.crow:crow-bom:0.1.0"))
+        implementation("build.crow:crow-ui")
+        implementation("build.crow:crow-material3") // or build.crow:crow-lens
+
+        testImplementation(kotlin("test-junit"))
+        testImplementation("build.crow:crow-ui-test")
+    }
+    ```
+  </Tab>
+</Tabs>
+
+## Available Maven coordinates (`0.1.0`)
+
+All libraries share version `0.1.0` and are aligned by `build.crow:crow-bom:0.1.0`:
+
+| Coordinate | Role |
+|---|---|
+| `build.crow:crow-bom` | Bill of Materials aligning all Crow artifacts |
+| `build.crow:crow-compiler` | K2 compiler plugin (wired automatically from `crow.jsonc`) |
+| `build.crow:crow-ui` | RenderNode UI engine, layouts, modifiers, lists, gestures, overlays, styling (pulls in `crow-signals`, `crow-runtime`, `crow-motion`, `crow-color`) |
+| `build.crow:crow-material3` | Material 3 design system |
+| `build.crow:crow-lens` | Lens design system (tactile surfaces and Liquid Glass) |
+| `build.crow:crow-symbols` | Variable-font Material Symbols icons |
+| `build.crow:crow-router` | File-based and typed routing |
+| `build.crow:crow-query` | Server data caching, pagination, and optimistic mutations |
+| `build.crow:crow-store` | Local reactive persistence and encrypted `SecretStore` |
+| `build.crow:crow-schema` | Schema validation, JSON Schema export, and reactive forms |
+| `build.crow:crow-inject` | Compile-time dependency injection |
+| `build.crow:crow-state` | State machines, undo history, and time-travel debugging |
+| `build.crow:crow-image` | Image loading and caching |
+| `build.crow:crow-media` | Media3 playback wrapped in signals |
+| `build.crow:crow-system` | Notifications, background work, alarms, and permissions |
+| `build.crow:crow-guide` | Contextual tips, balloons, and guided tours |
+| `build.crow:crow-ui-test` | Headless Android UI testing on the JVM (Robolectric) |
+
+## Next
+
+- [Your first app](/docs/start/first-app) — create a project with `crow new` and build a two-screen app with state, a list, navigation, and a test.
+- [Project layout and `crow.jsonc`](/docs/start/project-layout) — see how the generated files and manifest fit together.

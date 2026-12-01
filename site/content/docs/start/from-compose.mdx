@@ -1,0 +1,228 @@
+---
+title: "Coming from Jetpack Compose"
+description: "Side-by-side mental model and API comparison for Android developers familiar with Jetpack Compose."
+---
+
+By the end of this page, you will know how Jetpack Compose concepts map to Crow, which familiar API names carry over, and which habits change when components run once instead of recomposing.
+
+Jetpack Compose brought declarative Kotlin UI to Android and shaped much of Crow's surface: `@Ui` mirrors `@Composable`, and layouts, modifiers, arrangements, and Material 3 components keep familiar names so Android developers can read Crow code right away. The difference is underneath: Compose re-runs composable functions when state changes, whereas Crow runs each `@Ui` function once at mount and updates individual render-node properties through a fine-grained signal graph.
+
+## The mental model shift
+
+In Jetpack Compose, a `@Composable` function is a description of UI that re-executes whenever inputs or snapshot state change. Remembering values across recompositions (`remember`), avoiding redundant recomputation (`derivedStateOf`), capturing fresh callbacks (`rememberUpdatedState`), and stabilizing parameters (`@Stable`, `@Immutable`) all follow from re-execution.
+
+In Crow, a `@Ui` function is a **constructor for a subtree**. It runs once when mounted, creates its render nodes, and wires reactive bindings from signals directly to node properties. When a signal changes, the function does not run again — only the properties that read that signal update.
+
+| Concept | Jetpack Compose | Crow |
+|---|---|---|
+| Component annotation | `@Composable` | `@Ui` |
+| Re-execution on state change | Recomposes affected scopes | Never re-runs; updates bound properties directly |
+| Local state | `remember { mutableIntStateOf(0) }` | `var count by signal(0)` |
+| Derived state | `remember { derivedStateOf { count * 2 } }` | `val doubled by { count * 2 }` |
+| Process-death state | `rememberSaveable { mutableStateOf("") }` | `var query by saved("")` |
+| Side effects | `LaunchedEffect(key) { ... }`, `DisposableEffect` | `effect({ key }) { value, prev -> ... }` with `onCleanup { }` |
+| Coroutines in handlers | `rememberCoroutineScope()` | `currentCoroutineScope()` captured at mount, or `action { }` |
+| Stability annotations | `@Stable`, `@Immutable` | Not needed; mark invariant params `@Once` |
+| Conditional UI | `if (show) { ... }` (recomposed) | `if (show) { ... }` (compiler-lowered to `uiSwitch`) |
+| Dynamic small list | `items.forEach { ... }` | `For(items, key = { it.id }) { ... }` |
+| Scrollable list | `LazyColumn { items(list, key = ...) { ... } }` | `LazyColumn(Modifier.weight(1f)) { items(list, key = ...) { ... } }` |
+| Process-scoped state | `ViewModel` + `SavedStateHandle` | `@CrowApplication` / `@AppGraph` + `StateHolder` + `saved()` |
+
+## Side-by-side examples
+
+### State and derived values
+
+Because a Crow component runs once, you do not wrap state in `remember`, and derived values use `val by { }` rather than `derivedStateOf`.
+
+<Tabs items={["Jetpack Compose", "Crow"]}>
+  <Tab value="Jetpack Compose">
+    ```kotlin no-compile
+    @Composable
+    fun PriceSummary(unitPrice: Int) {
+        var quantity by remember { mutableIntStateOf(1) }
+        val total by remember(unitPrice) {
+            derivedStateOf { unitPrice * quantity }
+        }
+
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("Quantity: $quantity · Total: $$total")
+            Button(onClick = { quantity++ }) {
+                Text("Add one")
+            }
+        }
+    }
+    ```
+  </Tab>
+
+  <Tab value="Crow">
+    ```kotlin
+    import crow.material3.Button // hide
+    import crow.runtime.Ui // hide
+    import crow.signals.getValue // hide
+    import crow.signals.provideDelegate // hide
+    import crow.signals.setValue // hide
+    import crow.signals.signal // hide
+    import crow.ui.Arrangement // hide
+    import crow.ui.Column // hide
+    import crow.ui.Text // hide
+    import crow.ui.dp // hide
+
+    @Ui
+    fun PriceSummary(unitPrice: Int) {
+        var quantity by signal(1)
+        val total by { unitPrice * quantity }
+
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("Quantity: $quantity · Total: $$total")
+            Button(onClick = { quantity += 1 }) {
+                Text("Add one")
+            }
+        }
+    }
+    ```
+  </Tab>
+</Tabs>
+
+Notice that `unitPrice` is an unannotated parameter of a `@Ui` function, so the Crow compiler automatically gives it a live getter. `val total by { unitPrice * quantity }` stays current if either `unitPrice` or `quantity` changes — without a `remember(unitPrice)` key list.
+
+### Effects and cleanup
+
+In Compose, `LaunchedEffect` and `DisposableEffect` restart when their explicit key parameters change. In Crow, `effect` splits tracking from running: dependencies read in the first lambda are tracked automatically, and `onCleanup` runs before the next execution and on unmount ([Effects and ownership](/docs/concepts/effects)).
+
+<Tabs items={["Jetpack Compose", "Crow"]}>
+  <Tab value="Jetpack Compose">
+    ```kotlin no-compile
+    @Composable
+    fun RoomSubscription(roomId: String, client: ChatClient) {
+        DisposableEffect(roomId, client) {
+            val handle = client.subscribe(roomId)
+            onDispose { handle.close() }
+        }
+    }
+    ```
+  </Tab>
+
+  <Tab value="Crow">
+    ```kotlin
+    import crow.runtime.Once // hide
+    import crow.runtime.Ui // hide
+    import crow.signals.effect // hide
+    // hide
+    interface Subscription { fun close() } // hide
+    interface ChatClient { fun subscribe(roomId: String): Subscription } // hide
+
+    @Ui
+    fun RoomSubscription(roomId: String, @Once client: ChatClient) {
+        effect({ roomId }) { id, _ ->
+            val handle = client.subscribe(id)
+            onCleanup { handle.close() }
+        }
+    }
+    ```
+  </Tab>
+</Tabs>
+
+### Dynamic lists
+
+In Compose, calling `items.forEach { ... }` inside a `Column` works because the `Column` recomposes when `items` changes. In Crow, a plain `forEach` runs only once at mount. Use `For` for small non-scrolling dynamic lists, or `LazyColumn` for scrollable lists.
+
+<Tabs items={["Jetpack Compose", "Crow"]}>
+  <Tab value="Jetpack Compose">
+    ```kotlin no-compile
+    @Composable
+    fun TagList(tags: List<String>) {
+        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            tags.forEach { tag ->
+                Text(tag)
+            }
+        }
+    }
+    ```
+  </Tab>
+
+  <Tab value="Crow">
+    ```kotlin
+    import crow.runtime.For // hide
+    import crow.runtime.Ui // hide
+    import crow.ui.Arrangement // hide
+    import crow.ui.Column // hide
+    import crow.ui.Text // hide
+    import crow.ui.dp // hide
+
+    @Ui
+    fun TagList(tags: List<String>) {
+        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            For(tags, key = { it }) { tag ->
+                Text(tag)
+            }
+        }
+    }
+    ```
+  </Tab>
+</Tabs>
+
+### Async data loading
+
+Compose apps often keep `Loading` / `Success` / `Error` sealed classes inside a `ViewModel`'s `StateFlow`. Crow provides `resource` (and `crow-query` for cached server data) paired with `Loading` and `Errored` boundaries ([Async: resources, loading and errors](/docs/concepts/async)).
+
+<Tabs items={["Jetpack Compose", "Crow"]}>
+  <Tab value="Jetpack Compose">
+    ```kotlin no-compile
+    @Composable
+    fun ProfileScreen(viewModel: ProfileViewModel) {
+        val state by viewModel.uiState.collectAsStateWithLifecycle()
+        when (val s = state) {
+            UiState.Loading -> CircularProgressIndicator()
+            is UiState.Error -> Button(onClick = viewModel::retry) { Text("Retry") }
+            is UiState.Ready -> Text(s.profile.name)
+        }
+    }
+    ```
+  </Tab>
+
+  <Tab value="Crow">
+    ```kotlin
+    import crow.material3.Button // hide
+    import crow.material3.CircularProgressIndicator // hide
+    import crow.runtime.Errored // hide
+    import crow.runtime.Loading // hide
+    import crow.runtime.Once // hide
+    import crow.runtime.Ui // hide
+    import crow.signals.resource // hide
+    import crow.ui.Text // hide
+    // hide
+    data class Profile(val name: String) // hide
+    interface ProfileApi { suspend fun fetch(id: String): Profile } // hide
+
+    @Ui
+    fun ProfileScreen(userId: String, @Once api: ProfileApi) {
+        val profile = resource({ userId }) { id -> api.fetch(id) }
+
+        Errored(fallback = { _, retry -> Button(onClick = retry) { Text("Retry") } }) {
+            Loading(fallback = { CircularProgressIndicator() }) {
+                Text(profile.value.name)
+            }
+        }
+    }
+    ```
+  </Tab>
+</Tabs>
+
+## Habits to unlearn
+
+1. **Do not read a signal into a plain `val`.** Writing `val doubled = count * 2` inside a `@Ui` body would freeze `doubled` at mount time. The Crow compiler catches this with [`CR1001`](/docs/concepts/compiler#cr1001) and asks you to use `val doubled by { count * 2 }` or `untrack { ... }`.
+2. **Do not collapse a screen into one `UiState` data class copied on every edit.** Copying a whole `UiState` notifies every node that reads that signal. Use one signal per field in a plain class or `StateHolder` ([App structure](/docs/app/structure)).
+3. **Do not hoist reactive state to plain values at every intermediate layer.** Passing a `Read<T>` or state holder through containers lets only the leaf nodes subscribe. Reusable leaf components still take plain parameters because the compiler lowers them into live getters.
+4. **Do not build `ViewModel` or `LifecycleOwner` layers.** Configuration changes are handled by Crow's reactive `SystemConfig` without tearing down state, process-wide objects live in `@CrowApplication` / `@AppGraph` ([App entry and process](/docs/app/entry-and-process)), and process-death state uses [`saved()`](/docs/concepts/saved-state).
+
+## API details that stay familiar (and a few that differ)
+
+- **Layouts and modifiers:** `Box`, `Row`, `Column`, `FlowRow`, `Spacer`, `Modifier.padding`, `.fillMaxSize`, `.weight`, `.clip`, `.background`, `.clickable`, `.verticalScroll`, and `Arrangement.spacedBy` work like Compose (`Row` also defaults to `Alignment.Top`).
+- **Colors:** Crow represents colors as ARGB `Int` values (plus perceptual helpers in `crow-color`), rather than a `Color` wrapper value class.
+- **Custom `Layout`:** `measurePolicy` takes `(measurables, maxWidth: Int, maxHeight: Int)` (with `UnboundedSize` for unbounded axes) rather than a `Constraints` object ([Layout](/docs/ui/layout)).
+- **Scoped modifiers:** `Modifier.weight(...)` and `Modifier.align(...)` do not require `RowScope`, `ColumnScope`, or `BoxScope` receivers.
+
+## Next
+
+- [Components run once](/docs/concepts/components) — dig into how `@Ui` functions, live props, and `@Once` work.
+- [Signals and derived values](/docs/concepts/signals) — learn the reactive primitives underneath every Crow screen.

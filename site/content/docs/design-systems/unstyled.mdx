@@ -1,0 +1,171 @@
+---
+title: "Unstyled building blocks"
+description: "Build custom components on Crow's accessible, unstyled *Base behaviors without taking on a design system."
+---
+
+By the end of this guide, you will be able to choose the right layer in Crow's component architecture and build accessible custom controls using `ButtonBase`, `ToggleBase`, `SwitchBase`, `CheckboxBase`, `RadioButtonBase`, `SliderBase`, `PullToRefreshBase`, `SwipeToDismissBase`, `SelectionGroupState`, and `DisclosureBase`.
+
+## Crow's four component layers
+
+Crow separates behavior from visual design following [ui-sdk.dev](https://ui-sdk.dev) conventions. Core (`crow-ui`) never depends on a design system. There are no interchangeable "skins", no component registry, and no copy-in code generators.
+
+| Layer | Role | Examples |
+|---|---|---|
+| **Behaviors** | Input, focus, scroll, and placement logic with no node | `Interaction`, `Modifier.interaction`, `.clickable`, `.draggable`, `.transformable`, `Indication`, `NestedScrollConnection`, `AnchorRef` |
+| **Primitives** | Reactive state holders and their actions | `SelectionGroupState`, `DisclosureState`, `SwipeToDismissState`, `PullToRefreshState`, `SheetState`, `OverlayQueueState`, `BalloonState`, `TooltipState` |
+| **Unstyled components** | `*Base` functions that emit a node with role, focus, states, and TalkBack semantics—no visual chrome | `ButtonBase`, `ToggleBase`, `SwitchBase`, `CheckboxBase`, `RadioButtonBase`, `SliderBase`, `RangeSliderBase`, `PullToRefreshBase`, `SwipeToDismissBase`, `SelectableItemBase`, `DisclosureBase`, `DialogBase`, `PopupBase`, `SheetBase`, `BalloonBase`, `TooltipBase` |
+| **Design systems** | Independent optional libraries built strictly on core's public API | [`crow-material3`](/docs/design-systems/material3), [`crow-lens`](/docs/design-systems/lens), or your own brand library |
+
+<Callout type="info">
+In Crow, **unstyled** refers to visual-free UI components (`*Base`), while **headless** refers to running UI tests without an Android device (`crow-ui-test`).
+</Callout>
+
+## Buttons and toggles
+
+- **[`ButtonBase`](/api/crow-ui/crow.ui/-button-base.html):** Wires click handling, keyboard focus, TalkBack `ROLE_BUTTON`, `LocalIndication`, and cascades `Style.contentColor` and `Style.textStyle` via `LocalContentColor` and `LocalTextStyle`. Disabling (`enabled = false`) clears any active press or hover state.
+- **[`ToggleBase`](/api/crow-ui/crow.ui/-toggle-base.html):** Wires checked/selected state onto `Interaction.SELECTED`, sets TalkBack `checked` (or `selected` when `role = LNode.ROLE_TAB`), and calls `onCheckedChange(!checked)` on tap.
+- **[`SwitchBase`](/api/crow-ui/crow.ui/-switch-base.html), [`CheckboxBase`](/api/crow-ui/crow.ui/-checkbox-base.html), [`RadioButtonBase`](/api/crow-ui/crow.ui/-radio-button-base.html), [`RadioGroup`](/api/crow-ui/crow.ui/-radio-group.html):** Pre-configured `ToggleBase` wrappers with the standard accessibility role.
+
+Share one [`Interaction`](/api/crow-ui/crow.style/-interaction/index.html) between a toggle and its child node (such as a switch track and thumb) so pressing or toggling animates both together. For RTL-aware horizontal motion, read `val dir = layoutDirection()` at mount and flip the offset sign when `dir.value == LayoutDirection.Rtl`.
+
+```kotlin title="BrandSwitch.kt"
+import crow.runtime.LayoutDirection // hide
+import crow.runtime.Ui // hide
+import crow.style.* // hide
+import crow.ui.* // hide
+
+private val TrackStyle = style {
+    shape(CircleShape)
+    background(0xFFD1D5DB.toInt())
+    selected { background(0xFF111827.toInt()) }
+    disabled { alpha(0.4f) }
+}
+
+private val ThumbStyle = style {
+    shape(CircleShape)
+    background(0xFFFFFFFF.toInt())
+    pressed { scale(1.1f) }
+}
+
+@Ui
+fun BrandSwitch(
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+    enabled: Boolean = true,
+) {
+    val interaction = Interaction()
+    val dir = layoutDirection()
+    val density = displayDensity()
+
+    SwitchBase(
+        checked = checked,
+        onCheckedChange = onCheckedChange,
+        modifier = Modifier.size(48.dp, 28.dp).minimumTouchTarget(),
+        style = TrackStyle,
+        enabled = enabled,
+        interaction = interaction,
+    ) {
+        Box(
+            modifier = Modifier
+                .align(Alignment.CenterStart)
+                .padding(horizontal = 3.dp)
+                .offset {
+                    val shift = if (checked) 20f * density else 0f
+                    Offset(if (dir.value == LayoutDirection.Rtl) -shift else shift, 0f)
+                }
+                .size(22.dp)
+                .style(ThumbStyle, interaction),
+        ) {}
+    }
+}
+```
+
+## Sliders with `SliderBase` and `RangeSliderBase`
+
+[`SliderBase`](/api/crow-ui/crow.ui/-slider-base.html) (and [`RangeSliderBase`](/api/crow-ui/crow.ui/-range-slider-base.html)) handle drag-to-seek (`startDragImmediately` while still cooperating with vertical scrollers), optional discrete `steps`, keyboard arrows / Page Up / Page Down / Home / End, RTL mirroring, and `Modifier.rangeSemantics` for TalkBack vertical swipes and Switch Access.
+
+The `track` slot receives a tracked `fraction: () -> Float` so progress fills redraw in the draw phase without re-measuring, and `thumb` moves in the layer phase via `Modifier.offset`.
+
+```kotlin title="BrandSlider.kt"
+import crow.runtime.Ui // hide
+import crow.ui.* // hide
+
+@Ui
+fun BrandSlider(value: Float, onValueChange: (Float) -> Unit) {
+    SliderBase(
+        value = value,
+        onValueChange = onValueChange,
+        modifier = Modifier.fillMaxWidth().height(36.dp),
+        track = { fraction ->
+            Canvas(Modifier.fillMaxWidth().height(6.dp)) {
+                val radius = height / 2f
+                drawRoundRect(color = 0xFFE5E7EB.toInt(), cornerRadius = radius)
+                drawRoundRect(
+                    color = 0xFF111827.toInt(),
+                    cornerRadius = radius,
+                    right = width * fraction(),
+                )
+            }
+        },
+        thumb = {
+            Box(
+                modifier = Modifier
+                    .size(22.dp)
+                    .background(0xFF111827.toInt(), CircleShape)
+                    .border(2.dp, 0xFFFFFFFF.toInt(), CircleShape),
+            ) {}
+        },
+    )
+}
+```
+
+## Selection groups and disclosures
+
+- **[`SelectionGroupState`](/api/crow-ui/crow.ui/-selection-group-state/index.html) + [`SelectableItemBase`](/api/crow-ui/crow.ui/-selectable-item-base.html):** Single-select (`SelectionGroupState.single(initial)`) or multi-select (`multiSelect = true`) controller for tabs, segmented controls, filter chips, and selectable lists. Toggling an item updates only the affected items.
+- **[`DisclosureState`](/api/crow-ui/crow.ui/-disclosure-state/index.html) + [`DisclosureBase`](/api/crow-ui/crow.ui/-disclosure-base.html):** Collapsible section or accordion wiring `Interaction.SELECTED`, `AnimatedVisibility`, TalkBack `"Expanded"` / `"Collapsed"` state descriptions, and standard `expand` / `collapse` actions.
+
+```kotlin title="FaqAccordion.kt"
+import crow.runtime.Ui // hide
+import crow.style.* // hide
+import crow.ui.* // hide
+
+private val TriggerStyle = style {
+    padding(horizontal = 16.dp, vertical = 14.dp)
+    background(0xFFF9FAFB.toInt())
+    pressed { overlay(0x12000000) }
+}
+
+@Ui
+fun FaqItem(question: String, answer: String) {
+    DisclosureBase(
+        triggerStyle = TriggerStyle,
+        trigger = { expanded ->
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(question, fontWeight = FontWeight.Medium)
+                Text(if (expanded) "-" else "+")
+            }
+        },
+    ) {
+        Text(
+            text = answer,
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
+            color = 0xFF4B5563.toInt(),
+        )
+    }
+}
+```
+
+## Pull-to-refresh and swipe-to-dismiss
+
+- **[`PullToRefreshBase`](/api/crow-ui/crow.ui/-pull-to-refresh-base.html) + [`PullToRefreshState`](/api/crow-ui/crow.ui/-pull-to-refresh-state/index.html):** Wraps any vertically scrollable child (`LazyColumn`, `VerticalScroll`) with nested-scroll pull resistance, catchable mid-flight settle springs, and a tracked `distanceFraction` for your custom `indicator`.
+- **[`SwipeToDismissBase`](/api/crow-ui/crow.ui/-swipe-to-dismiss-base.html) + [`SwipeToDismissState`](/api/crow-ui/crow.ui/-swipe-to-dismiss-state/index.html):** Layer-phase horizontal swipe row built on `Modifier.anchoredDraggable`, with RTL-aware `StartToEnd` and `EndToStart` anchors, `backgroundContent(state)` receiving live `progress`, and an automatic TalkBack custom action (`dismissLabel`).
+
+## Next
+
+- Use Material Design 3 components built on these bases in [Material 3](/docs/design-systems/material3).
+- Use restrained shadcn-inspired components with Liquid Glass surfaces in [Lens](/docs/design-systems/lens).
+- Deep-dive into `Style`, `+` merging, and `Indication` in [Styling and interaction states](/docs/ui/styling).

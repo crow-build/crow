@@ -1,0 +1,960 @@
+public final class crow/build/android/Aapt2Driver {
+	public fun <init> (Ljava/io/File;Ljava/io/File;)V
+	public final fun compileCachedAarRes (Lcrow/build/resolve/UnpackedAar;)Ljava/io/File;
+	public final fun compileResDir (Ljava/io/File;Ljava/io/File;)Ljava/io/File;
+	public final fun link (Ljava/io/File;Ljava/io/File;Ljava/util/List;Ljava/io/File;Ljava/io/File;IIILjava/lang/String;Ljava/util/List;Ljava/io/File;)Lcrow/build/android/Aapt2LinkResult;
+	public static synthetic fun link$default (Lcrow/build/android/Aapt2Driver;Ljava/io/File;Ljava/io/File;Ljava/util/List;Ljava/io/File;Ljava/io/File;IIILjava/lang/String;Ljava/util/List;Ljava/io/File;ILjava/lang/Object;)Lcrow/build/android/Aapt2LinkResult;
+}
+
+public final class crow/build/android/Aapt2LinkResult {
+	public fun <init> (Ljava/io/File;Ljava/io/File;Ljava/io/File;)V
+	public synthetic fun <init> (Ljava/io/File;Ljava/io/File;Ljava/io/File;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()Ljava/io/File;
+	public final fun component2 ()Ljava/io/File;
+	public final fun component3 ()Ljava/io/File;
+	public final fun copy (Ljava/io/File;Ljava/io/File;Ljava/io/File;)Lcrow/build/android/Aapt2LinkResult;
+	public static synthetic fun copy$default (Lcrow/build/android/Aapt2LinkResult;Ljava/io/File;Ljava/io/File;Ljava/io/File;ILjava/lang/Object;)Lcrow/build/android/Aapt2LinkResult;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getBaseApk ()Ljava/io/File;
+	public final fun getProguardRules ()Ljava/io/File;
+	public final fun getRTxt ()Ljava/io/File;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class crow/build/android/AdbCommandResult {
+	public fun <init> (ZILjava/lang/String;)V
+	public final fun component1 ()Z
+	public final fun component2 ()I
+	public final fun component3 ()Ljava/lang/String;
+	public final fun copy (ZILjava/lang/String;)Lcrow/build/android/AdbCommandResult;
+	public static synthetic fun copy$default (Lcrow/build/android/AdbCommandResult;ZILjava/lang/String;ILjava/lang/Object;)Lcrow/build/android/AdbCommandResult;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getExitCode ()I
+	public final fun getOk ()Z
+	public final fun getOutput ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class crow/build/android/AdbRunner {
+	public fun <init> (Ljava/io/File;)V
+	public final fun forwardToDevAgent (ILjava/lang/String;Ljava/lang/String;)Lcrow/build/android/AdbCommandResult;
+	public static synthetic fun forwardToDevAgent$default (Lcrow/build/android/AdbRunner;ILjava/lang/String;Ljava/lang/String;ILjava/lang/Object;)Lcrow/build/android/AdbCommandResult;
+	public final fun installApk (Ljava/io/File;Ljava/lang/String;)Lcrow/build/android/AdbCommandResult;
+	public static synthetic fun installApk$default (Lcrow/build/android/AdbRunner;Ljava/io/File;Ljava/lang/String;ILjava/lang/Object;)Lcrow/build/android/AdbCommandResult;
+	public final fun launchActivity (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)Lcrow/build/android/AdbCommandResult;
+	public static synthetic fun launchActivity$default (Lcrow/build/android/AdbRunner;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;ILjava/lang/Object;)Lcrow/build/android/AdbCommandResult;
+	public final fun listDevices ()Ljava/util/List;
+}
+
+public final class crow/build/android/AndroidBuildOptions {
+	public fun <init> ()V
+	public fun <init> (ZZZLjava/io/File;Ljava/io/File;Ljava/io/File;Ljava/util/List;Ljava/io/File;ZLjava/util/List;Z)V
+	public synthetic fun <init> (ZZZLjava/io/File;Ljava/io/File;Ljava/io/File;Ljava/util/List;Ljava/io/File;ZLjava/util/List;ZILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()Z
+	public final fun component10 ()Ljava/util/List;
+	public final fun component11 ()Z
+	public final fun component2 ()Z
+	public final fun component3 ()Z
+	public final fun component4 ()Ljava/io/File;
+	public final fun component5 ()Ljava/io/File;
+	public final fun component6 ()Ljava/io/File;
+	public final fun component7 ()Ljava/util/List;
+	public final fun component8 ()Ljava/io/File;
+	public final fun component9 ()Z
+	public final fun copy (ZZZLjava/io/File;Ljava/io/File;Ljava/io/File;Ljava/util/List;Ljava/io/File;ZLjava/util/List;Z)Lcrow/build/android/AndroidBuildOptions;
+	public static synthetic fun copy$default (Lcrow/build/android/AndroidBuildOptions;ZZZLjava/io/File;Ljava/io/File;Ljava/io/File;Ljava/util/List;Ljava/io/File;ZLjava/util/List;ZILjava/lang/Object;)Lcrow/build/android/AndroidBuildOptions;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getAndroidSdkDir ()Ljava/io/File;
+	public final fun getCacheDir ()Ljava/io/File;
+	public final fun getCrowCompilerPluginJar ()Ljava/io/File;
+	public final fun getExtraClasspath ()Ljava/util/List;
+	public final fun getExtraRepositories ()Ljava/util/List;
+	public final fun getHotReload ()Z
+	public final fun getKeystoreFile ()Ljava/io/File;
+	public final fun getLocked ()Z
+	public final fun getMinify ()Z
+	public final fun getRelease ()Z
+	public final fun getWriteLockfile ()Z
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class crow/build/android/AndroidBuildPipeline {
+	public fun <init> ()V
+	public fun <init> (Lcrow/build/android/K2BuildCompiler;)V
+	public synthetic fun <init> (Lcrow/build/android/K2BuildCompiler;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun build (Ljava/io/File;Lcrow/build/android/AndroidBuildOptions;Lkotlin/jvm/functions/Function1;)Lcrow/build/android/AndroidBuildResult;
+	public static synthetic fun build$default (Lcrow/build/android/AndroidBuildPipeline;Ljava/io/File;Lcrow/build/android/AndroidBuildOptions;Lkotlin/jvm/functions/Function1;ILjava/lang/Object;)Lcrow/build/android/AndroidBuildResult;
+	public final fun checkDiagnostics (Ljava/io/File;Lcrow/build/android/AndroidBuildOptions;)Lcrow/build/android/DiagnosticsResult;
+	public static synthetic fun checkDiagnostics$default (Lcrow/build/android/AndroidBuildPipeline;Ljava/io/File;Lcrow/build/android/AndroidBuildOptions;ILjava/lang/Object;)Lcrow/build/android/DiagnosticsResult;
+}
+
+public final class crow/build/android/AndroidBuildResult {
+	public fun <init> (ZLjava/io/File;Ljava/lang/String;Ljava/lang/String;JLjava/util/List;Ljava/lang/String;Ljava/io/File;)V
+	public synthetic fun <init> (ZLjava/io/File;Ljava/lang/String;Ljava/lang/String;JLjava/util/List;Ljava/lang/String;Ljava/io/File;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()Z
+	public final fun component2 ()Ljava/io/File;
+	public final fun component3 ()Ljava/lang/String;
+	public final fun component4 ()Ljava/lang/String;
+	public final fun component5 ()J
+	public final fun component6 ()Ljava/util/List;
+	public final fun component7 ()Ljava/lang/String;
+	public final fun component8 ()Ljava/io/File;
+	public final fun copy (ZLjava/io/File;Ljava/lang/String;Ljava/lang/String;JLjava/util/List;Ljava/lang/String;Ljava/io/File;)Lcrow/build/android/AndroidBuildResult;
+	public static synthetic fun copy$default (Lcrow/build/android/AndroidBuildResult;ZLjava/io/File;Ljava/lang/String;Ljava/lang/String;JLjava/util/List;Ljava/lang/String;Ljava/io/File;ILjava/lang/Object;)Lcrow/build/android/AndroidBuildResult;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getApkFile ()Ljava/io/File;
+	public final fun getApplicationId ()Ljava/lang/String;
+	public final fun getDiagnostics ()Ljava/util/List;
+	public final fun getDurationMs ()J
+	public final fun getErrorMessage ()Ljava/lang/String;
+	public final fun getLaunchActivity ()Ljava/lang/String;
+	public final fun getMappingFile ()Ljava/io/File;
+	public final fun getOk ()Z
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class crow/build/android/AndroidSdkLocator {
+	public static final field INSTANCE Lcrow/build/android/AndroidSdkLocator;
+	public final fun findSdkDir (Ljava/io/File;Ljava/util/Map;Ljava/lang/String;)Ljava/io/File;
+	public static synthetic fun findSdkDir$default (Lcrow/build/android/AndroidSdkLocator;Ljava/io/File;Ljava/util/Map;Ljava/lang/String;ILjava/lang/Object;)Ljava/io/File;
+	public final fun locate (Ljava/io/File;Ljava/io/File;Ljava/util/Map;Ljava/lang/String;)Lcrow/build/android/AndroidSdkTools;
+	public static synthetic fun locate$default (Lcrow/build/android/AndroidSdkLocator;Ljava/io/File;Ljava/io/File;Ljava/util/Map;Ljava/lang/String;ILjava/lang/Object;)Lcrow/build/android/AndroidSdkTools;
+}
+
+public final class crow/build/android/AndroidSdkTools {
+	public fun <init> (Ljava/io/File;Ljava/lang/String;Ljava/io/File;Ljava/io/File;Ljava/io/File;Ljava/io/File;Ljava/io/File;Ljava/io/File;)V
+	public final fun androidJar (II)Ljava/io/File;
+	public static synthetic fun androidJar$default (Lcrow/build/android/AndroidSdkTools;IIILjava/lang/Object;)Ljava/io/File;
+	public final fun component1 ()Ljava/io/File;
+	public final fun component2 ()Ljava/lang/String;
+	public final fun component3 ()Ljava/io/File;
+	public final fun component4 ()Ljava/io/File;
+	public final fun component5 ()Ljava/io/File;
+	public final fun component6 ()Ljava/io/File;
+	public final fun component7 ()Ljava/io/File;
+	public final fun component8 ()Ljava/io/File;
+	public final fun copy (Ljava/io/File;Ljava/lang/String;Ljava/io/File;Ljava/io/File;Ljava/io/File;Ljava/io/File;Ljava/io/File;Ljava/io/File;)Lcrow/build/android/AndroidSdkTools;
+	public static synthetic fun copy$default (Lcrow/build/android/AndroidSdkTools;Ljava/io/File;Ljava/lang/String;Ljava/io/File;Ljava/io/File;Ljava/io/File;Ljava/io/File;Ljava/io/File;Ljava/io/File;ILjava/lang/Object;)Lcrow/build/android/AndroidSdkTools;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getAapt2 ()Ljava/io/File;
+	public final fun getAdb ()Ljava/io/File;
+	public final fun getApksignerBin ()Ljava/io/File;
+	public final fun getApksignerJar ()Ljava/io/File;
+	public final fun getBuildToolsDir ()Ljava/io/File;
+	public final fun getBuildToolsVersion ()Ljava/lang/String;
+	public final fun getD8Jar ()Ljava/io/File;
+	public final fun getSdkDir ()Ljava/io/File;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class crow/build/android/ApkPackager {
+	public static final field INSTANCE Lcrow/build/android/ApkPackager;
+	public static final field NATIVE_LIB_ALIGNMENT_BYTES I
+	public static final field RESOURCE_ALIGNMENT_BYTES I
+	public final fun packageApk (Ljava/io/File;Ljava/util/List;Ljava/util/List;Ljava/util/List;Ljava/io/File;)Ljava/io/File;
+	public static synthetic fun packageApk$default (Lcrow/build/android/ApkPackager;Ljava/io/File;Ljava/util/List;Ljava/util/List;Ljava/util/List;Ljava/io/File;ILjava/lang/Object;)Ljava/io/File;
+}
+
+public final class crow/build/android/ApkSigner {
+	public static final field INSTANCE Lcrow/build/android/ApkSigner;
+	public final fun defaultDebugKeystore ()Ljava/io/File;
+	public final fun ensureDebugKeystore (Ljava/io/File;)Lcrow/build/android/KeystoreCredentials;
+	public static synthetic fun ensureDebugKeystore$default (Lcrow/build/android/ApkSigner;Ljava/io/File;ILjava/lang/Object;)Lcrow/build/android/KeystoreCredentials;
+	public final fun signApk (Lcrow/build/android/AndroidSdkTools;Ljava/io/File;Ljava/io/File;Lcrow/build/android/KeystoreCredentials;I)Ljava/io/File;
+	public static synthetic fun signApk$default (Lcrow/build/android/ApkSigner;Lcrow/build/android/AndroidSdkTools;Ljava/io/File;Ljava/io/File;Lcrow/build/android/KeystoreCredentials;IILjava/lang/Object;)Ljava/io/File;
+	public final fun verifyApk (Lcrow/build/android/AndroidSdkTools;Ljava/io/File;)Lcrow/build/android/ApkVerifyResult;
+}
+
+public final class crow/build/android/ApkVerifyResult {
+	public fun <init> (ZLjava/lang/String;)V
+	public final fun component1 ()Z
+	public final fun component2 ()Ljava/lang/String;
+	public final fun copy (ZLjava/lang/String;)Lcrow/build/android/ApkVerifyResult;
+	public static synthetic fun copy$default (Lcrow/build/android/ApkVerifyResult;ZLjava/lang/String;ILjava/lang/Object;)Lcrow/build/android/ApkVerifyResult;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getOk ()Z
+	public final fun getOutput ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class crow/build/android/BuildProgressEvent {
+	public static final field Companion Lcrow/build/android/BuildProgressEvent$Companion;
+	public static final field STATUS_DONE Ljava/lang/String;
+	public static final field STATUS_FAILED Ljava/lang/String;
+	public static final field STATUS_RUNNING Ljava/lang/String;
+	public fun <init> (Ljava/lang/String;Ljava/lang/String;ILjava/lang/String;Ljava/lang/Long;Ljava/lang/Integer;Z)V
+	public synthetic fun <init> (Ljava/lang/String;Ljava/lang/String;ILjava/lang/String;Ljava/lang/Long;Ljava/lang/Integer;ZILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun component2 ()Ljava/lang/String;
+	public final fun component3 ()I
+	public final fun component4 ()Ljava/lang/String;
+	public final fun component5 ()Ljava/lang/Long;
+	public final fun component6 ()Ljava/lang/Integer;
+	public final fun component7 ()Z
+	public final fun copy (Ljava/lang/String;Ljava/lang/String;ILjava/lang/String;Ljava/lang/Long;Ljava/lang/Integer;Z)Lcrow/build/android/BuildProgressEvent;
+	public static synthetic fun copy$default (Lcrow/build/android/BuildProgressEvent;Ljava/lang/String;Ljava/lang/String;ILjava/lang/String;Ljava/lang/Long;Ljava/lang/Integer;ZILjava/lang/Object;)Lcrow/build/android/BuildProgressEvent;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getCount ()Ljava/lang/Integer;
+	public final fun getDurationMs ()Ljava/lang/Long;
+	public final fun getMessage ()Ljava/lang/String;
+	public final fun getPercent ()I
+	public final fun getPhase ()Ljava/lang/String;
+	public final fun getStatus ()Ljava/lang/String;
+	public final fun getSubStep ()Z
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class crow/build/android/BuildProgressEvent$Companion {
+}
+
+public final class crow/build/android/D8Outcome {
+	public fun <init> (Ljava/util/List;JII)V
+	public final fun component1 ()Ljava/util/List;
+	public final fun component2 ()J
+	public final fun component3 ()I
+	public final fun component4 ()I
+	public final fun copy (Ljava/util/List;JII)Lcrow/build/android/D8Outcome;
+	public static synthetic fun copy$default (Lcrow/build/android/D8Outcome;Ljava/util/List;JIIILjava/lang/Object;)Lcrow/build/android/D8Outcome;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getCachedLibCount ()I
+	public final fun getDexFiles ()Ljava/util/List;
+	public final fun getDurationMs ()J
+	public final fun getFreshlyDexedLibCount ()I
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class crow/build/android/DiagnosticsResult {
+	public fun <init> (ZJLjava/util/List;Ljava/lang/String;)V
+	public synthetic fun <init> (ZJLjava/util/List;Ljava/lang/String;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()Z
+	public final fun component2 ()J
+	public final fun component3 ()Ljava/util/List;
+	public final fun component4 ()Ljava/lang/String;
+	public final fun copy (ZJLjava/util/List;Ljava/lang/String;)Lcrow/build/android/DiagnosticsResult;
+	public static synthetic fun copy$default (Lcrow/build/android/DiagnosticsResult;ZJLjava/util/List;Ljava/lang/String;ILjava/lang/Object;)Lcrow/build/android/DiagnosticsResult;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getDiagnostics ()Ljava/util/List;
+	public final fun getDurationMs ()J
+	public final fun getErrorMessage ()Ljava/lang/String;
+	public final fun getOk ()Z
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class crow/build/android/InProcessD8 {
+	public static final field Companion Lcrow/build/android/InProcessD8$Companion;
+	public fun <init> (Ljava/io/File;Ljava/io/File;)V
+	public final fun dexAndMerge (Ljava/util/List;Ljava/util/List;Ljava/io/File;Ljava/io/File;IZ)Lcrow/build/android/D8Outcome;
+	public static synthetic fun dexAndMerge$default (Lcrow/build/android/InProcessD8;Ljava/util/List;Ljava/util/List;Ljava/io/File;Ljava/io/File;IZILjava/lang/Object;)Lcrow/build/android/D8Outcome;
+	public final fun dexDelta (Ljava/util/List;Ljava/util/List;Ljava/io/File;Ljava/io/File;I)Ljava/io/File;
+	public static synthetic fun dexDelta$default (Lcrow/build/android/InProcessD8;Ljava/util/List;Ljava/util/List;Ljava/io/File;Ljava/io/File;IILjava/lang/Object;)Ljava/io/File;
+}
+
+public final class crow/build/android/InProcessD8$Companion {
+}
+
+public final class crow/build/android/InProcessR8 {
+	public static final field Companion Lcrow/build/android/InProcessR8$Companion;
+	public fun <init> (Ljava/io/File;)V
+	public final fun shrinkAndDex (Ljava/util/List;Ljava/io/File;Ljava/util/List;Ljava/io/File;ILjava/io/File;Ljava/lang/String;)Lcrow/build/android/R8Outcome;
+	public static synthetic fun shrinkAndDex$default (Lcrow/build/android/InProcessR8;Ljava/util/List;Ljava/io/File;Ljava/util/List;Ljava/io/File;ILjava/io/File;Ljava/lang/String;ILjava/lang/Object;)Lcrow/build/android/R8Outcome;
+}
+
+public final class crow/build/android/InProcessR8$Companion {
+	public final fun getDEFAULT_CROW_KEEP_RULES ()Ljava/lang/String;
+}
+
+public final class crow/build/android/K2BuildCompiler {
+	public static final field Companion Lcrow/build/android/K2BuildCompiler$Companion;
+	public fun <init> ()V
+	public final fun compile (Ljava/lang/String;Ljava/util/List;Ljava/util/List;Ljava/io/File;ILjava/io/File;Z)Lcrow/build/android/K2CompileOutcome;
+	public static synthetic fun compile$default (Lcrow/build/android/K2BuildCompiler;Ljava/lang/String;Ljava/util/List;Ljava/util/List;Ljava/io/File;ILjava/io/File;ZILjava/lang/Object;)Lcrow/build/android/K2CompileOutcome;
+}
+
+public final class crow/build/android/K2BuildCompiler$Companion {
+	public final fun ensureKotlinStdlibOnClasspath (Ljava/util/List;)Ljava/util/List;
+	public final fun findCrowCompilerPluginJar ()Ljava/io/File;
+}
+
+public final class crow/build/android/K2CompileOutcome {
+	public fun <init> (ZLjava/io/File;Ljava/util/List;JLjava/util/List;)V
+	public final fun component1 ()Z
+	public final fun component2 ()Ljava/io/File;
+	public final fun component3 ()Ljava/util/List;
+	public final fun component4 ()J
+	public final fun component5 ()Ljava/util/List;
+	public final fun copy (ZLjava/io/File;Ljava/util/List;JLjava/util/List;)Lcrow/build/android/K2CompileOutcome;
+	public static synthetic fun copy$default (Lcrow/build/android/K2CompileOutcome;ZLjava/io/File;Ljava/util/List;JLjava/util/List;ILjava/lang/Object;)Lcrow/build/android/K2CompileOutcome;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getClassFiles ()Ljava/util/List;
+	public final fun getClassesDir ()Ljava/io/File;
+	public final fun getDiagnostics ()Ljava/util/List;
+	public final fun getDurationMs ()J
+	public final fun getOk ()Z
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class crow/build/android/KeystoreCredentials {
+	public fun <init> (Ljava/io/File;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)V
+	public final fun component1 ()Ljava/io/File;
+	public final fun component2 ()Ljava/lang/String;
+	public final fun component3 ()Ljava/lang/String;
+	public final fun component4 ()Ljava/lang/String;
+	public final fun copy (Ljava/io/File;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)Lcrow/build/android/KeystoreCredentials;
+	public static synthetic fun copy$default (Lcrow/build/android/KeystoreCredentials;Ljava/io/File;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;ILjava/lang/Object;)Lcrow/build/android/KeystoreCredentials;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getKeyAlias ()Ljava/lang/String;
+	public final fun getKeyPassword ()Ljava/lang/String;
+	public final fun getKeystoreFile ()Ljava/io/File;
+	public final fun getStorePassword ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class crow/build/android/LibraryManifestInput {
+	public fun <init> (Ljava/lang/String;Ljava/lang/String;)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun component2 ()Ljava/lang/String;
+	public final fun copy (Ljava/lang/String;Ljava/lang/String;)Lcrow/build/android/LibraryManifestInput;
+	public static synthetic fun copy$default (Lcrow/build/android/LibraryManifestInput;Ljava/lang/String;Ljava/lang/String;ILjava/lang/Object;)Lcrow/build/android/LibraryManifestInput;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getSourceLabel ()Ljava/lang/String;
+	public final fun getXml ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class crow/build/android/ManifestMergeException : java/lang/IllegalArgumentException {
+	public fun <init> (Ljava/lang/String;)V
+}
+
+public final class crow/build/android/ManifestMerger {
+	public static final field INSTANCE Lcrow/build/android/ManifestMerger;
+	public final fun merge (Ljava/lang/String;IIILjava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/util/List;Z)Ljava/lang/String;
+	public static synthetic fun merge$default (Lcrow/build/android/ManifestMerger;Ljava/lang/String;IIILjava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/util/List;ZILjava/lang/Object;)Ljava/lang/String;
+}
+
+public final class crow/build/android/R8Outcome {
+	public fun <init> (Ljava/util/List;Ljava/io/File;J)V
+	public final fun component1 ()Ljava/util/List;
+	public final fun component2 ()Ljava/io/File;
+	public final fun component3 ()J
+	public final fun copy (Ljava/util/List;Ljava/io/File;J)Lcrow/build/android/R8Outcome;
+	public static synthetic fun copy$default (Lcrow/build/android/R8Outcome;Ljava/util/List;Ljava/io/File;JILjava/lang/Object;)Lcrow/build/android/R8Outcome;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getDexFiles ()Ljava/util/List;
+	public final fun getDurationMs ()J
+	public final fun getMappingFile ()Ljava/io/File;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class crow/build/android/R8Toolchain {
+	public static final field INSTANCE Lcrow/build/android/R8Toolchain;
+	public static final field VERSION Ljava/lang/String;
+	public final fun jar (Ljava/io/File;Ljava/io/File;Lkotlin/jvm/functions/Function1;)Ljava/io/File;
+}
+
+public final class crow/build/android/RClassEmitter {
+	public static final field INSTANCE Lcrow/build/android/RClassEmitter;
+	public final fun emitClasses (Ljava/lang/String;Ljava/util/List;Z)Ljava/util/Map;
+	public static synthetic fun emitClasses$default (Lcrow/build/android/RClassEmitter;Ljava/lang/String;Ljava/util/List;ZILjava/lang/Object;)Ljava/util/Map;
+	public final fun emitJar (Ljava/lang/String;Ljava/io/File;Ljava/io/File;Ljava/util/List;)Ljava/io/File;
+	public static synthetic fun emitJar$default (Lcrow/build/android/RClassEmitter;Ljava/lang/String;Ljava/io/File;Ljava/io/File;Ljava/util/List;ILjava/lang/Object;)Ljava/io/File;
+	public final fun parseRTxt (Ljava/lang/String;)Ljava/util/List;
+}
+
+public abstract interface class crow/build/android/RSymbolEntry {
+	public abstract fun getName ()Ljava/lang/String;
+	public abstract fun getResourceType ()Ljava/lang/String;
+}
+
+public final class crow/build/android/RSymbolEntry$IntArraySymbol : crow/build/android/RSymbolEntry {
+	public fun <init> (Ljava/lang/String;Ljava/lang/String;[I)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun component2 ()Ljava/lang/String;
+	public final fun component3 ()[I
+	public final fun copy (Ljava/lang/String;Ljava/lang/String;[I)Lcrow/build/android/RSymbolEntry$IntArraySymbol;
+	public static synthetic fun copy$default (Lcrow/build/android/RSymbolEntry$IntArraySymbol;Ljava/lang/String;Ljava/lang/String;[IILjava/lang/Object;)Lcrow/build/android/RSymbolEntry$IntArraySymbol;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun getName ()Ljava/lang/String;
+	public fun getResourceType ()Ljava/lang/String;
+	public final fun getValues ()[I
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class crow/build/android/RSymbolEntry$IntScalar : crow/build/android/RSymbolEntry {
+	public fun <init> (Ljava/lang/String;Ljava/lang/String;I)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun component2 ()Ljava/lang/String;
+	public final fun component3 ()I
+	public final fun copy (Ljava/lang/String;Ljava/lang/String;I)Lcrow/build/android/RSymbolEntry$IntScalar;
+	public static synthetic fun copy$default (Lcrow/build/android/RSymbolEntry$IntScalar;Ljava/lang/String;Ljava/lang/String;IILjava/lang/Object;)Lcrow/build/android/RSymbolEntry$IntScalar;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun getName ()Ljava/lang/String;
+	public fun getResourceType ()Ljava/lang/String;
+	public final fun getValue ()I
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class crow/build/android/TestCaseResult {
+	public fun <init> (Ljava/lang/String;Ljava/lang/String;ZJLjava/lang/String;Ljava/lang/String;ZLjava/lang/String;)V
+	public synthetic fun <init> (Ljava/lang/String;Ljava/lang/String;ZJLjava/lang/String;Ljava/lang/String;ZLjava/lang/String;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun component2 ()Ljava/lang/String;
+	public final fun component3 ()Z
+	public final fun component4 ()J
+	public final fun component5 ()Ljava/lang/String;
+	public final fun component6 ()Ljava/lang/String;
+	public final fun component7 ()Z
+	public final fun component8 ()Ljava/lang/String;
+	public final fun copy (Ljava/lang/String;Ljava/lang/String;ZJLjava/lang/String;Ljava/lang/String;ZLjava/lang/String;)Lcrow/build/android/TestCaseResult;
+	public static synthetic fun copy$default (Lcrow/build/android/TestCaseResult;Ljava/lang/String;Ljava/lang/String;ZJLjava/lang/String;Ljava/lang/String;ZLjava/lang/String;ILjava/lang/Object;)Lcrow/build/android/TestCaseResult;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getClassName ()Ljava/lang/String;
+	public final fun getDurationMs ()J
+	public final fun getFailureLocation ()Ljava/lang/String;
+	public final fun getFailureMessage ()Ljava/lang/String;
+	public final fun getMethodName ()Ljava/lang/String;
+	public final fun getPassed ()Z
+	public final fun getSkipped ()Z
+	public final fun getStackTrace ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class crow/build/android/TestRunResult {
+	public fun <init> (ZIIJLjava/util/List;Ljava/util/List;Ljava/lang/String;I)V
+	public synthetic fun <init> (ZIIJLjava/util/List;Ljava/util/List;Ljava/lang/String;IILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()Z
+	public final fun component2 ()I
+	public final fun component3 ()I
+	public final fun component4 ()J
+	public final fun component5 ()Ljava/util/List;
+	public final fun component6 ()Ljava/util/List;
+	public final fun component7 ()Ljava/lang/String;
+	public final fun component8 ()I
+	public final fun copy (ZIIJLjava/util/List;Ljava/util/List;Ljava/lang/String;I)Lcrow/build/android/TestRunResult;
+	public static synthetic fun copy$default (Lcrow/build/android/TestRunResult;ZIIJLjava/util/List;Ljava/util/List;Ljava/lang/String;IILjava/lang/Object;)Lcrow/build/android/TestRunResult;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getCases ()Ljava/util/List;
+	public final fun getDiagnostics ()Ljava/util/List;
+	public final fun getDurationMs ()J
+	public final fun getErrorMessage ()Ljava/lang/String;
+	public final fun getFailed ()I
+	public final fun getOk ()Z
+	public final fun getPassed ()I
+	public final fun getSkipped ()I
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class crow/build/android/TestRunner {
+	public fun <init> ()V
+	public fun <init> (Lcrow/build/android/K2BuildCompiler;)V
+	public synthetic fun <init> (Lcrow/build/android/K2BuildCompiler;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun run (Ljava/io/File;Lcrow/build/android/TestRunner$Options;Lkotlin/jvm/functions/Function1;)Lcrow/build/android/TestRunResult;
+	public static synthetic fun run$default (Lcrow/build/android/TestRunner;Ljava/io/File;Lcrow/build/android/TestRunner$Options;Lkotlin/jvm/functions/Function1;ILjava/lang/Object;)Lcrow/build/android/TestRunResult;
+}
+
+public final class crow/build/android/TestRunner$Options {
+	public fun <init> ()V
+	public fun <init> (Ljava/lang/String;ZLjava/io/File;Ljava/io/File;Ljava/io/File;Ljava/util/List;)V
+	public synthetic fun <init> (Ljava/lang/String;ZLjava/io/File;Ljava/io/File;Ljava/io/File;Ljava/util/List;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun component2 ()Z
+	public final fun component3 ()Ljava/io/File;
+	public final fun component4 ()Ljava/io/File;
+	public final fun component5 ()Ljava/io/File;
+	public final fun component6 ()Ljava/util/List;
+	public final fun copy (Ljava/lang/String;ZLjava/io/File;Ljava/io/File;Ljava/io/File;Ljava/util/List;)Lcrow/build/android/TestRunner$Options;
+	public static synthetic fun copy$default (Lcrow/build/android/TestRunner$Options;Ljava/lang/String;ZLjava/io/File;Ljava/io/File;Ljava/io/File;Ljava/util/List;ILjava/lang/Object;)Lcrow/build/android/TestRunner$Options;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getAndroidSdkDir ()Ljava/io/File;
+	public final fun getCacheDir ()Ljava/io/File;
+	public final fun getCrowCompilerPluginJar ()Ljava/io/File;
+	public final fun getExtraClasspath ()Ljava/util/List;
+	public final fun getFilter ()Ljava/lang/String;
+	public final fun getLocked ()Z
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class crow/build/daemon/CrowDaemonClient : java/lang/AutoCloseable {
+	public static final field Companion Lcrow/build/daemon/CrowDaemonClient$Companion;
+	public final fun callRpc (Ljava/lang/String;Ljava/util/Map;ILkotlin/jvm/functions/Function2;)Lcrow/codegen/manifest/ConfigNode;
+	public static synthetic fun callRpc$default (Lcrow/build/daemon/CrowDaemonClient;Ljava/lang/String;Ljava/util/Map;ILkotlin/jvm/functions/Function2;ILjava/lang/Object;)Lcrow/codegen/manifest/ConfigNode;
+	public fun close ()V
+	public final fun exchangeLiveBinary (I[BI)Ljava/util/List;
+	public static synthetic fun exchangeLiveBinary$default (Lcrow/build/daemon/CrowDaemonClient;I[BIILjava/lang/Object;)Ljava/util/List;
+}
+
+public final class crow/build/daemon/CrowDaemonClient$Companion {
+	public final fun connect (Lcrow/build/daemon/DaemonInfo;Ljava/lang/String;)Lcrow/build/daemon/CrowDaemonClient;
+	public static synthetic fun connect$default (Lcrow/build/daemon/CrowDaemonClient$Companion;Lcrow/build/daemon/DaemonInfo;Ljava/lang/String;ILjava/lang/Object;)Lcrow/build/daemon/CrowDaemonClient;
+	public final fun connectIfRunning (Ljava/io/File;)Lcrow/build/daemon/CrowDaemonClient;
+	public static synthetic fun connectIfRunning$default (Lcrow/build/daemon/CrowDaemonClient$Companion;Ljava/io/File;ILjava/lang/Object;)Lcrow/build/daemon/CrowDaemonClient;
+}
+
+public final class crow/build/daemon/CrowDaemonConfig {
+	public static final field Companion Lcrow/build/daemon/CrowDaemonConfig$Companion;
+	public fun <init> ()V
+	public fun <init> (Ljava/io/File;JZLjava/lang/String;Lkotlin/jvm/functions/Function1;)V
+	public synthetic fun <init> (Ljava/io/File;JZLjava/lang/String;Lkotlin/jvm/functions/Function1;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()Ljava/io/File;
+	public final fun component2 ()J
+	public final fun component3 ()Z
+	public final fun component4 ()Ljava/lang/String;
+	public final fun component5 ()Lkotlin/jvm/functions/Function1;
+	public final fun copy (Ljava/io/File;JZLjava/lang/String;Lkotlin/jvm/functions/Function1;)Lcrow/build/daemon/CrowDaemonConfig;
+	public static synthetic fun copy$default (Lcrow/build/daemon/CrowDaemonConfig;Ljava/io/File;JZLjava/lang/String;Lkotlin/jvm/functions/Function1;ILjava/lang/Object;)Lcrow/build/daemon/CrowDaemonConfig;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getCrowHome ()Ljava/io/File;
+	public final fun getCrowVersion ()Ljava/lang/String;
+	public final fun getForceTcp ()Z
+	public final fun getIdleTimeoutMs ()J
+	public final fun getProjectScaffolder ()Lkotlin/jvm/functions/Function1;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class crow/build/daemon/CrowDaemonConfig$Companion {
+	public final fun defaultIdleTimeoutMs ()J
+}
+
+public final class crow/build/daemon/CrowDaemonServer : java/lang/AutoCloseable {
+	public fun <init> ()V
+	public fun <init> (Lcrow/build/daemon/CrowDaemonConfig;)V
+	public synthetic fun <init> (Lcrow/build/daemon/CrowDaemonConfig;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public fun close ()V
+	public final fun getDaemonInfo ()Lcrow/build/daemon/DaemonInfo;
+	public final fun isRunning ()Z
+	public final fun startAsync ()Lcrow/build/daemon/DaemonInfo;
+	public final fun startBlocking (Lkotlin/jvm/functions/Function1;)V
+	public static synthetic fun startBlocking$default (Lcrow/build/daemon/CrowDaemonServer;Lkotlin/jvm/functions/Function1;ILjava/lang/Object;)V
+	public final fun stop ()V
+}
+
+public final class crow/build/daemon/DaemonDiscovery {
+	public static final field INSTANCE Lcrow/build/daemon/DaemonDiscovery;
+	public final fun applyOwnerOnlyPermissions (Ljava/io/File;)V
+	public final fun defaultCrowHome ()Ljava/io/File;
+	public final fun generateToken ()Ljava/lang/String;
+	public final fun infoFile (Ljava/io/File;)Ljava/io/File;
+	public static synthetic fun infoFile$default (Lcrow/build/daemon/DaemonDiscovery;Ljava/io/File;ILjava/lang/Object;)Ljava/io/File;
+	public final fun isWindows ()Z
+	public final fun lockFile (Ljava/io/File;)Ljava/io/File;
+	public static synthetic fun lockFile$default (Lcrow/build/daemon/DaemonDiscovery;Ljava/io/File;ILjava/lang/Object;)Ljava/io/File;
+	public final fun readInfoOrNull (Ljava/io/File;)Lcrow/build/daemon/DaemonInfo;
+	public static synthetic fun readInfoOrNull$default (Lcrow/build/daemon/DaemonDiscovery;Ljava/io/File;ILjava/lang/Object;)Lcrow/build/daemon/DaemonInfo;
+	public final fun removeInfo (Ljava/io/File;Ljava/lang/Long;)V
+	public static synthetic fun removeInfo$default (Lcrow/build/daemon/DaemonDiscovery;Ljava/io/File;Ljava/lang/Long;ILjava/lang/Object;)V
+	public final fun socketFile (Ljava/io/File;)Ljava/io/File;
+	public static synthetic fun socketFile$default (Lcrow/build/daemon/DaemonDiscovery;Ljava/io/File;ILjava/lang/Object;)Ljava/io/File;
+	public final fun withAdvisoryLock (Ljava/io/File;Lkotlin/jvm/functions/Function0;)Ljava/lang/Object;
+	public static synthetic fun withAdvisoryLock$default (Lcrow/build/daemon/DaemonDiscovery;Ljava/io/File;Lkotlin/jvm/functions/Function0;ILjava/lang/Object;)Ljava/lang/Object;
+	public final fun writeInfo (Lcrow/build/daemon/DaemonInfo;Ljava/io/File;)Ljava/io/File;
+	public static synthetic fun writeInfo$default (Lcrow/build/daemon/DaemonDiscovery;Lcrow/build/daemon/DaemonInfo;Ljava/io/File;ILjava/lang/Object;)Ljava/io/File;
+}
+
+public final class crow/build/daemon/DaemonFrame {
+	public fun <init> (II[B)V
+	public final fun component1 ()I
+	public final fun component2 ()I
+	public final fun component3 ()[B
+	public final fun copy (II[B)Lcrow/build/daemon/DaemonFrame;
+	public static synthetic fun copy$default (Lcrow/build/daemon/DaemonFrame;II[BILjava/lang/Object;)Lcrow/build/daemon/DaemonFrame;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getChannelKind ()I
+	public final fun getPayload ()[B
+	public final fun getStreamId ()I
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class crow/build/daemon/DaemonFraming {
+	public static final field CHANNEL_HELLO I
+	public static final field CHANNEL_LIVE_BINARY I
+	public static final field CHANNEL_RPC I
+	public static final field HEADER_BYTES I
+	public static final field INSTANCE Lcrow/build/daemon/DaemonFraming;
+	public static final field MAX_PAYLOAD_BYTES I
+	public static final field PROTOCOL_VERSION I
+	public final fun decodeHelloOkPayload ([B)I
+	public final fun decodeHelloPayload ([B)Lkotlin/Pair;
+	public final fun encodeHelloOkPayload (I)[B
+	public static synthetic fun encodeHelloOkPayload$default (Lcrow/build/daemon/DaemonFraming;IILjava/lang/Object;)[B
+	public final fun encodeHelloPayload (Ljava/lang/String;I)[B
+	public static synthetic fun encodeHelloPayload$default (Lcrow/build/daemon/DaemonFraming;Ljava/lang/String;IILjava/lang/Object;)[B
+	public final fun readFrame (Ljava/nio/channels/ReadableByteChannel;)Lcrow/build/daemon/DaemonFrame;
+	public final fun writeFrame (Ljava/nio/channels/WritableByteChannel;Lcrow/build/daemon/DaemonFrame;)V
+}
+
+public final class crow/build/daemon/DaemonInfo {
+	public static final field Companion Lcrow/build/daemon/DaemonInfo$Companion;
+	public fun <init> (ILjava/lang/String;Ljava/lang/String;Ljava/lang/String;JLjava/lang/String;Ljava/lang/String;Ljava/lang/String;)V
+	public synthetic fun <init> (ILjava/lang/String;Ljava/lang/String;Ljava/lang/String;JLjava/lang/String;Ljava/lang/String;Ljava/lang/String;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()I
+	public final fun component2 ()Ljava/lang/String;
+	public final fun component3 ()Ljava/lang/String;
+	public final fun component4 ()Ljava/lang/String;
+	public final fun component5 ()J
+	public final fun component6 ()Ljava/lang/String;
+	public final fun component7 ()Ljava/lang/String;
+	public final fun component8 ()Ljava/lang/String;
+	public final fun copy (ILjava/lang/String;Ljava/lang/String;Ljava/lang/String;JLjava/lang/String;Ljava/lang/String;Ljava/lang/String;)Lcrow/build/daemon/DaemonInfo;
+	public static synthetic fun copy$default (Lcrow/build/daemon/DaemonInfo;ILjava/lang/String;Ljava/lang/String;Ljava/lang/String;JLjava/lang/String;Ljava/lang/String;Ljava/lang/String;ILjava/lang/Object;)Lcrow/build/daemon/DaemonInfo;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getCrowVersion ()Ljava/lang/String;
+	public final fun getEndpoint ()Ljava/lang/String;
+	public final fun getJavaHome ()Ljava/lang/String;
+	public final fun getPid ()J
+	public final fun getProtocolVersion ()I
+	public final fun getStartedAt ()Ljava/lang/String;
+	public final fun getToken ()Ljava/lang/String;
+	public final fun getTransport ()Ljava/lang/String;
+	public fun hashCode ()I
+	public final fun toJson ()Ljava/lang/String;
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class crow/build/daemon/DaemonInfo$Companion {
+	public final fun parse (Ljava/lang/String;)Lcrow/build/daemon/DaemonInfo;
+}
+
+public final class crow/build/daemon/DaemonRpcException : java/lang/RuntimeException {
+	public fun <init> (ILjava/lang/String;)V
+	public final fun getCode ()I
+}
+
+public final class crow/build/format/KotlinFormatter {
+	public static final field Companion Lcrow/build/format/KotlinFormatter$Companion;
+	public fun <init> ()V
+	public fun <init> (Lkotlin/jvm/functions/Function0;Ljava/io/File;J)V
+	public synthetic fun <init> (Lkotlin/jvm/functions/Function0;Ljava/io/File;JILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun format (Ljava/util/List;Z)Lcrow/build/format/KotlinFormatter$Result;
+}
+
+public final class crow/build/format/KotlinFormatter$Companion {
+	public final fun targets (Ljava/io/File;Ljava/io/File;Ljava/util/List;Lcrow/codegen/manifest/CrowManifest;)Ljava/util/List;
+}
+
+public final class crow/build/format/KotlinFormatter$Result {
+	public fun <init> (Ljava/util/List;Ljava/util/List;)V
+	public final fun component1 ()Ljava/util/List;
+	public final fun component2 ()Ljava/util/List;
+	public final fun copy (Ljava/util/List;Ljava/util/List;)Lcrow/build/format/KotlinFormatter$Result;
+	public static synthetic fun copy$default (Lcrow/build/format/KotlinFormatter$Result;Ljava/util/List;Ljava/util/List;ILjava/lang/Object;)Lcrow/build/format/KotlinFormatter$Result;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getChanged ()Ljava/util/List;
+	public final fun getFailures ()Ljava/util/List;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class crow/build/format/KtfmtToolchain {
+	public static final field INSTANCE Lcrow/build/format/KtfmtToolchain;
+	public static final field VERSION Ljava/lang/String;
+	public final fun jar (Ljava/io/File;)Ljava/io/File;
+	public static synthetic fun jar$default (Lcrow/build/format/KtfmtToolchain;Ljava/io/File;ILjava/lang/Object;)Ljava/io/File;
+}
+
+public final class crow/build/live/Tier2HotReloadOptions {
+	public fun <init> ()V
+	public fun <init> (Ljava/util/List;Ljava/lang/String;ILjava/lang/Integer;Ljava/io/File;Ljava/io/File;Ljava/io/File;Ljava/util/List;ZLkotlin/jvm/functions/Function3;)V
+	public synthetic fun <init> (Ljava/util/List;Ljava/lang/String;ILjava/lang/Integer;Ljava/io/File;Ljava/io/File;Ljava/io/File;Ljava/util/List;ZLkotlin/jvm/functions/Function3;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()Ljava/util/List;
+	public final fun component10 ()Lkotlin/jvm/functions/Function3;
+	public final fun component2 ()Ljava/lang/String;
+	public final fun component3 ()I
+	public final fun component4 ()Ljava/lang/Integer;
+	public final fun component5 ()Ljava/io/File;
+	public final fun component6 ()Ljava/io/File;
+	public final fun component7 ()Ljava/io/File;
+	public final fun component8 ()Ljava/util/List;
+	public final fun component9 ()Z
+	public final fun copy (Ljava/util/List;Ljava/lang/String;ILjava/lang/Integer;Ljava/io/File;Ljava/io/File;Ljava/io/File;Ljava/util/List;ZLkotlin/jvm/functions/Function3;)Lcrow/build/live/Tier2HotReloadOptions;
+	public static synthetic fun copy$default (Lcrow/build/live/Tier2HotReloadOptions;Ljava/util/List;Ljava/lang/String;ILjava/lang/Integer;Ljava/io/File;Ljava/io/File;Ljava/io/File;Ljava/util/List;ZLkotlin/jvm/functions/Function3;ILjava/lang/Object;)Lcrow/build/live/Tier2HotReloadOptions;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getAndroidSdkDir ()Ljava/io/File;
+	public final fun getCacheDir ()Ljava/io/File;
+	public final fun getChangedFiles ()Ljava/util/List;
+	public final fun getCrowCompilerPluginJar ()Ljava/io/File;
+	public final fun getDexCompilerOverride ()Lkotlin/jvm/functions/Function3;
+	public final fun getExtraClasspath ()Ljava/util/List;
+	public final fun getHost ()Ljava/lang/String;
+	public final fun getKeepAlive ()Z
+	public final fun getMinSdk ()Ljava/lang/Integer;
+	public final fun getPort ()I
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class crow/build/live/Tier2HotReloadService : java/lang/AutoCloseable {
+	public fun <init> ()V
+	public fun close ()V
+	public final fun closeSession (Ljava/io/File;Ljava/lang/String;I)V
+	public static synthetic fun closeSession$default (Lcrow/build/live/Tier2HotReloadService;Ljava/io/File;Ljava/lang/String;IILjava/lang/Object;)V
+	public final fun reload (Ljava/io/File;Lcrow/build/live/Tier2HotReloadOptions;)Lcrow/live/HotReloadOutcome;
+	public static synthetic fun reload$default (Lcrow/build/live/Tier2HotReloadService;Ljava/io/File;Lcrow/build/live/Tier2HotReloadOptions;ILjava/lang/Object;)Lcrow/live/HotReloadOutcome;
+	public final fun warmUp (Ljava/io/File;Lcrow/build/live/Tier2HotReloadOptions;)Z
+	public static synthetic fun warmUp$default (Lcrow/build/live/Tier2HotReloadService;Ljava/io/File;Lcrow/build/live/Tier2HotReloadOptions;ILjava/lang/Object;)Z
+}
+
+public final class crow/build/lsp/CrowLspServer : java/lang/AutoCloseable {
+	public static final field Companion Lcrow/build/lsp/CrowLspServer$Companion;
+	public fun <init> ()V
+	public fun <init> (Ljava/io/File;Lcrow/build/android/K2BuildCompiler;Ljava/util/List;Ljava/io/File;Z)V
+	public synthetic fun <init> (Ljava/io/File;Lcrow/build/android/K2BuildCompiler;Ljava/util/List;Ljava/io/File;ZILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public fun close ()V
+	public final fun serve (Ljava/io/InputStream;Ljava/io/OutputStream;)I
+	public final fun serveStdio ()I
+}
+
+public final class crow/build/lsp/CrowLspServer$Companion {
+}
+
+public final class crow/build/manifest/CrowManifestEditor {
+	public static final field INSTANCE Lcrow/build/manifest/CrowManifestEditor;
+	public final fun addDependency (Ljava/io/File;Ljava/lang/String;Lcrow/codegen/manifest/DependencySpec;Z)Ljava/lang/String;
+	public static synthetic fun addDependency$default (Lcrow/build/manifest/CrowManifestEditor;Ljava/io/File;Ljava/lang/String;Lcrow/codegen/manifest/DependencySpec;ZILjava/lang/Object;)Ljava/lang/String;
+}
+
+public final class crow/build/manifest/CrowManifestSchema {
+	public static final field INSTANCE Lcrow/build/manifest/CrowManifestSchema;
+	public final fun exportJsonSchema ()Ljava/lang/String;
+	public final fun getAndroidSchema ()Lcrow/schema/Schema;
+	public final fun getDependencyMapSchema ()Lcrow/schema/Schema;
+	public final fun getDependencySpecSchema ()Lcrow/schema/Schema;
+	public final fun getRepositorySchema ()Lcrow/schema/Schema;
+	public final fun getRoutesSchema ()Lcrow/schema/Schema;
+	public final fun getSchema ()Lcrow/schema/Schema;
+	public final fun getSymbolsSchema ()Lcrow/schema/Schema;
+	public final fun validate (Lcrow/codegen/manifest/CrowManifest;)Lcrow/schema/ParseResult;
+	public final fun validateOrThrow (Lcrow/codegen/manifest/CrowManifest;)Lcrow/codegen/manifest/CrowManifest;
+}
+
+public final class crow/build/mcp/CrowMcpServer : java/lang/AutoCloseable {
+	public static final field Companion Lcrow/build/mcp/CrowMcpServer$Companion;
+	public static final field PROTOCOL_VERSION Ljava/lang/String;
+	public fun <init> ()V
+	public fun <init> (Ljava/io/File;Ljava/lang/String;ILcrow/build/android/K2BuildCompiler;Lcrow/build/android/AndroidBuildPipeline;Lcrow/build/android/TestRunner;Lcrow/build/live/Tier2HotReloadService;)V
+	public synthetic fun <init> (Ljava/io/File;Ljava/lang/String;ILcrow/build/android/K2BuildCompiler;Lcrow/build/android/AndroidBuildPipeline;Lcrow/build/android/TestRunner;Lcrow/build/live/Tier2HotReloadService;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public fun close ()V
+	public final fun handleMessage (Ljava/lang/String;)Ljava/lang/String;
+	public final fun serve (Ljava/io/Reader;Ljava/io/Writer;)V
+	public final fun serveStdio ()V
+}
+
+public final class crow/build/mcp/CrowMcpServer$Companion {
+	public final fun getSUPPORTED_PROTOCOL_VERSIONS ()Ljava/util/Set;
+}
+
+public final class crow/build/resolve/AarUnpacker {
+	public static final field INSTANCE Lcrow/build/resolve/AarUnpacker;
+	public final fun unpack (Ljava/lang/String;Ljava/io/File;Ljava/lang/String;Ljava/io/File;)Lcrow/build/resolve/UnpackedAar;
+}
+
+public final class crow/build/resolve/CrowLock {
+	public static final field Companion Lcrow/build/resolve/CrowLock$Companion;
+	public static final field FILENAME Ljava/lang/String;
+	public fun <init> (ILjava/lang/String;Ljava/util/List;Ljava/util/Map;)V
+	public synthetic fun <init> (ILjava/lang/String;Ljava/util/List;Ljava/util/Map;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()I
+	public final fun component2 ()Ljava/lang/String;
+	public final fun component3 ()Ljava/util/List;
+	public final fun component4 ()Ljava/util/Map;
+	public final fun copy (ILjava/lang/String;Ljava/util/List;Ljava/util/Map;)Lcrow/build/resolve/CrowLock;
+	public static synthetic fun copy$default (Lcrow/build/resolve/CrowLock;ILjava/lang/String;Ljava/util/List;Ljava/util/Map;ILjava/lang/Object;)Lcrow/build/resolve/CrowLock;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getArtifacts ()Ljava/util/Map;
+	public final fun getLockVersion ()I
+	public final fun getManifestHash ()Ljava/lang/String;
+	public final fun getRepositories ()Ljava/util/List;
+	public fun hashCode ()I
+	public final fun toJson ()Ljava/lang/String;
+	public fun toString ()Ljava/lang/String;
+	public final fun verifyMatches (Lcrow/codegen/manifest/CrowManifest;)V
+	public final fun writeTo (Ljava/io/File;)V
+}
+
+public final class crow/build/resolve/CrowLock$Companion {
+	public final fun parse (Ljava/lang/String;Ljava/lang/String;)Lcrow/build/resolve/CrowLock;
+	public static synthetic fun parse$default (Lcrow/build/resolve/CrowLock$Companion;Ljava/lang/String;Ljava/lang/String;ILjava/lang/Object;)Lcrow/build/resolve/CrowLock;
+	public final fun readOrNull (Ljava/io/File;)Lcrow/build/resolve/CrowLock;
+	public final fun sha256Hex (Ljava/io/File;)Ljava/lang/String;
+	public final fun sha256Hex ([B)Ljava/lang/String;
+}
+
+public final class crow/build/resolve/DependencyResolutionException : java/lang/RuntimeException {
+	public fun <init> (Ljava/lang/String;Ljava/lang/Throwable;)V
+	public synthetic fun <init> (Ljava/lang/String;Ljava/lang/Throwable;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+}
+
+public final class crow/build/resolve/LockedArtifact {
+	public fun <init> (Ljava/lang/String;Ljava/util/Map;)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun component2 ()Ljava/util/Map;
+	public final fun copy (Ljava/lang/String;Ljava/util/Map;)Lcrow/build/resolve/LockedArtifact;
+	public static synthetic fun copy$default (Lcrow/build/resolve/LockedArtifact;Ljava/lang/String;Ljava/util/Map;ILjava/lang/Object;)Lcrow/build/resolve/LockedArtifact;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getMetadata ()Ljava/lang/String;
+	public final fun getVariants ()Ljava/util/Map;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class crow/build/resolve/LockedVariant {
+	public fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/util/List;)V
+	public synthetic fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/util/List;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun component2 ()Ljava/lang/String;
+	public final fun component3 ()Ljava/lang/String;
+	public final fun component4 ()Ljava/util/List;
+	public final fun copy (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/util/List;)Lcrow/build/resolve/LockedVariant;
+	public static synthetic fun copy$default (Lcrow/build/resolve/LockedVariant;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/util/List;ILjava/lang/Object;)Lcrow/build/resolve/LockedVariant;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getDependencies ()Ljava/util/List;
+	public final fun getPackaging ()Ljava/lang/String;
+	public final fun getSha256 ()Ljava/lang/String;
+	public final fun getUrl ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class crow/build/resolve/MavenResolver {
+	public static final field Companion Lcrow/build/resolve/MavenResolver$Companion;
+	public fun <init> ()V
+	public fun <init> (Ljava/io/File;Ljava/io/File;Ljava/net/http/HttpClient;)V
+	public synthetic fun <init> (Ljava/io/File;Ljava/io/File;Ljava/net/http/HttpClient;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun getCacheDir ()Ljava/io/File;
+	public final fun getMavenLocalDir ()Ljava/io/File;
+	public final fun resolve (Ljava/io/File;Lcrow/codegen/manifest/CrowManifest;Lcrow/build/resolve/ResolutionQuery;Ljava/util/Map;Lcrow/build/resolve/CrowLock;Z)Lcrow/build/resolve/ResolvedGraph;
+	public static synthetic fun resolve$default (Lcrow/build/resolve/MavenResolver;Ljava/io/File;Lcrow/codegen/manifest/CrowManifest;Lcrow/build/resolve/ResolutionQuery;Ljava/util/Map;Lcrow/build/resolve/CrowLock;ZILjava/lang/Object;)Lcrow/build/resolve/ResolvedGraph;
+}
+
+public final class crow/build/resolve/MavenResolver$Companion {
+	public final fun compareVersions (Ljava/lang/String;Ljava/lang/String;)I
+	public final fun defaultCacheDir ()Ljava/io/File;
+}
+
+public final class crow/build/resolve/ResolutionQuery {
+	public static final field Companion Lcrow/build/resolve/ResolutionQuery$Companion;
+	public fun <init> (Ljava/lang/String;Ljava/util/List;Ljava/util/List;Ljava/util/List;Ljava/lang/String;)V
+	public synthetic fun <init> (Ljava/lang/String;Ljava/util/List;Ljava/util/List;Ljava/util/List;Ljava/lang/String;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun component2 ()Ljava/util/List;
+	public final fun component3 ()Ljava/util/List;
+	public final fun component4 ()Ljava/util/List;
+	public final fun component5 ()Ljava/lang/String;
+	public final fun copy (Ljava/lang/String;Ljava/util/List;Ljava/util/List;Ljava/util/List;Ljava/lang/String;)Lcrow/build/resolve/ResolutionQuery;
+	public static synthetic fun copy$default (Lcrow/build/resolve/ResolutionQuery;Ljava/lang/String;Ljava/util/List;Ljava/util/List;Ljava/util/List;Ljava/lang/String;ILjava/lang/Object;)Lcrow/build/resolve/ResolutionQuery;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getNativeTarget ()Ljava/lang/String;
+	public final fun getPreferredJvmEnvironments ()Ljava/util/List;
+	public final fun getPreferredPlatforms ()Ljava/util/List;
+	public final fun getPreferredUsages ()Ljava/util/List;
+	public final fun getVariantKey ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class crow/build/resolve/ResolutionQuery$Companion {
+	public final fun getAndroidCompile ()Lcrow/build/resolve/ResolutionQuery;
+	public final fun getAndroidRuntime ()Lcrow/build/resolve/ResolutionQuery;
+}
+
+public final class crow/build/resolve/ResolvedArtifact {
+	public fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/io/File;Ljava/lang/String;Ljava/util/List;Lcrow/build/resolve/UnpackedAar;)V
+	public synthetic fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/io/File;Ljava/lang/String;Ljava/util/List;Lcrow/build/resolve/UnpackedAar;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun component10 ()Lcrow/build/resolve/UnpackedAar;
+	public final fun component2 ()Ljava/lang/String;
+	public final fun component3 ()Ljava/lang/String;
+	public final fun component4 ()Ljava/lang/String;
+	public final fun component5 ()Ljava/lang/String;
+	public final fun component6 ()Ljava/lang/String;
+	public final fun component7 ()Ljava/io/File;
+	public final fun component8 ()Ljava/lang/String;
+	public final fun component9 ()Ljava/util/List;
+	public final fun copy (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/io/File;Ljava/lang/String;Ljava/util/List;Lcrow/build/resolve/UnpackedAar;)Lcrow/build/resolve/ResolvedArtifact;
+	public static synthetic fun copy$default (Lcrow/build/resolve/ResolvedArtifact;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/io/File;Ljava/lang/String;Ljava/util/List;Lcrow/build/resolve/UnpackedAar;ILjava/lang/Object;)Lcrow/build/resolve/ResolvedArtifact;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getArtifact ()Ljava/lang/String;
+	public final fun getDependencies ()Ljava/util/List;
+	public final fun getGa ()Ljava/lang/String;
+	public final fun getGav ()Ljava/lang/String;
+	public final fun getGroup ()Ljava/lang/String;
+	public final fun getLocalFile ()Ljava/io/File;
+	public final fun getMetadataKind ()Ljava/lang/String;
+	public final fun getPackaging ()Ljava/lang/String;
+	public final fun getSha256 ()Ljava/lang/String;
+	public final fun getUnpackedAar ()Lcrow/build/resolve/UnpackedAar;
+	public final fun getUrl ()Ljava/lang/String;
+	public final fun getVersion ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class crow/build/resolve/ResolvedGraph {
+	public fun <init> (Lcrow/build/resolve/CrowLock;Ljava/util/List;Ljava/util/List;)V
+	public final fun component1 ()Lcrow/build/resolve/CrowLock;
+	public final fun component2 ()Ljava/util/List;
+	public final fun component3 ()Ljava/util/List;
+	public final fun copy (Lcrow/build/resolve/CrowLock;Ljava/util/List;Ljava/util/List;)Lcrow/build/resolve/ResolvedGraph;
+	public static synthetic fun copy$default (Lcrow/build/resolve/ResolvedGraph;Lcrow/build/resolve/CrowLock;Ljava/util/List;Ljava/util/List;ILjava/lang/Object;)Lcrow/build/resolve/ResolvedGraph;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getArtifacts ()Ljava/util/List;
+	public final fun getClasspathJars ()Ljava/util/List;
+	public final fun getLocalProjects ()Ljava/util/List;
+	public final fun getLock ()Lcrow/build/resolve/CrowLock;
+	public final fun getUnpackedAars ()Ljava/util/List;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class crow/build/resolve/UnpackedAar {
+	public fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/io/File;Ljava/util/List;Ljava/io/File;Ljava/io/File;Ljava/io/File;Ljava/util/List;Ljava/io/File;Ljava/io/File;)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun component10 ()Ljava/io/File;
+	public final fun component2 ()Ljava/lang/String;
+	public final fun component3 ()Ljava/io/File;
+	public final fun component4 ()Ljava/util/List;
+	public final fun component5 ()Ljava/io/File;
+	public final fun component6 ()Ljava/io/File;
+	public final fun component7 ()Ljava/io/File;
+	public final fun component8 ()Ljava/util/List;
+	public final fun component9 ()Ljava/io/File;
+	public final fun copy (Ljava/lang/String;Ljava/lang/String;Ljava/io/File;Ljava/util/List;Ljava/io/File;Ljava/io/File;Ljava/io/File;Ljava/util/List;Ljava/io/File;Ljava/io/File;)Lcrow/build/resolve/UnpackedAar;
+	public static synthetic fun copy$default (Lcrow/build/resolve/UnpackedAar;Ljava/lang/String;Ljava/lang/String;Ljava/io/File;Ljava/util/List;Ljava/io/File;Ljava/io/File;Ljava/io/File;Ljava/util/List;Ljava/io/File;Ljava/io/File;ILjava/lang/Object;)Lcrow/build/resolve/UnpackedAar;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getAssetsDir ()Ljava/io/File;
+	public final fun getCoordinate ()Ljava/lang/String;
+	public final fun getJars ()Ljava/util/List;
+	public final fun getJniDir ()Ljava/io/File;
+	public final fun getManifestFile ()Ljava/io/File;
+	public final fun getProguardFiles ()Ljava/util/List;
+	public final fun getRTxtFile ()Ljava/io/File;
+	public final fun getResDir ()Ljava/io/File;
+	public final fun getRootDir ()Ljava/io/File;
+	public final fun getSha256 ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class crow/daemon/CrowDaemonMain {
+	public static final field INSTANCE Lcrow/daemon/CrowDaemonMain;
+	public static final fun main ([Ljava/lang/String;)V
+}
+

@@ -1,0 +1,581 @@
+package crow.build.templates
+
+import crow.codegen.manifest.ConfigNode
+import crow.codegen.manifest.CrowToolchainConfig
+import java.io.File
+
+/**
+ * Generates a complete, valid Crow Android project for `crow new <name>` (`BUILD.md §2`,
+ * `BUILD-PATHS.md §3`).
+ *
+ * A flat Crow Android project: `crow.jsonc` (or `crow.toml` with `toml = true`) and
+ * `src/main/kotlin/...`. It writes no Gradle files and no test yet: the Gradle ship path needs
+ * `build.crow.app` published, and `crow test` can't run Robolectric (`crow-ui-test`) tests yet;
+ * both are on the roadmap, and a scaffold mode nobody can verify isn't shipped.
+ */
+internal object ProjectScaffolder {
+    private val VALID_NAME = Regex("""^[A-Za-z][A-Za-z0-9_-]*$""")
+    private val VALID_PACKAGE = Regex("""^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)+$""")
+
+    // Kotlin hard keywords cannot appear unescaped as package segments (`package
+    // com.example.object`).
+    private val KOTLIN_HARD_KEYWORDS: Set<String> =
+        setOf(
+            "as",
+            "break",
+            "class",
+            "continue",
+            "do",
+            "else",
+            "false",
+            "for",
+            "fun",
+            "if",
+            "in",
+            "interface",
+            "is",
+            "null",
+            "object",
+            "package",
+            "return",
+            "super",
+            "this",
+            "throw",
+            "true",
+            "try",
+            "typealias",
+            "typeof",
+            "val",
+            "var",
+            "when",
+            "while",
+        )
+
+    internal enum class DesignSystem {
+        Material3,
+        Lens,
+    }
+
+    /**
+     * kotlin-test matches the Kotlin compiler the toolchain pins (crow.kotlinVersion's default).
+     */
+    private val KOTLIN_TEST_VERSION: String = CrowToolchainConfig().kotlinVersion
+
+    /**
+     * Where pre-release (`X.Y.Z-rc.N`) Crow libraries are published. Only stable releases go to
+     * Maven Central (its monthly limits count every release), so a project made by an rc CLI must
+     * list this repository to resolve its own Crow version.
+     */
+    internal const val PRE_RELEASE_REPOSITORY: String = "https://maven.crow.build"
+
+    /**
+     * A version with a pre-release suffix (`0.1.0-rc.1`, `0.1.0-dryrun.2`), not a stable `X.Y.Z`.
+     */
+    internal fun isPreRelease(crowVersion: String): Boolean = '-' in crowVersion
+
+    internal data class Request(
+        val name: String,
+        val designSystem: DesignSystem = DesignSystem.Material3,
+        val routes: Boolean = false,
+        val inject: Boolean = false,
+        val toml: Boolean = false,
+        val dir: String? = null,
+        val packageName: String? = null,
+        val cwd: File = File("."),
+    )
+
+    internal data class Result(
+        val projectDir: File,
+        val packageName: String,
+        val createdFiles: List<File>,
+    )
+
+    /**
+     * Handles a `build/new` JSON-RPC request from `CrowDaemonServer`. [crowVersion] is the daemon's
+     * own version, written into the manifest so a new project starts on the toolchain that made it.
+     */
+    fun handleRpc(params: ConfigNode.ObjectNode, crowVersion: String): ConfigNode.ObjectNode {
+        val name =
+            (params.entries["name"] as? ConfigNode.StringNode)?.value?.trim()?.takeIf {
+                it.isNotEmpty()
+            } ?: throw IllegalArgumentException("Missing 'name' parameter for 'crow new'")
+        val designSystemRaw =
+            (params.entries["designSystem"] as? ConfigNode.StringNode)?.value?.trim()?.lowercase()
+                ?: "material3"
+        val designSystem =
+            when (designSystemRaw) {
+                "material3" -> DesignSystem.Material3
+                "lens" -> DesignSystem.Lens
+                else ->
+                    throw IllegalArgumentException(
+                        "Invalid 'designSystem' '$designSystemRaw' (expected 'material3' or 'lens')"
+                    )
+            }
+        val routes = (params.entries["routes"] as? ConfigNode.BoolNode)?.value ?: false
+        val inject = (params.entries["inject"] as? ConfigNode.BoolNode)?.value ?: false
+        val toml = (params.entries["toml"] as? ConfigNode.BoolNode)?.value ?: false
+        val dir =
+            (params.entries["dir"] as? ConfigNode.StringNode)?.value?.takeIf { it.isNotBlank() }
+        val pkg =
+            (params.entries["package"] as? ConfigNode.StringNode)?.value?.takeIf { it.isNotBlank() }
+        val cwd =
+            (params.entries["cwd"] as? ConfigNode.StringNode)
+                ?.value
+                ?.takeIf { it.isNotBlank() }
+                ?.let(::File) ?: File(".")
+
+        val res =
+            scaffold(
+                Request(
+                    name = name,
+                    designSystem = designSystem,
+                    routes = routes,
+                    inject = inject,
+                    toml = toml,
+                    dir = dir,
+                    packageName = pkg,
+                    cwd = cwd,
+                ),
+                crowVersion = crowVersion,
+            )
+        val output = buildString {
+            appendLine("Created Crow project '${name}' in ${res.projectDir.absolutePath}")
+            for (f in res.createdFiles) {
+                val rel = runCatching { f.relativeTo(res.projectDir).path }.getOrElse { f.name }
+                appendLine("  + $rel")
+            }
+            append("Next: cd ${res.projectDir.absolutePath} && crow build")
+        }
+        return ConfigNode.ObjectNode(
+            linkedMapOf(
+                "createdFiles" to
+                    ConfigNode.ArrayNode(
+                        res.createdFiles.map { ConfigNode.StringNode(it.absolutePath) }
+                    ),
+                "exitCode" to ConfigNode.IntNode(0L),
+                "ok" to ConfigNode.BoolNode(true),
+                "output" to ConfigNode.StringNode(output),
+                "package" to ConfigNode.StringNode(res.packageName),
+                "projectDir" to ConfigNode.StringNode(res.projectDir.absolutePath),
+            )
+        )
+    }
+
+    /**
+     * Scaffolds a new Crow project according to [request] and returns the created directory and
+     * files.
+     */
+    fun scaffold(request: Request, crowVersion: String): Result {
+        require(VALID_NAME.matches(request.name)) {
+            "Invalid project name '${request.name}'. Use letters, digits, '-' or '_', starting with a letter."
+        }
+        val pkgSegment = request.name.lowercase().replace(Regex("[^a-z0-9]"), "")
+        val explicitPackage = request.packageName?.takeIf { it.isNotBlank() }
+        val packageName = explicitPackage ?: "com.example.$pkgSegment"
+        require(VALID_PACKAGE.matches(packageName)) {
+            "Invalid package name '$packageName'. Use lowercase dot-separated segments (e.g. com.example.myapp)."
+        }
+        val keywordSegment = packageName.split('.').firstOrNull { it in KOTLIN_HARD_KEYWORDS }
+        if (keywordSegment != null) {
+            if (explicitPackage == null) {
+                throw IllegalArgumentException(
+                    "Derived package '$packageName' contains Kotlin keyword '$keywordSegment'. " +
+                        "Pass an explicit package with --package (e.g. --package com.example.${pkgSegment}app)."
+                )
+            } else {
+                throw IllegalArgumentException(
+                    "Invalid package name '$packageName': segment '$keywordSegment' is a Kotlin keyword. " +
+                        "Pass a different --package without Kotlin keywords."
+                )
+            }
+        }
+
+        val parentDir =
+            if (request.dir != null) {
+                val d = File(request.dir)
+                if (d.isAbsolute) d else File(request.cwd, request.dir)
+            } else {
+                request.cwd
+            }
+        val targetDir = File(parentDir, request.name).canonicalFile
+        require(!targetDir.exists() || targetDir.list().isNullOrEmpty()) {
+            "Target directory already exists and is not empty: ${targetDir.absolutePath}"
+        }
+        targetDir.mkdirs()
+
+        val displayTitle =
+            request.name
+                .split('-', '_')
+                .filter { it.isNotBlank() }
+                .joinToString(" ") { part -> part.replaceFirstChar { it.uppercaseChar() } }
+        val classPrefix = displayTitle.replace(" ", "")
+        val pkgPath = packageName.replace('.', '/')
+
+        val created = ArrayList<File>()
+        fun write(relativePath: String, content: String) {
+            val f = File(targetDir, relativePath)
+            f.parentFile.mkdirs()
+            f.writeText(content)
+            created.add(f)
+        }
+
+        if (request.toml) {
+            write("crow.toml", renderCrowToml(request, packageName, displayTitle, crowVersion))
+        } else {
+            write("crow.jsonc", renderCrowJsonc(request, packageName, displayTitle, crowVersion))
+        }
+        // The APP-STRUCTURE.md layout from the first file: the app's entry in App.kt, a feature
+        // package (its screen and its plain state class), and a plain JVM test of that class.
+        write(
+            "src/main/kotlin/$pkgPath/App.kt",
+            renderAppSource(request, packageName, displayTitle, classPrefix),
+        )
+        write(
+            "src/main/kotlin/$pkgPath/home/HomeScreen.kt",
+            renderHomeScreen(request, packageName, displayTitle),
+        )
+        write("src/main/kotlin/$pkgPath/home/Counter.kt", renderCounter(request, packageName))
+        write("src/test/kotlin/$pkgPath/home/CounterTest.kt", renderCounterTest(packageName))
+        if (request.routes) {
+            write("src/main/kotlin/$pkgPath/routes/index.kt", renderIndexRoute(packageName))
+        }
+        write(".gitignore", renderGitIgnore())
+
+        return Result(
+            projectDir = targetDir,
+            packageName = packageName,
+            createdFiles = created,
+        )
+    }
+
+    private fun renderCrowJsonc(
+        req: Request,
+        packageName: String,
+        displayTitle: String,
+        crowVersion: String,
+    ): String = buildString {
+        appendLine("{")
+        appendLine("""  "${'$'}schema": "https://crow.build/schemas/crow.v1.schema.json",""")
+        appendLine("""  "schemaVersion": 1,""")
+        appendLine("""  "name": "${req.name}",""")
+        appendLine("""  "version": "1.0.0",""")
+        appendLine("""  "package": "$packageName",""")
+        appendLine()
+        appendLine("""  // Crow toolchain & BOM alignment""")
+        appendLine("""  "crow": "$crowVersion",""")
+        appendLine("""  "targets": ["android"],""")
+        if (isPreRelease(crowVersion)) {
+            appendLine(
+                """  // Pre-release Crow libraries come from Crow's own repository; stable ones from Maven Central."""
+            )
+            appendLine(
+                """  "repositories": ["$PRE_RELEASE_REPOSITORY", "mavenCentral", "google"],"""
+            )
+        }
+        appendLine()
+        appendLine("""  "android": {""")
+        appendLine("""    "applicationId": "$packageName",""")
+        appendLine("""    "minSdk": 26,""")
+        appendLine("""    "compileSdk": 36,""")
+        appendLine("""    "targetSdk": 36,""")
+        appendLine("""    "versionCode": 1,""")
+        appendLine("""    "label": "$displayTitle",""")
+        appendLine("""  },""")
+        if (req.routes) {
+            appendLine()
+            appendLine("""  "routes": {""")
+            appendLine("""    "enabled": true,""")
+            appendLine("""  },""")
+        }
+        appendLine()
+        appendLine("""  "dependencies": {""")
+        appendLine("""    "build.crow:crow-ui": "bom",""")
+        when (req.designSystem) {
+            DesignSystem.Material3 -> appendLine("""    "build.crow:crow-material3": "bom",""")
+            DesignSystem.Lens -> appendLine("""    "build.crow:crow-lens": "bom",""")
+        }
+        if (req.routes) appendLine("""    "build.crow:crow-router": "bom",""")
+        if (req.inject) appendLine("""    "build.crow:crow-inject": "bom",""")
+        appendLine("""  },""")
+        appendLine()
+        appendLine(
+            """  // For `crow test`: plain JVM tests of state and logic (src/test/kotlin)."""
+        )
+        appendLine("""  "testDependencies": {""")
+        appendLine("""    "org.jetbrains.kotlin:kotlin-test-junit": "$KOTLIN_TEST_VERSION",""")
+        appendLine("""  },""")
+        appendLine("}")
+    }
+
+    private fun renderCrowToml(
+        req: Request,
+        packageName: String,
+        displayTitle: String,
+        crowVersion: String,
+    ): String = buildString {
+        appendLine("schemaVersion = 1")
+        appendLine("""name = "${req.name}"""")
+        appendLine("""version = "1.0.0"""")
+        appendLine("""package = "$packageName"""")
+        appendLine("""crow = "$crowVersion"""")
+        appendLine("""targets = ["android"]""")
+        if (isPreRelease(crowVersion)) {
+            appendLine(
+                "# Pre-release Crow libraries come from Crow's own repository; stable ones from Maven Central."
+            )
+            appendLine("""repositories = ["$PRE_RELEASE_REPOSITORY", "mavenCentral", "google"]""")
+        }
+        appendLine()
+        appendLine("[android]")
+        appendLine("""applicationId = "$packageName"""")
+        appendLine("minSdk = 26")
+        appendLine("compileSdk = 36")
+        appendLine("targetSdk = 36")
+        appendLine("versionCode = 1")
+        appendLine("""label = "$displayTitle"""")
+        if (req.routes) {
+            appendLine()
+            appendLine("[routes]")
+            appendLine("enabled = true")
+        }
+        appendLine()
+        appendLine("[dependencies]")
+        appendLine(""""build.crow:crow-ui" = "bom"""")
+        when (req.designSystem) {
+            DesignSystem.Material3 -> appendLine(""""build.crow:crow-material3" = "bom"""")
+            DesignSystem.Lens -> appendLine(""""build.crow:crow-lens" = "bom"""")
+        }
+        if (req.routes) appendLine(""""build.crow:crow-router" = "bom"""")
+        if (req.inject) appendLine(""""build.crow:crow-inject" = "bom"""")
+        appendLine()
+        appendLine("[testDependencies]")
+        appendLine(""""org.jetbrains.kotlin:kotlin-test-junit" = "$KOTLIN_TEST_VERSION"""")
+    }
+
+    /**
+     * The app's entry: `@CrowApp`, the theme and navigation, and with `--inject` the process graph.
+     */
+    private fun renderAppSource(
+        req: Request,
+        packageName: String,
+        displayTitle: String,
+        classPrefix: String,
+    ): String = buildString {
+        val theme = if (req.designSystem == DesignSystem.Lens) "LensTheme" else "MaterialTheme"
+        appendLine("package $packageName")
+        appendLine()
+        val imports = sortedSetOf("crow.runtime.CrowApp", "crow.runtime.Preview", "crow.runtime.Ui")
+        imports +=
+            if (req.designSystem == DesignSystem.Lens) "crow.lens.LensTheme"
+            else "crow.material3.MaterialTheme"
+        if (req.routes) {
+            imports += "crow.router.Router"
+            imports += "crow.router.RouterHost"
+            imports += "$packageName.routes.Routes"
+        } else {
+            imports += "$packageName.home.HomeScreen"
+        }
+        if (req.inject) {
+            imports +=
+                listOf(
+                    "crow.inject.AppGraph",
+                    "crow.inject.InjectHost",
+                    "crow.inject.createGraph",
+                    "crow.runtime.CrowApplication",
+                    "crow.runtime.Once",
+                    "crow.signals.onCleanup",
+                )
+        }
+        for (i in imports) appendLine("import $i")
+        appendLine()
+        if (req.inject) {
+            appendLine(
+                "/** The app's dependencies. `@Inject` classes, like `Counter`, join it on their own. */"
+            )
+            val appGraphLine = "@AppGraph interface ${classPrefix}Graph"
+            if (appGraphLine.length <= 100) {
+                appendLine(appGraphLine)
+            } else {
+                appendLine("@AppGraph")
+                appendLine("interface ${classPrefix}Graph")
+            }
+            appendLine()
+            // The graph belongs to the process, not to a window: built in @Ui fun App() it would be
+            // rebuilt, and its App-scoped state lost, every time the activity is recreated.
+            appendLine("/** Created once per process, so App-scoped state outlives any window. */")
+            val factorySig = "fun createAppGraph(): ${classPrefix}Graph"
+            val factoryExpr = "createGraph<${classPrefix}Graph>()"
+            val singleLineFactory = "@CrowApplication $factorySig = $factoryExpr"
+            val twoLineFactory = "$factorySig = $factoryExpr"
+            when {
+                singleLineFactory.length <= 100 -> appendLine(singleLineFactory)
+                twoLineFactory.length <= 100 -> {
+                    appendLine("@CrowApplication")
+                    appendLine(twoLineFactory)
+                }
+                else -> {
+                    appendLine("@CrowApplication")
+                    appendLine("$factorySig =")
+                    appendLine("    $factoryExpr")
+                }
+            }
+            appendLine()
+        }
+        appendLine("""@CrowApp(label = "$displayTitle")""")
+        appendLine("@Ui")
+        appendLine(if (req.inject) "fun App(@Once graph: ${classPrefix}Graph) {" else "fun App() {")
+        val indent = if (req.inject) "        " else "    "
+        if (req.inject) appendLine("    InjectHost(graph) {")
+        appendLine("$indent$theme {")
+        if (req.routes) {
+            appendLine("$indent    val router = Router(Routes.table)")
+            appendLine("$indent    RouterHost(router)")
+        } else {
+            appendLine("$indent    HomeScreen()")
+        }
+        appendLine("$indent}")
+        if (req.inject) appendLine("    }")
+        appendLine("}")
+        appendLine()
+        appendLine("""@Preview(name = "Light · Phone", widthDp = 390, heightDp = 844)""")
+        appendLine(
+            """@Preview(name = "Dark · Phone", widthDp = 390, heightDp = 844, darkTheme = true)"""
+        )
+        appendLine("@Ui")
+        appendLine("fun AppPreview() {")
+        if (req.inject) {
+            appendLine(
+                "    // A preview owns its graph; swap fakes with createGraph<G> { replace<T>(fake) }."
+            )
+            appendLine("    val graph = createGraph<${classPrefix}Graph>()")
+            appendLine("    onCleanup { graph.close() }")
+            appendLine("    App(graph)")
+        } else {
+            appendLine("    App()")
+        }
+        appendLine("}")
+    }
+
+    /** The home feature's screen: UI only, reading [renderCounter]'s state. */
+    private fun renderHomeScreen(req: Request, packageName: String, displayTitle: String): String =
+        buildString {
+            appendLine("package $packageName.home")
+            appendLine()
+            val imports = sortedSetOf("crow.runtime.Ui", "crow.ui.*")
+            imports +=
+                if (req.designSystem == DesignSystem.Lens) "crow.lens.Button"
+                else "crow.material3.Button"
+            if (req.designSystem == DesignSystem.Material3) imports += "crow.material3.Surface"
+            if (req.inject) imports += "crow.inject.inject"
+            for (i in imports) appendLine("import $i")
+            appendLine()
+            appendLine(
+                "/** The home screen. Its state and logic live in [Counter]: this file only draws them. */"
+            )
+            appendLine("@Ui")
+            appendLine("fun HomeScreen() {")
+            if (req.inject) {
+                appendLine(
+                    "    // App-scoped: the count survives leaving the screen and recreating the window."
+                )
+                appendLine("    val counter = inject<Counter>()")
+            } else {
+                appendLine(
+                    "    // Screen-scoped; move up the lifetime ladder (APP-STRUCTURE.md §3) to outlive it."
+                )
+                appendLine("    val counter = Counter()")
+            }
+            val body =
+                listOf(
+                    "Column(",
+                    "    modifier = Modifier.fillMaxSize().padding(24.dp),",
+                    "    verticalArrangement = Arrangement.spacedBy(16.dp),",
+                    ") {",
+                    "    Text(\"Welcome to $displayTitle\", style = TextStyle(fontSizeSp = 24f))",
+                    "    Text(\"Count: ${'$'}{counter.count}\")",
+                    "    Button(onClick = counter::increment) { Text(\"Increment\") }",
+                    "}",
+                )
+            if (req.designSystem == DesignSystem.Material3) {
+                appendLine("    Surface(Modifier.fillMaxSize()) {")
+                for (l in body) appendLine("        $l")
+                appendLine("    }")
+            } else {
+                for (l in body) appendLine("    $l")
+            }
+            appendLine("}")
+        }
+
+    /**
+     * The home feature's state and logic: a plain class, no UI or Android, so plain JVM tests run
+     * it.
+     */
+    private fun renderCounter(req: Request, packageName: String): String = buildString {
+        appendLine("package $packageName.home")
+        appendLine()
+        val imports =
+            sortedSetOf("crow.signals.getValue", "crow.signals.setValue", "crow.signals.signal")
+        if (req.inject)
+            imports += listOf("crow.inject.Inject", "crow.inject.Scoped", "crow.inject.App")
+        for (i in imports) appendLine("import $i")
+        appendLine()
+        appendLine(
+            "/** How many times the button was tapped. A signal per field: readers update on their own. */"
+        )
+        if (req.inject) {
+            appendLine("@Inject")
+            appendLine("@Scoped(App::class)")
+        }
+        appendLine("class Counter {")
+        appendLine("    var count by signal(0)")
+        appendLine("        private set")
+        appendLine()
+        appendLine("    fun increment() {")
+        appendLine("        count += 1")
+        appendLine("    }")
+        appendLine("}")
+    }
+
+    private fun renderCounterTest(packageName: String): String = buildString {
+        appendLine("package $packageName.home")
+        appendLine()
+        appendLine("import kotlin.test.Test")
+        appendLine("import kotlin.test.assertEquals")
+        appendLine()
+        appendLine(
+            "/** Run with `crow test`: state and logic are plain classes, so no device or emulator. */"
+        )
+        appendLine("class CounterTest {")
+        appendLine("    @Test")
+        appendLine("    fun eachTapCountsOnce() {")
+        appendLine("        val counter = Counter()")
+        appendLine("        counter.increment()")
+        appendLine("        counter.increment()")
+        appendLine("        assertEquals(2, counter.count)")
+        appendLine("    }")
+        appendLine("}")
+    }
+
+    /** The `/` page: routes stay thin, the screen lives in its feature package. */
+    private fun renderIndexRoute(packageName: String): String = buildString {
+        appendLine("package $packageName.routes")
+        appendLine()
+        val imports =
+            sortedSetOf("$packageName.home.HomeScreen", "crow.router.Page", "crow.runtime.Ui")
+        for (i in imports) appendLine("import $i")
+        appendLine()
+        appendLine("@Page")
+        appendLine("@Ui")
+        appendLine("fun IndexPage() {")
+        appendLine("    HomeScreen()")
+        appendLine("}")
+    }
+
+    private fun renderGitIgnore(): String = buildString {
+        appendLine(".crow/")
+        appendLine(".idea/")
+        appendLine("build/")
+        appendLine("local.properties")
+        appendLine("*.iml")
+    }
+}

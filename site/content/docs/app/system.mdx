@@ -1,0 +1,179 @@
+---
+title: "System services"
+description: "Schedule background work, alarms, notifications, foreground tasks, and runtime permissions with crow-system."
+---
+
+Post notifications with inline replies, schedule background `JobScheduler` work, set exact or inexact alarms, run typed foreground tasks, and observe runtime permissions on `ProcessHost` using `crow-system`.
+
+Every capability in `crow-system` is attached to `ProcessHost` (`process.notifications`, `process.work`, `process.alarms`, `process.foreground`, `process.permissions`) and ships a deterministic in-memory fake (`FakeNotifications`, `FakeWork`, `FakeAlarms`, `FakeForeground`, `FakePermissions`) so background logic runs in unit tests.
+
+## Manifest setup (`crow.jsonc`)
+
+Add `crow-system` to `dependencies`. For exact alarms or foreground services, declare them under `android.system` in `crow.jsonc` so Crow generates the required permissions and `crow.system.CrowForegroundService` manifest entry:
+
+```jsonc title="crow.jsonc"
+{
+  "android": {
+    "system": {
+      "exactAlarms": true,
+      "foreground": {
+        "types": ["dataSync", "specialUse"],
+        "specialUseReason": "Active podcast download queue"
+      }
+    }
+  },
+  "dependencies": {
+    "crow-system": "bom"
+  }
+}
+```
+
+Supported foreground types in `crow-system` are `"dataSync"`, `"mediaProcessing"`, and `"specialUse"` (which requires a non-blank `specialUseReason` for Play review). Starting an undeclared `ForegroundType` throws `IllegalStateException` immediately.
+
+## Notifications and action handlers
+
+Register channels and named action handlers once at process start (inside `@CrowApplication`), because Android can kill and recreate your process before the user taps a notification button or sends an inline reply. Action payloads are capped at 8 KB UTF-8.
+
+```kotlin
+import crow.runtime.ProcessHost // hide
+import crow.system.Importance // hide
+import crow.system.Notification // hide
+import crow.system.NotificationAction // hide
+import crow.system.NotificationStyle // hide
+import crow.system.ReplyInput // hide
+import crow.system.notifications // hide
+fun setupNotifications(process: ProcessHost) {
+    val notifications = process.notifications
+    notifications.channel(
+        id = "messages",
+        name = "Messages",
+        importance = Importance.High,
+        description = "Direct chat messages",
+    )
+    notifications.onAction("reply") { event ->
+        val reply = event.replyText ?: return@onAction
+        // Deliver reply and update the notification
+    }
+}
+
+fun postMessageNotification(process: ProcessHost, threadId: String, body: String) {
+    process.notifications.post(
+        Notification(
+            id = "thread:$threadId",
+            channel = "messages",
+            title = "New message",
+            text = body,
+            style = NotificationStyle.BigText(body),
+            onTap = "crow://chat/$threadId",
+            actions = listOf(
+                NotificationAction(
+                    label = "Reply",
+                    handler = "reply",
+                    payload = threadId,
+                    reply = ReplyInput(label = "Write a reply"),
+                ),
+            ),
+        )
+    )
+}
+```
+
+Observe `notifications.enabled: Read<Boolean>` and `notifications.channelEnabled(id): Read<Boolean>` reactively to adapt UI when the user disables notifications in Android Settings.
+
+## Background work (`JobScheduler`)
+
+Register named handlers on `process.work` at process start, then enqueue `Work` with `WorkSchedule.Once(delay, expedited)` or `WorkSchedule.Periodic(every)` (minimum 15 minutes, enforced by Android `JobScheduler`). Handlers return `WorkResult.Success` or `WorkResult.Retry`.
+
+```kotlin
+import crow.runtime.ProcessHost // hide
+import crow.system.Constraints // hide
+import crow.system.Network // hide
+import crow.system.Work // hide
+import crow.system.WorkResult // hide
+import crow.system.WorkSchedule // hide
+import crow.system.work // hide
+import kotlin.time.Duration.Companion.hours // hide
+fun setupSyncWork(process: ProcessHost) {
+    process.work.register("sync-inbox") { payload ->
+        // Perform sync with payload
+        WorkResult.Success
+    }
+
+    process.work.enqueue(
+        Work(
+            name = "periodic-sync",
+            handler = "sync-inbox",
+            payload = "default",
+            schedule = WorkSchedule.Periodic(every = 1.hours),
+            constraints = Constraints(network = Network.Unmetered, batteryNotLow = true),
+        )
+    )
+}
+```
+
+Read `process.work.status("periodic-sync"): Read<WorkStatus>` (`Idle`, `Scheduled`, `Running`) in UI or repositories, and call `process.work.cancel("periodic-sync")` to cancel. Note that expedited one-shot jobs (`expedited = true`) cannot specify a non-zero `delay` or `charging`/`batteryNotLow` constraints.
+
+## Alarms
+
+Register alarm handlers on `process.alarms` at process start and schedule them by `java.time.Instant`. `crow-system` persists alarms in `noBackupFilesDir` and reconciles them across process start, `BOOT_COMPLETED`, and app updates.
+
+```kotlin
+import crow.runtime.ProcessHost // hide
+import crow.system.Alarm // hide
+import crow.system.alarms // hide
+import java.time.Instant // hide
+fun setupAlarms(process: ProcessHost) {
+    process.alarms.register("reminder") { payload ->
+        // Handler runs on Dispatchers.Crow; inspect canStartForeground before starting FGS
+    }
+
+    process.alarms.set(
+        Alarm(
+            name = "standup",
+            handler = "reminder",
+            payload = "daily-standup",
+            at = Instant.now().plusSeconds(3600),
+        )
+    )
+}
+```
+
+Check `process.alarms.exactAllowed.value` to see whether Android currently allows exact alarms. Inside an alarm handler, `AlarmScope.canStartForeground` is `true` only when a live exact alarm fired (not for inexact alarms or missed alarms replayed after reboot).
+
+## Foreground tasks
+
+Use `process.foreground.run(...)` (suspending) or `process.foreground.start(...)` (handle-based) for user-visible long-running work. Starting a foreground service from the background without an OS exemption returns `ForegroundResult.NotAllowed` / `ForegroundStart.NotAllowed` as a normal value instead of throwing, so you can fall back cleanly to `process.work.enqueue(Work(..., schedule = WorkSchedule.Once(expedited = true)))`.
+
+```kotlin
+import crow.runtime.ProcessHost // hide
+import crow.system.ForegroundResult // hide
+import crow.system.ForegroundType // hide
+import crow.system.Notification // hide
+import crow.system.foreground // hide
+suspend fun exportLibrary(process: ProcessHost): ForegroundResult =
+    process.foreground.run(
+        type = ForegroundType.DataSync,
+        notification = Notification(
+            id = "export",
+            channel = "sync",
+            title = "Exporting library",
+            text = "Starting...",
+        ),
+        stoppable = true,
+    ) { scope ->
+        scope.update(text = "Writing archive...", progress = 50)
+    }
+```
+
+On Android 15+, `DataSync` and `MediaProcessing` foreground services have daily quotas; if Android invokes `Service.onTimeout`, `crow-system` cancels the coroutine and returns `ForegroundResult.TimedOut`.
+
+## Runtime permissions and special access
+
+Read permission states anywhere on `ProcessHost` via `process.permissions.status("android.permission.CAMERA"): Read<PermissionStatus>` (`Granted`, `Denied`, `PermanentlyDenied`) and special access states via `process.permissions.special(SpecialAccess.*)` (`Notifications`, `ExactAlarms`, `IgnoreBatteryOptimizations`). Call `process.permissions.openSettings(SpecialAccess.ExactAlarms)` to open the matching Android system settings screen.
+
+To display an Android runtime permission prompt from a screen, use `rememberPermissionState(permission)` from `crow.runtime` inside a `@Ui` component (which delegates to `AppHost.requestPermission` and broadcasts results back to `ProcessHost.permissions`).
+
+## Next
+
+- Guide users through features with [Tips and guided tours](/docs/app/tips-and-tours).
+- Organize growing apps in [App structure](/docs/app/structure).

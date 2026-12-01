@@ -1,0 +1,161 @@
+---
+title: "The compiler and its diagnostics"
+description: "What crow-compiler lowers at K2 IR time and how compile-time diagnostics catch reactivity and DI mistakes early."
+---
+
+By the end of this page, you will know what `crow-compiler` checks during K2 frontend analysis (FIR), what it lowers during K2 IR generation, and how to fix every reactivity diagnostic (`CR1001`–`CR1003`).
+
+Crow's K2 compiler plugin (`build.crow:crow-compiler`) runs automatically in `crow build` / `crow dev` / `crow test` and in Gradle projects configured with `build.crow.app`. It has two jobs:
+
+1. **Catch reactivity and dependency-injection mistakes at compile time** (`CR1001`–`CR1003` and `CR2001`–`CR2007`) instead of letting them freeze silently or crash at runtime.
+2. **Lower readable Kotlin into low-allocation reactive bytecode** without changing how you write `@Ui` code.
+
+## Compile-time reactivity diagnostics (`CR1001`–`CR1003`)
+
+Crow's frontend checkers (`CrowFirCheckers`) inspect `@Ui` functions and class declarations before bytecode is emitted.
+
+### `CR1001`
+
+**Cause:** A plain `val` inside a `@Ui` body reads a reactive source — a delegated signal (`var x by signal(...)`), a derived value (`val y by { ... }`), a `Read.value` / primitive `.intValue` read, or a live (non-`@Once`) `@Ui` parameter. Because `@Ui` functions run once at mount, that `val` would silently freeze on its initial value.
+
+```kotlin expect-error=CR1001 title="CR1001: frozen read in val"
+import crow.runtime.Ui // hide
+import crow.signals.getValue // hide
+import crow.signals.setValue // hide
+import crow.signals.signal // hide
+import crow.ui.Text // hide
+
+@Ui
+fun FrozenTotal() {
+    var count by signal(0)
+    // Error [CR1001]: `count` is reactive, so `doubled` would never update.
+    val doubled = count * 2
+    Text("Total: $doubled")
+}
+```
+
+**Fix:** Use `val doubled by { count * 2 }` to keep it reactive, or `untrack { count * 2 }` if you deliberately want a one-time mount snapshot:
+
+```kotlin title="CR1001 fix"
+import crow.runtime.Ui // hide
+import crow.signals.getValue // hide
+import crow.signals.provideDelegate // hide
+import crow.signals.setValue // hide
+import crow.signals.signal // hide
+import crow.signals.untrack // hide
+import crow.ui.Column // hide
+import crow.ui.Text // hide
+
+@Ui
+fun ReactiveTotal() {
+    var count by signal(0)
+    val doubled by { count * 2 }       // updates when `count` changes
+    val initial = untrack { count }    // intentional mount-time snapshot
+
+    Column {
+        Text("Initial: $initial")
+        Text("Total: $doubled")
+    }
+}
+```
+
+### `CR1002`
+
+**Cause:** A signal (delegated `var` or `.value` / `.intValue` / etc.) is assigned directly inside a `@Ui` body while the component is mounting its UI.
+
+```kotlin expect-error=CR1002 title="CR1002: write during UI mount"
+import crow.runtime.Ui // hide
+import crow.signals.getValue // hide
+import crow.signals.setValue // hide
+import crow.signals.signal // hide
+
+@Ui
+fun MutateDuringMount() {
+    var count by signal(0)
+    // Error [CR1002]: writes belong in event handlers or effects, not the @Ui body.
+    count = 1
+}
+```
+
+**Fix:** Move state writes into an event handler (`onClick`), an `effect`, or an `action`, or initialize the signal with the right starting value / derive it with `val by { }`:
+
+```kotlin title="CR1002 fix"
+import crow.material3.Button // hide
+import crow.runtime.Ui // hide
+import crow.signals.getValue // hide
+import crow.signals.setValue // hide
+import crow.signals.signal // hide
+import crow.ui.Text // hide
+
+@Ui
+fun MutateInHandler() {
+    var count by signal(0)
+    Button(onClick = { count += 1 }) {
+        Text("Count: $count")
+    }
+}
+```
+
+### `CR1003`
+
+**Cause:** A class property or constructor parameter holds a `@Ui` function type (directly or inside a generic type argument or typealias). Because `crow-compiler` rewrites `@Ui` function types at IR time to add a hidden `UiScope` parameter, storing them on arbitrary classes would break cross-module ABI compatibility.
+
+```kotlin expect-error=CR1003 title="CR1003: @Ui lambda stored on a class"
+import crow.runtime.Ui // hide
+
+// Error [CR1003]: cannot store a @Ui function type in a constructor parameter or property.
+class TabItem(val title: String, val content: @Ui () -> Unit)
+```
+
+**Fix:** Store plain data on the class and render it inside a `@Ui` function, or accept `@Ui` lambdas as parameters of a `@Ui` function:
+
+```kotlin title="CR1003 fix"
+import crow.runtime.Once // hide
+import crow.runtime.Ui // hide
+import crow.ui.Column // hide
+import crow.ui.Text // hide
+
+data class TabSpec(val id: String, val title: String)
+
+@Ui
+fun TabFrame(@Once spec: TabSpec, content: @Ui () -> Unit) {
+    Column {
+        Text(spec.title)
+        content()
+    }
+}
+```
+
+## Dependency-injection diagnostics (`CR2001`–`CR2007`)
+
+When you use `crow-inject`, the same compiler plugin validates every `@AppGraph` at compile time (`CrowInjectErrors`):
+
+| Code | Meaning |
+|---|---|
+| `CR2001` | Missing binding for a required dependency (prints the full dependency chain) |
+| `CR2002` | Duplicate binding for the same `(Type, Qualifier)` key or route type |
+| `CR2003` | Dependency cycle not broken by `Lazy<T>` or `() -> T` |
+| `CR2004` | Scope violation (a longer-lived scope depends on a shorter-lived or unavailable scope) |
+| `CR2005` | Invalid `@ContributesBinding` target, scope, or supertype inference |
+| `CR2006` | `Overrides { }` attempts to replace a binding scoped at or above the override boundary |
+| `CR2007` | Malformed `@Inject`, `@AppGraph`, `@KeyedScope`, or `@ScopeKey` declaration |
+
+See [Dependency injection](/docs/app/dependency-injection) for usage and [Compiler diagnostics](/docs/reference/diagnostics) for the complete reference of every `CR` code.
+
+## What `crow-compiler` lowers at K2 IR time
+
+Understanding the IR lowering passes explains why idiomatic Crow code stays fast without hand-written optimizations:
+
+1. **Scope threading (`UiScopeLowering`):** Every `@Ui` function receives a hidden trailing `$ui: UiScope` parameter, and every `@Ui` function type (`@Ui () -> Unit`) receives the same trailing `UiScope` parameter across module boundaries.
+2. **Dual-slot live props:** Every non-`@Once`, non-function parameter of a non-inline `@Ui` function gets a nullable getter (`Prop<T>?`, or unboxed `IntProp?`, `LongProp?`, `FloatProp?`, `DoubleProp?`, `BooleanProp?`). Static call-site arguments pass `null` for the getter; reactive arguments pass a getter or forward the caller's getter.
+3. **Compiled `LocalGraph` & binding fusion:** Local `signal`s, `derived`s, and bindings inside a `@Ui` function are lowered into a single generated `LocalGraph` subclass per component instance with plain fields and a `Long` dirty bitmask — avoiding per-signal and per-binding object allocations. When a prop getter is a `LocalSlot` backed by that `LocalGraph`, `bind` / `bindInt` fuses the node update straight into `LocalGraph.update(dirtyMask)`.
+4. **Thunk tables (`RefTable`, `IntTable`, …):** Dynamic prop getters share generated table interfaces and slot objects rather than allocating a separate closure class for every reactive argument.
+5. **Control-flow lowering:** Reactive `if` statements inside `@Ui` lower to `uiIf` (single branch, unboxed) or `uiSwitch` (multi-branch `if`/`else` and `when`), giving each branch its own `Owner`.
+6. **Intrinsic modifier fusion:** Chains of `@IntrinsicModifier` calls (`Modifier.padding(...).background(...).fillMaxSize()`) on `@FusedModifiers` containers write directly onto the `LNode`'s intrinsic fields without allocating intermediate modifier chain nodes.
+7. **Deterministic saved keys (`SavedKeyLowering`):** Every `saved(...)` call without an explicit key receives a declaration-scoped key (`"<enclosingFqName>#<name>"`) that stays stable across branch toggles ([State that survives](/docs/concepts/saved-state)).
+8. **Hot-reload hooks (`HotReloadLowering`):** Enabled only on the `crow dev` path (`-P plugin:build.crow:hotReload=true`). Wraps `@Ui` components with `HotRegistry` mount hooks so delta DEX updates can remount edited components while preserving their `LocalGraph` and `signal` values ([Hot reload](/docs/tools/hot-reload)).
+
+## Next
+
+- [Compiler diagnostics reference](/docs/reference/diagnostics) — look up every `CR1xxx` and `CR2xxx` diagnostic code.
+- [Layout](/docs/ui/layout) — start building UI with Crow's layout containers and modifiers.

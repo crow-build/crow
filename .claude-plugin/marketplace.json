@@ -1,0 +1,19 @@
+{
+  "name": "crow-marketplace",
+  "owner": {
+    "name": "Crow Maintainers"
+  },
+  "metadata": {
+    "description": "Official Agent Skills marketplace for Crow (fine-grained, K2-compiled Kotlin UI).",
+    "version": "0.1.0"
+  },
+  "plugins": [
+    {
+      "name": "crow",
+      "source": "./",
+      "description": "Six focused, progressive-disclosure Agent Skills covering Crow core UI, data/persistence/DI, file-based routing/overlays/guides, Material 3 & Lens Liquid Glass design systems, headless testing, and framework contribution.",
+      "version": "0.1.0",
+      "license": "Apache-2.0"
+    }
+  ]
+}

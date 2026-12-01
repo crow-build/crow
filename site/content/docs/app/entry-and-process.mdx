@@ -1,0 +1,148 @@
+---
+title: "The app entry and process"
+description: "Wire your Android entry point with @CrowApp, @CrowApplication, ProcessHost, haptics, network state, and previews."
+---
+
+Configure your Android `Activity` and `Application` entry points without handwriting `AndroidManifest.xml`, hold process-lifetime state on `ProcessHost`, control system bars and splash holds, trigger haptics, observe network state, and declare `@Preview` functions.
+
+## Entry points with `@CrowApp`
+
+Annotate one top-level `@Ui` function with `@CrowApp`. Both `crow build` and the Gradle `build.crow.app` plugin scan Kotlin sources at build time and generate a concrete `CrowActivity` subclass plus a launcher `<activity>` manifest entry with edge-to-edge bars, `adjustResize`, and predictive back wired up.
+
+```kotlin
+import crow.runtime.CrowApp // hide
+import crow.runtime.Ui // hide
+import crow.ui.Text // hide
+@CrowApp(label = "Notes")
+@Ui fun App() {
+    Text("Hello from Crow")
+}
+```
+
+`@CrowApp` parameters:
+
+- `label` — launcher activity label (defaults to the manifest's `android.label` or `name`).
+- `edgeToEdge` — enables transparent edge-to-edge system bars (`true` by default).
+- `activityName` — simple class name of the generated `CrowActivity` subclass (`"CrowMainActivity"` by default). Keep this stable across updates so pinned home-screen shortcuts remain valid.
+- `process` — optional process-scoped container class (with `()` or `(ProcessHost)` constructor) instantiated once per OS process and passed to a 1-parameter `@CrowApp` function. Mutually exclusive with `@CrowApplication`.
+
+Subclass `CrowActivity` directly only when you need custom Android `Activity` lifecycle callbacks such as NFC or Picture-in-Picture hooks.
+
+## Process state with `@CrowApplication` and `ProcessHost`
+
+An Android `Activity` is recreated on configuration changes or after background eviction, so `@Ui fun App()` runs again. Never create repositories, stores, or DI graphs inside `@Ui fun App()`. Instead, create them once per OS process using `@CrowApplication` and accept the returned container as an `@Once` parameter of `@CrowApp`.
+
+```kotlin
+import crow.runtime.CrowApp // hide
+import crow.runtime.CrowApplication // hide
+import crow.runtime.Once // hide
+import crow.runtime.ProcessHost // hide
+import crow.runtime.Ui // hide
+import crow.ui.Text // hide
+class AppContainer(val process: ProcessHost) {
+    val label: String = if (process.isDebug) "Debug build" else "Release build"
+}
+
+@CrowApplication
+fun createApp(process: ProcessHost): AppContainer = AppContainer(process)
+
+@CrowApp
+@Ui fun App(@Once app: AppContainer) {
+    Text(app.label)
+}
+```
+
+When `@CrowApplication` is present, Crow generates a `CrowApplication` subclass (default name `"CrowApplication"`, configurable via `className`), registers it in `<application android:name="...">`, and generates a `Context.crowApp` extension property (configurable via `accessor`, or `""` to omit) for Android services, receivers, or workers.
+
+### What `ProcessHost` provides
+
+Every `CrowApplication` exposes a `ProcessHost` available in UI via `LocalProcessHost.current` and in Android components via `context.crowProcessHost`:
+
+- `owner: Owner` — root reactive owner for process-scoped effects, cleanups, and coroutines.
+- `isForeground: Read<Boolean>` — tracked signal that is `true` while any activity in the process is started.
+- `dataDir: String?` — app-private files directory path (pure string so state/data layers need no `android.content.Context`).
+- `isDebug: Boolean`, `processName: String`, `isMainProcess: Boolean` — process metadata.
+- `onMemoryPressure(listener): () -> Unit` — subscribes to `MemoryPressure.Moderate` and `MemoryPressure.Critical` from `onTrimMemory` / `onLowMemory`.
+- `get(key)` / `getOrPut(key) { ... }` — thread-safe capability registry keyed by `ProcessKey<T>`. Capabilities implementing `AutoCloseable` close when `owner` disposes.
+
+In tests, substitute `TestProcessHost()` from `crow-ui-test` (see [UI tests](/docs/tools/ui-tests)).
+
+## Window controls and splash holds
+
+`CrowActivity` provides an `AppHost` through `LocalAppHost.current` with live `SystemConfig` signals (`isDarkTheme`, `density`, `fontScale`, `layoutDirection`, `localeTag`, `reducedMotion`, `displayCorners`), `lifecycle` (`HostLifecycle.Active`, `Inactive`, `Background`), and declarative window helpers in `crow.ui`:
+
+```kotlin
+import crow.runtime.Ui // hide
+import crow.signals.* // hide
+import crow.ui.KeepScreenOn // hide
+import crow.ui.SecureWindow // hide
+import crow.ui.SplashHold // hide
+import crow.ui.SystemBars // hide
+import crow.ui.Text // hide
+import kotlin.time.Duration.Companion.seconds // hide
+@Ui fun MainScreen() {
+    var ready by signal(false)
+    var darkTheme by signal(false)
+
+    SplashHold(until = { ready }, timeout = 3.seconds)
+    SystemBars(darkIcons = !darkTheme)
+    KeepScreenOn(enabled = { !ready })
+    SecureWindow(enabled = { false })
+
+    Text("App content")
+}
+```
+
+All window helpers are owner-scoped: when a screen or modal unmounts or becomes dormant on a back stack, its registration is released automatically. `SplashHold` holds the launch splash screen until every active hold returns `true` (or `timeout` elapses), and calls `Activity.reportFullyDrawn()` on the first frame after release. Configure splash icon and window background colors in [`crow.jsonc`](/docs/reference/crow-jsonc#androidsplash).
+
+## Haptics, network state, clipboard, and sharing
+
+`crow.ui` includes pure-Android helpers backed by `ProcessHost` and the host `View`:
+
+- **Haptics:** Capture `val haptics = hapticFeedback()` at mount inside a `@Ui` function and call `haptics.perform(HapticType.*)` (`Light`, `Medium`, `Heavy`, `Selection`, `Success`, `Error`) inside click or gesture handlers.
+- **Network connectivity:** Call `isNetworkConnected()` inside a `@Ui` function to read a process-shared `NetworkMonitor.isConnected: Read<Boolean>` backed by `ConnectivityManager.registerDefaultNetworkCallback`.
+- **Clipboard & share sheet:** Use `context.copyToClipboard(text)`, `context.readClipboard()`, and `context.shareText(text, title)` when you have an Android `Context` (for example via `process.androidContext` at the UI/platform boundary).
+
+```kotlin
+import crow.runtime.Ui // hide
+import crow.ui.HapticType // hide
+import crow.ui.Modifier // hide
+import crow.ui.Text // hide
+import crow.ui.clickable // hide
+import crow.ui.hapticFeedback // hide
+import crow.ui.isNetworkConnected // hide
+@Ui fun SyncButton(onSync: () -> Unit) {
+    val haptics = hapticFeedback()
+    val online = isNetworkConnected()
+
+    Text(
+        text = if (online.value) "Sync now" else "Offline",
+        modifier = Modifier.clickable {
+            haptics.perform(HapticType.Medium)
+            if (online.value) onSync()
+        },
+    )
+}
+```
+
+## Previews
+
+Annotate top-level `@Ui` functions with `@Preview` (`crow.runtime.Preview`). The annotation is repeatable so one component can preview light, dark, large font, or RTL configurations side by side. Combine with `@PreviewGraph(FakeGraph::class)` when a previewed screen reads bindings from `crow-inject`.
+
+```kotlin
+import crow.runtime.Preview // hide
+import crow.runtime.Ui // hide
+import crow.ui.Text // hide
+@Preview(name = "Phone light", widthDp = 390, heightDp = 844)
+@Preview(name = "Phone dark", widthDp = 390, heightDp = 844, darkTheme = true)
+@Ui fun GreetingPreview() {
+    Text("Hello Crow")
+}
+```
+
+Previews render through Crow's real Android `crow-ui` renderer (on-device via `crow dev` or headlessly with `crow-ui-test` PNG snapshots).
+
+## Next
+
+- Wire screens, tabs, and deep links in [Navigation and file routing](/docs/app/navigation).
+- Connect `@CrowApplication` to a compile-time DI graph in [Dependency injection](/docs/app/dependency-injection).

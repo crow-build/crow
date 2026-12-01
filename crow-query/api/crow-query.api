@@ -1,0 +1,104 @@
+public final class crow/query/InfiniteQuery {
+	public final fun invalidate (Ljava/lang/Object;Lcrow/query/QueryClient;)Lkotlinx/coroutines/Deferred;
+	public static synthetic fun invalidate$default (Lcrow/query/InfiniteQuery;Ljava/lang/Object;Lcrow/query/QueryClient;ILjava/lang/Object;)Lkotlinx/coroutines/Deferred;
+	public final fun invalidateAll (Lcrow/query/QueryClient;)Lkotlinx/coroutines/Deferred;
+	public static synthetic fun invalidateAll$default (Lcrow/query/InfiniteQuery;Lcrow/query/QueryClient;ILjava/lang/Object;)Lkotlinx/coroutines/Deferred;
+	public final fun invoke (Ljava/lang/Object;)Lcrow/query/InfiniteResource;
+	public final fun prefetch (Ljava/lang/Object;Lcrow/query/QueryClient;)Lkotlinx/coroutines/Deferred;
+	public static synthetic fun prefetch$default (Lcrow/query/InfiniteQuery;Ljava/lang/Object;Lcrow/query/QueryClient;ILjava/lang/Object;)Lkotlinx/coroutines/Deferred;
+}
+
+public final class crow/query/InfiniteQueryKt {
+	public static final fun infiniteQuery (Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function2;Lcrow/query/QueryPolicy;Lkotlin/jvm/functions/Function3;)Lcrow/query/InfiniteQuery;
+	public static synthetic fun infiniteQuery$default (Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function2;Lcrow/query/QueryPolicy;Lkotlin/jvm/functions/Function3;ILjava/lang/Object;)Lcrow/query/InfiniteQuery;
+	public static final fun invoke (Lcrow/query/InfiniteQuery;)Lcrow/query/InfiniteResource;
+}
+
+public abstract interface class crow/query/InfiniteResource : crow/query/QueryResource {
+	public abstract fun getHasMore ()Z
+	public abstract fun isLoadingMore ()Z
+	public abstract fun loadMore ()Z
+}
+
+public final class crow/query/InfiniteResource$DefaultImpls {
+	public static fun invoke (Lcrow/query/InfiniteResource;)Ljava/util/List;
+}
+
+public final class crow/query/PolicyKt {
+	public static final fun exponentialBackoff (I)J
+}
+
+public final class crow/query/Query {
+	public final fun invalidate (Ljava/lang/Object;Lcrow/query/QueryClient;)Lkotlinx/coroutines/Deferred;
+	public static synthetic fun invalidate$default (Lcrow/query/Query;Ljava/lang/Object;Lcrow/query/QueryClient;ILjava/lang/Object;)Lkotlinx/coroutines/Deferred;
+	public final fun invalidateAll (Lcrow/query/QueryClient;)Lkotlinx/coroutines/Deferred;
+	public static synthetic fun invalidateAll$default (Lcrow/query/Query;Lcrow/query/QueryClient;ILjava/lang/Object;)Lkotlinx/coroutines/Deferred;
+	public final fun invalidateWhere (Lcrow/query/QueryClient;Lkotlin/jvm/functions/Function1;)Lkotlinx/coroutines/Deferred;
+	public static synthetic fun invalidateWhere$default (Lcrow/query/Query;Lcrow/query/QueryClient;Lkotlin/jvm/functions/Function1;ILjava/lang/Object;)Lkotlinx/coroutines/Deferred;
+	public final fun invoke (Ljava/lang/Object;)Lcrow/query/QueryResource;
+	public final fun invoke (Lkotlin/jvm/functions/Function0;)Lcrow/query/QueryResource;
+	public final fun optimistic (Ljava/lang/Object;Lcrow/query/QueryClient;Lkotlin/jvm/functions/Function1;)V
+	public static synthetic fun optimistic$default (Lcrow/query/Query;Ljava/lang/Object;Lcrow/query/QueryClient;Lkotlin/jvm/functions/Function1;ILjava/lang/Object;)V
+	public final fun peek (Ljava/lang/Object;Lcrow/query/QueryClient;)Ljava/lang/Object;
+	public static synthetic fun peek$default (Lcrow/query/Query;Ljava/lang/Object;Lcrow/query/QueryClient;ILjava/lang/Object;)Ljava/lang/Object;
+	public final fun prefetch (Ljava/lang/Object;Lcrow/query/QueryClient;)Lkotlinx/coroutines/Deferred;
+	public static synthetic fun prefetch$default (Lcrow/query/Query;Ljava/lang/Object;Lcrow/query/QueryClient;ILjava/lang/Object;)Lkotlinx/coroutines/Deferred;
+	public final fun set (Ljava/lang/Object;Ljava/lang/Object;Lcrow/query/QueryClient;)V
+	public static synthetic fun set$default (Lcrow/query/Query;Ljava/lang/Object;Ljava/lang/Object;Lcrow/query/QueryClient;ILjava/lang/Object;)V
+}
+
+public final class crow/query/QueryClient {
+	public fun <init> ()V
+	public fun <init> (ILcrow/query/QueryClock;)V
+	public synthetic fun <init> (ILcrow/query/QueryClock;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun clear ()V
+	public final fun close ()V
+	public final fun getMaxEntries ()I
+	public final fun getSize ()I
+	public final fun onForeground ()V
+	public final fun onReconnect ()V
+	public final fun trim ()V
+}
+
+public final class crow/query/QueryClientKt {
+	public static final fun currentQueryClient ()Lcrow/query/QueryClient;
+	public static final fun getLocalQueryClient ()Lcrow/signals/Context;
+}
+
+public abstract interface class crow/query/QueryClock {
+	public static final field Companion Lcrow/query/QueryClock$Companion;
+	public abstract fun nowMillis ()J
+	public abstract fun schedule (JLkotlin/jvm/functions/Function0;)Lcrow/signals/Disposable;
+}
+
+public final class crow/query/QueryClock$Companion {
+	public final fun getMonotonic ()Lcrow/query/QueryClock;
+}
+
+public final class crow/query/QueryKt {
+	public static final fun invoke (Lcrow/query/Query;)Lcrow/query/QueryResource;
+	public static final fun query (Lcrow/query/QueryPolicy;Lkotlin/jvm/functions/Function2;)Lcrow/query/Query;
+	public static synthetic fun query$default (Lcrow/query/QueryPolicy;Lkotlin/jvm/functions/Function2;ILjava/lang/Object;)Lcrow/query/Query;
+}
+
+public final class crow/query/QueryPolicy {
+	public fun <init> ()V
+	public synthetic fun <init> (JJILkotlin/jvm/functions/Function1;ZZILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public synthetic fun <init> (JJILkotlin/jvm/functions/Function1;ZZLkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun getGcTime-UwyO8pc ()J
+	public final fun getRetries ()I
+	public final fun getRetryDelay ()Lkotlin/jvm/functions/Function1;
+	public final fun getRevalidateOnForeground ()Z
+	public final fun getRevalidateOnReconnect ()Z
+	public final fun getStaleTime-UwyO8pc ()J
+}
+
+public abstract interface class crow/query/QueryResource : crow/signals/Resource {
+	public abstract fun getRefreshError ()Ljava/lang/Throwable;
+	public abstract fun isFetching ()Z
+}
+
+public final class crow/query/QueryResource$DefaultImpls {
+	public static fun invoke (Lcrow/query/QueryResource;)Ljava/lang/Object;
+}
+

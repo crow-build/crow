@@ -1,0 +1,153 @@
+public final class crow/store/AndroidSecretStoreKt {
+	public static final fun openSecretStore (Landroid/content/Context;)Lcrow/store/SecretStore;
+}
+
+public final class crow/store/FileStoreBackend : crow/store/StoreBackend {
+	public fun <init> (Ljava/io/File;ZI)V
+	public synthetic fun <init> (Ljava/io/File;ZIILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public fun close ()V
+	public final fun compactNow ()V
+	public fun flush ()V
+	public fun readAll ()Ljava/util/Map;
+	public fun writeBatch (Ljava/util/Map;Ljava/util/Set;)V
+}
+
+public final class crow/store/FileStoreBackendKt {
+	public static final fun openFileStore (Ljava/io/File;ILjava/util/List;Z)Lcrow/store/ReactiveStore;
+	public static synthetic fun openFileStore$default (Ljava/io/File;ILjava/util/List;ZILjava/lang/Object;)Lcrow/store/ReactiveStore;
+}
+
+public final class crow/store/InMemorySecretStore : crow/store/SecretStore {
+	public fun <init> ()V
+	public fun get (Ljava/lang/String;)Ljava/lang/String;
+	public fun has (Ljava/lang/String;)Lcrow/signals/Read;
+	public fun put (Ljava/lang/String;Ljava/lang/String;)V
+	public fun remove (Ljava/lang/String;)V
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class crow/store/InMemoryStoreBackend : crow/store/StoreBackend {
+	public fun <init> ()V
+	public fun <init> (Ljava/util/Map;)V
+	public synthetic fun <init> (Ljava/util/Map;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public fun close ()V
+	public fun flush ()V
+	public final fun getWriteCount ()I
+	public fun readAll ()Ljava/util/Map;
+	public final fun snapshot ()Ljava/util/Map;
+	public fun writeBatch (Ljava/util/Map;Ljava/util/Set;)V
+}
+
+public final class crow/store/PlatformStoreKt {
+	public static final fun openFileStoreAt (Ljava/lang/String;I)Lcrow/store/ReactiveStore;
+	public static synthetic fun openFileStoreAt$default (Ljava/lang/String;IILjava/lang/Object;)Lcrow/store/ReactiveStore;
+}
+
+public final class crow/store/ReactiveStore : java/lang/AutoCloseable {
+	public fun <init> (Lcrow/store/StoreBackend;ILjava/util/List;)V
+	public synthetic fun <init> (Lcrow/store/StoreBackend;ILjava/util/List;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun clear ()V
+	public fun close ()V
+	public final fun collection (Ljava/lang/String;Lkotlin/jvm/functions/Function1;Lcrow/store/StoreCodec;Ljava/util/List;)Lcrow/store/StoreCollection;
+	public static synthetic fun collection$default (Lcrow/store/ReactiveStore;Ljava/lang/String;Lkotlin/jvm/functions/Function1;Lcrow/store/StoreCodec;Ljava/util/List;ILjava/lang/Object;)Lcrow/store/StoreCollection;
+	public final fun flushDisk ()V
+	public final fun get (Lcrow/store/StoreKey;)Ljava/lang/Object;
+	public final fun getSchemaVersion ()I
+	public final fun query (Lkotlin/jvm/functions/Function0;)Lcrow/signals/Read;
+	public final fun remove (Lcrow/store/StoreKey;)V
+	public final fun set (Lcrow/store/StoreKey;Ljava/lang/Object;)V
+	public final fun state (Lcrow/store/StoreKey;)Lcrow/signals/Signal;
+	public final fun transaction (Lkotlin/jvm/functions/Function0;)V
+}
+
+public abstract interface class crow/store/SecretStore {
+	public abstract fun get (Ljava/lang/String;)Ljava/lang/String;
+	public abstract fun has (Ljava/lang/String;)Lcrow/signals/Read;
+	public abstract fun put (Ljava/lang/String;Ljava/lang/String;)V
+	public abstract fun remove (Ljava/lang/String;)V
+}
+
+public abstract interface class crow/store/StoreBackend : java/lang/AutoCloseable {
+	public fun close ()V
+	public fun flush ()V
+	public abstract fun readAll ()Ljava/util/Map;
+	public abstract fun writeBatch (Ljava/util/Map;Ljava/util/Set;)V
+}
+
+public final class crow/store/StoreBackend$DefaultImpls {
+	public static fun close (Lcrow/store/StoreBackend;)V
+	public static fun flush (Lcrow/store/StoreBackend;)V
+}
+
+public abstract interface class crow/store/StoreCodec {
+	public abstract fun decode (Ljava/lang/String;)Ljava/lang/Object;
+	public abstract fun encode (Ljava/lang/Object;)Ljava/lang/String;
+}
+
+public final class crow/store/StoreCodecs {
+	public static final field INSTANCE Lcrow/store/StoreCodecs;
+	public final fun enum (Ljava/util/List;Ljava/lang/Enum;)Lcrow/store/StoreCodec;
+	public final fun getBooleanCodec ()Lcrow/store/StoreCodec;
+	public final fun getDoubleCodec ()Lcrow/store/StoreCodec;
+	public final fun getFloatCodec ()Lcrow/store/StoreCodec;
+	public final fun getIntCodec ()Lcrow/store/StoreCodec;
+	public final fun getLongCodec ()Lcrow/store/StoreCodec;
+	public final fun getStringCodec ()Lcrow/store/StoreCodec;
+	public final fun list (Lcrow/store/StoreCodec;)Lcrow/store/StoreCodec;
+	public final fun nullable (Lcrow/store/StoreCodec;)Lcrow/store/StoreCodec;
+	public final fun packFields (Ljava/util/List;)Ljava/lang/String;
+	public final fun unpackFields (Ljava/lang/String;)Ljava/util/List;
+}
+
+public final class crow/store/StoreCollection {
+	public final fun byId (Ljava/lang/String;)Ljava/lang/Object;
+	public final fun delete (Ljava/lang/String;)V
+	public final fun getItems ()Lcrow/signals/Read;
+	public final fun index (Ljava/lang/String;Lkotlin/jvm/functions/Function1;)Lcrow/store/StoreIndex;
+	public final fun observe (Ljava/lang/String;)Lcrow/signals/Read;
+	public final fun replaceAll (Ljava/util/List;)V
+	public final fun upsert (Ljava/lang/Object;Z)V
+	public static synthetic fun upsert$default (Lcrow/store/StoreCollection;Ljava/lang/Object;ZILjava/lang/Object;)V
+	public final fun upsertAt (Ljava/lang/Object;I)V
+}
+
+public final class crow/store/StoreIndex {
+	public final fun count (Ljava/lang/Object;)Lcrow/signals/Read;
+	public final fun get (Ljava/lang/Object;)Lcrow/signals/Read;
+}
+
+public final class crow/store/StoreKey {
+	public fun <init> (Ljava/lang/String;Ljava/lang/Object;Lcrow/store/StoreCodec;)V
+	public final fun getCodec ()Lcrow/store/StoreCodec;
+	public final fun getDefaultValue ()Ljava/lang/Object;
+	public final fun getName ()Ljava/lang/String;
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class crow/store/StoreKeys {
+	public static final field INSTANCE Lcrow/store/StoreKeys;
+	public final fun boolean (Ljava/lang/String;Z)Lcrow/store/StoreKey;
+	public static synthetic fun boolean$default (Lcrow/store/StoreKeys;Ljava/lang/String;ZILjava/lang/Object;)Lcrow/store/StoreKey;
+	public final fun custom (Ljava/lang/String;Ljava/lang/Object;Lcrow/store/StoreCodec;)Lcrow/store/StoreKey;
+	public final fun double (Ljava/lang/String;D)Lcrow/store/StoreKey;
+	public static synthetic fun double$default (Lcrow/store/StoreKeys;Ljava/lang/String;DILjava/lang/Object;)Lcrow/store/StoreKey;
+	public final fun enum (Ljava/lang/String;Ljava/util/List;Ljava/lang/Enum;)Lcrow/store/StoreKey;
+	public final fun float (Ljava/lang/String;F)Lcrow/store/StoreKey;
+	public static synthetic fun float$default (Lcrow/store/StoreKeys;Ljava/lang/String;FILjava/lang/Object;)Lcrow/store/StoreKey;
+	public final fun int (Ljava/lang/String;I)Lcrow/store/StoreKey;
+	public static synthetic fun int$default (Lcrow/store/StoreKeys;Ljava/lang/String;IILjava/lang/Object;)Lcrow/store/StoreKey;
+	public final fun list (Ljava/lang/String;Lcrow/store/StoreCodec;Ljava/util/List;)Lcrow/store/StoreKey;
+	public static synthetic fun list$default (Lcrow/store/StoreKeys;Ljava/lang/String;Lcrow/store/StoreCodec;Ljava/util/List;ILjava/lang/Object;)Lcrow/store/StoreKey;
+	public final fun long (Ljava/lang/String;J)Lcrow/store/StoreKey;
+	public static synthetic fun long$default (Lcrow/store/StoreKeys;Ljava/lang/String;JILjava/lang/Object;)Lcrow/store/StoreKey;
+	public final fun string (Ljava/lang/String;Ljava/lang/String;)Lcrow/store/StoreKey;
+	public static synthetic fun string$default (Lcrow/store/StoreKeys;Ljava/lang/String;Ljava/lang/String;ILjava/lang/Object;)Lcrow/store/StoreKey;
+}
+
+public final class crow/store/StoreMigration {
+	public fun <init> (IILkotlin/jvm/functions/Function1;)V
+	public final fun getFromVersion ()I
+	public final fun getMigrate ()Lkotlin/jvm/functions/Function1;
+	public final fun getToVersion ()I
+}
+

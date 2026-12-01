@@ -1,0 +1,482 @@
+public final class crow/image/ByteArrayImageSource : crow/image/ImageSource {
+	public fun <init> ([BLjava/lang/String;)V
+	public synthetic fun <init> ([BLjava/lang/String;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public fun close ()V
+	public final fun getBytes ()[B
+	public fun getDiskCacheKey ()Ljava/lang/String;
+	public fun getFilePathOrNull ()Ljava/lang/String;
+	public fun readBytes ()[B
+}
+
+public final class crow/image/CacheControlDirectives {
+	public static final field Companion Lcrow/image/CacheControlDirectives$Companion;
+	public fun <init> ()V
+	public fun <init> (ZZLjava/lang/Long;Z)V
+	public synthetic fun <init> (ZZLjava/lang/Long;ZILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()Z
+	public final fun component2 ()Z
+	public final fun component3 ()Ljava/lang/Long;
+	public final fun component4 ()Z
+	public final fun copy (ZZLjava/lang/Long;Z)Lcrow/image/CacheControlDirectives;
+	public static synthetic fun copy$default (Lcrow/image/CacheControlDirectives;ZZLjava/lang/Long;ZILjava/lang/Object;)Lcrow/image/CacheControlDirectives;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getImmutable ()Z
+	public final fun getMaxAgeSeconds ()Ljava/lang/Long;
+	public final fun getNoCache ()Z
+	public final fun getNoStore ()Z
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class crow/image/CacheControlDirectives$Companion {
+	public final fun parse (Ljava/lang/String;)Lcrow/image/CacheControlDirectives;
+}
+
+public final class crow/image/CachePolicy : java/lang/Enum {
+	public static final field Disabled Lcrow/image/CachePolicy;
+	public static final field Enabled Lcrow/image/CachePolicy;
+	public static final field ReadOnly Lcrow/image/CachePolicy;
+	public static final field WriteOnly Lcrow/image/CachePolicy;
+	public static fun getEntries ()Lkotlin/enums/EnumEntries;
+	public final fun getReadEnabled ()Z
+	public final fun getWriteEnabled ()Z
+	public static fun valueOf (Ljava/lang/String;)Lcrow/image/CachePolicy;
+	public static fun values ()[Lcrow/image/CachePolicy;
+}
+
+public final class crow/image/ComponentRegistry {
+	public static final field Companion Lcrow/image/ComponentRegistry$Companion;
+	public final fun getDecoderFactories ()Ljava/util/List;
+	public final fun getFetcherFactories ()Ljava/util/List;
+	public final fun key (Ljava/lang/Object;Lcrow/image/DecodeOptions;)Ljava/lang/String;
+	public final fun map (Ljava/lang/Object;Lcrow/image/DecodeOptions;)Ljava/lang/Object;
+	public final fun newBuilder ()Lcrow/image/ComponentRegistry$Builder;
+	public final fun newDecoder (Lcrow/image/SourceFetchResult;Lcrow/image/DecodeOptions;Lcrow/image/PipelineContext;I)Lkotlin/Pair;
+	public static synthetic fun newDecoder$default (Lcrow/image/ComponentRegistry;Lcrow/image/SourceFetchResult;Lcrow/image/DecodeOptions;Lcrow/image/PipelineContext;IILjava/lang/Object;)Lkotlin/Pair;
+	public final fun newFetcher (Ljava/lang/Object;Lcrow/image/DecodeOptions;Lcrow/image/PipelineContext;I)Lkotlin/Pair;
+	public static synthetic fun newFetcher$default (Lcrow/image/ComponentRegistry;Ljava/lang/Object;Lcrow/image/DecodeOptions;Lcrow/image/PipelineContext;IILjava/lang/Object;)Lkotlin/Pair;
+}
+
+public final class crow/image/ComponentRegistry$Builder {
+	public final fun add (Lcrow/image/Decoder$Factory;)Lcrow/image/ComponentRegistry$Builder;
+	public final fun add (Lcrow/image/Fetcher$Factory;)Lcrow/image/ComponentRegistry$Builder;
+	public final fun add (Lcrow/image/Keyer;Lkotlin/reflect/KClass;)Lcrow/image/ComponentRegistry$Builder;
+	public final fun add (Lcrow/image/Mapper;Lkotlin/reflect/KClass;)Lcrow/image/ComponentRegistry$Builder;
+	public final fun addAll (Lcrow/image/ComponentRegistry;)Lcrow/image/ComponentRegistry$Builder;
+	public final fun build ()Lcrow/image/ComponentRegistry;
+}
+
+public final class crow/image/ComponentRegistry$Companion {
+	public final fun getEmpty ()Lcrow/image/ComponentRegistry;
+}
+
+public final class crow/image/DataSource : java/lang/Enum {
+	public static final field Disk Lcrow/image/DataSource;
+	public static final field DiskCache Lcrow/image/DataSource;
+	public static final field Memory Lcrow/image/DataSource;
+	public static final field MemoryCache Lcrow/image/DataSource;
+	public static final field Network Lcrow/image/DataSource;
+	public static fun getEntries ()Lkotlin/enums/EnumEntries;
+	public static fun valueOf (Ljava/lang/String;)Lcrow/image/DataSource;
+	public static fun values ()[Lcrow/image/DataSource;
+}
+
+public final class crow/image/DecodeOptions {
+	public fun <init> (IIZLjava/util/Map;Lcrow/image/CachePolicy;Lcrow/image/CachePolicy;Lcrow/image/CachePolicy;Ljava/lang/String;Lcrow/image/Extras;)V
+	public synthetic fun <init> (IIZLjava/util/Map;Lcrow/image/CachePolicy;Lcrow/image/CachePolicy;Lcrow/image/CachePolicy;Ljava/lang/String;Lcrow/image/Extras;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()I
+	public final fun component2 ()I
+	public final fun component3 ()Z
+	public final fun component4 ()Ljava/util/Map;
+	public final fun component5 ()Lcrow/image/CachePolicy;
+	public final fun component6 ()Lcrow/image/CachePolicy;
+	public final fun component7 ()Lcrow/image/CachePolicy;
+	public final fun component8 ()Ljava/lang/String;
+	public final fun component9 ()Lcrow/image/Extras;
+	public final fun copy (IIZLjava/util/Map;Lcrow/image/CachePolicy;Lcrow/image/CachePolicy;Lcrow/image/CachePolicy;Ljava/lang/String;Lcrow/image/Extras;)Lcrow/image/DecodeOptions;
+	public static synthetic fun copy$default (Lcrow/image/DecodeOptions;IIZLjava/util/Map;Lcrow/image/CachePolicy;Lcrow/image/CachePolicy;Lcrow/image/CachePolicy;Ljava/lang/String;Lcrow/image/Extras;ILjava/lang/Object;)Lcrow/image/DecodeOptions;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getAllowHardware ()Z
+	public final fun getDiskCacheKey ()Ljava/lang/String;
+	public final fun getDiskCachePolicy ()Lcrow/image/CachePolicy;
+	public final fun getExtras ()Lcrow/image/Extras;
+	public final fun getHeaders ()Ljava/util/Map;
+	public final fun getHeightPx ()I
+	public final fun getMemoryCachePolicy ()Lcrow/image/CachePolicy;
+	public final fun getNetworkCachePolicy ()Lcrow/image/CachePolicy;
+	public final fun getWidthPx ()I
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class crow/image/DecodeResult {
+	public fun <init> (Ljava/lang/Object;Z)V
+	public synthetic fun <init> (Ljava/lang/Object;ZILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()Ljava/lang/Object;
+	public final fun component2 ()Z
+	public final fun copy (Ljava/lang/Object;Z)Lcrow/image/DecodeResult;
+	public static synthetic fun copy$default (Lcrow/image/DecodeResult;Ljava/lang/Object;ZILjava/lang/Object;)Lcrow/image/DecodeResult;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getImage ()Ljava/lang/Object;
+	public fun hashCode ()I
+	public final fun isSampled ()Z
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class crow/image/DecodedFetchResult : crow/image/FetchResult {
+	public fun <init> (Ljava/lang/Object;ZLcrow/image/DataSource;)V
+	public synthetic fun <init> (Ljava/lang/Object;ZLcrow/image/DataSource;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()Ljava/lang/Object;
+	public final fun component2 ()Z
+	public final fun component3 ()Lcrow/image/DataSource;
+	public final fun copy (Ljava/lang/Object;ZLcrow/image/DataSource;)Lcrow/image/DecodedFetchResult;
+	public static synthetic fun copy$default (Lcrow/image/DecodedFetchResult;Ljava/lang/Object;ZLcrow/image/DataSource;ILjava/lang/Object;)Lcrow/image/DecodedFetchResult;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun getDataSource ()Lcrow/image/DataSource;
+	public final fun getImage ()Ljava/lang/Object;
+	public fun hashCode ()I
+	public final fun isSampled ()Z
+	public fun toString ()Ljava/lang/String;
+}
+
+public abstract interface class crow/image/Decoder {
+	public abstract fun decode (Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+}
+
+public abstract interface class crow/image/Decoder$Factory {
+	public abstract fun create (Lcrow/image/SourceFetchResult;Lcrow/image/DecodeOptions;Lcrow/image/PipelineContext;)Lcrow/image/Decoder;
+}
+
+public abstract interface class crow/image/DiskCache : java/lang/AutoCloseable {
+	public abstract fun clear ()V
+	public fun close ()V
+	public abstract fun getMaxSize ()J
+	public abstract fun getSize ()J
+	public abstract fun openEditor (Ljava/lang/String;)Lcrow/image/DiskCache$Editor;
+	public abstract fun openSnapshot (Ljava/lang/String;)Lcrow/image/DiskCache$Snapshot;
+	public abstract fun remove (Ljava/lang/String;)Z
+}
+
+public final class crow/image/DiskCache$DefaultImpls {
+	public static fun close (Lcrow/image/DiskCache;)V
+}
+
+public abstract interface class crow/image/DiskCache$Editor {
+	public abstract fun abort ()V
+	public abstract fun commit ()Z
+	public abstract fun commitAndOpenSnapshot ()Lcrow/image/DiskCache$Snapshot;
+	public abstract fun getDataPath ()Ljava/lang/String;
+	public abstract fun getMetadataPath ()Ljava/lang/String;
+	public abstract fun writeData ([B)V
+	public abstract fun writeMetadata ([B)V
+}
+
+public abstract interface class crow/image/DiskCache$Snapshot : java/lang/AutoCloseable {
+	public fun close ()V
+	public abstract fun closeAndOpenEditor ()Lcrow/image/DiskCache$Editor;
+	public abstract fun getDataPath ()Ljava/lang/String;
+	public abstract fun getMetadataPath ()Ljava/lang/String;
+	public abstract fun readData ()[B
+	public abstract fun readMetadata ()[B
+}
+
+public final class crow/image/DiskCache$Snapshot$DefaultImpls {
+	public static fun close (Lcrow/image/DiskCache$Snapshot;)V
+}
+
+public final class crow/image/Extras {
+	public static final field Companion Lcrow/image/Extras$Companion;
+	public final fun asMap ()Ljava/util/Map;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun get (Lcrow/image/Extras$Key;)Ljava/lang/Object;
+	public final fun getOrNull (Lcrow/image/Extras$Key;)Ljava/lang/Object;
+	public fun hashCode ()I
+	public final fun isEmpty ()Z
+	public final fun newBuilder ()Lcrow/image/Extras$Builder;
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class crow/image/Extras$Builder {
+	public final fun build ()Lcrow/image/Extras;
+	public final fun set (Lcrow/image/Extras$Key;Ljava/lang/Object;)Lcrow/image/Extras$Builder;
+}
+
+public final class crow/image/Extras$Companion {
+	public final fun getEmpty ()Lcrow/image/Extras;
+}
+
+public final class crow/image/Extras$Key {
+	public fun <init> (Ljava/lang/Object;)V
+	public final fun getDefault ()Ljava/lang/Object;
+}
+
+public abstract interface class crow/image/FetchResult {
+	public abstract fun getDataSource ()Lcrow/image/DataSource;
+}
+
+public abstract interface class crow/image/Fetcher {
+	public abstract fun fetch (Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+}
+
+public abstract interface class crow/image/Fetcher$Factory {
+	public abstract fun create (Ljava/lang/Object;Lcrow/image/DecodeOptions;Lcrow/image/PipelineContext;)Lcrow/image/Fetcher;
+}
+
+public final class crow/image/FileDiskCache : crow/image/DiskCache {
+	public fun <init> (Ljava/lang/String;J)V
+	public fun clear ()V
+	public fun close ()V
+	public final fun getDirectory ()Ljava/lang/String;
+	public fun getMaxSize ()J
+	public fun getSize ()J
+	public fun openEditor (Ljava/lang/String;)Lcrow/image/DiskCache$Editor;
+	public fun openSnapshot (Ljava/lang/String;)Lcrow/image/DiskCache$Snapshot;
+	public fun remove (Ljava/lang/String;)Z
+}
+
+public final class crow/image/FileImageSource : crow/image/ImageSource {
+	public fun <init> (Ljava/lang/String;Ljava/lang/String;Lkotlin/jvm/functions/Function0;Lkotlin/jvm/functions/Function0;)V
+	public synthetic fun <init> (Ljava/lang/String;Ljava/lang/String;Lkotlin/jvm/functions/Function0;Lkotlin/jvm/functions/Function0;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public fun close ()V
+	public fun getDiskCacheKey ()Ljava/lang/String;
+	public fun getFilePathOrNull ()Ljava/lang/String;
+	public final fun getPath ()Ljava/lang/String;
+	public fun readBytes ()[B
+}
+
+public final class crow/image/HttpCacheMetadata {
+	public static final field Companion Lcrow/image/HttpCacheMetadata$Companion;
+	public fun <init> ()V
+	public fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;J)V
+	public synthetic fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;JILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun component2 ()Ljava/lang/String;
+	public final fun component3 ()Ljava/lang/String;
+	public final fun component4 ()Ljava/lang/String;
+	public final fun component5 ()J
+	public final fun copy (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;J)Lcrow/image/HttpCacheMetadata;
+	public static synthetic fun copy$default (Lcrow/image/HttpCacheMetadata;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;JILjava/lang/Object;)Lcrow/image/HttpCacheMetadata;
+	public final fun encode ()[B
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getCacheControl ()Ljava/lang/String;
+	public final fun getContentType ()Ljava/lang/String;
+	public final fun getDirectives ()Lcrow/image/CacheControlDirectives;
+	public final fun getEtag ()Ljava/lang/String;
+	public final fun getLastModified ()Ljava/lang/String;
+	public final fun getReceivedAtMillis ()J
+	public fun hashCode ()I
+	public final fun isFresh (J)Z
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class crow/image/HttpCacheMetadata$Companion {
+	public final fun decode ([B)Lcrow/image/HttpCacheMetadata;
+}
+
+public final class crow/image/HttpFetcher : crow/image/Fetcher {
+	public fun <init> (Ljava/lang/String;Lcrow/image/DecodeOptions;Lcrow/image/DiskCache;Lcrow/image/HttpTransport;Lkotlin/jvm/functions/Function0;)V
+	public synthetic fun <init> (Ljava/lang/String;Lcrow/image/DecodeOptions;Lcrow/image/DiskCache;Lcrow/image/HttpTransport;Lkotlin/jvm/functions/Function0;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public fun fetch (Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+}
+
+public final class crow/image/HttpFetcher$Factory : crow/image/Fetcher$Factory {
+	public fun <init> (Lcrow/image/HttpTransport;Lkotlin/jvm/functions/Function0;)V
+	public synthetic fun <init> (Lcrow/image/HttpTransport;Lkotlin/jvm/functions/Function0;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public fun create (Ljava/lang/Object;Lcrow/image/DecodeOptions;Lcrow/image/PipelineContext;)Lcrow/image/Fetcher;
+}
+
+public final class crow/image/HttpResponse {
+	public fun <init> (ILjava/util/Map;[B)V
+	public synthetic fun <init> (ILjava/util/Map;[BILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun getBody ()[B
+	public final fun getHeaders ()Ljava/util/Map;
+	public final fun getStatusCode ()I
+	public final fun header (Ljava/lang/String;)Ljava/lang/String;
+}
+
+public abstract interface class crow/image/HttpTransport {
+	public abstract fun execute (Ljava/lang/String;Ljava/util/Map;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+}
+
+public final class crow/image/ImageEngine {
+	public fun <init> (JLkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;Lkotlinx/coroutines/CoroutineDispatcher;Lkotlinx/coroutines/CoroutineDispatcher;IILkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function2;)V
+	public synthetic fun <init> (JLkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;Lkotlinx/coroutines/CoroutineDispatcher;Lkotlinx/coroutines/CoroutineDispatcher;IILkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function2;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun await (Lcrow/image/ImageKey;Lcrow/image/CachePolicy;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public final fun await (Lcrow/image/ImageKey;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public final fun cached (Lcrow/image/ImageKey;)Ljava/lang/Object;
+	public final fun getCachedBytes ()J
+	public final fun getLoadsInFlight ()I
+	public final fun placeholder (Lcrow/image/ImageKey;)Ljava/lang/Object;
+	public final fun prefetch (Lcrow/image/ImageKey;)Lcrow/image/ImageHandle;
+	public final fun prefetch (Lcrow/image/ImageKey;Lcrow/image/CachePolicy;)Lcrow/image/ImageHandle;
+	public final fun request (Lcrow/image/ImageKey;Lcrow/image/CachePolicy;Lkotlin/jvm/functions/Function1;)Lcrow/image/ImageHandle;
+	public final fun request (Lcrow/image/ImageKey;Lkotlin/jvm/functions/Function1;)Lcrow/image/ImageHandle;
+	public final fun resource (Lcrow/image/ImageKey;)Lcrow/signals/Resource;
+	public final fun resource (Lcrow/image/ImageKey;Lcrow/image/CachePolicy;)Lcrow/signals/Resource;
+	public final fun resource (Lkotlin/jvm/functions/Function0;)Lcrow/signals/Resource;
+	public final fun trimTo (J)V
+}
+
+public final class crow/image/ImageEngineKt {
+	public static final fun coverSize (IIII)Lkotlin/Pair;
+}
+
+public abstract interface class crow/image/ImageHandle {
+	public abstract fun cancel ()V
+}
+
+public final class crow/image/ImageHttpException : java/lang/RuntimeException {
+	public fun <init> (ILjava/lang/String;Ljava/lang/String;)V
+	public synthetic fun <init> (ILjava/lang/String;Ljava/lang/String;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun getStatusCode ()I
+	public final fun getUrl ()Ljava/lang/String;
+}
+
+public final class crow/image/ImageKey {
+	public fun <init> (Ljava/lang/Object;IILjava/lang/String;)V
+	public synthetic fun <init> (Ljava/lang/Object;IILjava/lang/String;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()Ljava/lang/Object;
+	public final fun component2 ()I
+	public final fun component3 ()I
+	public final fun component4 ()Ljava/lang/String;
+	public final fun copy (Ljava/lang/Object;IILjava/lang/String;)Lcrow/image/ImageKey;
+	public static synthetic fun copy$default (Lcrow/image/ImageKey;Ljava/lang/Object;IILjava/lang/String;ILjava/lang/Object;)Lcrow/image/ImageKey;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getHeight ()I
+	public final fun getSource ()Ljava/lang/Object;
+	public final fun getVariantKey ()Ljava/lang/String;
+	public final fun getWidth ()I
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class crow/image/ImagePipeline : crow/image/PipelineContext {
+	public fun <init> (Lcrow/image/ComponentRegistry;Lcrow/image/DiskCache;)V
+	public synthetic fun <init> (Lcrow/image/ComponentRegistry;Lcrow/image/DiskCache;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun execute (Lcrow/image/ImageRequest;IILkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public fun getComponents ()Lcrow/image/ComponentRegistry;
+	public fun getDiskCache ()Lcrow/image/DiskCache;
+	public final fun keyFor (Lcrow/image/ImageRequest;IILkotlin/jvm/functions/Function1;)Lcrow/image/ImageKey;
+	public static synthetic fun keyFor$default (Lcrow/image/ImagePipeline;Lcrow/image/ImageRequest;IILkotlin/jvm/functions/Function1;ILjava/lang/Object;)Lcrow/image/ImageKey;
+}
+
+public final class crow/image/ImageRequest {
+	public final fun computeVariantKey ()Ljava/lang/String;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getAllowHardware ()Z
+	public final fun getData ()Ljava/lang/Object;
+	public final fun getDiskCacheKey ()Ljava/lang/String;
+	public final fun getDiskCachePolicy ()Lcrow/image/CachePolicy;
+	public final fun getExtras ()Lcrow/image/Extras;
+	public final fun getHeaders ()Ljava/util/Map;
+	public final fun getMemoryCacheKey ()Ljava/lang/String;
+	public final fun getMemoryCachePolicy ()Lcrow/image/CachePolicy;
+	public final fun getNetworkCachePolicy ()Lcrow/image/CachePolicy;
+	public final fun getTransformations ()Ljava/util/List;
+	public fun hashCode ()I
+	public final fun newBuilder (Ljava/lang/Object;)Lcrow/image/ImageRequest$Builder;
+	public static synthetic fun newBuilder$default (Lcrow/image/ImageRequest;Ljava/lang/Object;ILjava/lang/Object;)Lcrow/image/ImageRequest$Builder;
+	public final fun toDecodeOptions (II)Lcrow/image/DecodeOptions;
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class crow/image/ImageRequest$Builder {
+	public fun <init> (Ljava/lang/Object;)V
+	public final fun addTransformation (Lcrow/image/Transformation;)Lcrow/image/ImageRequest$Builder;
+	public final fun build ()Lcrow/image/ImageRequest;
+	public final fun extra (Lcrow/image/Extras$Key;Ljava/lang/Object;)Lcrow/image/ImageRequest$Builder;
+	public final fun getAllowHardware ()Z
+	public final fun getData ()Ljava/lang/Object;
+	public final fun getDiskCacheKey ()Ljava/lang/String;
+	public final fun getDiskCachePolicy ()Lcrow/image/CachePolicy;
+	public final fun getExtras ()Lcrow/image/Extras;
+	public final fun getMemoryCacheKey ()Ljava/lang/String;
+	public final fun getMemoryCachePolicy ()Lcrow/image/CachePolicy;
+	public final fun getNetworkCachePolicy ()Lcrow/image/CachePolicy;
+	public final fun header (Ljava/lang/String;Ljava/lang/String;)Lcrow/image/ImageRequest$Builder;
+	public final fun headers (Ljava/util/Map;)Lcrow/image/ImageRequest$Builder;
+	public final fun setAllowHardware (Z)V
+	public final fun setDiskCacheKey (Ljava/lang/String;)V
+	public final fun setDiskCachePolicy (Lcrow/image/CachePolicy;)V
+	public final fun setExtras (Lcrow/image/Extras;)V
+	public final fun setMemoryCacheKey (Ljava/lang/String;)V
+	public final fun setMemoryCachePolicy (Lcrow/image/CachePolicy;)V
+	public final fun setNetworkCachePolicy (Lcrow/image/CachePolicy;)V
+	public final fun transformations (Ljava/util/List;)Lcrow/image/ImageRequest$Builder;
+	public final fun transformations ([Lcrow/image/Transformation;)Lcrow/image/ImageRequest$Builder;
+}
+
+public final class crow/image/ImageRequestKt {
+	public static final fun ImageRequest (Ljava/lang/Object;Lkotlin/jvm/functions/Function1;)Lcrow/image/ImageRequest;
+	public static synthetic fun ImageRequest$default (Ljava/lang/Object;Lkotlin/jvm/functions/Function1;ILjava/lang/Object;)Lcrow/image/ImageRequest;
+}
+
+public abstract interface class crow/image/ImageSource : java/lang/AutoCloseable {
+	public fun close ()V
+	public abstract fun getDiskCacheKey ()Ljava/lang/String;
+	public abstract fun getFilePathOrNull ()Ljava/lang/String;
+	public abstract fun readBytes ()[B
+}
+
+public final class crow/image/ImageSource$DefaultImpls {
+	public static fun close (Lcrow/image/ImageSource;)V
+}
+
+public final class crow/image/JvmHttpTransport : crow/image/HttpTransport {
+	public fun <init> ()V
+	public fun <init> (II)V
+	public synthetic fun <init> (IIILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public fun execute (Ljava/lang/String;Ljava/util/Map;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+}
+
+public abstract interface class crow/image/Keyer {
+	public abstract fun key (Ljava/lang/Object;Lcrow/image/DecodeOptions;)Ljava/lang/String;
+}
+
+public abstract interface class crow/image/Mapper {
+	public abstract fun map (Ljava/lang/Object;Lcrow/image/DecodeOptions;)Ljava/lang/Object;
+}
+
+public abstract interface class crow/image/PipelineContext {
+	public abstract fun getComponents ()Lcrow/image/ComponentRegistry;
+	public abstract fun getDiskCache ()Lcrow/image/DiskCache;
+}
+
+public final class crow/image/PlatformFsKt {
+	public static final fun FileDiskCache (Ljava/io/File;J)Lcrow/image/FileDiskCache;
+}
+
+public final class crow/image/SourceFetchResult : crow/image/FetchResult {
+	public fun <init> (Lcrow/image/ImageSource;Ljava/lang/String;Lcrow/image/DataSource;)V
+	public synthetic fun <init> (Lcrow/image/ImageSource;Ljava/lang/String;Lcrow/image/DataSource;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()Lcrow/image/ImageSource;
+	public final fun component2 ()Ljava/lang/String;
+	public final fun component3 ()Lcrow/image/DataSource;
+	public final fun copy (Lcrow/image/ImageSource;Ljava/lang/String;Lcrow/image/DataSource;)Lcrow/image/SourceFetchResult;
+	public static synthetic fun copy$default (Lcrow/image/SourceFetchResult;Lcrow/image/ImageSource;Ljava/lang/String;Lcrow/image/DataSource;ILjava/lang/Object;)Lcrow/image/SourceFetchResult;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun getDataSource ()Lcrow/image/DataSource;
+	public final fun getMimeType ()Ljava/lang/String;
+	public final fun getSource ()Lcrow/image/ImageSource;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class crow/image/StreamImageSource : crow/image/ImageSource {
+	public fun <init> (Lkotlin/jvm/functions/Function0;Ljava/lang/String;Lkotlin/jvm/functions/Function0;)V
+	public synthetic fun <init> (Lkotlin/jvm/functions/Function0;Ljava/lang/String;Lkotlin/jvm/functions/Function0;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public fun close ()V
+	public fun getDiskCacheKey ()Ljava/lang/String;
+	public fun getFilePathOrNull ()Ljava/lang/String;
+	public fun readBytes ()[B
+}
+
+public abstract interface class crow/image/Transformation {
+	public abstract fun getCacheKey ()Ljava/lang/String;
+	public abstract fun transform (Ljava/lang/Object;IILkotlin/coroutines/Continuation;)Ljava/lang/Object;
+}
+
+public abstract interface class crow/image/WeakRef {
+	public abstract fun get ()Ljava/lang/Object;
+}
+

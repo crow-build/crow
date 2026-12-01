@@ -1,0 +1,285 @@
+---
+title: "Lists, grids and pagers"
+description: "Render virtualized lists, grids, reverse layouts, and paged carousels with LazyColumn, LazyRow, LazyVerticalGrid, and Pagers."
+---
+
+By the end of this guide, you will be able to render virtualized lists and grids with `LazyColumn`, `LazyRow`, and `LazyVerticalGrid`, mix sections with pinned and sticky headers, keep chat feeds anchored to the bottom, and build swipeable carousels with `HorizontalPager` and `VerticalPager`.
+
+## Virtualized lists with `LazyColumn` and `LazyRow`
+
+[`LazyColumn`](/api/crow-ui/crow.ui/-lazy-column.html) and [`LazyRow`](/api/crow-ui/crow.ui/-lazy-row.html) mount only visible and near-viewport items. Each mounted item gets its own child owner (see [Effects and ownership](/docs/concepts/effects)): effects pause when an item scrolls off screen and dispose when it leaves the retained window.
+
+Two rules apply to every lazy container:
+
+1. **Bind the main axis.** `LazyColumn` and `LazyVerticalGrid` require bounded height (`fillMaxSize()`, `weight(1f)`, or `height(...)`). `LazyRow` requires bounded width (`fillMaxWidth()`, `weight(1f)`, or `width(...)`).
+2. **Pass a stable `key`.** Keys identify items across updates so kept rows update in place without remounting and insertions above the viewport preserve scroll position. Duplicate keys throw `IllegalArgumentException`.
+
+### Homogeneous lists
+
+When every row renders the same item type, pass `items` and `key` directly:
+
+```kotlin title="ContactList.kt"
+import crow.runtime.Ui // hide
+import crow.ui.* // hide
+
+data class Contact(val id: String, val name: String, val online: Boolean) // hide
+
+@Ui
+fun ContactList(contacts: List<Contact>, onSelect: (String) -> Unit) {
+    val listState = LazyListState()
+    LazyColumn(
+        items = contacts,
+        key = { it.id },
+        modifier = Modifier.fillMaxSize(),
+        state = listState,
+        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+    ) { contact ->
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable { onSelect(contact.id) }
+                .padding(vertical = 12.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(contact.name, fontSize = 16.sp)
+            Text(
+                text = if (contact.online) "Online" else "Away",
+                fontSize = 12.sp,
+                color = if (contact.online) 0xFF15803D.toInt() else 0xFF6B7280.toInt(),
+            )
+        }
+    }
+}
+```
+
+### Heterogeneous lists with `LazyListScope`
+
+Use the DSL overload when a list mixes banners, sections, pinned headers, sticky headers, and an empty state. Reactive signal reads inside the builder block are tracked automatically; kept keys stay mounted across updates.
+
+- `pinnedHeader(key)` stays anchored at the start of the viewport above scrolling content and exposes `PinnedHeaderScope` (`isScrolled`, `firstVisibleItemIndex`, `firstVisibleItemScrollOffset`).
+- `stickyHeader(key)` scrolls in flow until it reaches the viewport start (below any `pinnedHeader`), pins in the layer phase, and exposes `StickyHeaderScope` (`isPinned`, `pushProgress` in `0f..1f`). At most one live instance of a sticky header is ever mounted at a time.
+- `item(key)`, `items(items, key)`, `itemsIndexed(items, key)`, and `items(count, key)` emit scrollable items.
+- `empty { ... }` renders when there are zero scrollable items or sticky headers (pinned headers stay visible).
+
+```kotlin title="GroupedFeed.kt"
+import crow.runtime.Ui // hide
+import crow.ui.* // hide
+
+data class Entry(val id: String, val title: String) // hide
+
+@Ui
+fun GroupedFeed(pinnedTitle: String, recent: List<Entry>, older: List<Entry>) {
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(bottom = 24.dp),
+    ) {
+        pinnedHeader(key = "toolbar") {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(if (isScrolled) 0xFFE5E7EB.toInt() else 0xFFFAFAFA.toInt())
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
+            ) {
+                Text(pinnedTitle, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
+            }
+        }
+        if (recent.isNotEmpty()) {
+            stickyHeader(key = "header-recent") {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(if (isPinned) 0xFFF3F4F6.toInt() else 0xFFFFFFFF.toInt())
+                        .padding(horizontal = 16.dp, vertical = 8.dp),
+                ) {
+                    Text("Recent", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                }
+            }
+            items(recent, key = { it.id }) { entry ->
+                Text(entry.title, modifier = Modifier.fillMaxWidth().padding(16.dp))
+            }
+        }
+        if (older.isNotEmpty()) {
+            stickyHeader(key = "header-older") {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(0xFFFFFFFF.toInt())
+                        .padding(horizontal = 16.dp, vertical = 8.dp),
+                ) {
+                    Text("Earlier", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                }
+            }
+            items(older, key = { it.id }) { entry ->
+                Text(entry.title, modifier = Modifier.fillMaxWidth().padding(16.dp))
+            }
+        }
+        empty {
+            Box(Modifier.fillMaxWidth().padding(32.dp), contentAlignment = Alignment.Center) {
+                Text("Nothing here yet", color = 0xFF6B7280.toInt())
+            }
+        }
+    }
+}
+```
+
+## Grids with `LazyVerticalGrid`
+
+[`LazyVerticalGrid`](/api/crow-ui/crow.ui/-lazy-vertical-grid.html) arranges items into a fixed number of equal-width columns with configurable `horizontalSpacing` and `verticalSpacing`. Each row matches the height of its tallest item.
+
+```kotlin title="PhotoGrid.kt"
+import crow.runtime.Ui // hide
+import crow.ui.* // hide
+
+data class Tile(val id: String, val label: String, val color: Int) // hide
+
+@Ui
+fun PhotoGrid(tiles: List<Tile>) {
+    val gridState = LazyGridState()
+    LazyVerticalGrid(
+        items = tiles,
+        columns = 2,
+        key = { it.id },
+        modifier = Modifier.fillMaxSize(),
+        horizontalSpacing = 12.dp,
+        verticalSpacing = 12.dp,
+        state = gridState,
+        contentPadding = PaddingValues(16.dp),
+    ) { tile ->
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .aspectRatio(1f)
+                .background(tile.color, RoundedCornerShape(12.dp))
+                .padding(12.dp),
+            contentAlignment = Alignment.BottomStart,
+        ) {
+            Text(tile.label, color = 0xFFFFFFFF.toInt(), fontWeight = FontWeight.Medium)
+        }
+    }
+}
+```
+
+## Controlling scroll position and chat lists
+
+[`LazyListState`](/api/crow-ui/crow.ui/-lazy-list-state/index.html) (and [`LazyGridState`](/api/crow-ui/crow.ui/-lazy-grid-state/index.html)) expose immediate-lane tracked properties so floating buttons or headers react in the layer phase without re-measuring the list:
+
+- `firstVisibleItemIndex`, `firstVisibleItemScrollOffset`
+- `canScrollBackward`, `canScrollForward`, `isAtEnd`, `isScrollAnimationRunning`
+- `layoutInfo` (`visibleItems`, `totalItemsCount`, `viewportStartOffset`, `viewportEndOffset`)
+- `scrollToItem(index, offset = 0)`, `animateScrollToItem(index, offset = 0, spring = Spring.Default)`, and `scrollToEnd(animate = false, spring = Spring.Default)`
+
+For chat transcripts or streaming logs, pair `LazyColumn` with [`StickToBottomState`](/api/crow-ui/crow.ui/-stick-to-bottom-state/index.html) and [`Modifier.stickToBottom`](/api/crow-ui/crow.ui/stick-to-bottom.html). While `isStuck` is `true`, newly appended messages, last-item height growth during streaming, and keyboard opens keep the list pinned to the bottom. Scrolling up immediately releases `isStuck`; scrolling back within `thresholdPx` or calling `jumpToBottom()` re-engages it.
+
+If your data is ordered newest-first (index `0` at the bottom), pass `reverseLayout = true` to both `LazyColumn` and `StickToBottomState`.
+
+```kotlin title="StreamingChatList.kt"
+import crow.runtime.Ui // hide
+import crow.ui.* // hide
+
+data class Message(val id: String, val text: String) // hide
+
+@Ui
+fun StreamingChatList(messages: List<Message>) {
+    val listState = LazyListState()
+    val stick = StickToBottomState(listState)
+
+    Box(Modifier.fillMaxSize()) {
+        LazyColumn(
+            items = messages,
+            key = { it.id },
+            modifier = Modifier.fillMaxSize().stickToBottom(stick),
+            state = listState,
+            contentPadding = PaddingValues(16.dp),
+        ) { message ->
+            Text(message.text, modifier = Modifier.padding(vertical = 6.dp))
+        }
+        if (!stick.isStuck) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(bottom = 16.dp)
+                    .background(0xFF111827.toInt(), RoundedCornerShape(12.dp))
+                    .clickable { stick.jumpToBottom() }
+                    .padding(horizontal = 14.dp, vertical = 8.dp),
+            ) {
+                Text("Jump to latest", color = 0xFFFFFFFF.toInt(), fontSize = 13.sp)
+            }
+        }
+    }
+}
+```
+
+## Item animations and drag-to-reorder
+
+- Add `Modifier.animateItem()` inside a `LazyColumn` or `LazyRow` item to animate newly inserted items (layer fade and scale) and sibling position changes (via `Modifier.animateBounds`) without triggering entrance animations on initial render or ordinary scrolling.
+- Use `ReorderableState(orientation = Orientation.Vertical) { fromKey, toKey -> ... }` with `Modifier.reorderableItem(state, key)` for drag-to-reorder lists. It also registers TalkBack `"Move earlier"` and `"Move later"` custom actions automatically.
+
+## Pagers with `HorizontalPager` and `VerticalPager`
+
+[`HorizontalPager`](/api/crow-ui/crow.ui/-horizontal-pager.html) and [`VerticalPager`](/api/crow-ui/crow.ui/-vertical-pager.html) lazily mount visible pages plus `beyondViewportPageCount` neighbors (`1` by default) and snap with velocity-continuous `crow-motion` springs.
+
+Inside `pageContent`, [`PagerPageScope`](/api/crow-ui/crow.ui/-pager-page-scope/index.html) provides immediate-lane drag metrics (`page`, `pageOffset`, `absoluteOffset`, `pageProgress`) and layer-phase modifiers that run with zero relayout per frame:
+
+- `Modifier.pagerScale(minScale, minAlpha)`
+- `Modifier.pagerParallax(factor)`
+- `Modifier.pagerDepth(minScale, minAlpha)`
+- `Modifier.pagerTilt(maxDegrees, pivotY)`
+- `Modifier.pagerTransition { pageOffset -> ... }`
+
+```kotlin title="HeroCarousel.kt"
+import crow.runtime.Ui // hide
+import crow.signals.getValue // hide
+import crow.signals.provideDelegate // hide
+import crow.ui.* // hide
+
+data class Slide(val id: String, val title: String, val accent: Int) // hide
+
+@Ui
+fun HeroCarousel(slides: List<Slide>) {
+    val pagerState = PagerState(initialPage = 0) { slides.size }
+
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        HorizontalPager(
+            state = pagerState,
+            modifier = Modifier.fillMaxWidth().height(220.dp),
+            contentPadding = PaddingValues(horizontal = 32.dp),
+            pageSpacing = 12.dp,
+            key = { slides[it].id },
+        ) { page ->
+            val slide by { slides[page] }
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .pagerScale(minScale = 0.92f, minAlpha = 0.7f)
+                    .background(slide.accent, RoundedCornerShape(16.dp))
+                    .padding(20.dp),
+                contentAlignment = Alignment.BottomStart,
+            ) {
+                Text(
+                    text = slide.title,
+                    color = 0xFFFFFFFF.toInt(),
+                    fontSize = 20.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.pagerParallax(0.2f),
+                )
+            }
+        }
+        Text(
+            text = "Page ${pagerState.currentPage + 1} of ${pagerState.pageCount}",
+            modifier = Modifier.align(Alignment.CenterHorizontally),
+            fontSize = 13.sp,
+        )
+    }
+}
+```
+
+Use [`PagerState`](/api/crow-ui/crow.ui/-pager-state/index.html) methods `scrollToPage(page)` and `animateScrollToPage(page)` to drive the pager programmatically, `indicatorProgress(page)` and `interpolateColor { page -> argb }` to synchronize indicators and backgrounds with the user's drag, and `backPreview(targetPage)` with `onBack` for predictive-back scrubbing to a home page.
+
+## Next
+
+- Render styled text, clickable links, and keyboard-driven inputs in [Text and input](/docs/ui/text-and-input).
+- Load and cache remote images inside list rows in [Images](/docs/ui/images).

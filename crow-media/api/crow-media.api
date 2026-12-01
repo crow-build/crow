@@ -1,0 +1,422 @@
+public final class crow/media/Chapter {
+	public fun <init> (Ljava/lang/String;Ljava/lang/String;JJ)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun component2 ()Ljava/lang/String;
+	public final fun component3 ()J
+	public final fun component4 ()J
+	public final fun copy (Ljava/lang/String;Ljava/lang/String;JJ)Lcrow/media/Chapter;
+	public static synthetic fun copy$default (Lcrow/media/Chapter;Ljava/lang/String;Ljava/lang/String;JJILjava/lang/Object;)Lcrow/media/Chapter;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getEndMs ()J
+	public final fun getId ()Ljava/lang/String;
+	public final fun getStartMs ()J
+	public final fun getTitle ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class crow/media/CrowMediaRuntime : java/lang/AutoCloseable {
+	public fun <init> (Lkotlin/jvm/functions/Function1;)V
+	public fun close ()V
+	public final fun get (Ljava/lang/String;)Lcrow/media/CrowPlayer;
+	public final fun getActiveKey ()Lcrow/signals/Read;
+	public final fun getActivePlayer ()Lcrow/signals/Read;
+	public final fun getOrCreate (Ljava/lang/String;Z)Lcrow/media/CrowPlayer;
+	public static synthetic fun getOrCreate$default (Lcrow/media/CrowMediaRuntime;Ljava/lang/String;ZILjava/lang/Object;)Lcrow/media/CrowPlayer;
+	public final fun keys ()Ljava/util/Set;
+	public final fun put (Ljava/lang/String;Lcrow/media/CrowPlayer;Z)V
+	public static synthetic fun put$default (Lcrow/media/CrowMediaRuntime;Ljava/lang/String;Lcrow/media/CrowPlayer;ZILjava/lang/Object;)V
+	public final fun release (Ljava/lang/String;)V
+	public final fun setActive (Ljava/lang/String;)V
+}
+
+public abstract interface class crow/media/CrowPlayer {
+	public static final field Companion Lcrow/media/CrowPlayer$Companion;
+	public abstract fun getBufferedPositionMs ()Lcrow/signals/Read;
+	public abstract fun getChapters ()Lcrow/signals/Read;
+	public abstract fun getCues ()Lcrow/signals/Read;
+	public abstract fun getCurrentItem ()Lcrow/signals/Read;
+	public abstract fun getCurrentQueueIndex ()Lcrow/signals/Read;
+	public abstract fun getDurationMs ()Lcrow/signals/Read;
+	public abstract fun getPlaybackSpeed ()Lcrow/signals/Read;
+	public abstract fun getPlaybackState ()Lcrow/signals/Read;
+	public abstract fun getPositionMs ()Lcrow/signals/Read;
+	public abstract fun getQueue ()Lcrow/signals/Read;
+	public abstract fun getTracks ()Lcrow/signals/Read;
+	public abstract fun getVideoSize ()Lcrow/signals/Read;
+	public abstract fun getVolume ()Lcrow/signals/Read;
+	public abstract fun isMuted ()Lcrow/signals/Read;
+	public abstract fun isPlaying ()Lcrow/signals/Read;
+	public abstract fun pause ()V
+	public abstract fun play ()V
+	public abstract fun release ()V
+	public abstract fun seekBy (J)V
+	public abstract fun seekTo (J)V
+	public abstract fun selectTrack (Lcrow/media/TrackInfo;)V
+	public abstract fun setMediaItem (Lcrow/media/MediaItem;J)V
+	public static synthetic fun setMediaItem$default (Lcrow/media/CrowPlayer;Lcrow/media/MediaItem;JILjava/lang/Object;)V
+	public abstract fun setMuted (Z)V
+	public abstract fun setQueue (Ljava/util/List;IJ)V
+	public static synthetic fun setQueue$default (Lcrow/media/CrowPlayer;Ljava/util/List;IJILjava/lang/Object;)V
+	public abstract fun setSpeed (F)V
+	public abstract fun setVolume (F)V
+	public abstract fun skipToNext ()Z
+	public abstract fun skipToPrevious ()Z
+	public abstract fun togglePlayPause ()V
+}
+
+public final class crow/media/CrowPlayer$Companion {
+	public final fun create (Landroid/content/Context;Lcrow/signals/Owner;)Lcrow/media/CrowPlayer;
+	public static synthetic fun create$default (Lcrow/media/CrowPlayer$Companion;Landroid/content/Context;Lcrow/signals/Owner;ILjava/lang/Object;)Lcrow/media/CrowPlayer;
+}
+
+public final class crow/media/CrowPlayer$DefaultImpls {
+	public static synthetic fun setMediaItem$default (Lcrow/media/CrowPlayer;Lcrow/media/MediaItem;JILjava/lang/Object;)V
+	public static synthetic fun setQueue$default (Lcrow/media/CrowPlayer;Ljava/util/List;IJILjava/lang/Object;)V
+}
+
+public final class crow/media/CrowPlayerKt {
+	public static final fun currentChapter (Lcrow/media/CrowPlayer;)Lcrow/media/Chapter;
+}
+
+public final class crow/media/FullscreenVideoOverlayKt {
+	public static final fun FullscreenVideoOverlay (Ljava/lang/Object;Lcrow/media/CrowPlayer;Lkotlin/jvm/functions/Function0;ZLcrow/media/VideoSurfaceType;Lcrow/runtime/OrientationLock;Lcrow/media/VideoGestureState;Lcrow/media/SubtitleStyle;Lkotlin/jvm/functions/Function2;Lcrow/signals/BooleanProp;Lcrow/runtime/UiScope;)V
+	public static synthetic fun FullscreenVideoOverlay$default (Ljava/lang/Object;Lcrow/media/CrowPlayer;Lkotlin/jvm/functions/Function0;ZLcrow/media/VideoSurfaceType;Lcrow/runtime/OrientationLock;Lcrow/media/VideoGestureState;Lcrow/media/SubtitleStyle;Lkotlin/jvm/functions/Function2;Lcrow/signals/BooleanProp;Lcrow/runtime/UiScope;ILjava/lang/Object;)V
+}
+
+public final class crow/media/MediaError {
+	public fun <init> (ILjava/lang/String;ZLjava/lang/Throwable;)V
+	public synthetic fun <init> (ILjava/lang/String;ZLjava/lang/Throwable;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()I
+	public final fun component2 ()Ljava/lang/String;
+	public final fun component3 ()Z
+	public final fun component4 ()Ljava/lang/Throwable;
+	public final fun copy (ILjava/lang/String;ZLjava/lang/Throwable;)Lcrow/media/MediaError;
+	public static synthetic fun copy$default (Lcrow/media/MediaError;ILjava/lang/String;ZLjava/lang/Throwable;ILjava/lang/Object;)Lcrow/media/MediaError;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getCause ()Ljava/lang/Throwable;
+	public final fun getCode ()I
+	public final fun getMessage ()Ljava/lang/String;
+	public fun hashCode ()I
+	public final fun isRecoverable ()Z
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class crow/media/MediaItem {
+	public fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;JLjava/lang/String;Ljava/util/Map;)V
+	public synthetic fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;JLjava/lang/String;Ljava/util/Map;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun component2 ()Ljava/lang/String;
+	public final fun component3 ()Ljava/lang/String;
+	public final fun component4 ()Ljava/lang/String;
+	public final fun component5 ()Ljava/lang/String;
+	public final fun component6 ()J
+	public final fun component7 ()Ljava/lang/String;
+	public final fun component8 ()Ljava/util/Map;
+	public final fun copy (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;JLjava/lang/String;Ljava/util/Map;)Lcrow/media/MediaItem;
+	public static synthetic fun copy$default (Lcrow/media/MediaItem;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;JLjava/lang/String;Ljava/util/Map;ILjava/lang/Object;)Lcrow/media/MediaItem;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getArtworkUri ()Ljava/lang/String;
+	public final fun getDurationMs ()J
+	public final fun getExtras ()Ljava/util/Map;
+	public final fun getId ()Ljava/lang/String;
+	public final fun getMimeType ()Ljava/lang/String;
+	public final fun getSubtitle ()Ljava/lang/String;
+	public final fun getTitle ()Ljava/lang/String;
+	public final fun getUri ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class crow/media/MediaModelsKt {
+	public static final fun formatMediaTime (J)Ljava/lang/String;
+	public static final fun snapToChapter (JLjava/util/List;J)Lkotlin/Pair;
+	public static synthetic fun snapToChapter$default (JLjava/util/List;JILjava/lang/Object;)Lkotlin/Pair;
+}
+
+public final class crow/media/MediaRuntimeKt {
+	public static final fun getMediaProcessKey ()Lcrow/runtime/ProcessKey;
+	public static final fun rememberMediaPlayer (Ljava/lang/String;ZLcrow/runtime/UiScope;)Lcrow/media/CrowPlayer;
+	public static synthetic fun rememberMediaPlayer$default (Ljava/lang/String;ZLcrow/runtime/UiScope;ILjava/lang/Object;)Lcrow/media/CrowPlayer;
+}
+
+public abstract class crow/media/PlaybackState {
+}
+
+public final class crow/media/PlaybackState$Buffering : crow/media/PlaybackState {
+	public static final field INSTANCE Lcrow/media/PlaybackState$Buffering;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class crow/media/PlaybackState$Ended : crow/media/PlaybackState {
+	public static final field INSTANCE Lcrow/media/PlaybackState$Ended;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class crow/media/PlaybackState$Error : crow/media/PlaybackState {
+	public fun <init> (Lcrow/media/MediaError;)V
+	public final fun component1 ()Lcrow/media/MediaError;
+	public final fun copy (Lcrow/media/MediaError;)Lcrow/media/PlaybackState$Error;
+	public static synthetic fun copy$default (Lcrow/media/PlaybackState$Error;Lcrow/media/MediaError;ILjava/lang/Object;)Lcrow/media/PlaybackState$Error;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getError ()Lcrow/media/MediaError;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class crow/media/PlaybackState$Idle : crow/media/PlaybackState {
+	public static final field INSTANCE Lcrow/media/PlaybackState$Idle;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class crow/media/PlaybackState$Ready : crow/media/PlaybackState {
+	public static final field INSTANCE Lcrow/media/PlaybackState$Ready;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class crow/media/PlayerControlsKt {
+	public static final fun PlayerControlsOverlay (Lcrow/media/CrowPlayer;Lcrow/media/PlayerControlsScope;Lkotlin/jvm/functions/Function0;ZLkotlin/jvm/functions/Function2;Lcrow/runtime/UiScope;)V
+	public static synthetic fun PlayerControlsOverlay$default (Lcrow/media/CrowPlayer;Lcrow/media/PlayerControlsScope;Lkotlin/jvm/functions/Function0;ZLkotlin/jvm/functions/Function2;Lcrow/runtime/UiScope;ILjava/lang/Object;)V
+	public static final fun getLocalPlayerControls ()Lcrow/signals/Context;
+	public static final fun rememberPlayerControlsScope (Lcrow/media/CrowPlayer;Lkotlin/jvm/functions/Function0;ZLcrow/media/VideoContentScale;ZLcrow/runtime/UiScope;)Lcrow/media/PlayerControlsScope;
+	public static synthetic fun rememberPlayerControlsScope$default (Lcrow/media/CrowPlayer;Lkotlin/jvm/functions/Function0;ZLcrow/media/VideoContentScale;ZLcrow/runtime/UiScope;ILjava/lang/Object;)Lcrow/media/PlayerControlsScope;
+}
+
+public final class crow/media/PlayerControlsScope {
+	public fun <init> (Lcrow/media/CrowPlayer;Lcrow/signals/Read;Lkotlin/jvm/functions/Function0;Lkotlin/jvm/functions/Function0;ZLcrow/media/VideoContentScale;Z)V
+	public synthetic fun <init> (Lcrow/media/CrowPlayer;Lcrow/signals/Read;Lkotlin/jvm/functions/Function0;Lkotlin/jvm/functions/Function0;ZLcrow/media/VideoContentScale;ZILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun beginScrub (J)V
+	public static synthetic fun beginScrub$default (Lcrow/media/PlayerControlsScope;JILjava/lang/Object;)V
+	public final fun cancelScrub ()V
+	public final fun commitScrub ()V
+	public final fun enterPictureInPicture ()Z
+	public final fun getActiveChapter ()Lcrow/signals/Read;
+	public final fun getBufferedFraction ()Lcrow/signals/Read;
+	public final fun getContentScale ()Lcrow/signals/Read;
+	public final fun getDisplayPositionMs ()Lcrow/signals/Read;
+	public final fun getPlayer ()Lcrow/media/CrowPlayer;
+	public final fun getProgressFraction ()Lcrow/signals/Read;
+	public final fun getScrubPositionMs ()Lcrow/signals/Read;
+	public final fun getSnappedChapter ()Lcrow/signals/Read;
+	public final fun hideControls ()V
+	public final fun isControlsVisible ()Lcrow/signals/Read;
+	public final fun isFullscreen ()Lcrow/signals/Read;
+	public final fun isInPictureInPicture ()Lcrow/signals/Read;
+	public final fun isScrubbing ()Lcrow/signals/Read;
+	public final fun setContentScale (Lcrow/media/VideoContentScale;)V
+	public final fun setFullscreen (Z)V
+	public final fun showControls ()V
+	public final fun toggleContentScale ()V
+	public final fun toggleControls ()V
+	public final fun toggleFullscreen ()V
+	public final fun updateScrub (JZJ)V
+	public static synthetic fun updateScrub$default (Lcrow/media/PlayerControlsScope;JZJILjava/lang/Object;)V
+}
+
+public final class crow/media/SubtitleCue {
+	public fun <init> (Ljava/lang/String;JJLjava/lang/Float;Ljava/lang/Float;)V
+	public synthetic fun <init> (Ljava/lang/String;JJLjava/lang/Float;Ljava/lang/Float;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun component2 ()J
+	public final fun component3 ()J
+	public final fun component4 ()Ljava/lang/Float;
+	public final fun component5 ()Ljava/lang/Float;
+	public final fun copy (Ljava/lang/String;JJLjava/lang/Float;Ljava/lang/Float;)Lcrow/media/SubtitleCue;
+	public static synthetic fun copy$default (Lcrow/media/SubtitleCue;Ljava/lang/String;JJLjava/lang/Float;Ljava/lang/Float;ILjava/lang/Object;)Lcrow/media/SubtitleCue;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getEndMs ()J
+	public final fun getLineFraction ()Ljava/lang/Float;
+	public final fun getPositionFraction ()Ljava/lang/Float;
+	public final fun getStartMs ()J
+	public final fun getText ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class crow/media/SubtitleOverlayKt {
+	public static final fun SubtitleOverlay (Lcrow/media/CrowPlayer;Lcrow/ui/Modifier;Lcrow/media/SubtitleStyle;Lcrow/runtime/UiScope;)V
+	public static synthetic fun SubtitleOverlay$default (Lcrow/media/CrowPlayer;Lcrow/ui/Modifier;Lcrow/media/SubtitleStyle;Lcrow/runtime/UiScope;ILjava/lang/Object;)V
+}
+
+public final class crow/media/SubtitleStyle {
+	public fun <init> ()V
+	public synthetic fun <init> (FIIFFFFFILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public synthetic fun <init> (FIIFFFFFLkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1-MuMBVDs ()F
+	public final fun component2 ()I
+	public final fun component3 ()I
+	public final fun component4-r2nrmko ()F
+	public final fun component5-r2nrmko ()F
+	public final fun component6-r2nrmko ()F
+	public final fun component7-r2nrmko ()F
+	public final fun component8-r2nrmko ()F
+	public final fun copy-BDDqfFE (FIIFFFFF)Lcrow/media/SubtitleStyle;
+	public static synthetic fun copy-BDDqfFE$default (Lcrow/media/SubtitleStyle;FIIFFFFFILjava/lang/Object;)Lcrow/media/SubtitleStyle;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getBackgroundColor ()I
+	public final fun getBottomMargin-r2nrmko ()F
+	public final fun getCornerRadius-r2nrmko ()F
+	public final fun getFontSize-MuMBVDs ()F
+	public final fun getHorizontalMargin-r2nrmko ()F
+	public final fun getHorizontalPadding-r2nrmko ()F
+	public final fun getTextColor ()I
+	public final fun getVerticalPadding-r2nrmko ()F
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class crow/media/TestCrowPlayer : crow/media/CrowPlayer {
+	public fun <init> ()V
+	public fun <init> (Lcrow/media/MediaItem;Lcrow/media/VideoSize;)V
+	public synthetic fun <init> (Lcrow/media/MediaItem;Lcrow/media/VideoSize;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun advanceBy (J)V
+	public final fun emitError (ILjava/lang/String;Z)V
+	public final fun emitError (Lcrow/media/MediaError;)V
+	public static synthetic fun emitError$default (Lcrow/media/TestCrowPlayer;ILjava/lang/String;ZILjava/lang/Object;)V
+	public fun getBufferedPositionMs ()Lcrow/signals/Read;
+	public fun getChapters ()Lcrow/signals/Read;
+	public fun getCues ()Lcrow/signals/Read;
+	public fun getCurrentItem ()Lcrow/signals/Read;
+	public fun getCurrentQueueIndex ()Lcrow/signals/Read;
+	public fun getDurationMs ()Lcrow/signals/Read;
+	public fun getPlaybackSpeed ()Lcrow/signals/Read;
+	public fun getPlaybackState ()Lcrow/signals/Read;
+	public fun getPositionMs ()Lcrow/signals/Read;
+	public fun getQueue ()Lcrow/signals/Read;
+	public fun getTracks ()Lcrow/signals/Read;
+	public fun getVideoSize ()Lcrow/signals/Read;
+	public fun getVolume ()Lcrow/signals/Read;
+	public fun isMuted ()Lcrow/signals/Read;
+	public fun isPlaying ()Lcrow/signals/Read;
+	public final fun isReleased ()Z
+	public fun pause ()V
+	public fun play ()V
+	public fun release ()V
+	public fun seekBy (J)V
+	public fun seekTo (J)V
+	public fun selectTrack (Lcrow/media/TrackInfo;)V
+	public final fun setBufferedPositionMs (J)V
+	public final fun setChapters (Ljava/util/List;)V
+	public final fun setCues (Ljava/util/List;)V
+	public final fun setDurationMs (J)V
+	public fun setMediaItem (Lcrow/media/MediaItem;J)V
+	public fun setMuted (Z)V
+	public final fun setPlaybackState (Lcrow/media/PlaybackState;)V
+	public fun setQueue (Ljava/util/List;IJ)V
+	public fun setSpeed (F)V
+	public final fun setTracks (Ljava/util/List;)V
+	public final fun setVideoSize (Lcrow/media/VideoSize;)V
+	public fun setVolume (F)V
+	public fun skipToNext ()Z
+	public fun skipToPrevious ()Z
+	public fun togglePlayPause ()V
+}
+
+public final class crow/media/TrackInfo {
+	public fun <init> (Ljava/lang/String;Lcrow/media/TrackType;Ljava/lang/String;Ljava/lang/String;ZIII)V
+	public synthetic fun <init> (Ljava/lang/String;Lcrow/media/TrackType;Ljava/lang/String;Ljava/lang/String;ZIIIILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun component2 ()Lcrow/media/TrackType;
+	public final fun component3 ()Ljava/lang/String;
+	public final fun component4 ()Ljava/lang/String;
+	public final fun component5 ()Z
+	public final fun component6 ()I
+	public final fun component7 ()I
+	public final fun component8 ()I
+	public final fun copy (Ljava/lang/String;Lcrow/media/TrackType;Ljava/lang/String;Ljava/lang/String;ZIII)Lcrow/media/TrackInfo;
+	public static synthetic fun copy$default (Lcrow/media/TrackInfo;Ljava/lang/String;Lcrow/media/TrackType;Ljava/lang/String;Ljava/lang/String;ZIIIILjava/lang/Object;)Lcrow/media/TrackInfo;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getBitrate ()I
+	public final fun getHeight ()I
+	public final fun getId ()Ljava/lang/String;
+	public final fun getLabel ()Ljava/lang/String;
+	public final fun getLanguage ()Ljava/lang/String;
+	public final fun getSelected ()Z
+	public final fun getType ()Lcrow/media/TrackType;
+	public final fun getWidth ()I
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class crow/media/TrackType : java/lang/Enum {
+	public static final field Audio Lcrow/media/TrackType;
+	public static final field Text Lcrow/media/TrackType;
+	public static final field Video Lcrow/media/TrackType;
+	public static fun getEntries ()Lkotlin/enums/EnumEntries;
+	public static fun valueOf (Ljava/lang/String;)Lcrow/media/TrackType;
+	public static fun values ()[Lcrow/media/TrackType;
+}
+
+public final class crow/media/VideoContentScale : java/lang/Enum {
+	public static final field Crop Lcrow/media/VideoContentScale;
+	public static final field Fit Lcrow/media/VideoContentScale;
+	public static fun getEntries ()Lkotlin/enums/EnumEntries;
+	public static fun valueOf (Ljava/lang/String;)Lcrow/media/VideoContentScale;
+	public static fun values ()[Lcrow/media/VideoContentScale;
+}
+
+public final class crow/media/VideoGestureState {
+	public fun <init> ()V
+	public fun <init> (Lcrow/media/VideoContentScale;F)V
+	public synthetic fun <init> (Lcrow/media/VideoContentScale;FILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun applyPinchScale (F)Lcrow/media/VideoContentScale;
+	public final fun getBrightness ()Lcrow/signals/Read;
+	public final fun getContentScale ()Lcrow/signals/Read;
+	public final fun getLastSeekDeltaMs ()Lcrow/signals/Read;
+	public final fun getScrubPreviewMs ()Lcrow/signals/Read;
+	public final fun getSnappedChapter ()Lcrow/signals/Read;
+	public final fun isScrubbing ()Lcrow/signals/Read;
+	public final fun setBrightness (F)V
+	public final fun toggleContentScale ()Lcrow/media/VideoContentScale;
+}
+
+public final class crow/media/VideoGesturesKt {
+	public static final fun VideoGestures-ZwUjHZI (Lcrow/media/CrowPlayer;Lcrow/ui/Modifier;Lcrow/media/VideoGestureState;JZZJJLkotlin/jvm/functions/Function0;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;Lcrow/runtime/UiScope;)V
+	public static synthetic fun VideoGestures-ZwUjHZI$default (Lcrow/media/CrowPlayer;Lcrow/ui/Modifier;Lcrow/media/VideoGestureState;JZZJJLkotlin/jvm/functions/Function0;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;Lcrow/runtime/UiScope;ILjava/lang/Object;)V
+}
+
+public final class crow/media/VideoSize {
+	public static final field Companion Lcrow/media/VideoSize$Companion;
+	public fun <init> ()V
+	public fun <init> (IIF)V
+	public synthetic fun <init> (IIFILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()I
+	public final fun component2 ()I
+	public final fun component3 ()F
+	public final fun copy (IIF)Lcrow/media/VideoSize;
+	public static synthetic fun copy$default (Lcrow/media/VideoSize;IIFILjava/lang/Object;)Lcrow/media/VideoSize;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getAspectRatio ()F
+	public final fun getHeight ()I
+	public final fun getPixelWidthHeightRatio ()F
+	public final fun getWidth ()I
+	public fun hashCode ()I
+	public final fun isValid ()Z
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class crow/media/VideoSize$Companion {
+	public final fun getZero ()Lcrow/media/VideoSize;
+}
+
+public final class crow/media/VideoSurfaceKt {
+	public static final fun VideoSurface (Lcrow/media/CrowPlayer;Lcrow/ui/Modifier;Lcrow/media/VideoSurfaceType;Lcrow/media/VideoContentScale;ZLcrow/signals/Prop;Lcrow/runtime/UiScope;)V
+	public static synthetic fun VideoSurface$default (Lcrow/media/CrowPlayer;Lcrow/ui/Modifier;Lcrow/media/VideoSurfaceType;Lcrow/media/VideoContentScale;ZLcrow/signals/Prop;Lcrow/runtime/UiScope;ILjava/lang/Object;)V
+}
+
+public final class crow/media/VideoSurfaceType : java/lang/Enum {
+	public static final field Surface Lcrow/media/VideoSurfaceType;
+	public static final field Texture Lcrow/media/VideoSurfaceType;
+	public static fun getEntries ()Lkotlin/enums/EnumEntries;
+	public static fun valueOf (Ljava/lang/String;)Lcrow/media/VideoSurfaceType;
+	public static fun values ()[Lcrow/media/VideoSurfaceType;
+}
+

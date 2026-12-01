@@ -1,0 +1,52 @@
+{
+  // Crow Interactive Showcase — single source of truth for Gradle + crow-build
+  "name": "crow-showcase",
+  "package": "crow.showcase",
+  "crow": {
+    "version": "0.1.0",
+    "jvmTarget": 17,
+    "routes": false
+  },
+  "android": {
+    "applicationId": "crow.showcase",
+    // The showcase opens dark in both system modes, so its splash and window are dark too.
+    "background": "#09090B",
+    "splash": {
+      "icon": "@drawable/crow_mark"
+    },
+    "minSdk": 26,
+    "targetSdk": 36,
+    "compileSdk": "37.2",
+    "versionCode": 1,
+    "versionName": "0.2.0",
+    "permissions": [
+      "android.permission.INTERNET",
+      "android.permission.ACCESS_NETWORK_STATE"
+    ],
+    // Demo state stays on this device (device transfer still runs with allowBackup off).
+    // It also keeps backup-rule generation under checkBuildParity.
+    "backup": {
+      "exclude": ["file:showcase.wal"]
+    }
+  },
+  "dependencies": {
+    "crow-ui": "bom",
+    "crow-lens": "bom",
+    "crow-material3": "bom",
+    "crow-symbols": "bom",
+    "crow-motion": "bom",
+    "crow-router": "bom",
+    "crow-query": "bom",
+    "crow-store": "bom",
+    "crow-state": "bom",
+    "crow-schema": "bom",
+    "crow-color": "bom",
+    "crow-image": "bom",
+    "crow-media": "bom",
+    "crow-guide": "bom",
+    "crow-inject": "bom"
+  },
+  "testDependencies": {
+    "crow-ui-test": "bom"
+  }
+}

@@ -1,0 +1,154 @@
+---
+title: "Accessibility"
+description: "Expose roles, labels, actions, and focus order to TalkBack using Modifier.semantics."
+---
+
+By the end of this guide, you will be able to annotate controls with `Modifier.semantics`, expose live labels, state descriptions, headings, live regions, custom actions, and adjustable ranges to TalkBack, hide decorative subtrees, enforce touch target sizes, and verify semantics in headless tests.
+
+## Semantic roles, labels, and merging
+
+Built-in interactive components (`ButtonBase`, `ToggleBase`, `SwitchBase`, `CheckboxBase`, `RadioButtonBase`, `SliderBase`, `TextField`, and `Modifier.clickable`) wire roles, enabled state, focusability, and click actions automatically. Clickable nodes also merge non-interactive descendant text and descriptions—so an icon-only button inherits its child `Icon`'s `contentDescription`—while nested clickables remain separate TalkBack targets.
+
+Dormant, hidden, and inert overlay subtrees are automatically excluded from the accessibility tree.
+
+Use [`Modifier.semantics`](/api/crow-ui/crow.ui/semantics.html) to describe custom components, group related text into one TalkBack announcement (`mergeDescendants = true`), or expose live state changes.
+
+- **Static vs. live properties:** Assignments (`contentDescription = "..."`, `stateDescription = "..."`, `hidden = true`, `checked = true`, `selected = true`) set static values once at mount. Lambda overloads (`contentDescription { ... }`, `stateDescription { ... }`, `hidden { ... }`, `checked { ... }`, `selected { ... }`) track reactive signals and notify accessibility services in place when values change.
+- **Shorthands:** [`Modifier.contentDescription(text)`](/api/crow-ui/crow.ui/content-description.html) accepts a live string prop; [`Modifier.semanticsRole(role)`](/api/crow-ui/crow.ui/semantics-role.html) assigns an `LNode.ROLE_*` constant (`ROLE_BUTTON`, `ROLE_CHECKBOX`, `ROLE_SWITCH`, `ROLE_RADIO`, `ROLE_TAB`, `ROLE_RADIO_GROUP`, `ROLE_PROGRESS`, `ROLE_SLIDER`, `ROLE_LINK`).
+
+```kotlin title="OrderSummaryRow.kt"
+import crow.runtime.Ui // hide
+import crow.signals.Read // hide
+import crow.ui.* // hide
+
+@Ui
+fun OrderSummaryRow(
+    orderId: String,
+    total: Read<String>,
+    paid: Read<Boolean>,
+    canArchive: Read<Boolean>,
+    onArchive: () -> Unit,
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .semantics(mergeDescendants = true) {
+                contentDescription { "Order $orderId, total ${total.value}" }
+                stateDescription { if (paid.value) "Paid" else "Pending" }
+                action("Archive", available = { canArchive.value }) {
+                    onArchive()
+                    true
+                }
+            }
+            .padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        Text("Order #$orderId", fontWeight = FontWeight.SemiBold)
+        Text(total.value)
+    }
+}
+```
+
+## Headings, live regions, and custom actions
+
+Inside [`SemanticsScope`](/api/crow-ui/crow.ui/-semantics-scope/index.html):
+
+- **`heading()`** marks a section title so TalkBack users can jump between headings.
+- **`liveRegion = LiveRegion.Polite`** announces text updates when TalkBack is idle (form validation messages, status banners); **`LiveRegion.Assertive`** interrupts current speech for urgent errors.
+- **`action(label, available) { ... }`** adds a custom action to TalkBack's actions menu and Switch Access. Pair swipe or drag gestures with custom actions so every gesture has a non-pointer equivalent. Standard helpers `expand(...)`, `collapse(...)`, and `dismiss(...)` map directly to Android's standard accessibility actions.
+- **`onLongClick(label) { ... }`** registers `ACTION_LONG_CLICK` with a spoken label.
+
+```kotlin title="SectionStatusHeader.kt"
+import crow.runtime.Ui // hide
+import crow.ui.* // hide
+
+@Ui
+fun SectionStatusHeader(title: String, errorMessage: String?) {
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text(
+            text = title,
+            fontSize = 18.sp,
+            fontWeight = FontWeight.SemiBold,
+            modifier = Modifier.semantics { heading() },
+        )
+        if (errorMessage != null) {
+            Text(
+                text = errorMessage,
+                color = 0xFFDC2626.toInt(),
+                modifier = Modifier.semantics { liveRegion = LiveRegion.Polite },
+            )
+        }
+    }
+}
+```
+
+## Hiding decorative UI and enforcing touch targets
+
+- **`Modifier.clearAndSetSemantics { }`** clears outer semantics, hides all descendants from TalkBack, and ignores later semantics modifiers in the chain. Pass an empty block to hide a decorative container completely, or provide a replacement description inside the block.
+- **`SemanticsScope.hidden = true` / `hidden { condition }`** removes a node and its subtree from TalkBack without affecting layout or drawing (for example, hiding a faded-out duplicate title in a collapsing app bar).
+- **[`Modifier.minimumTouchTarget(size = 48.dp)`](/api/crow-ui/crow.ui/minimum-touch-target.html)** expands hit testing and TalkBack bounds centered on compact controls without changing visual size or layout spacing. When expanded targets overlap, the nearest real bounds wins.
+
+## Ranges and progress indicators
+
+Use [`Modifier.rangeSemantics`](/api/crow-ui/crow.ui/range-semantics.html) on custom sliders, steppers, and progress indicators:
+
+- Providing `onSetValue` assigns `LNode.ROLE_SLIDER` and handles TalkBack volume-key / swipe-up-down adjustments by `step`.
+- Omitting `onSetValue` (`null`) assigns `LNode.ROLE_PROGRESS` for read-only progress bars.
+
+```kotlin title="VolumeMeter.kt"
+import crow.runtime.Ui // hide
+import crow.signals.getValue // hide
+import crow.signals.setValue // hide
+import crow.signals.signal // hide
+import crow.ui.* // hide
+
+@Ui
+fun VolumeMeter() {
+    var volume by signal(50f)
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(32.dp)
+            .minimumTouchTarget()
+            .semantics { contentDescription = "Volume" }
+            .rangeSemantics(
+                min = 0f,
+                max = 100f,
+                step = 5f,
+                onSetValue = { volume = it },
+            ) { volume },
+    ) {
+        Text("${volume.toInt()}%")
+    }
+}
+```
+
+## Verifying accessibility trees in headless tests
+
+`crow-ui-test` lets you verify the exact Android `AccessibilityNodeInfo` tree TalkBack sees without an emulator (see [UI tests](/docs/tools/ui-tests)). Query `app.host.accessibilityNodeProvider` for headings, state descriptions, and actions, use `app.findAll` for quick node checks, and test larger text and motion preferences with `app.setFontScale(1.5f)` and `app.setReducedMotion(true)`.
+
+```kotlin title="AccessibilityCheck.kt"
+import crow.runtime.Ui // hide
+import crow.ui.* // hide
+import crow.ui.node.LNode // hide
+import crow.ui.test.headless // hide
+
+fun verifyTalkBackTree() {
+    val app = headless {
+        Column {
+            Text("Settings", modifier = Modifier.semantics { heading() })
+            Box(Modifier.semantics { role = LNode.ROLE_BUTTON; contentDescription = "Save" }) {}
+        }
+    }
+    val provider = checkNotNull(app.host.accessibilityNodeProvider)
+    val headingInfo = checkNotNull(provider.findAccessibilityNodeInfosByText("Settings", -1)).single()
+    check(headingInfo.isHeading)
+    val saveButtons = app.findAll { it.role == LNode.ROLE_BUTTON && it.contentDescription == "Save" }
+    check(saveButtons.size == 1)
+}
+```
+
+## Next
+
+- Embed existing Android `View` widgets inside Crow in [Android Views inside Crow](/docs/ui/native-view).
+- Guarantee readable foreground/background contrast in [Color and contrast](/docs/design-systems/color-and-contrast).

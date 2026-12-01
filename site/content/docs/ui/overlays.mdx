@@ -1,0 +1,196 @@
+---
+title: "Overlays"
+description: "Present dialogs, sheets, popups, balloons, tooltips, and spotlight scrims with Crow's unified overlay primitives."
+---
+
+By the end of this guide, you will be able to present dialogs, modal bottom sheets, anchored popups, arrowed balloons, tooltips, spotlight scrims, and queued transient notifications using Crow's unified `Overlay` layer and unstyled `*Base` primitives.
+
+## How Crow's `Overlay` layer works
+
+Dialogs, sheets, popups, balloons, tooltips, spotlights, and snackbars all build on a single [`Overlay`](/api/crow-ui/crow.ui/-overlay.html) primitive:
+
+- **Declaration-site ownership:** An overlay keeps its reactive owner, contexts, and signals where you declare it, while its nodes render in the host's top-level overlay layer above screen content.
+- **Strict tier ordering ([`OverlayTier`](/api/crow-ui/crow.ui/-overlay-tier/index.html)):** Overlays stack in four bands regardless of open order. Higher tiers draw, receive hits, and intercept back/Escape first:
+  1. `OverlayTier.SheetOrDialog` (default)
+  2. `OverlayTier.SpotlightOrTour`
+  3. `OverlayTier.BalloonOrTooltip`
+  4. `OverlayTier.ToastOrSnackbar`
+- **Modal isolation:** When `OverlayProperties.modal` is `true`, everything beneath the overlay becomes inert (no touches, focus, or TalkBack) and focus clears and restores automatically when `focusPolicy = FocusPolicy.Trap`.
+- **Single live parameter:** Only `open` is live on `Overlay`; all other parameters (`onDismissRequest`, `properties`, `placement`, `scrim`, `content`) are `@Once`. Read signals inside `content`.
+
+<Callout type="info">
+`Overlay` keeps its content mounted as an inert exit ghost while `open == false` so closing transitions can finish—provided something inside reads `LocalOverlay.current?.progress`. Cache the last non-null payload in a signal so the exit animation does not flash blank while closing.
+</Callout>
+
+## Dialogs with `DialogBase`
+
+[`DialogBase`](/api/crow-ui/crow.ui/-dialog-base.html) centers modal content inside `WindowInsetsType.SafeDrawing` over a [`DimScrim`](/api/crow-ui/crow.ui/-dim-scrim.html), blocks outside taps, traps focus, and handles back and Escape keys. By default, content fades with the scrim; pass `transition = { overlay -> Modifier.graphicsLayer { ... } }` to customize enter and exit motion.
+
+```kotlin title="ConfirmDialog.kt"
+import crow.runtime.Ui // hide
+import crow.ui.* // hide
+
+@Ui
+fun ConfirmDialog(
+    open: Boolean,
+    onDismiss: () -> Unit,
+    onConfirm: () -> Unit,
+) {
+    DialogBase(
+        open = open,
+        onDismissRequest = onDismiss,
+        properties = OverlayProperties(paneTitle = "Delete confirmation"),
+    ) {
+        Column(
+            modifier = Modifier
+                .widthIn(min = 260.dp, max = 340.dp)
+                .background(0xFFFFFFFF.toInt(), RoundedCornerShape(16.dp))
+                .padding(20.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Text("Delete item?", fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
+            Text("This action cannot be undone.", fontSize = 14.sp, color = 0xFF4B5563.toInt())
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.End,
+            ) {
+                Box(
+                    modifier = Modifier
+                        .clickable(onClick = onDismiss)
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                ) {
+                    Text("Cancel")
+                }
+                Box(
+                    modifier = Modifier
+                        .clickable(onClick = onConfirm)
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                ) {
+                    Text("Delete", color = 0xFFDC2626.toInt(), fontWeight = FontWeight.SemiBold)
+                }
+            }
+        }
+    }
+}
+```
+
+## Bottom sheets with `SheetBase`
+
+[`SheetBase`](/api/crow-ui/crow.ui/-sheet-base.html) pairs a [`SheetState`](/api/crow-ui/crow.ui/-sheet-state/index.html) with an anchored drag gesture and nested scroll handoff so scrollable lists inside the sheet expand or dismiss the sheet smoothly in one gesture.
+
+Configure resting stops with [`SheetDetent`](/api/crow-ui/crow.ui/-sheet-detent/index.html): `SheetDetent.Medium`, `SheetDetent.Large`, `SheetDetent.Fraction(0.75f)`, or `SheetDetent.Height(320.dp)`. Drive the sheet with `state.show()`, `state.hide()`, `state.expand()`, and `state.collapse()`, and observe tracked `isVisible`, `current`, `openness`, and `expansion`.
+
+```kotlin title="FilterSheet.kt"
+import crow.runtime.Ui // hide
+import crow.ui.* // hide
+
+@Ui
+fun FilterSheet(state: SheetState, onApply: () -> Unit) {
+    SheetBase(
+        state = state,
+        onDismissRequest = { state.hide() },
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(0xFFFFFFFF.toInt(), RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp))
+                .navigationBarsPadding()
+                .padding(20.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Text("Filters", fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
+            Box(
+                modifier = Modifier
+                    .background(0xFF111827.toInt(), RoundedCornerShape(10.dp))
+                    .clickable {
+                        onApply()
+                        state.hide()
+                    }
+                    .padding(horizontal = 16.dp, vertical = 10.dp),
+            ) {
+                Text("Apply", color = 0xFFFFFFFF.toInt())
+            }
+        }
+    }
+}
+```
+
+## Anchored overlays: `PopupBase`, `BalloonBase`, and `TooltipBase`
+
+Anchored overlays target a mounted node via an [`AnchorRef`](/api/crow-ui/crow.ui/-anchor-ref/index.html) attached with [`Modifier.anchor`](/api/crow-ui/crow.ui/anchor.html). Each `AnchorRef` must attach to **at most one** live node at a time (allocate one per item in a list). Anchored overlays automatically flip to the opposite [`PopupSide`](/api/crow-ui/crow.ui/-popup-side/index.html) when space is tight, clamp inside `SafeDrawing`, mirror in RTL, and follow anchor scroll position every frame.
+
+- **[`PopupBase`](/api/crow-ui/crow.ui/-popup-base.html):** General anchored menus and popovers. Defaults to non-modal with `consumeOutsideTaps = true` and `dismissWhenAnchorHidden = true`.
+- **[`BalloonBase`](/api/crow-ui/crow.ui/-balloon-base.html):** Speech-bubble callout with a directional [`BalloonArrow`](/api/crow-ui/crow.ui/-balloon-arrow/index.html) whose tip tracks the anchor even when the body shifts. Style the unified body+arrow outline via `surface = { Modifier.balloonBackground(it, { bg }, { border }) }` or `surface = { Modifier.balloonGlass(it) }`.
+- **[`TooltipBase`](/api/crow-ui/crow.ui/-tooltip-base.html):** Pairs with [`tooltipState()`](/api/crow-ui/crow.ui/tooltip-state.html) and [`Modifier.tooltipTrigger(state)`](/api/crow-ui/crow.ui/tooltip-trigger.html). Long-press shows the tooltip with Android's accessibility-scaled timeout; pointer hover and keyboard focus keep it visible until exit.
+
+```kotlin title="AnchoredMenuAndTooltip.kt"
+import crow.runtime.Ui // hide
+import crow.signals.getValue // hide
+import crow.signals.setValue // hide
+import crow.signals.signal // hide
+import crow.ui.* // hide
+
+@Ui
+fun AnchoredMenuAndTooltip(onShare: () -> Unit) {
+    val menuAnchor = AnchorRef()
+    var menuOpen by signal(false)
+    val tipState = tooltipState()
+
+    Box(
+        modifier = Modifier
+            .anchor(menuAnchor)
+            .tooltipTrigger(tipState)
+            .clickable { menuOpen = true }
+            .padding(horizontal = 12.dp, vertical = 8.dp),
+    ) {
+        Text("More")
+    }
+
+    TooltipBase(state = tipState, anchor = menuAnchor, side = PopupSide.Above) {
+        Box(
+            modifier = Modifier
+                .background(0xFF111827.toInt(), RoundedCornerShape(6.dp))
+                .padding(horizontal = 8.dp, vertical = 4.dp),
+        ) {
+            Text("More options", color = 0xFFFFFFFF.toInt(), fontSize = 12.sp)
+        }
+    }
+
+    PopupBase(
+        open = menuOpen,
+        anchor = menuAnchor,
+        onDismissRequest = { menuOpen = false },
+        side = PopupSide.Below,
+        alignment = PopupAlignment.End,
+        gap = 4.dp,
+    ) {
+        Column(
+            modifier = Modifier
+                .background(0xFFFFFFFF.toInt(), RoundedCornerShape(10.dp))
+                .border(1.dp, 0xFFE5E7EB.toInt(), RoundedCornerShape(10.dp))
+                .padding(6.dp),
+        ) {
+            Box(
+                modifier = Modifier
+                    .clickable {
+                        menuOpen = false
+                        onShare()
+                    }
+                    .padding(horizontal = 12.dp, vertical = 8.dp),
+            ) {
+                Text("Share")
+            }
+        }
+    }
+}
+```
+
+## Spotlight scrims and overlay queues
+
+- **[`SpotlightScrim`](/api/crow-ui/crow.ui/-spotlight-scrim.html):** Full-window dimmed scrim with a spring-morphed cutout (`Circle`, `Capsule`, or `RoundedRect`) around a live [`SpotlightTarget`](/api/crow-ui/crow.ui/-spotlight-target/index.html). Place it as an overlay's `scrim` when highlighting controls for onboarding; for rule-driven tips and multi-step tours, see [Tips and guided tours](/docs/app/tips-and-tours).
+- **[`overlayQueueState()`](/api/crow-ui/crow.ui/overlay-queue-state.html):** FIFO queue for transient banners, toasts, and snackbars that automatically scales auto-dismiss durations with Android's `"Time to take action"` accessibility preference via `timeoutScaler()`.
+
+## Next
+
+- Build reactive state styles and custom press indications in [Styling and interaction states](/docs/ui/styling).
+- Combine overlay primitives with design-system components in [Material 3](/docs/design-systems/material3) and [Lens](/docs/design-systems/lens).

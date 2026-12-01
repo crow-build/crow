@@ -1,0 +1,172 @@
+---
+title: "Motion and shared elements"
+description: "Animate with velocity-preserving springs, Animatable, AnimatedVisibility, AnimatedContent, animateBounds, and shared elements."
+---
+
+By the end of this guide, you will be able to animate values with analytic springs (`animateFloat` and `Animatable`), animate layer properties with `Modifier.graphicsLayer`, drive enter/exit and content transitions with `AnimatedVisibility`, `AnimatedContent`, and `Crossfade`, animate layout shifts with `Modifier.animateBounds`, and wire shared-element navigation transitions.
+
+## Analytic springs and render phases
+
+Crow solves springs analytically in [`crow-motion`](/api/crow-motion/crow.motion/index.html) using perceptual `duration` and `bounce` (`(-1f, 1f)`, where `0f` is critically damped). Because retargeting mid-flight starts from the current position and velocity, interrupted gestures and reversed transitions stay continuous.
+
+| Preset | Spec | Typical use |
+|---|---|---|
+| `Spring.Snappy` | `250 ms`, bounce `0` | Toggles, presses, small moves |
+| `Spring.Default` | `300 ms`, bounce `0` | General UI movement |
+| `Spring.Calm` | `400 ms`, bounce `0` | Large surfaces, theme shifts, routes |
+| `Spring.Bouncy` | `400 ms`, bounce `0.25` | Expressive spatial transitions (avoid on opacity/color) |
+| `Spring.Gentle` | `500 ms`, bounce `0` | Progress fills, large expansions |
+
+Animate in the cheapest render phase possible (see [How rendering works](/docs/concepts/rendering)):
+
+1. **Layer phase** (zero layout, zero redraw): `Modifier.graphicsLayer { ... }`, `Modifier.offset { ... }`, `Modifier.animateBounds(...)`.
+2. **Draw phase** (re-records only that node): `Canvas`, `Modifier.drawBehind`, `Modifier.background`, `ShaderBrush` uniforms.
+3. **Layout phase** (re-measures): `Modifier.width { }`, `Modifier.height { }`, `Modifier.size({ }, { })`.
+
+[`Motion.timeScale`](/api/crow-motion/crow.motion/-motion/index.html) scales all running springs globally (`<= 0f` snaps immediately, honoring Android's animator duration scale and reduced motion).
+
+## Animating values with `animateFloat` and `Animatable`
+
+Inside `@Ui` components, prefer [`animateFloat`](/api/crow-motion/crow.motion/animate-float.html). It binds to the current owner, never animates on frame 0, snaps immediately while the owner is dormant, and cleans up automatically when unmounted.
+
+```kotlin title="ExpandableChevron.kt"
+import crow.motion.Spring // hide
+import crow.motion.animateFloat // hide
+import crow.runtime.Ui // hide
+import crow.ui.* // hide
+
+@Ui
+fun ExpandableChevron(expanded: Boolean, onToggle: () -> Unit) {
+    val progress = animateFloat(Spring.Bouncy) { if (expanded) 1f else 0f }
+
+    Row(
+        modifier = Modifier
+            .clickable(onClick = onToggle)
+            .padding(12.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(if (expanded) "Hide details" else "Show details")
+        Box(
+            modifier = Modifier
+                .size(16.dp)
+                .graphicsLayer {
+                    rotation = 180f * progress.value
+                    scale = 0.9f + 0.1f * progress.value
+                },
+            contentAlignment = Alignment.Center,
+        ) {
+            Text("v")
+        }
+    }
+}
+```
+
+Use [`Animatable`](/api/crow-motion/crow.motion/-animatable/index.html) directly when driving motion imperatively from gestures or callbacks:
+
+- `snapTo(value, velocity = 0f)` jumps immediately and records gesture velocity for the next spring.
+- `animateTo(target, spring = Spring.Default, onEnd = { finished -> ... })` springs from the current value and velocity.
+- `Animatable` runs on `Lane.Immediate`, so held async transitions never freeze an animation.
+
+<Callout type="warn">
+Unlike `animateFloat`, a manually allocated `Animatable` is not bound to an owner. If you create one inside a `@Ui` component, register `onCleanup { anim.snapTo(anim.target) }` so in-flight frames stop when the component unmounts.
+</Callout>
+
+## Visibility, content swaps, and bounds animation
+
+### `AnimatedVisibility`
+
+[`AnimatedVisibility`](/api/crow-ui/crow.ui/-animated-visibility.html) mounts its content while `visible` is `true` and keeps departing content drawn as an inert *ghost* (ignoring input and TalkBack) until its exit spring finishes. Re-showing mid-exit reverses smoothly with state and velocity intact.
+
+Presets on [`VisibilityTransition`](/api/crow-ui/crow.ui/-visibility-transition/index.html): `Fade`, `Pop`, and `Rise`, or construct `VisibilityTransition(fade, scaleFrom, slideUpDp, spring)`.
+
+```kotlin title="StatusBanner.kt"
+import crow.runtime.Ui // hide
+import crow.ui.* // hide
+
+@Ui
+fun StatusBanner(offline: Boolean) {
+    AnimatedVisibility(
+        visible = offline,
+        transition = VisibilityTransition.Rise,
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(0xFF991B1B.toInt(), RoundedCornerShape(10.dp))
+                .padding(horizontal = 14.dp, vertical = 10.dp),
+        ) {
+            Text("No network connection", color = 0xFFFFFFFF.toInt(), fontSize = 13.sp)
+        }
+    }
+}
+```
+
+### `AnimatedContent` and `Crossfade`
+
+[`AnimatedContent`](/api/crow-ui/crow.ui/-animated-content.html) swaps subtrees when `targetState` (or `contentKey`) changes, keeping departing states mounted as inert ghosts until their exit transitions settle. Combine enter/exit specs (`fadeIn`/`fadeOut`, `scaleIn`/`scaleOut`, `slideIn`/`slideOut`, `slideInHorizontally`/`slideOutHorizontally`, `slideInVertically`/`slideOutVertically`, `expandIn`/`shrinkOut`) with `+`, pair them with `togetherWith`, and attach a size spring with `using SizeTransform(clip = true)`.
+
+For a simple opacity swap, use [`Crossfade`](/api/crow-ui/crow.ui/-crossfade.html).
+
+```kotlin title="StepWizard.kt"
+import crow.runtime.Ui // hide
+import crow.ui.* // hide
+
+@Ui
+fun StepWizard(step: Int) {
+    AnimatedContent(
+        targetState = step,
+        transitionSpec = {
+            val forward = targetState >= initialState
+            val enter = fadeIn() + slideInHorizontally { if (forward) it / 4 else -it / 4 }
+            val exit = fadeOut() + slideOutHorizontally { if (forward) -it / 4 else it / 4 }
+            enter togetherWith exit using SizeTransform(clip = true)
+        },
+    ) { currentStep ->
+        Box(Modifier.fillMaxWidth().padding(16.dp)) {
+            Text("Step $currentStep", fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
+        }
+    }
+}
+```
+
+### `Modifier.animateBounds`
+
+Attach [`Modifier.animateBounds`](/api/crow-ui/crow.ui/animate-bounds.html) to any node inside a `Column`, `Row`, `FlowRow`, or `LazyColumn` to animate layout coordinate changes in the hardware layer phase (`RenderNode` translation) with zero extra layout passes per frame.
+
+## Shared elements and container transforms
+
+Crow supports shared-element flights across `NavHost` and `RouterHost` routes without extra wrapper scopes (see [Navigation and file routing](/docs/app/navigation)):
+
+- **[`Modifier.sharedElement(key)`](/api/crow-ui/crow.ui/shared-element.html):** Tag matching nodes on the source and destination screens with the same key (for example, `"photo-${item.id}"`). The default `SlideNavTransition` flies matching elements between their measured bounds across the transition.
+- **[`Modifier.sharedContainer(key, cornerRadius)`](/api/crow-ui/crow.ui/shared-container.html):** Pair with [`ContainerTransformNavTransition`](/api/crow-ui/crow.ui/-container-transform-nav-transition/index.html) to morph a card or tile into the full destination screen, interpolating its corner radii to the device's physical display corners while scaling content uniformly. On pop and predictive back, the source container is re-resolved live so list scrolls or rotations land back on the card's current bounds.
+
+```kotlin title="SharedCardSnippet.kt"
+import crow.runtime.Ui // hide
+import crow.ui.* // hide
+
+@Ui
+fun AlbumTile(id: String, title: String, onOpen: () -> Unit) {
+    Column(
+        modifier = Modifier
+            .sharedContainer(key = "album-card-$id", cornerRadius = 16.dp)
+            .background(0xFFF3F4F6.toInt(), RoundedCornerShape(16.dp))
+            .clickable(onClick = onOpen)
+            .padding(12.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Box(
+            modifier = Modifier
+                .sharedElement(key = "album-art-$id")
+                .size(96.dp)
+                .background(0xFF1F2937.toInt(), RoundedCornerShape(12.dp)),
+        ) {}
+        Text(title, fontWeight = FontWeight.Medium)
+    }
+}
+```
+
+## Next
+
+- Connect touch drags, flings, and multi-touch gestures directly to springs in [Gestures](/docs/ui/gestures).
+- Pair `Modifier.graphicsLayer` with state-driven animations in [Styling and interaction states](/docs/ui/styling).

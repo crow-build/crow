@@ -1,0 +1,291 @@
+/*
+ * Crow Dokka API Reference stylesheet (SITE.md §5)
+ * Mirrors the site visual system: ink (#0B0B0C), paper (#FAFAF7),
+ * lime (#C6F432 on dark, #4D6A00 on paper), and the warm neutral gray ramp.
+ */
+
+:root {
+  --dokka-logo-image-url: url('../images/crow-dark.svg');
+  --dokka-logo-height: 28px;
+  --dokka-logo-width: 28px;
+
+  --font-family-default: 'Geist Variable', Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  --font-family-mono: 'Geist Mono Variable', 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  --default-font-family: var(--font-family-default);
+  --default-monospace-font-family: var(--font-family-mono);
+
+  /* Light mode (paper) */
+  --color-background-page: #FAFAF7;
+  --color-background: #FAFAF7;
+  --background-color: #FAFAF7;
+  --default-white: #FAFAF7;
+  --default-gray: #F3F2EC;
+  --color-background-footer: #F3F2EC;
+  --color-background-nav: #0B0B0C;
+  --color-dark: #0B0B0C;
+
+  --color-text: #0B0B0C;
+  --text-color: #0B0B0C;
+  --default-font-color: #0B0B0C;
+  --header-font-color: #0B0B0C;
+  --color-text-light: #55544D;
+  --color-text-dt: #FAFAF7;
+  --color-text-light-dt: #A8A79E;
+
+  /* Accessible lime on paper (#4D6A00: 5.95:1 on paper, >= 5.2:1 on cards/code) */
+  --color-key-blue: #4D6A00;
+  --color-key-blue-hover: #3C5300;
+  --color-key-blue-50: rgba(77, 106, 0, 0.35);
+  --hover-link-color: #4D6A00;
+  --active-section-color: #4D6A00;
+  --inactive-section-color: #55544D;
+  --sidemenu-section-active-color: #4D6A00;
+  --active-tab-border-color: #4D6A00;
+  --inactive-tab-border-color: #D8D6CC;
+
+  --border-color: #D8D6CC;
+  --text-outline: #D8D6CC;
+  --color-b05: rgba(11, 11, 12, 0.04);
+  --color-b08: rgba(11, 11, 12, 0.06);
+  --color-b20: #D8D6CC;
+  --color-b50: #55544D;
+  --color-b70: #2E2E2A;
+  --color-b100: #0B0B0C;
+
+  --color-background-code-block: #F3F2EC;
+  --color-background-inline-code: #ECEAE2;
+  --blockquote-background: #F3F2EC;
+  --navigation-highlight-color: #ECEAE2;
+  --color-background-hover: #ECEAE2;
+  --color-scrollbar: rgba(11, 11, 12, 0.28);
+  --color-scrollbar-track: #F3F2EC;
+  --focus-outline: 2px solid #4D6A00;
+
+  /* Syntax highlighting matching crow-light Shiki theme (>= 4.5:1 on #F3F2EC) */
+  --color-cd-punctuation: #57564E;
+  --color-cd-keyword: #4D6A00;
+  --color-cd-builtin: #3C5300;
+  --color-cd-function: #283509;
+  --color-cd-operator: #494841;
+  --color-cd-number: #445E00;
+}
+
+:root.theme-dark,
+.theme-dark {
+  --color-background-page-dt: #0B0B0C;
+  --color-background: #0B0B0C;
+  --background-color: #0B0B0C;
+  --color-background-nav-dt: #0B0B0C;
+  --color-background-footer-dt: #141416;
+  --color-dark: #141416;
+
+  --color-text-dt: #FAFAF7;
+  --text-color: #FAFAF7;
+  --default-font-color: #FAFAF7;
+  --header-font-color: #FAFAF7;
+  --color-text-light-dt: #A8A79E;
+
+  /* Crow lime accent on dark ink (#C6F432: 15.6:1 on ink, 14.3:1 on #141416) */
+  --color-key-blue: #C6F432;
+  --color-key-blue-hover: #D6F766;
+  --color-key-blue-50: rgba(198, 244, 50, 0.45);
+  --hover-link-color: #C6F432;
+  --active-section-color: #C6F432;
+  --inactive-section-color: #A8A79E;
+  --sidemenu-section-active-color: #1F1F23;
+  --active-tab-border-color: #C6F432;
+  --inactive-tab-border-color: #2A2A2F;
+
+  --border-color: #2A2A2F;
+  --text-outline: #2A2A2F;
+  --color-w05: #141416;
+  --color-w08: rgba(250, 250, 247, 0.06);
+  --color-w10: rgba(250, 250, 247, 0.08);
+  --color-w16: #2A2A2F;
+  --color-w21: rgba(250, 250, 247, 0.14);
+  --color-w50: #A8A79E;
+  --color-w70: #D6D5CC;
+  --color-w80: #EAE9E1;
+  --color-w100: #FAFAF7;
+
+  --color-background-code-block: #141416;
+  --color-background-inline-code: #1A1A1D;
+  --blockquote-background: #141416;
+  --navigation-highlight-color: #1A1A1D;
+  --color-background-hover: #1F1F23;
+  --footer-background: #141416;
+  --footer-font-color: #A8A79E;
+  --color-scrollbar: rgba(250, 250, 247, 0.24);
+  --color-scrollbar-track: #141416;
+  --focus-outline: 2px solid #C6F432;
+
+  /* Syntax highlighting matching crow-dark Shiki theme (>= 4.5:1 on #141416) */
+  --color-cd-punctuation: #9E9D94;
+  --color-cd-keyword-alternative: #C6F432;
+  --color-cd-builtin-alternative: #DCF77E;
+  --color-cd-function-alternative: #D6E3AD;
+  --color-cd-operator-alternative: #B8B7AE;
+  --color-cd-number-alternative: #C6F432;
+}
+
+/* Header: clean ink bar matching Crow dark chrome */
+.navigation {
+  background-color: #0B0B0C;
+  border-bottom: 1px solid #2A2A2F;
+}
+
+.library-name--link {
+  letter-spacing: -0.02em;
+}
+
+.library-version {
+  font-family: var(--font-family-mono);
+  font-size: 13px;
+  color: #C6F432;
+}
+
+/* Sidebar & borders */
+.sidebar {
+  border-right-color: var(--border-color);
+  background-color: #F3F2EC;
+}
+
+.theme-dark .sidebar {
+  border-right-color: #2A2A2F;
+  background-color: #141416;
+}
+
+@media (min-width: 900px) {
+  .dropdown--list_toc-list {
+    background-color: transparent !important;
+    border: none !important;
+  }
+}
+
+@media (max-width: 899px) {
+  .library-version {
+    padding-left: 16px;
+  }
+}
+
+/* Active sidebar item: high-contrast ink/paper on light, ink-on-lime on dark */
+.toc--part[data-active] > .toc--row .toc--button,
+.toc--part[data-active] > .toc--row .toc--link {
+  background-color: #0B0B0C;
+  color: #FAFAF7;
+}
+
+.toc--part[data-active] > .toc--row .toc--link:hover,
+.toc--part[data-active] > .toc--row .toc--button:hover {
+  background-color: #1F1F23;
+}
+
+.theme-dark .toc--part[data-active] > .toc--row .toc--button,
+.theme-dark .toc--part[data-active] > .toc--row .toc--link {
+  background-color: #C6F432;
+  color: #0B0B0C;
+  font-weight: 600;
+}
+
+.theme-dark .toc--part[data-active] > .toc--row .toc--button:after,
+.theme-dark .toc--part[data-active] > .toc--row .toc--link:after {
+  filter: invert(1);
+}
+
+.theme-dark .toc--part[data-active] > .toc--row .toc--link:hover,
+.theme-dark .toc--part[data-active] > .toc--row .toc--button:hover {
+  background-color: #D6F766;
+}
+
+.button_dropdown_active {
+  background-color: #0B0B0C;
+  color: #FAFAF7;
+}
+
+.theme-dark .button_dropdown_active {
+  background-color: #C6F432;
+  color: #0B0B0C;
+}
+
+/* Links in API content use accessible lime-on-paper / lime-on-ink */
+.main-content a:not([data-name]) {
+  color: #4D6A00;
+  border-bottom-color: rgba(77, 106, 0, 0.35);
+}
+
+.main-content a:not([data-name]):hover {
+  color: #3C5300;
+  border-bottom-color: #3C5300;
+}
+
+.theme-dark .main-content a:not([data-name]) {
+  color: #C6F432;
+  border-bottom-color: rgba(198, 244, 50, 0.35);
+}
+
+.theme-dark .main-content a:not([data-name]):hover {
+  color: #D6F766;
+  border-bottom-color: #D6F766;
+}
+
+/* Ensure brief descriptions have >= 4.5:1 contrast in both modes */
+.table-row .brief-comment {
+  color: #55544D;
+}
+
+.theme-dark .table-row .brief-comment {
+  color: #A8A79E;
+}
+
+/* Code blocks & inline code borders */
+.symbol:not(.token):not(.wrapped),
+code.block {
+  border: 1px solid var(--border-color);
+  border-radius: 8px;
+}
+
+code:not(.block) {
+  border-radius: 4px;
+  padding: 1px 5px;
+}
+
+/* Tighter display headings matching site typography */
+.main-content h1,
+.main-content h2,
+.main-content h3 {
+  letter-spacing: -0.025em;
+}
+
+/* Dropdown surfaces on ink (never override the desktop TOC sidebar) */
+.dropdown--list:not(.dropdown--list_toc-list),
+.dropdown--option,
+.dropdown--header {
+  background-color: #141416;
+  border-color: #2A2A2F;
+}
+
+@media (max-width: 899px) {
+  .dropdown--list_toc-list {
+    background-color: #141416;
+    border-color: #2A2A2F;
+  }
+}
+
+.dropdown--option:hover {
+  background-color: #1F1F23;
+}
+
+/* Search modal & footer polish */
+.footer {
+  border-top: 1px solid var(--border-color);
+}
+
+::selection {
+  background-color: rgba(198, 244, 50, 0.42);
+  color: #0B0B0C;
+}
+
+.theme-dark ::selection {
+  background-color: rgba(198, 244, 50, 0.28);
+  color: #FAFAF7;
+}

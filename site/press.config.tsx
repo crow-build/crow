@@ -1,0 +1,389 @@
+import fs from "node:fs";
+import path from "node:path";
+import {
+  createPress,
+  recommendedPreset,
+  selectTreeRoot,
+  type HeadTag,
+  type Plugin,
+} from "fumapress";
+import { linkValidationPlugin } from "fumapress/plugins/link-validation";
+import { metaSchema, pageSchema } from "fumapress/schema";
+import type { LoaderPlugin } from "fumadocs-core/source";
+import { lucideIconsPlugin } from "fumadocs-core/source/plugins/lucide-icons";
+import { defineDocs } from "fumadocs-mdx/macro";
+import { OpenIn } from "./src/components/open-in";
+import { changelogPlugin } from "@fumapress/tegami";
+import {
+  changelogMetaSchema,
+  changelogPageSchema,
+} from "@fumapress/tegami/schema";
+import { crowAiPlugin } from "./src/lib/ai";
+import { crowFeedbackPlugin } from "./src/lib/feedback";
+
+export const SITE_TAGLINE = "Native Android apps, built precisely.";
+export const SITE_DESCRIPTION =
+  "A Kotlin framework for native Android: a UI that updates only what changed, everything an app needs, and a fast loop on your phone.";
+
+const docs = defineDocs({
+  dir: "content/docs",
+  docs: {
+    async: true,
+    schema: pageSchema,
+    postprocess: {
+      includeProcessedMarkdown: true,
+    },
+  },
+  meta: {
+    schema: metaSchema,
+  },
+});
+
+const changelog = defineDocs({
+  dir: "content/changelog",
+  docs: {
+    async: true,
+    schema: changelogPageSchema,
+    postprocess: {
+      includeProcessedMarkdown: true,
+    },
+  },
+  meta: {
+    schema: changelogMetaSchema,
+  },
+});
+
+const siteOrigin = (process.env.SITE_URL || "https://crow.build")
+  .trim()
+  .replace(/\/+$/, "");
+const rawBase = (process.env.SITE_BASE || "").trim();
+const basePrefix =
+  rawBase === "" || rawBase === "/"
+    ? ""
+    : `/${rawBase.replace(/^\/+|\/+$/g, "")}`;
+const baseUrl = siteOrigin ? `${siteOrigin}${basePrefix}` : undefined;
+// Only crow.build is for search engines; preview.crow.build and local builds must not be indexed
+// as a duplicate of the docs.
+const indexable = siteOrigin === "https://crow.build";
+
+function staticPublicExists(pathname: string): boolean {
+  const rel = pathname.replace(/^\/+/, "");
+  if (!rel || rel.includes("..")) return false;
+  const publicDir = path.resolve(process.cwd(), "public");
+  const exact = path.join(publicDir, rel);
+  if (fs.existsSync(exact) && fs.statSync(exact).isFile()) return true;
+  const indexHtml = path.join(publicDir, rel, "index.html");
+  return fs.existsSync(indexHtml) && fs.statSync(indexHtml).isFile();
+}
+
+// Mark static `/api/` sidebar links as external document loads so Waku's client router
+// never intercepts navigation to the Dokka static HTML output.
+const staticApiLinkPlugin: LoaderPlugin = {
+  name: "crow:static-api-link",
+  transformPageTree: {
+    file(node) {
+      if (node.url === "/api" || node.url === "/api/" || node.url.startsWith("/api/")) {
+        node.url = `${basePrefix}${node.url}`;
+        node.external = true;
+      }
+      return node;
+    },
+  },
+};
+
+// Work around upstream fumapress 2.0.3 / @fumapress/core 0.2.0 bug:
+// linkValidationPlugin() fetches unprefixed `link.href` against Waku's router,
+// which 404s every internal link when `press({ basePath })` is not "/", and does
+// not resolve static assets under `public/` (such as Dokka's `/api/`).
+const baseAwareLinkValidation: Plugin = (() => {
+  const inner = linkValidationPlugin();
+  return {
+    name: "crow:link-validation",
+    build(output) {
+      return inner.build?.call(this, {
+        ...output,
+        fetch: (request) => {
+          const url = new URL(request.url);
+          if (url.origin === "http://localhost") {
+            const unprefixed = basePrefix && url.pathname.startsWith(basePrefix)
+              ? url.pathname.slice(basePrefix.length) || "/"
+              : url.pathname;
+            if (staticPublicExists(unprefixed)) {
+              return Promise.resolve(new Response(null, { status: 200 }));
+            }
+            url.pathname = this.withBase(url.pathname);
+          }
+          return output.fetch(new Request(url, request));
+        },
+      });
+    },
+  };
+})();
+
+export const app = createPress(
+  {
+    docs: docs.toFumadocsSource({ baseDir: "docs" }),
+    changelog: changelog.toFumadocsSource({ baseDir: "changelog" }),
+  },
+  {
+    loaderPlugins: [lucideIconsPlugin(), staticApiLinkPlugin],
+  },
+).plugins(
+  baseAwareLinkValidation,
+  crowAiPlugin,
+  crowFeedbackPlugin,
+  changelogPlugin({ source: "changelog" }),
+);
+
+export default app.config({
+  preset: recommendedPreset({
+    image: false,
+    ogImage: false,
+    ...(indexable ? {} : { robots: { rules: [{ userAgent: "*", disallow: "/" }] } }),
+  }),
+  site: {
+    name: "Crow",
+    ...(baseUrl ? { baseUrl } : {}),
+  },
+  head({ page, route }): HeadTag[] | undefined {
+    const ogImageUrl = baseUrl
+      ? `${baseUrl}/og.png`
+      : this.withBase("/og.png");
+
+    if (!page && !route) {
+      const baseTags: HeadTag[] = [
+        {
+          tag: "meta",
+          attrs: {
+            name: "description",
+            content: SITE_DESCRIPTION,
+          },
+        },
+        {
+          tag: "meta",
+          attrs: {
+            property: "og:site_name",
+            content: "Crow",
+          },
+        },
+        {
+          tag: "meta",
+          attrs: {
+            property: "og:type",
+            content: "website",
+          },
+        },
+        {
+          tag: "meta",
+          attrs: {
+            property: "og:image",
+            content: ogImageUrl,
+          },
+        },
+        {
+          tag: "meta",
+          attrs: {
+            property: "og:image:width",
+            content: "1200",
+          },
+        },
+        {
+          tag: "meta",
+          attrs: {
+            property: "og:image:height",
+            content: "630",
+          },
+        },
+        {
+          tag: "meta",
+          attrs: {
+            property: "og:image:alt",
+            content: `Crow — ${SITE_TAGLINE}`,
+          },
+        },
+        {
+          tag: "meta",
+          attrs: {
+            name: "twitter:card",
+            content: "summary_large_image",
+          },
+        },
+        {
+          tag: "meta",
+          attrs: {
+            name: "twitter:image",
+            content: ogImageUrl,
+          },
+        },
+        {
+          tag: "link",
+          attrs: {
+            rel: "icon",
+            href: this.withBase("/favicon.svg"),
+            sizes: "any",
+            type: "image/svg+xml",
+          },
+        },
+        {
+          tag: "link",
+          attrs: {
+            rel: "icon",
+            href: this.withBase("/crow-icon-32.png"),
+            sizes: "32x32",
+            type: "image/png",
+          },
+        },
+        {
+          tag: "link",
+          attrs: {
+            rel: "apple-touch-icon",
+            href: this.withBase("/crow-icon-180.png"),
+            sizes: "180x180",
+            type: "image/png",
+          },
+        },
+      ];
+      return baseTags;
+    }
+
+    if (page?.data.title) {
+      const pageTitle = `${page.data.title} · Crow`;
+      const pageDescription = page.data.description || SITE_DESCRIPTION;
+      const pageTags: HeadTag[] = [
+        {
+          tag: "title",
+          children: pageTitle,
+        },
+        {
+          tag: "meta",
+          attrs: {
+            property: "og:title",
+            content: pageTitle,
+          },
+        },
+        {
+          tag: "meta",
+          attrs: {
+            property: "og:description",
+            content: pageDescription,
+          },
+        },
+      ];
+      return pageTags;
+    }
+
+    if (route) {
+      const routeTitle = `Crow — ${SITE_TAGLINE}`;
+      const routeTags: HeadTag[] = [
+        {
+          tag: "meta",
+          attrs: {
+            property: "og:title",
+            content: routeTitle,
+          },
+        },
+        {
+          tag: "meta",
+          attrs: {
+            property: "og:description",
+            content: SITE_DESCRIPTION,
+          },
+        },
+      ];
+      return routeTags;
+    }
+    return undefined;
+  },
+  ui: {
+    providerProps: {
+      theme: {
+        defaultTheme: "system",
+        enableSystem: true,
+      },
+    },
+    renderRoot({ lang, head, children }) {
+      return (
+        <html lang={lang ?? "en"} suppressHydrationWarning>
+          <head>{head}</head>
+          <body className="flex min-h-screen flex-col bg-fd-background text-fd-foreground antialiased">
+            {children}
+          </body>
+        </html>
+      );
+    },
+    layoutProps() {
+      return {
+        nav: {
+          title: (
+            <span className="inline-flex items-center gap-2.5 font-semibold tracking-tight text-fd-foreground">
+              <img
+                src={this.withBase("/crow.svg")}
+                alt="Crow"
+                width={26}
+                height={26}
+                className="size-[26px] object-contain dark:hidden"
+              />
+              <img
+                src={this.withBase("/crow-dark.svg")}
+                alt="Crow"
+                width={26}
+                height={26}
+                className="hidden size-[26px] object-contain dark:block"
+              />
+              <span className="text-[15px] tracking-[-0.02em]">Crow</span>
+            </span>
+          ),
+          url: "/",
+        },
+        githubUrl: "https://github.com/crow-build/crow",
+        links: [
+          {
+            text: "Docs",
+            url: "/docs",
+            active: "nested-url" as const,
+          },
+          {
+            text: "For AI",
+            url: "/docs/tools/ai-agents",
+            active: "url" as const,
+          },
+          {
+            text: "Benchmarks",
+            url: "/docs/reference/benchmarks",
+            active: "url" as const,
+          },
+          {
+            text: "Changelog",
+            url: "/changelog",
+            active: "nested-url" as const,
+          },
+          {
+            text: "API",
+            url: `${this.withBase("/api")}/`,
+            external: true,
+          },
+        ],
+      };
+    },
+    renderPage(props) {
+      // Our own "Open" menu (no Scira; adds Antigravity and T3 Code): see src/components/open-in.tsx.
+      const viewOptions = props.slots["core:view-options"];
+      if (viewOptions && "pageData" in props) {
+        viewOptions.element = (
+          <OpenIn
+            key={`${props.pageData.markdownUrl ?? ""} crow:open-in`}
+            markdownUrl={props.pageData.markdownUrl}
+          />
+        );
+      }
+      if (props.type === "docs") {
+        return props.renderDefault({
+          layoutProps: {
+            tree: selectTreeRoot(props.layoutProps.tree, "docs"),
+          },
+        });
+      }
+      return props.renderDefault();
+    },
+  },
+});

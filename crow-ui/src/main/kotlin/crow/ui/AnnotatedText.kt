@@ -1,0 +1,728 @@
+package crow.ui
+
+import android.graphics.Typeface
+import android.os.Build
+import android.text.SpannableStringBuilder
+import android.text.Spanned
+import android.text.TextPaint
+import android.text.style.AbsoluteSizeSpan
+import android.text.style.BackgroundColorSpan
+import android.text.style.ForegroundColorSpan
+import android.text.style.MetricAffectingSpan
+import android.text.style.StrikethroughSpan
+import android.text.style.UnderlineSpan
+import crow.runtime.Once
+import crow.runtime.TextRange
+import crow.runtime.Ui
+import crow.runtime.currentUiScope
+import crow.runtime.isLiveProp
+import crow.runtime.liveIntProp
+import crow.runtime.liveProp
+import crow.signals.Lane
+import crow.signals.Read
+import crow.signals.bindInt
+import crow.signals.currentOwner
+import crow.signals.derived
+import crow.signals.externalSignal
+import crow.signals.renderEffect
+import crow.signals.untrack
+import crow.signals.untrackOr
+import crow.ui.node.SemanticsAction
+import crow.ui.node.TextNode
+import kotlin.math.roundToInt
+
+/**
+ * Character-level visual styling applied to a subrange of an [AnnotatedText].
+ *
+ * Unspecified properties (`color == Unspecified`, `fontSizeSp.isNaN()`, `fontWeight == null`,
+ * `false` flags) inherit from the enclosing [TextStyle].
+ */
+public data class SpanStyle(
+    /** Explicit ARGB text color, or [Unspecified] to inherit. */
+    public val color: Int = Unspecified,
+    /** Explicit ARGB highlight/pill background color, or [Unspecified] for none. */
+    public val background: Int = Unspecified,
+    /** Explicit font size in sp, or [Float.NaN] to inherit. */
+    public val fontSizeSp: Float = Float.NaN,
+    /** Explicit font weight, or `null` to inherit. */
+    public val fontWeight: FontWeight? = null,
+    /** Renders glyphs in italic style when `true`. */
+    public val italic: Boolean = false,
+    /** Renders glyphs with the platform monospace typeface (ideal for inline code) when `true`. */
+    public val monospace: Boolean = false,
+    /** Draws an underline under this span when `true`. */
+    public val underline: Boolean = false,
+    /** Draws a strikethrough line through this span when `true`. */
+    public val strikethrough: Boolean = false,
+    /** Additional letter spacing in sp, or [Float.NaN] to inherit. */
+    public val letterSpacingSp: Float = Float.NaN,
+)
+
+/** Associates [item] with the half-open character range `[start, end)` in an [AnnotatedText]. */
+public data class SpanRange<out T>(
+    public val item: T,
+    public val start: Int,
+    public val end: Int,
+) {
+    init {
+        require(start >= 0 && end >= start) { "Invalid SpanRange [$start, $end)" }
+    }
+}
+
+/**
+ * Semantic metadata attached to a character subrange of an [AnnotatedText] (for example URL links,
+ * `@mentions`, `#hashtags`, or inline citations).
+ */
+public data class StringAnnotation(
+    public val tag: String,
+    public val value: String,
+)
+
+/**
+ * Immutable styled text with inline [SpanStyle] runs and semantic [StringAnnotation] ranges
+ * (clickable links, mentions, inline code, rich streaming Markdown).
+ *
+ * Construct ergonomically with [buildAnnotatedText]. Value-equal instances skip re-layout on live
+ * updates, and plain-text [Text] calls never allocate an [AnnotatedText] or [Spanned].
+ */
+public data class AnnotatedText(
+    public val text: String,
+    public val spanStyles: List<SpanRange<SpanStyle>> = emptyList(),
+    public val annotations: List<SpanRange<StringAnnotation>> = emptyList(),
+) : CharSequence by text {
+    /**
+     * Returns all [StringAnnotation]s covering character [offset], optionally filtered by [tag].
+     */
+    public fun annotationsAt(offset: Int, tag: String? = null): List<StringAnnotation> {
+        if (offset < 0 || offset >= text.length || annotations.isEmpty()) return emptyList()
+        val result = ArrayList<StringAnnotation>(2)
+        for (range in annotations) {
+            if (offset in range.start until range.end && (tag == null || range.item.tag == tag)) {
+                result.add(range.item)
+            }
+        }
+        return result
+    }
+
+    /** Returns the first [LINK_TAG] URL covering [offset], or `null` if none. */
+    public fun linkAt(offset: Int): String? {
+        if (offset < 0 || offset >= text.length || annotations.isEmpty()) return null
+        for (range in annotations) {
+            if (offset in range.start until range.end && range.item.tag == LINK_TAG) {
+                return range.item.value
+            }
+        }
+        return null
+    }
+
+    /** The plain text, as [CharSequence.toString] requires (not the data class's field dump). */
+    override fun toString(): String = text
+
+    /**
+     * Converts this [AnnotatedText] into an Android [Spanned] using [scaledDensity] for sp sizes.
+     */
+    internal fun toSpanned(scaledDensity: Float): Spanned {
+        val builder = SpannableStringBuilder(text)
+        val len = text.length
+        for (range in spanStyles) {
+            val s = range.start.coerceIn(0, len)
+            val e = range.end.coerceIn(s, len)
+            if (s == e) continue
+            val st = range.item
+            if (st.color != Unspecified) {
+                builder.setSpan(
+                    ForegroundColorSpan(st.color),
+                    s,
+                    e,
+                    Spanned.SPAN_EXCLUSIVE_EXCLUSIVE,
+                )
+            }
+            if (st.background != Unspecified) {
+                builder.setSpan(
+                    BackgroundColorSpan(st.background),
+                    s,
+                    e,
+                    Spanned.SPAN_EXCLUSIVE_EXCLUSIVE,
+                )
+            }
+            if (!st.fontSizeSp.isNaN() && st.fontSizeSp > 0f) {
+                builder.setSpan(
+                    AbsoluteSizeSpan(
+                        (st.fontSizeSp * scaledDensity).roundToInt().coerceAtLeast(1),
+                        false,
+                    ),
+                    s,
+                    e,
+                    Spanned.SPAN_EXCLUSIVE_EXCLUSIVE,
+                )
+            }
+            if (st.monospace || st.fontWeight != null || st.italic) {
+                builder.setSpan(
+                    SpanTypefaceMetricSpan(
+                        weight = st.fontWeight?.weight,
+                        italic = st.italic,
+                        monospace = st.monospace,
+                    ),
+                    s,
+                    e,
+                    Spanned.SPAN_EXCLUSIVE_EXCLUSIVE,
+                )
+            }
+            if (st.underline) {
+                builder.setSpan(UnderlineSpan(), s, e, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            }
+            if (st.strikethrough) {
+                builder.setSpan(StrikethroughSpan(), s, e, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            }
+            if (!st.letterSpacingSp.isNaN()) {
+                builder.setSpan(
+                    LetterSpacingSpan(st.letterSpacingSp * scaledDensity),
+                    s,
+                    e,
+                    Spanned.SPAN_EXCLUSIVE_EXCLUSIVE,
+                )
+            }
+        }
+        return builder
+    }
+
+    /** Constants for [AnnotatedText]. */
+    public companion object {
+        /** Standard annotation tag used by [AnnotatedTextBuilder.withLink] and [linkAt]. */
+        public const val LINK_TAG: String = "crow.link"
+
+        /** Empty [AnnotatedText] singleton. */
+        public val Empty: AnnotatedText = AnnotatedText("")
+    }
+}
+
+private class LetterSpacingSpan(private val spacingPx: Float) : MetricAffectingSpan() {
+    override fun updateDrawState(tp: TextPaint) {
+        if (tp.textSize > 0f) tp.letterSpacing = spacingPx / tp.textSize
+    }
+
+    override fun updateMeasureState(tp: TextPaint) {
+        if (tp.textSize > 0f) tp.letterSpacing = spacingPx / tp.textSize
+    }
+}
+
+/**
+ * Merges [weight], [italic], and [monospace] onto the paint's current [Typeface] without clobbering
+ * inherited weight/italic/family from enclosing [TextStyle] or outer [SpanStyle]s.
+ */
+internal class SpanTypefaceMetricSpan(
+    val weight: Int?,
+    val italic: Boolean,
+    val monospace: Boolean,
+) : MetricAffectingSpan() {
+    private fun apply(tp: TextPaint) {
+        val current = tp.typeface
+        val baseFamily = if (monospace) Typeface.MONOSPACE else (current ?: Typeface.DEFAULT)
+        val resolvedItalic = italic || (current?.isItalic == true)
+        if (Build.VERSION.SDK_INT >= 28) {
+            val resolvedWeight = weight ?: (current?.weight ?: 400)
+            tp.typeface = Typeface.create(baseFamily, resolvedWeight, resolvedItalic)
+        } else {
+            val resolvedBold = (weight ?: if (current?.isBold == true) 700 else 400) >= 600
+            val styleBits =
+                when {
+                    resolvedBold && resolvedItalic -> Typeface.BOLD_ITALIC
+                    resolvedBold -> Typeface.BOLD
+                    resolvedItalic -> Typeface.ITALIC
+                    else -> Typeface.NORMAL
+                }
+            tp.typeface = Typeface.create(baseFamily, styleBits)
+        }
+    }
+
+    override fun updateDrawState(tp: TextPaint) = apply(tp)
+
+    override fun updateMeasureState(tp: TextPaint) = apply(tp)
+}
+
+/** Builder DSL for constructing an immutable [AnnotatedText] via [buildAnnotatedText]. */
+public class AnnotatedTextBuilder(initialCapacity: Int = 64) {
+    private val buffer = StringBuilder(initialCapacity)
+    private val styles = ArrayList<SpanRange<SpanStyle>>()
+    private val annotations = ArrayList<SpanRange<StringAnnotation>>()
+
+    /** Current character length accumulated in this builder. */
+    public val length: Int
+        get() = buffer.length
+
+    /** Appends plain [text]. */
+    public fun append(text: CharSequence): AnnotatedTextBuilder {
+        buffer.append(text)
+        return this
+    }
+
+    /** Appends a single character [ch]. */
+    public fun append(ch: Char): AnnotatedTextBuilder {
+        buffer.append(ch)
+        return this
+    }
+
+    /**
+     * Appends another [AnnotatedText], preserving and offsetting all of its styles and annotations.
+     */
+    public fun append(other: AnnotatedText): AnnotatedTextBuilder {
+        val base = buffer.length
+        buffer.append(other.text)
+        for (r in other.spanStyles) styles.add(SpanRange(r.item, base + r.start, base + r.end))
+        for (r in other.annotations) annotations.add(
+            SpanRange(r.item, base + r.start, base + r.end)
+        )
+        return this
+    }
+
+    /** Applies [style] to everything appended inside [block]. */
+    public inline fun withStyle(
+        style: SpanStyle,
+        block: AnnotatedTextBuilder.() -> Unit,
+    ): AnnotatedTextBuilder {
+        val start = length
+        block()
+        val end = length
+        if (end > start) addStyle(style, start, end)
+        return this
+    }
+
+    /**
+     * Attaches a semantic [StringAnnotation] (`tag`, `value`) to everything appended inside
+     * [block].
+     */
+    public inline fun withAnnotation(
+        tag: String,
+        value: String,
+        block: AnnotatedTextBuilder.() -> Unit,
+    ): AnnotatedTextBuilder {
+        val start = length
+        block()
+        val end = length
+        if (end > start) addAnnotation(tag, value, start, end)
+        return this
+    }
+
+    /**
+     * Attaches a clickable link annotation ([AnnotatedText.LINK_TAG] → [url]) and optional visual
+     * [style] (defaults to underlined) to everything appended inside [block].
+     */
+    public inline fun withLink(
+        url: String,
+        style: SpanStyle = SpanStyle(underline = true),
+        block: AnnotatedTextBuilder.() -> Unit,
+    ): AnnotatedTextBuilder {
+        val start = length
+        block()
+        val end = length
+        if (end > start) {
+            addStyle(style, start, end)
+            addAnnotation(AnnotatedText.LINK_TAG, url, start, end)
+        }
+        return this
+    }
+
+    /** Manually attaches [style] to `[start, end)`. */
+    public fun addStyle(style: SpanStyle, start: Int, end: Int) {
+        styles.add(SpanRange(style, start, end))
+    }
+
+    /** Manually attaches a semantic annotation (`tag`, `value`) to `[start, end)`. */
+    public fun addAnnotation(tag: String, value: String, start: Int, end: Int) {
+        annotations.add(SpanRange(StringAnnotation(tag, value), start, end))
+    }
+
+    /** Produces the immutable [AnnotatedText]. */
+    public fun toAnnotatedText(): AnnotatedText =
+        AnnotatedText(
+            text = buffer.toString(),
+            spanStyles = if (styles.isEmpty()) emptyList() else styles.toList(),
+            annotations = if (annotations.isEmpty()) emptyList() else annotations.toList(),
+        )
+}
+
+/** Builds an immutable [AnnotatedText] using [AnnotatedTextBuilder]. */
+public inline fun buildAnnotatedText(block: AnnotatedTextBuilder.() -> Unit): AnnotatedText =
+    AnnotatedTextBuilder().apply(block).toAnnotatedText()
+
+/**
+ * The annotation a click on [node] opens: the one under the tap, or, for a click without a pointer
+ * (TalkBack's double tap, a keyboard's Enter), the text's only annotation if it has exactly one.
+ * Consumes the tap position, so a later click without a pointer can't reuse it.
+ */
+private fun clickedAnnotation(node: TextNode, annotated: AnnotatedText): StringAnnotation? {
+    val x = node.lastPointerLocalX
+    val y = node.lastPointerLocalY
+    node.setLastPointerLocal(Float.NaN, Float.NaN)
+    if (x.isNaN() || y.isNaN()) return annotated.annotations.singleOrNull()?.item
+    val offset = node.characterOffsetAtOrNull(x - node.contentInsetLeft, y - node.contentInsetTop)
+    return if (offset >= 0) annotated.annotationsAt(offset).firstOrNull() else null
+}
+
+/**
+ * Offers each annotated range of [node]'s text as an accessibility action labelled with its text
+ * (TalkBack's actions menu, Switch Access): opening a link by tapping needs a position on the text,
+ * which those services don't have. Call [update] at mount, then whenever the text changes.
+ */
+private class LinkActions(
+    private val node: TextNode,
+    private val onLinkClick: (tag: String, value: String) -> Unit,
+) {
+    private var current: List<SemanticsAction> = emptyList()
+
+    fun update(annotated: AnnotatedText) {
+        val len = annotated.text.length
+        val next =
+            annotated.annotations.mapNotNull { r ->
+                val s = r.start.coerceIn(0, len)
+                val e = r.end.coerceIn(s, len)
+                if (s == e) return@mapNotNull null
+                SemanticsAction(SemanticsAction.CUSTOM, annotated.text.substring(s, e), null) {
+                    onLinkClick(r.item.tag, r.item.value)
+                    true
+                }
+            }
+        current = node.replaceSemanticsActions(current, next)
+    }
+}
+
+/**
+ * Displays rich styled [AnnotatedText] with inline spans (bold, italic, inline code, colors,
+ * highlights) and optional clickable semantic annotations ([onLinkClick]).
+ *
+ * Updates in place without recomposition when [text] changes (for example during streaming Markdown
+ * generation). When [onLinkClick] is provided, tapping any annotated subrange resolves the exact
+ * character offset via the laid-out `StaticLayout` and invokes [onLinkClick] with `(tag, value)`.
+ */
+@Ui
+public fun Text(
+    text: AnnotatedText,
+    style: TextStyle = LocalTextStyle.current,
+    @Once modifier: Modifier = Modifier,
+    color: Int = Unspecified,
+    maxLines: Int = Int.MAX_VALUE,
+    minLines: Int = 1,
+    softWrap: Boolean = true,
+    overflow: TextOverflow = TextOverflow.Clip,
+    @Once fontSize: Sp = Sp.Unspecified,
+    @Once fontWeight: FontWeight? = null,
+    @Once textAlign: TextAlign? = null,
+    @Once lineHeight: Sp = Sp.Unspecified,
+    @Once letterSpacing: Sp = Sp.Unspecified,
+    @Once onLinkClick: ((tag: String, value: String) -> Unit)? = null,
+) {
+    val scope = currentUiScope() as UiNodeScope
+    val env = scope.env
+    val liveText = liveProp(text)
+    val liveStyle = liveProp(style)
+    val liveColor = liveIntProp(color)
+    val liveMaxLines = liveIntProp(maxLines)
+    val liveMinLines = liveIntProp(minLines)
+    val liveOverflow = liveProp(overflow)
+
+    val initialStyle =
+        resolveTextStyle(
+            untrackOr(TextStyle()) { style },
+            fontSize,
+            fontWeight,
+            textAlign,
+            lineHeight,
+            letterSpacing,
+        )
+    var currentAnnotated = if (liveText == null) untrack { text } else AnnotatedText.Empty
+    val initialSpanned: CharSequence =
+        if (liveText == null) currentAnnotated.toSpanned(env.scaledDensity) else ""
+    val node = TextNode(initialSpanned, env.textStyle(initialStyle))
+    if (onLinkClick != null) node.keepLayout = true
+    node.setColor(untrackOr(Unspecified) { color })
+    node.setMaxLines(untrackOr(Int.MAX_VALUE) { maxLines })
+    node.setMinLines(untrackOr(1) { minLines })
+    node.setSoftWrap(untrackOr(true) { softWrap })
+    node.setOverflow(untrackOr(TextOverflow.Clip) { overflow }.value)
+    val brushOwner = currentOwner()
+    if (initialStyle.brush != null) node.setBrush(initialStyle.brush, brushOwner)
+
+    val effectiveModifier =
+        if (onLinkClick != null) {
+            modifier.clickable {
+                val hit = clickedAnnotation(node, currentAnnotated)
+                if (hit != null) onLinkClick(hit.tag, hit.value)
+            }
+        } else {
+            modifier
+        }
+
+    emit(scope, node, effectiveModifier)
+    val links = onLinkClick?.let { LinkActions(node, it) }
+    links?.update(currentAnnotated)
+
+    if (liveText != null) {
+        renderEffect({ liveText.get() }) { next, prev ->
+            currentAnnotated = next
+            if (prev != next) {
+                node.setText(next.toSpanned(env.scaledDensity))
+                links?.update(next)
+            }
+        }
+    }
+    if (liveStyle != null) {
+        renderEffect({ liveStyle.get() }) { s, _ ->
+            val resolved =
+                resolveTextStyle(s, fontSize, fontWeight, textAlign, lineHeight, letterSpacing)
+            node.setStyle(env.textStyle(resolved))
+            node.setBrush(resolved.brush, brushOwner)
+        }
+    }
+    if (liveColor != null) bindInt(liveColor, node, TextNode.SLOT_COLOR)
+    if (liveMaxLines != null) bindInt(liveMaxLines, node, TextNode.SLOT_MAX_LINES)
+    if (liveMinLines != null) bindInt(liveMinLines, node, TextNode.SLOT_MIN_LINES)
+    if (isLiveProp(softWrap)) renderEffect({ softWrap }) { w, _ -> node.setSoftWrap(w) }
+    if (liveOverflow != null)
+        renderEffect({ liveOverflow.get() }) { o, _ -> node.setOverflow(o.value) }
+    bindContentColor(node)
+}
+
+/**
+ * Reactive selection controller for [SelectableText] (outside editable [TextField]s).
+ *
+ * Tracks the currently selected character [range] (`null` when nothing is selected) in the
+ * immediate lane so selection highlights redraw cleanly in `drawBehind` with zero relayout.
+ */
+public class TextSelectionState {
+    private val rangeSignal = externalSignal<TextRange?>(null, lane = Lane.Immediate)
+    private val textSignal = externalSignal("", lane = Lane.Immediate)
+
+    /** Currently selected character range, or `null` when nothing is selected. Tracked. */
+    public val range: Read<TextRange?>
+        get() = rangeSignal
+
+    /** Selected substring (`""` when nothing is selected). Tracked. */
+    public val selectedText: Read<String> = derived {
+        val r = rangeSignal.value ?: return@derived ""
+        val t = textSignal.value
+        val s = r.min.coerceIn(0, t.length)
+        val e = r.max.coerceIn(s, t.length)
+        if (s < e) t.substring(s, e) else ""
+    }
+
+    /** Whether a non-empty selection is active. Tracked. */
+    public val hasSelection: Boolean
+        get() = rangeSignal.value?.let { !it.collapsed } == true
+
+    internal fun bindText(text: String) {
+        if (textSignal.peek() == text) return
+        textSignal.value = text
+        val current = rangeSignal.peek() ?: return
+        val clampedStart = current.start.coerceIn(0, text.length)
+        val clampedEnd = current.end.coerceIn(0, text.length)
+        rangeSignal.value =
+            if (clampedStart == clampedEnd) null else TextRange(clampedStart, clampedEnd)
+    }
+
+    /** Selects `[start, end)` clamped to the current text length. */
+    public fun select(start: Int, end: Int) {
+        val len = textSignal.peek().length
+        val s = start.coerceIn(0, len)
+        val e = end.coerceIn(0, len)
+        rangeSignal.value = if (s == e) null else TextRange(s, e)
+    }
+
+    /** Selects the entire text content. */
+    public fun selectAll() {
+        val len = textSignal.peek().length
+        rangeSignal.value = if (len > 0) TextRange(0, len) else null
+    }
+
+    /** Selects the word surrounding character [offset]. */
+    public fun selectWordAt(offset: Int) {
+        val text = textSignal.peek()
+        if (text.isEmpty()) {
+            rangeSignal.value = null
+            return
+        }
+        val idx = offset.coerceIn(0, text.lastIndex)
+        var start = idx
+        var end = idx + 1
+        if (text[idx].isLetterOrDigit() || text[idx] == '_') {
+            while (
+                start > 0 && (text[start - 1].isLetterOrDigit() || text[start - 1] == '_')
+            ) start--
+            while (end < text.length && (text[end].isLetterOrDigit() || text[end] == '_')) end++
+        }
+        rangeSignal.value = TextRange(start, end)
+    }
+
+    /** Clears the active selection. */
+    public fun clear() {
+        rangeSignal.value = null
+    }
+}
+
+/**
+ * Displays non-editable [text] that users can long-press to select (selecting the word under the
+ * finger with haptic feedback) and copy to the system clipboard.
+ *
+ * Selection highlights render directly in `drawBehind` using [LocalTextSelectionColors] with zero
+ * relayout. Tapping while a selection is active clears the selection (or invokes [onLinkClick] when
+ * tapping a link).
+ */
+@Ui
+public fun SelectableText(
+    text: AnnotatedText,
+    @Once state: TextSelectionState = TextSelectionState(),
+    style: TextStyle = LocalTextStyle.current,
+    @Once modifier: Modifier = Modifier,
+    color: Int = Unspecified,
+    maxLines: Int = Int.MAX_VALUE,
+    minLines: Int = 1,
+    softWrap: Boolean = true,
+    overflow: TextOverflow = TextOverflow.Clip,
+    @Once copyOnLongPress: Boolean = false,
+    @Once onSelectionChange: ((String) -> Unit)? = null,
+    @Once onLinkClick: ((tag: String, value: String) -> Unit)? = null,
+) {
+    val scope = currentUiScope() as UiNodeScope
+    val env = scope.env
+    val liveText = liveProp(text)
+    val liveStyle = liveProp(style)
+    val liveColor = liveIntProp(color)
+    val liveMaxLines = liveIntProp(maxLines)
+    val liveMinLines = liveIntProp(minLines)
+    val liveOverflow = liveProp(overflow)
+
+    val initialStyle =
+        resolveTextStyle(
+            untrackOr(TextStyle()) { style },
+            Sp.Unspecified,
+            null,
+            null,
+            Sp.Unspecified,
+            Sp.Unspecified,
+        )
+    var currentAnnotated = if (liveText == null) untrack { text } else AnnotatedText.Empty
+    if (liveText == null) state.bindText(currentAnnotated.text)
+
+    val initialSpanned: CharSequence =
+        if (liveText == null) currentAnnotated.toSpanned(env.scaledDensity) else ""
+    val node = TextNode(initialSpanned, env.textStyle(initialStyle))
+    node.keepLayout = true
+    node.setColor(untrackOr(Unspecified) { color })
+    node.setMaxLines(untrackOr(Int.MAX_VALUE) { maxLines })
+    node.setMinLines(untrackOr(1) { minLines })
+    node.setSoftWrap(untrackOr(true) { softWrap })
+    node.setOverflow(untrackOr(TextOverflow.Clip) { overflow }.value)
+    val brushOwner = currentOwner()
+    if (initialStyle.brush != null) node.setBrush(initialStyle.brush, brushOwner)
+
+    val selectionColors = LocalTextSelectionColors.current
+    val highlightModifier =
+        modifier
+            .drawBehind {
+                val range = state.range.value ?: return@drawBehind
+                if (range.collapsed) return@drawBehind
+                val fillColor =
+                    selectionColors?.value?.selection ?: ((node.color and 0x00FFFFFF) or 0x40000000)
+                // Canvas is already translated to the content-box origin by DrawModifier.
+                node.forEachSelectionLineRect(range.min, range.max) { left, top, right, bottom ->
+                    drawRect(
+                        color = fillColor,
+                        left = left,
+                        top = top,
+                        right = right,
+                        bottom = bottom,
+                    )
+                }
+            }
+            .combinedClickable(
+                onLongClick = {
+                    val x = node.lastPointerLocalX
+                    val y = node.lastPointerLocalY
+                    node.setLastPointerLocal(Float.NaN, Float.NaN)
+                    if (x.isNaN() || y.isNaN()) {
+                        // A long press without a pointer (TalkBack's double tap and hold): select
+                        // it all.
+                        state.selectAll()
+                    } else {
+                        state.selectWordAt(
+                            node.offsetAt(x - node.contentInsetLeft, y - node.contentInsetTop)
+                        )
+                    }
+                    val picked = untrack { state.selectedText.value }
+                    if (copyOnLongPress && picked.isNotEmpty()) {
+                        env.context.copyToClipboard(picked)
+                    }
+                    onSelectionChange?.invoke(picked)
+                },
+                onClick = {
+                    if (onLinkClick != null) {
+                        val hit = clickedAnnotation(node, currentAnnotated)
+                        if (hit != null) {
+                            onLinkClick(hit.tag, hit.value)
+                            return@combinedClickable
+                        }
+                    }
+                    if (untrack { state.hasSelection }) {
+                        state.clear()
+                        onSelectionChange?.invoke("")
+                    }
+                },
+            )
+
+    emit(scope, node, highlightModifier)
+    val links = onLinkClick?.let { LinkActions(node, it) }
+    links?.update(currentAnnotated)
+
+    if (liveText != null) {
+        renderEffect({ liveText.get() }) { next, prev ->
+            currentAnnotated = next
+            state.bindText(next.text)
+            if (prev != next) {
+                node.setText(next.toSpanned(env.scaledDensity))
+                links?.update(next)
+            }
+        }
+    }
+    if (liveStyle != null) {
+        renderEffect({ liveStyle.get() }) { s, _ ->
+            node.setStyle(env.textStyle(s))
+            node.setBrush(s.brush, brushOwner)
+        }
+    }
+    if (liveColor != null) bindInt(liveColor, node, TextNode.SLOT_COLOR)
+    if (liveMaxLines != null) bindInt(liveMaxLines, node, TextNode.SLOT_MAX_LINES)
+    if (liveMinLines != null) bindInt(liveMinLines, node, TextNode.SLOT_MIN_LINES)
+    if (isLiveProp(softWrap)) renderEffect({ softWrap }) { w, _ -> node.setSoftWrap(w) }
+    if (liveOverflow != null)
+        renderEffect({ liveOverflow.get() }) { o, _ -> node.setOverflow(o.value) }
+    bindContentColor(node)
+}
+
+/** Convenience [SelectableText] overload for plain [String] text. */
+@Ui
+public fun SelectableText(
+    text: String,
+    @Once state: TextSelectionState = TextSelectionState(),
+    style: TextStyle = LocalTextStyle.current,
+    @Once modifier: Modifier = Modifier,
+    color: Int = Unspecified,
+    maxLines: Int = Int.MAX_VALUE,
+    minLines: Int = 1,
+    softWrap: Boolean = true,
+    overflow: TextOverflow = TextOverflow.Clip,
+    @Once copyOnLongPress: Boolean = false,
+    @Once onSelectionChange: ((String) -> Unit)? = null,
+) {
+    SelectableText(
+        text = AnnotatedText(text),
+        state = state,
+        style = style,
+        modifier = modifier,
+        color = color,
+        maxLines = maxLines,
+        minLines = minLines,
+        softWrap = softWrap,
+        overflow = overflow,
+        copyOnLongPress = copyOnLongPress,
+        onSelectionChange = onSelectionChange,
+    )
+}

@@ -1,0 +1,27 @@
+[package]
+name = "crow-cli"
+version = "0.1.0"
+edition = "2021"
+description = "Thin native Rust CLI launcher for Crow Build and crow-daemon (zero external dependencies)."
+license = "Apache-2.0"
+
+[lib]
+name = "crow_cli"
+path = "src/lib.rs"
+
+[[bin]]
+name = "crow"
+path = "src/main.rs"
+
+[dependencies]
+
+[profile.release]
+# Size budget 1 MB (docs/proposal/CLI.md). x86_64 musl after slice 3: 1.004 MB at "s" with
+# unwinding, 0.906 MB at "z" with panic = "abort". Startup is dominated by exec, not code speed,
+# and the panic hook restores the terminal before the abort (pty_term_test covers it).
+opt-level = "z"
+panic = "abort"
+debug = 0
+lto = true
+codegen-units = 1
+strip = "symbols"

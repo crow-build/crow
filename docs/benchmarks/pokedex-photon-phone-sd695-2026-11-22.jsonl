@@ -1,0 +1,15 @@
+{"package":"photon.pokedex","metric":"ttid","run":1,"ms":412}
+{"package":"photon.pokedex","metric":"ttid","run":2,"ms":367}
+{"package":"photon.pokedex","metric":"ttid","run":3,"ms":345}
+{"package":"photon.pokedex","metric":"ttid","run":4,"ms":352}
+{"package":"photon.pokedex","metric":"ttid","run":5,"ms":338}
+{"package":"photon.pokedex","metric":"ttid","run":6,"ms":394}
+{"package":"photon.pokedex","metric":"ttid","run":7,"ms":362}
+{"package":"photon.pokedex","metric":"ttid","run":8,"ms":355}
+{"package":"photon.pokedex","metric":"ttid","run":9,"ms":380}
+{"package":"photon.pokedex","metric":"ttid","run":10,"ms":368}
+{"package":"photon.pokedex","metric":"scroll","run":1,"frames":1039,"janky":43,"p50":22,"p90":25,"p95":27,"p99":29,"pssKb":155480}
+{"package":"photon.pokedex","metric":"scroll","run":2,"frames":1035,"janky":5,"p50":10,"p90":14,"p95":15,"p99":18,"pssKb":163355}
+{"package":"photon.pokedex","metric":"scroll","run":3,"frames":1034,"janky":4,"p50":10,"p90":14,"p95":15,"p99":18,"pssKb":153264}
+{"package":"photon.pokedex","metric":"scroll","run":4,"frames":1033,"janky":24,"p50":13,"p90":24,"p95":25,"p99":28,"pssKb":167710}
+{"package":"photon.pokedex","metric":"scroll","run":5,"frames":1033,"janky":4,"p50":10,"p90":14,"p95":15,"p99":18,"pssKb":156346}

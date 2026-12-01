@@ -1,0 +1,1945 @@
+package crow.ui.node
+
+import android.annotation.TargetApi
+import android.content.Context
+import android.graphics.Canvas
+import android.graphics.ColorMatrix
+import android.graphics.ColorMatrixColorFilter
+import android.graphics.Outline
+import android.graphics.Paint
+import android.graphics.Path
+import android.graphics.RenderEffect
+import android.graphics.RenderNode
+import android.graphics.RuntimeShader
+import android.graphics.Shader
+import android.hardware.Sensor
+import android.hardware.SensorEvent
+import android.hardware.SensorEventListener
+import android.hardware.SensorManager
+import android.os.Build
+import android.os.PowerManager
+import crow.ui.GlassStyle
+import crow.ui.Shape
+import kotlin.math.abs
+import kotlin.math.ceil
+import kotlin.math.cos
+import kotlin.math.exp
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.sin
+import kotlin.math.sqrt
+
+// The glass engine (docs/proposal/LENS.md §2). A glass surface refracts whatever the renderer
+// painted beneath it, with no source or backdrop wiring: before each frame the host's registry
+// records, per surface, a backdrop RenderNode (a walk from the root drawing what lies under it,
+// by reference), then updates the surface's shapes and its effect's uniforms.
+//
+// Every surface draws a set of shapes in one AGSL pass after the blur. A single glass node is one
+// shape; a GlassGroup draws all its members' shapes with a smooth union, so shapes closer than the
+// group's spacing melt into each other like liquid. Shapes move on springs: a member that moves or
+// resizes morphs, a removed member shrinks away as a ghost, and a member appearing with the id of
+// one that just left grows out of its ghost (a button becoming a toolbar). Pressing an
+// interactive surface swells the pressed shape, gathers a highlight under the finger and stretches
+// it toward a dragging finger; the specular light follows the device's tilt.
+
+/** A float that follows its target on a slightly bouncy spring, stepped once per frame. */
+// GlassSpring lives in crow-ui/src/main/kotlin/crow/ui/node/GlassSpring.kt.
+
+/**
+ * One shape a surface draws: a rounded rect on springs, in the surface's padded coordinates (px).
+ */
+internal class GlassShape(val member: GlassSurface?, val id: Any?) {
+    val x = GlassSpring(0f)
+    val y = GlassSpring(0f)
+    val w = GlassSpring(0f)
+    val h = GlassSpring(0f)
+    val radii = FloatArray(4)
+    var ghost = false
+    var placed = false
+
+    fun setTarget(l: Float, t: Float, width: Float, height: Float, snap: Boolean) {
+        if (snap || !placed) {
+            x.snap(l)
+            y.snap(t)
+            w.snap(width)
+            h.snap(height)
+            placed = true
+        } else {
+            x.target = l
+            y.target = t
+            w.target = width
+            h.target = height
+        }
+    }
+
+    fun copyFrom(other: GlassShape) {
+        x.snap(other.x.value)
+        y.snap(other.y.value)
+        w.snap(other.w.value)
+        h.snap(other.h.value)
+        other.radii.copyInto(radii)
+        placed = true
+    }
+
+    fun step(dt: Float): Boolean {
+        var moving = x.step(dt)
+        moving = y.step(dt) or moving
+        // Shrinking away: critically damped, so a size never springs below 0 and pops back.
+        moving = (if (w.target == 0f) w.step(dt, damping = 1f) else w.step(dt)) or moving
+        moving = (if (h.target == 0f) h.step(dt, damping = 1f) else h.step(dt)) or moving
+        return moving
+    }
+
+    fun contains(px: Float, py: Float): Boolean =
+        px >= x.value && py >= y.value && px < x.value + w.value && py < y.value + h.value
+}
+
+/**
+ * A glass surface on a node: a single surface, a group drawing its members, or a member drawn by
+ * its group (API 33+; below that members draw themselves, unmerged).
+ */
+internal class GlassSurface(
+    val node: LNode,
+    style: GlassStyle,
+    var shape: Shape,
+    private val density: Float,
+    val isGroup: Boolean = false,
+    val group: GlassSurface? = null,
+    val id: Any? = null,
+    /** For a group: how close (px) shapes must be to melt together. */
+    var spacing: Float = 0f,
+    /**
+     * A scroll edge effect instead of glass ([EDGE_TOP] or [EDGE_BOTTOM]): what scrolls under the
+     * node is blurred toward that edge and faded into [edgeColor] (iOS 26's bars), with no lens.
+     */
+    val edge: Int = EDGE_NONE,
+    val edgeColor: () -> Int = { 0 },
+) {
+    var style: GlassStyle = style
+        set(value) {
+            if (field == value) return
+            field = value
+            effectDirty = true
+            shadowsDirty = true
+            contentW = -1 // the blur may change: re-record the content
+            node.invalidateDraw()
+        }
+
+    private var backdrop: Any? = null // RenderNode, typed loosely so old ART never resolves it here
+    private var content: Any? = null
+    private var blurred: Any? =
+        null // the small layer holding the downscaled, blurred backdrop (regular and frosted glass)
+    private var blurInner: Any? = null // the node in it that blurs
+    private var contentScale = -1f
+    private var shader: Any? = null // RuntimeShader, compiled once per surface
+    private val shadows =
+        ArrayList<Any>(1) // the RenderNode of the shapes' one shadow, when there is one
+    private var contentW = -1
+    private var contentH = -1
+    var margin = 0
+        private set
+
+    private var effectDirty = true
+    private val at = FloatArray(2)
+    private val path = Path()
+    private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+
+    /**
+     * Asks for the luminance of what's beneath this surface (sampled by the window's
+     * [GlassToneSampler]).
+     */
+    var tone: crow.ui.GlassTone? = null
+
+    /**
+     * The tones to sample around this surface: its own, or its members' (a member's region is its
+     * shape), each with its rectangle in the host's coordinates and the tint drawn over it.
+     */
+    inline fun forEachToneRect(
+        block: (crow.ui.GlassTone, Float, Float, Float, Float, Int) -> Unit
+    ) {
+        if (!positionInRoot(rootScratch)) return
+        val x = rootScratch[0]
+        val y = rootScratch[1]
+        val t = tone
+        if (t != null) {
+            block(
+                t,
+                x + node.glassLeft,
+                y + node.glassTop,
+                x + node.glassRight,
+                y + node.glassBottom,
+                style.tint,
+            )
+        }
+        if (!isGroup) return
+        for (s in shapes) {
+            val mt = s.member?.tone ?: continue
+            if (s.ghost) continue
+            val l = x + s.x.value - margin
+            val tp = y + s.y.value - margin
+            block(mt, l, tp, l + s.w.value, tp + s.h.value, style.tint)
+        }
+    }
+
+    val rootScratch = FloatArray(2)
+
+    /**
+     * Where the node is drawn in the host (offsets, layer translations, scrolls), or false if
+     * detached.
+     */
+    fun positionInRoot(out: FloatArray): Boolean {
+        var x = 0f
+        var y = 0f
+        var n: LNode = node
+        while (true) {
+            if (n.isHidden || n.isDormant || n.isUnplaced || n.isLayerInvisible) return false
+            val p = n.parent
+            if (p == null) {
+                if (n.host == null) return false
+                out[0] = x + n.x
+                out[1] = y + n.y
+                return true
+            }
+            x += n.x + n.offsetX + n.layerTranslationX
+            y += n.y + n.offsetY + n.layerTranslationY
+            if (p.offsetsChildrenX) x -= p.childScrollOffsetX
+            if (p.offsetsChildrenY) y -= p.scrollY
+            n = p
+        }
+    }
+
+    /**
+     * The shapes this surface draws: its own (single), or its members' and their ghosts (group).
+     */
+    val shapes = ArrayList<GlassShape>(4)
+    private val own: GlassShape? = if (isGroup) null else GlassShape(null, id).also { shapes += it }
+
+    // Touch (padded local px) and the press, on springs.
+    private var touchX = 0f
+    private var touchY = 0f
+    private var downX = 0f
+    private var downY = 0f
+    private var pressed: GlassShape? = null
+    private val highlight = GlassSpring(0f)
+    private val press = GlassSpring(0f)
+    private val pullX = GlassSpring(0f)
+    private val pullY = GlassSpring(0f)
+    private var lightAngle = Float.NaN
+
+    /**
+     * A group draws its members in one pass where the platform runs shaders; below that they draw
+     * themselves.
+     */
+    private val groupMerges: Boolean
+        get() = Build.VERSION.SDK_INT >= 33
+
+    /** A member its group draws (the shader path) draws nothing itself. */
+    val drawnByGroup: Boolean
+        get() = group != null && groupMerges
+
+    /** Whether this surface or one of its members asked for its tone. */
+    fun wantsTone(): Boolean = tone != null || (isGroup && shapes.any { it.member?.tone != null })
+
+    /** Whether touches swell this surface (a member's go to its group when the group draws it). */
+    val wantsTouch: Boolean
+        get() = !drawnByGroup && style.interactive
+
+    fun addMember(member: GlassSurface) {
+        // A member with the id of one that just left grows out of its ghost.
+        val ghost = shapes.firstOrNull { it.ghost && it.id != null && it.id == member.id }
+        val s = GlassShape(member, member.id)
+        if (ghost != null) {
+            s.copyFrom(ghost)
+            shapes[shapes.indexOf(ghost)] = s
+        } else {
+            shapes += s
+        }
+        node.invalidateDraw()
+    }
+
+    fun removeMember(member: GlassSurface) {
+        val i = shapes.indexOfFirst { it.member === member }
+        if (i < 0) return
+        val s = shapes[i]
+        // It shrinks into its center and is dropped once gone.
+        val ghost = GlassShape(null, s.id)
+        ghost.ghost = true
+        ghost.copyFrom(s)
+        ghost.setTarget(
+            s.x.value + s.w.value / 2f,
+            s.y.value + s.h.value / 2f,
+            0f,
+            0f,
+            snap = false,
+        )
+        shapes[i] = ghost
+        if (pressed === s) pressed = null
+        node.invalidateDraw()
+    }
+
+    // --- Touch -------------------------------------------------------------------------------
+
+    fun touchDown(x: Float, y: Float) {
+        val px = x + margin
+        val py = y + margin
+        touchX = px
+        touchY = py
+        downX = px
+        downY = py
+        pressed = shapes.lastOrNull { !it.ghost && it.contains(px, py) }
+        highlight.target = 1f
+        press.target = 1f
+    }
+
+    fun touchMove(x: Float, y: Float) {
+        touchX = x + margin
+        touchY = y + margin
+        // Pulled toward a dragging finger, elastically: the further, the less it gives.
+        val maxPull = 8f * density
+        pullX.target = maxPull * tanh((touchX - downX) / (60f * density))
+        pullY.target = maxPull * tanh((touchY - downY) / (60f * density))
+    }
+
+    fun touchUp() {
+        highlight.target = 0f
+        press.target = 0f
+        pullX.target = 0f
+        pullY.target = 0f
+    }
+
+    private fun tanh(v: Float): Float {
+        val e = exp(2f * v.coerceIn(-6f, 6f))
+        return (e - 1f) / (e + 1f)
+    }
+
+    // --- Per frame ---------------------------------------------------------------------------
+
+    /**
+     * Before each frame (hardware path): the backdrop, the shapes' targets and springs, and the
+     * effect's uniforms. Returns whether anything is still moving (another frame is needed).
+     */
+    @TargetApi(31) private var active = false
+    private var recordedGeneration = -1L
+    private var recordedW = -1
+    private var recordedH = -1
+    private var recordedMargin = -1
+    private var shadowsDirty = true
+
+    /**
+     * A frame's first pass, for every surface before any backdrop is recorded (a backdrop that
+     * replays another surface as frost needs that surface's shapes for this frame): where the
+     * shapes are, one spring step, the light. Returns whether anything is still moving.
+     */
+    fun prepare(dt: Float, light: Float): Boolean {
+        val w = node.measuredWidth
+        val h = node.measuredHeight
+        val wasActive = active
+        active = !drawnByGroup && w > 0 && h > 0 && isVisibleAndAttached()
+        if (!active) return false
+        if (!wasActive) {
+            // Waking from dormant/hidden: HWUI may have discarded offscreen RenderNode display
+            // lists
+            // and compositing layers while off-tree. Force a clean re-record of backdrop, blur,
+            // effect,
+            // and shadow so glass never samples stale/freed GPU textures after a tab switch.
+            recordedGeneration = -1L
+            contentW = -1
+            effectDirty = true
+            shadowsDirty = true
+            blurred = null
+            blurInner = null
+            shadowNode = null
+            shadows.clear()
+            node.invalidateDraw()
+        }
+        val wasFrost = frostOnly
+        frostOnly = scaledOnTheWay()
+        if (frostOnly != wasFrost) node.invalidateDraw()
+        // The arrow first: it sets the inset the shape is placed with.
+        var arrowChanged = false
+        val a = arrowSource?.invoke()
+        if (a == null) {
+            if (hasArrow) {
+                hasArrow = false
+                arrowChanged = true
+            }
+        } else if (!hasArrow || !a.contentEquals(arrow)) {
+            a.copyInto(arrow)
+            hasArrow = true
+            arrowChanged = true
+        }
+        margin = computeMargin(w, h) // after the arrow: it may reach out of the node
+        var shapeMoving = updateShapes(w, h, dt) or arrowChanged
+        shapeMoving = press.step(dt) or shapeMoving
+        shapeMoving = pullX.step(dt, 300f, 0.6f) or shapeMoving
+        shapeMoving = pullY.step(dt, 300f, 0.6f) or shapeMoving
+        // The finger's glow only changes the effect: not the shadow, not the tone.
+        val glowMoving = highlight.step(dt, 300f, 0.9f)
+        if (edge == EDGE_NONE) {
+            val angle = style.lightAngle + light
+            if (angle != lightAngle) {
+                lightAngle = angle
+                effectDirty = true
+            }
+        }
+        if (shapeMoving) {
+            effectDirty = true
+            shadowsDirty = true
+            moved = true
+        }
+        if (glowMoving) effectDirty = true
+        return shapeMoving || glowMoving
+    }
+
+    /**
+     * A balloon's arrow (node px: base start, base end, tip, tip radius), read each frame; the
+     * glass and its shadow join it to the shape as one rounded triangle.
+     */
+    var arrowSource: (() -> FloatArray?)? = null
+
+    /**
+     * How far the surface's own shape is inset from the node (a balloon's body: room for its
+     * arrow).
+     */
+    var inset: Float = 0f
+    val arrow = FloatArray(7)
+    var hasArrow = false
+        private set
+
+    /** Whether this frame moved the shapes (what the tone sampler cares about). */
+    private var moved = false
+    private var ownChanged = false
+
+    /**
+     * The second pass: records the backdrop only when the tree's content changed since the last one
+     * ([generation]) or the surface's size did (never for the light or a highlight alone), then the
+     * effect and the shadow if they changed. Returns whether the backdrop was re-recorded.
+     */
+    fun render(generation: Long): Boolean {
+        if (!active) return false
+        val shapesMoved = moved
+        moved = false
+        if (frostOnly) return shapesMoved // drawn as frost: no backdrop, effect or shadow to keep
+        val w = node.measuredWidth
+        val h = node.measuredHeight
+        var recorded = false
+        val bdMissing = (backdrop as RenderNode?)?.hasDisplayList() != true
+        if (
+            generation != recordedGeneration ||
+                w != recordedW ||
+                h != recordedH ||
+                margin != recordedMargin ||
+                bdMissing
+        ) {
+            if (w != recordedW || h != recordedH || margin != recordedMargin) shadowsDirty = true
+            recordBackdrop(w, h)
+            recordedGeneration = generation
+            recordedW = w
+            recordedH = h
+            recordedMargin = margin
+            recorded = true
+        }
+        updateContent(w, h)
+        if (effectDirty) {
+            effectDirty = false
+            applyEffect()
+        }
+        if (
+            (shadowNode as RenderNode?)?.hasDisplayList() == false ||
+                shadows.any { !(it as RenderNode).hasDisplayList() }
+        ) {
+            shadowsDirty = true
+        }
+        if (shadowsDirty) {
+            shadowsDirty = false
+            updateShadows()
+        }
+        return recorded || shapesMoved
+    }
+
+    /**
+     * Drawn as frost while it or an ancestor is scaled (a zoom transition, a dialog scaling in):
+     * the backdrop is recorded unscaled and would tear against scaled glass (Gemini's v3 review).
+     * An ancestor's alpha keeps live glass: frost would flash through every fade.
+     */
+    private var frostOnly = false
+
+    private fun scaledOnTheWay(): Boolean {
+        var n: LNode? = node
+        while (n != null) {
+            if (n.hasLayerScale) return true
+            n = n.parent
+        }
+        return false
+    }
+
+    private fun isVisibleAndAttached(): Boolean {
+        var n: LNode = node
+        while (true) {
+            if (n.isHidden || n.isDormant || n.isUnplaced || n.isLayerInvisible) return false
+            n = n.parent ?: return n.host != null
+        }
+    }
+
+    private fun computeMargin(w: Int, h: Int): Int {
+        val blur = ceil(style.blur.value * density).toInt()
+        // Interactive shapes swell up to 5% total (2.5% per side) and pull up to 8 dp under the
+        // finger.
+        val swell = if (style.interactive) (max(w, h) * 0.025f + 8f * density).toInt() else 0
+        // A lens stronger than the surface is wide can pull from past its far edge.
+        val reach = max(0f, style.refractionAmount.value * density - min(w, h)).toInt()
+        // A balloon's arrow reaches out of the node: keep it inside the drawn area.
+        val tip =
+            if (!hasArrow) 0
+            else
+                ceil(max(max(-arrow[4], arrow[4] - w), max(-arrow[5], arrow[5] - h)) + arrow[6])
+                    .toInt()
+                    .coerceAtLeast(0)
+        return max(max(blur, swell), reach) + tip + 1
+    }
+
+    /** Where each shape should be, and one spring step toward it. */
+    private fun updateShapes(w: Int, h: Int, dt: Float): Boolean {
+        val m = margin.toFloat()
+        if (own != null) {
+            val ml = node.glassLeft.toFloat()
+            val mt = node.glassTop.toFloat()
+            val bw = (node.glassRight - node.glassLeft).coerceAtLeast(0).toFloat()
+            val bh = (node.glassBottom - node.glassTop).coerceAtLeast(0).toFloat()
+            val i = inset
+            val tx = m + ml + i
+            val ty = m + mt + i
+            val tw = (bw - 2f * i).coerceAtLeast(0f)
+            val th = (bh - 2f * i).coerceAtLeast(0f)
+            // Snapped, not sprung: a change (a new size, a balloon's inset) is reported as movement
+            // so the effect and the shadow follow it.
+            val changed =
+                own.x.value != tx || own.y.value != ty || own.w.value != tw || own.h.value != th
+            own.setTarget(tx, ty, tw, th, snap = true)
+            resolveRadii(shape, tw, th, own.radii)
+            if (changed) ownChanged = true
+        } else {
+            for (s in shapes) {
+                val member = s.member ?: continue
+                val mn = member.node
+                val ml = mn.glassLeft.toFloat()
+                val mt = mn.glassTop.toFloat()
+                val bw = (mn.glassRight - mn.glassLeft).coerceAtLeast(0).toFloat()
+                val bh = (mn.glassBottom - mn.glassTop).coerceAtLeast(0).toFloat()
+                if (
+                    bw <= 0f ||
+                        bh <= 0f ||
+                        mn.isHidden ||
+                        mn.isDormant ||
+                        mn.isUnplaced ||
+                        !positionIn(mn, node, at)
+                ) {
+                    s.setTarget(
+                        s.x.value + s.w.value / 2f,
+                        s.y.value + s.h.value / 2f,
+                        0f,
+                        0f,
+                        snap = false,
+                    )
+                    continue
+                }
+                s.setTarget(m + at[0] + ml, m + at[1] + mt, bw, bh, snap = false)
+                resolveRadii(member.shape, bw, bh, s.radii)
+            }
+        }
+        var moving = ownChanged
+        ownChanged = false
+        val it = shapes.iterator()
+        while (it.hasNext()) {
+            val s = it.next()
+            if (s.step(dt)) moving = true
+            if (s.ghost && s.w.value < 0.5f && s.h.value < 0.5f) it.remove()
+        }
+        return moving
+    }
+
+    /**
+     * [child]'s top-left in [ancestor]'s coordinates, as drawn (offsets, layer translations,
+     * scrolls).
+     */
+    private fun positionIn(child: LNode, ancestor: LNode, out: FloatArray): Boolean {
+        var x = 0f
+        var y = 0f
+        var n: LNode = child
+        while (n !== ancestor) {
+            if (n.isHidden || n.isDormant || n.isUnplaced || n.isLayerInvisible) return false
+            val p = n.parent ?: return false
+            x += n.x + n.offsetX + n.layerTranslationX
+            y += n.y + n.offsetY + n.layerTranslationY
+            if (p.offsetsChildrenX) x -= p.childScrollOffsetX
+            if (p.offsetsChildrenY) y -= p.scrollY
+            n = p
+        }
+        out[0] = x
+        out[1] = y
+        return true
+    }
+
+    /**
+     * Corner radii (px, TL TR BR BL), clamped to the size; continuous corners need a little more
+     * radius.
+     */
+    private fun resolveRadii(s: Shape, w: Float, h: Float, out: FloatArray) {
+        val max = min(w, h) / 2f
+        val k = if (style.continuousCorners) 1.18f else 1f
+        when (s) {
+            Shape.Rectangle -> out.fill(0f)
+            Shape.Circle -> out.fill(max)
+            is Shape.Rounded -> {
+                val rtl = node.effectiveRtl()
+                out[0] = min((if (rtl) s.topEnd else s.topStart) * density * k, max)
+                out[1] = min((if (rtl) s.topStart else s.topEnd) * density * k, max)
+                out[2] = min((if (rtl) s.bottomStart else s.bottomEnd) * density * k, max)
+                out[3] = min((if (rtl) s.bottomEnd else s.bottomStart) * density * k, max)
+            }
+        }
+    }
+
+    @TargetApi(31)
+    private fun recordBackdrop(w: Int, h: Int) {
+        val chain = pathScratch
+        chain.clear()
+        var n: LNode? = node
+        while (n != null) {
+            chain.add(n)
+            n = n.parent
+        }
+        val root = chain.last()
+        val m = margin
+        // Where the surface is drawn, in root coordinates, by the same rules the walk uses.
+        var gx = root.x.toFloat()
+        var gy = root.y.toFloat()
+        for (i in chain.size - 1 downTo 1) {
+            val p = chain[i]
+            val c = chain[i - 1]
+            var sx = gx
+            var sy = gy
+            if (p.offsetsChildrenX) sx -= p.childScrollOffsetX
+            if (p.offsetsChildrenY) sy -= p.scrollY
+            gx = sx + c.x + c.offsetX + c.layerTranslationX
+            gy = sy + c.y + c.offsetY + c.layerTranslationY
+        }
+        val bd =
+            (backdrop as RenderNode?) ?: RenderNode("crow-glass-backdrop").also { backdrop = it }
+        bd.setPosition(0, 0, w + 2 * m, h + 2 * m)
+        val canvas = bd.beginRecording()
+        replayingBackdrop = true
+        try {
+            val base = canvas.save()
+            canvas.clipRect(0, 0, w + 2 * m, h + 2 * m)
+            canvas.translate(m - gx, m - gy)
+            var ox = root.x.toFloat()
+            var oy = root.y.toFloat()
+            for (i in chain.size - 1 downTo 1) {
+                val p = chain[i]
+                val c = chain[i - 1]
+                p.drawBeneathChild(canvas, ox, oy, c, at)
+                ox = at[0] + c.offsetX + c.layerTranslationX
+                oy = at[1] + c.offsetY + c.layerTranslationY
+            }
+            canvas.restoreToCount(base)
+        } finally {
+            replayingBackdrop = false
+            bd.endRecording()
+            chain.clear()
+        }
+    }
+
+    /**
+     * The content the effect runs on: the backdrop itself (no blur, full resolution: clear glass
+     * and lenses), or the backdrop blurred at a fraction of its resolution in a small layer and
+     * scaled back up (regular and frosted glass: a blurred image loses nothing at low resolution,
+     * and the blur costs a quarter to a sixteenth as much). The lens then runs at full resolution
+     * on top, so edges, the rim and refraction stay sharp.
+     */
+    @TargetApi(31)
+    private fun updateContent(w: Int, h: Int) {
+        val m = margin
+        val bd = backdrop as RenderNode? ?: return
+        val cn = (content as RenderNode?) ?: RenderNode("crow-glass").also { content = it }
+        val scale = GlassEffects.blurScale(style, density)
+        val bw = w + 2 * m
+        val bh = h + 2 * m
+        val blurMissing =
+            scale > 0f &&
+                ((blurred as RenderNode?)?.hasDisplayList() != true ||
+                    (blurInner as RenderNode?)?.hasDisplayList() != true)
+        if (
+            contentW != bw ||
+                contentH != bh ||
+                contentScale != scale ||
+                !cn.hasDisplayList() ||
+                blurMissing
+        ) {
+            contentW = bw
+            contentH = bh
+            contentScale = scale
+            cn.setPosition(0, 0, bw, bh)
+            val rec = cn.beginRecording()
+            if (scale > 0f) {
+                // The small layer (its own offscreen buffer) holds a node that blurs the
+                // scaled-down
+                // backdrop: the blur runs inside that buffer, at its size. On the layer itself a
+                // RenderEffect would run when the layer is composited, under the upscale below, at
+                // full resolution (Gemini's v3 review).
+                val sw = ceil(bw * scale).toInt()
+                val sh = ceil(bh * scale).toInt()
+                val small =
+                    (blurred as RenderNode?)
+                        ?: RenderNode("crow-glass-blur-layer").also { blurred = it }
+                val inner =
+                    (blurInner as RenderNode?)
+                        ?: RenderNode("crow-glass-blur").also { blurInner = it }
+                inner.setPosition(0, 0, sw, sh)
+                inner.setRenderEffect(GlassEffects.blur(style, density, scale))
+                val ir = inner.beginRecording()
+                ir.scale(scale, scale)
+                ir.drawRenderNode(bd)
+                inner.endRecording()
+                small.setPosition(0, 0, sw, sh)
+                small.setUseCompositingLayer(true, null)
+                val sr = small.beginRecording()
+                sr.drawRenderNode(inner)
+                small.endRecording()
+                rec.scale(1f / scale, 1f / scale)
+                rec.drawRenderNode(small)
+            } else {
+                blurred = null
+                blurInner = null
+                rec.drawRenderNode(bd)
+            }
+            cn.endRecording()
+            effectDirty = true
+            node.invalidateDraw() // the node's recording places the content by its margin
+        }
+    }
+
+    @TargetApi(31)
+    private fun applyEffect() {
+        val cn = content as RenderNode? ?: return
+        if (edge != EDGE_NONE) {
+            // The blur is in the content's small layer; here only the mask: fully blurred over the
+            // half at the edge, fading to nothing across the other half (no lens).
+            cn.setRenderEffect(
+                GlassEffects.edgeMask(
+                    edge == EDGE_TOP,
+                    margin.toFloat(),
+                    node.measuredHeight.toFloat(),
+                )
+            )
+            cn.setClipToOutline(false)
+            return
+        }
+        if (Build.VERSION.SDK_INT >= 33) {
+            val rs = (shader as RuntimeShader?) ?: GlassShaders.obtain().also { shader = it }
+            GlassEffects.setUniforms(
+                rs,
+                this,
+                style,
+                density,
+                lightAngle,
+                highlight.value,
+                press.value,
+                touchX,
+                touchY,
+            )
+            cn.setRenderEffect(GlassEffects.lens(rs))
+            cn.setClipToOutline(false)
+        } else {
+            // Android 12: the blurred content with vibrancy, clipped to the shape; tint and rim are
+            // drawn over.
+            cn.setRenderEffect(GlassEffects.vibrancy(style))
+            val s = own ?: return
+            val outline = Outline()
+            path.reset()
+            path.addRoundRect(
+                s.x.value,
+                s.y.value,
+                s.x.value + s.w.value,
+                s.y.value + s.h.value,
+                cornerArray(s.radii),
+                Path.Direction.CW,
+            )
+            outline.setPath(path)
+            cn.setOutline(outline)
+            cn.setClipToOutline(true)
+        }
+    }
+
+    /**
+     * The shadow. Android 13+: one shadow for all the shapes from the same field as the glass (a
+     * paint shader drawn beside the effect, matching its squircles and the necks between shapes,
+     * with no outline path and no backdrop margin). Android 12, where groups don't merge: the
+     * platform's shadow under the surface's one rounded rectangle.
+     */
+    @TargetApi(31)
+    private fun updateShadows() {
+        if (edge != EDGE_NONE || style.shadow == null) {
+            shadowShader = null
+            shadowNode = null
+            shadows.clear()
+            return
+        }
+        if (Build.VERSION.SDK_INT >= 33) {
+            val rs =
+                (shadowShader as RuntimeShader?)
+                    ?: GlassShaders.obtainShadow().also { shadowShader = it }
+            hasShadow = GlassEffects.setShadowUniforms(rs, this, style, density, shadowBounds)
+            // Its own node, re-recorded alone (a paint shader's uniforms are captured when it's
+            // recorded): a moving shape doesn't re-record the glass node, nor its backdrop.
+            val sn =
+                (shadowNode as RenderNode?)
+                    ?: RenderNode("crow-glass-shadow").also { shadowNode = it }
+            // Exactly as big as the shadow: the renderer's damage tracking follows a node's bounds.
+            val l = kotlin.math.floor(shadowBounds.left)
+            val t = kotlin.math.floor(shadowBounds.top)
+            sn.setPosition(
+                0,
+                0,
+                max(1, ceil(shadowBounds.right - l).toInt()),
+                max(1, ceil(shadowBounds.bottom - t).toInt()),
+            )
+            sn.setTranslationX(l)
+            sn.setTranslationY(t)
+            val rec = sn.beginRecording()
+            if (hasShadow) {
+                rec.translate(-l, -t)
+                shadowPaint.shader = rs
+                rec.drawRect(shadowBounds, shadowPaint)
+                shadowPaint.shader = null
+            }
+            sn.endRecording()
+            return
+        }
+        val spec = style.shadow ?: return
+        val s = own ?: return
+        val sh =
+            (shadows.firstOrNull() as RenderNode?)
+                ?: RenderNode("crow-glass-shadow").also { shadows += it }
+        val r = swelled(s)
+        val w = max(1f, r[2])
+        val h = max(1f, r[3])
+        sh.setPosition(0, 0, ceil(w).toInt(), ceil(h).toInt())
+        sh.setTranslationX(r[0] - margin)
+        sh.setTranslationY(r[1] - margin)
+        val outline = Outline()
+        outline.setRoundRect(
+            0,
+            0,
+            ceil(w).toInt(),
+            ceil(h).toInt(),
+            s.radii.max().coerceAtMost(min(w, h) / 2f),
+        )
+        sh.setOutline(outline)
+        sh.setElevation(spec.elevation.value * density)
+        sh.setAmbientShadowColor(spec.color)
+        sh.setSpotShadowColor(spec.color)
+        // An almost invisible fill: the renderer skips shadows for nodes that draw nothing.
+        val rec = sh.beginRecording()
+        paint.style = Paint.Style.FILL
+        paint.color = 0x01000000
+        rec.drawRect(0f, 0f, w, h, paint)
+        sh.endRecording()
+    }
+
+    private var shadowShader: Any? = null // RuntimeShader for the shadow (Android 13+)
+    private var shadowNode: Any? = null // RenderNode drawing it, in padded coordinates
+    private var hasShadow = false
+    private val shadowBounds = android.graphics.RectF()
+    private val shadowPaint = Paint()
+
+    /** The shape as drawn: swollen when pressed and pulled toward a dragging finger. */
+    fun swelled(s: GlassShape): FloatArray {
+        val out = swellScratch
+        var x = s.x.value
+        var y = s.y.value
+        var w = s.w.value
+        var h = s.h.value
+        if (s === pressed || (pressed == null && own === s && press.value > 0.001f)) {
+            val grow = 1f + 0.05f * press.value
+            // Stretched along the drag: longer that way, a little thinner across.
+            val sx = 1f + abs(pullX.value) / max(1f, w) * 0.8f
+            val sy = 1f + abs(pullY.value) / max(1f, h) * 0.8f
+            val nw = w * grow * sx / sqrt(sy)
+            val nh = h * grow * sy / sqrt(sx)
+            x += (w - nw) / 2f + pullX.value
+            y += (h - nh) / 2f + pullY.value
+            w = nw
+            h = nh
+        }
+        out[0] = x
+        out[1] = y
+        out[2] = w
+        out[3] = h
+        return out
+    }
+
+    private val swellScratch = FloatArray(4)
+
+    // --- Drawing -----------------------------------------------------------------------------
+
+    /** Draws the glass at ([ox], [oy]) in the node's recording, under the node's own children. */
+    fun draw(canvas: Canvas, ox: Float, oy: Float, node: LNode) {
+        val w = node.measuredWidth
+        val h = node.measuredHeight
+        if (w <= 0 || h <= 0) return
+        if (Build.VERSION.SDK_INT >= 31 && canvas.isHardwareAccelerated) {
+            if (drawnByGroup) return
+            if (!active && !replayingBackdrop) return
+            when {
+                // Beneath other glass an edge is its fade alone (no nested blur), so the glass
+                // above sees what surrounds it.
+                edge != EDGE_NONE ->
+                    if (replayingBackdrop) drawEdgeFade(canvas, ox, oy, w.toFloat(), h.toFloat())
+                    else drawEdge(canvas, ox, oy, w, h)
+                replayingBackdrop || frostOnly -> drawFrost(canvas, ox, oy)
+                else -> drawHardware(canvas, ox, oy, w, h)
+            }
+        } else if (edge != EDGE_NONE) {
+            drawEdgeFade(canvas, ox, oy, w.toFloat(), h.toFloat())
+        } else if (!isGroup) {
+            val ml = node.glassLeft.toFloat()
+            val mt = node.glassTop.toFloat()
+            val bw = (node.glassRight - node.glassLeft).coerceAtLeast(0).toFloat()
+            val bh = (node.glassBottom - node.glassTop).coerceAtLeast(0).toFloat()
+            if (bw > 0f && bh > 0f) {
+                val r = FloatArray(4)
+                resolveRadii(shape, bw, bh, r)
+                drawTintAndRim(canvas, ox + ml, oy + mt, bw, bh, r, opaqueTint = true)
+            }
+        }
+    }
+
+    @TargetApi(31)
+    private fun drawHardware(canvas: Canvas, ox: Float, oy: Float, w: Int, h: Int) {
+        val cn = content as RenderNode? ?: return // the first frame's hook hasn't run yet
+        val sn = shadowNode as RenderNode?
+        if (sn != null && shadowShader != null) {
+            canvas.save()
+            canvas.translate(ox - margin, oy - margin)
+            canvas.drawRenderNode(sn)
+            canvas.restore()
+        }
+        if (shadows.isNotEmpty()) {
+            canvas.save()
+            canvas.translate(ox, oy)
+            canvas.enableZ()
+            for (sh in shadows) canvas.drawRenderNode(sh as RenderNode)
+            canvas.disableZ()
+            canvas.restore()
+        }
+        canvas.save()
+        canvas.translate(ox - margin, oy - margin)
+        canvas.drawRenderNode(cn)
+        canvas.restore()
+        if (Build.VERSION.SDK_INT < 33) {
+            val s = own ?: return
+            drawTintAndRim(canvas, ox, oy, w.toFloat(), h.toFloat(), s.radii, opaqueTint = false)
+        }
+    }
+
+    /**
+     * The scroll edge effect: the blurred backdrop over the sharp content already on screen, opaque
+     * at the edge and fading out across the node (a progressive blur from two levels, never a
+     * variable blur), then [edgeColor] fading the same way. Content scrolling under a bar softens
+     * and dissolves into the background instead of meeting a hard glass edge.
+     */
+    @TargetApi(31)
+    private fun drawEdge(canvas: Canvas, ox: Float, oy: Float, w: Int, h: Int) {
+        val cn = content as RenderNode? ?: return
+        canvas.save()
+        canvas.clipRect(ox, oy, ox + w, oy + h)
+        canvas.translate(ox - margin, oy - margin)
+        canvas.drawRenderNode(cn)
+        canvas.restore()
+        drawEdgeFade(canvas, ox, oy, w.toFloat(), h.toFloat())
+    }
+
+    /**
+     * The background color fading in toward the edge (all an edge draws without a platform blur).
+     */
+    private fun drawEdgeFade(canvas: Canvas, ox: Float, oy: Float, w: Float, h: Float) {
+        val c = edgeColor()
+        if (c ushr 24 == 0) return
+        // The gradient is made in the node's own coordinates and kept until the color or size
+        // changes.
+        if (fadeColor != c || fadeH != h || fadeShader == null) {
+            val clear = c and 0x00FFFFFF
+            val top = edge == EDGE_TOP
+            fadeShader =
+                android.graphics.LinearGradient(
+                    0f,
+                    if (top) 0f else h,
+                    0f,
+                    if (top) h else 0f,
+                    intArrayOf(c, clear or (((c ushr 24) * 0.55f).toInt() shl 24), clear),
+                    floatArrayOf(0f, 0.45f, 1f),
+                    Shader.TileMode.CLAMP,
+                )
+            fadeColor = c
+            fadeH = h
+        }
+        canvas.save()
+        canvas.translate(ox, oy)
+        edgePaint.shader = fadeShader
+        canvas.drawRect(0f, 0f, w, h, edgePaint)
+        edgePaint.shader = null
+        canvas.restore()
+    }
+
+    private var fadeShader: Shader? = null
+    private var fadeColor = 0
+    private var fadeH = -1f
+
+    private val edgePaint = Paint(Paint.ANTI_ALIAS_FLAG)
+
+    /**
+     * Glass seen through other glass, replayed as frost: its shapes filled with an opaque version
+     * of its tint. Nesting stays one level deep (no effect computed inside another's backdrop), and
+     * the glass above still sees a surface there. LNode replays subtrees with glass inside instead
+     * of drawing their layers, so this never lands in a recording shown on screen.
+     */
+    private fun drawFrost(canvas: Canvas, ox: Float, oy: Float) {
+        paint.style = Paint.Style.FILL
+        paint.color = frostColor(style)
+        for ((i, s) in shapes.withIndex()) {
+            if (i >= MAX_SHAPES) break // as many as the glass draws
+            val r = swelled(s)
+            if (r[2] < 1f || r[3] < 1f) continue
+            val l = ox + r[0] - margin
+            val t = oy + r[1] - margin
+            path.reset()
+            path.addRoundRect(
+                l,
+                t,
+                l + r[2],
+                t + r[3],
+                cornerArray(s.radii, clampTo = min(r[2], r[3]) / 2f),
+                Path.Direction.CW,
+            )
+            canvas.drawPath(path, paint)
+        }
+    }
+
+    private fun drawTintAndRim(
+        canvas: Canvas,
+        ox: Float,
+        oy: Float,
+        w: Float,
+        h: Float,
+        r: FloatArray,
+        opaqueTint: Boolean,
+    ) {
+        path.reset()
+        path.addRoundRect(ox, oy, ox + w, oy + h, cornerArray(r), Path.Direction.CW)
+        val fill = if (opaqueTint) style.fallback else style.tint
+        if (fill ushr 24 != 0) {
+            paint.style = Paint.Style.FILL
+            paint.color = fill
+            canvas.drawPath(path, paint)
+        }
+        if (style.rim ushr 24 != 0 && style.rimWidth.value > 0f) {
+            val sw = style.rimWidth.value * density
+            val half = sw / 2f
+            path.reset()
+            path.addRoundRect(
+                ox + half,
+                oy + half,
+                ox + w - half,
+                oy + h - half,
+                cornerArray(r, -half),
+                Path.Direction.CW,
+            )
+            paint.style = Paint.Style.STROKE
+            paint.strokeWidth = sw
+            paint.color = style.rim
+            canvas.drawPath(path, paint)
+        }
+    }
+
+    private val corners = FloatArray(8)
+
+    private fun cornerArray(
+        r: FloatArray,
+        inset: Float = 0f,
+        clampTo: Float = Float.MAX_VALUE,
+    ): FloatArray {
+        for (i in 0 until 4) {
+            val v = min(max(0f, r[i] + inset), clampTo)
+            corners[i * 2] = v
+            corners[i * 2 + 1] = v
+        }
+        return corners
+    }
+
+    companion object {
+        private val pathScratch = ArrayList<LNode>(16)
+
+        /**
+         * True while a backdrop is recorded: glass drawn then is glass beneath glass (UI thread
+         * only).
+         */
+        @JvmStatic
+        var replayingBackdrop: Boolean = false
+            private set
+
+        /**
+         * The opaque stand-in for a style: its fallback frost, or for a dark tint (dark glass,
+         * which a light frost would contradict) the tint's color, nearly opaque.
+         */
+        fun frostColor(style: GlassStyle): Int {
+            val t = style.tint
+            val lum =
+                0.2126f * (t shr 16 and 0xFF) +
+                    0.7152f * (t shr 8 and 0xFF) +
+                    0.0722f * (t and 0xFF)
+            return if (t ushr 24 >= 0x08 && lum < 128f) (0xE6 shl 24) or (t and 0xFFFFFF)
+            else style.fallback
+        }
+
+        /** Shapes one surface draws at most (the shader's uniform arrays). */
+        const val MAX_SHAPES = 8
+
+        const val EDGE_NONE = 0
+        const val EDGE_TOP = 1
+        const val EDGE_BOTTOM = 2
+    }
+}
+
+/**
+ * Builds the platform effects. Isolated so pre-31/33 ART never resolves these classes elsewhere.
+ */
+@TargetApi(31)
+internal object GlassEffects {
+    /**
+     * The resolution the backdrop is blurred at (a fraction of full), or 0 for no blur: clear glass
+     * and lenses sample the sharp backdrop, regular glass blurs at half resolution, frosted glass
+     * (a blur of 10 dp or more) at a quarter.
+     */
+    fun blurScale(style: GlassStyle, density: Float): Float {
+        val dp = style.blur.value
+        return when {
+            dp < 1.5f -> 0f
+            dp < 10f -> 0.5f
+            else -> 0.25f
+        }
+    }
+
+    /** The blur of a backdrop drawn at [scale] (its radius shrinks with it). */
+    fun blur(style: GlassStyle, density: Float, scale: Float): RenderEffect {
+        val r = max(0.5f, style.blur.value * density * scale)
+        return RenderEffect.createBlurEffect(r, r, Shader.TileMode.CLAMP)
+    }
+
+    /**
+     * A scroll edge's mask over its blurred content (in the content's padded coordinates: the node
+     * spans [margin] to [margin] + [height]): opaque over the half at the edge, fading out across
+     * the rest, so the blur dissolves into the sharp content beneath.
+     */
+    fun edgeMask(top: Boolean, margin: Float, height: Float): RenderEffect {
+        val mid = margin + height * 0.5f
+        val far = if (top) margin + height else margin
+        val mask =
+            android.graphics.LinearGradient(
+                0f,
+                mid,
+                0f,
+                far,
+                0xFF000000.toInt(),
+                0x00000000,
+                Shader.TileMode.CLAMP,
+            )
+        return RenderEffect.createBlendModeEffect(
+            RenderEffect.createOffsetEffect(0f, 0f), // the content itself
+            RenderEffect.createShaderEffect(mask),
+            android.graphics.BlendMode.DST_IN,
+        )
+    }
+
+    /** Vibrancy alone (Android 12, where there's no lens shader). */
+    fun vibrancy(style: GlassStyle): RenderEffect {
+        val s = ColorMatrix().apply { setSaturation(style.saturation) }
+        return RenderEffect.createColorFilterEffect(ColorMatrixColorFilter(s))
+    }
+
+    private val rects = FloatArray(GlassSurface.MAX_SHAPES * 4)
+    private val radii = FloatArray(GlassSurface.MAX_SHAPES * 4)
+
+    /**
+     * The surface's shapes as drawn (swollen, ghosts shrinking) into the uniform arrays; returns
+     * how many.
+     */
+    private fun fillShapes(surface: GlassSurface): Int {
+        rects.fill(0f)
+        radii.fill(0f)
+        var n = 0
+        for (s in surface.shapes) {
+            if (n >= GlassSurface.MAX_SHAPES) break
+            val r = surface.swelled(s)
+            if (r[2] < 0.5f || r[3] < 0.5f) continue
+            rects[n * 4] = r[0]
+            rects[n * 4 + 1] = r[1]
+            rects[n * 4 + 2] = r[2]
+            rects[n * 4 + 3] = r[3]
+            // Radii are clamped to the shape as drawn, so a shrinking ghost stays round as it
+            // vanishes; a fully rounded shape (circle, capsule) stays fully rounded as it swells
+            // and stretches, or the shader would draw it as a squircle (a rounded square).
+            val drawnHalf = min(r[2], r[3]) / 2f
+            val fullHalf = min(s.w.value, s.h.value) / 2f
+            for (j in 0 until 4) radii[n * 4 + j] =
+                if (s.radii[j] >= fullHalf - 0.5f) drawnHalf else min(s.radii[j], drawnHalf)
+            n++
+        }
+        return n
+    }
+
+    /** The shapes' uniforms, the same for the lens and the shadow (`Field` in `GlassShaders`). */
+    @TargetApi(33)
+    private fun setShapeUniforms(rs: RuntimeShader, surface: GlassSurface, style: GlassStyle) {
+        val n = fillShapes(surface)
+        rs.setFloatUniform("rects", rects)
+        rs.setFloatUniform("radii", radii)
+        rs.setFloatUniform("count", n.toFloat())
+        rs.setFloatUniform("smoothing", max(0.001f, surface.spacing))
+        rs.setFloatUniform("corner", if (style.continuousCorners) 3.0f else 2.0f)
+        val m = surface.margin.toFloat()
+        val a = surface.arrow
+        if (surface.hasArrow) {
+            rs.setFloatUniform("arrowA", a[0] + m, a[1] + m, a[2] + m, a[3] + m)
+            rs.setFloatUniform("arrowB", a[4] + m, a[5] + m, a[6], 1f)
+        } else {
+            rs.setFloatUniform("arrowB", 0f, 0f, 0f, 0f)
+        }
+    }
+
+    /**
+     * The shadow's uniforms: the shapes, an offset down (the key light is above), a soft radius and
+     * a strength from the style's [crow.ui.GlassShadow]; writes the area it covers (padded
+     * coordinates) into [bounds]. Returns false when there's nothing to shade.
+     */
+    @TargetApi(33)
+    fun setShadowUniforms(
+        rs: RuntimeShader,
+        surface: GlassSurface,
+        style: GlassStyle,
+        density: Float,
+        bounds: android.graphics.RectF,
+    ): Boolean {
+        val spec = style.shadow ?: return false
+        setShapeUniforms(rs, surface, style)
+        val elevation = spec.elevation.value * density
+        val radius = max(1f, elevation * 1.4f)
+        val dy = elevation * 0.4f
+        rs.setFloatUniform("offset", 0f, dy)
+        rs.setFloatUniform("radius", radius)
+        // The platform scales a shadow's alpha down about 4x; this matches its weight.
+        val a = ((spec.color ushr 24) * 0.28f).toInt().coerceIn(0, 255)
+        rs.setColorUniform("color", (spec.color and 0x00FFFFFF) or (a shl 24))
+        var any = false
+        var l = Float.MAX_VALUE
+        var t = Float.MAX_VALUE
+        var r = -Float.MAX_VALUE
+        var b = -Float.MAX_VALUE
+        var i = 0
+        for (s in surface.shapes) {
+            if (i >= GlassSurface.MAX_SHAPES) break
+            val q = surface.swelled(s)
+            if (q[2] < 0.5f || q[3] < 0.5f) continue
+            i++
+            any = true
+            l = min(l, q[0])
+            t = min(t, q[1])
+            r = max(r, q[0] + q[2])
+            b = max(b, q[1] + q[3])
+        }
+        if (!any) return false
+        bounds.set(l - radius, t - radius + dy, r + radius, b + radius + dy)
+        return true
+    }
+
+    @TargetApi(33)
+    fun setUniforms(
+        rs: RuntimeShader,
+        surface: GlassSurface,
+        style: GlassStyle,
+        density: Float,
+        lightAngle: Float,
+        highlight: Float,
+        press: Float,
+        touchX: Float,
+        touchY: Float,
+    ) {
+        setShapeUniforms(rs, surface, style)
+        rs.setFloatUniform("refractionHeight", max(1f, style.refractionHeight.value * density))
+        // Pressed glass bends a little harder, as if it thickened.
+        rs.setFloatUniform(
+            "refractionAmount",
+            style.refractionAmount.value * density * (1f + 0.25f * press),
+        )
+        rs.setFloatUniform("depth", style.depth)
+        rs.setFloatUniform("dispersion", style.dispersion)
+        rs.setFloatUniform("saturation", style.saturation)
+        rs.setFloatUniform("fresnel", style.fresnel)
+        rs.setColorUniform("tint", style.tint)
+        rs.setColorUniform("rimColor", style.rim)
+        // What shows where nothing was drawn beneath: the style's frost, translucent.
+        rs.setColorUniform(
+            "frost",
+            (GlassSurface.frostColor(style) and 0x00FFFFFF) or (0x8C shl 24),
+        )
+        rs.setFloatUniform("rimWidth", max(0.01f, style.rimWidth.value * density))
+        val a = Math.toRadians(lightAngle.toDouble())
+        rs.setFloatUniform("light", cos(a).toFloat(), sin(a).toFloat())
+        rs.setFloatUniform("touch", touchX, touchY, highlight)
+        rs.setFloatUniform("touchRadius", 56f * density)
+    }
+
+    @TargetApi(33)
+    fun lens(rs: RuntimeShader): RenderEffect =
+        RenderEffect.createRuntimeShaderEffect(rs, "content")
+}
+
+/**
+ * The light's direction offset from the device's tilt (degrees), low-passed: listening while any
+ * glass is registered, never in battery saver or with animations turned off.
+ */
+internal class GlassLight(context: Context, private val onChange: () -> Unit) :
+    SensorEventListener {
+    private val sensors = context.getSystemService(Context.SENSOR_SERVICE) as SensorManager?
+    private val power = context.getSystemService(Context.POWER_SERVICE) as PowerManager?
+    private val resolver = context.contentResolver
+    private var listening = false
+    private var gx = 0f
+    private var gy = 9.81f
+
+    /** Degrees to add to each surface's light angle. */
+    var offset: Float = 0f
+        private set
+
+    fun start() {
+        if (listening || sensors == null) return
+        if (power?.isPowerSaveMode == true) return
+        val animScale =
+            android.provider.Settings.Global.getFloat(
+                resolver,
+                android.provider.Settings.Global.ANIMATOR_DURATION_SCALE,
+                1f,
+            )
+        if (animScale == 0f) return
+        val sensor =
+            sensors.getDefaultSensor(Sensor.TYPE_GRAVITY)
+                ?: sensors.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)
+                ?: return
+        listening =
+            sensors.registerListener(
+                this,
+                sensor,
+                SAMPLING_US,
+            ) // 25 Hz: the light drifts, it needn't track every frame
+    }
+
+    fun stop() {
+        if (!listening) return
+        sensors?.unregisterListener(this)
+        listening = false
+        offset = 0f
+        gx = 0f
+        gy = 9.81f
+    }
+
+    override fun onSensorChanged(event: SensorEvent) {
+        // Low-passed: the light drifts with the hand, it doesn't jitter.
+        gx += (event.values[0] - gx) * 0.12f
+        gy += (event.values[1] - gy) * 0.12f
+        // Lying flat, the in-plane gravity is noise and its angle would swing wildly: hold the
+        // light.
+        if (gx * gx + gy * gy < 2f) return
+        val next =
+            Math.toDegrees(kotlin.math.atan2(-gx.toDouble(), gy.toDouble()))
+                .toFloat()
+                .coerceIn(-70f, 70f) * 1.5f
+        if (abs(next - offset) > 0.4f) {
+            offset = next
+            onChange()
+        }
+    }
+
+    override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) {}
+
+    private companion object {
+        const val SAMPLING_US = 40_000
+    }
+}
+
+/**
+ * Glass surfaces on one host, the hook that brings them up to date before each frame, and their
+ * touches.
+ */
+internal class GlassRegistry(private val host: CrowView) {
+    private val surfaces = ArrayList<GlassSurface>()
+    private var hooked = false
+    private var lastNanos = 0L
+    private val light = GlassLight(host.context) { host.invalidateEffects() }
+    private var sampler: GlassToneSampler? = null
+
+    /** The surface taking the touch in progress, for its swell and highlight. */
+    private var touched: GlassSurface? = null
+    private val local = IntArray(2)
+    private var downX = 0f
+    private var downY = 0f
+    private var localX = 0f
+    private var localY = 0f
+
+    fun add(surface: GlassSurface) {
+        surfaces += surface
+        if (!hooked) {
+            hooked = true
+            host.beforeDraw += ::frame
+            host.glassTouches = this
+            windowStateChanged()
+            if (Build.VERSION.SDK_INT >= 33) GlassShaders.prewarm()
+        }
+        host.invalidate()
+    }
+
+    fun remove(surface: GlassSurface) {
+        surfaces.remove(surface)
+        if (touched === surface) touched = null
+        if (surfaces.isEmpty() && hooked) {
+            hooked = false
+            host.beforeDraw -= ::frame
+            host.glassTouches = null
+            windowStateChanged()
+            sampler?.destroy()
+            sampler = null
+        }
+    }
+
+    /**
+     * The tilt light listens only while this host has glass and its window is attached, visible and
+     * focused (not behind a dialog, the shade or another app), so the sensor never runs for a
+     * screen nobody sees.
+     */
+    fun windowStateChanged() {
+        if (!host.isAttachedToWindow) {
+            sampler?.destroy() // its thread and bitmap don't outlive the window
+            sampler = null
+        }
+        // Scroll edges have no light: a screen with only those never starts the sensor.
+        val shown =
+            hooked &&
+                host.isAttachedToWindow &&
+                host.windowVisibility == android.view.View.VISIBLE &&
+                host.hasWindowFocus() &&
+                surfaces.any { it.edge == GlassSurface.EDGE_NONE }
+        if (shown) light.start() else light.stop()
+    }
+
+    private fun frame() {
+        if (Build.VERSION.SDK_INT < 31 || !host.isHardwareAccelerated) return
+        val now = System.nanoTime()
+        val dt = if (lastNanos == 0L) 1f / 60f else ((now - lastNanos) / 1e9f).coerceIn(0f, 0.05f)
+        lastNanos = now
+        var moving = false
+        for (i in surfaces.indices) if (surfaces[i].prepare(dt, light.offset)) moving = true
+        val mainGen = host.mainContentGeneration
+        val allGen = host.contentGeneration
+        var changed = false
+        for (i in surfaces.indices) {
+            val s = surfaces[i]
+            val gen = if (s.node.isInOverlayLayer(host)) allGen else mainGen
+            if (s.render(gen)) changed = true
+        }
+        if (moving) host.postInvalidateOnAnimation() else lastNanos = 0L
+        // Sampled only when what's beneath (or the glass) moved: not for the light or a highlight.
+        if (changed && surfaces.any { it.wantsTone() }) {
+            val s = sampler ?: GlassToneSampler.Factory.create(host)?.also { sampler = it }
+            s?.frameChanged(surfaces)
+        }
+    }
+
+    /** Whether a touch is being followed by some glass. */
+    val holding: Boolean
+        get() = touched != null
+
+    /**
+     * A touch went down at ([x], [y]) on the host: the innermost interactive glass under it swells.
+     * Returns whether one did.
+     */
+    fun touchDown(root: LNode, x: Int, y: Int): Boolean {
+        val hit = root.nodeAt(x, y, local) { it.glassSurface?.wantsTouch == true } ?: return false
+        val s = hit.glassSurface ?: return false
+        touched = s
+        downX = x.toFloat()
+        downY = y.toFloat()
+        localX = local[0].toFloat()
+        localY = local[1].toFloat()
+        s.touchDown(localX, localY)
+        host.invalidateEffects()
+        return true
+    }
+
+    fun touchMove(x: Float, y: Float) {
+        val s = touched ?: return
+        s.touchMove(localX + (x - downX), localY + (y - downY))
+        host.invalidateEffects()
+    }
+
+    fun touchEnd() {
+        val s = touched ?: return
+        touched = null
+        s.touchUp()
+        host.invalidateEffects()
+    }
+}
+
+/**
+ * Liquid Glass in one pass after the platform blur, extending the owner's HooshOne shader to sets
+ * of shapes: each a rounded rect with per-corner radii and continuous (superellipse-like) corners,
+ * joined by a smooth union so shapes closer than `smoothing` px melt together. Then the lens
+ * (within `refractionHeight` of the edge the backdrop is sampled further in along the normal, on a
+ * circular profile; `depth` domes it toward the nearest shape's centre), optional dispersion,
+ * vibrancy, tint, a thin Fresnel band, the rim lit by `light`, and a highlight gathered under the
+ * finger. Normals come from the joined field's gradient, so merged shapes refract along their
+ * joined outline. Coordinates are in the padded layer (the surface plus its margin on each side).
+ */
+internal object GlassShaders {
+    private val ready = java.util.concurrent.ConcurrentLinkedQueue<Any>()
+    private val readyShadows = java.util.concurrent.ConcurrentLinkedQueue<Any>()
+    private val warming = java.util.concurrent.atomic.AtomicBoolean(false)
+
+    /**
+     * Compiles a few lens shaders on a background thread as soon as a host has glass, so the first
+     * frames that show glass don't compile on the UI thread (each surface needs its own instance
+     * for its uniforms).
+     */
+    @TargetApi(33)
+    fun prewarm(count: Int = 4) {
+        if (!warming.compareAndSet(false, true)) return
+        Thread(
+                {
+                    repeat(count) {
+                        ready.add(RuntimeShader(Liquid))
+                        readyShadows.add(RuntimeShader(Shadow))
+                    }
+                },
+                "crow-glass-prewarm",
+            )
+            .apply {
+                isDaemon = true
+                priority = Thread.NORM_PRIORITY - 1
+                start()
+            }
+    }
+
+    /** A compiled lens shader: a prewarmed one if any is ready, else compiled now. */
+    @TargetApi(33)
+    fun obtain(): RuntimeShader = (ready.poll() as RuntimeShader?) ?: RuntimeShader(Liquid)
+
+    /** A compiled shadow shader, likewise. */
+    @TargetApi(33)
+    fun obtainShadow(): RuntimeShader =
+        (readyShadows.poll() as RuntimeShader?) ?: RuntimeShader(Shadow)
+
+    /** The shapes and their union (shared by the lens and the shadow): uniforms and functions. */
+    private const val Field: String =
+        """
+uniform float4 rects[8];
+uniform float4 radii[8];
+uniform float count;
+uniform float smoothing;
+uniform float corner;
+uniform float4 arrowA; // a balloon's arrow: base start (xy), base end (zw)
+uniform float4 arrowB; // its tip (xy), the tip's radius (z), on (w > 0.5)
+
+float radiusAt(float2 p, float4 r) {
+    if (p.x >= 0.0) return p.y <= 0.0 ? r.y : r.z;
+    return p.y <= 0.0 ? r.x : r.w;
+}
+
+// One shape's signed distance (z) and its gradient (xy), analytically: no finite differences.
+float3 sdgShape(float2 p, float4 rect, float4 r) {
+    float2 hs = rect.zw * 0.5;
+    float2 q0 = p - (rect.xy + hs);
+    float2 sg = float2(q0.x >= 0.0 ? 1.0 : -1.0, q0.y >= 0.0 ? 1.0 : -1.0);
+    float rad = min(radiusAt(q0, r), min(hs.x, hs.y));
+    float2 q = abs(q0) - (hs - float2(rad));
+    if (q.x > 0.0 || q.y > 0.0) {
+        float2 m = max(q, 0.0);
+        // corner = 2: circular arcs; larger: continuous, squircle-like corners (an Lp norm, whose
+        // gradient points along m^(p-1)). Circles and capsules (a radius of half the short side)
+        // stay round.
+        float pw = rad >= min(hs.x, hs.y) - 0.5 ? 2.0 : corner;
+        if (pw <= 2.0) {
+            float len = length(m);
+            return float3(sg * m / max(len, 1e-4), len - rad);
+        }
+        // p = 3, the only other corner: no pow of 0 along the straight edges, where m has a 0.
+        float2 mp = m * m;
+        float len = pow(max(dot(mp, m), 1e-12), 1.0 / 3.0);
+        return float3(sg * mp / max(length(mp), 1e-6), len - rad);
+    }
+    // Inside the straight part: the nearest edge.
+    return q.x > q.y ? float3(sg.x, 0.0, q.x - rad) : float3(0.0, sg.y, q.y - rad);
+}
+
+// A triangle's signed distance (z) and gradient (xy): to the nearest of its edges.
+float3 sdgTriangle(float2 p, float2 a, float2 b, float2 c) {
+    float2 e0 = b - a, e1 = c - b, e2 = a - c;
+    float2 v0 = p - a, v1 = p - b, v2 = p - c;
+    float2 q0 = v0 - e0 * clamp(dot(v0, e0) / dot(e0, e0), 0.0, 1.0);
+    float2 q1 = v1 - e1 * clamp(dot(v1, e1) / dot(e1, e1), 0.0, 1.0);
+    float2 q2 = v2 - e2 * clamp(dot(v2, e2) / dot(e2, e2), 0.0, 1.0);
+    float s = sign(e0.x * e2.y - e0.y * e2.x);
+    float d0 = dot(q0, q0), d1 = dot(q1, q1), d2 = dot(q2, q2);
+    float2 q = q0;
+    float d = d0;
+    if (d1 < d) { d = d1; q = q1; }
+    if (d2 < d) { d = d2; q = q2; }
+    float inside = min(min(s * (v0.x * e0.y - v0.y * e0.x), s * (v1.x * e1.y - v1.y * e1.x)), s * (v2.x * e2.y - v2.y * e2.x));
+    float dist = sqrt(d) * (inside > 0.0 ? -1.0 : 1.0);
+    float2 g = q / (dist == 0.0 ? 1e-4 : dist); // outward on both sides
+    return float3(g, dist);
+}
+
+// The joined field: a C2 cubic smooth minimum over the shapes, carrying the gradient and the
+// dome's centre with the exact blend weight (the derivative of the union), so both stay
+// continuous through the neck between two shapes (the v2 seam was the nearest centre jumping and
+// a finite-difference normal flipping there).
+float3 field(float2 p, out float2 center) {
+    float3 acc = float3(0.0, 0.0, 1e5);
+    center = float2(0.0);
+    float k = smoothing * 1.5; // melts at the same distance as v2's quadratic union
+    for (int i = 0; i < 8; i++) {
+        if (float(i) >= count) break; // a single surface evaluates one shape, not eight
+        float3 di = sdgShape(p, rects[i], radii[i]);
+        float2 ci = rects[i].xy + rects[i].zw * 0.5;
+        float h = max(k - abs(acc.z - di.z), 0.0) / k;
+        float w = 0.5 * h * h;
+        float wi = acc.z < di.z ? w : 1.0 - w; // the new shape's share
+        acc = float3(mix(acc.xy, di.xy, wi), min(acc.z, di.z) - h * h * h * k * (1.0 / 6.0));
+        center = mix(center, ci, wi);
+    }
+    if (arrowB.w > 0.5) {
+        // The arrow: a triangle inflated by its tip radius (rounded corners), joined to the body
+        // with a small fillet, so the glass, its rim and its shadow treat it as one shape.
+        float3 t = sdgTriangle(p, arrowA.xy, arrowA.zw, arrowB.xy);
+        t.z -= arrowB.z;
+        float ka = 6.0;
+        float h = max(ka - abs(acc.z - t.z), 0.0) / ka;
+        float w = 0.5 * h * h;
+        float wi = acc.z < t.z ? w : 1.0 - w;
+        acc = float3(mix(acc.xy, t.xy, wi), min(acc.z, t.z) - h * h * h * ka * (1.0 / 6.0));
+    }
+    return acc;
+}
+
+"""
+
+    const val Liquid: String =
+        Field +
+            """
+uniform shader content;
+
+uniform float refractionHeight;
+uniform float refractionAmount;
+uniform float depth;
+uniform float dispersion;
+uniform float saturation;
+uniform float fresnel;
+layout(color) uniform half4 tint;
+layout(color) uniform half4 rimColor;
+layout(color) uniform half4 frost;
+uniform float rimWidth;
+uniform float2 light;
+uniform float3 touch;
+uniform float touchRadius;
+
+half4 main(float2 coord) {
+    float2 center;
+    float3 f = field(coord, center);
+    float sd = f.z;
+    float coverage = clamp(0.5 - sd, 0.0, 1.0);
+    if (coverage <= 0.0) return half4(0.0);
+
+    // Fast path for flat interior pixels away from the refraction band, rim, and touch glow:
+    // mathematically identical to the full path (pull = 0, edge = 0, rim = 0, glow = 0, coverage = 1).
+    if (-sd > refractionHeight && -sd > rimWidth * 6.0 && touch.z <= 0.001) {
+        half4 s = content.eval(coord);
+        half a = s.a + frost.a * (1.0 - s.a);
+        half3 c = (s.rgb + frost.rgb * frost.a * (1.0 - s.a)) / max(a, 0.0001);
+        half lum = dot(c, half3(0.2126, 0.7152, 0.0722));
+        c = mix(half3(lum), c, half(saturation));
+        c = mix(c, tint.rgb, tint.a);
+        c = clamp(c, half3(0.0), half3(1.0));
+        return half4(c * a, a);
+    }
+
+    // Where the shapes' gradients cancel (deep in a neck) the normal is undefined: the lens fades
+    // out there instead of flipping.
+    float glen = length(f.xy);
+    float2 normal = f.xy / max(glen, 1e-3);
+    // The dome's slope vanishes at the centre (no singularity there on small round lenses).
+    float2 toCenter = coord - center;
+    float2 dome = toCenter / max(length(toCenter), refractionHeight);
+    float2 b = normal + depth * dome;
+    float2 bend = b / max(length(b), 1e-4);
+    float inside = min(-sd, refractionHeight);
+    float x = 1.0 - inside / refractionHeight;
+    float2 pull = bend * (1.0 - sqrt(max(0.0, 1.0 - x * x))) * refractionAmount * smoothstep(0.0, 0.3, glen);
+
+    half4 s = content.eval(coord - pull);
+    if (dispersion > 0.0) {
+        float2 spread = pull * dispersion;
+        s.r = content.eval(coord - pull - spread).r;
+        s.b = content.eval(coord - pull + spread).b;
+    }
+    // Where nothing was drawn beneath (a transparent window, a SurfaceView's hole) the glass is a
+    // translucent frost, never opaque black: the backdrop composited over it.
+    half a = s.a + frost.a * (1.0 - s.a);
+    half3 c = (s.rgb + frost.rgb * frost.a * (1.0 - s.a)) / max(a, 0.0001);
+    half lum = dot(c, half3(0.2126, 0.7152, 0.0722));
+    c = mix(half3(lum), c, half(saturation));
+    c = mix(c, tint.rgb, tint.a);
+    // Fresnel: a thin band at the very edge, mixed toward the light (glass over white stays clear).
+    float edge = clamp(1.0 + sd / (rimWidth * 6.0), 0.0, 1.0);
+    c = mix(c, half3(1.0), half(fresnel * edge * edge * edge));
+    // The finger's highlight: a soft glow inside, brightest near the touch, stronger at the rim.
+    float2 dt = coord - touch.xy;
+    float glow = touch.z * exp(-dot(dt, dt) / (touchRadius * touchRadius));
+    c = c + half3(glow * (0.14 + 0.45 * edge));
+    // The rim: brightest on the edge facing the light and the one opposite it.
+    float rim = clamp(1.0 + sd / rimWidth, 0.0, 1.0);
+    float lit = abs(dot(normal, light));
+    c = c + rimColor.rgb * half(rimColor.a * rim * (0.35 + 0.65 * lit));
+    // Clamped before premultiplying: vibrancy can push saturated colors below 0, highlights above 1.
+    c = clamp(c, half3(0.0), half3(1.0));
+    return half4(c * a, a) * half(coverage);
+}
+"""
+
+    /**
+     * The group's one shadow, from the same field as the glass (its squircles and its necks), as a
+     * paint shader drawn beside the effect: no backdrop margin, no outline path, no Z pass.
+     */
+    const val Shadow: String =
+        Field +
+            """
+uniform float2 offset;
+uniform float radius;
+layout(color) uniform half4 color;
+
+half4 main(float2 coord) {
+    float2 c;
+    // Skip the offset field evaluation completely for interior pixels covered by the glass.
+    float sdSelf = field(coord, c).z;
+    if (sdSelf <= -1.0) return half4(0.0);
+    float sd = field(coord - offset, c).z;
+    float a = 1.0 - smoothstep(-radius * 0.3, radius, sd);
+    // Only outside the glass: translucent glass (frost over nothing) isn't darkened from below.
+    a *= smoothstep(-1.0, 1.0, sdSelf);
+    half alpha = color.a * half(a * a);
+    return half4(color.rgb * alpha, alpha); // the color uniform is unpremultiplied
+}
+"""
+}
+
+/**
+ * One luminance sampler per window (LENS.md §10 decision 4, §13 decision 3): how light the content
+ * around each glass surface that asked for its tone is, from an asynchronous `PixelCopy` of the
+ * frame the window last presented, scaled down to an eighth, read on a background thread, at most
+ * four times a second and only after a frame changed what's beneath some glass. It shares nothing
+ * with the window's renderer (no second renderer drawing live RenderNodes, no sync on the UI
+ * thread). It measures a ring just outside each glass, never the glass itself, so a label changing
+ * color on it can't feed back; the glass's tint is mixed in after.
+ */
+@TargetApi(31)
+internal class GlassToneSampler(
+    private val host: CrowView,
+    private val window: android.view.Window,
+) {
+    private val thread = android.os.HandlerThread("crow-glass-tone").apply { start() }
+    private val worker = android.os.Handler(thread.looper)
+    private val main = android.os.Handler(android.os.Looper.getMainLooper())
+    private val inFlight = java.util.concurrent.atomic.AtomicBoolean(false)
+    @Volatile private var destroyed = false
+    private var bitmap: android.graphics.Bitmap? = null
+    private var lastNanos = 0L
+    private var trailing = false
+    private var lastSurfaces: List<GlassSurface> = emptyList()
+    private val loc = IntArray(2)
+    private var pixels = IntArray(0) // the worker's scratch copy of the bitmap
+
+    /** One tone to measure: its ring in the scaled copy's pixels, and the glass's tint over it. */
+    private class Request(
+        val tone: crow.ui.GlassTone,
+        val l: Int,
+        val t: Int,
+        val r: Int,
+        val b: Int,
+        val il: Int,
+        val it: Int,
+        val ir: Int,
+        val ib: Int,
+        val tint: Int,
+    )
+
+    // Samples what the last changed frame left, once the interval has passed (no redraw needed).
+    private val trailingSample = Runnable {
+        trailing = false
+        sample(lastSurfaces)
+    }
+
+    /**
+     * Called after a glass frame that changed what's beneath: samples now, or once the interval has
+     * passed.
+     */
+    fun frameChanged(surfaces: List<GlassSurface>) {
+        lastSurfaces = surfaces
+        if (trailing) return
+        // Always after this frame has been presented (PixelCopy copies what's on screen, and this
+        // runs before the frame draws): at least two frames later, and a quarter second apart.
+        val wait = maxOf(INTERVAL_NANOS - (System.nanoTime() - lastNanos), AFTER_FRAME_NANOS)
+        trailing = true
+        main.postDelayed(trailingSample, wait / 1_000_000 + 1)
+    }
+
+    private fun sample(surfaces: List<GlassSurface>) {
+        if (destroyed || !host.isAttachedToWindow) return
+        if (inFlight.get()) {
+            if (!trailing) {
+                trailing = true
+                main.postDelayed(trailingSample, INTERVAL_NANOS / 1_000_000)
+            }
+            return
+        }
+        val decor = window.peekDecorView() ?: return
+        // A host in a dialog or popup has its own window: copying the activity's would measure
+        // the wrong pixels. Such hosts keep their tones (or a LocalSurfaceTone).
+        if (host.rootView !== decor) return
+        val bw = maxOf(1, decor.width / SCALE)
+        val bh = maxOf(1, decor.height / SCALE)
+        val bmp =
+            bitmap?.takeIf { it.width == bw && it.height == bh }
+                ?: android.graphics.Bitmap.createBitmap(
+                        bw,
+                        bh,
+                        android.graphics.Bitmap.Config.ARGB_8888,
+                    )
+                    .also { bitmap = it }
+        // Each tone's ring, from host coordinates to the copy's (an immutable snapshot for the
+        // worker).
+        host.getLocationInWindow(loc)
+        val ring = RING_DP * host.resources.displayMetrics.density
+        val requests = ArrayList<Request>()
+        for (s in surfaces) s.forEachToneRect { tone, l, t, r, b, tint ->
+            val x0 = loc[0] + l
+            val y0 = loc[1] + t
+            val x1 = loc[0] + r
+            val y1 = loc[1] + b
+            requests +=
+                Request(
+                    tone,
+                    ((x0 - ring) / SCALE).toInt().coerceIn(0, bw),
+                    ((y0 - ring) / SCALE).toInt().coerceIn(0, bh),
+                    ((x1 + ring) / SCALE).toInt().coerceIn(0, bw),
+                    ((y1 + ring) / SCALE).toInt().coerceIn(0, bh),
+                    (x0 / SCALE).toInt(),
+                    (y0 / SCALE).toInt(),
+                    (x1 / SCALE).toInt(),
+                    (y1 / SCALE).toInt(),
+                    tint,
+                )
+        }
+        if (requests.isEmpty()) return
+        lastNanos = System.nanoTime()
+        inFlight.set(true)
+        try {
+            android.view.PixelCopy.request(
+                window,
+                bmp,
+                { result ->
+                    try {
+                        if (result == android.view.PixelCopy.SUCCESS && !destroyed)
+                            measure(bmp, requests)
+                    } finally {
+                        inFlight.set(false)
+                    }
+                },
+                worker,
+            )
+        } catch (e: IllegalArgumentException) {
+            inFlight.set(false) // the window has no surface yet (or no longer)
+        }
+    }
+
+    /**
+     * On the worker: each ring's mean luminance, the tint mixed in, posted back to the UI thread.
+     */
+    private fun measure(bmp: android.graphics.Bitmap, requests: List<Request>) {
+        val values = FloatArray(requests.size)
+        val bw = bmp.width
+        val need = bw * bmp.height
+        if (pixels.size < need) pixels = IntArray(need)
+        val px = pixels
+        bmp.getPixels(px, 0, bw, 0, 0, bw, bmp.height) // one copy, not a JNI call per pixel
+        for ((i, q) in requests.withIndex()) {
+            var sum = 0f
+            var n = 0
+            for (y in q.t until q.b) for (x in q.l until q.r) {
+                if (x >= q.il && x < q.ir && y >= q.it && y < q.ib) continue // the glass itself
+                val c = px[y * bw + x]
+                sum +=
+                    (0.2126f * (c shr 16 and 0xFF) +
+                        0.7152f * (c shr 8 and 0xFF) +
+                        0.0722f * (c and 0xFF)) / 255f
+                n++
+            }
+            val around = if (n > 0) sum / n else 0.5f
+            val a = (q.tint ushr 24) / 255f
+            values[i] = around * (1f - a) + luminance(q.tint) * a // the glass as it looks
+        }
+        main.post {
+            if (destroyed) return@post
+            for (i in requests.indices) requests[i].tone.update(values[i])
+        }
+    }
+
+    fun destroy() {
+        destroyed = true
+        main.removeCallbacks(trailingSample)
+        thread
+            .quitSafely() // a copy in flight finishes on the worker first; its results are dropped
+    }
+
+    private fun luminance(c: Int): Float =
+        (0.2126f * (c shr 16 and 0xFF) + 0.7152f * (c shr 8 and 0xFF) + 0.0722f * (c and 0xFF)) /
+            255f
+
+    private companion object {
+        const val SCALE = 8
+        const val RING_DP = 12f
+        const val INTERVAL_NANOS = 250_000_000L
+        const val AFTER_FRAME_NANOS = 34_000_000L
+
+        /** The window hosting [view], when its context is an activity's. */
+        fun windowOf(view: android.view.View): android.view.Window? {
+            var c: android.content.Context? = view.context
+            while (c is android.content.ContextWrapper) {
+                if (c is android.app.Activity) return c.window
+                c = c.baseContext
+            }
+            return null
+        }
+    }
+
+    internal object Factory {
+        fun create(host: CrowView): GlassToneSampler? =
+            windowOf(host)?.let { GlassToneSampler(host, it) }
+    }
+}

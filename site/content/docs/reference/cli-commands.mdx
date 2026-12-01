@@ -1,0 +1,279 @@
+---
+title: "CLI commands"
+description: "Exact command, flag, and subcommand reference for the crow CLI."
+---
+
+Look up every command, subcommand, flag, alias, and environment variable accepted by the `crow` CLI (`crow-cli`). Commands are either handled natively in Rust (`doctor`, `daemon`, `skills`, `help`, `version`) or routed over JSON-RPC to the persistent `crow-daemon` JVM (`new`, `build`, `run`, `add`, `schema`, `dev`, `inspect`, `test`, `format`, `mcp`, `lsp`).
+
+For workflow guides, see [The crow CLI](/docs/tools/cli), [Hot reload](/docs/tools/hot-reload), [Inspecting and debugging](/docs/tools/inspecting-and-debugging), and [AI agents](/docs/tools/ai-agents).
+
+## Global usage and flags
+
+```text
+crow [--json] <command> [options]
+```
+
+| Flag | Description |
+| --- | --- |
+| `--json` | Emit structured JSON output (supported by every command except `mcp`, `lsp`, `help`, and `version`; can appear before or after the command name). |
+| `-h`, `--help` | Print top-level usage, or help for the named command when placed after a command. |
+| `-V`, `-v`, `--version` | Print the Crow CLI version and exit. |
+
+## Environment variables
+
+| Variable | Description |
+| --- | --- |
+| `CROW_HOME` | Override the state directory for `daemon.json`, `daemon.log`, and bundled skills (default: `~/.crow`). |
+| `CROW_DAEMON_CP` | Explicit JVM classpath override for launching `crow-daemon`. |
+| `NO_COLOR` | Disable ANSI colors in progress output when set. |
+
+## Commands
+
+### `crow new`
+
+Scaffold a new Crow Android project.
+
+```text
+crow new <name> [options]
+```
+
+| Option | Default | Description |
+| --- | --- | --- |
+| `<name>` | *(required)* | Project name. |
+| `--design-system <material3\|lens>` | `material3` | Design system template to scaffold. |
+| `--routes` | off | Enable file-based routing (`crow-router`). |
+| `--inject` | off | Enable compile-time dependency injection (`crow-inject`). |
+| `--toml` | off | Generate `crow.toml` instead of `crow.jsonc`. |
+| `--no-skills` | off | Skip installing bundled Crow Agent Skills into `.agents/skills/` and `.claude/skills/`. |
+| `--dir <path>` | current directory | Parent directory for the new project folder. |
+| `--package <pkg>` | derived from `<name>` | Explicit Kotlin/Android package name. |
+| `--json` | off | Emit structured JSON output. |
+
+### `crow build`
+
+Build an Android APK via `crow-daemon` without Gradle.
+
+```text
+crow build [options] [-- <extra-args...>]
+```
+
+| Option | Default | Description |
+| --- | --- | --- |
+| `--target`, `-t <android>` | `android` | Build target. |
+| `--release` | off | Build a release APK instead of a debug APK. |
+| `--minify` | off | Enable R8 shrinking on release builds. |
+| `--locked` | off | Require `crow.lock` to match `crow.jsonc` with no network resolution. |
+| `--project <dir>` | `.` | Project directory. |
+| `--out`, `-o <path>` | build output dir | Output APK path override. |
+| `--json` | off | Emit structured JSON output. |
+
+### `crow run`
+
+Build, install, and launch a Crow Android app on a connected device or emulator.
+
+```text
+crow run [options] [-- <extra-args...>]
+```
+
+| Option | Default | Description |
+| --- | --- | --- |
+| `--target`, `-t <android>` | `android` | Build target. |
+| `--release` | off | Build and install a release APK. |
+| `--device`, `-s <serial>` | auto-detected | Target `adb` device serial. |
+| `--project <dir>` | `.` | Project directory. |
+| `--json` | off | Emit structured JSON output. |
+
+### `crow dev`
+
+Build, install, and launch the app, then watch Kotlin sources and push state-preserving delta-DEX hot reloads until Ctrl-C.
+
+```text
+crow dev [options]
+```
+
+| Option | Default | Description |
+| --- | --- | --- |
+| `--project <dir>` | `.` | Project directory. |
+| `--target`, `-t <android>` | `android` | Reload target. |
+| `--port <port>` | `19876` | Loopback TCP port forwarded to the on-device `CrowDevAgent` (`1..65535`). |
+| `--device`, `-s <serial>` | auto-detected | Target `adb` device serial. |
+| `--json` | off | Emit structured JSON output. |
+
+### `crow add`
+
+Add a Maven coordinate or `crow-*` shorthand dependency to `crow.jsonc` (or `crow.toml`) and update `crow.lock`.
+
+```text
+crow add <group:artifact[:version]> [options]
+```
+
+| Option | Default | Description |
+| --- | --- | --- |
+| `<coordinate>` | *(required)* | Dependency coordinate (`group:artifact[:version]` or `crow-*` shorthand). |
+| `--version <ver>` | `"bom"` for Crow modules | Explicit version string or `bom`. |
+| `--test` | off | Add under `testDependencies` instead of `dependencies`. |
+| `--target`, `-t <android>` | none | Optional target filter (`android`). |
+| `--project <dir>` | `.` | Project directory. |
+| `--json` | off | Emit structured JSON output. |
+
+### `crow test`
+
+Compile and run plain-JVM `@Test` suites without Gradle. Headless Android UI tests (`crow-ui-test` on Robolectric) run with Gradle; see [Unit tests](/docs/tools/unit-tests) and [UI tests](/docs/tools/ui-tests).
+
+```text
+crow test [filter] [options]
+```
+
+| Option | Default | Description |
+| --- | --- | --- |
+| `[filter]` | none | Optional positional case-insensitive class or method filter. |
+| `--filter`, `-f <q>` | none | Case-insensitive test class or method filter. |
+| `--locked` | off | Require `crow.lock` to match the manifest without network updates. |
+| `--project <dir>` | `.` | Project directory. |
+| `--json` | off | Emit structured JSON test report. |
+
+### `crow format`
+
+Format Kotlin sources using `ktfmt` (kotlinlang style). With no paths, formats all Kotlin sources in the project.
+
+```text
+crow format [paths...] [options] [-- <paths...>]
+```
+
+| Option | Default | Description |
+| --- | --- | --- |
+| `[paths...]` | project sources | Files or directories to format. |
+| `--check` | off | Check formatting without writing files; exits non-zero if any file would change. |
+| `--project <dir>` | `.` | Project directory. |
+| `--json` | off | Emit structured JSON output. |
+
+### `crow inspect`
+
+Query the live `CrowDevAgent` running inside a debug app.
+
+```text
+crow inspect <tree|signals|screenshot|trace|hit-test> [options]
+```
+
+Targets (with accepted aliases):
+
+- `tree` — dump the live `LNode` layout and semantics tree.
+- `signals` (alias: `graph`) — inspect active signals and derived dependencies.
+- `screenshot` (alias: `png`) — capture a PNG screenshot from the live app.
+- `trace` — capture a frame and signal trace (`.crow-trace` JSON).
+- `hit-test` (alias: `hittest`) — report the nodes at `(x, y)` pixels.
+
+| Option | Default | Description |
+| --- | --- | --- |
+| `--host <host>` | `127.0.0.1` | Target `CrowDevAgent` host. |
+| `--port <port>` | `19876` | Target `CrowDevAgent` port (`1..65535`). |
+| `--filter <q>` | none | Case-insensitive node or signal filter. |
+| `--out`, `-o <path>` | stdout / default | Output file path for `screenshot` PNG or `trace` JSON. |
+| `--duration <ms>` | `0` | Trace capture window duration in milliseconds. |
+| `--x <px>` | none | Horizontal pixel coordinate for `hit-test`. |
+| `--y <px>` | none | Vertical pixel coordinate for `hit-test`. |
+| `--project <dir>` | `.` | Project directory. |
+| `--json` | off | Output raw JSON. |
+
+### `crow schema`
+
+Export the authoritative Draft 2020-12 JSON Schema for `crow.jsonc`.
+
+```text
+crow schema [options]
+```
+
+| Option | Default | Description |
+| --- | --- | --- |
+| `--out`, `-o <path>` | stdout | Write the JSON Schema to a file. |
+| `--project <dir>` | `.` | Project directory. |
+| `--json` | off | Emit structured JSON output. |
+
+### `crow skills`
+
+List, install, or update bundled Crow Agent Skills in a project (`.agents/skills/` and `.claude/skills/`). Runs natively in Rust without spawning `crow-daemon`.
+
+```text
+crow skills <list|add|update> [options]
+```
+
+| Subcommand | Description |
+| --- | --- |
+| `list` | List bundled public Crow skills and their installed version status in the project. |
+| `add [name...]` | Install the named skills (or all bundled skills if no names are given). |
+| `update` | Replace installed skills declaring `metadata.framework: crow` with the bundled versions. Non-Crow skills are never modified. |
+
+| Option | Default | Description |
+| --- | --- | --- |
+| `--project <dir>` | nearest `crow.jsonc`/`crow.toml`, else `.` | Target project directory. |
+| `--json` | off | Emit structured JSON output. |
+
+### `crow doctor`
+
+Native check of Java, Android SDK, `aapt2`, `d8.jar`, `apksigner`, `adb`, connected devices, and `crow-daemon` status. Never spawns a JVM.
+
+```text
+crow doctor [options]
+```
+
+| Option | Default | Description |
+| --- | --- | --- |
+| `--project <dir>` | `.` | Project directory to inspect. |
+| `--json` | off | Emit structured JSON report. |
+
+### `crow daemon`
+
+Manage the persistent `crow-daemon` background JVM.
+
+```text
+crow daemon <status|start|stop|restart|logs> [options]
+```
+
+| Subcommand | Description |
+| --- | --- |
+| `status` | Check `daemon.json`, PID liveness, and RPC `daemon/ping` without spawning a JVM. |
+| `start` | Ensure `crow-daemon` is running and print its endpoint and PID. |
+| `stop` | Shut down the running `crow-daemon` cleanly. |
+| `restart` | Stop and restart `crow-daemon`. |
+| `logs` | Print trailing lines of `~/.crow/daemon.log`. |
+
+| Option | Default | Description |
+| --- | --- | --- |
+| `--lines`, `-n <n>` | `50` | Number of log lines to display (`crow daemon logs` only). |
+| `--json` | off | Emit structured JSON output. |
+
+### `crow mcp`
+
+Start Crow's Model Context Protocol (MCP) stdio JSON-RPC server for AI coding agents. See [AI agents](/docs/tools/ai-agents).
+
+```text
+crow mcp [options]
+```
+
+| Option | Default | Description |
+| --- | --- | --- |
+| `--project <dir>` | `.` | Default project directory. |
+| `--host <host>` | `127.0.0.1` | Default `CrowDevAgent` host. |
+| `--port <port>` | `19876` | Default `CrowDevAgent` port (`1..65535`). |
+
+### `crow lsp`
+
+Start Crow's Language Server Protocol (LSP) stdio server for editors. See [Android Studio and editors](/docs/tools/editors).
+
+```text
+crow lsp [options]
+```
+
+| Option | Default | Description |
+| --- | --- | --- |
+| `--project <dir>` | `.` | Default workspace directory. |
+
+### `crow help` and `crow version`
+
+- `crow help [command]` — Print general usage or detailed help for `command`.
+- `crow version` — Print the `crow` CLI version string.
+
+## Next
+
+- Look up every manifest field in [`crow.jsonc`](/docs/reference/crow-jsonc).
+- Read [The crow CLI](/docs/tools/cli) for day-to-day workflows.

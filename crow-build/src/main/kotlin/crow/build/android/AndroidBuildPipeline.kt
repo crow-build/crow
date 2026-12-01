@@ -1,0 +1,1090 @@
+package crow.build.android
+
+import crow.build.resolve.CrowLock
+import crow.build.resolve.MavenResolver
+import crow.build.resolve.ResolutionQuery
+import crow.codegen.app.AppSource
+import crow.codegen.app.CrowBackupResources
+import crow.codegen.app.CrowManifestOptions
+import crow.codegen.app.CrowMediaManifestConfig
+import crow.codegen.app.CrowSystemManifestConfig
+import crow.codegen.app.CrowThemeConfig
+import crow.codegen.app.CrowThemeResources
+import crow.codegen.app.buildSourceManifestOverlayModel
+import crow.codegen.app.checkManifestApplicationNameConflict
+import crow.codegen.app.checkSourceManifestTheme
+import crow.codegen.app.checkSystemRequiresCrowApplication
+import crow.codegen.app.detectLauncherIcons
+import crow.codegen.app.findCrowAppPlan
+import crow.codegen.app.findCrowAppPlanOrNull
+import crow.codegen.app.generateCrowActivityKotlin
+import crow.codegen.app.generateCrowAppManifest
+import crow.codegen.app.generateCrowApplicationKotlin
+import crow.codegen.app.parseSourceManifestApplicationAttributes
+import crow.codegen.app.renderCrowManifest
+import crow.codegen.manifest.CrowManifest
+import crow.codegen.manifest.DependencySpec
+import crow.codegen.manifest.ManifestLoader
+import crow.codegen.manifest.RepositorySpec
+import crow.codegen.routes.RouteSource
+import crow.codegen.routes.generateRoutes
+import crow.live.CompileDiagnostic
+import java.io.ByteArrayInputStream
+import java.io.File
+import javax.xml.parsers.DocumentBuilderFactory
+import org.w3c.dom.Element
+
+/**
+ * Streaming progress event emitted by build pipelines (forwarded over `crow-daemon` JSON-RPC).
+ *
+ * @property phase Stable machine-readable stage identifier (`"manifest"`, `"resolve"`, `"compile"`,
+ *   `"dex"`, `"package"`, etc.).
+ * @property message Human-readable label describing the active or finished step.
+ * @property percent Overall completion percentage (`0..100`).
+ * @property status Step lifecycle state: `"running"`, `"done"`, or `"failed"`.
+ * @property durationMs Elapsed milliseconds when [status] is `"done"` or `"failed"`, else `null`.
+ * @property count Optional item count for the step (dependencies, source files, tests, etc.).
+ * @property subStep When `true`, marks a fine-grained sub-step shown only in `--verbose` mode.
+ */
+public data class BuildProgressEvent(
+    public val phase: String,
+    public val message: String,
+    public val percent: Int = 0,
+    public val status: String = STATUS_RUNNING,
+    public val durationMs: Long? = null,
+    public val count: Int? = null,
+    public val subStep: Boolean = false,
+) {
+    public companion object {
+        public const val STATUS_RUNNING: String = "running"
+        public const val STATUS_DONE: String = "done"
+        public const val STATUS_FAILED: String = "failed"
+    }
+}
+
+/** Configuration options for [AndroidBuildPipeline.build]. */
+public data class AndroidBuildOptions(
+    public val release: Boolean = false,
+    public val minify: Boolean = false,
+    public val locked: Boolean = false,
+    public val androidSdkDir: File? = null,
+    public val cacheDir: File = MavenResolver.defaultCacheDir(),
+    public val crowCompilerPluginJar: File? = K2BuildCompiler.findCrowCompilerPluginJar(),
+    public val extraClasspath: List<File> = emptyList(),
+    public val keystoreFile: File = ApkSigner.defaultDebugKeystore(),
+    public val writeLockfile: Boolean = true,
+    /**
+     * Repositories searched before the manifest's own, without editing it: a local staging
+     * repository of Crow modules, for building an app inside the Crow repository (the parity
+     * check).
+     */
+    public val extraRepositories: List<RepositorySpec> = emptyList(),
+    /**
+     * Compiles hot-reload shells into a debug build (`crow dev`; the manifest's `android.hotReload`
+     * can also turn them off). Off for a debug build meant to match Gradle's, which has none.
+     */
+    public val hotReload: Boolean = true,
+)
+
+/** Final output of an AGP-free & Gradle-free Android APK build. */
+public data class AndroidBuildResult(
+    public val ok: Boolean,
+    public val apkFile: File?,
+    public val applicationId: String,
+    public val launchActivity: String?,
+    public val durationMs: Long,
+    public val diagnostics: List<CompileDiagnostic> = emptyList(),
+    public val errorMessage: String? = null,
+    public val mappingFile: File? = null,
+)
+
+/**
+ * Result of a fast K2 + `crow-compiler` typecheck pass (without resource linking or APK packaging).
+ */
+public data class DiagnosticsResult(
+    public val ok: Boolean,
+    public val durationMs: Long,
+    public val diagnostics: List<CompileDiagnostic>,
+    public val errorMessage: String? = null,
+)
+
+/**
+ * What a crow dev (hot-reload debug) build adds: `crow-live-android`, whose manifest declares the
+ * provider that starts the dev agent (`CrowDevAgentStarter`).
+ */
+private val DEV_AGENT_DEPENDENCY: Map<String, DependencySpec> =
+    mapOf("build.crow:crow-live-android" to DependencySpec.Bom())
+
+/**
+ * End-to-end AGP-free & Gradle-free Android APK build pipeline (`BUILD.md §6`):
+ *
+ * 1. Manifest load & validation (`crow.jsonc` / `crow.toml`)
+ * 2. Dependency resolution & lockfile (`crow.lock`, Maven `.module`/POM/BOM/`.aar`)
+ * 3. Codegen (`RoutesGenerator` + `CrowAppGenerator` from `crow-codegen`)
+ * 4. Resource compilation + fail-fast manifest merger + `aapt2 link`
+ * 5. ASM `R.class` bytecode synthesis (`int` scalars + `int[] styleable` + non-final library `R`)
+ * 6. In-process Kotlin K2 compilation (`K2BuildCompiler` + `:crow-compiler`)
+ * 7. Offline-first in-process `R8` (release + `--minify`) or `D8` with per-library SHA-256 DEX
+ *    cache
+ * 8. Single-pass 4B / 16KB aligned APK assembly + `apksigner` signing
+ */
+public class AndroidBuildPipeline(private val k2Compiler: K2BuildCompiler = K2BuildCompiler()) {
+    /** Builds an Android APK for [projectDir] with zero Gradle or AGP invocations. */
+    public fun build(
+        projectDir: File,
+        options: AndroidBuildOptions = AndroidBuildOptions(),
+        onProgress: (BuildProgressEvent) -> Unit = {},
+    ): AndroidBuildResult {
+        val startNs = System.nanoTime()
+        val canonicalDir = projectDir.canonicalFile
+        var appId = ""
+        var currentPhase = "manifest"
+        var currentPhaseLabel = "Loading manifest"
+        var currentPhasePercent = 5
+        var currentPhaseSubStep = false
+        var currentPhaseStartNs = startNs
+        var currentPhaseOpen = false
+
+        fun beginStep(
+            phase: String,
+            message: String,
+            percent: Int,
+            count: Int? = null,
+            subStep: Boolean = false,
+        ) {
+            BuildCancellation.checkCancelled()
+            currentPhase = phase
+            currentPhaseLabel = message
+            currentPhasePercent = percent
+            currentPhaseSubStep = subStep
+            currentPhaseStartNs = System.nanoTime()
+            currentPhaseOpen = true
+            onProgress(
+                BuildProgressEvent(
+                    phase = phase,
+                    message = message,
+                    percent = percent,
+                    status = BuildProgressEvent.STATUS_RUNNING,
+                    count = count,
+                    subStep = subStep,
+                )
+            )
+        }
+
+        fun finishStep(
+            message: String,
+            percent: Int = currentPhasePercent,
+            count: Int? = null,
+            durationMs: Long = (System.nanoTime() - currentPhaseStartNs) / 1_000_000L,
+            status: String = BuildProgressEvent.STATUS_DONE,
+        ) {
+            currentPhaseOpen = false
+            onProgress(
+                BuildProgressEvent(
+                    phase = currentPhase,
+                    message = message,
+                    percent = percent,
+                    status = status,
+                    durationMs = durationMs,
+                    count = count,
+                    subStep = currentPhaseSubStep,
+                )
+            )
+        }
+
+        return try {
+            require(!options.minify || options.release) {
+                "R8 minification (--minify) requires a release build (--release)"
+            }
+            beginStep("manifest", "Loading manifest", 5)
+            val loaded = ManifestLoader.load(canonicalDir)
+            val manifest = loaded.manifest
+            appId = manifest.resolvedApplicationId
+            finishStep("Loaded ${loaded.file.name}", 8)
+
+            val variantName = if (options.release) "release" else "debug"
+            val buildRoot =
+                File(canonicalDir, ".crow/build/android/$variantName").apply { mkdirs() }
+
+            // 1. Locate Android SDK tools
+            beginStep("sdk", "Locating Android SDK tools", 10, subStep = true)
+            val sdkTools =
+                AndroidSdkLocator.locate(
+                    projectDir = canonicalDir,
+                    explicitSdkDir = options.androidSdkDir,
+                )
+            val androidJar =
+                sdkTools.androidJar(manifest.android.compileSdk, manifest.android.compileSdkMinor)
+            finishStep("Located Android SDK (build-tools ${sdkTools.buildToolsVersion})", 12)
+
+            // A crow dev build: hot-reload shells, and crow-live-android, whose manifest starts the
+            // dev agent (CrowDevAgentStarter) so `crow dev` has something to reload into.
+            val hotReloadBuild = options.hotReload && !options.release && manifest.android.hotReload
+
+            // 1b. Discover local sources & fail fast on invalid @CrowApp / android.system / theme
+            // config before resolving network dependencies.
+            val androidKt = discoverAndroidKotlinSources(canonicalDir, manifest)
+            val appResDir = resolveAndroidResDir(canonicalDir)
+            val userManifestFile = resolveUserManifestFile(canonicalDir)
+            val userManifestXml = userManifestFile?.readText()
+
+            val allInitialSources = androidKt.map { f ->
+                AppSource(
+                    f.relativeTo(canonicalDir).path.replace(File.separatorChar, '/'),
+                    f.readText(),
+                )
+            }
+            val crowPlan = findCrowAppPlanOrNull(allInitialSources)
+            if (crowPlan == null && userManifestXml == null) {
+                // Re-run findCrowAppPlan to report the standard missing-entry-point error when no
+                // user manifest exists.
+                findCrowAppPlan(allInitialSources)
+            }
+            val systemConfig =
+                CrowSystemManifestConfig(
+                    exactAlarms = manifest.android.system.exactAlarms,
+                    foregroundTypes = manifest.android.system.foreground?.types.orEmpty(),
+                    specialUseReason = manifest.android.system.foreground?.specialUseReason,
+                )
+            checkSystemRequiresCrowApplication(
+                system = systemConfig,
+                plan = crowPlan,
+                sourceManifestXml = userManifestXml,
+            )
+            checkSourceManifestTheme(userManifestXml, manifest.android.theme)
+
+            // 2. Resolve dependencies & lockfile
+            beginStep("resolve", "Resolving dependencies", 20)
+            val lockFile = File(canonicalDir, CrowLock.FILENAME)
+            val existingLock = CrowLock.readOrNull(lockFile)
+            val resolver = MavenResolver(cacheDir = options.cacheDir)
+            val resolveManifest =
+                if (options.extraRepositories.isEmpty()) {
+                    manifest
+                } else {
+                    manifest.copy(repositories = options.extraRepositories + manifest.repositories)
+                }
+            val resolved =
+                resolver.resolve(
+                    projectDir = canonicalDir,
+                    manifest = resolveManifest,
+                    query = ResolutionQuery.AndroidRuntime,
+                    extraDependencies = if (hotReloadBuild) DEV_AGENT_DEPENDENCY else emptyMap(),
+                    existingLock = existingLock,
+                    locked = options.locked,
+                )
+            if (options.writeLockfile && !options.locked && options.extraRepositories.isEmpty()) {
+                resolved.lock.writeTo(lockFile)
+            }
+            val depCount = resolved.artifacts.size
+            finishStep(
+                "Resolved $depCount ${plural(depCount, "dependency", "dependencies")}",
+                percent = 28,
+                count = depCount,
+            )
+
+            // 3. Prepare codegen output directory
+            val generatedKt = ArrayList<File>()
+            val genDir =
+                File(buildRoot, "gen").apply {
+                    if (exists()) deleteRecursively()
+                    mkdirs()
+                }
+
+            val routesEnabled = manifest.routes.enabled || manifest.crow.routes
+            val routesDir = if (routesEnabled) resolveRoutesDir(canonicalDir, manifest) else null
+            val hasCodegen = (routesDir != null && routesDir.isDirectory) || crowPlan != null
+            if (hasCodegen) {
+                beginStep("codegen", "Generating routes and entry points", 32, subStep = true)
+            }
+
+            // 3a. RoutesGenerator (when routes enabled)
+            if (routesDir != null && routesDir.isDirectory) {
+                val routeSources =
+                    routesDir
+                        .walkTopDown()
+                        .filter { it.isFile && it.extension == "kt" }
+                        .sortedBy { it.canonicalPath }
+                        .map { f ->
+                            RouteSource(
+                                f.relativeTo(routesDir).path.replace(File.separatorChar, '/'),
+                                f.readText(),
+                            )
+                        }
+                        .toList()
+                if (routeSources.isNotEmpty()) {
+                    val routesPkg = manifest.routes.packageName ?: "${manifest.packageName}.routes"
+                    val generatedRoutesKt = generateRoutes(routeSources, routesPkg)
+                    val outFile = File(genDir, "routes/${routesPkg.replace('.', '/')}/Routes.kt")
+                    outFile.parentFile.mkdirs()
+                    outFile.writeText(generatedRoutesKt)
+                    generatedKt += outFile
+                }
+            }
+
+            // 3b. CrowAppGenerator (when @CrowApp or @CrowApplication is declared)
+            var generatedManifestXml: String? = null
+            var launchActivity: String? = null
+            if (crowPlan != null) {
+                val targetPkg = manifest.packageName.ifBlank { crowPlan.defaultPackageName }
+                val (detectedIcon, detectedRoundIcon) = detectLauncherIcons(appResDir)
+                val existingAppAttrs = parseSourceManifestApplicationAttributes(userManifestXml)
+
+                crowPlan.process?.let { proc ->
+                    checkManifestApplicationNameConflict(userManifestXml, proc.className)
+                    val appClassKt = generateCrowApplicationKotlin(proc, targetPkg)
+                    val out =
+                        File(genDir, "app/${targetPkg.replace('.', '/')}/${proc.className}.kt")
+                    out.parentFile.mkdirs()
+                    out.writeText(appClassKt)
+                    generatedKt += out
+                }
+                crowPlan.app?.let { entry ->
+                    val actKt = generateCrowActivityKotlin(entry, targetPkg, crowPlan.process)
+                    val out =
+                        File(genDir, "app/${targetPkg.replace('.', '/')}/${entry.activityName}.kt")
+                    out.parentFile.mkdirs()
+                    out.writeText(actKt)
+                    generatedKt += out
+                    launchActivity =
+                        if (targetPkg.isEmpty()) ".${entry.activityName}"
+                        else "$targetPkg.${entry.activityName}"
+                }
+
+                val opts =
+                    CrowManifestOptions(
+                        label = manifest.android.label ?: manifest.name,
+                        theme = manifest.android.theme,
+                        icon = manifest.android.icon ?: detectedIcon,
+                        roundIcon = manifest.android.roundIcon ?: detectedRoundIcon,
+                        supportsRtl = manifest.android.supportsRtl,
+                        allowBackup = manifest.android.allowBackup,
+                        backupRules = manifest.android.backup != null,
+                        permissions = manifest.android.permissions,
+                        media =
+                            CrowMediaManifestConfig(
+                                backgroundAudio = manifest.android.media.backgroundAudio,
+                                pictureInPicture = manifest.android.media.pictureInPicture,
+                            ),
+                        system = systemConfig,
+                    )
+                generatedManifestXml =
+                    generateCrowAppManifest(
+                        plan = crowPlan,
+                        targetPackage = targetPkg,
+                        options = opts,
+                        existingAppAttrs = existingAppAttrs,
+                    )
+            } else if (userManifestXml != null) {
+                launchActivity =
+                    extractLaunchActivity(userManifestXml, manifest.packageName.ifBlank { appId })
+                generatedManifestXml =
+                    renderCrowManifest(
+                        buildSourceManifestOverlayModel(
+                            theme = manifest.android.theme,
+                            permissions = manifest.android.permissions,
+                            backgroundAudio = manifest.android.media.backgroundAudio,
+                            system = systemConfig,
+                            existingAppAttrs =
+                                parseSourceManifestApplicationAttributes(userManifestXml),
+                        )
+                    )
+            }
+            if (hasCodegen) {
+                finishStep(
+                    "Generated ${generatedKt.size} ${plural(generatedKt.size, "source file", "source files")}",
+                    percent = 38,
+                    count = generatedKt.size,
+                )
+            }
+
+            // 4. Merge manifests (fail-fast on unsupported tools:* directives)
+            // Order libraries highest-priority first (dependents before dependencies) so
+            // ManifestMerger,
+            // assets, and native libs all follow the same dependency priority as resource linking.
+            beginStep("manifest-merge", "Merging Android manifests", 42, subStep = true)
+            val aarsLowestFirst =
+                resourcePriorityOrder(resolved.artifacts).mapNotNull { it.unpackedAar }
+            val aarsHighestFirst = aarsLowestFirst.asReversed()
+            val libManifests = aarsHighestFirst.mapNotNull { aar ->
+                aar.manifestFile?.let { mf ->
+                    LibraryManifestInput(
+                        sourceLabel = "AAR ${aar.coordinate} AndroidManifest.xml",
+                        xml = mf.readText(),
+                    )
+                }
+            }
+            val mergedManifestXml =
+                ManifestMerger.mergeWithPackage(
+                    applicationId = appId,
+                    packageName = manifest.packageName.ifBlank { appId },
+                    minSdk = manifest.android.minSdk,
+                    targetSdk = manifest.android.targetSdk,
+                    versionCode = manifest.android.versionCode,
+                    versionName = manifest.resolvedVersionName,
+                    generatedManifestXml = generatedManifestXml,
+                    userManifestXml = userManifestXml,
+                    libraryManifests = libManifests,
+                    debuggable = !options.release,
+                )
+            val mergedManifestFile =
+                File(buildRoot, "AndroidManifest.xml").apply { writeText(mergedManifestXml) }
+            val manifestCount = 1 + libManifests.size
+            finishStep(
+                "Merged $manifestCount ${plural(manifestCount, "manifest", "manifests")}",
+                percent = 46,
+                count = manifestCount,
+            )
+
+            // 5. aapt2 compile & link
+            beginStep("aapt2", "Linking resources", 52)
+            val aapt2 = Aapt2Driver(sdkTools.aapt2, options.cacheDir)
+            // Lowest priority first: libraries after their dependencies, the app last.
+            val compiledRes = ArrayList<File>()
+            for (aar in aarsLowestFirst) {
+                BuildCancellation.checkCancelled()
+                aapt2.compileCachedAarRes(aar)?.let { compiledRes += it }
+            }
+            // Crow.Theme (window and splash), generated exactly as the Gradle plugin does.
+            val splash = manifest.android.splash
+            val resolvedSplashIcon =
+                if (splash != null) {
+                    splash.icon ?: manifest.android.icon ?: detectLauncherIcons(appResDir).first
+                } else {
+                    null
+                }
+            val themeConfig =
+                CrowThemeConfig(
+                    background = manifest.android.background,
+                    backgroundDark = manifest.android.backgroundDark,
+                    splash = splash != null,
+                    splashIcon = resolvedSplashIcon,
+                    splashIconBackground = splash?.iconBackground,
+                    splashIconAnimated =
+                        CrowThemeResources.isAnimatedVectorIcon(appResDir, resolvedSplashIcon),
+                )
+            val themeResDir = File(buildRoot, "res-crow-theme").apply { deleteRecursively() }
+            for ((path, content) in CrowThemeResources.files(themeConfig)) {
+                File(themeResDir, path).apply { parentFile.mkdirs() }.writeText(content)
+            }
+            aapt2.compileResDir(themeResDir, File(buildRoot, "res-crow-theme.zip"))?.let {
+                compiledRes += it
+            }
+            // Backup rules from crow.jsonc android.backup, also generated exactly as the Gradle
+            // plugin does.
+            manifest.android.backup?.let { backup ->
+                val backupResDir = File(buildRoot, "res-crow-backup").apply { deleteRecursively() }
+                for ((path, content) in CrowBackupResources.files(backup)) {
+                    File(backupResDir, path).apply { parentFile.mkdirs() }.writeText(content)
+                }
+                aapt2.compileResDir(backupResDir, File(buildRoot, "res-crow-backup.zip"))?.let {
+                    compiledRes += it
+                }
+            }
+            if (appResDir != null) {
+                aapt2.compileResDir(appResDir, File(buildRoot, "res-app.zip"))?.let {
+                    compiledRes += it
+                }
+            }
+            val extraPkgs =
+                resolved.unpackedAars.mapNotNull { aar ->
+                    aar.manifestFile?.let { extractManifestPackage(it.readText()) }
+                }
+            val useR8 = options.release && options.minify
+            val aapt2ProguardOut = if (useR8) File(buildRoot, "aapt2-rules.pro") else null
+            val linkResult =
+                aapt2.link(
+                    androidJar = androidJar,
+                    mergedManifest = mergedManifestFile,
+                    compiledResourceArchives = compiledRes,
+                    outputApk = File(buildRoot, "base.apk"),
+                    rTxtOut = File(buildRoot, "R.txt"),
+                    minSdk = manifest.android.minSdk,
+                    targetSdk = manifest.android.targetSdk,
+                    versionCode = manifest.android.versionCode,
+                    versionName = manifest.resolvedVersionName,
+                    extraPackages = extraPkgs,
+                    proguardRulesOut = aapt2ProguardOut,
+                )
+            finishStep("Linked resources", percent = 58, count = compiledRes.size)
+
+            // 6. Emit R.class JAR via ASM (scalars + styleable arrays + non-final AAR R classes)
+            beginStep("r-class", "Synthesizing R.class bytecode", 60, subStep = true)
+            val libPackagesAndRTxt =
+                resolved.unpackedAars.mapNotNull { aar ->
+                    val mf = aar.manifestFile ?: return@mapNotNull null
+                    val rTxt = aar.rTxtFile ?: return@mapNotNull null
+                    val pkg = extractManifestPackage(mf.readText()) ?: return@mapNotNull null
+                    pkg to rTxt
+                }
+            val rClassesJar =
+                RClassEmitter.emitJar(
+                    appPackage = manifest.packageName.ifBlank { appId },
+                    appRTxt = linkResult.rTxt,
+                    outputJar = File(buildRoot, "r-classes.jar"),
+                    libraryPackagesAndRTxt = libPackagesAndRTxt,
+                )
+            val rPkgCount = 1 + libPackagesAndRTxt.size
+            finishStep(
+                "Synthesized R.class ($rPkgCount ${plural(rPkgCount, "package", "packages")})",
+                percent = 64,
+                count = rPkgCount,
+            )
+
+            // 7. Compile Kotlin via K2 + crow-compiler
+            val allAndroidSources = androidKt + generatedKt
+            val ktCount = allAndroidSources.size
+            beginStep(
+                "compile",
+                "Compiling $ktCount Kotlin ${plural(ktCount, "file", "files")}",
+                72,
+                count = ktCount,
+            )
+            val classesDir = File(buildRoot, "classes")
+            val compileClasspath = buildList {
+                add(androidJar)
+                add(rClassesJar)
+                addAll(resolved.classpathJars)
+                addAll(options.extraClasspath)
+            }
+            val compileOutcome =
+                k2Compiler.compile(
+                    moduleName = manifest.kotlinModuleName,
+                    sources = allAndroidSources,
+                    classpath = compileClasspath,
+                    outputDir = classesDir,
+                    jvmTarget = manifest.crow.jvmTarget,
+                    crowCompilerPluginJar = options.crowCompilerPluginJar,
+                    hotReload = hotReloadBuild,
+                )
+            if (!compileOutcome.ok) {
+                finishStep(
+                    "Compiling $ktCount Kotlin ${plural(ktCount, "file", "files")}",
+                    percent = 72,
+                    count = ktCount,
+                    durationMs = compileOutcome.durationMs,
+                    status = BuildProgressEvent.STATUS_FAILED,
+                )
+                val msg =
+                    compileOutcome.diagnostics
+                        .joinToString("\n") { d ->
+                            val loc =
+                                if (d.file != null) "${d.file}:${d.line}:${d.column}: " else ""
+                            "$loc${d.message}"
+                        }
+                        .ifBlank { "Kotlin K2 compilation failed" }
+                return AndroidBuildResult(
+                    ok = false,
+                    apkFile = null,
+                    applicationId = appId,
+                    launchActivity = launchActivity,
+                    durationMs = (System.nanoTime() - startNs) / 1_000_000L,
+                    diagnostics = compileOutcome.diagnostics,
+                    errorMessage = msg,
+                )
+            }
+            finishStep(
+                "Compiled $ktCount Kotlin ${plural(ktCount, "file", "files")}",
+                percent = 78,
+                count = ktCount,
+                durationMs = compileOutcome.durationMs,
+            )
+
+            // 8. Offline-first in-process R8 (release + minify) or D8 (+ cached per-library DEX)
+            val dexDir = File(buildRoot, "dex")
+            val runtimeLibJars =
+                K2BuildCompiler.ensureKotlinStdlibOnClasspath(
+                    resolved.classpathJars + options.extraClasspath
+                )
+            var mappingFile: File? = null
+            val r8Jar =
+                R8Toolchain.jar(options.cacheDir, sdkTools.d8Jar) {
+                    onProgress(
+                        BuildProgressEvent(
+                            phase = "dex-toolchain",
+                            message = it,
+                            percent = 80,
+                            status = BuildProgressEvent.STATUS_RUNNING,
+                            subStep = true,
+                        )
+                    )
+                }
+            val dexFiles: List<File> =
+                if (useR8) {
+                    beginStep("r8", "Shrinking and dexing with R8", 84)
+                    val r8 = InProcessR8(r8Jar)
+                    val proguardFiles = buildList {
+                        linkResult.proguardRules?.let { add(it) }
+                        for (aar in resolved.unpackedAars) addAll(aar.proguardFiles)
+                        for (rel in manifest.android.proguardFiles) {
+                            val f = resolvePath(canonicalDir, rel)
+                            require(f.isFile) {
+                                "Declared ProGuard rules file not found: ${f.absolutePath}"
+                            }
+                            add(f)
+                        }
+                    }
+                    val r8Outcome =
+                        r8.shrinkAndDex(
+                            programInputs = listOf(classesDir, rClassesJar) + runtimeLibJars,
+                            androidJar = androidJar,
+                            proguardFiles = proguardFiles,
+                            outputDir = dexDir,
+                            minSdk = manifest.android.minSdk,
+                            mappingOut = File(buildRoot, "mapping.txt"),
+                        )
+                    mappingFile = r8Outcome.mappingFile
+                    finishStep(
+                        "Shrank and dexed with R8 (${r8Outcome.dexFiles.size} dex ${plural(r8Outcome.dexFiles.size, "file", "files")})",
+                        percent = 90,
+                        count = r8Outcome.dexFiles.size,
+                    )
+                    r8Outcome.dexFiles
+                } else {
+                    beginStep("dex", "Dexing", 84)
+                    val d8 = InProcessD8(r8Jar, options.cacheDir)
+                    val d8Outcome =
+                        d8.dexAndMerge(
+                            appClassDirsOrJars = listOf(classesDir, rClassesJar),
+                            libraryJars = runtimeLibJars,
+                            androidJar = androidJar,
+                            outputDir = dexDir,
+                            minSdk = manifest.android.minSdk,
+                            release = options.release,
+                        )
+                    finishStep(
+                        "Dexed ${d8Outcome.dexFiles.size} dex ${plural(d8Outcome.dexFiles.size, "file", "files")}",
+                        percent = 90,
+                        count = d8Outcome.dexFiles.size,
+                        durationMs = d8Outcome.durationMs,
+                    )
+                    onProgress(
+                        BuildProgressEvent(
+                            phase = "dex-cache",
+                            message =
+                                "D8 library cache: ${d8Outcome.cachedLibCount} cached, ${d8Outcome.freshlyDexedLibCount} dexed",
+                            percent = 91,
+                            status = BuildProgressEvent.STATUS_DONE,
+                            durationMs = d8Outcome.durationMs,
+                            count = d8Outcome.cachedLibCount + d8Outcome.freshlyDexedLibCount,
+                            subStep = true,
+                        )
+                    )
+                    d8Outcome.dexFiles
+                }
+
+            // 9. Package aligned APK (4B resources, 16KB .so libs) + Sign with apksigner
+            beginStep("package", "Packaging and signing APK", 94)
+            val unsignedApk = File(buildRoot, "${manifest.name}-$variantName-unsigned.apk")
+            val signedApk = File(buildRoot, "${manifest.name}-$variantName.apk")
+            val assetDirs = buildList {
+                resolveAndroidAssetsDir(canonicalDir)?.let { add(it) }
+                for (aar in aarsHighestFirst) aar.assetsDir?.let { add(it) }
+            }
+            val jniDirs = buildList {
+                resolveAndroidJniDir(canonicalDir)?.let { add(it) }
+                for (aar in aarsHighestFirst) aar.jniDir?.let { add(it) }
+            }
+            ApkPackager.packageApk(
+                baseApk = linkResult.baseApk,
+                dexFiles = dexFiles,
+                assetDirs = assetDirs,
+                jniDirs = jniDirs,
+                outputUnsignedApk = unsignedApk,
+            )
+
+            val creds = resolveSigningCredentials(canonicalDir, manifest, options)
+            ApkSigner.signApk(
+                sdkTools = sdkTools,
+                unsignedApk = unsignedApk,
+                signedApk = signedApk,
+                credentials = creds,
+                minSdk = manifest.android.minSdk,
+            )
+            finishStep("Packaged and signed APK", percent = 100)
+
+            val totalMs = (System.nanoTime() - startNs) / 1_000_000L
+            AndroidBuildResult(
+                ok = true,
+                apkFile = signedApk,
+                applicationId = appId,
+                launchActivity = launchActivity,
+                durationMs = totalMs,
+                diagnostics = compileOutcome.diagnostics,
+                mappingFile = mappingFile,
+            )
+        } catch (e: BuildCancelledException) {
+            currentPhaseOpen = false
+            throw e
+        } catch (t: Throwable) {
+            if (currentPhaseOpen) {
+                finishStep(currentPhaseLabel, status = BuildProgressEvent.STATUS_FAILED)
+            }
+            AndroidBuildResult(
+                ok = false,
+                apkFile = null,
+                applicationId = appId,
+                launchActivity = null,
+                durationMs = (System.nanoTime() - startNs) / 1_000_000L,
+                diagnostics = ManifestDiagnostics.fromThrowable(t, canonicalDir),
+                errorMessage = t.message ?: t::class.simpleName,
+            )
+        }
+    }
+
+    /**
+     * Runs a fast Kotlin K2 + `:crow-compiler` (`CR1001`–`CR2007`) diagnostic check on [projectDir]
+     * without running `aapt2`, `D8`/`R8`, or APK packaging.
+     */
+    public fun checkDiagnostics(
+        projectDir: File,
+        options: AndroidBuildOptions = AndroidBuildOptions(),
+    ): DiagnosticsResult {
+        val startNs = System.nanoTime()
+        val canonicalDir = projectDir.canonicalFile
+        return try {
+            val manifest = ManifestLoader.load(canonicalDir).manifest
+            val buildRoot = File(canonicalDir, ".crow/build/diagnostics").apply { mkdirs() }
+            val androidJar = runCatching {
+                AndroidSdkLocator.locate(
+                        projectDir = canonicalDir,
+                        explicitSdkDir = options.androidSdkDir,
+                    )
+                    .androidJar(manifest.android.compileSdk, manifest.android.compileSdkMinor)
+            }
+                .getOrNull()
+
+            val lockFile = File(canonicalDir, CrowLock.FILENAME)
+            val existingLock = CrowLock.readOrNull(lockFile)
+            val resolver = MavenResolver(cacheDir = options.cacheDir)
+            val resolveManifest =
+                if (options.extraRepositories.isEmpty()) {
+                    manifest
+                } else {
+                    manifest.copy(repositories = options.extraRepositories + manifest.repositories)
+                }
+            val resolved =
+                resolver.resolve(
+                    projectDir = canonicalDir,
+                    manifest = resolveManifest,
+                    query = ResolutionQuery.AndroidRuntime,
+                    existingLock = existingLock,
+                    locked = options.locked,
+                )
+
+            val sources = discoverAndroidKotlinSources(canonicalDir, manifest)
+            if (sources.isEmpty()) {
+                return DiagnosticsResult(
+                    ok = true,
+                    durationMs = (System.nanoTime() - startNs) / 1_000_000L,
+                    diagnostics = emptyList(),
+                )
+            }
+
+            // Include lightweight in-memory codegen (RoutesGenerator + CrowAppGenerator) and any
+            // previously emitted r-classes.jar so real Android Crow apps don't report false errors.
+            val genDir =
+                File(buildRoot, "gen").apply {
+                    if (exists()) deleteRecursively()
+                    mkdirs()
+                }
+            val generated = ArrayList<File>()
+            if (manifest.routes.enabled || manifest.crow.routes) {
+                val routesDir = resolveRoutesDir(canonicalDir, manifest)
+                if (routesDir != null && routesDir.isDirectory) {
+                    val routeSources =
+                        routesDir
+                            .walkTopDown()
+                            .filter { it.isFile && it.extension == "kt" }
+                            .sortedBy { it.canonicalPath }
+                            .map { f ->
+                                RouteSource(
+                                    f.relativeTo(routesDir).path.replace(File.separatorChar, '/'),
+                                    f.readText(),
+                                )
+                            }
+                            .toList()
+                    if (routeSources.isNotEmpty()) {
+                        val routesPkg =
+                            manifest.routes.packageName ?: "${manifest.packageName}.routes"
+                        val outFile =
+                            File(genDir, "routes/${routesPkg.replace('.', '/')}/Routes.kt")
+                        outFile.parentFile.mkdirs()
+                        outFile.writeText(generateRoutes(routeSources, routesPkg))
+                        generated += outFile
+                    }
+                }
+            }
+            val initialAppSources = sources.map { f ->
+                AppSource(
+                    f.relativeTo(canonicalDir).path.replace(File.separatorChar, '/'),
+                    f.readText(),
+                )
+            }
+            val crowPlan = findCrowAppPlanOrNull(initialAppSources)
+            if (crowPlan != null) {
+                val targetPkg = manifest.packageName.ifBlank { crowPlan.defaultPackageName }
+                crowPlan.process?.let { proc ->
+                    val out =
+                        File(genDir, "app/${targetPkg.replace('.', '/')}/${proc.className}.kt")
+                    out.parentFile.mkdirs()
+                    out.writeText(generateCrowApplicationKotlin(proc, targetPkg))
+                    generated += out
+                }
+                crowPlan.app?.let { entry ->
+                    val out =
+                        File(genDir, "app/${targetPkg.replace('.', '/')}/${entry.activityName}.kt")
+                    out.parentFile.mkdirs()
+                    out.writeText(generateCrowActivityKotlin(entry, targetPkg, crowPlan.process))
+                    generated += out
+                }
+            }
+
+            val cachedRJar =
+                listOf(
+                        File(canonicalDir, ".crow/build/android/debug/r-classes.jar"),
+                        File(canonicalDir, ".crow/build/android/release/r-classes.jar"),
+                    )
+                    .firstOrNull { it.isFile }
+
+            val cp = buildList {
+                if (androidJar != null && androidJar.isFile) add(androidJar)
+                if (cachedRJar != null) add(cachedRJar)
+                addAll(resolved.classpathJars)
+                addAll(options.extraClasspath)
+            }
+            val classesDir = File(buildRoot, "classes")
+            val outcome =
+                k2Compiler.compile(
+                    moduleName = manifest.kotlinModuleName,
+                    sources = sources + generated,
+                    classpath = cp,
+                    outputDir = classesDir,
+                    jvmTarget = manifest.crow.jvmTarget,
+                    crowCompilerPluginJar = options.crowCompilerPluginJar,
+                    hotReload = false,
+                )
+            DiagnosticsResult(
+                ok = outcome.ok,
+                durationMs = (System.nanoTime() - startNs) / 1_000_000L,
+                diagnostics = outcome.diagnostics,
+                errorMessage =
+                    if (outcome.ok) null
+                    else "Compilation reported ${outcome.diagnostics.size} diagnostic(s)",
+            )
+        } catch (e: BuildCancelledException) {
+            throw e
+        } catch (t: Throwable) {
+            DiagnosticsResult(
+                ok = false,
+                durationMs = (System.nanoTime() - startNs) / 1_000_000L,
+                diagnostics = ManifestDiagnostics.fromThrowable(t, canonicalDir),
+                errorMessage = t.message ?: t::class.simpleName,
+            )
+        }
+    }
+
+    private fun resolveSigningCredentials(
+        projectDir: File,
+        manifest: CrowManifest,
+        options: AndroidBuildOptions,
+    ): KeystoreCredentials {
+        val cfg = manifest.android.signing
+        if (options.release && cfg != null && cfg.storeFile.isNotBlank()) {
+            val storePassEnv =
+                cfg.storePasswordEnv?.takeIf { it.isNotBlank() }
+                    ?: throw IllegalStateException(
+                        "Release signing requires 'android.signing.storePasswordEnv' (or 'passwordEnv') to be set in crow.jsonc"
+                    )
+            val storePass =
+                System.getenv(storePassEnv)
+                    ?: throw IllegalStateException(
+                        "Release signing requires environment variable '$storePassEnv' to be set"
+                    )
+            val keyPass =
+                if (!cfg.keyPasswordEnv.isNullOrBlank()) {
+                    System.getenv(cfg.keyPasswordEnv)
+                        ?: throw IllegalStateException(
+                            "Release signing requires environment variable '${cfg.keyPasswordEnv}' to be set"
+                        )
+                } else {
+                    storePass
+                }
+            return KeystoreCredentials(
+                keystoreFile = resolvePath(projectDir, cfg.storeFile),
+                keyAlias = cfg.keyAlias,
+                storePassword = storePass,
+                keyPassword = keyPass,
+            )
+        }
+        return ApkSigner.ensureDebugKeystore(options.keystoreFile)
+    }
+
+    internal fun discoverAndroidKotlinSources(
+        projectDir: File,
+        manifest: CrowManifest,
+    ): List<File> {
+        val files = ArrayList<File>()
+        if (manifest.sourceRoots.main.isNotEmpty()) {
+            for (raw in manifest.sourceRoots.main) {
+                files.addAll(collectKt(resolvePath(projectDir, raw)))
+            }
+        } else {
+            val kotlinDir = File(projectDir, "src/main/kotlin")
+            val mainDir = File(projectDir, "src/main")
+            val srcDir = File(projectDir, "src")
+            when {
+                kotlinDir.isDirectory -> files.addAll(collectKt(kotlinDir))
+                mainDir.isDirectory -> files.addAll(collectKt(mainDir))
+                srcDir.isDirectory -> {
+                    // Exclude src/test and src/androidTest when falling back to flat src/.
+                    val excludedDirs =
+                        setOf(
+                            File(srcDir, "test").canonicalPath,
+                            File(srcDir, "androidTest").canonicalPath,
+                        )
+                    files.addAll(collectKt(srcDir, excludedDirPaths = excludedDirs))
+                }
+            }
+        }
+        if (manifest.routes.enabled || manifest.crow.routes) {
+            resolveRoutesDir(projectDir, manifest)
+                ?.takeIf { it.isDirectory }
+                ?.let { routesDir ->
+                    files.addAll(collectKt(routesDir))
+                }
+        }
+        return files.distinctBy { it.canonicalPath }.sortedBy { it.canonicalPath }
+    }
+
+    private fun collectKt(root: File, excludedDirPaths: Set<String> = emptySet()): List<File> {
+        if (!root.isDirectory) return emptyList()
+        return root
+            .walkTopDown()
+            .onEnter { dir -> dir.canonicalPath !in excludedDirPaths }
+            .filter { it.isFile && it.extension == "kt" }
+            .sortedBy { it.canonicalPath }
+            .toList()
+    }
+
+    private fun resolveRoutesDir(projectDir: File, manifest: CrowManifest): File? =
+        routesDirCandidates(projectDir, manifest).firstOrNull { it.isDirectory }
+
+    private fun resolvePath(base: File, raw: String): File =
+        if (File(raw).isAbsolute) File(raw) else File(base, raw)
+
+    private fun resolveAndroidResDir(projectDir: File): File? =
+        listOf(
+                File(projectDir, "src/main/res"),
+                File(projectDir, "src/res"),
+            )
+            .firstOrNull { it.isDirectory }
+
+    private fun resolveAndroidAssetsDir(projectDir: File): File? =
+        listOf(
+                File(projectDir, "src/main/assets"),
+                File(projectDir, "src/assets"),
+            )
+            .firstOrNull { it.isDirectory }
+
+    private fun resolveAndroidJniDir(projectDir: File): File? =
+        listOf(
+                File(projectDir, "src/main/jniLibs"),
+                File(projectDir, "src/jniLibs"),
+            )
+            .firstOrNull { it.isDirectory }
+
+    private fun resolveUserManifestFile(projectDir: File): File? =
+        listOf(
+                File(projectDir, "src/main/AndroidManifest.xml"),
+                File(projectDir, "AndroidManifest.xml"),
+            )
+            .firstOrNull { it.isFile }
+
+    private fun parseManifestDoc(xml: String) = runCatching {
+        val dbf =
+            DocumentBuilderFactory.newInstance().apply {
+                isNamespaceAware = true
+                runCatching {
+                    setFeature("http://apache.org/xml/features/disallow-doctype-decl", true)
+                }
+            }
+        dbf.newDocumentBuilder().parse(ByteArrayInputStream(xml.encodeToByteArray()))
+    }
+        .getOrNull()
+
+    private fun extractManifestPackage(xml: String): String? =
+        parseManifestDoc(xml)?.documentElement?.getAttribute("package")?.takeIf { it.isNotBlank() }
+
+    private fun extractLaunchActivity(xml: String, fallbackPackage: String): String? {
+        val doc = parseManifestDoc(xml) ?: return null
+        val root = doc.documentElement ?: return null
+        val pkg = root.getAttribute("package").orEmpty().ifBlank { fallbackPackage }
+        val app = directChildElements(root, "application").firstOrNull() ?: return null
+        val candidates =
+            directChildElements(app, "activity") + directChildElements(app, "activity-alias")
+
+        fun androidAttr(el: Element, localName: String): String? =
+            el.getAttributeNS(ANDROID_NS, localName).takeIf { it.isNotEmpty() }
+                ?: el.getAttribute("android:$localName").takeIf { it.isNotEmpty() }
+
+        fun hasMainLauncherIntent(el: Element): Boolean =
+            directChildElements(el, "intent-filter").any { filter ->
+                val hasMain =
+                    directChildElements(filter, "action").any {
+                        androidAttr(it, "name") == "android.intent.action.MAIN"
+                    }
+                val hasLauncher =
+                    directChildElements(filter, "category").any {
+                        androidAttr(it, "name") == "android.intent.category.LAUNCHER"
+                    }
+                hasMain && hasLauncher
+            }
+
+        val chosen =
+            candidates.firstOrNull(::hasMainLauncherIntent)
+                ?: directChildElements(app, "activity").firstOrNull()
+                ?: return null
+        val raw = androidAttr(chosen, "name") ?: return null
+        return when {
+            raw.startsWith(".") -> "$pkg$raw"
+            '.' !in raw -> "$pkg.$raw"
+            else -> raw
+        }
+    }
+
+    private fun directChildElements(parent: Element, tagName: String): List<Element> {
+        val out = ArrayList<Element>()
+        val nodes = parent.childNodes
+        for (i in 0 until nodes.length) {
+            val n = nodes.item(i)
+            if (n is Element && (n.localName == tagName || n.tagName == tagName)) out += n
+        }
+        return out
+    }
+
+    private companion object {
+        private const val ANDROID_NS: String = "http://schemas.android.com/apk/res/android"
+    }
+}
+
+/**
+ * Where a project's file routes can be, most specific first: `routes.dir` from the manifest (it
+ * alone, when set), else `src/main/kotlin/<package>/routes` (what `crow new --routes` writes),
+ * `src/main/routes`, `src/routes`. The build and the LSP both look here, so an editor finds the
+ * routes the build generates.
+ */
+internal fun plural(count: Int, singular: String, pluralForm: String): String =
+    if (count == 1) singular else pluralForm
+
+internal fun routesDirCandidates(projectDir: File, manifest: CrowManifest?): List<File> {
+    manifest?.routes?.dir?.let { raw ->
+        return listOf(if (File(raw).isAbsolute) File(raw) else File(projectDir, raw))
+    }
+    val pkgPath = manifest?.packageName?.replace('.', '/')
+    return listOfNotNull(
+        pkgPath?.let { File(projectDir, "src/main/kotlin/$it/routes") },
+        File(projectDir, "src/main/routes"),
+        File(projectDir, "src/routes"),
+    )
+}

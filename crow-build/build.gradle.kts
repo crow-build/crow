@@ -1,0 +1,88 @@
+plugins {
+    alias(libs.plugins.kotlin.jvm)
+    application
+    id("crow.publish")
+    id("crow.abi")
+}
+
+description =
+    "Crow zero-Gradle, zero-AGP Android build engine and persistent crow-daemon: crow.jsonc/crow.toml manifest IR, Maven/AAR resolver, project scaffolder, Android APK pipeline, and LiveProtocol v2 host."
+
+kotlin {
+    explicitApi()
+    jvmToolchain(17)
+}
+
+application {
+    applicationName = "crow-daemon"
+    mainClass.set("crow.daemon.CrowDaemonMain")
+}
+
+val crowVersion = providers.gradleProperty("crow.version").orElse("0.1.0").get()
+
+tasks.named<Jar>("jar") {
+    manifest {
+        attributes("Implementation-Version" to crowVersion)
+    }
+}
+
+dependencies {
+    api("build.crow:crow-codegen:$crowVersion")
+    api(project(":crow-schema"))
+    api(project(":crow-live"))
+    implementation(libs.kotlin.compiler.embeddable)
+    implementation(project(":crow-compiler"))
+    implementation("org.ow2.asm:asm:9.11.1")
+
+    testImplementation(kotlin("test"))
+}
+
+evaluationDependsOn(":crow-compiler")
+
+val compilerJarTask = project(":crow-compiler").tasks.named<Jar>("jar")
+
+tasks.withType<Test>().configureEach {
+    dependsOn(compilerJarTask)
+    systemProperty("crow.plugin.jar", compilerJarTask.get().archiveFile.get().asFile.absolutePath)
+    systemProperty("crow.repo.root", rootProject.projectDir.absolutePath)
+}
+
+// The parity check of docs/proposal/BUILD-PATHS.md §4: builds apps/showcase with crow-build and
+// compares it with the APK Gradle + AGP built. Needs the Android SDK (and the network the first
+// time
+// crow-build resolves showcase's dependencies). Run through the root `checkBuildParity` task.
+val parityTest =
+    tasks.register<Test>("parityTest") {
+        description =
+            "Builds apps/showcase with crow-build and compares it with Gradle's debug APK."
+        group = "verification"
+        testClassesDirs = sourceSets.test.get().output.classesDirs
+        classpath = sourceSets.test.get().runtimeClasspath
+        filter { includeTestsMatching("crow.build.parity.*") }
+        dependsOn(":apps:showcase:assembleDebug", ":publishToLocalStaging")
+        systemProperty(
+            "crow.parity.gradleApk",
+            rootProject
+                .file("apps/showcase/build/outputs/apk/debug/showcase-debug.apk")
+                .absolutePath,
+        )
+        systemProperty("crow.parity.project", rootProject.file("apps/showcase").absolutePath)
+        systemProperty(
+            "crow.parity.repo",
+            rootProject.layout.buildDirectory.dir("local-maven-repo").get().asFile.absolutePath,
+        )
+        outputs.upToDateWhen { false } // a check of other projects' outputs: always run it
+        maxHeapSize = "4g" // a full in-process K2 compile and D8 of showcase
+    }
+
+tasks.named<Test>("test") {
+    filter { excludeTestsMatching("crow.build.parity.*") }
+    // PublishedSchemaTest compares these site files with the schema; track them so an edit reruns it.
+    inputs
+        .files(
+            rootProject.layout.projectDirectory.file("site/public/schemas/crow.v1.schema.json"),
+            rootProject.layout.projectDirectory.file("site/content/docs/reference/crow-jsonc.mdx"),
+        )
+        .withPropertyName("publishedSchemaFiles")
+        .withPathSensitivity(PathSensitivity.RELATIVE)
+}

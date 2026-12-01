@@ -1,0 +1,637 @@
+package crow.live.android
+
+import android.net.LocalServerSocket
+import android.net.LocalSocket
+import android.net.LocalSocketAddress
+import android.os.Handler
+import android.os.Looper
+import android.os.Process
+import crow.runtime.HotBody
+import crow.runtime.HotComponent
+import crow.runtime.HotRegistry
+import crow.runtime.HotReloadReport
+import crow.runtime.ProcessHost
+import crow.runtime.ProcessKey
+import crow.runtime.UiScope
+import crow.signals.flush
+import crow.ui.node.CrowView
+import crow.ui.node.LNode
+import dalvik.system.InMemoryDexClassLoader
+import java.io.BufferedInputStream
+import java.io.BufferedOutputStream
+import java.io.DataInputStream
+import java.io.DataOutputStream
+import java.io.InputStream
+import java.io.OutputStream
+import java.lang.reflect.InvocationTargetException
+import java.lang.reflect.Modifier
+import java.net.InetAddress
+import java.net.ServerSocket
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
+
+/**
+ * [ProcessKey] under which [CrowDevAgent] attaches to a debug [ProcessHost] (`TOOLING.md §3.2`).
+ *
+ * Lives strictly in the debug-only `:crow-live-android` artifact (added only by `crow-build` to
+ * hot-reload debug builds for `crow dev` / `crow run`, never by Gradle builds), guaranteeing zero
+ * release DEX bytes and zero production socket exposure.
+ */
+public val CrowDevAgentKey: ProcessKey<CrowDevAgent> = ProcessKey("crow.live.devAgent")
+
+/**
+ * `LiveProtocol` v2 command/event IDs spoken by [CrowDevAgent] on `127.0.0.1:19876` alongside `[int
+ * dexLen][dex bytes]` delta-DEX hot-reload payloads.
+ */
+public object DevAgentProtocol {
+    public const val CMD_SNAPSHOT_PNG: Int = 7
+    public const val CMD_DUMP_TREE: Int = 8
+    public const val CMD_QUIT: Int = 9
+    public const val CMD_INSPECT_TREE: Int = 10
+    public const val CMD_HIT_TEST: Int = 11
+    public const val CMD_INSPECT_GRAPH: Int = 12
+    public const val CMD_TRACE_CAPTURE: Int = 13
+    public const val CMD_ACT: Int = 14
+
+    public const val EVT_TREE_DUMP: Int = 103
+    public const val EVT_SNAPSHOT_OK: Int = 104
+    public const val EVT_INSPECT_TREE: Int = 105
+    public const val EVT_HIT_TEST: Int = 106
+    public const val EVT_INSPECT_GRAPH: Int = 107
+    public const val EVT_TRACE_DATA: Int = 108
+    public const val EVT_ACT_RESULT: Int = 109
+}
+
+/** Where a [CrowDevAgent] listens. */
+public sealed class DevAgentEndpoint {
+    /**
+     * An abstract Unix socket named [name] ([devAgentSocketName] for an app), reached from the host
+     * with `adb forward tcp:<port> localabstract:<name>`. Any app on the device can open an
+     * abstract socket, and the agent runs code it's sent, so it accepts a connection only from adb
+     * (the shell user, or root) or the app itself ([isTrustedDevAgentPeer]).
+     */
+    public class AbstractSocket(public val name: String) : DevAgentEndpoint()
+
+    /**
+     * Loopback TCP on [port] (0 picks a free one), for JVM tests. Any process on the machine can
+     * connect to it, so it's never used on a device.
+     */
+    internal class LoopbackTcp(val port: Int) : DevAgentEndpoint()
+}
+
+/** The abstract socket name of [packageName]'s dev agent: unique per app on a device. */
+public fun devAgentSocketName(packageName: String): String = "crow-dev:$packageName"
+
+/** An app's agent endpoint: its package's abstract socket (a `pkg:service` process uses `pkg`). */
+internal fun defaultDevAgentEndpoint(processName: String): DevAgentEndpoint.AbstractSocket =
+    DevAgentEndpoint.AbstractSocket(devAgentSocketName(processName.substringBefore(':')))
+
+internal const val ROOT_UID: Int = 0
+internal const val SHELL_UID: Int = 2000
+
+/**
+ * Whether a peer running as [peerUid] may drive the agent of an app running as [ownUid]: adb's
+ * forwarded connections come from adbd (the shell user, or root after `adb root`), and the app may
+ * talk to its own agent. Every other app is refused: the agent loads code it's sent.
+ */
+internal fun isTrustedDevAgentPeer(peerUid: Int, ownUid: Int): Boolean =
+    peerUid == ownUid || peerUid == SHELL_UID || peerUid == ROOT_UID
+
+/** One accepted client's streams. */
+private class AgentConnection(
+    val input: InputStream,
+    val output: OutputStream,
+    private val closeable: AutoCloseable,
+) : AutoCloseable {
+    override fun close() = closeable.close()
+}
+
+/** A bound listener: [accept] blocks for the next trusted client and throws once closed. */
+private interface AgentListener : AutoCloseable {
+    fun accept(): AgentConnection
+}
+
+private class LocalAgentListener(private val name: String) : AgentListener {
+    private val server = LocalServerSocket(name) // the abstract namespace
+    @Volatile private var closed = false
+
+    override fun accept(): AgentConnection {
+        while (true) {
+            val s = server.accept()
+            if (closed) {
+                s.close()
+                throw IllegalStateException("closed")
+            }
+            val uid = runCatching { s.peerCredentials.uid }.getOrDefault(-1)
+            if (!isTrustedDevAgentPeer(uid, Process.myUid())) {
+                s.close() // another app on the device: refuse before reading a byte
+                continue
+            }
+            return AgentConnection(s.inputStream, s.outputStream, s)
+        }
+    }
+
+    override fun close() {
+        closed = true
+        // LocalServerSocket.close() doesn't wake a blocked accept() on every Android version: a
+        // connection of our own (a trusted uid) does, and accept() then sees [closed].
+        runCatching { LocalSocket().use { it.connect(LocalSocketAddress(name)) } }
+        runCatching { server.close() }
+    }
+}
+
+private class TcpAgentListener(port: Int) : AgentListener {
+    private val server = ServerSocket(port, 4, InetAddress.getByName("127.0.0.1"))
+    val port: Int
+        get() = server.localPort
+
+    override fun accept(): AgentConnection {
+        val s = server.accept()
+        s.tcpNoDelay = true
+        return AgentConnection(s.getInputStream(), s.getOutputStream(), s)
+    }
+
+    override fun close() = server.close()
+}
+
+/**
+ * Debug-only Android dev agent, listening on [endpoint]: by default the app's abstract Unix socket
+ * ([devAgentSocketName]), which only adb and the app itself may connect to. The host reaches it
+ * with `adb forward tcp:19876 localabstract:crow-dev:<package>`.
+ *
+ * Supports two wire frames cleanly on the same connection:
+ * 1. **Delta-DEX hot reload (`[int len][dex bytes]` where `len >= 112`):** loads the incoming
+ *    `classes.dex` in a flat barrier [InMemoryDexClassLoader] parented directly to
+ *    [parentClassLoader] (zero loader chaining), discovers compiler-emitted `@HotComponent` bodies,
+ *    invokes [HotRegistry.reload] + [flush] on the main thread, and returns a JSON
+ *    [HotReloadReport] framed as `[int jsonLen][utf8 bytes]`.
+ * 2. **`LiveProtocol` v2 inspection & control commands (`1..99`):** serves `CMD_INSPECT_TREE`,
+ *    `CMD_HIT_TEST`, `CMD_INSPECT_GRAPH`, `CMD_TRACE_CAPTURE`, `CMD_DUMP_TREE`, `CMD_SNAPSHOT_PNG`,
+ *    and `CMD_ACT` (`tap`/`type`/`scroll`/`back`) so `crow inspect`, `crow mcp`, and coding agents
+ *    can query and drive the live Android view tree, reactive graph, and screenshots directly over
+ *    `adb forward`.
+ */
+public class CrowDevAgent(
+    private val endpoint: DevAgentEndpoint,
+    private val parentClassLoader: ClassLoader =
+        CrowDevAgent::class.java.classLoader ?: ClassLoader.getSystemClassLoader(),
+    private val rootProvider: () -> LNode? = { null },
+    private val screenshotProvider: () -> ByteArray? = { null },
+    private val mainThreadRunner: (() -> Unit) -> Unit = defaultMainThreadRunner(),
+    private val dexBodyLoader: ((ByteArray) -> Map<String, HotBody>)? = null,
+    private val actionHandler: ((String) -> String)? = null,
+    private val hostProvider: () -> CrowView? = { null },
+) : AutoCloseable {
+    private val running = AtomicBoolean(false)
+    private var listener: AgentListener? = null
+    private var acceptThread: Thread? = null
+
+    /** The bound loopback TCP port of a test agent ([DevAgentEndpoint.LoopbackTcp]), else -1. */
+    @Volatile
+    internal var boundPort: Int = -1
+        private set
+
+    /** `true` while the listener is open and accepting connections. */
+    public val isRunning: Boolean
+        get() = running.get()
+
+    /**
+     * Binds [endpoint] and begins serving hot-reload and inspection connections on a daemon thread.
+     */
+    public fun start(): CrowDevAgent {
+        if (!running.compareAndSet(false, true)) return this
+        val server: AgentListener =
+            when (endpoint) {
+                is DevAgentEndpoint.AbstractSocket -> LocalAgentListener(endpoint.name)
+                is DevAgentEndpoint.LoopbackTcp ->
+                    TcpAgentListener(endpoint.port).also { boundPort = it.port }
+            }
+        listener = server
+        val t =
+            Thread(
+                    {
+                        try {
+                            while (running.get()) {
+                                val client =
+                                    try {
+                                        server.accept()
+                                    } catch (_: Throwable) {
+                                        break
+                                    }
+                                Thread({ handleClient(client) }, "crow-dev-agent-client").apply {
+                                    isDaemon = true
+                                    start()
+                                }
+                            }
+                        } finally {
+                            running.set(false)
+                            runCatching { server.close() }
+                        }
+                    },
+                    "crow-dev-agent-accept",
+                )
+                .apply {
+                    isDaemon = true
+                    start()
+                }
+        acceptThread = t
+        return this
+    }
+
+    /** Stops the listener and closes its socket. Idempotent. */
+    override fun close() {
+        running.set(false)
+        runCatching { listener?.close() }
+        listener = null
+        acceptThread = null
+    }
+
+    private fun handleClient(connection: AgentConnection) {
+        try {
+            connection.use { conn ->
+                val input = DataInputStream(BufferedInputStream(conn.input))
+                val output = DataOutputStream(BufferedOutputStream(conn.output))
+
+                while (running.get()) {
+                    val word =
+                        try {
+                            input.readInt()
+                        } catch (_: Throwable) {
+                            return
+                        }
+
+                    if (word in 1..99) {
+                        handleInspectionLoop(word, input, output)
+                        return
+                    } else if (word in MIN_DEX_BYTES..MAX_DEX_BYTES) {
+                        val dexBytes = ByteArray(word)
+                        input.readFully(dexBytes)
+                        val replyJson = applyDeltaDex(dexBytes)
+                        val replyBytes = replyJson.encodeToByteArray()
+                        output.writeInt(replyBytes.size)
+                        output.write(replyBytes)
+                        output.flush()
+                    } else {
+                        val err =
+                            """{"ok":false,"error":"Unsupported frame header: $word"}"""
+                                .encodeToByteArray()
+                        output.writeInt(err.size)
+                        output.write(err)
+                        output.flush()
+                        return
+                    }
+                }
+            }
+        } catch (_: Throwable) {
+            // Client disconnected or invalid frame; keep accept loop healthy.
+        }
+    }
+
+    private fun handleInspectionLoop(
+        firstCmd: Int,
+        input: DataInputStream,
+        output: DataOutputStream,
+    ) {
+        var cmd = firstCmd
+        while (true) {
+            when (cmd) {
+                DevAgentProtocol.CMD_DUMP_TREE -> {
+                    val dump = runOnMainSync { AndroidTreeInspector.dumpTree(rootProvider()) }
+                    writeFrame(output, DevAgentProtocol.EVT_TREE_DUMP, dump.encodeToByteArray())
+                }
+                DevAgentProtocol.CMD_SNAPSHOT_PNG -> {
+                    readLengthPrefixedBytes(input, MAX_CMD_BYTES)
+                    val png = runOnMainSync { screenshotProvider() } ?: ByteArray(0)
+                    writeFrame(output, DevAgentProtocol.EVT_SNAPSHOT_OK, png)
+                }
+                DevAgentProtocol.CMD_INSPECT_TREE -> {
+                    val filterBytes = readLengthPrefixedBytes(input, MAX_CMD_BYTES)
+                    val filter =
+                        if (filterBytes.isNotEmpty()) filterBytes.decodeToString() else null
+                    val json = runOnMainSync {
+                        AndroidTreeInspector.inspectTreeJson(rootProvider(), filter)
+                    }
+                    writeFrame(output, DevAgentProtocol.EVT_INSPECT_TREE, json.encodeToByteArray())
+                }
+                DevAgentProtocol.CMD_HIT_TEST -> {
+                    val x = input.readFloat()
+                    val y = input.readFloat()
+                    val json = runOnMainSync {
+                        AndroidTreeInspector.hitTestJson(rootProvider(), x, y)
+                    }
+                    writeFrame(output, DevAgentProtocol.EVT_HIT_TEST, json.encodeToByteArray())
+                }
+                DevAgentProtocol.CMD_INSPECT_GRAPH -> {
+                    val filterBytes = readLengthPrefixedBytes(input, MAX_CMD_BYTES)
+                    val filter =
+                        if (filterBytes.isNotEmpty()) filterBytes.decodeToString() else null
+                    val json = runOnMainSync { AndroidTreeInspector.inspectGraphJson(filter) }
+                    writeFrame(output, DevAgentProtocol.EVT_INSPECT_GRAPH, json.encodeToByteArray())
+                }
+                DevAgentProtocol.CMD_TRACE_CAPTURE -> {
+                    val durationMs = input.readInt().toLong()
+                    val json = AndroidTreeInspector.captureTraceJson(durationMs)
+                    writeFrame(output, DevAgentProtocol.EVT_TRACE_DATA, json.encodeToByteArray())
+                }
+                DevAgentProtocol.CMD_ACT -> {
+                    val reqBytes = readLengthPrefixedBytes(input, MAX_CMD_BYTES)
+                    val reqJson = if (reqBytes.isNotEmpty()) reqBytes.decodeToString() else "{}"
+                    val json = runOnMainSync {
+                        val res =
+                            actionHandler?.invoke(reqJson)
+                                ?: AndroidTreeInspector.performActionJson(
+                                    rootProvider(),
+                                    reqJson,
+                                    hostProvider(),
+                                )
+                        flush()
+                        res
+                    }
+                    writeFrame(output, DevAgentProtocol.EVT_ACT_RESULT, json.encodeToByteArray())
+                }
+                DevAgentProtocol.CMD_QUIT -> return
+                else -> return
+            }
+            cmd =
+                try {
+                    input.readInt()
+                } catch (_: Throwable) {
+                    return
+                }
+        }
+    }
+
+    private fun readLengthPrefixedBytes(input: DataInputStream, maxBytes: Int): ByteArray {
+        val len = input.readInt()
+        require(len in 0..maxBytes) { "Invalid command payload length: $len (max $maxBytes)" }
+        if (len == 0) return ByteArray(0)
+        return ByteArray(len).also { input.readFully(it) }
+    }
+
+    private fun writeFrame(output: DataOutputStream, eventId: Int, payload: ByteArray) {
+        output.writeInt(eventId)
+        output.writeInt(payload.size)
+        output.write(payload)
+        output.flush()
+    }
+
+    /**
+     * Loads [dexBytes] into a flat barrier classloader, discovers `@HotComponent` bodies, invokes
+     * [HotRegistry.reload] on the main thread, and returns a JSON [HotReloadReport].
+     */
+    public fun applyDeltaDex(dexBytes: ByteArray): String {
+        val startNanos = System.nanoTime()
+        return try {
+            val bodies =
+                dexBodyLoader?.invoke(dexBytes) ?: loadDeltaDexBodies(dexBytes, parentClassLoader)
+            val report = runOnMainSync {
+                val r = HotRegistry.reload(bodies)
+                flush()
+                r
+            }
+            val elapsedMs = (System.nanoTime() - startNanos) / 1_000_000L
+            formatHotReloadReportJson(report, elapsedMs)
+        } catch (t: Throwable) {
+            val elapsedMs = (System.nanoTime() - startNanos) / 1_000_000L
+            val msg = "${t::class.simpleName}: ${t.message ?: "reload failed"}"
+            """{"ok":false,"reloadedKeys":[],"remountedSlots":0,"preservedStates":0,"retainedInstances":0,"rolledBackKeys":[],"elapsedMs":$elapsedMs,"error":${quoteJson(msg)}}"""
+        }
+    }
+
+    private fun <T> runOnMainSync(block: () -> T): T {
+        val resultRef = AtomicReference<T>()
+        val errorRef = AtomicReference<Throwable?>()
+        val latch = CountDownLatch(1)
+        mainThreadRunner {
+            try {
+                resultRef.set(block())
+            } catch (t: Throwable) {
+                errorRef.set(t)
+            } finally {
+                latch.countDown()
+            }
+        }
+        if (!latch.await(15, TimeUnit.SECONDS)) {
+            throw java.util.concurrent.TimeoutException(
+                "Timed out waiting for main-thread dev-agent command"
+            )
+        }
+        errorRef.get()?.let { throw it }
+        // resultRef is populated on the main thread before latch.countDown() whenever errorRef is
+        // null.
+        @Suppress("UNCHECKED_CAST")
+        return resultRef.get() as T
+    }
+
+    public companion object {
+        /** Default host port `adb forward` maps to the agent, matching `AndroidHotReloadClient`. */
+        public const val DEFAULT_PORT: Int = 19876
+
+        private const val MIN_DEX_BYTES: Int = 112
+        private const val MAX_DEX_BYTES: Int = 64 * 1024 * 1024
+        private const val MAX_CMD_BYTES: Int = 4 * 1024 * 1024
+
+        /** Formats a [HotReloadReport] and elapsed duration into the canonical agent JSON reply. */
+        public fun formatHotReloadReportJson(report: HotReloadReport, elapsedMs: Long): String =
+            buildString {
+                append('{')
+                append("\"ok\":").append(report.succeeded).append(',')
+                append("\"reloadedKeys\":[")
+                report.reloadedKeys.forEachIndexed { idx, k ->
+                    if (idx > 0) append(',')
+                    append(quoteJson(k))
+                }
+                append("],\"remountedSlots\":").append(report.remountedSlots).append(',')
+                append("\"preservedStates\":").append(report.preservedStates).append(',')
+                append("\"retainedInstances\":").append(report.retainedInstances).append(',')
+                append("\"rolledBackKeys\":[")
+                report.rolledBackKeys.forEachIndexed { idx, k ->
+                    if (idx > 0) append(',')
+                    append(quoteJson(k))
+                }
+                append("],\"elapsedMs\":").append(elapsedMs)
+                val err = report.error
+                if (err != null) {
+                    append(",\"error\":")
+                        .append(quoteJson("${err::class.simpleName}: ${err.message}"))
+                } else {
+                    append(",\"error\":null")
+                }
+                append('}')
+            }
+
+        /**
+         * Parses all defined class binary names (`pkg.FooKt`) directly from a standard DEX binary's
+         * `class_defs`, `type_ids`, and `string_ids` tables without relying on deprecated `DexFile`
+         * APIs or hidden reflection.
+         */
+        public fun parseDexClassNames(dexBytes: ByteArray): List<String> {
+            if (dexBytes.size < MIN_DEX_BYTES) return emptyList()
+            if (
+                dexBytes[0] != 'd'.code.toByte() ||
+                    dexBytes[1] != 'e'.code.toByte() ||
+                    dexBytes[2] != 'x'.code.toByte() ||
+                    dexBytes[3] != '\n'.code.toByte()
+            ) {
+                return emptyList()
+            }
+            val buf = ByteBuffer.wrap(dexBytes).order(ByteOrder.LITTLE_ENDIAN)
+            val stringIdsSize = buf.getInt(56)
+            val stringIdsOff = buf.getInt(60)
+            val typeIdsSize = buf.getInt(64)
+            val typeIdsOff = buf.getInt(68)
+            val classDefsSize = buf.getInt(96)
+            val classDefsOff = buf.getInt(100)
+            if (classDefsSize <= 0 || classDefsOff <= 0 || typeIdsOff <= 0 || stringIdsOff <= 0) {
+                return emptyList()
+            }
+
+            val names = ArrayList<String>(classDefsSize)
+            for (i in 0 until classDefsSize) {
+                val classDefPos = classDefsOff + i * 32
+                if (classDefPos + 4 > dexBytes.size) break
+                val classIdx = buf.getInt(classDefPos)
+                if (classIdx < 0 || classIdx >= typeIdsSize) continue
+                val typeIdPos = typeIdsOff + classIdx * 4
+                if (typeIdPos + 4 > dexBytes.size) continue
+                val descIdx = buf.getInt(typeIdPos)
+                if (descIdx < 0 || descIdx >= stringIdsSize) continue
+                val stringIdPos = stringIdsOff + descIdx * 4
+                if (stringIdPos + 4 > dexBytes.size) continue
+                val stringDataOff = buf.getInt(stringIdPos)
+                val descriptor = readDexMutf8String(dexBytes, stringDataOff) ?: continue
+                if (descriptor.startsWith('L') && descriptor.endsWith(';')) {
+                    names.add(descriptor.substring(1, descriptor.length - 1).replace('/', '.'))
+                }
+            }
+            return names
+        }
+
+        private fun readDexMutf8String(bytes: ByteArray, offset: Int): String? {
+            if (offset < 0 || offset >= bytes.size) return null
+            var pos = offset
+            // Skip ULEB128 utf16_size prefix.
+            var shift = 0
+            while (pos < bytes.size && shift < 35) {
+                val b = bytes[pos++].toInt() and 0xFF
+                if (b and 0x80 == 0) break
+                shift += 7
+            }
+            val start = pos
+            while (pos < bytes.size && bytes[pos].toInt() != 0) pos++
+            return bytes.copyOfRange(start, pos).decodeToString()
+        }
+
+        /**
+         * Loads [dexBytes] over [parentClassLoader] (the delta's classes from the delta, everything
+         * else from the app: [HidingParentClassLoader]) and discovers all compiler-emitted
+         * `@HotComponent` static bodies.
+         */
+        public fun loadDeltaDexBodies(
+            dexBytes: ByteArray,
+            parentClassLoader: ClassLoader,
+        ): Map<String, HotBody> {
+            val classNames = parseDexClassNames(dexBytes)
+            if (classNames.isEmpty()) return emptyMap()
+            val loader =
+                InMemoryDexClassLoader(
+                    ByteBuffer.wrap(dexBytes),
+                    HidingParentClassLoader(parentClassLoader, classNames.toSet()),
+                )
+            return discoverHotBodies(loader, classNames)
+        }
+
+        /**
+         * Discovers `@HotComponent` `<Name>$hotBody(Array<Any?>, UiScope)` static methods in
+         * [classNames].
+         */
+        public fun discoverHotBodies(
+            loader: ClassLoader,
+            classNames: Collection<String>,
+        ): Map<String, HotBody> {
+            val result = LinkedHashMap<String, HotBody>()
+            for (binaryName in classNames) {
+                if ('$' in binaryName) continue
+                val cls = runCatching { loader.loadClass(binaryName) }.getOrNull() ?: continue
+                val methods = runCatching { cls.declaredMethods }.getOrNull() ?: continue
+                for (m in methods) {
+                    if (!Modifier.isStatic(m.modifiers)) continue
+                    val ann = m.getAnnotation(HotComponent::class.java) ?: continue
+                    val params = m.parameterTypes
+                    if (
+                        params.size != 2 ||
+                            params[0] != Array<Any?>::class.java ||
+                            params[1] != UiScope::class.java
+                    ) {
+                        continue
+                    }
+                    m.isAccessible = true
+                    result[ann.key] = HotBody { args, scope ->
+                        try {
+                            m.invoke(null, args, scope)
+                        } catch (e: InvocationTargetException) {
+                            throw e.targetException ?: e
+                        }
+                    }
+                }
+            }
+            return result
+        }
+
+        private fun defaultMainThreadRunner(): (() -> Unit) -> Unit = { action ->
+            val mainLooper = runCatching { Looper.getMainLooper() }.getOrNull()
+            if (mainLooper == null || Looper.myLooper() == mainLooper) {
+                action()
+            } else {
+                Handler(mainLooper).post(action)
+            }
+        }
+    }
+}
+
+/**
+ * The parent of a hot-reload delta's [InMemoryDexClassLoader]: the app's loader with the delta's
+ * own class names ([deltaClasses]) hidden. The app's loader already has the old versions under
+ * those names, and a class loader asks its parent first, so without this every reload would run the
+ * old code. Hidden here, they load from the delta; every other class still comes from [app], so new
+ * code shares the app's types and state.
+ */
+internal class HidingParentClassLoader(
+    private val app: ClassLoader,
+    private val deltaClasses: Set<String>,
+) : ClassLoader(null) {
+    override fun loadClass(name: String, resolve: Boolean): Class<*> {
+        if (name in deltaClasses) throw ClassNotFoundException("$name is in the hot-reload delta")
+        return app.loadClass(name)
+    }
+}
+
+/**
+ * Attaches and starts a process-scoped [CrowDevAgent] on this [ProcessHost] under
+ * [CrowDevAgentKey], listening on the app's abstract socket ([devAgentSocketName] of its package)
+ * unless [endpoint] says otherwise.
+ *
+ * The agent is automatically closed when [ProcessHost.owner] is disposed. Intended for debug builds
+ * only.
+ */
+public fun ProcessHost.attachDevAgent(
+    endpoint: DevAgentEndpoint = defaultDevAgentEndpoint(processName),
+    rootProvider: () -> LNode? = { null },
+    screenshotProvider: () -> ByteArray? = { null },
+    hostProvider: () -> CrowView? = { null },
+    actionHandler: ((String) -> String)? = null,
+): CrowDevAgent =
+    getOrPut(CrowDevAgentKey) {
+        CrowDevAgent(
+                endpoint = endpoint,
+                rootProvider = rootProvider,
+                screenshotProvider = screenshotProvider,
+                actionHandler = actionHandler,
+                hostProvider = hostProvider,
+            )
+            .start()
+    }

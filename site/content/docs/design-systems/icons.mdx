@@ -1,0 +1,118 @@
+---
+title: "Icons"
+description: "Render Material Symbols variable-font icons with SymbolEffect animations and automatic build-time font subsetting."
+---
+
+By the end of this guide, you will be able to display Material Symbols in Rounded, Outlined, and Sharp styles with `Icon`, spring-animate variable-font axes (`weight`, `fill`, `grade`) and `SymbolEffect`s, import custom SVGs with `svgSymbol`, and shrink variable fonts at build time with bytecode subsetting and `@KeepSymbols`.
+
+## Rendering Material Symbols with `Icon`
+
+`crow-symbols` provides 3,892 Google Material Symbols across three styles: `crow.symbols.rounded.*`, `crow.symbols.outlined.*`, and `crow.symbols.sharp.*` (numeric names are prefixed with `_`, such as `_10k`). Each symbol is a lazy getter on [`Symbols`](/api/crow-symbols/crow.symbols/-symbols/index.html) so R8 tree-shakes unreferenced icons out of release builds.
+
+Pass any symbol to [`Icon`](/api/crow-ui/crow.ui/-icon.html). All visual parameters update in place in the draw phase without remounting:
+
+- **`symbol` (live):** Changing symbols plays a spring replace transition.
+- **`tint` (live):** Defaults to `LocalContentColor` (or black if none).
+- **`style` (live):** [`SymbolStyle`](/api/crow-ui/crow.ui/-symbol-style/index.html) (`Regular`, `Light`, `Medium`, `Bold`, `Filled`, `Soft`, or custom `weight`, `fill`, `grade`, `soft`) animates each axis on springs when changed.
+- **`effect`, `trigger`, `active` (live):** [`SymbolEffect`](/api/crow-ui/crow.ui/-symbol-effect/index.html) provides one-shot effects (`Bounce`, `Wiggle`, `Spin`—replayed whenever `trigger` changes after mount) and continuous effects (`Pulse`, `Breathe`—looping while `active` is `true`).
+- **`contentDescription` (`@Once`):** Pass `null` for decorative icons paired with visible text.
+
+```kotlin title="FavoriteIconButton.kt"
+import crow.runtime.Ui // hide
+import crow.signals.getValue // hide
+import crow.signals.setValue // hide
+import crow.signals.signal // hide
+import crow.symbols.Symbols // hide
+import crow.symbols.rounded.Favorite // hide
+import crow.ui.* // hide
+
+@Ui
+fun FavoriteIconButton() {
+    var liked by signal(false)
+    var taps by signal(0)
+
+    ButtonBase(
+        onClick = {
+            liked = !liked
+            taps++
+        },
+        modifier = Modifier.size(48.dp),
+    ) {
+        Icon(
+            symbol = Symbols.Rounded.Favorite,
+            size = 24.dp,
+            tint = if (liked) 0xFFE11D48.toInt() else 0xFF6B7280.toInt(),
+            style = if (liked) SymbolStyle.Filled else SymbolStyle.Regular,
+            effect = SymbolEffect.Bounce,
+            trigger = taps,
+            contentDescription = if (liked) "Remove from favorites" else "Add to favorites",
+        )
+    }
+}
+```
+
+Directional Material Symbols (arrows, chevrons, send, undo/redo, list icons) have `autoMirrored = true` and flip horizontally in right-to-left layouts automatically.
+
+## Importing custom SVGs and vector paths
+
+You do not need an asset converter to use third-party icon packs (such as Lucide, Tabler, or Feather) or bespoke brand marks:
+
+- **[`svgSymbol(svg, name, autoMirrored)`](/api/crow-ui/crow.ui/svg-symbol.html):** Parses `<svg>` documents containing `path`, `circle`, `ellipse`, `rect`, `line`, `polyline`, and `polygon` elements (inheriting root `svg` stroke/fill attributes) into a [`VectorSymbol`](/api/crow-ui/crow.ui/-vector-symbol/index.html) tinted by `Icon`.
+- **[`vectorSymbol(name, pathData, viewport, autoMirrored)`](/api/crow-ui/crow.ui/vector-symbol.html):** Creates a single-layer filled symbol from raw SVG path commands.
+
+```kotlin title="CustomSparkIcon.kt"
+import crow.runtime.Ui // hide
+import crow.ui.* // hide
+
+private val SparkSymbol = svgSymbol(
+    name = "spark",
+    svg = """
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <path d="M12 2L14.5 9.5L22 12L14.5 14.5L12 22L9.5 14.5L2 12L9.5 9.5Z"/>
+        </svg>
+    """.trimIndent(),
+)
+
+@Ui
+fun CustomSparkIcon() {
+    Icon(symbol = SparkSymbol, size = 20.dp, contentDescription = null)
+}
+```
+
+## Build-time variable font subsetting
+
+When a Material Symbols variable `.ttf` font is packaged in the app's assets (`crow-symbols/rounded.ttf`, `outlined.ttf`, `sharp.ttf`), `Icon` renders glyphs from the variable font with full `weight`, `fill`, `grade`, and optical-size axis support. Without the font asset, `Icon` falls back automatically to bundled vector paths (which emulate weights above 400 and `soft`, but ignore `fill` and `grade`).
+
+Full variable fonts are large, so Crow subsets them at build time by scanning your compiled bytecode with ASM for every `Symbols.Rounded.*`, `Symbols.Outlined.*`, and `Symbols.Sharp.*` getter call and emptying unused glyphs while keeping all variation axes intact.
+
+### Configuring subsetting
+
+- **In `crow.jsonc`:** Enable subsetting under `"symbols"`:
+  ```jsonc title="crow.jsonc"
+  {
+    "symbols": {
+      "subsetFonts": true,
+      "keep": ["rounded:home", "rounded:star"]
+    }
+  }
+  ```
+- **In Gradle modules without `crow.jsonc`:** Ensure the source fonts are downloaded (`gradle :crow-symbols:downloadSymbolFonts`) and apply `gradle/symbol-fonts.gradle.kts` in your Android app's `build.gradle.kts`.
+
+### Keeping dynamically selected symbols with `@KeepSymbols`
+
+If your app picks icon names dynamically at runtime (for example, from server data or reflection), the static bytecode scan cannot see them. Annotate any class or file with [`@KeepSymbols`](/api/crow-symbols/crow.symbols/-keep-symbols/index.html) (retained in `BINARY` bytecode only, with zero runtime overhead):
+
+```kotlin title="CategoryIcons.kt"
+import crow.symbols.KeepSymbols
+import crow.symbols.Symbols
+
+@KeepSymbols(Symbols.Style.Rounded, "home", "star", "music_note")
+object CategoryIconRegistry
+```
+
+`@KeepSymbols` accepts either Material Symbols snake_case names (`"music_note"`, `"10k"`) or generated Kotlin property names (`"MusicNote"`, `"_10k"`).
+
+## Next
+
+- Compute perceptual OKLCH palettes, extract colors from artwork, and enforce contrast in [Color and contrast](/docs/design-systems/color-and-contrast).
+- Review Material Symbols licensing in [Acknowledgments](https://github.com/crow-build/crow/blob/main/ACKNOWLEDGMENTS.md) and `NOTICE`.

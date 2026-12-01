@@ -1,0 +1,238 @@
+package crow.compiler
+
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
+
+/**
+ * A miniature of Crow UI's binding-fusion contract: a leaf with a leaf variant, a bound applier, a
+ * once-container.
+ */
+private const val PRELUDE =
+    """
+import crow.runtime.*
+import crow.signals.*
+
+class Rec(val log: MutableList<String>) : UiScope {
+    val clicks = HashMap<String, () -> Unit>()
+    override fun openRegion(): UiRegion = object : UiRegion {
+        override val scope: UiScope = this@Rec
+        override fun clear() { log += "clear" }
+    }
+    fun click(id: String) { clicks.getValue(id)() }
+}
+class Env
+class Node(val log: MutableList<String>, val name: String) : Bindable<String>, IntBindable {
+    override fun apply(slot: Int, value: String) { log += name + "=" + value }
+    override fun applyInt(slot: Int, value: Int) { log += name + "=#" + value }
+}
+
+@Props open class Mod internal constructor(val outer: Mod?) {
+    companion object : Mod(null)
+    open fun applySelf(n: Node, env: Env) {}
+    fun applyTo(n: Node, env: Env) { outer?.applyTo(n, env); applySelf(n, env) }
+}
+class TintMod(outer: Mod, val color: Int, val live: IntProp?) : Mod(outer) {
+    override fun applySelf(n: Node, env: Env) = tintWith(n, color, live)
+}
+@Props @IntrinsicModifier("fuseTint") fun Mod.tint(color: Int): Mod = TintMod(this, color, liveIntProp(color))
+@Props fun fuseTint(@Once n: Node, @Once env: Env, @BoundTo(1) color: Int) = tintWith(n, color, liveIntProp(color))
+fun tintWith(n: Node, color: Int, live: IntProp?) { if (live != null) bindInt(live, n, 1) else n.log += n.name + "=#" + color }
+
+@Ui @LeafVariant("LabelLeaf")
+fun Label(@Once name: String, @BoundTo(0) text: String, @Once mod: Mod = Mod) {
+    val rec = currentUiScope() as Rec
+    val node = Node(rec.log, name)
+    val live = liveProp(text)
+    if (live != null) bind(live, node) else rec.log += name + "=" + untrack { text }
+    mod.applyTo(node, Env())
+}
+
+fun LabelLeaf(scope: UiScope, name: String, text: String, mod: Mod = Mod, @FusedModifiers fused: (Node, Env) -> Unit = { _, _ -> }): Node {
+    val rec = scope as Rec
+    val node = Node(rec.log, name)
+    rec.log += name + "=" + text
+    mod.applyTo(node, Env())
+    fused(node, Env())
+    return node
+}
+
+@Ui inline fun Col(@OnceContent content: @Ui () -> Unit) { content() }
+inline fun twice(b: () -> Unit) { b(); b() }
+
+@Ui fun Button(@Once id: String, onClick: () -> Unit) { (currentUiScope() as Rec).clicks[id] = onClick }
+"""
+
+/** RFC §6.4: bindings fused all the way into the component's compiled graph. */
+class BindingFusionTest {
+
+    private fun compile(name: String, app: String) =
+        TestCompiler.compile(name, mapOf("Prelude.kt" to PRELUDE, "App.kt" to app)).assertOk()
+
+    private fun javap(result: TestCompiler.Result, cls: String): String {
+        val process =
+            ProcessBuilder("javap", "-c", "-p", "-cp", result.outDir.absolutePath, cls)
+                .redirectErrorStream(true)
+                .start()
+        return process.inputStream.bufferedReader().readText()
+    }
+
+    @Test
+    fun onceCallSitesAreBoundDirectlyByTheGraph() {
+        val result =
+            compile(
+                "bind-direct",
+                """
+                import crow.runtime.*
+                import crow.signals.*
+
+                @Ui fun Row() {
+                    var count by signal(0)
+                    var liked by signal(false)
+                    Label("top", "${'$'}count likes")
+                    Col {
+                        Label("nested", "n=${'$'}count", Mod.tint(if (liked) 1 else 2))
+                    }
+                    Button("inc") { count++ }
+                    Button("like") { liked = !liked }
+                }
+
+                fun run(): List<String> {
+                    val log = mutableListOf<String>()
+                    val rec = Rec(log)
+                    root { invokeUi({ Row() }, rec) }
+                    log += "--"
+                    rec.click("inc")
+                    flush()
+                    log += "--"
+                    rec.click("like")
+                    flush()
+                    return log
+                }
+                """
+                    .trimIndent(),
+            )
+        assertEquals(
+            listOf(
+                "top=0 likes",
+                "nested=n=0",
+                "nested=#2",
+                "--",
+                "top=1 likes",
+                "nested=n=1",
+                "--",
+                "nested=#1",
+            ),
+            result.call("AppKt", "run"),
+        )
+        val row =
+            javap(result, "AppKt")
+                .substringAfter("void Row(")
+                .substringBefore("public static final")
+        assertFalse("LocalRefSlot" in row || "LocalIntSlot" in row, "no slot objects\n$row")
+        val graph = javap(result, "AppKt\$Row\$Local")
+        assertFalse(
+            " ref(int)" in graph || " int(int)" in graph || "maskOf" in graph,
+            "no table dispatch\n$graph",
+        )
+        assertTrue("void update(long)" in graph, graph)
+    }
+
+    @Test
+    fun callSitesThatMayRunMoreThanOnceOrUnmountKeepWorking() {
+        val result =
+            compile(
+                "bind-fallbacks",
+                """
+                import crow.runtime.*
+                import crow.signals.*
+
+                @Ui fun Row() {
+                    var count by signal(0)
+                    var show by signal(true)
+                    repeat(2) { i -> Label("rep" + i, "${'$'}count") }
+                    twice { Label("twice", "${'$'}count") }
+                    for (i in 0 until 1) Label("loop", "${'$'}count")
+                    if (show) Label("branch", "${'$'}count")
+                    Label("direct", "${'$'}count")
+                    Button("inc") { count++ }
+                    Button("hide") { show = false }
+                }
+
+                fun run(): List<String> {
+                    val log = mutableListOf<String>()
+                    val rec = Rec(log)
+                    root { invokeUi({ Row() }, rec) }
+                    log.clear()
+                    rec.click("inc")
+                    flush()
+                    log += "--"
+                    rec.click("hide")
+                    rec.click("inc")
+                    flush()
+                    return log
+                }
+                """
+                    .trimIndent(),
+            )
+        // Every mounted node updates. (Known: when a branch unmounts in the same flush as a write,
+        // its fused binding, applied by the graph's update before render effects, sets the value
+        // once more before the branch clears; the node is gone before anything is drawn.)
+        assertEquals(
+            listOf(
+                "rep0=1",
+                "rep1=1",
+                "twice=1",
+                "twice=1",
+                "loop=1",
+                "branch=1",
+                "direct=1",
+                "--",
+                "rep0=2",
+                "rep1=2",
+                "twice=2",
+                "twice=2",
+                "loop=2",
+                "branch=2",
+                "direct=2",
+                "clear",
+            ),
+            result.call("AppKt", "run"),
+        )
+    }
+
+    @Test
+    fun aMountThatThrowsHalfwayLeavesNoBrokenUpdate() {
+        val result =
+            compile(
+                "bind-partial",
+                """
+                import crow.runtime.*
+                import crow.signals.*
+
+                var crash = true
+                fun maybeCrash() { if (crash) error("boom") }
+
+                @Ui fun Row() {
+                    var n by signal(0)
+                    Button("inc") { n++ }
+                    Label("first", "${'$'}n")
+                    maybeCrash()
+                    Label("second", "${'$'}n")
+                }
+
+                fun run(): List<String> {
+                    val log = mutableListOf<String>()
+                    val rec = Rec(log)
+                    try { root { invokeUi({ Row() }, rec) } } catch (e: IllegalStateException) { log += "caught " + e.message }
+                    rec.click("inc")
+                    flush() // the graph's second target was never set: it must be skipped, not crash
+                    return log
+                }
+                """
+                    .trimIndent(),
+            )
+        assertEquals(listOf("first=0", "caught boom", "first=1"), result.call("AppKt", "run"))
+    }
+}

@@ -1,0 +1,919 @@
+//! Fast native `crow doctor` checks (<20 ms, zero JVM spawn for Crow).
+//!
+//! Verifies: `java` (version), `ANDROID_HOME`/`sdk.dir`, `aapt2`, `d8.jar`, `apksigner`, `adb`,
+//! and `crow-daemon` status (`~/.crow/daemon.json`).
+
+use std::collections::BTreeMap;
+use std::env;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+use crate::daemon::{self, DaemonStatus};
+use crate::error::CliError;
+use crate::json::{JsonObjectBuilder, JsonValue};
+use crate::style::Style;
+use crate::term::TermProfile;
+
+/// Single diagnostic check reported by `crow doctor`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DoctorCheck {
+    pub name: String,
+    pub ok: bool,
+    pub detail: String,
+    pub hint: Option<String>,
+}
+
+/// Full diagnostic report produced by [`diagnose`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DoctorReport {
+    pub checks: Vec<DoctorCheck>,
+}
+
+impl DoctorReport {
+    /// Returns `true` when every check passed.
+    pub fn all_ok(&self) -> bool {
+        self.checks.iter().all(|c| c.ok)
+    }
+
+    /// Formats a plain terminal status table (compatibility helper).
+    pub fn format_table(&self) -> String {
+        self.format_table_styled(TermProfile::plain(80))
+    }
+
+    /// Formats a terminal status table using [`Style`] (semantic green/red badges, UTF-8/ASCII
+    /// fallbacks, honoring `NO_COLOR` and non-TTY).
+    pub fn format_table_styled(&self, profile: TermProfile) -> String {
+        let st = Style::new(profile);
+        let mut out = format!("{}\n", st.heading("Crow Doctor"));
+        let name_width = self
+            .checks
+            .iter()
+            .map(|c| c.name.len())
+            .max()
+            .unwrap_or(11)
+            .max(11);
+        for c in &self.checks {
+            let badge = if c.ok {
+                st.ok_glyph()
+            } else {
+                st.err_glyph()
+            };
+            out.push_str(&format!(
+                "  {badge} {:<width$}  {}\n",
+                c.name,
+                c.detail,
+                width = name_width
+            ));
+            if !c.ok {
+                if let Some(hint) = &c.hint {
+                    out.push_str(&format!("    {} {hint}\n", st.dim("= help:")));
+                }
+            }
+        }
+        out.trim_end().to_string()
+    }
+
+    /// Serializes this report as structured JSON for `--json`.
+    pub fn to_json(&self) -> JsonValue {
+        let items: Vec<JsonValue> = self
+            .checks
+            .iter()
+            .map(|c| {
+                let mut b = JsonObjectBuilder::new()
+                    .str_field("name", &c.name)
+                    .bool_field("ok", c.ok)
+                    .str_field("detail", &c.detail);
+                b = match &c.hint {
+                    Some(h) => b.str_field("hint", h),
+                    None => b.field("hint", JsonValue::Null),
+                };
+                b.build()
+            })
+            .collect();
+        let all_ok = self.all_ok();
+        let mut b = JsonObjectBuilder::new()
+            .bool_field("ok", all_ok)
+            .field("checks", JsonValue::Array(items));
+        if !all_ok {
+            let failed_count = self.checks.iter().filter(|c| !c.ok).count();
+            let noun = if failed_count == 1 { "check" } else { "checks" };
+            let err = CliError::new("doctor_failed", format!("{failed_count} {noun} failed"))
+                .with_help("Resolve the failed checks above and re-run 'crow doctor'.");
+            b = b.field("error", err.to_error_object());
+        }
+        b.build()
+    }
+}
+
+/// Injectable environment for deterministic, JVM-free testing of `crow doctor`.
+#[derive(Debug, Clone)]
+pub struct DoctorEnv {
+    pub project_dir: PathBuf,
+    pub crow_home: PathBuf,
+    pub env_vars: BTreeMap<String, String>,
+    pub allow_java_exec_fallback: bool,
+    pub scan_macos_jvm_dir: bool,
+    /// Whether to run `adb devices` (off in unit tests, which must not spawn adb).
+    pub probe_devices: bool,
+}
+
+impl DoctorEnv {
+    pub fn from_system(project_dir: PathBuf, crow_home: PathBuf) -> Self {
+        let env_vars = env::vars().collect();
+        Self {
+            project_dir,
+            crow_home,
+            env_vars,
+            allow_java_exec_fallback: true,
+            scan_macos_jvm_dir: cfg!(target_os = "macos"),
+            probe_devices: true,
+        }
+    }
+
+    fn get(&self, key: &str) -> Option<&str> {
+        self.env_vars
+            .get(key)
+            .map(String::as_str)
+            .filter(|v| !v.trim().is_empty())
+    }
+}
+
+/// Runs all native fast-path environment checks without spawning `crow-daemon`.
+pub fn diagnose(env: &DoctorEnv) -> DoctorReport {
+    let mut checks = Vec::with_capacity(7);
+
+    checks.push(check_java(env));
+
+    let sdk_dir = find_sdk_dir(env);
+    checks.push(check_android_sdk(sdk_dir.as_deref()));
+
+    let build_tools_dirs = sdk_dir
+        .as_deref()
+        .map(sorted_build_tools_dirs)
+        .unwrap_or_default();
+
+    checks.push(check_aapt2(&build_tools_dirs));
+    checks.push(check_d8_jar(&build_tools_dirs));
+    checks.push(check_apksigner(&build_tools_dirs));
+    checks.push(check_android_jar(sdk_dir.as_deref(), &env.project_dir));
+    let adb = check_adb(sdk_dir.as_deref(), env);
+    let adb_path = adb.ok.then(|| PathBuf::from(&adb.detail));
+    checks.push(adb);
+    if env.probe_devices {
+        checks.push(check_devices(adb_path.as_deref()));
+    }
+    checks.push(check_daemon_jars(&env.crow_home));
+    checks.push(check_daemon(&env.crow_home));
+
+    DoctorReport { checks }
+}
+
+/// Resolved JDK installation (binary + parsed version) shared by `crow doctor` and `crow-daemon`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ResolvedJava {
+    pub binary: PathBuf,
+    pub version: String,
+    pub major: u32,
+    pub location: String,
+}
+
+/// Resolves a JDK 17+ `java` executable using the same lookup order as `crow doctor`
+/// (`JAVA_HOME`, `PATH` with `../release`, macOS `/Library/Java/JavaVirtualMachines`, then
+/// `java -version` fallback), skipping macOS's `/usr/bin/java` stub and JDKs older than 17.
+pub fn find_java_binary_ge_17(env: &DoctorEnv) -> Option<PathBuf> {
+    find_java_binary_ge_17_in(env, Path::new("/Library/Java/JavaVirtualMachines"))
+}
+
+pub(crate) fn find_java_binary_ge_17_in(env: &DoctorEnv, macos_jvm_root: &Path) -> Option<PathBuf> {
+    resolve_java_in(env, macos_jvm_root, true)
+        .filter(|j| j.major >= 17 && j.binary.is_file())
+        .map(|j| j.binary)
+}
+
+fn resolve_java_in(
+    env: &DoctorEnv,
+    macos_jvm_root: &Path,
+    require_binary_file: bool,
+) -> Option<ResolvedJava> {
+    let java_exe = if cfg!(windows) { "java.exe" } else { "java" };
+    let mut fallback_old: Option<ResolvedJava> = None;
+
+    let mut consider = |candidate: ResolvedJava| -> Option<ResolvedJava> {
+        if require_binary_file && !candidate.binary.is_file() {
+            return None;
+        }
+        if candidate.major >= 17 {
+            return Some(candidate);
+        }
+        if fallback_old.is_none() {
+            fallback_old = Some(candidate);
+        }
+        None
+    };
+
+    // 1. Zero-subprocess fast path: inspect `$JAVA_HOME/release`.
+    // When `$JAVA_HOME` is explicitly set and `$JAVA_HOME/bin/java` exists without a `release`
+    // metadata file (e.g. a custom JDK layout or wrapper script), honor `$JAVA_HOME/bin/java`
+    // for daemon launch unless a `release` file proves it is older than JDK 17.
+    if let Some(java_home) = env.get("JAVA_HOME") {
+        let home = PathBuf::from(java_home);
+        let binary = home.join("bin").join(java_exe);
+        if let Some(ver) = read_jdk_release_version(&home) {
+            let major = parse_java_major(&ver);
+            if let Some(found) = consider(ResolvedJava {
+                binary,
+                version: ver,
+                major,
+                location: home.display().to_string(),
+            }) {
+                return Some(found);
+            }
+        } else if require_binary_file && binary.is_file() {
+            return Some(ResolvedJava {
+                binary,
+                version: "17".into(),
+                major: 17,
+                location: home.display().to_string(),
+            });
+        }
+    }
+
+    // 2. Zero-subprocess fast path: resolve `java` on PATH and inspect `../release`.
+    let path_java = find_on_path(java_exe, env);
+    if let Some(ref bin) = path_java {
+        if let Ok(canon) = fs::canonicalize(bin) {
+            if let Some(home) = canon.parent().and_then(Path::parent) {
+                if let Some(ver) = read_jdk_release_version(home) {
+                    let major = parse_java_major(&ver);
+                    let location = home.display().to_string();
+                    if let Some(found) = consider(ResolvedJava {
+                        binary: canon,
+                        version: ver,
+                        major,
+                        location,
+                    }) {
+                        return Some(found);
+                    }
+                }
+            }
+        }
+    }
+
+    // 3. macOS zero-subprocess fast path: `/usr/bin/java` is a shim; inspect standard JVM bundles.
+    if env.scan_macos_jvm_dir {
+        if let Some((ver, home)) = scan_macos_jvms(macos_jvm_root) {
+            let major = parse_java_major(&ver);
+            let binary = home.join("bin").join(java_exe);
+            if let Some(found) = consider(ResolvedJava {
+                binary,
+                version: ver,
+                major,
+                location: home.display().to_string(),
+            }) {
+                return Some(found);
+            }
+        }
+    }
+
+    // 4. Fallback: invoke `java -version` only when no `release` metadata file was found.
+    if env.allow_java_exec_fallback {
+        if let Some(ref bin) = path_java {
+            if let Ok(output) = Command::new(bin).arg("-version").output() {
+                if output.status.success() {
+                    let text = format!(
+                        "{}\n{}",
+                        String::from_utf8_lossy(&output.stderr),
+                        String::from_utf8_lossy(&output.stdout)
+                    );
+                    if let Some(ver) = parse_java_version_output(&text) {
+                        let major = parse_java_major(&ver);
+                        if let Some(found) = consider(ResolvedJava {
+                            binary: bin.clone(),
+                            version: ver,
+                            major,
+                            location: bin.display().to_string(),
+                        }) {
+                            return Some(found);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    fallback_old
+}
+
+fn check_java(env: &DoctorEnv) -> DoctorCheck {
+    if let Some(java) = resolve_java_in(env, Path::new("/Library/Java/JavaVirtualMachines"), false) {
+        return make_java_check(&java.version, &java.location);
+    }
+
+    DoctorCheck {
+        name: "java".into(),
+        ok: false,
+        detail: "Not found in JAVA_HOME or PATH".into(),
+        hint: Some("Install JDK 17+ and set JAVA_HOME or add java to PATH.".into()),
+    }
+}
+
+fn make_java_check(version: &str, location: &str) -> DoctorCheck {
+    let major = parse_java_major(version);
+    let ok = major >= 17;
+    DoctorCheck {
+        name: "java".into(),
+        ok,
+        detail: format!("Java {version} (major={major}) at {location}"),
+        hint: if ok {
+            None
+        } else {
+            Some("Install JDK 17 or newer and point JAVA_HOME/PATH to it.".into())
+        },
+    }
+}
+
+/// Reads `JAVA_VERSION="..."` from a JDK `release` file (sub-millisecond, zero JVM spawn).
+pub fn read_jdk_release_version(jdk_home: &Path) -> Option<String> {
+    let content = fs::read_to_string(jdk_home.join("release")).ok()?;
+    for line in content.lines() {
+        let trimmed = line.trim();
+        if let Some(rest) = trimmed.strip_prefix("JAVA_VERSION=") {
+            let cleaned = rest.trim().trim_matches('"').trim();
+            if !cleaned.is_empty() {
+                return Some(cleaned.to_string());
+            }
+        }
+    }
+    None
+}
+
+fn scan_macos_jvms(jvm_root: &Path) -> Option<(String, PathBuf)> {
+    let entries = fs::read_dir(jvm_root).ok()?;
+    let mut best: Option<(u32, String, PathBuf)> = None;
+    for entry in entries.filter_map(Result::ok) {
+        let home = entry.path().join("Contents/Home");
+        if let Some(ver) = read_jdk_release_version(&home) {
+            let major = parse_java_major(&ver);
+            let replace = match &best {
+                None => true,
+                Some((best_major, _, _)) => major > *best_major,
+            };
+            if replace {
+                best = Some((major, ver, home));
+            }
+        }
+    }
+    best.map(|(_, ver, home)| (ver, home))
+}
+
+fn parse_java_version_output(text: &str) -> Option<String> {
+    for line in text.lines() {
+        if let Some(start) = line.find('"') {
+            let rest = &line[start + 1..];
+            if let Some(end) = rest.find('"') {
+                let ver = rest[..end].trim();
+                if !ver.is_empty() {
+                    return Some(ver.to_string());
+                }
+            }
+        }
+    }
+    None
+}
+
+/// Parses the major version number from a Java version string (`17.0.9`, `21.0.2`, `1.8.0_392`).
+pub fn parse_java_major(version: &str) -> u32 {
+    let clean = version.trim();
+    if let Some(rest) = clean.strip_prefix("1.") {
+        return rest
+            .split('.')
+            .next()
+            .and_then(|s| s.parse::<u32>().ok())
+            .unwrap_or(0);
+    }
+    let digits: String = clean.chars().take_while(char::is_ascii_digit).collect();
+    digits.parse::<u32>().unwrap_or(0)
+}
+
+fn find_sdk_dir(env: &DoctorEnv) -> Option<PathBuf> {
+    // 1. `local.properties` `sdk.dir=...` in project directory.
+    let local_props = env.project_dir.join("local.properties");
+    if let Ok(content) = fs::read_to_string(&local_props) {
+        for line in content.lines() {
+            let trimmed = line.trim();
+            if trimmed.starts_with('#') || trimmed.starts_with('!') {
+                continue;
+            }
+            if let Some(after_key) = trimmed.strip_prefix("sdk.dir") {
+                let after_ws = after_key.trim_start();
+                if let Some(raw_val) = after_ws
+                    .strip_prefix('=')
+                    .or_else(|| after_ws.strip_prefix(':'))
+                {
+                    let unescaped = unescape_properties_path(raw_val.trim());
+                    if !unescaped.is_empty() {
+                        let p = PathBuf::from(&unescaped);
+                        if p.is_dir() {
+                            return Some(p);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // 2. `ANDROID_HOME` / `ANDROID_SDK_ROOT`.
+    for key in ["ANDROID_HOME", "ANDROID_SDK_ROOT"] {
+        if let Some(val) = env.get(key) {
+            let p = PathBuf::from(val.trim());
+            if p.is_dir() {
+                return Some(p);
+            }
+        }
+    }
+
+    // 3. Standard user SDK locations.
+    if let Some(home) = env.get("HOME").or_else(|| env.get("USERPROFILE")) {
+        for rel in ["Library/Android/sdk", "Android/Sdk", "AppData/Local/Android/Sdk"] {
+            let p = PathBuf::from(home).join(rel);
+            if p.is_dir() {
+                return Some(p);
+            }
+        }
+    }
+    None
+}
+
+fn unescape_properties_path(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len());
+    let mut chars = raw.chars();
+    while let Some(c) = chars.next() {
+        if c == '\\' {
+            if let Some(next) = chars.next() {
+                match next {
+                    '\\' => out.push('\\'),
+                    ':' => out.push(':'),
+                    '=' => out.push('='),
+                    ' ' => out.push(' '),
+                    't' => out.push('\t'),
+                    'n' => out.push('\n'),
+                    'r' => out.push('\r'),
+                    other => out.push(other),
+                }
+            } else {
+                out.push('\\');
+            }
+        } else {
+            out.push(c);
+        }
+    }
+    out
+}
+
+fn check_android_sdk(sdk_dir: Option<&Path>) -> DoctorCheck {
+    match sdk_dir {
+        Some(dir) => DoctorCheck {
+            name: "Android SDK".into(),
+            ok: true,
+            detail: dir.display().to_string(),
+            hint: None,
+        },
+        None => DoctorCheck {
+            name: "Android SDK".into(),
+            ok: false,
+            detail: "Not found (local.properties sdk.dir / ANDROID_HOME / ANDROID_SDK_ROOT)".into(),
+            hint: Some("Set ANDROID_HOME or configure sdk.dir in local.properties.".into()),
+        },
+    }
+}
+
+fn sorted_build_tools_dirs(sdk_dir: &Path) -> Vec<PathBuf> {
+    let bt_root = sdk_dir.join("build-tools");
+    let Ok(entries) = fs::read_dir(bt_root) else {
+        return Vec::new();
+    };
+    let mut dirs: Vec<PathBuf> = entries
+        .filter_map(Result::ok)
+        .map(|e| e.path())
+        .filter(|p| p.is_dir())
+        .collect();
+    dirs.sort_by(|a, b| {
+        let va = version_sort_key(a.file_name().and_then(|s| s.to_str()).unwrap_or(""));
+        let vb = version_sort_key(b.file_name().and_then(|s| s.to_str()).unwrap_or(""));
+        vb.cmp(&va)
+    });
+    dirs
+}
+
+fn version_sort_key(name: &str) -> (Vec<u32>, String) {
+    let nums: Vec<u32> = name
+        .split(|c: char| !c.is_ascii_digit())
+        .filter(|s| !s.is_empty())
+        .filter_map(|s| s.parse::<u32>().ok())
+        .collect();
+    (nums, name.to_string())
+}
+
+const BUILD_TOOLS_HINT: &str = "Install them: sdkmanager \"build-tools;36.0.0\"";
+
+/// `compileSdk` of the project in `project_dir` (crow.jsonc or crow.toml), read with a plain
+/// scan so doctor works even when the manifest has other errors; 36 (what `crow new` uses)
+/// outside a project.
+fn project_compile_sdk(project_dir: &Path) -> (String, bool) {
+    for name in ["crow.jsonc", "crow.toml"] {
+        let Ok(text) = std::fs::read_to_string(project_dir.join(name)) else {
+            continue;
+        };
+        if let Some(i) = text.find("compileSdk") {
+            let value: String = text[i + "compileSdk".len()..]
+                .chars()
+                .skip_while(|c| matches!(c, '"' | ':' | '=' | ' ' | '\t'))
+                .take_while(|c| c.is_ascii_digit() || *c == '.')
+                .collect();
+            if !value.is_empty() {
+                return (value, true);
+            }
+        }
+    }
+    ("36".into(), false)
+}
+
+fn check_android_jar(sdk_dir: Option<&Path>, project_dir: &Path) -> DoctorCheck {
+    let (sdk, from_project) = project_compile_sdk(project_dir);
+    let label = if from_project { "this project's compileSdk" } else { "new projects' compileSdk" };
+    let jar = sdk_dir.map(|d| d.join("platforms").join(format!("android-{sdk}")).join("android.jar"));
+    match jar {
+        Some(j) if j.is_file() => DoctorCheck {
+            name: "android.jar".into(),
+            ok: true,
+            detail: format!("API {sdk} ({label})"),
+            hint: None,
+        },
+        _ => DoctorCheck {
+            name: "android.jar".into(),
+            ok: false,
+            detail: format!("API {sdk} is not installed ({label})"),
+            hint: Some(format!("Install it: sdkmanager \"platforms;android-{sdk}\"")),
+        },
+    }
+}
+
+/// Connected devices from `adb devices`. Informational: builds and tests don't need one, only
+/// `crow run` and `crow dev` do.
+fn check_devices(adb: Option<&Path>) -> DoctorCheck {
+    let name = "devices".to_string();
+    let Some(adb) = adb else {
+        return DoctorCheck { name, ok: true, detail: "not checked (no adb)".into(), hint: None };
+    };
+    let output = std::process::Command::new(adb)
+        .arg("devices")
+        .stdin(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .output();
+    let Ok(output) = output else {
+        return DoctorCheck { name, ok: true, detail: "not checked (adb didn't run)".into(), hint: None };
+    };
+    let text = String::from_utf8_lossy(&output.stdout);
+    let (mut ready, mut unauthorized, mut offline) = (0, 0, 0);
+    for line in text.lines().skip(1) {
+        match line.split_whitespace().nth(1) {
+            Some("device") => ready += 1,
+            Some("unauthorized") => unauthorized += 1,
+            Some("offline") => offline += 1,
+            _ => {}
+        }
+    }
+    let mut detail = format!("{ready} connected");
+    if unauthorized > 0 {
+        detail.push_str(&format!(", {unauthorized} unauthorized (accept the prompt on the phone)"));
+    }
+    if offline > 0 {
+        detail.push_str(&format!(", {offline} offline"));
+    }
+    if ready == 0 {
+        detail.push_str(" (crow run and crow dev need a phone with USB debugging or an emulator)");
+    }
+    DoctorCheck { name, ok: true, detail, hint: None }
+}
+
+fn check_daemon_jars(crow_home: &Path) -> DoctorCheck {
+    match crate::daemon::find_daemon_classpath(crow_home) {
+        Some(cp) => {
+            let jars = cp.split(if cfg!(windows) { ';' } else { ':' }).filter(|p| !p.is_empty()).count();
+            DoctorCheck {
+                name: "daemon jars".into(),
+                ok: true,
+                detail: format!("{jars} {}", if jars == 1 { "jar" } else { "jars" }),
+                hint: None,
+            }
+        }
+        None => DoctorCheck {
+            name: "daemon jars".into(),
+            ok: false,
+            detail: format!("not found in {}", crow_home.join("lib").display()),
+            hint: Some("Reinstall: curl -fsSL https://crow.build/install.sh | sh".into()),
+        },
+    }
+}
+
+fn check_aapt2(build_tools: &[PathBuf]) -> DoctorCheck {
+    let found = build_tools.iter().find_map(|dir| {
+        for name in ["aapt2", "aapt2.exe"] {
+            let p = dir.join(name);
+            if p.is_file() {
+                return Some(p);
+            }
+        }
+        None
+    });
+    match found {
+        Some(p) => DoctorCheck {
+            name: "aapt2".into(),
+            ok: true,
+            detail: p.display().to_string(),
+            hint: None,
+        },
+        None => DoctorCheck {
+            name: "aapt2".into(),
+            ok: false,
+            detail: "Not found under Android SDK build-tools".into(),
+            hint: Some(BUILD_TOOLS_HINT.into()),
+        },
+    }
+}
+
+fn check_d8_jar(build_tools: &[PathBuf]) -> DoctorCheck {
+    let found = build_tools.iter().find_map(|dir| {
+        let p = dir.join("lib").join("d8.jar");
+        if p.is_file() {
+            Some(p)
+        } else {
+            None
+        }
+    });
+    match found {
+        Some(p) => DoctorCheck {
+            name: "d8.jar".into(),
+            ok: true,
+            detail: p.display().to_string(),
+            hint: None,
+        },
+        None => DoctorCheck {
+            name: "d8.jar".into(),
+            ok: false,
+            detail: "Not found at build-tools/<ver>/lib/d8.jar".into(),
+            hint: Some(BUILD_TOOLS_HINT.into()),
+        },
+    }
+}
+
+fn check_apksigner(build_tools: &[PathBuf]) -> DoctorCheck {
+    let found = build_tools.iter().find_map(|dir| {
+        for rel in ["apksigner", "apksigner.bat", "lib/apksigner.jar"] {
+            let p = dir.join(rel);
+            if p.is_file() {
+                return Some(p);
+            }
+        }
+        None
+    });
+    match found {
+        Some(p) => DoctorCheck {
+            name: "apksigner".into(),
+            ok: true,
+            detail: p.display().to_string(),
+            hint: None,
+        },
+        None => DoctorCheck {
+            name: "apksigner".into(),
+            ok: false,
+            detail: "Not found under Android SDK build-tools".into(),
+            hint: Some(BUILD_TOOLS_HINT.into()),
+        },
+    }
+}
+
+/// Locates the `adb` binary using the same lookup order as `crow doctor`
+/// (`local.properties` `sdk.dir` -> `ANDROID_HOME` -> `ANDROID_SDK_ROOT` -> standard SDK dirs -> `PATH`).
+pub fn find_adb_binary(env: &DoctorEnv) -> Option<PathBuf> {
+    let sdk_dir = find_sdk_dir(env);
+    resolve_adb_binary(sdk_dir.as_deref(), env)
+}
+
+fn resolve_adb_binary(sdk_dir: Option<&Path>, env: &DoctorEnv) -> Option<PathBuf> {
+    let from_sdk = sdk_dir.and_then(|sdk| {
+        for rel in ["platform-tools/adb", "platform-tools/adb.exe"] {
+            let p = sdk.join(rel);
+            if p.is_file() {
+                return Some(p);
+            }
+        }
+        None
+    });
+    from_sdk
+        .or_else(|| find_on_path("adb", env))
+        .or_else(|| find_on_path("adb.exe", env))
+}
+
+fn check_adb(sdk_dir: Option<&Path>, env: &DoctorEnv) -> DoctorCheck {
+    let found = resolve_adb_binary(sdk_dir, env);
+    match found {
+        Some(p) => DoctorCheck {
+            name: "adb".into(),
+            ok: true,
+            detail: p.display().to_string(),
+            hint: None,
+        },
+        None => DoctorCheck {
+            name: "adb".into(),
+            ok: false,
+            detail: "Not found under Android SDK platform-tools or PATH".into(),
+            hint: Some("Install them: sdkmanager \"platform-tools\"".into()),
+        },
+    }
+}
+
+fn check_daemon(crow_home: &Path) -> DoctorCheck {
+    match daemon::probe_status(crow_home) {
+        DaemonStatus::Running { info, ping_ms } => DoctorCheck {
+            name: "crow-daemon".into(),
+            ok: true,
+            detail: format!(
+                "running (pid {}, {}:{}, ping {} ms)",
+                info.pid,
+                info.transport.as_str(),
+                info.endpoint,
+                ping_ms
+            ),
+            hint: None,
+        },
+        DaemonStatus::Stopped { reason } => DoctorCheck {
+            name: "crow-daemon".into(),
+            ok: true,
+            detail: format!("stopped ({reason}; auto-starts on demand)"),
+            hint: None,
+        },
+    }
+}
+
+fn find_on_path(exe: &str, env: &DoctorEnv) -> Option<PathBuf> {
+    let path_var = env.get("PATH")?;
+    for dir in env::split_paths(path_var) {
+        let candidate = dir.join(exe);
+        if candidate.is_file() {
+            return Some(candidate);
+        }
+    }
+    None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::Instant;
+
+    #[test]
+    fn parses_java_major_versions() {
+        assert_eq!(parse_java_major("17.0.9"), 17);
+        assert_eq!(parse_java_major("21"), 21);
+        assert_eq!(parse_java_major("21.0.2+13-LTS"), 21);
+        assert_eq!(parse_java_major("1.8.0_392"), 8);
+        assert_eq!(parse_java_major(""), 0);
+    }
+
+    #[test]
+    fn fast_path_doctor_runs_without_spawning_jvm() {
+        let base = env::temp_dir().join(format!("crow-doctor-test-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+
+        let jdk_home = base.join("jdk-17");
+        let sdk_dir = base.join("sdk");
+        let bt = sdk_dir.join("build-tools/36.0.0");
+        let pt = sdk_dir.join("platform-tools");
+        let crow_home = base.join("crow-home");
+        let project_dir = base.join("project");
+
+        fs::create_dir_all(&jdk_home).unwrap();
+        fs::create_dir_all(bt.join("lib")).unwrap();
+        fs::create_dir_all(&pt).unwrap();
+        fs::create_dir_all(&crow_home).unwrap();
+        fs::create_dir_all(&project_dir).unwrap();
+
+        fs::write(jdk_home.join("release"), "JAVA_VERSION=\"17.0.12\"\n").unwrap();
+        fs::write(bt.join("aapt2"), b"").unwrap();
+        fs::write(bt.join("lib/d8.jar"), b"").unwrap();
+        fs::write(bt.join("apksigner"), b"").unwrap();
+        fs::write(pt.join("adb"), b"").unwrap();
+        fs::create_dir_all(sdk_dir.join("platforms/android-36")).unwrap();
+        fs::write(sdk_dir.join("platforms/android-36/android.jar"), b"").unwrap();
+        fs::create_dir_all(crow_home.join("lib")).unwrap();
+        fs::write(crow_home.join("lib/crow-build-0.1.0.jar"), b"").unwrap();
+        fs::write(
+            project_dir.join("local.properties"),
+            format!("sdk.dir={}\n", sdk_dir.display()),
+        )
+        .unwrap();
+
+        let mut env_vars = BTreeMap::new();
+        env_vars.insert("JAVA_HOME".into(), jdk_home.display().to_string());
+
+        let env = DoctorEnv {
+            project_dir,
+            crow_home,
+            env_vars,
+            allow_java_exec_fallback: false,
+            scan_macos_jvm_dir: false,
+            probe_devices: false,
+        };
+
+        let start = Instant::now();
+        let report = diagnose(&env);
+        let elapsed = start.elapsed();
+
+        assert!(report.all_ok(), "expected all checks ok, got:\n{}", report.format_table());
+        let names: Vec<&str> = report.checks.iter().map(|c| c.name.as_str()).collect();
+        assert_eq!(
+            names,
+            ["java", "Android SDK", "aapt2", "d8.jar", "apksigner", "android.jar", "adb", "daemon jars", "crow-daemon"]
+        );
+        assert!(report.checks[0].detail.contains("17.0.12"));
+        assert!(report.checks[2].detail.contains("aapt2"));
+        assert!(report.checks[3].detail.contains("d8.jar"));
+        assert!(report.checks[4].detail.contains("apksigner"));
+        assert!(report.checks[5].detail.contains("API 36"));
+        assert!(report.checks[6].detail.contains("adb"));
+        assert!(report.checks[8].detail.contains("stopped"));
+
+        // The project's compileSdk decides which android.jar is needed; a missing one says
+        // exactly what to install.
+        fs::write(
+            env.project_dir.join("crow.jsonc"),
+            r#"{ "android": { "compileSdk": 35 } }"#,
+        )
+        .unwrap();
+        let missing = diagnose(&env);
+        let jar = missing.checks.iter().find(|c| c.name == "android.jar").unwrap();
+        assert!(!jar.ok);
+        assert!(jar.detail.contains("API 35") && jar.detail.contains("this project"), "{}", jar.detail);
+        assert_eq!(jar.hint.as_deref(), Some("Install it: sdkmanager \"platforms;android-35\""));
+        assert!(
+            elapsed.as_millis() < 200,
+            "doctor fast path took unexpectedly long: {elapsed:?}"
+        );
+
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn shared_java_lookup_skips_old_jdk_and_macos_stub_to_find_jdk_17_plus() {
+        let base = std::env::temp_dir().join(format!("crow-java-lookup-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        let java_exe = if cfg!(windows) { "java.exe" } else { "java" };
+
+        // Old JDK 11 in JAVA_HOME + shim-like stub on PATH (no release file) + JDK 21 in macOS JVMs.
+        let jdk11 = base.join("jdk11");
+        let stub_bin = base.join("stub-bin");
+        let jvm_root = base.join("jvms");
+        let jdk21 = jvm_root.join("zulu-21.jdk/Contents/Home");
+        fs::create_dir_all(jdk11.join("bin")).unwrap();
+        fs::create_dir_all(&stub_bin).unwrap();
+        fs::create_dir_all(jdk21.join("bin")).unwrap();
+
+        fs::write(jdk11.join("release"), "JAVA_VERSION=\"11.0.22\"\n").unwrap();
+        fs::write(jdk11.join("bin").join(java_exe), b"").unwrap();
+        fs::write(stub_bin.join(java_exe), b"").unwrap();
+        fs::write(jdk21.join("release"), "JAVA_VERSION=\"21.0.2\"\n").unwrap();
+        fs::write(jdk21.join("bin").join(java_exe), b"").unwrap();
+
+        let mut env_vars = BTreeMap::new();
+        env_vars.insert("JAVA_HOME".into(), jdk11.display().to_string());
+        env_vars.insert("PATH".into(), stub_bin.display().to_string());
+
+        let env = DoctorEnv {
+            project_dir: base.clone(),
+            crow_home: base.clone(),
+            env_vars: env_vars.clone(),
+            allow_java_exec_fallback: false,
+            scan_macos_jvm_dir: true,
+            probe_devices: false,
+        };
+
+        let found = find_java_binary_ge_17_in(&env, &jvm_root)
+            .expect("should skip JDK 11 and PATH stub and pick JDK 21 from JVM bundles");
+        assert_eq!(found, jdk21.join("bin").join(java_exe));
+
+        // Without macOS JVM scan, JDK 11 alone must NOT be accepted for daemon launch.
+        let env_only_11 = DoctorEnv {
+            project_dir: base.clone(),
+            crow_home: base.clone(),
+            env_vars,
+            allow_java_exec_fallback: false,
+            scan_macos_jvm_dir: false,
+            probe_devices: false,
+        };
+        assert_eq!(find_java_binary_ge_17_in(&env_only_11, &jvm_root), None);
+
+        let _ = fs::remove_dir_all(&base);
+    }
+}

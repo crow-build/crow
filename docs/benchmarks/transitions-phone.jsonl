@@ -1,0 +1,6 @@
+{"instant":false,"frames":800,"janky":16,"p50":15,"p90":20,"p99":25,"slowUi":11}
+{"instant":true,"frames":20,"janky":15,"p50":21,"p90":27,"p99":38,"slowUi":15}
+{"instant":false,"frames":800,"janky":20,"p50":16,"p90":21,"p99":26,"slowUi":13}
+{"instant":true,"frames":20,"janky":13,"p50":22,"p90":44,"p99":53,"slowUi":12}
+{"instant":false,"frames":800,"janky":21,"p50":17,"p90":21,"p99":28,"slowUi":14}
+{"instant":true,"frames":20,"janky":10,"p50":20,"p90":34,"p99":53,"slowUi":10}

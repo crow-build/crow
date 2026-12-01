@@ -1,0 +1,20 @@
+{
+  "title": "Documentation",
+  "pages": [
+    "---Start---",
+    "index",
+    "...start",
+    "---Concepts---",
+    "...concepts",
+    "---Build UI---",
+    "...ui",
+    "---Build the app---",
+    "...app",
+    "---Design systems---",
+    "...design-systems",
+    "---Tools---",
+    "...tools",
+    "---Reference---",
+    "...reference"
+  ]
+}

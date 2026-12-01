@@ -1,0 +1,164 @@
+---
+title: "Styling and interaction states"
+description: "Compose reactive styles with style { } state blocks, + composition, the Interaction bitmask, and ripple indications."
+---
+
+By the end of this guide, you will be able to define reusable `Style` values with state override blocks, merge styles with `+`, drive them from `Interaction` bitmasks, tune transition springs with `LocalMotionScheme`, and implement custom `Indication` feedback.
+
+## Defining reactive styles with `style { }`
+
+A [`Style`](/api/crow-ui/crow.style/-style/index.html) describes how a node looks in its resting state and in any combination of interaction states. Styles are plain immutable values: declare them once at the top level and pass them to [`Modifier.style`](/api/crow-ui/crow.style/style.html) or to unstyled components like `ButtonBase` (see [Unstyled building blocks](/docs/design-systems/unstyled)).
+
+- **Use lambda color overloads for theme tokens.** `background(0xFF...)` is constant and creates no binding. `background { theme.primary }`, `overlay { ... }`, `border(1.dp) { ... }`, and `contentColor { ... }` track signals so theme switches recolor surfaces in place with zero remounts.
+- **Automatic phase routing:**
+  - **Draw phase:** `background` and `overlay` animate in premultiplied OKLab using `MotionScheme.effects`; `border` and `shape` switch immediately without re-measure.
+  - **Layer phase:** `alpha` and `elevation` animate on `MotionScheme.effects`; `scale` and `offset` animate on `MotionScheme.spatial` (zero relayout, zero redraw).
+  - **Layout phase:** `padding` snaps on state change.
+  - **Content cascade:** `contentColor` and `textStyle` are read by unstyled components (`ButtonBase`, `ToggleBase`, …) and cascaded to children via `LocalContentColor` and `LocalTextStyle`. `textStyle(...)` is only allowed in the base block—calling it inside a state block throws `IllegalArgumentException`.
+
+```kotlin title="ActionStyles.kt"
+import crow.runtime.Ui // hide
+import crow.signals.Read // hide
+import crow.style.* // hide
+import crow.ui.* // hide
+
+class BrandPalette(val accent: Read<Int>, val onAccent: Read<Int>)
+
+fun primaryButtonStyle(palette: BrandPalette): Style = style {
+    shape(RoundedCornerShape(12.dp))
+    padding(horizontal = 20.dp, vertical = 12.dp)
+    background { palette.accent.value }
+    contentColor { palette.onAccent.value }
+    textStyle(TextStyle(fontSizeSp = 15f, fontWeight = FontWeight.SemiBold))
+    hovered { overlay(0x14FFFFFF) }
+    focusVisible { border(2.dp, 0xFF0B0B0C.toInt()) }
+    pressed {
+        scale(0.97f)
+        overlay(0x24FFFFFF)
+    }
+    disabled { alpha(0.38f) }
+}
+
+val CompactSize = style {
+    padding(horizontal = 12.dp, vertical = 8.dp)
+}
+
+@Ui
+fun SaveButton(palette: BrandPalette, onSave: () -> Unit) {
+    ButtonBase(
+        onClick = onSave,
+        style = primaryButtonStyle(palette) + CompactSize,
+    ) {
+        Text("Save")
+    }
+}
+```
+
+### Composing styles with `+` and state precedence
+
+Combine styles with `+` (`base + override`). State blocks merge property by property rather than replacing the entire block, so an override that changes only `background` inside `pressed { }` preserves the base style's `scale(0.97f)`.
+
+When multiple states are active simultaneously, precedence is fixed from lowest to highest:
+
+`selected` → `error` → `hovered` → `focused` → `focusVisible` → `dragged` → `pressed` → `disabled`
+
+Because `disabled` is last, a disabled control never looks pressed or hovered.
+
+<Callout type="warn">
+Do not put both `Modifier.style(...)` (when it sets layer properties like `scale`, `alpha`, `offset`, or `elevation`) and `Modifier.graphicsLayer { ... }` on the same node—both write to the node's layer properties and overwrite each other. Wrap the styled node in an outer `Box` when combining them.
+</Callout>
+
+## Sharing an `Interaction` bitmask
+
+[`Interaction`](/api/crow-ui/crow.style/-interaction/index.html) packs all eight flags (`PRESSED`, `FOCUSED`, `FOCUS_VISIBLE`, `HOVERED`, `DRAGGED`, `SELECTED`, `DISABLED`, `ERROR`) into a single `Lane.Immediate` signal. Attach [`Modifier.interaction(interaction)`](/api/crow-ui/crow.ui/interaction.html) to wire touch, hover, and focus events into it (suppressing `PRESSED`/`HOVERED` while `DISABLED` and syncing `DISABLED` to TalkBack and focusability).
+
+You can share one `Interaction` across a parent container and a child node—such as a switch track and its thumb—so pressing the parent animates the child simultaneously.
+
+```kotlin title="InteractiveTile.kt"
+import crow.runtime.Ui // hide
+import crow.style.* // hide
+import crow.ui.* // hide
+
+private val TileStyle = style {
+    shape(RoundedCornerShape(12.dp))
+    padding(14.dp)
+    background(0xFFF3F4F6.toInt())
+    pressed { scale(0.98f); overlay(0x14000000) }
+}
+
+private val DotStyle = style {
+    shape(CircleShape)
+    background(0xFF9CA3AF.toInt())
+    pressed { scale(1.2f); background(0xFF111827.toInt()) }
+}
+
+@Ui
+fun InteractiveTile(label: String, onClick: () -> Unit) {
+    val interaction = Interaction()
+    Row(
+        modifier = Modifier
+            .interaction(interaction)
+            .clickable(onClick = onClick)
+            .style(TileStyle, interaction),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(Modifier.size(10.dp).style(DotStyle, interaction)) {}
+        Text(label)
+    }
+}
+```
+
+## Controlling transition springs with `MotionScheme`
+
+[`Modifier.style`](/api/crow-ui/crow.style/style.html) reads [`LocalMotionScheme`](/api/crow-ui/crow.style/-local-motion-scheme.html) once at mount. Built-in presets on [`MotionScheme`](/api/crow-ui/crow.style/-motion-scheme/index.html) are:
+
+- `MotionScheme.Standard` (default): `spatial = 350 ms`, `effects = 200 ms` (both critically damped).
+- `MotionScheme.Bouncy`: `spatial = 400 ms, bounce = 0.25f`, `effects = 200 ms`.
+
+Wrap a subtree with `LocalMotionScheme(MotionScheme.Bouncy) { ... }` to change the feel of styled transitions for that branch.
+
+## Custom press feedback with `Indication`
+
+[`Indication`](/api/crow-ui/crow.ui/-indication/index.html) draws press, hover, and focus feedback in the node's draw phase without adding wrapper nodes. Core sets [`LocalIndication`](/api/crow-ui/crow.ui/-local-indication.html) to `null`; optional design systems install their own (for example, `MaterialTheme` sets `ripple()`).
+
+- Apply directly with [`Modifier.indication(interaction, myIndication)`](/api/crow-ui/crow.ui/indication.html).
+- Opt out of `LocalIndication` on a specific control with `Modifier.indication(interaction, Indication.None)`.
+- **Keep shared `Indication` instances stateless.** Store per-node animation scratch data on [`InteractionState.indicationData`](/api/crow-ui/crow.ui/-interaction-state/index.html), call `state.requestFrame()` only while animating, and stop calling it once settled so tests (`HeadlessApp.settle()`) finish promptly.
+
+```kotlin title="HighlightIndication.kt"
+import crow.runtime.Ui // hide
+import crow.style.Interaction // hide
+import crow.ui.* // hide
+
+val HighlightIndication: Indication = object : Indication {
+    override fun draw(scope: DrawScope, state: InteractionState) {
+        if (!state.isPressed && !state.isHovered) return
+        val alpha = if (state.isPressed) 0x24 else 0x12
+        val base = if (state.contentColor != Unspecified) state.contentColor else 0xFF000000.toInt()
+        val tint = (alpha shl 24) or (base and 0x00FFFFFF)
+        state.clipToShape(scope) {
+            drawRect(color = tint)
+        }
+    }
+}
+
+@Ui
+fun CustomFeedbackRow(label: String, onClick: () -> Unit) {
+    val interaction = Interaction()
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .indication(interaction, HighlightIndication)
+            .padding(16.dp),
+    ) {
+        Text(label)
+    }
+}
+```
+
+## Next
+
+- Make styled controls clear and operable for TalkBack and Switch Access in [Accessibility](/docs/ui/accessibility).
+- Build custom controls on top of `Style` and `Interaction` in [Unstyled building blocks](/docs/design-systems/unstyled).

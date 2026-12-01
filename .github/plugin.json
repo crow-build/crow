@@ -1,0 +1,18 @@
+{
+  "name": "crow",
+  "version": "0.1.0",
+  "description": "Official Agent Skills for Crow \u2014 fine-grained, K2-compiled zero-recomposition Kotlin UI.",
+  "license": "Apache-2.0",
+  "author": {
+    "name": "Crow Maintainers"
+  },
+  "skills": [
+    "./.agents/skills/crow-core/",
+    "./.agents/skills/crow-app/",
+    "./.agents/skills/crow-data/",
+    "./.agents/skills/crow-navigation/",
+    "./.agents/skills/crow-design-systems/",
+    "./.agents/skills/crow-testing/",
+    "./.agents/skills/crow-contributing/"
+  ]
+}

@@ -1,0 +1,97 @@
+---
+title: "How rendering works"
+description: "How Crow maps @Ui components to retained HWUI RenderNodes and updates only the cheapest rendering phase."
+---
+
+By the end of this page, you will understand how Crow turns `@Ui` functions into a retained tree of `LNode`s inside a single `CrowView`, how the five update phases (`layer < draw < placement < layout < structure`) minimize per-frame work, and how Crow uses Android HWUI `RenderNode`s.
+
+## One Android `ViewGroup`, one retained node tree
+
+A Crow screen mounts into a single `CrowView` (a subclass of `android.view.ViewGroup`). Keeping one native `ViewGroup` per window lets Crow use Android's standard paths for IME input (`InputConnection`), TalkBack (`AccessibilityNodeProvider`), `WindowInsets` and 1:1 keyboard animations (`WindowInsetsAnimation`), predictive back, and embedded Android Views (`NativeView`).
+
+Inside `CrowView` lives a retained tree of **`LNode`s** (`BOX`, `ROW`, `COLUMN`, `SCROLL`, `HSCROLL`, `TEXT`, `LAZY`, `IMAGE`, `TEXT_FIELD`, and custom layout nodes):
+
+- **Intrinsic modifiers live as flat fields on `LNode`.** Common layout and visual properties (`width`, `height`, `weight`, padding, background color and shape, alignment) are plain fields on the node rather than a linked list of modifier wrapper objects.
+- **Cold state is allocated lazily.** Less common properties — click and focus handlers, borders, elevation, scroll offsets, layer transforms, and draw recordings — live in a lazily allocated `NodeExt`, so plain layout containers stay small.
+- **Reactive bindings write straight to the node.** When a signal changes, its compiled binding calls a setter on the exact `LNode` and invalidates only the cheapest phase affected by that property.
+
+## The five rendering phases
+
+Crow separates updates into five phases ordered from cheapest to most expensive:
+
+```text
+layer  <  draw  <  placement  <  layout  <  structure
+```
+
+| Phase | What happens | Typical triggers |
+|---|---|---|
+| **1. Layer** | Updates HWUI `RenderNode` properties directly on the GPU display list; **zero layout, zero re-recording of draw commands** | `Modifier.graphicsLayer { alpha = ...; scaleX = ...; translationX = ...; rotationZ = ... }`, `Modifier.offset { }`, `Modifier.blur`, pager page transforms |
+| **2. Draw** | Re-records only the affected node's display list (or its enclosing layer/chunk); **zero re-measure, zero re-layout** | `Modifier.background(color)`, `Modifier.border(...)`, `Modifier.drawBehind`, `Modifier.drawWithContent`, `Canvas`, `ShaderBrush` uniforms |
+| **3. Placement** | Repositions already-measured nodes without re-measuring their subtrees | Offset changes in custom `Layout` placement blocks |
+| **4. Layout** | Re-measures and re-places dirty nodes up the ancestor chain (`invalidateLayout()`), skipping clean subtrees via cached `(maxWidth, maxHeight)` measurements | Text content or font-size changes, `Modifier.width { }` / `height { }` / `size { }`, padding changes |
+| **5. Structure** | Mounts new `LNode`s or disposes removed ones and invalidates layout | `if` / `when` branch switches (`uiSwitch`), `For` or `LazyColumn` items added or removed |
+
+### Animate in the cheapest phase
+
+When writing an animation, read animated signals in the lowest phase that can express the effect:
+
+```kotlin title="PhaseChoice.kt"
+import crow.motion.Spring // hide
+import crow.motion.animateFloat // hide
+import crow.runtime.Ui // hide
+import crow.ui.Box // hide
+import crow.ui.Modifier // hide
+import crow.ui.background // hide
+import crow.ui.dp // hide
+import crow.ui.graphicsLayer // hide
+import crow.ui.size // hide
+
+@Ui
+fun FadingBadge(visible: Boolean) {
+    val progress = animateFloat(Spring.Snappy) { if (visible) 1f else 0f }
+
+    // Layer phase: updates RenderNode alpha and scale with zero layout or redraw.
+    Box(
+        modifier = Modifier
+            .size(48.dp)
+            .graphicsLayer {
+                alpha = progress.value
+                scaleX = 0.85f + 0.15f * progress.value
+                scaleY = 0.85f + 0.15f * progress.value
+            }
+            .background(0xFFC6F432.toInt())
+    )
+}
+```
+
+Reading `progress.value` inside `graphicsLayer { }` skips both layout and draw recording on every frame. Moving that same read into `Modifier.size { ... }` would force layout and redraw on every frame.
+
+## HWUI `RenderNode`s, automatic promotion, and draw chunks
+
+On Android API 29+, Crow draws directly through Android's hardware-accelerated `android.graphics.RenderNode`:
+
+- **Explicit layers:** nodes with `graphicsLayer`, `blur`, `contentShader`, elevation shadows, or `RenderEffect` own a `RenderNode`. Layer-phase updates call `setAlpha`, `setTranslationX/Y`, `setScaleX/Y`, `setRotationX/Y/Z`, `setOutline`, and `setRenderEffect` directly on that `RenderNode` without re-recording its canvas.
+- **Automatic layer promotion:** if a node without an explicit layer invalidates draw repeatedly (`>= 2` content changes on hardware-accelerated hosts), Crow automatically promotes it to its own `RenderNode` so future redraws re-record only that node instead of its parent.
+- **Chunked recordings:** large containers split child draw recordings into chunks of 32 children (`CHUNK_SIZE = 32`). Dirtying one row marks only its chunk dirty, leaving sibling chunks cached.
+- **Parallel text shaping:** before measure, `CrowView` batches dirty single-line `TextNode` shaping through `ParallelShaper`.
+
+<Callout type="warn" title="Combining graphicsLayer and style">
+  `Modifier.graphicsLayer` and `Modifier.style` both write layer properties on the same `LNode` and overwrite rather than compose. When combining both on one visual element, wrap the styled element in an outer `Box` that holds `graphicsLayer`.
+</Callout>
+
+## One frame, end to end
+
+Here is what happens when a user taps a button on Android:
+
+1. **Input:** `CrowView` dispatches the touch event to the hit `LNode`'s handler inside `handlerView` (the committed view).
+2. **State write:** the handler writes one or more signals (staged if inside an `action`).
+3. **Graph flush:** `CrowView` flushes the reactive graph synchronously after input handlers (and at the start of `onMeasure` / each `Choreographer` frame). Render-phase bindings run first, updating only the touched `LNode` properties and setting the narrowest dirty flag (`layer`, `draw`, or `layout`), followed by user `effect`s and `onSettled`.
+4. **Measure and layout (only if layout-dirty):** `CrowView.onMeasure` / `onLayout` re-measures only nodes along dirty paths whose constraints changed.
+5. **Record and draw:** dirty `RenderNode` layers and chunks re-record; clean `RenderNode`s replay on the GPU without touching Kotlin code.
+
+Because components never re-run and updates target single node fields, updating one row in a 1,000-row list measured about **30× faster** than Jetpack Compose in release builds on a Snapdragon 695 phone ([Benchmarks](/docs/reference/benchmarks)).
+
+## Next
+
+- [The compiler and its diagnostics](/docs/concepts/compiler) — see what `crow-compiler` lowers at K2 IR time and every `CR1xxx` error it reports.
+- [Layout](/docs/ui/layout) — build layouts with `Box`, `Row`, `Column`, `FlowRow`, `Layout`, and modifiers.

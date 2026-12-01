@@ -1,0 +1,47 @@
+# Acknowledgments
+
+Crow is a clean-slate framework, but almost none of its ideas are new. These projects shaped how it works, and we're grateful to the people behind them. Code or assets we actually copied are listed with their licenses in [NOTICE](NOTICE); this page credits ideas.
+
+## Reactivity and the UI model
+
+- [SolidJS](https://www.solidjs.com) (2.0 design): fine-grained signals, ownership trees, and async transitions, actions and optimistic updates (`crow-signals`).
+- [Jetpack Compose](https://developer.android.com/compose): the declarative Kotlin UI model, modifiers, layouts and much of the naming Android developers already know, and the baseline every Crow benchmark measures against.
+- [SwiftUI](https://developer.apple.com/xcode/swiftui/) and UIKit: app and scene entry points without boilerplate, and the feel of sheets, navigation and edge-swipe back.
+
+## Behaviors, components and design systems
+
+- [ui-sdk](https://ui-sdk.dev): unstyled, composable behaviors and how they are layered and named.
+- [shadcn/ui](https://ui.shadcn.com) and its [AI Elements](https://ui.shadcn.com/docs/ai-elements): the look and composition of `crow-lens`, and the AI message components in Raven.
+- [Material Design 3](https://m3.material.io): `crow-material3`.
+- Google [Material Symbols](https://fonts.google.com/icons): variable-font icon catalog and path data in `crow-symbols` (see `NOTICE`).
+- Apple's [Human Interface Guidelines](https://developer.apple.com/design/human-interface-guidelines) and Liquid Glass: glass surfaces in `crow-lens`.
+- [Haze](https://github.com/chrisbanes/haze), [Backdrop](https://github.com/Kyant0/AndroidLiquidGlass) and [Cloudy](https://github.com/skydoves/Cloudy): backdrop blur and liquid glass on Android, and the comparison flavors in `benchmarks/glass-lab`.
+- [TipKit](https://developer.apple.com/documentation/tipkit) and [Balloon](https://github.com/skydoves/Balloon): tips, balloons and guided tours (`crow-guide`).
+- [Appyx](https://github.com/bumble-tech/appyx), [Decompose](https://github.com/arkivanov/Decompose) and Material 3 predictive back: navigation motion and predictive back.
+- [Flutter](https://flutter.dev) slivers and gesture arenas: collapsing scaffold parts and gesture resolution.
+
+## Data, routing, media and dependency injection
+
+- [TanStack Query](https://tanstack.com/query) and [TanStack Router](https://tanstack.com/router): server-state caching, revalidation, optimistic mutations (`crow-query`), and type-safe routing ideas (`crow-router`).
+- [Zod](https://zod.dev): schema-first validation (`crow-schema`).
+- [Expo Router](https://docs.expo.dev/router/introduction/) and the [Next.js App Router](https://nextjs.org/docs/app): file-based routing (`crow-router`, `crow.routes`).
+- [Metro](https://github.com/ZacSweers/metro), [Dagger](https://dagger.dev), Hilt, [kotlin-inject](https://github.com/evant/kotlin-inject) and [Koin](https://insert-koin.io): compile-time dependency injection, Android scopes, and ergonomic DI APIs (`crow-inject`).
+- [Coil](https://coil-kt.github.io/coil/): Kotlin-first Android image loading, caching, and extensible pipelines (`crow-image`).
+- [AndroidX Media3](https://developer.android.com/media/media3) / ExoPlayer: the underlying playback and session engine wrapped by `crow-media`.
+- [Orbit MVI](https://orbit-mvi.org), [MVIKotlin](https://arkivanov.github.io/MVIKotlin/), [XState](https://stately.ai/docs/xstate) and [SCXML](https://www.w3.org/TR/scxml/): unidirectional state container and hierarchical statechart ideas (`crow-state`).
+
+## Color
+
+- Björn Ottosson's [OKLab](https://bottosson.github.io/posts/oklab/): perceptual color math in `crow-color` and `crow-style`.
+- [APCA](https://github.com/Myndex/apca-w3) by Myndex and [WCAG](https://www.w3.org/WAI/standards-guidelines/wcag/): contrast math.
+
+## Tooling, agents and benchmarks
+
+- [Gradle](https://gradle.org) and the Android Gradle Plugin: Android release packaging, signing, AAB assembly, and Android Studio integration (`build.crow.app`, `build.crow.routes`).
+- [ktfmt](https://github.com/facebook/ktfmt): Kotlin code formatting (`crow format`).
+- [Cargo](https://doc.rust-lang.org/cargo/), the [Flutter CLI](https://docs.flutter.dev/reference/flutter-cli) and [Vite](https://vite.dev): the shape of the `crow` CLI and its dev loop.
+- [Agent Skills](https://agentskills.io) and the [Model Context Protocol](https://modelcontextprotocol.io): how Crow teaches and serves AI agents.
+- [Vercel Labs](https://vercel.com/labs) and Anthropic's [Building always-on agents](https://claude.com/blog/building-always-on-agents): Raven's agent design.
+- [Robolectric](https://robolectric.org): headless Android tests (`crow-ui-test`).
+- [Fumadocs](https://fumadocs.dev) and Fumapress: the documentation site.
+- [skydoves/pokedex-compose](https://github.com/skydoves/pokedex-compose) and [skydoves/Pokedex](https://github.com/skydoves/Pokedex): the real-world app behind the Pokédex benchmark, which Crow rebuilds screen for screen.

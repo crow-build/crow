@@ -1,0 +1,15 @@
+{"package":"com.skydoves.pokedex.compose","metric":"ttid","run":1,"ms":648}
+{"package":"com.skydoves.pokedex.compose","metric":"ttid","run":2,"ms":481}
+{"package":"com.skydoves.pokedex.compose","metric":"ttid","run":3,"ms":470}
+{"package":"com.skydoves.pokedex.compose","metric":"ttid","run":4,"ms":541}
+{"package":"com.skydoves.pokedex.compose","metric":"ttid","run":5,"ms":466}
+{"package":"com.skydoves.pokedex.compose","metric":"ttid","run":6,"ms":456}
+{"package":"com.skydoves.pokedex.compose","metric":"ttid","run":7,"ms":477}
+{"package":"com.skydoves.pokedex.compose","metric":"ttid","run":8,"ms":460}
+{"package":"com.skydoves.pokedex.compose","metric":"ttid","run":9,"ms":493}
+{"package":"com.skydoves.pokedex.compose","metric":"ttid","run":10,"ms":500}
+{"package":"com.skydoves.pokedex.compose","metric":"scroll","run":1,"frames":1040,"janky":10,"p50":25,"p90":27,"p95":28,"p99":32,"pssKb":166118}
+{"package":"com.skydoves.pokedex.compose","metric":"scroll","run":2,"frames":1035,"janky":3,"p50":14,"p90":18,"p95":20,"p99":24,"pssKb":167697}
+{"package":"com.skydoves.pokedex.compose","metric":"scroll","run":3,"frames":1036,"janky":7,"p50":16,"p90":26,"p95":27,"p99":30,"pssKb":149851}
+{"package":"com.skydoves.pokedex.compose","metric":"scroll","run":4,"frames":1032,"janky":7,"p50":14,"p90":18,"p95":20,"p99":23,"pssKb":168842}
+{"package":"com.skydoves.pokedex.compose","metric":"scroll","run":5,"frames":1036,"janky":4,"p50":14,"p90":18,"p95":19,"p99":23,"pssKb":165835}

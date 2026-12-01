@@ -1,0 +1,82 @@
+name: Deploy Crow preview site to Cloudflare Workers
+
+# Pushes to `main` deploy only to `preview.crow.build`. Production (`crow.build`) is deployed
+# exclusively by `.github/workflows/release.yml` when a stable `vX.Y.Z` tag is published.
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - 'site/**'
+      - 'docs/**'
+      - 'crow-*/src/**'
+      - 'build-logic/**'
+      - '.github/workflows/site-cloudflare.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: cloudflare-site-preview
+  cancel-in-progress: false
+
+jobs:
+  deploy-preview:
+    name: Deploy preview.crow.build
+    runs-on: ubuntu-latest
+    if: github.repository == 'crow-build/crow'
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup JDK 17 (Kotlin toolchain)
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Setup JDK 21 (Gradle and AGP runtime)
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: 9.9.0
+
+      - name: Configure Gradle JDK toolchain discovery
+        run: |
+          mkdir -p "$HOME/.gradle"
+          grep -qxF 'org.gradle.java.installations.fromEnv=JAVA_HOME_17_X64,JAVA_HOME_21_X64' "$HOME/.gradle/gradle.properties" 2>/dev/null \
+            || echo 'org.gradle.java.installations.fromEnv=JAVA_HOME_17_X64,JAVA_HOME_21_X64' >> "$HOME/.gradle/gradle.properties"
+
+      - name: Generate Dokka API reference
+        run: gradle :dokkaGenerate
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: site/package-lock.json
+
+      - name: Install dependencies
+        working-directory: site
+        run: npm ci
+
+      - name: Build site and check links
+        working-directory: site
+        env:
+          SITE_URL: https://preview.crow.build
+          DOKKA_REQUIRED: '1'
+        run: npm run build
+
+      - name: Deploy preview to Cloudflare Workers
+        working-directory: site
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: npx wrangler deploy -c wrangler.jsonc --env preview

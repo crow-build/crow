@@ -1,0 +1,396 @@
+public final class crow/lens/AccordionKt {
+	public static final fun Accordion (Lcrow/ui/Modifier;ZLkotlin/jvm/functions/Function1;Lcrow/runtime/UiScope;)V
+	public static synthetic fun Accordion$default (Lcrow/ui/Modifier;ZLkotlin/jvm/functions/Function1;Lcrow/runtime/UiScope;ILjava/lang/Object;)V
+	public static final fun AccordionItem (Ljava/lang/String;Lcrow/ui/Modifier;Lcrow/ui/DisclosureState;ZLcrow/style/Interaction;Lkotlin/jvm/functions/Function1;Lcrow/signals/Prop;Lcrow/runtime/UiScope;)V
+	public static synthetic fun AccordionItem$default (Ljava/lang/String;Lcrow/ui/Modifier;Lcrow/ui/DisclosureState;ZLcrow/style/Interaction;Lkotlin/jvm/functions/Function1;Lcrow/signals/Prop;Lcrow/runtime/UiScope;ILjava/lang/Object;)V
+}
+
+public final class crow/lens/BadgeVariant : java/lang/Enum {
+	public static final field Default Lcrow/lens/BadgeVariant;
+	public static final field Destructive Lcrow/lens/BadgeVariant;
+	public static final field Outline Lcrow/lens/BadgeVariant;
+	public static final field Secondary Lcrow/lens/BadgeVariant;
+	public static fun getEntries ()Lkotlin/enums/EnumEntries;
+	public static fun valueOf (Ljava/lang/String;)Lcrow/lens/BadgeVariant;
+	public static fun values ()[Lcrow/lens/BadgeVariant;
+}
+
+public final class crow/lens/ButtonDefaults {
+	public static final field INSTANCE Lcrow/lens/ButtonDefaults;
+	public final fun glass (Lcrow/lens/ButtonVariant;)Lcrow/ui/GlassStyle;
+	public final fun style (Lcrow/lens/ButtonVariant;Lcrow/lens/ButtonSize;)Lcrow/style/Style;
+}
+
+public final class crow/lens/ButtonSize : java/lang/Enum {
+	public static final field Icon Lcrow/lens/ButtonSize;
+	public static final field IconLg Lcrow/lens/ButtonSize;
+	public static final field IconSm Lcrow/lens/ButtonSize;
+	public static final field Lg Lcrow/lens/ButtonSize;
+	public static final field Md Lcrow/lens/ButtonSize;
+	public static final field Sm Lcrow/lens/ButtonSize;
+	public static fun getEntries ()Lkotlin/enums/EnumEntries;
+	public static fun valueOf (Ljava/lang/String;)Lcrow/lens/ButtonSize;
+	public static fun values ()[Lcrow/lens/ButtonSize;
+}
+
+public final class crow/lens/ButtonVariant : java/lang/Enum {
+	public static final field Default Lcrow/lens/ButtonVariant;
+	public static final field Destructive Lcrow/lens/ButtonVariant;
+	public static final field Ghost Lcrow/lens/ButtonVariant;
+	public static final field Glass Lcrow/lens/ButtonVariant;
+	public static final field GlassProminent Lcrow/lens/ButtonVariant;
+	public static final field Link Lcrow/lens/ButtonVariant;
+	public static final field Outline Lcrow/lens/ButtonVariant;
+	public static final field Secondary Lcrow/lens/ButtonVariant;
+	public static fun getEntries ()Lkotlin/enums/EnumEntries;
+	public static fun valueOf (Ljava/lang/String;)Lcrow/lens/ButtonVariant;
+	public static fun values ()[Lcrow/lens/ButtonVariant;
+}
+
+public final class crow/lens/ButtonsKt {
+	public static final fun Button (Lkotlin/jvm/functions/Function0;Lcrow/ui/Modifier;Lcrow/lens/ButtonVariant;Lcrow/lens/ButtonSize;ZLcrow/style/Interaction;Lkotlin/jvm/functions/Function1;Lcrow/signals/BooleanProp;Lcrow/runtime/UiScope;)V
+	public static synthetic fun Button$default (Lkotlin/jvm/functions/Function0;Lcrow/ui/Modifier;Lcrow/lens/ButtonVariant;Lcrow/lens/ButtonSize;ZLcrow/style/Interaction;Lkotlin/jvm/functions/Function1;Lcrow/signals/BooleanProp;Lcrow/runtime/UiScope;ILjava/lang/Object;)V
+}
+
+public final class crow/lens/ChromeKt {
+	public static final fun TabBar (Ljava/util/List;ILkotlin/jvm/functions/Function1;Lcrow/ui/Modifier;Lkotlin/jvm/functions/Function1;Lcrow/signals/IntProp;Lcrow/runtime/UiScope;)V
+	public static synthetic fun TabBar$default (Ljava/util/List;ILkotlin/jvm/functions/Function1;Lcrow/ui/Modifier;Lkotlin/jvm/functions/Function1;Lcrow/signals/IntProp;Lcrow/runtime/UiScope;ILjava/lang/Object;)V
+	public static final fun Toolbar (Lcrow/ui/Modifier;Lkotlin/jvm/functions/Function1;Lcrow/runtime/UiScope;)V
+	public static synthetic fun Toolbar$default (Lcrow/ui/Modifier;Lkotlin/jvm/functions/Function1;Lcrow/runtime/UiScope;ILjava/lang/Object;)V
+	public static final fun ToolbarButton (Lkotlin/jvm/functions/Function0;Lcrow/ui/Modifier;ZLcrow/style/Interaction;Lkotlin/jvm/functions/Function1;Lcrow/signals/BooleanProp;Lcrow/runtime/UiScope;)V
+	public static synthetic fun ToolbarButton$default (Lkotlin/jvm/functions/Function0;Lcrow/ui/Modifier;ZLcrow/style/Interaction;Lkotlin/jvm/functions/Function1;Lcrow/signals/BooleanProp;Lcrow/runtime/UiScope;ILjava/lang/Object;)V
+	public static final fun ToolbarTitle (Ljava/lang/String;Lcrow/ui/Modifier;Lcrow/signals/Prop;Lcrow/runtime/UiScope;)V
+	public static synthetic fun ToolbarTitle$default (Ljava/lang/String;Lcrow/ui/Modifier;Lcrow/signals/Prop;Lcrow/runtime/UiScope;ILjava/lang/Object;)V
+}
+
+public final class crow/lens/ContentKt {
+	public static final fun Badge (Ljava/lang/String;Lcrow/lens/BadgeVariant;Lcrow/ui/Modifier;Lcrow/signals/Prop;Lcrow/runtime/UiScope;)V
+	public static synthetic fun Badge$default (Ljava/lang/String;Lcrow/lens/BadgeVariant;Lcrow/ui/Modifier;Lcrow/signals/Prop;Lcrow/runtime/UiScope;ILjava/lang/Object;)V
+	public static final fun Card (Lcrow/ui/Modifier;Lkotlin/jvm/functions/Function1;Lcrow/runtime/UiScope;)V
+	public static synthetic fun Card$default (Lcrow/ui/Modifier;Lkotlin/jvm/functions/Function1;Lcrow/runtime/UiScope;ILjava/lang/Object;)V
+	public static final fun CardDescription (Ljava/lang/String;Lcrow/signals/Prop;Lcrow/runtime/UiScope;)V
+	public static final fun CardTitle (Ljava/lang/String;Lcrow/signals/Prop;Lcrow/runtime/UiScope;)V
+	public static final fun IconTile (Lcrow/ui/Symbol;ILcrow/signals/IntProp;Lcrow/runtime/UiScope;)V
+	public static final fun ListGroup (Lcrow/ui/Modifier;Ljava/lang/String;Ljava/lang/String;Lkotlin/jvm/functions/Function1;Lcrow/runtime/UiScope;)V
+	public static synthetic fun ListGroup$default (Lcrow/ui/Modifier;Ljava/lang/String;Ljava/lang/String;Lkotlin/jvm/functions/Function1;Lcrow/runtime/UiScope;ILjava/lang/Object;)V
+	public static final fun ListRow (Ljava/lang/String;Lcrow/ui/Modifier;Ljava/lang/String;Lkotlin/jvm/functions/Function0;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;ZLcrow/signals/Prop;Lcrow/runtime/UiScope;)V
+	public static synthetic fun ListRow$default (Ljava/lang/String;Lcrow/ui/Modifier;Ljava/lang/String;Lkotlin/jvm/functions/Function0;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;ZLcrow/signals/Prop;Lcrow/runtime/UiScope;ILjava/lang/Object;)V
+}
+
+public final class crow/lens/Controls2Kt {
+	public static final fun ActivityIndicator-UO7HKSI (Lcrow/ui/Modifier;FILcrow/signals/IntProp;Lcrow/runtime/UiScope;)V
+	public static synthetic fun ActivityIndicator-UO7HKSI$default (Lcrow/ui/Modifier;FILcrow/signals/IntProp;Lcrow/runtime/UiScope;ILjava/lang/Object;)V
+	public static final fun Checkbox (ZLkotlin/jvm/functions/Function1;Lcrow/ui/Modifier;ZLjava/lang/String;Lcrow/style/Interaction;Lcrow/signals/BooleanProp;Lcrow/signals/BooleanProp;Lcrow/runtime/UiScope;)V
+	public static synthetic fun Checkbox$default (ZLkotlin/jvm/functions/Function1;Lcrow/ui/Modifier;ZLjava/lang/String;Lcrow/style/Interaction;Lcrow/signals/BooleanProp;Lcrow/signals/BooleanProp;Lcrow/runtime/UiScope;ILjava/lang/Object;)V
+	public static final fun ProgressBar (Lcrow/ui/Modifier;IILcrow/signals/IntProp;Lcrow/signals/IntProp;Lcrow/runtime/UiScope;)V
+	public static final fun ProgressBar (Lkotlin/jvm/functions/Function0;Lcrow/ui/Modifier;IILcrow/signals/IntProp;Lcrow/signals/IntProp;Lcrow/runtime/UiScope;)V
+	public static synthetic fun ProgressBar$default (Lcrow/ui/Modifier;IILcrow/signals/IntProp;Lcrow/signals/IntProp;Lcrow/runtime/UiScope;ILjava/lang/Object;)V
+	public static synthetic fun ProgressBar$default (Lkotlin/jvm/functions/Function0;Lcrow/ui/Modifier;IILcrow/signals/IntProp;Lcrow/signals/IntProp;Lcrow/runtime/UiScope;ILjava/lang/Object;)V
+	public static final fun RadioGroup (Lcrow/ui/Modifier;Lkotlin/jvm/functions/Function1;Lcrow/runtime/UiScope;)V
+	public static synthetic fun RadioGroup$default (Lcrow/ui/Modifier;Lkotlin/jvm/functions/Function1;Lcrow/runtime/UiScope;ILjava/lang/Object;)V
+	public static final fun RadioItem (ZLkotlin/jvm/functions/Function0;Ljava/lang/String;Lcrow/ui/Modifier;ZLcrow/style/Interaction;Lcrow/signals/BooleanProp;Lcrow/signals/BooleanProp;Lcrow/runtime/UiScope;)V
+	public static synthetic fun RadioItem$default (ZLkotlin/jvm/functions/Function0;Ljava/lang/String;Lcrow/ui/Modifier;ZLcrow/style/Interaction;Lcrow/signals/BooleanProp;Lcrow/signals/BooleanProp;Lcrow/runtime/UiScope;ILjava/lang/Object;)V
+	public static final fun RangeSlider (Lkotlin/ranges/ClosedFloatingPointRange;Lkotlin/jvm/functions/Function1;Lcrow/ui/Modifier;ZLkotlin/ranges/ClosedFloatingPointRange;ILkotlin/jvm/functions/Function0;Lcrow/style/Interaction;Lcrow/style/Interaction;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;Ljava/lang/String;Ljava/lang/String;Lcrow/signals/Prop;Lcrow/signals/BooleanProp;Lcrow/runtime/UiScope;)V
+	public static synthetic fun RangeSlider$default (Lkotlin/ranges/ClosedFloatingPointRange;Lkotlin/jvm/functions/Function1;Lcrow/ui/Modifier;ZLkotlin/ranges/ClosedFloatingPointRange;ILkotlin/jvm/functions/Function0;Lcrow/style/Interaction;Lcrow/style/Interaction;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;Ljava/lang/String;Ljava/lang/String;Lcrow/signals/Prop;Lcrow/signals/BooleanProp;Lcrow/runtime/UiScope;ILjava/lang/Object;)V
+	public static final fun Slider (FLkotlin/jvm/functions/Function1;Lcrow/ui/Modifier;ZLkotlin/ranges/ClosedFloatingPointRange;ILkotlin/jvm/functions/Function0;Lcrow/style/Interaction;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;Lcrow/signals/FloatProp;Lcrow/signals/BooleanProp;Lcrow/runtime/UiScope;)V
+	public static synthetic fun Slider$default (FLkotlin/jvm/functions/Function1;Lcrow/ui/Modifier;ZLkotlin/ranges/ClosedFloatingPointRange;ILkotlin/jvm/functions/Function0;Lcrow/style/Interaction;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;Lcrow/signals/FloatProp;Lcrow/signals/BooleanProp;Lcrow/runtime/UiScope;ILjava/lang/Object;)V
+	public static final fun Stepper (ILkotlin/jvm/functions/Function1;Lkotlin/ranges/IntRange;ILcrow/ui/Modifier;ZLcrow/style/Interaction;Lcrow/signals/IntProp;Lcrow/signals/BooleanProp;Lcrow/runtime/UiScope;)V
+	public static synthetic fun Stepper$default (ILkotlin/jvm/functions/Function1;Lkotlin/ranges/IntRange;ILcrow/ui/Modifier;ZLcrow/style/Interaction;Lcrow/signals/IntProp;Lcrow/signals/BooleanProp;Lcrow/runtime/UiScope;ILjava/lang/Object;)V
+}
+
+public final class crow/lens/ControlsKt {
+	public static final fun SegmentedControl (Ljava/util/List;ILkotlin/jvm/functions/Function1;Lcrow/ui/Modifier;Lcrow/signals/IntProp;Lcrow/runtime/UiScope;)V
+	public static synthetic fun SegmentedControl$default (Ljava/util/List;ILkotlin/jvm/functions/Function1;Lcrow/ui/Modifier;Lcrow/signals/IntProp;Lcrow/runtime/UiScope;ILjava/lang/Object;)V
+	public static final fun Switch (ZLkotlin/jvm/functions/Function1;Lcrow/ui/Modifier;ZLjava/lang/Integer;Lcrow/style/Interaction;Lcrow/signals/BooleanProp;Lcrow/signals/BooleanProp;Lcrow/signals/Prop;Lcrow/runtime/UiScope;)V
+	public static synthetic fun Switch$default (ZLkotlin/jvm/functions/Function1;Lcrow/ui/Modifier;ZLjava/lang/Integer;Lcrow/style/Interaction;Lcrow/signals/BooleanProp;Lcrow/signals/BooleanProp;Lcrow/signals/Prop;Lcrow/runtime/UiScope;ILjava/lang/Object;)V
+}
+
+public final class crow/lens/EmptyKt {
+	public static final fun Empty (Lcrow/ui/Symbol;Ljava/lang/String;Ljava/lang/String;Lcrow/ui/Modifier;Lkotlin/jvm/functions/Function1;Lcrow/signals/Prop;Lcrow/signals/Prop;Lcrow/runtime/UiScope;)V
+	public static synthetic fun Empty$default (Lcrow/ui/Symbol;Ljava/lang/String;Ljava/lang/String;Lcrow/ui/Modifier;Lkotlin/jvm/functions/Function1;Lcrow/signals/Prop;Lcrow/signals/Prop;Lcrow/runtime/UiScope;ILjava/lang/Object;)V
+}
+
+public final class crow/lens/FieldsKt {
+	public static final fun Input (Lcrow/runtime/TextState;Lcrow/ui/Modifier;Ljava/lang/String;ZLjava/lang/String;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;Lcrow/ui/KeyboardOptions;Lkotlin/jvm/functions/Function1;Lcrow/runtime/OutputTransformation;Lcrow/style/Interaction;Lcrow/signals/BooleanProp;Lcrow/signals/Prop;Lcrow/runtime/UiScope;)V
+	public static final fun Input (Lcrow/signals/Signal;Lcrow/ui/Modifier;Ljava/lang/String;ZLjava/lang/String;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;Lcrow/ui/KeyboardOptions;Lkotlin/jvm/functions/Function1;Lcrow/runtime/OutputTransformation;Lcrow/style/Interaction;Lcrow/signals/BooleanProp;Lcrow/signals/Prop;Lcrow/runtime/UiScope;)V
+	public static synthetic fun Input$default (Lcrow/runtime/TextState;Lcrow/ui/Modifier;Ljava/lang/String;ZLjava/lang/String;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;Lcrow/ui/KeyboardOptions;Lkotlin/jvm/functions/Function1;Lcrow/runtime/OutputTransformation;Lcrow/style/Interaction;Lcrow/signals/BooleanProp;Lcrow/signals/Prop;Lcrow/runtime/UiScope;ILjava/lang/Object;)V
+	public static synthetic fun Input$default (Lcrow/signals/Signal;Lcrow/ui/Modifier;Ljava/lang/String;ZLjava/lang/String;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;Lcrow/ui/KeyboardOptions;Lkotlin/jvm/functions/Function1;Lcrow/runtime/OutputTransformation;Lcrow/style/Interaction;Lcrow/signals/BooleanProp;Lcrow/signals/Prop;Lcrow/runtime/UiScope;ILjava/lang/Object;)V
+	public static final fun ListTextField-7nY5a6Q (Ljava/lang/String;Lcrow/runtime/TextState;Lcrow/ui/Modifier;Ljava/lang/String;FZLkotlin/jvm/functions/Function1;ZLcrow/ui/KeyboardOptions;Lkotlin/jvm/functions/Function1;Lcrow/runtime/OutputTransformation;Lcrow/style/Interaction;Lcrow/signals/BooleanProp;Lcrow/runtime/UiScope;)V
+	public static final fun ListTextField-7nY5a6Q (Ljava/lang/String;Lcrow/signals/Signal;Lcrow/ui/Modifier;Ljava/lang/String;FZLkotlin/jvm/functions/Function1;ZLcrow/ui/KeyboardOptions;Lkotlin/jvm/functions/Function1;Lcrow/runtime/OutputTransformation;Lcrow/style/Interaction;Lcrow/signals/BooleanProp;Lcrow/runtime/UiScope;)V
+	public static synthetic fun ListTextField-7nY5a6Q$default (Ljava/lang/String;Lcrow/runtime/TextState;Lcrow/ui/Modifier;Ljava/lang/String;FZLkotlin/jvm/functions/Function1;ZLcrow/ui/KeyboardOptions;Lkotlin/jvm/functions/Function1;Lcrow/runtime/OutputTransformation;Lcrow/style/Interaction;Lcrow/signals/BooleanProp;Lcrow/runtime/UiScope;ILjava/lang/Object;)V
+	public static synthetic fun ListTextField-7nY5a6Q$default (Ljava/lang/String;Lcrow/signals/Signal;Lcrow/ui/Modifier;Ljava/lang/String;FZLkotlin/jvm/functions/Function1;ZLcrow/ui/KeyboardOptions;Lkotlin/jvm/functions/Function1;Lcrow/runtime/OutputTransformation;Lcrow/style/Interaction;Lcrow/signals/BooleanProp;Lcrow/runtime/UiScope;ILjava/lang/Object;)V
+	public static final fun OtpInput (ILcrow/signals/Signal;Lcrow/ui/Modifier;ZLjava/lang/String;ILkotlin/jvm/functions/Function1;ZLcrow/ui/KeyboardOptions;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;Lcrow/style/Interaction;Lcrow/signals/BooleanProp;Lcrow/signals/Prop;Lcrow/runtime/UiScope;)V
+	public static final fun OtpInput (Lcrow/runtime/TextState;ILcrow/ui/Modifier;ZLjava/lang/String;ILkotlin/jvm/functions/Function1;ZLcrow/ui/KeyboardOptions;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;Lcrow/style/Interaction;Lcrow/signals/BooleanProp;Lcrow/signals/Prop;Lcrow/runtime/UiScope;)V
+	public static synthetic fun OtpInput$default (ILcrow/signals/Signal;Lcrow/ui/Modifier;ZLjava/lang/String;ILkotlin/jvm/functions/Function1;ZLcrow/ui/KeyboardOptions;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;Lcrow/style/Interaction;Lcrow/signals/BooleanProp;Lcrow/signals/Prop;Lcrow/runtime/UiScope;ILjava/lang/Object;)V
+	public static synthetic fun OtpInput$default (Lcrow/runtime/TextState;ILcrow/ui/Modifier;ZLjava/lang/String;ILkotlin/jvm/functions/Function1;ZLcrow/ui/KeyboardOptions;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;Lcrow/style/Interaction;Lcrow/signals/BooleanProp;Lcrow/signals/Prop;Lcrow/runtime/UiScope;ILjava/lang/Object;)V
+	public static final fun SearchField (Lcrow/runtime/TextState;Lcrow/ui/Modifier;Ljava/lang/String;ZLjava/lang/Object;Lcrow/signals/Signal;Ljava/lang/String;Lkotlin/jvm/functions/Function0;Lcrow/ui/KeyboardOptions;Lkotlin/jvm/functions/Function1;Lcrow/style/Interaction;Lcrow/signals/BooleanProp;Lcrow/runtime/UiScope;)V
+	public static final fun SearchField (Lcrow/signals/Signal;Lcrow/ui/Modifier;Ljava/lang/String;ZLjava/lang/Object;Lcrow/signals/Signal;Ljava/lang/String;Lkotlin/jvm/functions/Function0;Lcrow/ui/KeyboardOptions;Lkotlin/jvm/functions/Function1;Lcrow/style/Interaction;Lcrow/signals/BooleanProp;Lcrow/runtime/UiScope;)V
+	public static synthetic fun SearchField$default (Lcrow/runtime/TextState;Lcrow/ui/Modifier;Ljava/lang/String;ZLjava/lang/Object;Lcrow/signals/Signal;Ljava/lang/String;Lkotlin/jvm/functions/Function0;Lcrow/ui/KeyboardOptions;Lkotlin/jvm/functions/Function1;Lcrow/style/Interaction;Lcrow/signals/BooleanProp;Lcrow/runtime/UiScope;ILjava/lang/Object;)V
+	public static synthetic fun SearchField$default (Lcrow/signals/Signal;Lcrow/ui/Modifier;Ljava/lang/String;ZLjava/lang/Object;Lcrow/signals/Signal;Ljava/lang/String;Lkotlin/jvm/functions/Function0;Lcrow/ui/KeyboardOptions;Lkotlin/jvm/functions/Function1;Lcrow/style/Interaction;Lcrow/signals/BooleanProp;Lcrow/runtime/UiScope;ILjava/lang/Object;)V
+	public static final fun TextArea (Lcrow/runtime/TextState;Lcrow/ui/Modifier;Ljava/lang/String;IIZLjava/lang/String;Lcrow/ui/KeyboardOptions;Lkotlin/jvm/functions/Function1;Lcrow/style/Interaction;Lcrow/signals/BooleanProp;Lcrow/signals/Prop;Lcrow/runtime/UiScope;)V
+	public static final fun TextArea (Lcrow/signals/Signal;Lcrow/ui/Modifier;Ljava/lang/String;IIZLjava/lang/String;Lcrow/ui/KeyboardOptions;Lkotlin/jvm/functions/Function1;Lcrow/style/Interaction;Lcrow/signals/BooleanProp;Lcrow/signals/Prop;Lcrow/runtime/UiScope;)V
+	public static synthetic fun TextArea$default (Lcrow/runtime/TextState;Lcrow/ui/Modifier;Ljava/lang/String;IIZLjava/lang/String;Lcrow/ui/KeyboardOptions;Lkotlin/jvm/functions/Function1;Lcrow/style/Interaction;Lcrow/signals/BooleanProp;Lcrow/signals/Prop;Lcrow/runtime/UiScope;ILjava/lang/Object;)V
+	public static synthetic fun TextArea$default (Lcrow/signals/Signal;Lcrow/ui/Modifier;Ljava/lang/String;IIZLjava/lang/String;Lcrow/ui/KeyboardOptions;Lkotlin/jvm/functions/Function1;Lcrow/style/Interaction;Lcrow/signals/BooleanProp;Lcrow/signals/Prop;Lcrow/runtime/UiScope;ILjava/lang/Object;)V
+}
+
+public final class crow/lens/GesturesKt {
+	public static final fun PullToRefreshBox-HsPMcgI (ZLkotlin/jvm/functions/Function0;Lcrow/ui/Modifier;Lcrow/ui/PullToRefreshState;FLkotlin/jvm/functions/Function1;Lcrow/signals/BooleanProp;Lcrow/runtime/UiScope;)V
+	public static synthetic fun PullToRefreshBox-HsPMcgI$default (ZLkotlin/jvm/functions/Function0;Lcrow/ui/Modifier;Lcrow/ui/PullToRefreshState;FLkotlin/jvm/functions/Function1;Lcrow/signals/BooleanProp;Lcrow/runtime/UiScope;ILjava/lang/Object;)V
+	public static final fun SwipeToDismissRow (Lcrow/ui/SwipeToDismissState;Lcrow/ui/Modifier;ZZLjava/lang/String;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function3;Lkotlin/jvm/functions/Function3;Lkotlin/jvm/functions/Function1;Lcrow/runtime/UiScope;)V
+	public static synthetic fun SwipeToDismissRow$default (Lcrow/ui/SwipeToDismissState;Lcrow/ui/Modifier;ZZLjava/lang/String;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function3;Lkotlin/jvm/functions/Function3;Lkotlin/jvm/functions/Function1;Lcrow/runtime/UiScope;ILjava/lang/Object;)V
+}
+
+public final class crow/lens/Lens {
+	public static final field INSTANCE Lcrow/lens/Lens;
+	public final fun getColors ()Lcrow/lens/LensColors;
+	public final fun getGlass ()Lcrow/lens/LensGlassStyles;
+	public final fun getTypography ()Lcrow/lens/LensTypography;
+}
+
+public final class crow/lens/LensColors {
+	public static final field Blue I
+	public static final field Companion Lcrow/lens/LensColors$Companion;
+	public static final field Indigo I
+	public static final field Mint I
+	public static final field Pink I
+	public static final field Purple I
+	public static final field Slate I
+	public static final field Teal I
+	public static final field Zinc I
+	public final fun getAccent ()I
+	public final fun getBackground ()I
+	public final fun getBorder ()I
+	public final fun getCard ()I
+	public final fun getDark ()Z
+	public final fun getDestructive ()I
+	public final fun getFill ()I
+	public final fun getForeground ()I
+	public final fun getGray ()I
+	public final fun getGreen ()I
+	public final fun getGroupedBackground ()I
+	public final fun getLabel ()I
+	public final fun getMuted ()I
+	public final fun getMutedForeground ()I
+	public final fun getOnAccent ()I
+	public final fun getOrange ()I
+	public final fun getPrimary ()I
+	public final fun getPrimaryForeground ()I
+	public final fun getQuaternaryLabel ()I
+	public final fun getRed ()I
+	public final fun getRing ()I
+	public final fun getSecondary ()I
+	public final fun getSecondaryBackground ()I
+	public final fun getSecondaryFill ()I
+	public final fun getSecondaryForeground ()I
+	public final fun getSecondaryGroupedBackground ()I
+	public final fun getSecondaryLabel ()I
+	public final fun getSeparator ()I
+	public final fun getTertiaryBackground ()I
+	public final fun getTertiaryFill ()I
+	public final fun getTertiaryLabel ()I
+}
+
+public final class crow/lens/LensColors$Companion {
+	public final fun fromSeed (I)I
+}
+
+public final class crow/lens/LensGlass {
+	public static final field INSTANCE Lcrow/lens/LensGlass;
+	public final fun getChrome ()Lcrow/ui/GlassStyle;
+	public final fun getControl ()Lcrow/ui/GlassStyle;
+	public final fun getLens ()Lcrow/ui/GlassStyle;
+	public final fun getPanel ()Lcrow/ui/GlassStyle;
+	public final fun getPanelDark ()Lcrow/ui/GlassStyle;
+	public final fun prominent (I)Lcrow/ui/GlassStyle;
+}
+
+public final class crow/lens/LensGlassAppearance : java/lang/Enum {
+	public static final field Clear Lcrow/lens/LensGlassAppearance;
+	public static final field Frosted Lcrow/lens/LensGlassAppearance;
+	public static final field Liquid Lcrow/lens/LensGlassAppearance;
+	public static fun getEntries ()Lkotlin/enums/EnumEntries;
+	public static fun valueOf (Ljava/lang/String;)Lcrow/lens/LensGlassAppearance;
+	public static fun values ()[Lcrow/lens/LensGlassAppearance;
+}
+
+public final class crow/lens/LensGlassStyles {
+	public final fun getAppearance ()Lcrow/lens/LensGlassAppearance;
+	public final fun getChrome ()Lcrow/ui/GlassStyle;
+	public final fun getControl ()Lcrow/ui/GlassStyle;
+}
+
+public final class crow/lens/LensMotion {
+	public static final field INSTANCE Lcrow/lens/LensMotion;
+	public final fun getBouncy ()Lcrow/motion/Spring;
+	public final fun getSmooth ()Lcrow/motion/Spring;
+	public final fun getSnappy ()Lcrow/motion/Spring;
+}
+
+public final class crow/lens/LensRadius {
+	public static final field INSTANCE Lcrow/lens/LensRadius;
+	public final fun concentric-PSxqtVc (FF)F
+	public final fun getLg-r2nrmko ()F
+	public final fun getMd-r2nrmko ()F
+	public final fun getSm-r2nrmko ()F
+	public final fun getXl-r2nrmko ()F
+	public final fun getXxl-r2nrmko ()F
+}
+
+public final class crow/lens/LensTransitions {
+	public static final field INSTANCE Lcrow/lens/LensTransitions;
+	public final fun cardStack (I)Lcrow/ui/SpatialNavTransition;
+	public static synthetic fun cardStack$default (Lcrow/lens/LensTransitions;IILjava/lang/Object;)Lcrow/ui/SpatialNavTransition;
+	public final fun depthZoom ()Lcrow/ui/SpatialNavTransition;
+	public final fun slide ()Lcrow/ui/SpatialNavTransition;
+}
+
+public final class crow/lens/LensTypography {
+	public fun <init> ()V
+	public fun <init> (Lcrow/ui/TextStyle;Lcrow/ui/TextStyle;Lcrow/ui/TextStyle;Lcrow/ui/TextStyle;Lcrow/ui/TextStyle;Lcrow/ui/TextStyle;Lcrow/ui/TextStyle;Lcrow/ui/TextStyle;Lcrow/ui/TextStyle;Lcrow/ui/TextStyle;Lcrow/ui/TextStyle;)V
+	public synthetic fun <init> (Lcrow/ui/TextStyle;Lcrow/ui/TextStyle;Lcrow/ui/TextStyle;Lcrow/ui/TextStyle;Lcrow/ui/TextStyle;Lcrow/ui/TextStyle;Lcrow/ui/TextStyle;Lcrow/ui/TextStyle;Lcrow/ui/TextStyle;Lcrow/ui/TextStyle;Lcrow/ui/TextStyle;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun getBody ()Lcrow/ui/TextStyle;
+	public final fun getCallout ()Lcrow/ui/TextStyle;
+	public final fun getCaption1 ()Lcrow/ui/TextStyle;
+	public final fun getCaption2 ()Lcrow/ui/TextStyle;
+	public final fun getFootnote ()Lcrow/ui/TextStyle;
+	public final fun getHeadline ()Lcrow/ui/TextStyle;
+	public final fun getLargeTitle ()Lcrow/ui/TextStyle;
+	public final fun getSubheadline ()Lcrow/ui/TextStyle;
+	public final fun getTitle1 ()Lcrow/ui/TextStyle;
+	public final fun getTitle2 ()Lcrow/ui/TextStyle;
+	public final fun getTitle3 ()Lcrow/ui/TextStyle;
+}
+
+public final class crow/lens/NavigationKt {
+	public static final fun LensScaffold (Lcrow/ui/Modifier;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function3;Lcrow/runtime/UiScope;)V
+	public static synthetic fun LensScaffold$default (Lcrow/ui/Modifier;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function3;Lcrow/runtime/UiScope;ILjava/lang/Object;)V
+	public static final fun NavigationBar (Ljava/lang/String;Lcrow/ui/Modifier;ZLkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;Lcrow/ui/ScrollBehavior;Lcrow/signals/Prop;Lcrow/runtime/UiScope;)V
+	public static synthetic fun NavigationBar$default (Ljava/lang/String;Lcrow/ui/Modifier;ZLkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;Lcrow/ui/ScrollBehavior;Lcrow/signals/Prop;Lcrow/runtime/UiScope;ILjava/lang/Object;)V
+	public static final fun Sheet (Lcrow/ui/SheetState;Lkotlin/jvm/functions/Function0;ZLkotlin/jvm/functions/Function1;Lcrow/runtime/UiScope;)V
+	public static synthetic fun Sheet$default (Lcrow/ui/SheetState;Lkotlin/jvm/functions/Function0;ZLkotlin/jvm/functions/Function1;Lcrow/runtime/UiScope;ILjava/lang/Object;)V
+}
+
+public final class crow/lens/OverlaysKt {
+	public static final fun AlertDialog (ZLkotlin/jvm/functions/Function0;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Lkotlin/jvm/functions/Function0;Ljava/lang/String;ZLcrow/signals/BooleanProp;Lcrow/signals/Prop;Lcrow/signals/Prop;Lcrow/signals/Prop;Lcrow/runtime/UiScope;)V
+	public static synthetic fun AlertDialog$default (ZLkotlin/jvm/functions/Function0;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Lkotlin/jvm/functions/Function0;Ljava/lang/String;ZLcrow/signals/BooleanProp;Lcrow/signals/Prop;Lcrow/signals/Prop;Lcrow/signals/Prop;Lcrow/runtime/UiScope;ILjava/lang/Object;)V
+	public static final fun Balloon-Zzr-CC0 (Lcrow/ui/BalloonState;Lcrow/ui/AnchorRef;Lcrow/ui/PopupSide;ZLkotlin/time/Duration;Lkotlin/jvm/functions/Function1;Lcrow/runtime/UiScope;)V
+	public static synthetic fun Balloon-Zzr-CC0$default (Lcrow/ui/BalloonState;Lcrow/ui/AnchorRef;Lcrow/ui/PopupSide;ZLkotlin/time/Duration;Lkotlin/jvm/functions/Function1;Lcrow/runtime/UiScope;ILjava/lang/Object;)V
+	public static final fun Menu (ZLcrow/ui/AnchorRef;Lkotlin/jvm/functions/Function0;Lcrow/ui/PopupAlignment;Lkotlin/jvm/functions/Function1;Lcrow/signals/BooleanProp;Lcrow/runtime/UiScope;)V
+	public static synthetic fun Menu$default (ZLcrow/ui/AnchorRef;Lkotlin/jvm/functions/Function0;Lcrow/ui/PopupAlignment;Lkotlin/jvm/functions/Function1;Lcrow/signals/BooleanProp;Lcrow/runtime/UiScope;ILjava/lang/Object;)V
+	public static final fun MenuDivider (Lcrow/runtime/UiScope;)V
+	public static final fun MenuItem (Ljava/lang/String;Lkotlin/jvm/functions/Function0;Lcrow/ui/Symbol;ZLcrow/ui/Modifier;ZLcrow/style/Interaction;Lcrow/signals/Prop;Lcrow/signals/BooleanProp;Lcrow/signals/BooleanProp;Lcrow/runtime/UiScope;)V
+	public static synthetic fun MenuItem$default (Ljava/lang/String;Lkotlin/jvm/functions/Function0;Lcrow/ui/Symbol;ZLcrow/ui/Modifier;ZLcrow/style/Interaction;Lcrow/signals/Prop;Lcrow/signals/BooleanProp;Lcrow/signals/BooleanProp;Lcrow/runtime/UiScope;ILjava/lang/Object;)V
+}
+
+public final class crow/lens/PopoverKt {
+	public static final fun Popover-W-Wq3fQ (ZLkotlin/jvm/functions/Function0;Lcrow/ui/AnchorRef;Lcrow/ui/Modifier;Lcrow/ui/PopupSide;Lcrow/ui/PopupAlignment;FZLkotlin/jvm/functions/Function1;Lcrow/signals/BooleanProp;Lcrow/runtime/UiScope;)V
+	public static synthetic fun Popover-W-Wq3fQ$default (ZLkotlin/jvm/functions/Function0;Lcrow/ui/AnchorRef;Lcrow/ui/Modifier;Lcrow/ui/PopupSide;Lcrow/ui/PopupAlignment;FZLkotlin/jvm/functions/Function1;Lcrow/signals/BooleanProp;Lcrow/runtime/UiScope;ILjava/lang/Object;)V
+}
+
+public final class crow/lens/SkeletonKt {
+	public static final fun Skeleton (Lcrow/ui/Modifier;Lcrow/ui/Shape;ILcrow/signals/IntProp;Lcrow/runtime/UiScope;)V
+	public static synthetic fun Skeleton$default (Lcrow/ui/Modifier;Lcrow/ui/Shape;ILcrow/signals/IntProp;Lcrow/runtime/UiScope;ILjava/lang/Object;)V
+}
+
+public final class crow/lens/TabItem {
+	public fun <init> (Ljava/lang/String;Lcrow/ui/Symbol;)V
+	public final fun getIcon ()Lcrow/ui/Symbol;
+	public final fun getLabel ()Ljava/lang/String;
+}
+
+public final class crow/lens/TabsKt {
+	public static final fun TabContent (Ljava/lang/String;Lcrow/ui/Modifier;Lkotlin/jvm/functions/Function1;Lcrow/runtime/UiScope;)V
+	public static synthetic fun TabContent$default (Ljava/lang/String;Lcrow/ui/Modifier;Lkotlin/jvm/functions/Function1;Lcrow/runtime/UiScope;ILjava/lang/Object;)V
+	public static final fun TabList (Lcrow/ui/Modifier;ZLkotlin/jvm/functions/Function1;Lcrow/runtime/UiScope;)V
+	public static synthetic fun TabList$default (Lcrow/ui/Modifier;ZLkotlin/jvm/functions/Function1;Lcrow/runtime/UiScope;ILjava/lang/Object;)V
+	public static final fun TabTrigger (Ljava/lang/String;Lcrow/ui/Modifier;ZLcrow/style/Interaction;Lkotlin/jvm/functions/Function1;Lcrow/signals/BooleanProp;Lcrow/runtime/UiScope;)V
+	public static final fun TabTrigger (Ljava/lang/String;Ljava/lang/String;Lcrow/ui/Modifier;ZLcrow/style/Interaction;Lcrow/signals/Prop;Lcrow/signals/BooleanProp;Lcrow/runtime/UiScope;)V
+	public static synthetic fun TabTrigger$default (Ljava/lang/String;Lcrow/ui/Modifier;ZLcrow/style/Interaction;Lkotlin/jvm/functions/Function1;Lcrow/signals/BooleanProp;Lcrow/runtime/UiScope;ILjava/lang/Object;)V
+	public static synthetic fun TabTrigger$default (Ljava/lang/String;Ljava/lang/String;Lcrow/ui/Modifier;ZLcrow/style/Interaction;Lcrow/signals/Prop;Lcrow/signals/BooleanProp;Lcrow/runtime/UiScope;ILjava/lang/Object;)V
+	public static final fun Tabs (Lcrow/ui/SelectionGroupState;Lcrow/ui/Modifier;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;Lcrow/runtime/UiScope;)V
+	public static final fun Tabs (Ljava/lang/String;Lcrow/ui/Modifier;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;Lcrow/runtime/UiScope;)V
+	public static synthetic fun Tabs$default (Lcrow/ui/SelectionGroupState;Lcrow/ui/Modifier;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;Lcrow/runtime/UiScope;ILjava/lang/Object;)V
+	public static synthetic fun Tabs$default (Ljava/lang/String;Lcrow/ui/Modifier;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;Lcrow/runtime/UiScope;ILjava/lang/Object;)V
+}
+
+public final class crow/lens/ThemeKt {
+	public static final fun LensTheme (ZILcrow/lens/LensTypography;Lcrow/lens/LensGlassAppearance;Lkotlin/jvm/functions/Function1;Lcrow/signals/BooleanProp;Lcrow/signals/IntProp;Lcrow/signals/Prop;Lcrow/signals/Prop;Lcrow/runtime/UiScope;)V
+	public static synthetic fun LensTheme$default (ZILcrow/lens/LensTypography;Lcrow/lens/LensGlassAppearance;Lkotlin/jvm/functions/Function1;Lcrow/signals/BooleanProp;Lcrow/signals/IntProp;Lcrow/signals/Prop;Lcrow/signals/Prop;Lcrow/runtime/UiScope;ILjava/lang/Object;)V
+}
+
+public final class crow/lens/ToastAction {
+	public fun <init> (Ljava/lang/String;Lkotlin/jvm/functions/Function0;)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun component2 ()Lkotlin/jvm/functions/Function0;
+	public final fun copy (Ljava/lang/String;Lkotlin/jvm/functions/Function0;)Lcrow/lens/ToastAction;
+	public static synthetic fun copy$default (Lcrow/lens/ToastAction;Ljava/lang/String;Lkotlin/jvm/functions/Function0;ILjava/lang/Object;)Lcrow/lens/ToastAction;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getLabel ()Ljava/lang/String;
+	public final fun getOnClick ()Lkotlin/jvm/functions/Function0;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class crow/lens/ToastEntry {
+	public final fun getAction ()Lcrow/lens/ToastAction;
+	public final fun getDescription ()Ljava/lang/String;
+	public final fun getId ()J
+	public final fun getMessage ()Ljava/lang/String;
+	public final fun getVariant ()Lcrow/lens/ToastVariant;
+}
+
+public final class crow/lens/ToastPosition : java/lang/Enum {
+	public static final field Bottom Lcrow/lens/ToastPosition;
+	public static final field Top Lcrow/lens/ToastPosition;
+	public static fun getEntries ()Lkotlin/enums/EnumEntries;
+	public static fun valueOf (Ljava/lang/String;)Lcrow/lens/ToastPosition;
+	public static fun values ()[Lcrow/lens/ToastPosition;
+}
+
+public final class crow/lens/ToastVariant : java/lang/Enum {
+	public static final field Default Lcrow/lens/ToastVariant;
+	public static final field Error Lcrow/lens/ToastVariant;
+	public static final field Loading Lcrow/lens/ToastVariant;
+	public static final field Success Lcrow/lens/ToastVariant;
+	public static fun getEntries ()Lkotlin/enums/EnumEntries;
+	public static fun valueOf (Ljava/lang/String;)Lcrow/lens/ToastVariant;
+	public static fun values ()[Lcrow/lens/ToastVariant;
+}
+
+public final class crow/lens/ToasterDefaults {
+	public static final field INSTANCE Lcrow/lens/ToasterDefaults;
+	public static final field MaxVisible I
+	public final fun getDefaultDuration-UwyO8pc ()J
+}
+
+public final class crow/lens/ToasterState : java/lang/AutoCloseable {
+	public fun <init> ()V
+	public fun <init> (ILkotlin/jvm/functions/Function2;Lkotlin/jvm/functions/Function0;Lkotlin/jvm/functions/Function2;)V
+	public synthetic fun <init> (ILkotlin/jvm/functions/Function2;Lkotlin/jvm/functions/Function0;Lkotlin/jvm/functions/Function2;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public fun close ()V
+	public final fun dismiss (J)V
+	public final fun dismissAll ()V
+	public final fun error-Wn2Vu4Y (Ljava/lang/String;Ljava/lang/String;Lcrow/lens/ToastAction;J)J
+	public static synthetic fun error-Wn2Vu4Y$default (Lcrow/lens/ToasterState;Ljava/lang/String;Ljava/lang/String;Lcrow/lens/ToastAction;JILjava/lang/Object;)J
+	public final fun getMaxVisible ()I
+	public final fun getTimeoutScaler ()Lkotlin/jvm/functions/Function2;
+	public final fun getToasts ()Ljava/util/List;
+	public final fun getVisibleToasts ()Ljava/util/List;
+	public final fun isPaused ()Z
+	public final fun promise-17CK4j0 (Lkotlin/jvm/functions/Function1;Ljava/lang/String;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;Ljava/lang/String;J)J
+	public final fun promise-17CK4j0 (Lkotlinx/coroutines/Deferred;Ljava/lang/String;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;Ljava/lang/String;J)J
+	public static synthetic fun promise-17CK4j0$default (Lcrow/lens/ToasterState;Lkotlin/jvm/functions/Function1;Ljava/lang/String;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;Ljava/lang/String;JILjava/lang/Object;)J
+	public static synthetic fun promise-17CK4j0$default (Lcrow/lens/ToasterState;Lkotlinx/coroutines/Deferred;Ljava/lang/String;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;Ljava/lang/String;JILjava/lang/Object;)J
+	public final fun setPaused (Z)V
+	public final fun setTimeoutScaler (Lkotlin/jvm/functions/Function2;)V
+	public final fun success-Wn2Vu4Y (Ljava/lang/String;Ljava/lang/String;Lcrow/lens/ToastAction;J)J
+	public static synthetic fun success-Wn2Vu4Y$default (Lcrow/lens/ToasterState;Ljava/lang/String;Ljava/lang/String;Lcrow/lens/ToastAction;JILjava/lang/Object;)J
+	public final fun toast-Wn2Vu4Y (Ljava/lang/String;Ljava/lang/String;Lcrow/lens/ToastAction;J)J
+	public static synthetic fun toast-Wn2Vu4Y$default (Lcrow/lens/ToasterState;Ljava/lang/String;Ljava/lang/String;Lcrow/lens/ToastAction;JILjava/lang/Object;)J
+}
+
+public final class crow/lens/ToastsKt {
+	public static final fun Toaster (Lcrow/lens/ToasterState;Lcrow/lens/ToastPosition;Lcrow/ui/Modifier;Lcrow/runtime/UiScope;)V
+	public static synthetic fun Toaster$default (Lcrow/lens/ToasterState;Lcrow/lens/ToastPosition;Lcrow/ui/Modifier;Lcrow/runtime/UiScope;ILjava/lang/Object;)V
+}
+

@@ -1,0 +1,291 @@
+public final class crow/guide/EventWindow {
+	public final fun countWithin-LRDsOJo (J)I
+	public final fun getCount ()I
+	public final fun getLastAtMs ()J
+}
+
+public final class crow/guide/FileTipStore : crow/guide/TipStore {
+	public fun <init> (Ljava/io/File;)V
+	public fun load ()Lcrow/guide/TipSnapshot;
+	public fun save (Lcrow/guide/TipSnapshot;)V
+}
+
+public final class crow/guide/InMemoryTipStore : crow/guide/TipStore {
+	public fun <init> ()V
+	public fun <init> (Lcrow/guide/TipSnapshot;)V
+	public synthetic fun <init> (Lcrow/guide/TipSnapshot;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public fun load ()Lcrow/guide/TipSnapshot;
+	public fun save (Lcrow/guide/TipSnapshot;)V
+}
+
+public final class crow/guide/InlineTipScope {
+	public final fun dismiss (Lcrow/guide/InvalidationReason;)V
+	public static synthetic fun dismiss$default (Lcrow/guide/InlineTipScope;Lcrow/guide/InvalidationReason;ILjava/lang/Object;)V
+	public final fun getTip ()Lcrow/guide/Tip;
+}
+
+public final class crow/guide/InvalidationReason : java/lang/Enum {
+	public static final field ActionPerformed Lcrow/guide/InvalidationReason;
+	public static final field Dismissed Lcrow/guide/InvalidationReason;
+	public static final field Expired Lcrow/guide/InvalidationReason;
+	public static final field Programmatic Lcrow/guide/InvalidationReason;
+	public static fun getEntries ()Lkotlin/enums/EnumEntries;
+	public static fun valueOf (Ljava/lang/String;)Lcrow/guide/InvalidationReason;
+	public static fun values ()[Lcrow/guide/InvalidationReason;
+}
+
+public final class crow/guide/StepSkipReason : java/lang/Enum {
+	public static final field PrepareFailed Lcrow/guide/StepSkipReason;
+	public static final field RouteUnavailable Lcrow/guide/StepSkipReason;
+	public static final field TargetMissingTimeout Lcrow/guide/StepSkipReason;
+	public static fun getEntries ()Lkotlin/enums/EnumEntries;
+	public static fun valueOf (Ljava/lang/String;)Lcrow/guide/StepSkipReason;
+	public static fun values ()[Lcrow/guide/StepSkipReason;
+}
+
+public class crow/guide/Tip {
+	public fun <init> (Ljava/lang/String;ILjava/util/List;)V
+	public synthetic fun <init> (Ljava/lang/String;ILjava/util/List;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getId ()Ljava/lang/String;
+	public final fun getPriority ()I
+	public fun getRules ()Ljava/util/List;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class crow/guide/TipCenter {
+	public fun <init> ()V
+	public fun <init> (Lcrow/guide/TipStore;Lkotlin/jvm/functions/Function0;Lkotlin/jvm/functions/Function0;IJJLcrow/guide/TipOverride;)V
+	public synthetic fun <init> (Lcrow/guide/TipStore;Lkotlin/jvm/functions/Function0;Lkotlin/jvm/functions/Function0;IJJLcrow/guide/TipOverride;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun eventCount-6Au4x4Y (Lcrow/guide/TipEvent;Lkotlin/time/Duration;)I
+	public static synthetic fun eventCount-6Au4x4Y$default (Lcrow/guide/TipCenter;Lcrow/guide/TipEvent;Lkotlin/time/Duration;ILjava/lang/Object;)I
+	public final fun getMaxTipsPerSession ()I
+	public final fun getMinIntervalMs ()J
+	public final fun getOverrideMode ()Lcrow/guide/TipOverride;
+	public final fun getQuietWindowMs ()J
+	public final fun invalidate (Lcrow/guide/Tip;Lcrow/guide/InvalidationReason;)V
+	public static synthetic fun invalidate$default (Lcrow/guide/TipCenter;Lcrow/guide/Tip;Lcrow/guide/InvalidationReason;ILjava/lang/Object;)V
+	public final fun isEligible (Lcrow/guide/Tip;)Z
+	public final fun isQuiet (J)Z
+	public final fun markDisplayed (Lcrow/guide/Tip;)V
+	public final fun record (Lcrow/guide/TipEvent;)V
+	public final fun remainingQuietMs (J)J
+	public final fun reset ()V
+	public final fun setOverrideMode (Lcrow/guide/TipOverride;)V
+	public final fun shouldShow (Lcrow/guide/Tip;)Z
+	public final fun tipRecord (Lcrow/guide/Tip;)Lcrow/guide/TipRecord;
+	public final fun tourRecord (Ljava/lang/String;)Lcrow/guide/TourRecord;
+}
+
+public final class crow/guide/TipEvent {
+	public fun <init> (Ljava/lang/String;)V
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getId ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class crow/guide/TipOverride : java/lang/Enum {
+	public static final field HideAll Lcrow/guide/TipOverride;
+	public static final field None Lcrow/guide/TipOverride;
+	public static final field ShowAll Lcrow/guide/TipOverride;
+	public static fun getEntries ()Lkotlin/enums/EnumEntries;
+	public static fun valueOf (Ljava/lang/String;)Lcrow/guide/TipOverride;
+	public static fun values ()[Lcrow/guide/TipOverride;
+}
+
+public final class crow/guide/TipRecord {
+	public fun <init> ()V
+	public fun <init> (IJLcrow/guide/InvalidationReason;)V
+	public synthetic fun <init> (IJLcrow/guide/InvalidationReason;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()I
+	public final fun component2 ()J
+	public final fun component3 ()Lcrow/guide/InvalidationReason;
+	public final fun copy (IJLcrow/guide/InvalidationReason;)Lcrow/guide/TipRecord;
+	public static synthetic fun copy$default (Lcrow/guide/TipRecord;IJLcrow/guide/InvalidationReason;ILjava/lang/Object;)Lcrow/guide/TipRecord;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getDisplayCount ()I
+	public final fun getInvalidatedReason ()Lcrow/guide/InvalidationReason;
+	public final fun getLastDisplayedAtMs ()J
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public abstract class crow/guide/TipRule {
+}
+
+public final class crow/guide/TipRule$EventRule : crow/guide/TipRule {
+	public fun <init> (Lcrow/guide/TipEvent;Lkotlin/jvm/functions/Function1;)V
+	public final fun getEvent ()Lcrow/guide/TipEvent;
+	public final fun getPredicate ()Lkotlin/jvm/functions/Function1;
+}
+
+public final class crow/guide/TipRule$MaxDisplays : crow/guide/TipRule {
+	public fun <init> (I)V
+	public final fun getMax ()I
+}
+
+public final class crow/guide/TipRule$NotBefore : crow/guide/TipRule {
+	public synthetic fun <init> (JZILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public synthetic fun <init> (JZLkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun getDelay-UwyO8pc ()J
+	public final fun getSinceInstall ()Z
+}
+
+public final class crow/guide/TipRule$StateRule : crow/guide/TipRule {
+	public fun <init> (Lkotlin/jvm/functions/Function0;)V
+	public final fun getPredicate ()Lkotlin/jvm/functions/Function0;
+}
+
+public final class crow/guide/TipRuleBuilder {
+	public final fun event (Lcrow/guide/TipEvent;Lkotlin/jvm/functions/Function1;)V
+	public final fun maxDisplays (I)V
+	public final fun notBefore-VtjQ1oo (JZ)V
+	public static synthetic fun notBefore-VtjQ1oo$default (Lcrow/guide/TipRuleBuilder;JZILjava/lang/Object;)V
+	public final fun state (Lkotlin/jvm/functions/Function0;)V
+}
+
+public final class crow/guide/TipSnapshot {
+	public fun <init> ()V
+	public fun <init> (JLjava/util/Map;Ljava/util/Map;Ljava/util/Map;)V
+	public synthetic fun <init> (JLjava/util/Map;Ljava/util/Map;Ljava/util/Map;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()J
+	public final fun component2 ()Ljava/util/Map;
+	public final fun component3 ()Ljava/util/Map;
+	public final fun component4 ()Ljava/util/Map;
+	public final fun copy (JLjava/util/Map;Ljava/util/Map;Ljava/util/Map;)Lcrow/guide/TipSnapshot;
+	public static synthetic fun copy$default (Lcrow/guide/TipSnapshot;JLjava/util/Map;Ljava/util/Map;Ljava/util/Map;ILjava/lang/Object;)Lcrow/guide/TipSnapshot;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getEvents ()Ljava/util/Map;
+	public final fun getInstallTimeMs ()J
+	public final fun getTips ()Ljava/util/Map;
+	public final fun getTours ()Ljava/util/Map;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public abstract interface class crow/guide/TipStore {
+	public abstract fun load ()Lcrow/guide/TipSnapshot;
+	public abstract fun save (Lcrow/guide/TipSnapshot;)V
+}
+
+public final class crow/guide/TipUiKt {
+	public static final fun InlineTip (Lcrow/guide/Tip;Lcrow/guide/TipCenter;Lkotlin/jvm/functions/Function2;Lcrow/runtime/UiScope;)V
+	public static synthetic fun InlineTip$default (Lcrow/guide/Tip;Lcrow/guide/TipCenter;Lkotlin/jvm/functions/Function2;Lcrow/runtime/UiScope;ILjava/lang/Object;)V
+	public static final fun TipBalloon-hzkVfUg (Lcrow/guide/Tip;Lcrow/ui/AnchorRef;Lcrow/guide/TipCenter;Lcrow/ui/PopupSide;Lcrow/ui/PopupAlignment;Lcrow/ui/BalloonArrow;FFLkotlin/time/Duration;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function2;Lcrow/runtime/UiScope;)V
+	public static synthetic fun TipBalloon-hzkVfUg$default (Lcrow/guide/Tip;Lcrow/ui/AnchorRef;Lcrow/guide/TipCenter;Lcrow/ui/PopupSide;Lcrow/ui/PopupAlignment;Lcrow/ui/BalloonArrow;FFLkotlin/time/Duration;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function2;Lcrow/runtime/UiScope;ILjava/lang/Object;)V
+}
+
+public final class crow/guide/TipsKt {
+	public static final fun getLocalTipCenter ()Lcrow/signals/Context;
+	public static final fun tipRules (Lkotlin/jvm/functions/Function1;)Ljava/util/List;
+}
+
+public final class crow/guide/Tour {
+	public fun <init> (Ljava/lang/String;Ljava/util/List;Ljava/util/List;)V
+	public synthetic fun <init> (Ljava/lang/String;Ljava/util/List;Ljava/util/List;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun getId ()Ljava/lang/String;
+	public final fun getRules ()Ljava/util/List;
+	public final fun getSteps ()Ljava/util/List;
+}
+
+public final class crow/guide/TourBuilder {
+	public final fun step-d46An8s (Ljava/lang/Object;Ljava/lang/String;Ljava/lang/String;Lcrow/ui/SpotlightShape;FFLcrow/ui/PopupSide;Lcrow/ui/PopupAlignment;Lcrow/guide/TourInteraction;Lcrow/router/Route;Lkotlin/jvm/functions/Function1;J)V
+	public static synthetic fun step-d46An8s$default (Lcrow/guide/TourBuilder;Ljava/lang/Object;Ljava/lang/String;Ljava/lang/String;Lcrow/ui/SpotlightShape;FFLcrow/ui/PopupSide;Lcrow/ui/PopupAlignment;Lcrow/guide/TourInteraction;Lcrow/router/Route;Lkotlin/jvm/functions/Function1;JILjava/lang/Object;)V
+}
+
+public final class crow/guide/TourCardScope {
+	public final fun getHasNext ()Z
+	public final fun getHasPrevious ()Z
+	public final fun getIndex ()I
+	public final fun getNext ()Lkotlin/jvm/functions/Function0;
+	public final fun getPrevious ()Lkotlin/jvm/functions/Function0;
+	public final fun getSkip ()Lkotlin/jvm/functions/Function0;
+	public final fun getStep ()Lcrow/guide/TourStep;
+	public final fun getTotalSteps ()I
+}
+
+public final class crow/guide/TourController {
+	public fun <init> (Lcrow/guide/Tour;Lcrow/guide/TipCenter;Lcrow/router/Router;Lkotlin/jvm/functions/Function0;Lkotlinx/coroutines/CoroutineDispatcher;JLkotlin/jvm/functions/Function2;Lkotlin/jvm/functions/Function3;Lkotlin/jvm/functions/Function0;Lkotlin/jvm/functions/Function1;)V
+	public synthetic fun <init> (Lcrow/guide/Tour;Lcrow/guide/TipCenter;Lcrow/router/Router;Lkotlin/jvm/functions/Function0;Lkotlinx/coroutines/CoroutineDispatcher;JLkotlin/jvm/functions/Function2;Lkotlin/jvm/functions/Function3;Lkotlin/jvm/functions/Function0;Lkotlin/jvm/functions/Function1;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun anchorFor (Ljava/lang/Object;)Lcrow/ui/AnchorRef;
+	public final fun dispose ()V
+	public final fun finish ()V
+	public final fun getCurrentAnchor ()Lcrow/ui/AnchorRef;
+	public final fun getCurrentStep ()Lcrow/guide/TourStep;
+	public final fun getCurrentStepIndex ()I
+	public final fun getHasNext ()Z
+	public final fun getHasPrevious ()Z
+	public final fun getOnFinish ()Lkotlin/jvm/functions/Function0;
+	public final fun getOnSkip ()Lkotlin/jvm/functions/Function1;
+	public final fun getOnStep ()Lkotlin/jvm/functions/Function2;
+	public final fun getOnStepSkipped ()Lkotlin/jvm/functions/Function3;
+	public final fun getProgressFraction ()F
+	public final fun getTour ()Lcrow/guide/Tour;
+	public final fun isRunning ()Z
+	public final fun isStepReady ()Z
+	public final fun next ()V
+	public final fun previous ()V
+	public final fun resume ()Z
+	public final fun setOnFinish (Lkotlin/jvm/functions/Function0;)V
+	public final fun setOnSkip (Lkotlin/jvm/functions/Function1;)V
+	public final fun setOnStep (Lkotlin/jvm/functions/Function2;)V
+	public final fun setOnStepSkipped (Lkotlin/jvm/functions/Function3;)V
+	public final fun skip ()V
+	public final fun start (I)V
+	public static synthetic fun start$default (Lcrow/guide/TourController;IILjava/lang/Object;)V
+	public final fun startIfNeeded ()Z
+}
+
+public final class crow/guide/TourInteraction : java/lang/Enum {
+	public static final field AdvanceOnTarget Lcrow/guide/TourInteraction;
+	public static final field Block Lcrow/guide/TourInteraction;
+	public static final field PassThrough Lcrow/guide/TourInteraction;
+	public static fun getEntries ()Lkotlin/enums/EnumEntries;
+	public static fun valueOf (Ljava/lang/String;)Lcrow/guide/TourInteraction;
+	public static fun values ()[Lcrow/guide/TourInteraction;
+}
+
+public final class crow/guide/TourKt {
+	public static final fun TourHost (Lcrow/guide/TourController;ILkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function2;Lcrow/runtime/UiScope;)V
+	public static synthetic fun TourHost$default (Lcrow/guide/TourController;ILkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function2;Lcrow/runtime/UiScope;ILjava/lang/Object;)V
+	public static final fun tour (Ljava/lang/String;Ljava/util/List;Lkotlin/jvm/functions/Function1;)Lcrow/guide/Tour;
+	public static synthetic fun tour$default (Ljava/lang/String;Ljava/util/List;Lkotlin/jvm/functions/Function1;ILjava/lang/Object;)Lcrow/guide/Tour;
+	public static final fun tourTarget (Lcrow/ui/Modifier;Lcrow/guide/TourController;Ljava/lang/Object;)Lcrow/ui/Modifier;
+}
+
+public final class crow/guide/TourRecord {
+	public fun <init> ()V
+	public fun <init> (ZIZ)V
+	public synthetic fun <init> (ZIZILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()Z
+	public final fun component2 ()I
+	public final fun component3 ()Z
+	public final fun copy (ZIZ)Lcrow/guide/TourRecord;
+	public static synthetic fun copy$default (Lcrow/guide/TourRecord;ZIZILjava/lang/Object;)Lcrow/guide/TourRecord;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getCompleted ()Z
+	public final fun getLastStepIndex ()I
+	public final fun getSkipped ()Z
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class crow/guide/TourStep {
+	public synthetic fun <init> (Ljava/lang/Object;Ljava/lang/String;Ljava/lang/String;Lcrow/ui/SpotlightShape;FFLcrow/ui/PopupSide;Lcrow/ui/PopupAlignment;Lcrow/guide/TourInteraction;Lcrow/router/Route;Lkotlin/jvm/functions/Function1;JILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public synthetic fun <init> (Ljava/lang/Object;Ljava/lang/String;Ljava/lang/String;Lcrow/ui/SpotlightShape;FFLcrow/ui/PopupSide;Lcrow/ui/PopupAlignment;Lcrow/guide/TourInteraction;Lcrow/router/Route;Lkotlin/jvm/functions/Function1;JLkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun getAlignment ()Lcrow/ui/PopupAlignment;
+	public final fun getBody ()Ljava/lang/String;
+	public final fun getCornerRadius-r2nrmko ()F
+	public final fun getId ()Ljava/lang/Object;
+	public final fun getInteraction ()Lcrow/guide/TourInteraction;
+	public final fun getPadding-r2nrmko ()F
+	public final fun getPrepare ()Lkotlin/jvm/functions/Function1;
+	public final fun getRoute ()Lcrow/router/Route;
+	public final fun getShape ()Lcrow/ui/SpotlightShape;
+	public final fun getSide ()Lcrow/ui/PopupSide;
+	public final fun getTargetTimeoutMs ()J
+	public final fun getTitle ()Ljava/lang/String;
+}
+

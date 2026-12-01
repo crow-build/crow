@@ -1,0 +1,26 @@
+.DS_Store
+.idea/
+*.iml
+.gradle/
+build/
+!**/src/**/build/
+local.properties
+.kotlin/
+
+# Material Symbols variable fonts: fetched by :crow-symbols:downloadSymbolFonts (checked against fonts/SHA256SUMS)
+crow-symbols/fonts/*.ttf
+
+# Release signing secrets (never committed; read by build.crow.app)
+keystore.properties
+*.keystore
+*.jks
+
+# Python bytecode (benchmark scripts)
+__pycache__/
+*.pyc
+
+# Local agent handoff notes (untracked)
+docs/agents/handoffs/
+
+# Local Wrangler / Cloudflare Workers cache
+.cloudflare/

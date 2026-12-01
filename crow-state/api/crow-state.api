@@ -1,0 +1,186 @@
+public final class crow/state/GuardScope {
+	public final fun getCurrent ()Ljava/lang/Object;
+}
+
+public final class crow/state/InvokeScope : kotlinx/coroutines/CoroutineScope {
+	public fun getCoroutineContext ()Lkotlin/coroutines/CoroutineContext;
+	public final fun getCurrent ()Ljava/lang/Object;
+}
+
+public abstract interface class crow/state/MachineClock {
+	public abstract fun nowMs ()J
+	public abstract fun schedule-VtjQ1oo (JLkotlin/jvm/functions/Function0;)Lcrow/signals/Disposable;
+}
+
+public final class crow/state/ParallelStateMachine : crow/signals/Disposable {
+	public fun dispose ()V
+	public final fun getName ()Ljava/lang/String;
+	public final fun getRegionNames ()Ljava/util/List;
+	public final fun getStates ()Lcrow/signals/Read;
+	public final fun isDisposed ()Z
+	public final fun machine (Lcrow/state/RegionKey;)Lcrow/state/StateMachine;
+	public final fun project (Lcrow/state/RegionKey;Lcrow/state/RegionKey;)Lcrow/signals/Read;
+	public final fun project (Lcrow/state/RegionKey;Lcrow/state/RegionKey;Lcrow/state/RegionKey;)Lcrow/signals/Read;
+	public final fun project (Lkotlin/jvm/functions/Function1;)Lcrow/signals/Read;
+	public final fun send (Ljava/lang/Object;)Z
+	public final fun stateOf (Lcrow/state/RegionKey;)Lcrow/signals/Read;
+	public final fun toMermaid ()Ljava/lang/String;
+}
+
+public final class crow/state/ParallelStateMachineBuilder {
+	public final fun region (Lcrow/state/RegionKey;Ljava/lang/Object;Lcrow/runtime/Saver;Lkotlin/jvm/functions/Function1;)Lcrow/state/RegionKey;
+	public final fun region (Ljava/lang/String;Ljava/lang/Object;Lcrow/runtime/Saver;Lkotlin/jvm/functions/Function1;)Lcrow/state/RegionKey;
+	public static synthetic fun region$default (Lcrow/state/ParallelStateMachineBuilder;Lcrow/state/RegionKey;Ljava/lang/Object;Lcrow/runtime/Saver;Lkotlin/jvm/functions/Function1;ILjava/lang/Object;)Lcrow/state/RegionKey;
+	public static synthetic fun region$default (Lcrow/state/ParallelStateMachineBuilder;Ljava/lang/String;Ljava/lang/Object;Lcrow/runtime/Saver;Lkotlin/jvm/functions/Function1;ILjava/lang/Object;)Lcrow/state/RegionKey;
+}
+
+public final class crow/state/ParallelStateMachineKt {
+	public static final fun parallel (Ljava/lang/String;Lcrow/state/MachineClock;Ljava/lang/String;Lkotlin/jvm/functions/Function1;)Lcrow/state/ParallelStateMachine;
+	public static synthetic fun parallel$default (Ljava/lang/String;Lcrow/state/MachineClock;Ljava/lang/String;Lkotlin/jvm/functions/Function1;ILjava/lang/Object;)Lcrow/state/ParallelStateMachine;
+	public static final fun parallelStateMachine (Ljava/lang/String;Lcrow/state/MachineClock;Ljava/lang/String;Lkotlin/jvm/functions/Function1;)Lcrow/state/ParallelStateMachine;
+	public static synthetic fun parallelStateMachine$default (Ljava/lang/String;Lcrow/state/MachineClock;Ljava/lang/String;Lkotlin/jvm/functions/Function1;ILjava/lang/Object;)Lcrow/state/ParallelStateMachine;
+}
+
+public final class crow/state/RegionKey {
+	public fun <init> (Ljava/lang/String;)V
+	public final fun getName ()Ljava/lang/String;
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class crow/state/RegionReader {
+	public final fun get (Lcrow/state/RegionKey;)Ljava/lang/Object;
+}
+
+public final class crow/state/StateBuilder {
+	public final fun after-gRj5Bb8 (JZLkotlin/reflect/KClass;Ljava/lang/String;Lkotlin/jvm/functions/Function1;)V
+	public static synthetic fun after-gRj5Bb8$default (Lcrow/state/StateBuilder;JZLkotlin/reflect/KClass;Ljava/lang/String;Lkotlin/jvm/functions/Function1;ILjava/lang/Object;)V
+	public final fun invoke (Ljava/lang/String;Lkotlin/jvm/functions/Function2;Lkotlin/jvm/functions/Function2;Lkotlin/jvm/functions/Function2;Lkotlin/reflect/KClass;Lkotlin/reflect/KClass;)V
+	public static synthetic fun invoke$default (Lcrow/state/StateBuilder;Ljava/lang/String;Lkotlin/jvm/functions/Function2;Lkotlin/jvm/functions/Function2;Lkotlin/jvm/functions/Function2;Lkotlin/reflect/KClass;Lkotlin/reflect/KClass;ILjava/lang/Object;)V
+	public final fun onClass (Lkotlin/reflect/KClass;Ljava/lang/String;Lkotlin/jvm/functions/Function2;Lkotlin/reflect/KClass;Lkotlin/jvm/functions/Function2;)V
+	public static synthetic fun onClass$default (Lcrow/state/StateBuilder;Lkotlin/reflect/KClass;Ljava/lang/String;Lkotlin/jvm/functions/Function2;Lkotlin/reflect/KClass;Lkotlin/jvm/functions/Function2;ILjava/lang/Object;)V
+	public final fun onEntry (Lkotlin/jvm/functions/Function1;)V
+	public final fun onExit (Lkotlin/jvm/functions/Function1;)V
+	public final fun registerSubstate (Lkotlin/reflect/KClass;Lkotlin/jvm/functions/Function1;)V
+}
+
+public final class crow/state/StateMachine : crow/signals/Disposable, crow/signals/Read {
+	public fun dispose ()V
+	public final fun getState ()Ljava/lang/Object;
+	public final fun getStateSignal ()Lcrow/signals/Read;
+	public fun getValue ()Ljava/lang/Object;
+	public fun invoke ()Ljava/lang/Object;
+	public final fun isDisposed ()Z
+	public fun peek ()Ljava/lang/Object;
+	public final fun send (Ljava/lang/Object;)Z
+	public final fun toMermaid ()Ljava/lang/String;
+}
+
+public final class crow/state/StateMachineBuilder {
+	public final fun registerState (Lkotlin/reflect/KClass;Lkotlin/jvm/functions/Function1;)V
+}
+
+public abstract interface annotation class crow/state/StateMachineDsl : java/lang/annotation/Annotation {
+}
+
+public final class crow/state/StateMachineKt {
+	public static final fun stateMachine (Ljava/lang/Object;Lcrow/runtime/Saver;Ljava/lang/String;Lcrow/state/MachineClock;Lkotlin/jvm/functions/Function1;)Lcrow/state/StateMachine;
+	public static synthetic fun stateMachine$default (Ljava/lang/Object;Lcrow/runtime/Saver;Ljava/lang/String;Lcrow/state/MachineClock;Lkotlin/jvm/functions/Function1;ILjava/lang/Object;)Lcrow/state/StateMachine;
+}
+
+public abstract class crow/state/StateStore : crow/signals/Disposable, java/lang/AutoCloseable {
+	public fun <init> ()V
+	public fun close ()V
+	public final fun dispatch (Ljava/lang/Object;)V
+	public fun dispose ()V
+	protected abstract fun handle (Ljava/lang/Object;)V
+	public final fun isDisposed ()Z
+	protected fun onCleared ()V
+	protected final fun timeTravel (ILcrow/state/MachineClock;Lkotlin/jvm/functions/Function1;)Lcrow/state/TimeTravelController;
+	public static synthetic fun timeTravel$default (Lcrow/state/StateStore;ILcrow/state/MachineClock;Lkotlin/jvm/functions/Function1;ILjava/lang/Object;)Lcrow/state/TimeTravelController;
+	protected final fun undoHistory (ILkotlin/jvm/functions/Function0;Lkotlin/jvm/functions/Function1;)Lcrow/state/UndoHistory;
+	public static synthetic fun undoHistory$default (Lcrow/state/StateStore;ILkotlin/jvm/functions/Function0;Lkotlin/jvm/functions/Function1;ILjava/lang/Object;)Lcrow/state/UndoHistory;
+	public final fun use (Lcrow/state/StoreMiddleware;)Lcrow/signals/Disposable;
+}
+
+public abstract interface class crow/state/StoreMiddleware {
+	public abstract fun intercept (Ljava/lang/Object;Lkotlin/jvm/functions/Function1;)V
+}
+
+public final class crow/state/SystemMachineClock : crow/state/MachineClock {
+	public static final field INSTANCE Lcrow/state/SystemMachineClock;
+	public fun nowMs ()J
+	public fun schedule-VtjQ1oo (JLkotlin/jvm/functions/Function0;)Lcrow/signals/Disposable;
+}
+
+public final class crow/state/TestMachineClock : crow/state/MachineClock {
+	public fun <init> ()V
+	public fun <init> (J)V
+	public synthetic fun <init> (JILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun advanceBy-LRDsOJo (J)V
+	public final fun advanceTo (J)V
+	public final fun getPendingCount ()I
+	public fun nowMs ()J
+	public fun schedule-VtjQ1oo (JLkotlin/jvm/functions/Function0;)Lcrow/signals/Disposable;
+}
+
+public final class crow/state/TimeTravelController {
+	public fun <init> (ILcrow/state/MachineClock;Lkotlin/jvm/functions/Function1;)V
+	public synthetic fun <init> (ILcrow/state/MachineClock;Lkotlin/jvm/functions/Function1;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun clear ()V
+	public final fun getCanStepBack ()Lcrow/signals/Read;
+	public final fun getCanStepForward ()Lcrow/signals/Read;
+	public final fun getCapacity ()I
+	public final fun getCurrentIndex ()Lcrow/signals/Read;
+	public final fun getEntries ()Lcrow/signals/Read;
+	public final fun jumpTo (I)Z
+	public final fun record (Ljava/lang/String;Ljava/lang/Object;)V
+	public final fun recordingMiddleware (Lkotlin/jvm/functions/Function0;Lkotlin/jvm/functions/Function1;)Lcrow/state/StoreMiddleware;
+	public static synthetic fun recordingMiddleware$default (Lcrow/state/TimeTravelController;Lkotlin/jvm/functions/Function0;Lkotlin/jvm/functions/Function1;ILjava/lang/Object;)Lcrow/state/StoreMiddleware;
+	public final fun stepBack ()Z
+	public final fun stepForward ()Z
+}
+
+public final class crow/state/TimeTravelEntry {
+	public fun <init> (JLjava/lang/String;Ljava/lang/Object;)V
+	public final fun component1 ()J
+	public final fun component2 ()Ljava/lang/String;
+	public final fun component3 ()Ljava/lang/Object;
+	public final fun copy (JLjava/lang/String;Ljava/lang/Object;)Lcrow/state/TimeTravelEntry;
+	public static synthetic fun copy$default (Lcrow/state/TimeTravelEntry;JLjava/lang/String;Ljava/lang/Object;ILjava/lang/Object;)Lcrow/state/TimeTravelEntry;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getLabel ()Ljava/lang/String;
+	public final fun getSnapshot ()Ljava/lang/Object;
+	public final fun getTimestampMs ()J
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class crow/state/TransitionScope {
+	public final fun getCurrent ()Ljava/lang/Object;
+	public final fun stay (Ljava/lang/Object;)V
+	public static synthetic fun stay$default (Lcrow/state/TransitionScope;Ljava/lang/Object;ILjava/lang/Object;)V
+	public final fun transitionTo (Ljava/lang/Object;)V
+}
+
+public final class crow/state/UndoHistory {
+	public fun <init> (ILkotlin/jvm/functions/Function0;Lkotlin/jvm/functions/Function1;)V
+	public synthetic fun <init> (ILkotlin/jvm/functions/Function0;Lkotlin/jvm/functions/Function1;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun clear ()V
+	public final fun getCanRedo ()Lcrow/signals/Read;
+	public final fun getCanUndo ()Lcrow/signals/Read;
+	public final fun getCapacity ()I
+	public final fun getLastRedoLabel ()Lcrow/signals/Read;
+	public final fun getLastUndoLabel ()Lcrow/signals/Read;
+	public final fun getRedoCount ()Lcrow/signals/Read;
+	public final fun getUndoCount ()Lcrow/signals/Read;
+	public final fun record (Ljava/lang/String;)V
+	public static synthetic fun record$default (Lcrow/state/UndoHistory;Ljava/lang/String;ILjava/lang/Object;)V
+	public final fun redo ()Z
+	public final fun undo ()Z
+}
+
+public final class crow/state/UndoHistoryKt {
+	public static final fun undoHistory (ILkotlin/jvm/functions/Function0;Lkotlin/jvm/functions/Function1;)Lcrow/state/UndoHistory;
+	public static synthetic fun undoHistory$default (ILkotlin/jvm/functions/Function0;Lkotlin/jvm/functions/Function1;ILjava/lang/Object;)Lcrow/state/UndoHistory;
+}
+

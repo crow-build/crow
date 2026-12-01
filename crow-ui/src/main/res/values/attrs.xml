@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Theme attributes set by Crow.Theme and read by CrowActivity for the splash handover (SPLASH.md §1). -->
+    <attr name="crowSplashBackground" format="color" />
+    <attr name="crowSplashIcon" format="reference" />
+    <attr name="crowSplashIconBackground" format="color" />
+</resources>

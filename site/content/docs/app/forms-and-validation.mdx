@@ -1,0 +1,114 @@
+---
+title: "Forms and validation"
+description: "Validate inputs with Zod-style Kotlin schemas and bind fields reactively with FormState and FieldState."
+---
+
+Validate structured Kotlin payloads, export Draft 2020-12 JSON Schema, and wire multi-field reactive forms with `crow-schema`.
+
+`crow-schema` is a pure-JVM module with zero `android.*` dependencies, so schemas and form state run in plain-JVM tests via `crow test`. Its schema-first builder API draws from Zod (see [Acknowledgments](https://github.com/crow-build/crow/blob/main/ACKNOWLEDGMENTS.md)).
+
+## Defining schemas
+
+Use `Schemas` to compose type-safe validators for strings, numbers, booleans, enums, lists, maps, objects, coerced string inputs, and discriminated unions. Every `Schema<T>` exposes `safeParse(input): ParseResult<T>`, `parse(input): T`, `refine(...)`, `nullable()`, `describe(...)`, and `toJsonSchema(): String`.
+
+```kotlin
+import crow.schema.ParseResult // hide
+import crow.schema.Schemas // hide
+data class SignUpPayload(
+    val email: String,
+    val age: Int,
+    val acceptedTerms: Boolean,
+)
+
+val SignUpSchema = Schemas.objectOf<SignUpPayload> {
+    field("email", SignUpPayload::email, Schemas.string().trim().email("Enter a valid email"))
+    field("age", SignUpPayload::age, Schemas.int().inRange(13..120, "Must be 13 or older"))
+    field("acceptedTerms", SignUpPayload::acceptedTerms, Schemas.boolean().mustBeTrue("Accept the terms"))
+}
+
+fun validateSignUp(payload: SignUpPayload): String =
+    when (val result = SignUpSchema.safeParse(payload)) {
+        is ParseResult.Success -> "Valid: ${result.value.email}"
+        is ParseResult.Failure -> result.firstError ?: "Invalid input"
+    }
+```
+
+Available builders on `Schemas`:
+
+| Builder | Common chainable rules |
+| --- | --- |
+| `Schemas.string()` | `trim()`, `lowercase()`, `nonBlank()`, `min()`, `max()`, `length()`, `email()`, `url()`, `uuid()`, `matches(regex)`, `oneOf(...)` |
+| `Schemas.int()`, `long()`, `double()` | `min()`, `max()`, `positive()`; `int()` also has `inRange()`, `nonNegative()` (`double()` rejects `NaN`/`Infinity`) |
+| `Schemas.boolean()` | `mustBeTrue(message)` |
+| `Schemas.enumOf(entries)` | `parseName(name, ignoreCase = false)` |
+| `Schemas.list(elem)` | `min()`, `max()`, `nonEmpty()`, `unique(message, keyOf)` |
+| `Schemas.map(key, value)` | `minProperties()`, `maxProperties()`, `nonEmpty()` |
+| `Schemas.coerceInt()` / `coerceDouble()` | Parse text inputs into numbers and chain `.then { it.min(1) }` |
+| `Schemas.discriminatedUnion(...)` | Validate sealed hierarchies by discriminator field |
+
+Call `SignUpSchema.toJsonSchema()` to emit a Draft 2020-12 JSON Schema string, or `schema.toSaver()` to adapt a schema into a `crow.runtime.Saver` for process-death persistence.
+
+<Callout type="info">
+`ObjectSchema.safeParse(input)` validates each field and returns `Success(input)` as passed; field-level transforms such as `trim()` apply during validation without reconstructing the data class unless you specify a `construct { ... }` block.
+</Callout>
+
+## Reactive forms with `FormState` and `FieldState`
+
+For single-field inputs, a plain `signal("")` is enough. For multi-field forms with validation modes, touched/dirty tracking, cross-field rules, or async checks, create a `FormState` and register `onCleanup { form.dispose() }` so in-flight async validators cancel when the screen unmounts.
+
+```kotlin
+import crow.runtime.Ui // hide
+import crow.schema.FormState // hide
+import crow.schema.Schemas // hide
+import crow.schema.ValidationMode // hide
+import crow.signals.onCleanup // hide
+import crow.ui.Column // hide
+import crow.ui.Modifier // hide
+import crow.ui.Text // hide
+import crow.ui.clickable // hide
+@Ui fun SignUpForm(onComplete: (email: String, password: String) -> Unit) {
+    val form = FormState(mode = ValidationMode.OnTouched)
+    onCleanup { form.dispose() }
+
+    val email = form.field(
+        name = "email",
+        initial = "",
+        schema = Schemas.string().trim().email("Enter a valid email"),
+    )
+    val password = form.field(
+        name = "password",
+        initial = "",
+        schema = Schemas.string().min(8, "Use at least 8 characters"),
+    )
+    val confirm = form.field("confirm", "", Schemas.string())
+    form.crossField("confirm", "Passwords must match") {
+        confirm.value.value == password.value.value
+    }
+
+    Column {
+        Text(email.error.value ?: "Email OK")
+        Text(confirm.error.value ?: "Password OK")
+        Text(
+            text = if (form.isSubmitting.value) "Submitting..." else "Create account",
+            modifier = Modifier.clickable {
+                form.submit {
+                    onComplete(email.value.value.trim(), password.value.value)
+                }
+            },
+        )
+    }
+}
+```
+
+### Updating fields, async validators, and server errors
+
+- **Always call `field.setValue(next)`**, not `field.value.value = next`. Direct signal writes bypass clearing `externalError` and triggering `asyncValidator`. Call `field.onBlur()` when a field loses focus.
+- **Validation modes (`ValidationMode`):** `OnChange`, `OnBlur`, `OnSubmit`, or `OnTouched` (validates on blur first, then on every subsequent edit).
+- **Async validation:** Pass an `AsyncFieldValidator { value, onResult -> ... }` to `form.field(...)` returning a `Disposable` that cancels the request. `FormState` runs async validators only after synchronous schema checks pass and drops stale responses automatically.
+- **Server errors:** Call `field.setExternalError("Already registered")` to surface a server error immediately regardless of `ValidationMode`; the next `setValue(...)` clears it.
+- **Submission:** `form.submit { ... }` validates all fields and returns `false` if `isSubmitting` is already `true`, any field is invalid, or an async validator is still running.
+
+## Next
+
+- Wire app-wide singletons and screen-scoped holders in [Dependency injection](/docs/app/dependency-injection).
+- Pair `FormState` with `TextField` in [Text and input](/docs/ui/text-and-input).

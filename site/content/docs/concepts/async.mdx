@@ -1,0 +1,166 @@
+---
+title: "Async: resources, loading and errors"
+description: "Handle asynchronous work with resource, held Loading and Errored boundaries, action, optimistic updates, and until."
+---
+
+By the end of this page, you will know how to load async data with `resource`, show initial fallbacks and catch failures with `Loading` and `Errored`, keep screens consistent during reloads with held transitions, and write rollback-safe mutations with `action`, `optimistic`, and `until`.
+
+## Loading async values with `resource`
+
+A `Resource<T>` implements `Read<T>` for an asynchronous computation owned by the current [owner](/docs/concepts/effects). You can create one in two forms:
+
+- **Keyed form (recommended):** `resource({ key }) { k -> ... }`. Reads in the key lambda are tracked; a new run starts only when the key changes by `==`. The `fetch` lambda is untracked.
+- **Compute form:** `resource { ... }`. Reads **before the first suspension point** are tracked; reads after a suspension are not.
+
+```kotlin title="UserProfileResource.kt"
+import crow.material3.Button // hide
+import crow.material3.CircularProgressIndicator // hide
+import crow.runtime.Errored // hide
+import crow.runtime.Loading // hide
+import crow.runtime.Once // hide
+import crow.runtime.Ui // hide
+import crow.signals.resource // hide
+import crow.ui.Column // hide
+import crow.ui.Text // hide
+import kotlinx.coroutines.Dispatchers // hide
+import kotlinx.coroutines.withContext // hide
+// hide
+data class UserProfile(val name: String, val bio: String) // hide
+interface UserApi { suspend fun fetchUser(id: String): UserProfile } // hide
+
+@Ui
+fun UserProfileCard(userId: String, @Once api: UserApi) {
+    val profile = resource({ userId }) { id ->
+        withContext(Dispatchers.IO) { api.fetchUser(id) }
+    }
+
+    Errored(fallback = { err, retry ->
+        Column {
+            Text("Could not load profile: ${err.message}")
+            Button(onClick = retry) { Text("Retry") }
+        }
+    }) {
+        Loading(fallback = { CircularProgressIndicator() }) {
+            Column {
+                Text(profile.value.name)
+                Text(profile.value.bio)
+            }
+        }
+    }
+}
+```
+
+Key behaviors of `resource`:
+
+- Runs start synchronously until their first suspension and resume on `Dispatchers.Crow` (the graph thread). Switch to `Dispatchers.IO` for blocking I/O.
+- If a run finishes without suspending (for example, an in-memory cache hit), it settles synchronously with no loading flash and no transition hold.
+- When inputs change while a load is already in flight, the superseded run is cancelled and its result discarded. When the owner is disposed, any active run is cancelled.
+- Call `profile.reload()` to force a fresh load with the current key, or `profile.await()` inside a coroutine to suspend until the current run settles.
+- Pass `loadingValue` if you prefer a provisional value on the first load instead of triggering a `Loading` boundary.
+
+For server data that also needs shared caching, deduplication, stale-while-revalidate, or pagination, use `crow-query` ([Fetching data](/docs/app/data-fetching)).
+
+## `Loading` and `Errored` boundaries
+
+### `Loading`
+
+While a resource has never loaded a value (and has no `loadingValue`), reading `resource.value` signals `NotReady` to the nearest enclosing `Loading` boundary:
+
+1. `Loading` mounts its `content` immediately so resources start in parallel, while keeping `content` hidden (not drawn, no input, effects and `onSettled` paused) and showing `fallback`.
+2. When every awaited resource inside `content` settles, `Loading` removes `fallback` and reveals `content` in one frame.
+3. **After initial reveal, `Loading` never shows its `fallback` again.** Subsequent reloads keep the previous content visible through a held transition.
+
+### `Errored`
+
+`Errored(fallback = { error, retry -> ... }) { content }` catches exceptions thrown while mounting `content` as well as errors from resources, effects, bindings, and owner-scoped coroutines inside it.
+
+When an error occurs, Crow disposes `content`, shows `fallback` with the `Throwable`, and provides a `retry` callback that remounts `content`. Place `Errored` outside `Loading` so both initial load failures and later errors are caught.
+
+## Held transitions and `isPending`
+
+When a `resource` that is **already showing a value** starts loading again (because a `Lane.Default` signal changed, or `reload()` was called), Crow holds the new state in a **transition** (following [SolidJS](https://www.solidjs.com) 2.0):
+
+- Everything on screen that depends on the changed signals or reloading resource stays on the **committed view** (the previous consistent data), so the user never sees a new title paired with the old body or a sudden blank spinner.
+- When all pending resources in the transition finish, the transition commits in a single flush and the screen updates atomically.
+- `resource.isPending` and top-level `isTransitionPending` are tracked on `Lane.Immediate`, so inline progress indicators update immediately without waiting for the transition to commit.
+- Input handlers run in `handlerView` (the committed view the user is looking at), so tapping an item during a held reload acts on the item on screen rather than unseen pending data.
+
+```kotlin title="InlinePendingIndicator.kt"
+import crow.runtime.Once // hide
+import crow.runtime.Ui // hide
+import crow.signals.resource // hide
+import crow.ui.Column // hide
+import crow.ui.Text // hide
+// hide
+interface FeedApi { suspend fun loadCategory(category: String): List<String> } // hide
+
+@Ui
+fun CategoryFeed(category: String, @Once api: FeedApi) {
+    val articles = resource({ category }) { cat -> api.loadCategory(cat) }
+
+    Column {
+        if (articles.isPending) {
+            Text("Updating…")
+        }
+        Text("${articles.value.size} articles")
+    }
+}
+```
+
+## Transactional mutations with `action`, `optimistic`, and `until`
+
+An `action { arg -> ... }` wraps a `suspend` mutation in a transaction owned by the current `Owner`:
+
+- **Staged writes:** writes to regular `signal`s inside an `action` are staged for that run. The action sees its own writes, nothing outside sees them until the run completes, and then every write commits together in one flush. If the action throws or is cancelled, staged writes are discarded.
+- **Immediate status:** `action.isPending` and `action.error` are tracked signals on `Lane.Immediate`.
+- **Optimistic overlays (`optimistic`):** `val displayed = optimistic(source)` creates a `Read<T>` overlay over a backing source. Calling `displayed.set(next)` inside an `action` displays `next` immediately everywhere. When the action finishes or fails, the overlay is removed in the **same batch** as the committed writes (or reloaded resource), so the UI never flickers back to the old value. Calling `OptimisticSignal.set` outside an `action` throws `IllegalStateException`.
+- **Authoritative confirmation (`until`):** `until(timeout) { predicate }` suspends until `predicate` returns a non-null value in the **authoritative view** — real data only, ignoring optimistic overlays and the action's own staged writes so an optimistic write can never acknowledge itself.
+
+```kotlin title="OptimisticRename.kt"
+import crow.material3.Button // hide
+import crow.runtime.Once // hide
+import crow.runtime.Ui // hide
+import crow.signals.action // hide
+import crow.signals.optimistic // hide
+import crow.signals.resource // hide
+import crow.ui.Column // hide
+import crow.ui.Text // hide
+// hide
+interface ItemApi { // hide
+    suspend fun fetchTitle(id: String): String // hide
+    suspend fun rename(id: String, newTitle: String) // hide
+} // hide
+
+@Ui
+fun EditableTitle(@Once itemId: String, @Once api: ItemApi) {
+    val serverTitle = resource({ itemId }) { id -> api.fetchTitle(id) }
+    val displayTitle = optimistic(serverTitle)
+
+    val rename = action { nextTitle: String ->
+        displayTitle.set(nextTitle) // visible immediately in this frame
+        api.rename(itemId, nextTitle)
+        serverTitle.reload()
+        serverTitle.await() // overlay lifts atomically with fresh server truth
+    }
+
+    Column {
+        Text(displayTitle.value)
+        if (rename.error != null) {
+            Text("Save failed: ${rename.error?.message}")
+        }
+        Button(
+            enabled = !rename.isPending,
+            onClick = { rename("Updated title") },
+        ) {
+            Text(if (rename.isPending) "Saving…" else "Rename")
+        }
+    }
+}
+```
+
+When an action updates external state (such as a cache entry in `crow-query`), libraries use `externalSignal` so writes to the external mirror apply immediately and are not rolled back by an unrelated action failure.
+
+## Next
+
+- [State that survives](/docs/concepts/saved-state) — preserve state across configuration changes and Android process death.
+- [Fetching data](/docs/app/data-fetching) — use `crow-query` for cached queries, pagination, and query-level optimistic updates.
