@@ -160,7 +160,7 @@ const HELP_FLAG_DISPLAY: FlagSpec =
 const VERSION_FLAG_DISPLAY: FlagSpec =
     FlagSpec::bool_flag("version", Some('V'), "Print the Crow CLI version");
 
-const DESIGN_SYSTEM_CHOICES: &[&str] = &["material3", "lens"];
+const DESIGN_SYSTEM_CHOICES: &[&str] = &["none", "material3", "lens"];
 
 const NEW_ARGS: &[ArgSpec] = &[ArgSpec {
     name: "name",
@@ -173,10 +173,10 @@ const NEW_FLAGS: &[FlagSpec] = &[
     FlagSpec::value_flag(
         "design-system",
         None,
-        "material3|lens",
+        "none|material3|lens",
         DESIGN_SYSTEM_CHOICES,
-        Some("material3"),
-        "Design system (default: material3)",
+        Some("none"),
+        "Design system (default: none, core components only)",
     ),
     FlagSpec::value_flag(
         "package",

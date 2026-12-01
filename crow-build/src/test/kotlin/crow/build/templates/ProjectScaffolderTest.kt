@@ -8,6 +8,7 @@ import crow.build.manifest.CrowManifestSchema
 import crow.codegen.manifest.ConfigNode
 import crow.codegen.manifest.CrowToolchainConfig
 import crow.codegen.manifest.ManifestLoader
+import crow.codegen.app.CrowThemeResources
 import java.io.File
 import java.nio.file.Files
 import kotlin.test.Test
@@ -142,6 +143,61 @@ class ProjectScaffolderTest {
                     "val counter = Counter()" in
                         File(src, "main/kotlin/com/example/hello/home/HomeScreen.kt").readText()
             )
+        } finally {
+            work.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun aNewAppStartsWithNoDesignSystemAndDrawsWithCoreComponents() {
+        val work = tempDir("no-ds")
+        try {
+            val res =
+                ProjectScaffolder.scaffold(
+                    ProjectScaffolder.Request(name = "plain", cwd = work),
+                    TEST_CROW_VERSION,
+                )
+            val manifest = File(res.projectDir, "crow.jsonc").readText()
+            assertTrue(""""build.crow:crow-ui": "bom"""" in manifest, manifest)
+            val src = File(res.projectDir, "src/main/kotlin/com/example/plain")
+            val app = File(src, "App.kt").readText()
+            val home = File(src, "home/HomeScreen.kt").readText()
+            for ((file, text) in listOf("crow.jsonc" to manifest, "App.kt" to app)) {
+                for (ds in listOf("material3", "crow.lens", "crow-lens", "MaterialTheme", "LensTheme")) {
+                    assertFalse(ds in text, "$file must not mention $ds:\n$text")
+                }
+            }
+            assertFalse("crow.material3" in home || "crow.lens" in home, home)
+            assertTrue("ButtonBase(onClick = counter::increment" in home, home)
+            assertTrue("systemDarkTheme()" in home, "The starter must follow dark mode:\n$home")
+        } finally {
+            work.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun everyStarterDeclaresLightAndDarkWindowBackgroundsSoBarIconsMatch() {
+        // Without them the window defaults to black in light mode too, so the status bar keeps
+        // light icons over the starter's light screen.
+        val work = tempDir("bars")
+        try {
+            for (ds in ProjectScaffolder.DesignSystem.entries) {
+                for (toml in listOf(false, true)) {
+                    val name = "bars-${ds.name.lowercase()}-$toml"
+                    ProjectScaffolder.scaffold(
+                        ProjectScaffolder.Request(name = name, cwd = work, designSystem = ds, toml = toml),
+                        TEST_CROW_VERSION,
+                    )
+                    val android = ManifestLoader.load(File(work, name)).manifest.android
+                    assertEquals(ds.windowBackgrounds.first, android.background, name)
+                    assertEquals(ds.windowBackgrounds.second, android.backgroundDark, name)
+                    assertTrue(CrowThemeResources.isLightBackground(android.background), name)
+                    assertFalse(
+                        CrowThemeResources.isLightBackground(checkNotNull(android.backgroundDark)),
+                        name,
+                    )
+                }
+            }
         } finally {
             work.deleteRecursively()
         }
@@ -361,7 +417,7 @@ class ProjectScaffolderTest {
                     }
                 }
             }
-            assertEquals(16, comboCount)
+            assertEquals(24, comboCount)
 
             // Also cover a non-com.* explicit package (import order differs relative to crow.*)
             // and a multi-word project name.

@@ -261,7 +261,7 @@ pub fn resolve_non_interactive(args: &NewArgs, cwd: &Path) -> Result<ResolvedNew
         design_system: args
             .design_system
             .clone()
-            .unwrap_or_else(|| "material3".into()),
+            .unwrap_or_else(|| "none".into()),
         routes: args.routes.unwrap_or(false),
         inject: args.inject.unwrap_or(false),
         toml: args.toml,
@@ -445,7 +445,7 @@ fn run_wizard(
         }
     };
 
-    // 3. Design system (Material 3 / Lens)
+    // 3. Design system (none / Material 3 / Lens)
     let design_system = match &args.design_system {
         Some(ds) => ds.clone(),
         None => {
@@ -528,7 +528,8 @@ fn map_prompt_err<T>(res: Result<T, PromptError>) -> Result<T, CliError> {
 /// Design system select options used by the wizard and snapshot tests.
 pub fn design_system_options() -> Vec<SelectOption> {
     vec![
-        SelectOption::new("material3", "Material 3").with_hint("crow-material3 (default)"),
+        SelectOption::new("none", "None").with_hint("core components only (default)"),
+        SelectOption::new("material3", "Material 3").with_hint("crow-material3"),
         SelectOption::new("lens", "Lens").with_hint("crow-lens"),
     ]
 }
@@ -573,8 +574,10 @@ pub fn render_rail_spacer(profile: TermProfile) -> String {
 fn design_system_label(ds: &str) -> (&'static str, &'static str) {
     if ds.eq_ignore_ascii_case("lens") {
         ("Lens", "crow-lens")
-    } else {
+    } else if ds.eq_ignore_ascii_case("material3") {
         ("Material 3", "crow-material3")
+    } else {
+        ("None", "core components only")
     }
 }
 
@@ -634,7 +637,8 @@ pub fn render_choices_summary(
     }
 
     let sep = if st.utf8() { " · " } else { " | " };
-    let mut parts = vec![ds_name.to_string()];
+    let ds_part = if ds_name == "None" { "no design system" } else { ds_name };
+    let mut parts = vec![ds_part.to_string()];
     if resolved.routes || resolved.inject {
         parts.push(features.to_string());
     }

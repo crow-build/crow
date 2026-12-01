@@ -335,7 +335,13 @@ public abstract class CrowActivity : Activity() {
                 swapWindowBackgroundToPlainColor(updated.backgroundColor)
             }
         }
+        val wasDark = androidHost.config.isDarkTheme.peek()
         androidHost.updateConfiguration(newConfig)
+        // A live light/dark switch: bars no screen styles follow the new theme, as a recreated
+        // activity's would. Declared SystemBars keep their own contrast.
+        if (androidHost.config.isDarkTheme.peek() != wasDark) {
+            applySystemBars(lastAppliedWindowState ?: ResolvedWindowState())
+        }
         flush()
     }
 

@@ -95,8 +95,9 @@ fn snapshot_wizard_screens_summary_tree_and_next_steps() {
         ds_screen,
         concat!(
             "◆  Design system\n",
-            "│  ○ Material 3  crow-material3 (default)\n",
-            "│  ● Lens  crow-lens\n",
+            "│  ○ None  core components only (default)\n",
+            "│  ● Material 3  crow-material3\n",
+            "│  ○ Lens  crow-lens\n",
             "└  ↑/↓ to move · Enter to select · Esc to cancel",
         )
     );
@@ -391,9 +392,9 @@ fn table_non_interactive_flag_and_usage_error_matrix() {
     // C. Pure resolution matrix for valid flag combinations & `needs_any_prompt`.
     let flag_cases: &[(&[&str], &str, &str, &str, bool, bool, bool, bool, bool)] = &[
         // (argv, name, pkg, ds, routes, inject, toml, skills, needs_prompt)
-        (&["new", "demo"], "demo", "com.example.demo", "material3", false, false, false, true, true),
-        (&["new", "empty-app"], "empty-app", "com.example.emptyapp", "material3", false, false, false, true, true),
-        (&["new", "object", "--package", "com.example.objectapp"], "object", "com.example.objectapp", "material3", false, false, false, true, true),
+        (&["new", "demo"], "demo", "com.example.demo", "none", false, false, false, true, true),
+        (&["new", "empty-app"], "empty-app", "com.example.emptyapp", "none", false, false, false, true, true),
+        (&["new", "object", "--package", "com.example.objectapp"], "object", "com.example.objectapp", "none", false, false, false, true, true),
         (&["new", "demo", "--design-system", "lens", "--routes", "--inject", "--toml", "--no-skills"], "demo", "com.example.demo", "lens", true, true, true, false, true),
         (
             &["new", "demo", "--package", "org.acme.demo", "--design-system", "lens", "--no-routes", "--no-inject", "--skills"],
@@ -495,10 +496,10 @@ fn scripted_wizard_handles_validation_partial_flags_keywords_and_esc() {
     let mut input = ScriptedInput::from_bytes(
         // Bad name -> Enter (rejected) -> Ctrl-U -> coffee-journal + Enter
         // Custom pkg -> org.acme.coffee + Enter
-        // Design system -> Down (Lens) + Enter
+        // Design system -> Down, Down (Lens) + Enter
         // Features -> Space (routes) + Down + Space (inject) + Enter
         // Skills -> 'n' + Enter
-        b"123bad\r\x15coffee-journal\rorg.acme.coffee\r\x1b[B\r \x1b[B \rn\r",
+        b"123bad\r\x15coffee-journal\rorg.acme.coffee\r\x1b[B\x1b[B\r \x1b[B \rn\r",
     );
     let mut err = Vec::new();
     let res = new_cmd::resolve_with_input(&blank, &base, &mut input, &mut err, plain).unwrap();
@@ -1112,7 +1113,7 @@ try:
     read_until(master, buf, "com.example.coffeejournal", "full wizard derived package")
     os.write(master, b"\r")
     read_until(master, buf, "Design system", "full wizard design system")
-    os.write(master, b"\x1b[B\r")  # Down -> Lens, Enter
+    os.write(master, b"\x1b[B\x1b[B\r")  # Down, Down -> Lens, Enter
     read_until(master, buf, "Features", "full wizard features")
     os.write(master, b" \x1b[B \r")  # Space (routes), Down, Space (inject), Enter
     read_until(master, buf, "Install Crow Agent Skills?", "full wizard skills")

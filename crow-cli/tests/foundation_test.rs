@@ -110,7 +110,7 @@ fn snapshot_command_help_client_configs_and_skills_flags() {
 
     let new_help = cli::render_help_with_profile(Some("new"), TermProfile::plain(80));
     assert!(new_help.contains("--no-skills"));
-    assert!(new_help.contains("--design-system material3|lens"));
+    assert!(new_help.contains("--design-system none|material3|lens"));
 
     let skills_help = cli::render_help_with_profile(Some("skills"), TermProfile::plain(80));
     assert!(skills_help.contains("list"));

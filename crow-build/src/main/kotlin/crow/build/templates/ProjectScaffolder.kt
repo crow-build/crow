@@ -51,9 +51,24 @@ internal object ProjectScaffolder {
             "while",
         )
 
-    internal enum class DesignSystem {
-        Material3,
-        Lens,
+    /**
+     * The starter's design system. [None] is the default: Crow's core components need no design
+     * system, so a new app starts with only `crow-ui` and adds one when it wants ready-made
+     * components.
+     */
+    internal enum class DesignSystem(
+        /**
+         * The starter screen's light and dark background, written as `android.background` and
+         * `android.backgroundDark` so the launch window and status bar icons match the first frame.
+         */
+        val windowBackgrounds: Pair<String, String>
+    ) {
+        /** The core starter's own Paper and Ink. */
+        None("#FAF9F7" to "#1C1B1F"),
+        /** Material 3's baseline `background`. */
+        Material3("#FEF7FF" to "#141218"),
+        /** Lens's default background. */
+        Lens("#FFFFFF" to "#09090B"),
     }
 
     /**
@@ -75,7 +90,7 @@ internal object ProjectScaffolder {
 
     internal data class Request(
         val name: String,
-        val designSystem: DesignSystem = DesignSystem.Material3,
+        val designSystem: DesignSystem = DesignSystem.None,
         val routes: Boolean = false,
         val inject: Boolean = false,
         val toml: Boolean = false,
@@ -101,14 +116,16 @@ internal object ProjectScaffolder {
             } ?: throw IllegalArgumentException("Missing 'name' parameter for 'crow new'")
         val designSystemRaw =
             (params.entries["designSystem"] as? ConfigNode.StringNode)?.value?.trim()?.lowercase()
-                ?: "material3"
+                ?: "none"
         val designSystem =
             when (designSystemRaw) {
+                "none" -> DesignSystem.None
                 "material3" -> DesignSystem.Material3
                 "lens" -> DesignSystem.Lens
                 else ->
                     throw IllegalArgumentException(
-                        "Invalid 'designSystem' '$designSystemRaw' (expected 'material3' or 'lens')"
+                        "Invalid 'designSystem' '$designSystemRaw' " +
+                            "(expected 'none', 'material3', or 'lens')"
                     )
             }
         val routes = (params.entries["routes"] as? ConfigNode.BoolNode)?.value ?: false
@@ -280,6 +297,10 @@ internal object ProjectScaffolder {
         appendLine("""    "targetSdk": 36,""")
         appendLine("""    "versionCode": 1,""")
         appendLine("""    "label": "$displayTitle",""")
+        val (light, dark) = req.designSystem.windowBackgrounds
+        appendLine("""    // Window color before the first frame; it also sets the status bar icon color.""")
+        appendLine("""    "background": "$light",""")
+        appendLine("""    "backgroundDark": "$dark",""")
         appendLine("""  },""")
         if (req.routes) {
             appendLine()
@@ -293,6 +314,7 @@ internal object ProjectScaffolder {
         when (req.designSystem) {
             DesignSystem.Material3 -> appendLine("""    "build.crow:crow-material3": "bom",""")
             DesignSystem.Lens -> appendLine("""    "build.crow:crow-lens": "bom",""")
+            DesignSystem.None -> Unit
         }
         if (req.routes) appendLine("""    "build.crow:crow-router": "bom",""")
         if (req.inject) appendLine("""    "build.crow:crow-inject": "bom",""")
@@ -333,6 +355,10 @@ internal object ProjectScaffolder {
         appendLine("targetSdk = 36")
         appendLine("versionCode = 1")
         appendLine("""label = "$displayTitle"""")
+        val (light, dark) = req.designSystem.windowBackgrounds
+        appendLine("# Window color before the first frame; it also sets the status bar icon color.")
+        appendLine("""background = "$light"""")
+        appendLine("""backgroundDark = "$dark"""")
         if (req.routes) {
             appendLine()
             appendLine("[routes]")
@@ -344,6 +370,7 @@ internal object ProjectScaffolder {
         when (req.designSystem) {
             DesignSystem.Material3 -> appendLine(""""build.crow:crow-material3" = "bom"""")
             DesignSystem.Lens -> appendLine(""""build.crow:crow-lens" = "bom"""")
+            DesignSystem.None -> Unit
         }
         if (req.routes) appendLine(""""build.crow:crow-router" = "bom"""")
         if (req.inject) appendLine(""""build.crow:crow-inject" = "bom"""")
@@ -361,13 +388,20 @@ internal object ProjectScaffolder {
         displayTitle: String,
         classPrefix: String,
     ): String = buildString {
-        val theme = if (req.designSystem == DesignSystem.Lens) "LensTheme" else "MaterialTheme"
+        val theme =
+            when (req.designSystem) {
+                DesignSystem.None -> null
+                DesignSystem.Material3 -> "MaterialTheme"
+                DesignSystem.Lens -> "LensTheme"
+            }
         appendLine("package $packageName")
         appendLine()
         val imports = sortedSetOf("crow.runtime.CrowApp", "crow.runtime.Preview", "crow.runtime.Ui")
-        imports +=
-            if (req.designSystem == DesignSystem.Lens) "crow.lens.LensTheme"
-            else "crow.material3.MaterialTheme"
+        when (req.designSystem) {
+            DesignSystem.None -> Unit
+            DesignSystem.Material3 -> imports += "crow.material3.MaterialTheme"
+            DesignSystem.Lens -> imports += "crow.lens.LensTheme"
+        }
         if (req.routes) {
             imports += "crow.router.Router"
             imports += "crow.router.RouterHost"
@@ -424,17 +458,25 @@ internal object ProjectScaffolder {
         appendLine("""@CrowApp(label = "$displayTitle")""")
         appendLine("@Ui")
         appendLine(if (req.inject) "fun App(@Once graph: ${classPrefix}Graph) {" else "fun App() {")
-        val indent = if (req.inject) "        " else "    "
-        if (req.inject) appendLine("    InjectHost(graph) {")
-        appendLine("$indent$theme {")
-        if (req.routes) {
-            appendLine("$indent    val router = Router(Routes.table)")
-            appendLine("$indent    RouterHost(router)")
-        } else {
-            appendLine("$indent    HomeScreen()")
+        var indent = "    "
+        val closers = ArrayDeque<String>()
+        if (req.inject) {
+            appendLine("${indent}InjectHost(graph) {")
+            closers.addFirst("$indent}")
+            indent += "    "
         }
-        appendLine("$indent}")
-        if (req.inject) appendLine("    }")
+        if (theme != null) {
+            appendLine("$indent$theme {")
+            closers.addFirst("$indent}")
+            indent += "    "
+        }
+        if (req.routes) {
+            appendLine("${indent}val router = Router(Routes.table)")
+            appendLine("${indent}RouterHost(router)")
+        } else {
+            appendLine("${indent}HomeScreen()")
+        }
+        for (closer in closers) appendLine(closer)
         appendLine("}")
         appendLine()
         appendLine("""@Preview(name = "Light · Phone", widthDp = 390, heightDp = 844)""")
@@ -458,53 +500,128 @@ internal object ProjectScaffolder {
 
     /** The home feature's screen: UI only, reading [renderCounter]'s state. */
     private fun renderHomeScreen(req: Request, packageName: String, displayTitle: String): String =
-        buildString {
-            appendLine("package $packageName.home")
-            appendLine()
-            val imports = sortedSetOf("crow.runtime.Ui", "crow.ui.*")
-            imports +=
-                if (req.designSystem == DesignSystem.Lens) "crow.lens.Button"
-                else "crow.material3.Button"
-            if (req.designSystem == DesignSystem.Material3) imports += "crow.material3.Surface"
-            if (req.inject) imports += "crow.inject.inject"
-            for (i in imports) appendLine("import $i")
-            appendLine()
-            appendLine(
-                "/** The home screen. Its state and logic live in [Counter]: this file only draws them. */"
-            )
-            appendLine("@Ui")
-            appendLine("fun HomeScreen() {")
-            if (req.inject) {
-                appendLine(
-                    "    // App-scoped: the count survives leaving the screen and recreating the window."
-                )
-                appendLine("    val counter = inject<Counter>()")
-            } else {
-                appendLine(
-                    "    // Screen-scoped; move up the lifetime ladder (APP-STRUCTURE.md §3) to outlive it."
-                )
-                appendLine("    val counter = Counter()")
-            }
-            val body =
-                listOf(
-                    "Column(",
-                    "    modifier = Modifier.fillMaxSize().padding(24.dp),",
-                    "    verticalArrangement = Arrangement.spacedBy(16.dp),",
-                    ") {",
-                    "    Text(\"Welcome to $displayTitle\", style = TextStyle(fontSizeSp = 24f))",
-                    "    Text(\"Count: ${'$'}{counter.count}\")",
-                    "    Button(onClick = counter::increment) { Text(\"Increment\") }",
-                    "}",
-                )
-            if (req.designSystem == DesignSystem.Material3) {
-                appendLine("    Surface(Modifier.fillMaxSize()) {")
-                for (l in body) appendLine("        $l")
-                appendLine("    }")
-            } else {
-                for (l in body) appendLine("    $l")
-            }
-            appendLine("}")
+        if (req.designSystem == DesignSystem.None) {
+            renderCoreHomeScreen(req, packageName, displayTitle)
+        } else {
+            renderDesignSystemHomeScreen(req, packageName, displayTitle)
         }
+
+    /** The home screen on Material 3 or Lens components. */
+    private fun renderDesignSystemHomeScreen(
+        req: Request,
+        packageName: String,
+        displayTitle: String,
+    ): String = buildString {
+        appendLine("package $packageName.home")
+        appendLine()
+        val imports = sortedSetOf("crow.runtime.Ui", "crow.ui.*")
+        imports +=
+            if (req.designSystem == DesignSystem.Lens) "crow.lens.Button"
+            else "crow.material3.Button"
+        if (req.designSystem == DesignSystem.Material3) imports += "crow.material3.Surface"
+        if (req.inject) imports += "crow.inject.inject"
+        for (i in imports) appendLine("import $i")
+        appendLine()
+        appendLine(
+            "/** The home screen. Its state and logic live in [Counter]: this file only draws them. */"
+        )
+        appendLine("@Ui")
+        appendLine("fun HomeScreen() {")
+        appendCounter(req)
+        val body =
+            listOf(
+                "Column(",
+                "    modifier = Modifier.fillMaxSize().safeDrawingPadding().padding(24.dp),",
+                "    verticalArrangement = Arrangement.spacedBy(16.dp),",
+                ") {",
+                "    Text(\"Welcome to $displayTitle\", style = TextStyle(fontSizeSp = 24f))",
+                "    Text(\"Count: ${'$'}{counter.count}\")",
+                "    Button(onClick = counter::increment) { Text(\"Increment\") }",
+                "}",
+            )
+        if (req.designSystem == DesignSystem.Material3) {
+            appendLine("    Surface(Modifier.fillMaxSize()) {")
+            for (l in body) appendLine("        $l")
+            appendLine("    }")
+        } else {
+            for (l in body) appendLine("    $l")
+        }
+        appendLine("}")
+    }
+
+    /**
+     * The home screen with no design system: core `crow-ui` components, colors the screen owns that
+     * follow dark mode, and a [crow.ui.ButtonBase] styled in place, so the starter shows how to
+     * draw without a design system rather than an unstyled one.
+     */
+    private fun renderCoreHomeScreen(
+        req: Request,
+        packageName: String,
+        displayTitle: String,
+    ): String = buildString {
+        appendLine("package $packageName.home")
+        appendLine()
+        val imports =
+            sortedSetOf(
+                "crow.runtime.Ui",
+                "crow.signals.getValue",
+                "crow.signals.provideDelegate",
+                "crow.style.style",
+                "crow.ui.*",
+            )
+        if (req.inject) imports += "crow.inject.inject"
+        for (i in imports) appendLine("import $i")
+        appendLine()
+        appendLine("// No design system: the screen owns its colors. Add crow-material3 or crow-lens to")
+        appendLine("// crow.jsonc when you want ready-made components.")
+        appendLine("private const val Ink = 0xFF1C1B1F.toInt()")
+        appendLine("private const val Paper = 0xFFFAF9F7.toInt()")
+        appendLine()
+        appendLine(
+            "/** The home screen. Its state and logic live in [Counter]: this file only draws them. */"
+        )
+        appendLine("@Ui")
+        appendLine("fun HomeScreen() {")
+        appendCounter(req)
+        val body =
+            listOf(
+                "val dark = systemDarkTheme()",
+                "val ink by { if (dark.value) Paper else Ink }",
+                "val paper by { if (dark.value) Ink else Paper }",
+                "val buttonStyle = style {",
+                "    shape(RoundedCornerShape(12.dp))",
+                "    padding(horizontal = 20.dp, vertical = 12.dp)",
+                "    background { ink }",
+                "    contentColor { paper }",
+                "    pressed { alpha(0.8f) }",
+                "}",
+                "Column(",
+                "    modifier = Modifier.fillMaxSize().background(paper).safeDrawingPadding().padding(24.dp),",
+                "    verticalArrangement = Arrangement.spacedBy(16.dp),",
+                ") {",
+                "    Text(\"Welcome to $displayTitle\", style = TextStyle(fontSizeSp = 24f), color = ink)",
+                "    Text(\"Count: ${'$'}{counter.count}\", color = ink)",
+                "    ButtonBase(onClick = counter::increment, style = buttonStyle) { Text(\"Increment\") }",
+                "}",
+            )
+        for (l in body) appendLine("    $l")
+        appendLine("}")
+    }
+
+    /** The screen's `counter`: injected and App-scoped with `--inject`, else screen-scoped. */
+    private fun StringBuilder.appendCounter(req: Request) {
+        if (req.inject) {
+            appendLine(
+                "    // App-scoped: the count survives leaving the screen and recreating the window."
+            )
+            appendLine("    val counter = inject<Counter>()")
+        } else {
+            appendLine(
+                "    // Screen-scoped; move up the lifetime ladder (APP-STRUCTURE.md §3) to outlive it."
+            )
+            appendLine("    val counter = Counter()")
+        }
+    }
 
     /**
      * The home feature's state and logic: a plain class, no UI or Android, so plain JVM tests run

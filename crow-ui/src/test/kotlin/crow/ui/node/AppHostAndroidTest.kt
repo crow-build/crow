@@ -7,6 +7,7 @@ import android.content.pm.ActivityInfo
 import android.content.res.Configuration
 import android.net.Uri
 import android.os.Bundle
+import android.view.WindowInsetsController
 import android.view.WindowManager
 import crow.runtime.HostLifecycle
 import crow.runtime.LocalAppHost
@@ -36,6 +37,36 @@ import org.robolectric.RobolectricTestRunner
 
 @RunWith(RobolectricTestRunner::class)
 class AppHostAndroidTest {
+    /** Declares no [SystemBars]: its bar icons are the host default. */
+    class PlainCrowActivity : CrowActivity() {
+        @Ui
+        override fun Content() {
+            Box(Modifier.size(100.dp))
+        }
+    }
+
+    @Test
+    fun undeclaredBarIconsFollowALiveLightDarkSwitch() {
+        val activity = Robolectric.buildActivity(PlainCrowActivity::class.java).setup().get()
+        val bars = checkNotNull(activity.window.insetsController)
+        val lightBars =
+            WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS or
+                WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS
+        fun night(on: Boolean) =
+            Configuration(activity.resources.configuration).apply {
+                uiMode =
+                    (uiMode and Configuration.UI_MODE_NIGHT_MASK.inv()) or
+                        (if (on) Configuration.UI_MODE_NIGHT_YES else Configuration.UI_MODE_NIGHT_NO)
+            }
+
+        activity.onConfigurationChanged(night(false))
+        assertEquals(lightBars, bars.systemBarsAppearance and lightBars, "dark icons on light")
+        activity.onConfigurationChanged(night(true))
+        assertEquals(0, bars.systemBarsAppearance and lightBars, "light icons on dark")
+        activity.onConfigurationChanged(night(false))
+        assertEquals(lightBars, bars.systemBarsAppearance and lightBars, "dark icons again")
+    }
+
     class TestCrowActivity : CrowActivity() {
         var keepOn by signal(false)
         var secure by signal(false)
