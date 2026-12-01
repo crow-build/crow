@@ -1359,15 +1359,29 @@ public class CrowLspServer(
 
     private fun extractCrowCode(msg: String): String? = CROW_CODE_REGEX.find(msg)?.value
 
+    /**
+     * The local file behind a `file:` URI (`file:///p`, `file:/p`, `file://localhost/p`), or `null`
+     * for any other scheme (`untitled:`, `vscode-notebook-cell:`): those have no file on disk.
+     */
     private fun uriToFile(uri: String): File? = runCatching {
-        if (uri.startsWith("file:")) File(URI(uri)) else File(uri)
+        val parsed = URI(uri)
+        if (!parsed.scheme.equals("file", ignoreCase = true)) return@runCatching null
+        val local =
+            if (parsed.authority.equals("localhost", ignoreCase = true)) {
+                URI("file", null, parsed.path, null)
+            } else {
+                parsed
+            }
+        File(local)
     }
         .getOrNull()
 
     private fun lspLocation(file: File, line: Int, col: Int, length: Int): ConfigNode.ObjectNode =
         obj(
             "range" to lspRange(line, col, line, col + length.coerceAtLeast(1)),
-            "uri" to ConfigNode.StringNode(file.canonicalFile.toURI().toString()),
+            // `file:///p`, as editors send it; `File.toURI()` gives `file:/p`, which some clients
+            // open as a second buffer for the same file.
+            "uri" to ConfigNode.StringNode(file.canonicalFile.toPath().toUri().toString()),
         )
 
     private fun lspRange(
@@ -1403,8 +1417,12 @@ public class CrowLspServer(
 
     private fun readFramedMessage(input: InputStream): String? {
         var contentLength = -1
+        var headerLines = 0
         while (true) {
             val line = readHeaderLine(input) ?: return null
+            require(++headerLines <= MAX_HEADER_LINES) {
+                "More than $MAX_HEADER_LINES header lines without a message"
+            }
             if (line.isEmpty()) {
                 if (contentLength >= 0) break
                 continue
@@ -1415,7 +1433,7 @@ public class CrowLspServer(
                 val value = line.substring(colon + 1).trim()
                 if (key == "content-length") {
                     val parsedLen =
-                        value.toIntOrNull()
+                        value.toIntOrNull()?.takeIf { it in 0..MAX_MESSAGE_BYTES }
                             ?: throw IllegalArgumentException(
                                 "Invalid Content-Length header: '$value'"
                             )
@@ -1485,6 +1503,9 @@ public class CrowLspServer(
 
     public companion object {
         private const val MAX_MESSAGE_BYTES: Int = 16 * 1024 * 1024
+
+        /** Header lines one frame may have; LSP defines two (Content-Length, Content-Type). */
+        private const val MAX_HEADER_LINES: Int = 64
 
         /**
          * The largest file the server reads from disk for a document (hover, definition, didSave).

@@ -504,6 +504,106 @@ class LspAndMcpAuditRegressionTest {
     }
 
     @Test
+    fun aNegativeContentLengthOrAHeaderFloodEndsTheSessionInsteadOfDesynchronizing() {
+        val dir = Files.createTempDirectory("crow-lsp-framing-").toFile()
+        try {
+            val initialize =
+                lspFrame(
+                    obj(
+                        "jsonrpc" to ConfigNode.StringNode("2.0"),
+                        "id" to ConfigNode.IntNode(1L),
+                        "method" to ConfigNode.StringNode("initialize"),
+                        "params" to obj(),
+                    )
+                )
+            val ascii = { text: String -> text.toByteArray(StandardCharsets.US_ASCII) }
+            // A negative length used to be skipped, so the next frame's header was taken as this
+            // frame's and the server answered out of step with the client.
+            for (prefix in
+                listOf(
+                    ascii("Content-Length: -5\r\n\r\n"),
+                    ascii("X-Junk: a\r\n".repeat(100)),
+                )) {
+                val out = ByteArrayOutputStream()
+                val rc =
+                    CrowLspServer(defaultWorkspaceDir = dir).use {
+                        it.serve(ByteArrayInputStream(prefix + initialize), out)
+                    }
+                assertEquals(1, rc)
+                assertEquals(0, out.size(), "no reply after a broken frame: $out")
+            }
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun anUntitledBufferIsAnalyzedInsteadOfTreatedAsAFilePath() {
+        val dir = Files.createTempDirectory("crow-lsp-untitled-").toFile()
+        try {
+            val uri = "untitled:Untitled-1"
+            val input =
+                lspFrame(
+                    obj(
+                        "jsonrpc" to ConfigNode.StringNode("2.0"),
+                        "id" to ConfigNode.IntNode(1L),
+                        "method" to ConfigNode.StringNode("initialize"),
+                        "params" to obj("rootUri" to ConfigNode.StringNode(dir.toURI().toString())),
+                    )
+                ) +
+                    lspFrame(
+                        obj(
+                            "jsonrpc" to ConfigNode.StringNode("2.0"),
+                            "method" to ConfigNode.StringNode("textDocument/didOpen"),
+                            "params" to
+                                obj(
+                                    "textDocument" to
+                                        obj(
+                                            "uri" to ConfigNode.StringNode(uri),
+                                            "languageId" to ConfigNode.StringNode("kotlin"),
+                                            "version" to ConfigNode.IntNode(1L),
+                                            "text" to
+                                                ConfigNode.StringNode(
+                                                    "package demo\nval broken: Int = \"text\"\n"
+                                                ),
+                                        )
+                                ),
+                        )
+                    ) +
+                    lspFrame(
+                        obj(
+                            "jsonrpc" to ConfigNode.StringNode("2.0"),
+                            "id" to ConfigNode.IntNode(2L),
+                            "method" to ConfigNode.StringNode("shutdown"),
+                        )
+                    ) +
+                    lspFrame(
+                        obj(
+                            "jsonrpc" to ConfigNode.StringNode("2.0"),
+                            "method" to ConfigNode.StringNode("exit"),
+                        )
+                    )
+            val out = ByteArrayOutputStream()
+            val rc =
+                CrowLspServer(defaultWorkspaceDir = dir, asyncDiagnostics = false).use {
+                    it.serve(ByteArrayInputStream(input), out)
+                }
+            assertEquals(0, rc)
+            val published =
+                parseLspFrames(out.toByteArray()).filter {
+                    (it.entries["method"] as? ConfigNode.StringNode)?.value ==
+                        "textDocument/publishDiagnostics"
+                }
+            val params = published.last().entries["params"] as ConfigNode.ObjectNode
+            assertEquals(uri, (params.entries["uri"] as ConfigNode.StringNode).value)
+            val diagnostics = (params.entries["diagnostics"] as ConfigNode.ArrayNode).elements
+            assertTrue(diagnostics.isNotEmpty(), "the type error in the untitled buffer is reported")
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
     fun ds22AsyncDiagnosticsPublishesForMultipleConcurrentlyOpenedDocuments() {
         val dir = Files.createTempDirectory("crow-lsp-ds22-").toFile()
         try {

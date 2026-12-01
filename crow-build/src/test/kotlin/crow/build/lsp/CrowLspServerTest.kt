@@ -552,20 +552,25 @@ class CrowLspServerTest {
         assertTrue("signal(initial)" in hoverVal.value)
 
         val badgeLoc = byId[3L]!!.entries["result"] as ConfigNode.ObjectNode
+        // Locations use `file:///`, the form editors send; `file:/` opens a second buffer.
+        assertTrue(
+            (badgeLoc.entries["uri"] as ConfigNode.StringNode).value.startsWith("file:///"),
+            badgeLoc.toString(),
+        )
         assertEquals(
-            badgeFile.canonicalFile.toURI().toString(),
+            badgeFile.canonicalFile.toPath().toUri().toString(),
             (badgeLoc.entries["uri"] as ConfigNode.StringNode).value,
         )
 
         val settingsLoc = byId[4L]!!.entries["result"] as ConfigNode.ObjectNode
         assertEquals(
-            settingsRoute.canonicalFile.toURI().toString(),
+            settingsRoute.canonicalFile.toPath().toUri().toString(),
             (settingsLoc.entries["uri"] as ConfigNode.StringNode).value,
         )
 
         val userLoc = byId[5L]!!.entries["result"] as ConfigNode.ObjectNode
         assertEquals(
-            userDetailRoute.canonicalFile.toURI().toString(),
+            userDetailRoute.canonicalFile.toPath().toUri().toString(),
             (userLoc.entries["uri"] as ConfigNode.StringNode).value,
         )
 
