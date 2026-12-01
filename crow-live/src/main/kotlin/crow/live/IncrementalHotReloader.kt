@@ -591,23 +591,24 @@ public class IncrementalHotReloader(
             sourceToClasses[srcPath] = owned
         }
 
-        // Build minimal delta class map: every changed class, plus its top-level enclosing class
-        // whenever an inner/lambda class changed so CrowDevAgent.discoverHotBodies discovers
-        // @HotComponent.
-        val delta = LinkedHashMap<String, ByteArray>()
+        // Build the delta class map: every class that belongs to the same top-level class as a
+        // changed class (`Outer` and every `Outer$...`), not only the changed ones. The device loads
+        // the delta in its own class loader, and on ART a runtime package is per class loader:
+        // Kotlin lambda and nested classes are package-private, so an outer class in the delta
+        // that references an unchanged lambda left in the app loader fails with
+        // IllegalAccessError. Shipping the whole family keeps them in one runtime package, and the
+        // top-level class lets CrowDevAgent.discoverHotBodies find @HotComponent.
+        val families = LinkedHashSet<String>()
         for (binName in changed) {
+            families.add(binName.substringBefore('$'))
+        }
+        val delta = LinkedHashMap<String, ByteArray>()
+        for (binName in emittedClasses.keys + classHashes.keys) {
+            if (binName in delta) continue
+            val family = binName.substringBefore('$')
+            if (family !in families) continue
             val bytes = emittedClasses[binName] ?: readCachedClassLocked(binName) ?: continue
             delta[binName] = bytes
-            val dollarIdx = binName.indexOf('$')
-            if (dollarIdx > 0) {
-                val enclosing = binName.substring(0, dollarIdx)
-                if (enclosing !in delta) {
-                    val encBytes = emittedClasses[enclosing] ?: readCachedClassLocked(enclosing)
-                    if (encBytes != null) {
-                        delta[enclosing] = encBytes
-                    }
-                }
-            }
         }
 
         val affectedHotKeys = LinkedHashSet<String>()

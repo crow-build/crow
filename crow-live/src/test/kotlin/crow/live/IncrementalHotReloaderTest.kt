@@ -136,6 +136,61 @@ class IncrementalHotReloaderTest {
     }
 
     @Test
+    fun deltaShipsUnchangedNestedClassesWithTheirChangedOuterClass() {
+        // Regression: ART scopes a runtime package to one class loader, and Kotlin nested and
+        // lambda classes are package-private. If only the changed outer class ships, it resolves its
+        // unchanged nested classes from the app loader and fails with IllegalAccessError.
+        val dir = Files.createTempDirectory("crow-tier2-family-").toFile()
+        fun screen(label: String) =
+            """
+            package demo.family
+
+            import crow.runtime.Ui
+
+            var lastBanner: String = ""
+
+            @Ui
+            fun HomeScreen() {
+                val task = object : Runnable {
+                    override fun run() {}
+                }
+                task.run()
+                lastBanner = "$label"
+            }
+            """
+                .trimIndent()
+        try {
+            val screenFile = File(dir, "Screen.kt").apply { writeText(screen("v1")) }
+            IncrementalHotReloader(compiler = newCompiler(), moduleName = "family_demo").use {
+                reloader ->
+                val warm = reloader.warmUp(listOf(screenFile))
+                assertTrue(warm is CompileResult.Success, "Warm-up failed: $warm")
+                val nested =
+                    reloader.cachedClassHashes.keys.filter { it.startsWith("demo.family.ScreenKt$") }
+                assertTrue(nested.isNotEmpty(), "Expected nested classes: ${reloader.cachedClassHashes.keys}")
+
+                screenFile.writeText(screen("v2"))
+                val inc =
+                    reloader.compileIncremental(
+                        changedFiles = listOf(screenFile),
+                        allSourceFiles = listOf(screenFile),
+                        fallbackToFullOnError = false,
+                    )
+                assertTrue(inc.ok, "Incremental compile failed: ${inc.diagnostics}")
+                assertEquals(listOf("demo.family.ScreenKt"), inc.changedClasses)
+                for (name in nested) {
+                    assertTrue(
+                        name in inc.deltaClasses,
+                        "Unchanged $name must ship with ScreenKt: ${inc.deltaClasses.keys}",
+                    )
+                }
+            }
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
     fun keepAliveSocketReusesConnectionAndReconnectsCleanlyOnBrokenPipe() {
         val acceptCount = AtomicInteger(0)
         val receivedFrames = AtomicInteger(0)
