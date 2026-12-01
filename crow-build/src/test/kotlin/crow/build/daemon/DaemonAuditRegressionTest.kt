@@ -38,6 +38,26 @@ class DaemonAuditRegressionTest {
     }
 
     @Test
+    fun aCrowHomeTooDeepForAUnixSocketFallsBackToLoopbackTcp() {
+        // macOS caps a socket path at 104 bytes; a deeper CROW_HOME used to crash the daemon at
+        // startup ("Unix domain path too long").
+        val base = shortTempDir("deep")
+        val deep = File(base, "d".repeat(60) + "/" + "e".repeat(60)).apply { mkdirs() }
+        assertFalse(DaemonDiscovery.fitsUnixSocketPath(DaemonDiscovery.socketFile(deep)))
+        assertTrue(DaemonDiscovery.fitsUnixSocketPath(DaemonDiscovery.socketFile(base)))
+        try {
+            CrowDaemonServer(CrowDaemonConfig(crowHome = deep, idleTimeoutMs = 60_000L)).use { srv ->
+                val di = srv.startAsync()
+                assertEquals("tcp", di.transport)
+                assertTrue(di.endpoint.startsWith("127.0.0.1:"), di.endpoint)
+                assertFalse(DaemonDiscovery.socketFile(deep).exists())
+            }
+        } finally {
+            base.deleteRecursively()
+        }
+    }
+
+    @Test
     fun ds04DaemonInfoToStringRedactsToken() {
         val secret = "ab".repeat(32)
         val info =

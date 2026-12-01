@@ -99,6 +99,16 @@ public object DaemonDiscovery {
     /** Path to `daemon.sock` under [crowHome]. */
     public fun socketFile(crowHome: File = defaultCrowHome()): File = File(crowHome, "daemon.sock")
 
+    /**
+     * Whether [socket] fits an `AF_UNIX` address: `sun_path` holds 104 bytes on macOS (108 on
+     * Linux) including the terminating NUL. A deeper `CROW_HOME` can't bind a socket at all, so the
+     * daemon uses loopback TCP there instead (the same token-authenticated transport as Windows).
+     */
+    internal fun fitsUnixSocketPath(socket: File): Boolean =
+        socket.absolutePath.toByteArray(Charsets.UTF_8).size <= MAX_UNIX_SOCKET_PATH_BYTES
+
+    private const val MAX_UNIX_SOCKET_PATH_BYTES = 103
+
     /** Path to advisory `daemon.lock` under [crowHome]. */
     public fun lockFile(crowHome: File = defaultCrowHome()): File = File(crowHome, "daemon.lock")
 

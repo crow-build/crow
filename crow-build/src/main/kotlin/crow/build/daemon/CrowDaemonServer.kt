@@ -194,8 +194,8 @@ public class CrowDaemonServer(private val config: CrowDaemonConfig = CrowDaemonC
                     val endpoint: String
                     val boundServer: ServerSocketChannel
 
-                    if (!config.forceTcp) {
-                        val sockFile = DaemonDiscovery.socketFile(config.crowHome)
+                    val sockFile = DaemonDiscovery.socketFile(config.crowHome)
+                    if (!config.forceTcp && DaemonDiscovery.fitsUnixSocketPath(sockFile)) {
                         Files.deleteIfExists(sockFile.toPath())
                         val addr = UnixDomainSocketAddress.of(sockFile.toPath())
                         boundServer = ServerSocketChannel.open(StandardProtocolFamily.UNIX)
