@@ -58,7 +58,7 @@ public data class AppMetadata(
 /** Crow toolchain & feature configuration (accessible via `"crow"` string or `[crow]` table). */
 public data class CrowToolchainConfig(
     public val version: String = CrowVersion.CURRENT,
-    public val kotlinVersion: String = "2.5.0",
+    public val kotlinVersion: String = CrowVersion.KOTLIN,
     public val jvmTarget: Int = 17,
     public val routes: Boolean = false,
 )
@@ -885,7 +885,7 @@ public object ManifestLoader {
                 }
             }
         val kotlinVersion =
-            optStr(root, "kotlin") ?: crowTable?.let { optStr(it, "kotlin") } ?: "2.5.0"
+            optStr(root, "kotlin") ?: crowTable?.let { optStr(it, "kotlin") } ?: CrowVersion.KOTLIN
         val jvmTarget =
             optInt(root, "jvmTarget") ?: crowTable?.let { optInt(it, "jvmTarget") } ?: 17
         val crowRoutesFlag = crowTable?.let { optBool(it, "routes") } ?: false
