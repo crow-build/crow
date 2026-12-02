@@ -44,7 +44,7 @@ The LSP's existing compile could insert a marker identifier at the caret and let
 
 ### C. Pair `crow lsp` with JetBrains' Kotlin language server
 
-JetBrains' [kotlin-lsp](https://github.com/Kotlin/kotlin-lsp) gives IDE-grade completion but imports only Gradle projects out of the box; a `workspace.json` describing modules and their classpath is its build-system-agnostic import, listed as in progress. `crow lsp` already resolves the exact classpath, so it could write that file, and the VS Code extension could run both servers: kotlin-lsp for Kotlin intelligence, `crow lsp` for Crow's diagnostics, routes and bindings.
+JetBrains' [kotlin-lsp](https://github.com/Kotlin/kotlin-lsp) gives IDE-grade completion for projects it can import: Gradle, with Maven and Android Gradle projects in progress (sources disagree on how far along). A `workspace.json` describing modules and their classpath is its build-system-agnostic import, listed as in progress. `crow lsp` already resolves the exact classpath, so it could write that file, and the VS Code extension could run both servers: kotlin-lsp for Kotlin intelligence, `crow lsp` for Crow's diagnostics, routes and bindings.
 
 - **For:** the best completion available, maintained by JetBrains, for the cost of generating one file.
 - **Against:** a pre-1.0 dependency whose import format isn't documented and may change; two servers mean duplicate diagnostics to reconcile (kotlin-lsp doesn't run Crow's compiler plugin, so it would also report errors the plugin resolves); a large extra install that every editor must be told about; Crow's experience then depends on a project Crow doesn't control.
