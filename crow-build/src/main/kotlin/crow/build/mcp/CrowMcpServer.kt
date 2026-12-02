@@ -133,8 +133,9 @@ public class CrowMcpServer(
     private class InvalidParamsException(message: String) : RuntimeException(message)
 
     /**
-     * Handles a single raw JSON-RPC 2.0 MCP message string and returns the JSON response string, or
-     * `null` for notifications (any message omitting `"id"` per JSON-RPC 2.0 §4.1).
+     * Handles one raw JSON-RPC 2.0 MCP message (a request, a notification, or a batch of them) and
+     * returns the JSON reply, or `null` when nothing needs one: a notification (a method without
+     * `"id"`, JSON-RPC 2.0 §4.1) or a batch of only notifications.
      */
     public fun handleMessage(rawJson: String): String? {
         val parsed =
@@ -143,16 +144,21 @@ public class CrowMcpServer(
             } catch (t: Throwable) {
                 return rpcError(null, -32700, "Parse error: ${t.message}")
             }
-        if (parsed is ConfigNode.ArrayNode) return handleBatch(parsed)
-        val obj =
-            parsed as? ConfigNode.ObjectNode
-                ?: return rpcError(null, -32600, "Invalid Request: expected JSON object")
+        return when (parsed) {
+            is ConfigNode.ArrayNode -> handleBatch(parsed)
+            is ConfigNode.ObjectNode -> handleObject(parsed)
+            else -> rpcError(null, -32600, "Invalid Request: expected JSON object")
+        }
+    }
 
+    private fun handleObject(obj: ConfigNode.ObjectNode): String? {
         val isNotification = "id" !in obj.entries
         val idNode = obj.entries["id"]
+        // Without a method it's no request and no notification either: an invalid request,
+        // answered even when there's no id to answer to (JSON-RPC 2.0 §5).
         val method =
             (obj.entries["method"] as? ConfigNode.StringNode)?.value
-                ?: return if (isNotification) null else rpcError(idNode, -32600, "Missing 'method'")
+                ?: return rpcError(idNode, -32600, "Invalid Request: missing 'method'")
         val rawParams = obj.entries["params"]
         val params =
             when (rawParams) {
@@ -192,9 +198,14 @@ public class CrowMcpServer(
      */
     private fun handleBatch(batch: ConfigNode.ArrayNode): String? {
         if (batch.elements.isEmpty()) return rpcError(null, -32600, "Invalid Request: empty batch")
+        // Each entry's reply can be far larger than the entry: a cap keeps one line from
+        // building gigabytes of replies.
+        if (batch.elements.size > MAX_BATCH) {
+            return rpcError(null, -32600, "Invalid Request: batch over $MAX_BATCH messages")
+        }
         val replies =
             batch.elements.mapNotNull { element ->
-                if (element is ConfigNode.ObjectNode) handleMessage(element.toCanonicalJson())
+                if (element is ConfigNode.ObjectNode) handleObject(element)
                 else rpcError(null, -32600, "Invalid Request: expected JSON object")
             }
         return if (replies.isEmpty()) null else replies.joinToString(",", "[", "]")
@@ -1057,6 +1068,7 @@ public class CrowMcpServer(
 
         private const val MAX_FRAME_BYTES: Int = 32 * 1024 * 1024
         private const val MAX_LINE_CHARS: Int = 16 * 1024 * 1024
+        private const val MAX_BATCH: Int = 64
 
         /**
          * Tools that build, compile or run the project's code, so its path dependencies must stay

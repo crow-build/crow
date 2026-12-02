@@ -1516,6 +1516,7 @@ public class CrowLspServer(
     private fun readFramedMessage(input: InputStream): String? {
         var contentLength = -1
         var headerLines = 0
+        var sawHeader = false
         while (true) {
             val line = readHeaderLine(input) ?: return null
             require(++headerLines <= MAX_HEADER_LINES) {
@@ -1523,8 +1524,11 @@ public class CrowLspServer(
             }
             if (line.isEmpty()) {
                 if (contentLength >= 0) break
+                // Headers ended without a length: reading on would take the body for headers.
+                require(!sawHeader) { "Missing Content-Length header" }
                 continue
             }
+            sawHeader = true
             val colon = line.indexOf(':')
             if (colon > 0) {
                 val key = line.substring(0, colon).trim().lowercase()

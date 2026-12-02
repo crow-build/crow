@@ -570,6 +570,18 @@ class LspAndMcpAuditRegressionTest {
                 mcp.handleMessage("""[{"jsonrpc":"2.0","method":"notifications/initialized"}]"""),
             )
             assertTrue("-32600" in mcp.handleMessage("[]").orEmpty())
+            // No method makes it no notification: `{}` and `[{}]` are answered as invalid.
+            assertTrue("-32600" in mcp.handleMessage("{}").orEmpty())
+            assertTrue("-32600" in mcp.handleMessage("[{}]").orEmpty())
+            val tooMany = List(65) { """{"jsonrpc":"2.0","id":$it,"method":"ping"}""" }
+            assertTrue(
+                "batch over 64" in mcp.handleMessage(tooMany.joinToString(",", "[", "]")).orEmpty()
+            )
+            val atTheCap = mcp.handleMessage(tooMany.drop(1).joinToString(",", "[", "]"))!!
+            assertEquals(
+                64,
+                (JsoncParser.parse(atTheCap, "<batch>") as ConfigNode.ArrayNode).elements.size,
+            )
         } finally {
             dir.deleteRecursively()
         }
@@ -595,6 +607,9 @@ class LspAndMcpAuditRegressionTest {
                 listOf(
                     ascii("Content-Length: -5\r\n\r\n"),
                     ascii("X-Junk: a\r\n".repeat(100)),
+                    // A frame whose headers end without a length is broken too, not merged into
+                    // whatever comes next.
+                    ascii("Content-Type: application/vscode-jsonrpc; charset=utf-8\r\n\r\n"),
                 )) {
                 val out = ByteArrayOutputStream()
                 val rc =
@@ -681,7 +696,9 @@ class LspAndMcpAuditRegressionTest {
         val dir = Files.createTempDirectory("crow-lsp-race-").toFile()
         try {
             File(dir, "crow.jsonc")
-                .writeText("""{"name": "race", "package": "com.example.race", "targets": ["android"]}""")
+                .writeText(
+                    """{"name": "race", "package": "com.example.race", "targets": ["android"]}"""
+                )
             val file = File(dir, "src/App.kt").apply { parentFile.mkdirs() }
             val uri = file.canonicalFile.toURI().toString()
             val broken = "package com.example.race\nfun v(): Int = \"oops\"\n"
