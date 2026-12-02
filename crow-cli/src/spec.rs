@@ -254,7 +254,7 @@ const UPGRADE_ARGS: &[ArgSpec] = &[ArgSpec {
     name: "version",
     required: false,
     multiple: false,
-    summary: "A release to install, e.g. 0.2.0 or 0.2.0-rc.1 (default: the latest stable)",
+    summary: "A release to install, e.g. 0.2.0 or 0.2.0-rc.1 (default: the latest stable), or `project` to move this project to this crow's version",
 }];
 
 const COMPLETIONS_ARGS: &[ArgSpec] = &[ArgSpec {
@@ -756,16 +756,16 @@ Non-Crow skills are never touched.",
     CommandSpec {
         name: "upgrade",
         group: CommandGroup::Environment,
-        usage_args: "[version]",
-        summary: "Upgrade crow to the latest release or a version",
-        about: "Downloads the latest stable release (or the version you name, an rc included), verifies it against SHA256SUMS.txt, and replaces the install in $CROW_HOME, restoring the old one if anything fails.",
+        usage_args: "[version | project]",
+        summary: "Upgrade crow, or move a project to this crow's version",
+        about: "Downloads the latest stable release (or the version you name, an rc included), verifies it against SHA256SUMS.txt, and replaces the install in $CROW_HOME, restoring the old one if anything fails. `crow upgrade project` instead sets the project's Crow version (\"crow\" in crow.jsonc) to this crow's, with the kotlin-test version it needs, keeping comments; build, run, dev and test offer the same when the project is older.",
         accepts_json: true,
         case_insensitive_subcommand: false,
         subcommands: &[],
         args: UPGRADE_ARGS,
         flags: &[],
         notes: "",
-        examples: &["crow upgrade", "crow upgrade 0.2.0-rc.1"],
+        examples: &["crow upgrade", "crow upgrade 0.2.0-rc.1", "crow upgrade project"],
     },
     CommandSpec {
         name: "completions",

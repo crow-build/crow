@@ -1,5 +1,6 @@
 package crow.build.daemon
 
+import crow.codegen.CrowVersion
 import crow.codegen.manifest.ConfigNode
 import crow.codegen.manifest.ManifestLoader
 import crow.live.LiveProtocol
@@ -82,6 +83,33 @@ class CrowDaemonTest {
                     "com.example.daemondemo",
                     (model.entries["package"] as ConfigNode.StringNode).value,
                 )
+
+                // The project's Crow version against the daemon's (no "crow" key: the daemon's).
+                fun version(method: String = "project/version") =
+                    client.callRpc(
+                        method,
+                        mapOf("projectDir" to ConfigNode.StringNode(projDir.absolutePath)),
+                    ) as ConfigNode.ObjectNode
+                fun ConfigNode.ObjectNode.str(key: String) =
+                    (entries[key] as ConfigNode.StringNode).value
+                assertEquals("same", version().str("relation"))
+                val manifest = File(projDir, "crow.jsonc")
+                manifest.writeText(
+                    manifest.readText().replace("\"targets\"", "\"crow\": \"0.0.1\",\n  \"targets\"")
+                )
+                val older = version()
+                assertEquals("older", older.str("relation"))
+                assertEquals("0.0.1", older.str("projectVersion"))
+                assertEquals(CrowVersion.CURRENT, older.str("toolchainVersion"))
+                val firstChange =
+                    (older.entries["changes"] as ConfigNode.ArrayNode).elements.first()
+                        as ConfigNode.ObjectNode
+                assertEquals("crow", firstChange.str("key"))
+                assertEquals(CrowVersion.CURRENT, firstChange.str("to"))
+                assertTrue("\"crow\": \"0.0.1\"" in manifest.readText(), "status never writes")
+                version("project/update-version")
+                assertTrue("\"crow\": \"${CrowVersion.CURRENT}\"" in manifest.readText())
+                assertEquals("same", version().str("relation"))
 
                 // People get it pretty-printed; --json gets the schema once, as an object.
                 val schemaRes = client.callRpc("build/schema") as ConfigNode.ObjectNode

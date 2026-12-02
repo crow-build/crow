@@ -268,6 +268,36 @@ crow lsp [options]
 | --- | --- | --- |
 | `--project <dir>` | `.` | Default workspace directory. |
 
+### `crow upgrade`
+
+Replace the installed `crow` (CLI, daemon, compiler plugin and skills) with another release, or move a project to the installed version.
+
+```text
+crow upgrade [version | project] [options]
+```
+
+- `crow upgrade` installs the newest release: a stable install takes only stable releases, an rc install also takes newer rcs. Neither goes to an older version.
+- `crow upgrade 0.2.0-rc.1` installs that version.
+- `crow upgrade project` sets the project's `"crow"` version to the installed one, with the `kotlin-test` version its compiler needs (and `https://maven.crow.build` in `repositories` for an rc). Comments and layout stay. A project on a newer Crow than the installed one is never moved back; upgrade `crow` instead.
+
+The archive is checked against the release's `SHA256SUMS.txt`, and the old install is restored if any step fails.
+
+`crow build`, `run`, `dev` and `test` compare the project's `"crow"` version with the installed one first: the compiler plugin always comes from the installed `crow`, the libraries from the project's version. An older project gets a prompt to update it in a terminal (`-y` says yes), and a warning otherwise.
+
+| Option | Default | Description |
+| --- | --- | --- |
+| `--project <dir>` | `.` | Project directory (`crow upgrade project` only). |
+| `-y`, `--yes` | off | Don't ask before upgrading. |
+| `--json` | off | Emit structured JSON output. |
+
+### `crow completions`
+
+Print a completion script for your shell.
+
+```text
+crow completions <bash|zsh|fish>
+```
+
 ### `crow help` and `crow version`
 
 - `crow help [command]` — Print general usage or detailed help for `command`.

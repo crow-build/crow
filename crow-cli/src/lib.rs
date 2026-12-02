@@ -14,6 +14,7 @@ pub mod human;
 pub mod json;
 pub mod new_cmd;
 pub mod progress;
+pub mod project_version;
 pub mod sha256;
 pub mod prompt;
 pub mod protocol;
@@ -194,6 +195,61 @@ where
                 Err(e) => emit_cli_error(&e, json, caps.stderr_profile(), out, err),
             }
         }
+        Command::UpgradeProject { project_dir, json } => {
+            let resolved_project = resolve_path_str(cwd, &project_dir);
+            let params = JsonObjectBuilder::new()
+                .str_field("projectDir", resolved_project)
+                .build();
+            let result = match call_daemon_rpc(
+                "project/update-version",
+                params,
+                json,
+                false,
+                crow_home,
+                caps,
+                out,
+                err,
+            ) {
+                Ok(RpcOutcome::Success { result, .. }) => result,
+                Ok(RpcOutcome::RpcError { code, message, data }) => {
+                    return emit_rpc_error(code, message, data.as_ref(), json, cwd, caps, out, err);
+                }
+                Err(code) => return code,
+            };
+            let status = project_version::Status::from_json(&result);
+            if let Some(status) = status.as_ref().filter(|s| s.relation == project_version::Relation::Newer) {
+                // The daemon never downgrades a manifest; the fix is a newer crow.
+                let (message, help) = project_version::mismatch_warning(status).unwrap_or_default();
+                let cli_err = CliError::new("project_newer", message).with_help(help);
+                return emit_cli_error(&cli_err, json, caps.stderr_profile(), out, err);
+            }
+            if json {
+                let _ = writeln!(out, "{}", result.to_json_string());
+                return EXIT_OK;
+            }
+            match status {
+                Some(status) if !status.changes.is_empty() => {
+                    let _ = writeln!(
+                        out,
+                        "Updated {}: {}",
+                        status.manifest_name(),
+                        project_version::describe_changes(&status.changes)
+                    );
+                }
+                Some(status) => {
+                    let _ = writeln!(
+                        out,
+                        "{} already uses Crow {}",
+                        status.manifest_name(),
+                        status.toolchain
+                    );
+                }
+                None => {
+                    let _ = writeln!(out, "{}", result.to_json_string());
+                }
+            }
+            EXIT_OK
+        }
         Command::Completions { shell } => {
             // The parser accepted only a known shell, so the script exists.
             let _ = write!(out, "{}", completions::script(&shell).unwrap_or_default());
@@ -249,6 +305,9 @@ where
             json,
         } => {
             let resolved_project = resolve_path_str(cwd, &project_dir);
+            if let Some(code) = check_project_version(&resolved_project, crow_home, caps, err) {
+                return code;
+            }
             let params = JsonObjectBuilder::new()
                 .str_field("projectDir", resolved_project)
                 .str_field("cwd", cwd.to_string_lossy())
@@ -267,6 +326,9 @@ where
             json,
         } => {
             let resolved_project = resolve_path_str(cwd, &project_dir);
+            if let Some(code) = check_project_version(&resolved_project, crow_home, caps, err) {
+                return code;
+            }
             let selected_device = match device::preflight_device(
                 Path::new(&resolved_project),
                 device.as_deref(),
@@ -325,6 +387,9 @@ where
             json,
         } => {
             let resolved_project = resolve_path_str(cwd, &project_dir);
+            if let Some(code) = check_project_version(&resolved_project, crow_home, caps, err) {
+                return code;
+            }
             let selected_device = match device::preflight_device(
                 Path::new(&resolved_project),
                 device.as_deref(),
@@ -383,6 +448,9 @@ where
             json,
         } => {
             let resolved_project = resolve_path_str(cwd, &project_dir);
+            if let Some(code) = check_project_version(&resolved_project, crow_home, caps, err) {
+                return code;
+            }
             let params = JsonObjectBuilder::new()
                 .str_field("projectDir", resolved_project)
                 .opt_str_field("filter", filter.as_deref())
@@ -1063,6 +1131,111 @@ where
             Err(code)
         }
     }
+}
+
+/// Compares the project's Crow version with this crow's before a build ([`project_version`]): the
+/// compiler plugin is this crow's, the libraries the project's. When they differ, the daemon says
+/// how and lists what an update changes. An older project is offered the update in a terminal
+/// (applied without asking under `--yes`); otherwise both directions print a warning. Returns
+/// `Some(exit code)` only when the question was cancelled; any failure to check skips it (the
+/// command itself then reports the problem).
+fn check_project_version<Err: Write>(
+    project_dir: &str,
+    crow_home: &Path,
+    caps: &TermCaps,
+    err: &mut Err,
+) -> Option<i32> {
+    use crate::project_version::{Relation, Status};
+    // The common case costs no daemon call: the project names this crow's version, or none.
+    match project_version::read_project_version(Path::new(project_dir)) {
+        Some(v) if v != CROW_VERSION => {}
+        _ => return None,
+    }
+    let params = JsonObjectBuilder::new().str_field("projectDir", project_dir).build();
+    let mut sink = std::io::sink();
+    let status = match call_daemon_rpc(
+        "project/version",
+        params.clone(),
+        true,
+        false,
+        crow_home,
+        caps,
+        &mut sink,
+        err,
+    ) {
+        Ok(RpcOutcome::Success { result, .. }) => Status::from_json(&result)?,
+        Ok(_) => return None,
+        Err(EXIT_INTERRUPTED) => {
+            let _ = writeln!(err, "{}", Style::new(caps.stderr_profile()).render_cancelled());
+            return Some(EXIT_INTERRUPTED);
+        }
+        Err(_) => return None,
+    };
+    let st = Style::new(caps.stderr_profile());
+    let warn = |err: &mut Err, status: &Status| {
+        if caps.quiet {
+            return;
+        }
+        if let Some((message, help)) = project_version::mismatch_warning(status) {
+            let _ = writeln!(err, "{} {message}", st.warning("warning:"));
+            let _ = writeln!(err, "  {} {help}", st.accent("= help:"));
+        }
+    };
+    if status.relation != Relation::Older || !(caps.is_interactive() || caps.yes) {
+        warn(err, &status);
+        return None;
+    }
+    if caps.is_interactive() {
+        match prompt::prompt_confirm(&project_version::update_question(&status), true, caps, err) {
+            Ok(true) => {}
+            Ok(false) => {
+                warn(err, &status);
+                return None;
+            }
+            Err(prompt::PromptError::Cancelled) => {
+                let _ = writeln!(err, "{}", st.render_cancelled());
+                return Some(EXIT_INTERRUPTED);
+            }
+            Err(_) => {
+                warn(err, &status);
+                return None;
+            }
+        }
+    }
+    match call_daemon_rpc(
+        "project/update-version",
+        params,
+        true,
+        false,
+        crow_home,
+        caps,
+        &mut sink,
+        err,
+    ) {
+        Ok(RpcOutcome::Success { result, .. }) => {
+            let updated = Status::from_json(&result).unwrap_or(status);
+            if !caps.quiet {
+                let _ = writeln!(
+                    err,
+                    "  {} Updated {}: {}",
+                    st.ok_glyph(),
+                    updated.manifest_name(),
+                    project_version::describe_changes(&updated.changes)
+                );
+            }
+        }
+        Ok(RpcOutcome::RpcError { message, .. }) => {
+            let _ = writeln!(
+                err,
+                "{} couldn't update {}: {message}",
+                st.warning("warning:"),
+                status.manifest_name()
+            );
+        }
+        Err(EXIT_INTERRUPTED) => return Some(EXIT_INTERRUPTED),
+        Err(_) => {}
+    }
+    None
 }
 
 #[allow(clippy::too_many_arguments)]
