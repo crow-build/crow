@@ -676,6 +676,102 @@ class LspAndMcpAuditRegressionTest {
     }
 
     @Test
+    fun aSlowAnalysisOfAClosedDocumentDoesNotPublishOverItsReopenedText() {
+        val dir = Files.createTempDirectory("crow-lsp-race-").toFile()
+        try {
+            File(dir, "crow.jsonc")
+                .writeText("""{"name": "race", "package": "com.example.race", "targets": ["android"]}""")
+            val file = File(dir, "src/App.kt").apply { parentFile.mkdirs() }
+            val uri = file.canonicalFile.toURI().toString()
+            val broken = "package com.example.race\nfun v(): Int = \"oops\"\n"
+            val clean = "package com.example.race\nfun v(): Int = 1\n"
+            fun open(text: String) =
+                lspFrame(
+                    obj(
+                        "jsonrpc" to ConfigNode.StringNode("2.0"),
+                        "method" to ConfigNode.StringNode("textDocument/didOpen"),
+                        "params" to
+                            obj(
+                                "textDocument" to
+                                    obj(
+                                        "uri" to ConfigNode.StringNode(uri),
+                                        "version" to ConfigNode.IntNode(1),
+                                        "text" to ConfigNode.StringNode(text),
+                                    )
+                            ),
+                    )
+                )
+            val close =
+                lspRawFrame(
+                    """{"jsonrpc":"2.0","method":"textDocument/didClose",""" +
+                        """"params":{"textDocument":{"uri":"$uri"}}}"""
+                )
+            // The first analysis stalls in dependency resolution until the editor has closed the
+            // file and reopened it, at the same version, with the error fixed.
+            val analyzing = java.util.concurrent.CountDownLatch(1)
+            val release = java.util.concurrent.CountDownLatch(1)
+            val server =
+                CrowLspServer(defaultWorkspaceDir = dir, asyncDiagnostics = true).apply {
+                    dependencyResolver = { _, _, _ ->
+                        analyzing.countDown()
+                        release.await(30, java.util.concurrent.TimeUnit.SECONDS)
+                        emptyList()
+                    }
+                }
+            val pipedIn = PipedInputStream()
+            val clientOut = PipedOutputStream(pipedIn)
+            val serverOut = ByteArrayOutputStream()
+            val serverThread =
+                Thread { server.use { it.serve(pipedIn, serverOut) } }
+                    .apply {
+                        isDaemon = true
+                        start()
+                    }
+            fun published(): List<List<ConfigNode>> =
+                parseLspFrames(synchronized(serverOut) { serverOut.toByteArray() })
+                    .filter {
+                        (it.entries["method"] as? ConfigNode.StringNode)?.value ==
+                            "textDocument/publishDiagnostics"
+                    }
+                    .map {
+                        ((it.entries["params"] as ConfigNode.ObjectNode).entries["diagnostics"]
+                                as ConfigNode.ArrayNode)
+                            .elements
+                    }
+            fun awaitPublished(count: Int) {
+                val deadline = System.currentTimeMillis() + 60_000L
+                while (published().size < count && System.currentTimeMillis() < deadline) {
+                    Thread.sleep(50)
+                }
+            }
+
+            clientOut.write(
+                lspRawFrame(
+                    """{"jsonrpc":"2.0","id":1,"method":"initialize",""" +
+                        """"params":{"rootUri":"${dir.toURI()}"}}"""
+                )
+            )
+            clientOut.write(open(broken))
+            clientOut.flush()
+            assertTrue(analyzing.await(30, java.util.concurrent.TimeUnit.SECONDS))
+            clientOut.write(close)
+            clientOut.write(open(clean))
+            clientOut.flush()
+            awaitPublished(1) // the close clears the file's diagnostics
+            release.countDown()
+            awaitPublished(2) // the reopened text's own analysis
+            clientOut.close()
+            serverThread.join(10_000L)
+
+            val publishes = published()
+            assertEquals(2, publishes.size, "close + reopen analysis: $publishes")
+            assertTrue(publishes.all { it.isEmpty() }, "the fixed file shows no error: $publishes")
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
     fun ds22AsyncDiagnosticsPublishesForMultipleConcurrentlyOpenedDocuments() {
         val dir = Files.createTempDirectory("crow-lsp-ds22-").toFile()
         try {

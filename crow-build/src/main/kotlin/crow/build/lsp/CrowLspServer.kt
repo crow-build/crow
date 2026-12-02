@@ -34,7 +34,6 @@ import java.nio.file.attribute.BasicFileAttributes
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
-import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * First-class Crow Language Server Protocol (LSP 3.17) server backed by Crow's warm
@@ -105,7 +104,11 @@ public class CrowLspServer(
 
     @Volatile private var shutdownRequested: Boolean = false
 
-    private val analysisGenerations = ConcurrentHashMap<String, AtomicInteger>()
+    /**
+     * Held while checking that an analysis is still current and publishing it, and while closing a
+     * document, so a slow analysis can't land its diagnostics after the close cleared them.
+     */
+    private val publishLock = Any()
 
     /** Testable dependency resolution hook (defaults to [MavenResolver.resolve]). */
     internal var dependencyResolver:
@@ -324,9 +327,11 @@ public class CrowLspServer(
             "textDocument/didClose" -> {
                 val td = params.entries["textDocument"] as? ConfigNode.ObjectNode ?: return
                 val uri = str(td, "uri") ?: return
-                openDocuments.remove(uri)
-                latestDiagnostics.remove(uri)
-                publishDiagnostics(output, uri, version = null, diagnostics = emptyList())
+                synchronized(publishLock) {
+                    openDocuments.remove(uri)
+                    latestDiagnostics.remove(uri)
+                    publishDiagnostics(output, uri, version = null, diagnostics = emptyList())
+                }
             }
         }
     }
@@ -383,20 +388,20 @@ public class CrowLspServer(
 
     // --- Real-Time K2 + Crow Diagnostics ----------------------------------------------------
 
+    /**
+     * Analyzes [doc] and publishes its diagnostics unless the document changed meanwhile. Every
+     * change, save, or reopen stores a new [OpenDocument] and schedules its own analysis, so the
+     * check is identity, not version: a save keeps the version, and a reopen may reuse it.
+     */
     private fun scheduleDiagnostics(doc: OpenDocument, output: OutputStream) {
-        val genCounter = analysisGenerations.computeIfAbsent(doc.uri) { AtomicInteger(0) }
-        val gen = genCounter.incrementAndGet()
         val task = Runnable {
-            if (shutdownRequested) return@Runnable
-            if (asyncDiagnostics && genCounter.get() != gen) return@Runnable
-            val current = openDocuments[doc.uri] ?: return@Runnable
-            if (current.version != doc.version) return@Runnable
-            val diags = analyzeDocumentDiagnostics(current)
-            // Re-check document version & shutdown state before publishing to avoid stale
-            // diagnostics.
-            if (shutdownRequested || openDocuments[doc.uri]?.version != doc.version) return@Runnable
-            latestDiagnostics[doc.uri] = diags
-            publishDiagnostics(output, doc.uri, doc.version, diags)
+            if (shutdownRequested || openDocuments[doc.uri] !== doc) return@Runnable
+            val diags = analyzeDocumentDiagnostics(doc)
+            synchronized(publishLock) {
+                if (shutdownRequested || openDocuments[doc.uri] !== doc) return@Runnable
+                latestDiagnostics[doc.uri] = diags
+                publishDiagnostics(output, doc.uri, doc.version, diags)
+            }
         }
         val exec = diagExecutor
         if (exec != null) {
