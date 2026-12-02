@@ -132,7 +132,7 @@ public object CrowManifestEditor {
         return "$trimmed\n\n[$sectionKey]\n$keyExpr\n"
     }
 
-    private fun insertIntoJsoncObject(
+    internal fun insertIntoJsoncObject(
         source: String,
         openBrace: Int,
         closeBrace: Int,
@@ -231,7 +231,7 @@ public object CrowManifestEditor {
         return null
     }
 
-    private fun findJsoncValueEnd(src: String, start: Int, limit: Int): Int? {
+    internal fun findJsoncValueEnd(src: String, start: Int, limit: Int): Int? {
         if (start >= limit) return null
         return when (src[start]) {
             '"' -> findStringEnd(src, start, limit)?.plus(1)
@@ -249,7 +249,7 @@ public object CrowManifestEditor {
         }
     }
 
-    private fun findFirstNonCommentChar(src: String, from: Int, limit: Int): Int? {
+    internal fun findFirstNonCommentChar(src: String, from: Int, limit: Int): Int? {
         val idx = skipWhitespaceAndComments(src, from, limit)
         return if (idx < limit) idx else null
     }
@@ -283,7 +283,7 @@ public object CrowManifestEditor {
         return last
     }
 
-    private fun skipWhitespaceAndComments(src: String, start: Int, limit: Int): Int {
+    internal fun skipWhitespaceAndComments(src: String, start: Int, limit: Int): Int {
         var i = start
         while (i < limit) {
             val c = src[i]
@@ -303,7 +303,7 @@ public object CrowManifestEditor {
         return i
     }
 
-    private fun findStringEnd(src: String, openQuote: Int, limit: Int): Int? {
+    internal fun findStringEnd(src: String, openQuote: Int, limit: Int): Int? {
         var i = openQuote + 1
         var escaped = false
         while (i < limit) {
@@ -320,7 +320,7 @@ public object CrowManifestEditor {
         return null
     }
 
-    private fun findMatchingDelim(
+    internal fun findMatchingDelim(
         src: String,
         openIdx: Int,
         openChar: Char,
@@ -391,7 +391,7 @@ public object CrowManifestEditor {
         }
     }
 
-    private fun quoteJson(text: String): String = ConfigNode.StringNode(text).toCanonicalJson()
+    internal fun quoteJson(text: String): String = ConfigNode.StringNode(text).toCanonicalJson()
 
     private fun renderJsoncSpec(spec: DependencySpec): String =
         when (spec) {

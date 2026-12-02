@@ -18,6 +18,7 @@ import crow.build.live.Tier2HotReloadOptions
 import crow.build.live.Tier2HotReloadService
 import crow.build.manifest.CrowManifestEditor
 import crow.build.manifest.CrowManifestSchema
+import crow.build.manifest.ProjectVersion
 import crow.build.resolve.CrowLock
 import crow.build.resolve.MavenResolver
 import crow.build.resolve.ResolutionQuery
@@ -637,6 +638,20 @@ public class CrowDaemonServer(private val config: CrowDaemonConfig = CrowDaemonC
                             entries["output"] = ConfigNode.StringNode(pretty.trimEnd())
                         }
                         ConfigNode.ObjectNode(entries)
+                    }
+                    "project/version" -> {
+                        val projectDir = File(strParam(params, "projectDir") ?: ".")
+                        projectVersionNode(ProjectVersion.status(projectDir))
+                    }
+                    "project/update-version" -> {
+                        val projectDir = File(strParam(params, "projectDir") ?: ".")
+                        val status =
+                            withProjectLock(projectDir) { ProjectVersion.update(projectDir) }
+                        emitDaemonLog(
+                            "daemon pid=${ProcessHandle.current().pid()} project/update-version " +
+                                "project=${projectDir.absolutePath} changes=${status.changes.size}"
+                        )
+                        projectVersionNode(status)
                     }
                     "project/model" -> {
                         val projectDir = File(strParam(params, "projectDir") ?: ".")
@@ -2292,6 +2307,30 @@ public class CrowDaemonServer(private val config: CrowDaemonConfig = CrowDaemonC
 
     private fun resolvePath(base: File, raw: String): File =
         if (File(raw).isAbsolute) File(raw) else File(base, raw)
+
+    /** `project/version` and `project/update-version` replies (see [ProjectVersion]). */
+    private fun projectVersionNode(status: ProjectVersion.Status): ConfigNode =
+        ConfigNode.ObjectNode(
+            linkedMapOf(
+                "ok" to ConfigNode.BoolNode(true),
+                "manifestFile" to ConfigNode.StringNode(status.manifestFile.absolutePath),
+                "projectVersion" to ConfigNode.StringNode(status.projectVersion),
+                "toolchainVersion" to ConfigNode.StringNode(status.toolchainVersion),
+                "relation" to ConfigNode.StringNode(status.relation.name.lowercase()),
+                "changes" to
+                    ConfigNode.ArrayNode(
+                        status.changes.map { c ->
+                            ConfigNode.ObjectNode(
+                                linkedMapOf(
+                                    "key" to ConfigNode.StringNode(c.key),
+                                    "from" to ConfigNode.StringNode(c.from),
+                                    "to" to ConfigNode.StringNode(c.to),
+                                )
+                            )
+                        }
+                    ),
+            )
+        )
 
     private fun strParam(params: ConfigNode.ObjectNode, key: String): String? =
         (params.entries[key] as? ConfigNode.StringNode)?.value
