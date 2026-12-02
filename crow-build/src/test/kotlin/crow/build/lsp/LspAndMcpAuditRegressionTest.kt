@@ -504,6 +504,35 @@ class LspAndMcpAuditRegressionTest {
     }
 
     @Test
+    fun mcpRejectsWrongTypedArgumentsInsteadOfFallingBackToDefaults() {
+        val dir = Files.createTempDirectory("crow-mcp-types-").toFile()
+        try {
+            val mcp = CrowMcpServer(defaultProjectDir = dir)
+            fun call(tool: String, arguments: String): String =
+                mcp.handleMessage(
+                    """{"jsonrpc":"2.0","id":1,"method":"tools/call",""" +
+                        """"params":{"name":"$tool","arguments":$arguments}}"""
+                )!!
+            // `port` is read only by the tools that reach the app, so the reported problem on
+            // crow_build is `release`.
+            for ((tool, arguments, field) in
+                listOf(
+                    Triple("crow_build", """{"release":"true","port":"x"}""", "release"),
+                    Triple("crow_trace", """{"durationMs":"5000"}""", "durationMs"),
+                    Triple("crow_screenshot", """{"out":123}""", "out"),
+                    Triple("crow_hot_reload", """{"files":"App.kt"}""", "files"),
+                    Triple("crow_hot_reload", """{"files":[42]}""", "files"),
+                )) {
+                val reply = call(tool, arguments)
+                assertTrue("-32602" in reply, "$tool $arguments: $reply")
+                assertTrue("Invalid '$field' argument" in reply, "$tool $arguments: $reply")
+            }
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
     fun mcpOffersItsNewestVersionToUnknownClientsAndAnswersBatches() {
         val dir = Files.createTempDirectory("crow-mcp-version-").toFile()
         try {

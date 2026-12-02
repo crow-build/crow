@@ -422,7 +422,9 @@ public class CrowMcpServer(
             }
         val projectDir = confinedProjectDir(str(args, "projectDir"))
         if (name in PROJECT_TOOLS) requirePathDependenciesInside(projectDir)
-        val port = requirePort(args, defaultPort)
+        // Only the tools that talk to the running app read `port`: a stray one on crow_build is
+        // not an error.
+        val port: Int by lazy { requirePort(args, defaultPort) }
 
         return when (name) {
             "crow_build" -> {
@@ -516,14 +518,16 @@ public class CrowMcpServer(
                         ?.let { raw ->
                             add(confinedSourceFile(projectDir, raw))
                         }
-                    (args.entries["files"] as? ConfigNode.ArrayNode)?.elements?.forEach { elem ->
-                        (elem as? ConfigNode.StringNode)
-                            ?.value
-                            ?.takeIf { it.isNotBlank() }
-                            ?.let { raw ->
-                                add(confinedSourceFile(projectDir, raw))
-                            }
-                    }
+                    typed<ConfigNode.ArrayNode>(args, "files", "an array of paths")
+                        ?.elements
+                        ?.forEach { elem ->
+                            val raw =
+                                (elem as? ConfigNode.StringNode)?.value
+                                    ?: throw InvalidParamsException(
+                                        "Invalid 'files' argument (expected an array of paths)"
+                                    )
+                            if (raw.isNotBlank()) add(confinedSourceFile(projectDir, raw))
+                        }
                 }
                 val res =
                     hotReloadService.reload(
@@ -700,6 +704,9 @@ public class CrowMcpServer(
     ): ConfigNode.ObjectNode =
         try {
             block()
+        } catch (e: InvalidParamsException) {
+            // A malformed argument is the client's mistake, not the agent's: answer -32602.
+            throw e
         } catch (t: Throwable) {
             val errPayload =
                 obj(
@@ -809,15 +816,34 @@ public class CrowMcpServer(
     private fun obj(vararg pairs: Pair<String, ConfigNode>): ConfigNode.ObjectNode =
         ConfigNode.ObjectNode(linkedMapOf(*pairs))
 
+    /**
+     * [key]'s node, or `null` when absent or JSON `null`. A value of another JSON type is an
+     * invalid-params error: an agent sending `"release": "true"` must hear about it, not get a
+     * debug build reported as success.
+     */
+    private inline fun <reified T : ConfigNode> typed(
+        o: ConfigNode.ObjectNode,
+        key: String,
+        expected: String,
+    ): T? {
+        val node = o.entries[key] ?: return null
+        if (node is ConfigNode.NullNode) return null
+        return node as? T
+            ?: throw InvalidParamsException("Invalid '$key' argument (expected $expected)")
+    }
+
     private fun str(o: ConfigNode.ObjectNode, key: String): String? =
-        (o.entries[key] as? ConfigNode.StringNode)?.value
+        typed<ConfigNode.StringNode>(o, key, "a string")?.value
 
     private fun bool(o: ConfigNode.ObjectNode, key: String): Boolean? =
-        (o.entries[key] as? ConfigNode.BoolNode)?.value
+        typed<ConfigNode.BoolNode>(o, key, "true or false")?.value
 
     private fun int(o: ConfigNode.ObjectNode, key: String): Int? {
-        val raw = (o.entries[key] as? ConfigNode.IntNode)?.value ?: return null
-        return raw.takeIf { it in Int.MIN_VALUE..Int.MAX_VALUE }?.toInt()
+        val raw = typed<ConfigNode.IntNode>(o, key, "an integer")?.value ?: return null
+        if (raw !in Int.MIN_VALUE..Int.MAX_VALUE) {
+            throw InvalidParamsException("Invalid '$key' argument $raw (out of range)")
+        }
+        return raw.toInt()
     }
 
     private fun requirePort(args: ConfigNode.ObjectNode, fallback: Int): Int {
