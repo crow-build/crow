@@ -125,6 +125,44 @@ class DownloadStallTest {
     }
 
     @Test
+    fun aRepositoryThatCantAnswerIsReportedAsUnreachableNotAsAMissingArtifact() {
+        // An outage used to read as "Could not find kotlin-stdlib:2.4.21", sending people after a
+        // version that exists.
+        fun resolveFrom(status: Int): String {
+            var message = ""
+            withServer({ ex, _, _ ->
+                ex.sendResponseHeaders(status, -1)
+                ex.close()
+            }) { url, _ ->
+                val manifest =
+                    crow.codegen.manifest.ManifestLoader.parseString(
+                        """{"name": "outage", "package": "com.example.outage",
+                          "repositories": ["${url.substringBeforeLast('/')}"],
+                          "dependencies": {"com.example:lib": "1.0.0"}}""",
+                        crow.codegen.manifest.ManifestFormat.Jsonc,
+                    )
+                val project = Files.createTempDirectory("crow-outage-").toFile()
+                try {
+                    message =
+                        assertFailsWith<DependencyResolutionException> {
+                                resolver(Duration.ofMillis(400))
+                                    .resolve(project, manifest, ResolutionQuery.AndroidRuntime)
+                            }
+                            .message
+                            .orEmpty()
+                } finally {
+                    project.deleteRecursively()
+                }
+            }
+            return message
+        }
+        val outage = resolveFrom(503)
+        assertTrue("Couldn't reach a repository" in outage && "HTTP 503" in outage, outage)
+        val missing = resolveFrom(404)
+        assertTrue("Could not find com.example:lib:1.0.0" in missing, missing)
+    }
+
+    @Test
     fun aMissingFileIsNotRetried() {
         withServer({ ex, _, _ ->
             ex.sendResponseHeaders(404, -1)

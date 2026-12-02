@@ -628,7 +628,12 @@ public class MavenResolver(
         val relBase = mavenRelativeBase(group, artifact, version)
         // 1. Try .module dependencyConstraints first
         val modFetch =
-            fetchFirstBytes(repositories, "$relBase/$artifact-$version.module", projectDir)
+            fetchFirstBytes(
+                repositories,
+                "$relBase/$artifact-$version.module",
+                projectDir,
+                required = false,
+            )
         if (modFetch != null) {
             val root =
                 JsoncParser.parseObject(
@@ -680,7 +685,12 @@ public class MavenResolver(
 
         // 1. Try Gradle Module Metadata (.module JSON v1.1) first.
         val modFetch =
-            fetchFirstBytes(repositories, "$relBase/$artifact-$version.module", projectDir)
+            fetchFirstBytes(
+                repositories,
+                "$relBase/$artifact-$version.module",
+                projectDir,
+                required = false,
+            )
         if (modFetch != null) {
             val (repoBaseUrl, bytes) = modFetch
             val root = JsoncParser.parseObject(bytes.decodeToString(), "$artifact-$version.module")
@@ -1041,23 +1051,45 @@ public class MavenResolver(
         )
     }
 
+    /**
+     * The first of [repositories] that has [relativePath], with its bytes, or `null` when none has
+     * it. A repository that couldn't answer (a 5xx or 429 after retries, a dropped connection)
+     * isn't the same as one without the file: if no repository had a [required] file and one of
+     * them failed, the failure is the error, so an outage doesn't read as a missing artifact. An
+     * optional lookup (Gradle `.module` metadata, with the `.pom` as fallback) just misses.
+     */
     private fun fetchFirstBytes(
         repositories: List<RepositorySpec>,
         relativePath: String,
         projectDir: File? = null,
+        required: Boolean = true,
     ): Pair<String, ByteArray>? {
+        var failure: String? = null
         for (repo in repositories) {
             val base = resolveRepoBase(repo, projectDir)
             val bytes =
                 try {
                     readFromRepo(base, relativePath)
-                } catch (_: IOException) {
+                } catch (e: RepositoryUnavailableException) {
+                    failure = failure ?: e.message
+                    null
+                } catch (e: IOException) {
+                    failure = failure ?: "${joinUrl(base, relativePath)}: ${e.message ?: e}"
                     null
                 }
             if (bytes != null) return base to bytes
         }
+        if (failure != null && required) {
+            throw DependencyResolutionException(
+                "Couldn't reach a repository while resolving dependencies ($failure). It's " +
+                    "likely temporary: check the network and retry."
+            )
+        }
         return null
     }
+
+    /** A repository answered with an error that isn't "not here" (see [ABSENT_STATUSES]). */
+    private class RepositoryUnavailableException(message: String) : IOException(message)
 
     private fun resolveRepoBase(repo: RepositorySpec, projectDir: File? = null): String {
         val raw = repo.url.trim()
@@ -1099,7 +1131,8 @@ public class MavenResolver(
             writeBytesAtomically(metaCacheFile, body)
             return body
         }
-        return null
+        if (resp.statusCode() in ABSENT_STATUSES) return null
+        throw RepositoryUnavailableException("$fullUrl answered HTTP ${resp.statusCode()}")
     }
 
     /**
@@ -1395,6 +1428,12 @@ public class MavenResolver(
          * Responses worth another try: request timeout, rate limiting, and server-side failures.
          */
         private val RETRYABLE_STATUSES: Set<Int> = setOf(408, 429, 500, 502, 503, 504)
+
+        /**
+         * The answers that mean "this repository doesn't have it": not found or gone, and the 401
+         * or 403 that object stores and private repositories give for a missing path.
+         */
+        private val ABSENT_STATUSES: Set<Int> = setOf(401, 403, 404, 410)
 
         private val SHA256_REGEX = Regex("""^[0-9a-fA-F]{64}$""")
 
