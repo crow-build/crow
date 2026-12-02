@@ -607,14 +607,18 @@ jobs:
             --cli-dist-dir "$PWD/dist" \
             --central-deployment-url "https://central.sonatype.com/api/v1/publisher/deployment/${{ needs.upload-and-draft.outputs.deployment_id }}/download"
 
+  # Only a dry run is cleaned up. A failed rc or stable run keeps its held Central deployment and
+  # its draft release, so "Re-run failed jobs" can finish it (hosted macOS runners failing to
+  # start is the usual cause, not the release). Dropping them made a stable release that failed
+  # once unrecoverable without a second Central upload. To abandon one instead, see
+  # docs/RELEASING.md ("A failed release").
   cleanup:
-    name: Drop Central deployment & delete draft release (dry-run or failure)
+    name: Drop Central deployment & delete draft release (dry run)
     needs: [verify, upload-and-draft, stranger-test]
     if: >-
       always() &&
-      needs.verify.outputs.channel != 'resume' &&
-      needs.upload-and-draft.result != 'skipped' &&
-      (needs.verify.outputs.channel == 'dry-run' || needs.stranger-test.result != 'success')
+      needs.verify.outputs.channel == 'dry-run' &&
+      needs.upload-and-draft.result != 'skipped'
     runs-on: ubuntu-latest
     environment: release-staging
     permissions:
@@ -690,9 +694,9 @@ jobs:
           name: maven-repo
           path: maven-repo
 
-      # A failed attempt's cleanup deletes the draft release, and "re-run failed jobs" doesn't
-      # recreate it: without this, the libraries would be published and the undraft would fail.
-      # Checked before anything is published, so the release can always be completed.
+      # If the draft release is gone (deleted by hand, or by the cleanup of an older workflow), a
+      # rerun recreates it before publishing anything: otherwise the libraries would be published
+      # and the undraft would fail, leaving a version that can never be completed (rc.4).
       - name: Check the draft release still exists
         id: draft
         env:

@@ -38,3 +38,17 @@ Crow uses three channels ([docs/proposal/RELEASES.md](proposal/RELEASES.md)): **
    ```
    After the stranger tests pass, approve `release-publish` in GitHub Actions to publish to Central, undraft as `latest`, deploy `crow.build`, and run the public smoke test.
 8. If `repo1.maven.org` sync exceeds the 45-minute cap after Central publishes, run **Actions → Release → Run workflow** from that tag ref (`--ref vX.Y.Z` or `vX.Y.Z-rc.N`) with `resume: vX.Y.Z` (or `vX.Y.Z-rc.N`) to finish undrafting, site deploy, and public smoke.
+
+## A failed release
+
+A failed rc or stable run keeps its held Central deployment (stable only) and its draft release; only a dry run is cleaned up.
+
+- **Runner trouble** (a job "not acquired by Runner", a flaky download): **Re-run failed jobs** in the run. The rerun reuses the held deployment and the draft, and the stable publish still waits for approval.
+- **Abandon it** (the stranger test found a real bug): drop the held deployment and delete the draft, then fix, tag the next rc, and promote that.
+  ```bash
+  # The deployment id is in the "Upload USER_MANAGED to Central" job's log.
+  gradle dropCentralDeployment -Pcrow.deploymentId=<id> -Pcrow.version=X.Y.Z
+  gh release delete vX.Y.Z --yes && git push origin :refs/tags/vX.Y.Z
+  ```
+- **An rc whose libraries reached `maven.crow.build` but whose release didn't** can't be republished (published versions are never replaced): tag the next rc. `crow upgrade` and `install.sh` read GitHub releases, so nobody installs the orphan.
+
