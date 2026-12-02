@@ -2,6 +2,7 @@ package crow.build.lsp
 
 import crow.build.android.AndroidSdkLocator
 import crow.build.android.K2BuildCompiler
+import crow.build.android.SourceLayout
 import crow.build.resolve.CrowLock
 import crow.build.resolve.MavenResolver
 import crow.build.resolve.ResolutionQuery
@@ -141,9 +142,11 @@ public class CrowLspServer(
         return try {
             serve(BufferedInputStream(System.`in`), rawOut)
         } finally {
+            // Stop the analysis thread first: a compile still running would otherwise log onto
+            // the restored stdout.
+            close()
             rawOut.flush()
             System.setOut(rawOut)
-            close()
         }
     }
 
@@ -438,7 +441,8 @@ public class CrowLspServer(
             // in-memory overlay file (zero writes to the user's workspace).
             val overlayPathMap =
                 LinkedHashMap<String, String>() // overlayCanonical -> originalCanonical
-            val diskSources = discoverProjectSources(projectRoot, manifest)
+            val analyzingTest = targetFile != null && isTestSource(projectRoot, manifest, targetFile)
+            val diskSources = discoverProjectSources(projectRoot, manifest, analyzingTest)
             val openByCanonical =
                 openDocuments.values
                     .mapNotNull { od -> od.file?.canonicalPath?.let { it to od } }
@@ -534,7 +538,7 @@ public class CrowLspServer(
                 }
             }
 
-            val classpath = resolveAnalysisClasspath(projectRoot, manifest)
+            val classpath = resolveAnalysisClasspath(projectRoot, manifest, analyzingTest)
             val moduleName =
                 manifest?.kotlinModuleName
                     ?: projectRoot.name.replace(Regex("[^A-Za-z0-9_]"), "_").ifBlank { "crow_lsp" }
@@ -577,9 +581,14 @@ public class CrowLspServer(
         return FileFingerprint(exists = true, sha256 = sha256)
     }
 
+    /**
+     * The compile classpath for analyzing a file in [projectRoot]. A test file ([forTests]) also
+     * gets `testDependencies` and the test libraries `crow test` adds, so `@Test` resolves.
+     */
     private fun resolveAnalysisClasspath(
         projectRoot: File,
         manifest: crow.codegen.manifest.CrowManifest?,
+        forTests: Boolean,
     ): List<File> {
         val cp = ArrayList<File>()
         if (manifest != null) {
@@ -593,10 +602,11 @@ public class CrowLspServer(
                     toml = fingerprintFile(File(projectRoot, ManifestLoader.TOML_FILENAME)),
                     lock = fingerprintFile(File(projectRoot, CrowLock.FILENAME)),
                 )
-            val lockObj = classpathCacheLocks.computeIfAbsent(canonicalRoot) { Any() }
+            val cacheSlot = if (forTests) "$canonicalRoot#test" else canonicalRoot
+            val lockObj = classpathCacheLocks.computeIfAbsent(cacheSlot) { Any() }
             val cached =
                 synchronized(lockObj) {
-                    val existing = classpathCache[canonicalRoot]
+                    val existing = classpathCache[cacheSlot]
                     if (existing != null && existing.key == cacheKey) {
                         existing
                     } else {
@@ -612,15 +622,24 @@ public class CrowLspServer(
                         val lockFile = File(projectRoot, CrowLock.FILENAME)
                         val existingLock = CrowLock.readOrNull(lockFile)
                         val resolved = runCatching {
-                            dependencyResolver(projectRoot, manifest, existingLock)
+                            val resolving =
+                                if (forTests) {
+                                    manifest.copy(
+                                        dependencies =
+                                            manifest.dependencies + manifest.testDependencies
+                                    )
+                                } else {
+                                    manifest
+                                }
+                            dependencyResolver(projectRoot, resolving, existingLock)
                         }
                         // Only a successful resolution is cached: a failure (offline, a repository
                         // hiccup) must be retried on the next edit, not pinned until the manifest
                         // changes.
                         CachedClasspath(cacheKey, androidJar, resolved.getOrDefault(emptyList()))
                             .also {
-                                if (resolved.isSuccess) classpathCache[canonicalRoot] = it
-                                else classpathCache.remove(canonicalRoot)
+                                if (resolved.isSuccess) classpathCache[cacheSlot] = it
+                                else classpathCache.remove(cacheSlot)
                             }
                     }
                 }
@@ -634,6 +653,7 @@ public class CrowLspServer(
                 ?.let { cp.add(it) }
 
             cp.addAll(cached.resolvedJars)
+            if (forTests) cp.addAll(crow.build.android.hostTestLibraries())
         }
         cp.addAll(extraClasspath.filter { it.exists() })
         return K2BuildCompiler.ensureKotlinStdlibOnClasspath(cp)
@@ -1227,43 +1247,59 @@ public class CrowLspServer(
         return out
     }
 
+    /**
+     * The project's Kotlin sources as the build sees them ([SourceLayout]), plus its test sources
+     * when [includeTests]. Roots outside the project are skipped and symlinks aren't followed, so a
+     * cloned repository can't point the editor at files elsewhere on disk.
+     */
     private fun discoverProjectSources(
         projectRoot: File,
         manifest: crow.codegen.manifest.CrowManifest?,
+        includeTests: Boolean = false,
     ): List<File> {
-        val candidates = ArrayList<File>()
-        val roots =
+        val canonRoot = projectRoot.canonicalFile.toPath()
+        val sources =
             if (manifest != null) {
-                listOfNotNull(
-                        File(projectRoot, "src"),
-                        File(projectRoot, "src/main/kotlin"),
-                        resolveConfinedRoutesDir(projectRoot, manifest),
-                    )
-                    .filter { it.isDirectory }
-                    .distinctBy { it.canonicalPath }
+                val layout = SourceLayout(projectRoot, manifest)
+                fun walk(roots: List<File>) =
+                    roots
+                        .filter { root ->
+                            root.isDirectory &&
+                                runCatching { root.canonicalFile.toPath().startsWith(canonRoot) }
+                                    .getOrDefault(false)
+                        }
+                        .flatMap(::walkKotlinFilesNoFollow)
+                val main =
+                    walk(layout.mainRoots).filter { f ->
+                        val canon = f.canonicalPath
+                        layout.excludedDirs.none { canon.startsWith(it + File.separator) }
+                    }
+                if (includeTests) main + walk(layout.testRoots) else main
             } else {
                 listOf(File(projectRoot, "src/main/kotlin"), File(projectRoot, "src"))
                     .filter { it.isDirectory }
-                    .distinctBy { it.canonicalPath }
+                    .flatMap(::walkKotlinFilesNoFollow)
+                    .filter { !isTestSource(projectRoot, null, it) }
             }
-        for (r in roots) {
-            walkKotlinFilesNoFollow(r)
-                .filter { !isTestSource(projectRoot, it) }
-                .forEach { candidates.add(it) }
-        }
-        return candidates.distinctBy { it.canonicalPath }.sortedBy { it.canonicalPath }
+        return sources.distinctBy { it.canonicalPath }.sortedBy { it.canonicalPath }
     }
 
-    private fun isTestSource(projectRoot: File, file: File): Boolean {
-        val rel = runCatching {
-            file.canonicalFile
-                .relativeTo(projectRoot.canonicalFile)
-                .path
-                .replace(File.separatorChar, '/')
-        }
-            .getOrElse {
-                return false
+    /** Whether [file] is a test source: under the layout's test roots, or `src/test` without one. */
+    private fun isTestSource(
+        projectRoot: File,
+        manifest: crow.codegen.manifest.CrowManifest?,
+        file: File,
+    ): Boolean {
+        val path = runCatching { file.canonicalFile.toPath() }.getOrElse { return false }
+        if (manifest != null) {
+            return SourceLayout(projectRoot, manifest).testRoots.any { root ->
+                runCatching { path.startsWith(root.canonicalFile.toPath()) }.getOrDefault(false)
             }
+        }
+        val rel =
+            runCatching { path.toFile().relativeTo(projectRoot.canonicalFile).path }
+                .getOrElse { return false }
+                .replace(File.separatorChar, '/')
         return rel.startsWith("src/test/") || rel.startsWith("test/") || rel.startsWith(".crow/")
     }
 

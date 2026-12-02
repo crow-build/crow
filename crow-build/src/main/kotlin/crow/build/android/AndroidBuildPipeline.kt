@@ -923,49 +923,7 @@ public class AndroidBuildPipeline(private val k2Compiler: K2BuildCompiler = K2Bu
     internal fun discoverAndroidKotlinSources(
         projectDir: File,
         manifest: CrowManifest,
-    ): List<File> {
-        val files = ArrayList<File>()
-        if (manifest.sourceRoots.main.isNotEmpty()) {
-            for (raw in manifest.sourceRoots.main) {
-                files.addAll(collectKt(resolvePath(projectDir, raw)))
-            }
-        } else {
-            val kotlinDir = File(projectDir, "src/main/kotlin")
-            val mainDir = File(projectDir, "src/main")
-            val srcDir = File(projectDir, "src")
-            when {
-                kotlinDir.isDirectory -> files.addAll(collectKt(kotlinDir))
-                mainDir.isDirectory -> files.addAll(collectKt(mainDir))
-                srcDir.isDirectory -> {
-                    // Exclude src/test and src/androidTest when falling back to flat src/.
-                    val excludedDirs =
-                        setOf(
-                            File(srcDir, "test").canonicalPath,
-                            File(srcDir, "androidTest").canonicalPath,
-                        )
-                    files.addAll(collectKt(srcDir, excludedDirPaths = excludedDirs))
-                }
-            }
-        }
-        if (manifest.routes.enabled || manifest.crow.routes) {
-            resolveRoutesDir(projectDir, manifest)
-                ?.takeIf { it.isDirectory }
-                ?.let { routesDir ->
-                    files.addAll(collectKt(routesDir))
-                }
-        }
-        return files.distinctBy { it.canonicalPath }.sortedBy { it.canonicalPath }
-    }
-
-    private fun collectKt(root: File, excludedDirPaths: Set<String> = emptySet()): List<File> {
-        if (!root.isDirectory) return emptyList()
-        return root
-            .walkTopDown()
-            .onEnter { dir -> dir.canonicalPath !in excludedDirPaths }
-            .filter { it.isFile && it.extension == "kt" }
-            .sortedBy { it.canonicalPath }
-            .toList()
-    }
+    ): List<File> = SourceLayout(projectDir, manifest).mainSources()
 
     private fun resolveRoutesDir(projectDir: File, manifest: CrowManifest): File? =
         routesDirCandidates(projectDir, manifest).firstOrNull { it.isDirectory }

@@ -169,8 +169,9 @@ public class TestRunner(private val k2Compiler: K2BuildCompiler = K2BuildCompile
             finishStep("Loaded ${loaded.file.name}", 10)
             val buildRoot = File(canonicalDir, ".crow/build/test").apply { mkdirs() }
 
-            val mainSources = discoverMainSources(canonicalDir, manifest)
-            val testSources = discoverTestSources(canonicalDir, manifest)
+            val layout = SourceLayout(canonicalDir, manifest)
+            val mainSources = layout.mainSources()
+            val testSources = layout.testSources()
             if (testSources.isEmpty()) {
                 val filterText = options.filter?.trim().orEmpty()
                 if (filterText.isNotEmpty()) {
@@ -219,21 +220,7 @@ public class TestRunner(private val k2Compiler: K2BuildCompiler = K2BuildCompile
             }
                 .getOrNull()
 
-            // Include JVM classpath entries for kotlin-test / junit / opentest4j if not resolved
-            // from Maven.
-            val hostTestLibs =
-                System.getProperty("java.class.path")
-                    .split(File.pathSeparator)
-                    .filter { it.isNotBlank() }
-                    .map(::File)
-                    .filter { f ->
-                        f.isFile &&
-                            (f.name.contains("kotlin-test") ||
-                                f.name.contains("junit") ||
-                                f.name.contains("hamcrest") ||
-                                f.name.contains("opentest4j") ||
-                                f.name.contains("kotlin-stdlib"))
-                    }
+            val hostTestLibs = hostTestLibraries()
 
             val cachedRJar =
                 listOf(
@@ -915,66 +902,6 @@ public class TestRunner(private val k2Compiler: K2BuildCompiler = K2BuildCompile
         return "$prefix (${diags.size} diagnostic(s)):\n$details"
     }
 
-    private fun discoverMainSources(projectDir: File, manifest: CrowManifest): List<File> {
-        val files = ArrayList<File>()
-        if (manifest.sourceRoots.main.isNotEmpty()) {
-            for (raw in manifest.sourceRoots.main) {
-                files.addAll(collectKt(resolvePath(projectDir, raw)))
-            }
-        } else {
-            val kotlinDir = File(projectDir, "src/main/kotlin")
-            val mainDir = File(projectDir, "src/main")
-            val srcDir = File(projectDir, "src")
-            when {
-                kotlinDir.isDirectory -> files.addAll(collectKt(kotlinDir))
-                mainDir.isDirectory -> files.addAll(collectKt(mainDir))
-                srcDir.isDirectory -> {
-                    val excludedDirs =
-                        setOf(
-                            File(srcDir, "test").canonicalPath,
-                            File(srcDir, "androidTest").canonicalPath,
-                        )
-                    files.addAll(collectKt(srcDir, excludedDirPaths = excludedDirs))
-                }
-            }
-        }
-        if (manifest.routes.enabled || manifest.crow.routes) {
-            resolveRoutesDir(projectDir, manifest)
-                ?.takeIf { it.isDirectory }
-                ?.let { routesDir ->
-                    files.addAll(collectKt(routesDir))
-                }
-        }
-        return files.distinctBy { it.canonicalPath }.sortedBy { it.canonicalPath }
-    }
-
-    private fun discoverTestSources(projectDir: File, manifest: CrowManifest): List<File> {
-        val roots =
-            if (manifest.sourceRoots.test.isNotEmpty()) {
-                manifest.sourceRoots.test.map { resolvePath(projectDir, it) }
-            } else {
-                listOf(
-                        File(projectDir, "src/test/kotlin"),
-                        File(projectDir, "src/test"),
-                    )
-                    .filter { it.isDirectory }
-                    .take(1)
-            }
-        return roots.flatMap { collectKt(it) }.distinctBy { it.canonicalPath }
-    }
-
-    private fun collectKt(root: File, excludedDirPaths: Set<String> = emptySet()): List<File> =
-        if (!root.isDirectory) {
-            emptyList()
-        } else {
-            root
-                .walkTopDown()
-                .onEnter { dir -> dir.canonicalPath !in excludedDirPaths }
-                .filter { it.isFile && it.extension == "kt" }
-                .sortedBy { it.canonicalPath }
-                .toList()
-        }
-
     private fun resolvePath(base: File, raw: String): File =
         if (File(raw).isAbsolute) File(raw) else File(base, raw)
 
@@ -987,3 +914,21 @@ public class TestRunner(private val k2Compiler: K2BuildCompiler = K2BuildCompile
             )
     }
 }
+
+/**
+ * The test libraries Crow itself ships with (kotlin-test, JUnit, opentest4j, hamcrest), so a
+ * project's tests compile and run without declaring them in `testDependencies`.
+ */
+internal fun hostTestLibraries(): List<File> =
+    System.getProperty("java.class.path")
+        .split(File.pathSeparator)
+        .filter { it.isNotBlank() }
+        .map(::File)
+        .filter { f ->
+            f.isFile &&
+                (f.name.contains("kotlin-test") ||
+                    f.name.contains("junit") ||
+                    f.name.contains("hamcrest") ||
+                    f.name.contains("opentest4j") ||
+                    f.name.contains("kotlin-stdlib"))
+        }

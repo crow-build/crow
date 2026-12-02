@@ -353,6 +353,98 @@ class CrowLspServerTest {
         )
     }
 
+    /** The diagnostic messages `crow lsp` publishes for [file] when an editor opens it. */
+    private fun diagnosticsOpening(projectDir: File, file: File): List<String> {
+        val input =
+            buildInput(
+                obj(
+                    "id" to ConfigNode.IntNode(1L),
+                    "jsonrpc" to ConfigNode.StringNode("2.0"),
+                    "method" to ConfigNode.StringNode("initialize"),
+                    "params" to
+                        obj("rootUri" to ConfigNode.StringNode(projectDir.toURI().toString())),
+                ),
+                obj(
+                    "jsonrpc" to ConfigNode.StringNode("2.0"),
+                    "method" to ConfigNode.StringNode("textDocument/didOpen"),
+                    "params" to
+                        obj(
+                            "textDocument" to
+                                obj(
+                                    "languageId" to ConfigNode.StringNode("kotlin"),
+                                    "text" to ConfigNode.StringNode(file.readText()),
+                                    "uri" to
+                                        ConfigNode.StringNode(file.canonicalFile.toURI().toString()),
+                                    "version" to ConfigNode.IntNode(1L),
+                                )
+                        ),
+                ),
+            )
+        val out = ByteArrayOutputStream()
+        CrowLspServer(defaultWorkspaceDir = projectDir, asyncDiagnostics = false).use { server ->
+            server.dependencyResolver = { _, _, _ -> emptyList() }
+            server.serve(ByteArrayInputStream(input), out)
+        }
+        val published =
+            parseFrames(out.toByteArray()).filter {
+                (it.entries["method"] as? ConfigNode.StringNode)?.value ==
+                    "textDocument/publishDiagnostics"
+            }
+        assertEquals(1, published.size, "one analysis of the opened file")
+        return ((published.single().entries["params"] as ConfigNode.ObjectNode)
+                .entries["diagnostics"] as ConfigNode.ArrayNode)
+            .elements
+            .map { ((it as ConfigNode.ObjectNode).entries["message"] as ConfigNode.StringNode).value }
+    }
+
+    private fun writeManifest(projectDir: File, extra: String = "") {
+        File(projectDir, "crow.jsonc")
+            .writeText(
+                """{ "schemaVersion": 1, "name": "acme", "package": "com.acme", "crow": "0.1.0",$extra
+                |  "android": { "applicationId": "com.acme", "minSdk": 26, "compileSdk": 36,
+                |    "targetSdk": 36 } }"""
+                    .trimMargin()
+            )
+    }
+
+    @Test
+    fun customMainSourceRootsAreAnalyzedTogetherLikeTheBuildCompilesThem() {
+        val projectDir = tmp.newFolder("lsp-source-roots")
+        writeManifest(projectDir, """ "sourceRoots": { "main": ["app/src"] },""")
+        File(projectDir, "app/src/com/acme/Prices.kt").apply {
+            parentFile.mkdirs()
+            writeText("package com.acme\n\nfun price(): Int = 42\n")
+        }
+        val screen =
+            File(projectDir, "app/src/com/acme/Screen.kt").apply {
+                writeText("package com.acme\n\nfun label(): String = \"${'$'}{price()} kr\"\n")
+            }
+        assertEquals(emptyList(), diagnosticsOpening(projectDir, screen))
+    }
+
+    @Test
+    fun aTestFileSeesMainSourcesOtherTestSourcesAndKotlinTest() {
+        val projectDir = tmp.newFolder("lsp-test-file")
+        writeManifest(projectDir)
+        File(projectDir, "src/main/kotlin/com/acme/Calc.kt").apply {
+            parentFile.mkdirs()
+            writeText("package com.acme\n\nfun add(a: Int, b: Int): Int = a + b\n")
+        }
+        File(projectDir, "src/test/kotlin/com/acme/Fixtures.kt").apply {
+            parentFile.mkdirs()
+            writeText("package com.acme\n\nval three: Int = 3\n")
+        }
+        val test =
+            File(projectDir, "src/test/kotlin/com/acme/CalcTest.kt").apply {
+                parentFile.mkdirs()
+                writeText(
+                    "package com.acme\n\nimport kotlin.test.Test\nimport kotlin.test.assertEquals\n\n" +
+                        "class CalcTest {\n    @Test fun adds() = assertEquals(three, add(1, 2))\n}\n"
+                )
+            }
+        assertEquals(emptyList(), diagnosticsOpening(projectDir, test))
+    }
+
     @Test
     fun aBrokenRouteFileIsReportedOnThatFileInsteadOfClearingDiagnostics() {
         val projectDir = tmp.newFolder("lsp-route-error")
