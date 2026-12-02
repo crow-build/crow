@@ -298,6 +298,70 @@ class IncrementalHotReloaderTest {
     }
 
     @Test
+    fun anEditCallersHoldACopyOfAsksForARestart() {
+        // Kotlin copies a `const val` and an `inline fun` body into each caller, and a reload
+        // recompiles only the edited file: a caller elsewhere would keep the old copy.
+        val dir = Files.createTempDirectory("crow-tier2-copies-").toFile()
+        fun rules(limit: Int, step: Int, private: Int) =
+            """
+            package demo.copies
+
+            const val LIMIT = $limit
+            private const val HIDDEN = $private
+
+            inline fun bump(count: Int): Int = count + $step
+
+            fun hidden(): Int = HIDDEN
+            """
+                .trimIndent()
+        try {
+            val rulesFile = File(dir, "Rules.kt").apply { writeText(rules(10, 1, 0)) }
+            val screenFile =
+                File(dir, "Home.kt").apply {
+                    writeText(
+                        """
+                        package demo.copies
+
+                        import crow.runtime.Ui
+
+                        var shown: Int = 0
+
+                        @Ui
+                        fun Home() {
+                            shown = minOf(bump(0), LIMIT) + hidden()
+                        }
+                        """
+                            .trimIndent()
+                    )
+                }
+            val sources = listOf(rulesFile, screenFile)
+            IncrementalHotReloader(compiler = newCompiler(), moduleName = "copies_demo").use {
+                reloader ->
+                assertTrue(reloader.warmUp(sources) is CompileResult.Success)
+                fun edit(limit: Int, step: Int, private: Int): String? {
+                    rulesFile.writeText(rules(limit, step, private))
+                    val inc = reloader.compileIncremental(listOf(rulesFile), sources, false)
+                    assertTrue(inc.ok, "Incremental compile failed: ${inc.diagnostics}")
+                    return inc.restartReason
+                }
+                // A private constant is read only by its own file, which was just recompiled.
+                assertEquals(null, edit(limit = 10, step = 1, private = 5))
+                assertEquals(
+                    "the constant RulesKt.LIMIT changed, and code compiled against it keeps the " +
+                        "old value",
+                    edit(limit = 20, step = 1, private = 5),
+                )
+                assertEquals(
+                    "HomeKt has a copy of the edited inline function RulesKt.bump",
+                    edit(limit = 20, step = 2, private = 5),
+                )
+            }
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
     fun aRollbackFromALiveObjectOfAnEditedClassAsksForARestartAndAUserErrorDoesNot() {
         IncrementalHotReloader(compiler = newCompiler()).use { reloader ->
             for (error in

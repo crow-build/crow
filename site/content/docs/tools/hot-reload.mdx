@@ -42,7 +42,7 @@ In debug builds with hot reload enabled (`android.hotReload: true`, the default 
 **Edits outside `@Ui` functions** (a rule like the starter's `Counter`, a helper, a model):
 
 - When only UI code uses what you changed, it applies in place: `crow dev` reloads the edited classes with the components that use them, and their state is kept.
-- When other code uses it too (a repository calling an edited model, the DI graph building an edited state holder), the running objects can't switch to the new class, so `crow dev` rebuilds, reinstalls and restarts the app, and says why. State is lost; the code that runs is always the code you saved.
+- When other code uses it too (a repository calling an edited model, the DI graph building an edited state holder), the running objects can't switch to the new class, so `crow dev` rebuilds, reinstalls and restarts the app, and says why. It does the same when you change a public `const val` or an `inline` function that other files use, since they hold copies compiled in. State is lost; the code that runs is always the code you saved.
 
 **Requires a fresh `crow run` / restart (or resets state):**
 

@@ -21,12 +21,25 @@ import org.objectweb.asm.Opcodes
  *   constant pool (calls, fields, descriptors, signatures, annotations, Kotlin metadata). Hot
  *   reload uses it to find the code that still links to an edited class; it may include names that
  *   aren't classes, never misses one.
+ * @property inlinedFrom Binary names of the classes whose `inline` functions were copied into this
+ *   one, from Kotlin's SMAP: an edit to them doesn't reach this class until it's recompiled.
+ * @property inlinedFunctions Names of the `inline` functions copied into this class (Kotlin marks
+ *   each copy with a `$i$f$<name>` local).
+ * @property methodHashes A hash of each method's code without debug info, by name: which methods an
+ *   edit changed.
+ * @property constants This class's compile-time constants (`const val`, static final fields with a
+ *   `ConstantValue`), by field name. Callers hold copies, so a changed value doesn't reach them
+ *   either.
  */
 public data class ClassBytecodeInfo(
     public val normalizedHash: String,
     public val sourceFile: String?,
     public val hotComponentKeys: List<String>,
     public val referencedClasses: Set<String> = emptySet(),
+    public val inlinedFrom: Set<String> = emptySet(),
+    public val inlinedFunctions: Set<String> = emptySet(),
+    public val methodHashes: Map<String, String> = emptyMap(),
+    public val constants: Map<String, Any> = emptyMap(),
 )
 
 /**
@@ -48,6 +61,7 @@ public object BytecodeDiffer {
     public fun inspect(bytecode: ByteArray): ClassBytecodeInfo {
         var sourceFile: String? = null
         val hotKeys = ArrayList<String>()
+        val constants = LinkedHashMap<String, Any>()
 
         // Pass 1: capture SourceFile and @HotComponent keys without expanding code frames.
         val metaReader = ClassReader(bytecode)
@@ -55,6 +69,21 @@ public object BytecodeDiffer {
             object : ClassVisitor(Opcodes.ASM9) {
                 override fun visitSource(source: String?, debug: String?) {
                     sourceFile = source
+                }
+
+                override fun visitField(
+                    access: Int,
+                    name: String,
+                    descriptor: String?,
+                    signature: String?,
+                    value: Any?,
+                ): org.objectweb.asm.FieldVisitor? {
+                    // A private constant is only read by its own file, which is recompiled with it.
+                    val shared = access and Opcodes.ACC_PRIVATE == 0
+                    if (value != null && shared && access and Opcodes.ACC_STATIC != 0) {
+                        constants[name] = value
+                    }
+                    return null
                 }
 
                 override fun visitMethod(
@@ -100,14 +129,55 @@ public object BytecodeDiffer {
         metaReader.accept(stripDebugVisitor, ClassReader.SKIP_DEBUG)
         val normalizedBytes = writer.toByteArray()
 
+        // Pass 3: each method's code alone, written into a class of its own, so equal code hashes
+        // equally and a changed method is told apart from its unchanged neighbours.
+        val methodHashes = LinkedHashMap<String, String>()
+        metaReader.accept(
+            object : ClassVisitor(Opcodes.ASM9) {
+                override fun visitMethod(
+                    access: Int,
+                    name: String,
+                    descriptor: String,
+                    signature: String?,
+                    exceptions: Array<out String>?,
+                ): MethodVisitor {
+                    val holder = ClassWriter(0)
+                    holder.visit(Opcodes.V1_8, 0, "M", null, "java/lang/Object", null)
+                    val writer = holder.visitMethod(access, name, descriptor, signature, exceptions)
+                    return object : MethodVisitor(Opcodes.ASM9, writer) {
+                        override fun visitEnd() {
+                            super.visitEnd()
+                            holder.visitEnd()
+                            val hash = sha256Hex(holder.toByteArray())
+                            // Overloads share a name: combine them, order-independently.
+                            methodHashes.merge(name, hash) { a, b -> if (a < b) a + b else b + a }
+                        }
+                    }
+                }
+            },
+            ClassReader.SKIP_DEBUG,
+        )
+
+        val self = metaReader.className.replace('/', '.')
+        val pool = constantPoolNames(bytecode)
         return ClassBytecodeInfo(
             normalizedHash = sha256Hex(normalizedBytes),
             sourceFile = sourceFile,
             hotComponentKeys = hotKeys,
-            referencedClasses =
-                referencedClasses(bytecode) - metaReader.className.replace('/', '.'),
+            referencedClasses = pool.referenced - self,
+            inlinedFrom = pool.inlinedFrom - self,
+            inlinedFunctions = pool.inlinedFunctions,
+            methodHashes = methodHashes,
+            constants = constants,
         )
     }
+
+    /** The class names in a constant pool: all of them, and those named by an inlining SMAP. */
+    internal class PoolNames(
+        val referenced: Set<String>,
+        val inlinedFrom: Set<String>,
+        val inlinedFunctions: Set<String>,
+    )
 
     /**
      * Every class name in [bytecode]'s constant pool: `CONSTANT_Class` entries, and each `L...;`
@@ -115,7 +185,10 @@ public object BytecodeDiffer {
      * type names in Kotlin's `@Metadata`. Read directly from the pool, so a reference the code
      * reaches only through `invokedynamic` or an annotation isn't missed.
      */
-    internal fun referencedClasses(bytecode: ByteArray): Set<String> {
+    internal fun referencedClasses(bytecode: ByteArray): Set<String> =
+        constantPoolNames(bytecode).referenced
+
+    private fun constantPoolNames(bytecode: ByteArray): PoolNames {
         val buf = java.nio.ByteBuffer.wrap(bytecode)
         val count = buf.getShort(8).toInt() and 0xFFFF
         val utf8 = arrayOfNulls<String>(count)
@@ -165,12 +238,42 @@ public object BytecodeDiffer {
                 names += raw
             }
         }
+        val inlined = HashSet<String>()
+        val inlinedFunctions = HashSet<String>()
         for (text in utf8) {
-            if (text == null || ';' !in text) continue
+            if (text == null) continue
+            if (text.startsWith("SMAP")) inlined += smapClasses(text)
+            if (text.startsWith(INLINED_FUNCTION_MARKER)) {
+                inlinedFunctions += text.removePrefix(INLINED_FUNCTION_MARKER)
+            }
+            if (';' !in text) continue
             DESCRIPTOR_CLASS.findAll(text).forEach { names += it.groupValues[1] }
         }
-        return names.mapTo(HashSet()) { it.replace('/', '.') }
+        names += inlined
+        return PoolNames(
+            referenced = names.mapTo(HashSet()) { it.replace('/', '.') },
+            inlinedFrom = inlined.mapTo(HashSet()) { it.replace('/', '.') },
+            inlinedFunctions = inlinedFunctions,
+        )
     }
+
+    /**
+     * The classes a Kotlin SMAP (`SourceDebugExtension`) maps code from. Its file section lists `+
+     * <id> <File.kt>` followed by the declaring class's internal name, for the class itself and for
+     * every class whose inline functions were copied in.
+     */
+    private fun smapClasses(smap: String): Set<String> {
+        val lines = smap.lines()
+        val out = HashSet<String>()
+        for (i in 0 until lines.size - 1) {
+            if (SMAP_FILE_LINE.matches(lines[i])) out += lines[i + 1].trim()
+        }
+        return out
+    }
+
+    private val SMAP_FILE_LINE = Regex("""\+ \d+ .+""")
+
+    private const val INLINED_FUNCTION_MARKER = "\$i\$f\$"
 
     private val DESCRIPTOR_CLASS = Regex("""L([\w/$]+);""")
 

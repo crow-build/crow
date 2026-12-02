@@ -39,13 +39,15 @@ A *UI family* is a top-level class and its nested classes (`Outer`, `Outer$...`)
 2. **The host knows who uses what (`IncrementalHotReloader`).** The class analysis that already hashes each class also records the classes it references (its constant pool's class entries, which cover calls, fields and descriptors). Kept for every cached class, updated as classes are compiled.
 3. **A plain family's edit ships its UI users.** When a reload changes classes of a plain family, the delta also carries every UI family with a class that references a changed class, and their bodies remount, now linked to the new classes. Changes inside UI families keep today's behavior: callers reach UI through stable shells and `HotRegistry`, so nothing else ships.
 4. **When that can't be complete, restart (A).** If a class outside the delta that isn't in a UI family references a changed class of a plain family (a repository using an edited model, the DI graph building an edited holder), its live code would keep the old class. The outcome says the reload needs a restart and why; `crow dev` then rebuilds, reinstalls and restarts the app, and starts a fresh reload session from what it installed. It also restarts when the device rolls a reload back with a linkage error (`ClassCastException`, `LinkageError` and its subclasses), which is what a live instance of an edited class meets in a reloaded body.
-5. **`crow dev` says what happened:** `Counter.kt: reloaded 2 classes, remounted HomeScreen` or `Repo.kt: restarted the app (TasksGraphImpl uses the edited Repo, and the running app can't swap it)`.
+5. **Copies made at compile time restart too.** Kotlin copies a `const val`'s value and an `inline fun`'s body into each caller, and a reload recompiles only the edited file. A changed public constant restarts the app; so does a changed inline function that a class outside the reload holds a copy of (its SMAP names the source class, and a `$i$f$<name>` local names the function). Found in self-review.
+6. **`crow dev` says what happened:** `Counter.kt: reloaded 2 classes, remounted HomeScreen` or `Repo.kt: restarted the app (TasksGraphImpl uses the edited Repo, and the running app can't swap it)`.
 
 Edits to `crow.jsonc`, resources and the manifest are out of scope, as today.
 
 ### Verified on the emulator (branch build, 2026-12-02)
 
 - Default starter: three taps, a label edit (count stays 3), `Counter.next` changed to add 10 (the next tap gives 13, state kept), then another label edit (the next tap gives 23: the edited rule survives later reloads).
+- A public `const val STEP` used by `Counter.next`: added, it reloads in place; changed from 50 to 7, the app restarts in 3.1 s with `the constant CounterKt.STEP changed, and code compiled against it keeps the old value`, and the next tap adds 7.
 - `--inject` starter: editing the App-scoped `Counter` restarts the app in 3.2 s with `HsinjGraph uses the edited Counter, and the running app can't swap it`; the new rule runs, and hot reload keeps working afterwards.
 
 Follow-up: on a brand-new `CROW_HOME`, the first `crow dev` took two minutes before "Hot reload ready" (a cold artifact cache); with a warm cache it's under 100 ms. Worth finding what that first session downloads.

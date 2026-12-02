@@ -132,6 +132,12 @@ public class IncrementalHotReloader(
      */
     private val refsByClass = LinkedHashMap<String, Set<String>>()
 
+    /** `binaryClassName -> classes whose inline functions it holds copies of` (from its SMAP). */
+    private val inlinedByClass = LinkedHashMap<String, Set<String>>()
+
+    /** `binaryClassName -> names of the inline functions it holds copies of`. */
+    private val inlinedFunctionsByClass = LinkedHashMap<String, Set<String>>()
+
     /** The installed build's classes, re-indexed after a full [warmUp] clears [refsByClass]. */
     private var installedClassesDir: File? = null
 
@@ -181,6 +187,8 @@ public class IncrementalHotReloader(
                             hotKeysByClass[binaryName] = info.hotComponentKeys
                         }
                         refsByClass[binaryName] = info.referencedClasses
+                        inlinedByClass[binaryName] = info.inlinedFrom
+                        inlinedFunctionsByClass[binaryName] = info.inlinedFunctions
                         count++
                     }
                 }
@@ -215,6 +223,8 @@ public class IncrementalHotReloader(
                 sourceToClasses.clear()
                 hotKeysByClass.clear()
                 refsByClass.clear()
+                inlinedByClass.clear()
+                inlinedFunctionsByClass.clear()
 
                 writeModuleFilesLocked(moduleFiles)
                 val sourceNameToPaths = validSources.groupBy { it.name }
@@ -235,6 +245,8 @@ public class IncrementalHotReloader(
                         hotKeysByClass[binName] = info.hotComponentKeys
                     }
                     refsByClass[binName] = info.referencedClasses
+                    inlinedByClass[binName] = info.inlinedFrom
+                    inlinedFunctionsByClass[binName] = info.inlinedFunctions
                 }
                 installedClassesDir?.let { indexInstalledReferencesLocked(it) }
                 initialized = true
@@ -595,6 +607,9 @@ public class IncrementalHotReloader(
         diffStartNs: Long,
     ): IncrementalCompileOutcome {
         val changed = ArrayList<String>()
+        val changedConstants = sortedSetOf<String>()
+        // `class -> its methods this edit changed, added or removed`, for inline copies.
+        val changedMethods = LinkedHashMap<String, Set<String>>()
         val sourceNameToPaths = compiledFiles.groupBy { it.name }
         val newlyOwnedByPath = LinkedHashMap<String, MutableSet<String>>()
 
@@ -602,6 +617,19 @@ public class IncrementalHotReloader(
             val info = BytecodeDiffer.inspect(bytes)
             val prevHash = classHashes[binName]
             val isChanged = prevHash == null || prevHash != info.normalizedHash
+            if (isChanged && prevHash != null) {
+                val before = readCachedClassLocked(binName)?.let { BytecodeDiffer.inspect(it) }
+                for ((name, value) in before?.constants.orEmpty()) {
+                    if (info.constants[name] != value) {
+                        changedConstants += "${simpleName(binName)}.$name"
+                    }
+                }
+                val old = before?.methodHashes.orEmpty()
+                changedMethods[binName] =
+                    (old.keys + info.methodHashes.keys).filterTo(HashSet()) {
+                        old[it] != info.methodHashes[it]
+                    }
+            }
             if (isChanged) {
                 writeClassToCacheLocked(binName, bytes)
                 classHashes[binName] = info.normalizedHash
@@ -622,6 +650,8 @@ public class IncrementalHotReloader(
                 hotKeysByClass.remove(binName)
             }
             refsByClass[binName] = info.referencedClasses
+            inlinedByClass[binName] = info.inlinedFrom
+            inlinedFunctionsByClass[binName] = info.inlinedFunctions
         }
 
         // Record updated source -> classes ownership and prune deleted nested classes for compiled
@@ -633,6 +663,8 @@ public class IncrementalHotReloader(
                 classSourceFile.remove(removed)
                 hotKeysByClass.remove(removed)
                 refsByClass.remove(removed)
+                inlinedByClass.remove(removed)
+                inlinedFunctionsByClass.remove(removed)
                 File(cacheDir, removed.replace('.', '/') + ".class").delete()
             }
             sourceToClasses[srcPath] = owned
@@ -650,7 +682,8 @@ public class IncrementalHotReloader(
         for (binName in changed) {
             families.add(familyOf(binName))
         }
-        val restartReason = addUsersOfPlainEditsLocked(families, emittedClasses.keys)
+        val restartReason =
+            addUsersOfEditsLocked(families, emittedClasses.keys, changedConstants, changedMethods)
         val delta = LinkedHashMap<String, ByteArray>()
         for (binName in emittedClasses.keys + classHashes.keys) {
             if (binName in delta) continue
@@ -710,19 +743,40 @@ public class IncrementalHotReloader(
     }
 
     /**
-     * Grows [families] (the families of the changed classes) with what an edit to *plain* code (a
-     * family with no `@HotComponent` body) needs to take effect, and returns why it can't, if so.
+     * Grows [families] (the families of the changed classes) with what the edit needs to take
+     * effect, and returns why it can't take effect without a restart, if so.
      *
      * The device loads each delta over the previous one, so the new classes are what later deltas
-     * see; but code loaded earlier still links to the old ones. UI code is fine to ship again: its
-     * bodies remount and link to the new classes. Plain code compiled in this same pass ships too
-     * (its fresh version is at hand). Any other plain code that uses an edited class (a repository,
-     * the DI graph) keeps running the old one, so the app has to restart.
+     * see; but code loaded earlier still links to the old ones. For an edit to *plain* code (a
+     * family with no `@HotComponent` body): UI code that uses it ships again, since its bodies
+     * remount and link to the new classes; plain code compiled in this same pass ships too (its
+     * fresh version is at hand); any other plain code that uses it (a repository, the DI graph)
+     * keeps running the old class, so the app has to restart. So does an edit that callers hold a
+     * copy of, which only recompiling them would update: a changed public constant
+     * ([changedConstants]), or an inline function another class inlined.
      */
-    private fun addUsersOfPlainEditsLocked(
+    private fun addUsersOfEditsLocked(
         families: MutableSet<String>,
         emittedNow: Set<String>,
+        changedConstants: Set<String>,
+        changedMethods: Map<String, Set<String>>,
     ): String? {
+        if (changedConstants.isNotEmpty()) {
+            return "the constant ${changedConstants.first()} changed, and code compiled against it " +
+                "keeps the old value"
+        }
+        val changedFamilies = families.toSet()
+        for ((cls, from) in inlinedByClass) {
+            if (cls in emittedNow || familyOf(cls) in changedFamilies) continue
+            val copies = inlinedFunctionsByClass[cls].orEmpty()
+            for (source in from) {
+                val edited = changedMethods[source].orEmpty().firstOrNull { it in copies }
+                if (edited != null) {
+                    return "${simpleName(cls)} has a copy of the edited inline function " +
+                        "${simpleName(source)}.$edited"
+                }
+            }
+        }
         val uiFamilies = hotKeysByClass.keys.mapTo(HashSet(), ::familyOf)
         val plain = families.filterTo(HashSet()) { it !in uiFamilies }
         if (plain.isEmpty()) return null
