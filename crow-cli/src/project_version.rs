@@ -194,10 +194,9 @@ pub fn describe_changes(changes: &[Change]) -> String {
 /// The one-line question asked before a build when the project is older.
 pub fn update_question(status: &Status) -> String {
     format!(
-        "This project uses Crow {}; this crow is {}. Update {} to {}?",
-        status.project,
-        status.toolchain,
+        "Update {} from Crow {} to {}?",
         status.manifest_name(),
+        status.project,
         status.toolchain
     )
 }
@@ -256,7 +255,7 @@ mod tests {
         );
         assert_eq!(
             update_question(&s),
-            "This project uses Crow 0.1.0; this crow is 0.2.0. Update crow.jsonc to 0.2.0?"
+            "Update crow.jsonc from Crow 0.1.0 to 0.2.0?"
         );
         let (message, help) = mismatch_warning(&s).unwrap();
         assert!(message.contains("Crow 0.1.0") && message.contains("0.2.0"), "{message}");
