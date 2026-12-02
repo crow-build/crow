@@ -29,6 +29,16 @@ The edit has no effect until the next `crow run`, and `crow dev` reports it as r
 - **B. Ship what the edit affects.** Each delta carries the latest version of every class edited this session, plus the `@Ui` bodies that reference an edited class directly, and remounts those bodies. Edits to rules and stateless objects apply with state kept. Live instances of an edited class (an App-scoped holder) still have the old class, so a body that receives one fails its cast; the reload rolls back, and A's restart takes over.
 - **C. Redefine classes in place** with ART's JVMTI class redefinition, as Android Studio's Apply Code Changes does: method bodies change for live instances too. The best result, and the largest change; it needs an agent attached to a debuggable app and has its own limits on structural changes.
 
-**Recommendation:** A now, so `crow dev` never runs stale code silently; then B, which makes the common case (editing a rule or a stateless helper) apply in place. C stays a later option.
+**Decision (the founder, 2026-12-02): A and B, both in rc.3.** C stays a later option.
 
-Until then, the [hot reload docs](../../site/content/docs/tools/hot-reload.mdx) say that edits outside `@Ui` code need `crow run`.
+### Design
+
+A *UI family* is a top-level class and its nested classes (`Outer`, `Outer$...`) when one of them declares a `@HotComponent` body; every other family is *plain*.
+
+1. **Generations chain on the device (`CrowDevAgent`).** Each delta loads over the loader of the last delta that applied, not over the app's loader. A class edited earlier is then found in its own generation by every later delta, instead of the installed version. A delta whose reload rolled back doesn't become the parent.
+2. **The host knows who uses what (`IncrementalHotReloader`).** The class analysis that already hashes each class also records the classes it references (its constant pool's class entries, which cover calls, fields and descriptors). Kept for every cached class, updated as classes are compiled.
+3. **A plain family's edit ships its UI users.** When a reload changes classes of a plain family, the delta also carries every UI family with a class that references a changed class, and their bodies remount, now linked to the new classes. Changes inside UI families keep today's behavior: callers reach UI through stable shells and `HotRegistry`, so nothing else ships.
+4. **When that can't be complete, restart (A).** If a class outside the delta that isn't in a UI family references a changed class of a plain family (a repository using an edited model, the DI graph building an edited holder), its live code would keep the old class. The outcome says the reload needs a restart and why; `crow dev` then rebuilds, reinstalls and restarts the app, and starts a fresh reload session from what it installed. It also restarts when the device rolls a reload back with a linkage error (`ClassCastException`, `LinkageError` and its subclasses), which is what a live instance of an edited class meets in a reloaded body.
+5. **`crow dev` says what happened:** `Counter.kt: reloaded 2 classes, remounted HomeScreen` or `Repo.kt: restarted the app (TasksGraphImpl uses the edited Repo, and the running app can't swap it)`.
+
+Edits to `crow.jsonc`, resources and the manifest are out of scope, as today.
