@@ -59,15 +59,18 @@ public final class crow/live/BytecodeDiffer {
 }
 
 public final class crow/live/ClassBytecodeInfo {
-	public fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/util/List;)V
+	public fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/util/List;Ljava/util/Set;)V
+	public synthetic fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/util/List;Ljava/util/Set;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public final fun component1 ()Ljava/lang/String;
 	public final fun component2 ()Ljava/lang/String;
 	public final fun component3 ()Ljava/util/List;
-	public final fun copy (Ljava/lang/String;Ljava/lang/String;Ljava/util/List;)Lcrow/live/ClassBytecodeInfo;
-	public static synthetic fun copy$default (Lcrow/live/ClassBytecodeInfo;Ljava/lang/String;Ljava/lang/String;Ljava/util/List;ILjava/lang/Object;)Lcrow/live/ClassBytecodeInfo;
+	public final fun component4 ()Ljava/util/Set;
+	public final fun copy (Ljava/lang/String;Ljava/lang/String;Ljava/util/List;Ljava/util/Set;)Lcrow/live/ClassBytecodeInfo;
+	public static synthetic fun copy$default (Lcrow/live/ClassBytecodeInfo;Ljava/lang/String;Ljava/lang/String;Ljava/util/List;Ljava/util/Set;ILjava/lang/Object;)Lcrow/live/ClassBytecodeInfo;
 	public fun equals (Ljava/lang/Object;)Z
 	public final fun getHotComponentKeys ()Ljava/util/List;
 	public final fun getNormalizedHash ()Ljava/lang/String;
+	public final fun getReferencedClasses ()Ljava/util/Set;
 	public final fun getSourceFile ()Ljava/lang/String;
 	public fun hashCode ()I
 	public fun toString ()Ljava/lang/String;
@@ -129,8 +132,8 @@ public final class crow/live/CompileResult$Success : crow/live/CompileResult {
 }
 
 public final class crow/live/HotReloadOutcome {
-	public fun <init> (ZZZJJJJJJIILjava/util/List;ZLjava/util/List;Ljava/lang/String;)V
-	public synthetic fun <init> (ZZZJJJJJJIILjava/util/List;ZLjava/util/List;Ljava/lang/String;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public fun <init> (ZZZJJJJJJIILjava/util/List;ZLjava/util/List;Ljava/lang/String;Ljava/lang/String;)V
+	public synthetic fun <init> (ZZZJJJJJJIILjava/util/List;ZLjava/util/List;Ljava/lang/String;Ljava/lang/String;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public final fun component1 ()Z
 	public final fun component10 ()I
 	public final fun component11 ()I
@@ -138,6 +141,7 @@ public final class crow/live/HotReloadOutcome {
 	public final fun component13 ()Z
 	public final fun component14 ()Ljava/util/List;
 	public final fun component15 ()Ljava/lang/String;
+	public final fun component16 ()Ljava/lang/String;
 	public final fun component2 ()Z
 	public final fun component3 ()Z
 	public final fun component4 ()J
@@ -146,8 +150,8 @@ public final class crow/live/HotReloadOutcome {
 	public final fun component7 ()J
 	public final fun component8 ()J
 	public final fun component9 ()J
-	public final fun copy (ZZZJJJJJJIILjava/util/List;ZLjava/util/List;Ljava/lang/String;)Lcrow/live/HotReloadOutcome;
-	public static synthetic fun copy$default (Lcrow/live/HotReloadOutcome;ZZZJJJJJJIILjava/util/List;ZLjava/util/List;Ljava/lang/String;ILjava/lang/Object;)Lcrow/live/HotReloadOutcome;
+	public final fun copy (ZZZJJJJJJIILjava/util/List;ZLjava/util/List;Ljava/lang/String;Ljava/lang/String;)Lcrow/live/HotReloadOutcome;
+	public static synthetic fun copy$default (Lcrow/live/HotReloadOutcome;ZZZJJJJJJIILjava/util/List;ZLjava/util/List;Ljava/lang/String;Ljava/lang/String;ILjava/lang/Object;)Lcrow/live/HotReloadOutcome;
 	public fun equals (Ljava/lang/Object;)Z
 	public final fun getApplyMs ()J
 	public final fun getChangedClassCount ()I
@@ -161,6 +165,7 @@ public final class crow/live/HotReloadOutcome {
 	public final fun getOk ()Z
 	public final fun getPushMs ()J
 	public final fun getReloadedKeys ()Ljava/util/List;
+	public final fun getRestartReason ()Ljava/lang/String;
 	public final fun getReusedConnection ()Z
 	public final fun getSkippedNoOp ()Z
 	public final fun getTotalMs ()J
@@ -169,8 +174,10 @@ public final class crow/live/HotReloadOutcome {
 }
 
 public final class crow/live/IncrementalCompileOutcome {
-	public fun <init> (ZZZJJLjava/util/List;Ljava/util/Map;Ljava/util/List;Ljava/util/List;)V
+	public fun <init> (ZZZJJLjava/util/List;Ljava/util/Map;Ljava/util/List;Ljava/util/List;Ljava/lang/String;)V
+	public synthetic fun <init> (ZZZJJLjava/util/List;Ljava/util/Map;Ljava/util/List;Ljava/util/List;Ljava/lang/String;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public final fun component1 ()Z
+	public final fun component10 ()Ljava/lang/String;
 	public final fun component2 ()Z
 	public final fun component3 ()Z
 	public final fun component4 ()J
@@ -179,8 +186,8 @@ public final class crow/live/IncrementalCompileOutcome {
 	public final fun component7 ()Ljava/util/Map;
 	public final fun component8 ()Ljava/util/List;
 	public final fun component9 ()Ljava/util/List;
-	public final fun copy (ZZZJJLjava/util/List;Ljava/util/Map;Ljava/util/List;Ljava/util/List;)Lcrow/live/IncrementalCompileOutcome;
-	public static synthetic fun copy$default (Lcrow/live/IncrementalCompileOutcome;ZZZJJLjava/util/List;Ljava/util/Map;Ljava/util/List;Ljava/util/List;ILjava/lang/Object;)Lcrow/live/IncrementalCompileOutcome;
+	public final fun copy (ZZZJJLjava/util/List;Ljava/util/Map;Ljava/util/List;Ljava/util/List;Ljava/lang/String;)Lcrow/live/IncrementalCompileOutcome;
+	public static synthetic fun copy$default (Lcrow/live/IncrementalCompileOutcome;ZZZJJLjava/util/List;Ljava/util/Map;Ljava/util/List;Ljava/util/List;Ljava/lang/String;ILjava/lang/Object;)Lcrow/live/IncrementalCompileOutcome;
 	public fun equals (Ljava/lang/Object;)Z
 	public final fun getAffectedHotKeys ()Ljava/util/List;
 	public final fun getChangedClasses ()Ljava/util/List;
@@ -190,6 +197,7 @@ public final class crow/live/IncrementalCompileOutcome {
 	public final fun getDiffMs ()J
 	public final fun getIncremental ()Z
 	public final fun getOk ()Z
+	public final fun getRestartReason ()Ljava/lang/String;
 	public final fun getSkippedNoOp ()Z
 	public fun hashCode ()I
 	public fun toString ()Ljava/lang/String;
@@ -203,6 +211,7 @@ public final class crow/live/IncrementalHotReloader : java/lang/AutoCloseable {
 	public static synthetic fun compileIncremental$default (Lcrow/live/IncrementalHotReloader;Ljava/util/List;Ljava/util/List;ZILjava/lang/Object;)Lcrow/live/IncrementalCompileOutcome;
 	public final fun getCachedClassHashes ()Ljava/util/Map;
 	public final fun getClassesDirectory ()Ljava/io/File;
+	public final fun indexInstalledReferences (Ljava/io/File;)I
 	public final fun isInitialized ()Z
 	public final fun reload (Ljava/util/List;Ljava/util/List;ILkotlin/jvm/functions/Function3;Lcrow/live/AndroidHotReloadClient;Z)Lcrow/live/HotReloadOutcome;
 	public static synthetic fun reload$default (Lcrow/live/IncrementalHotReloader;Ljava/util/List;Ljava/util/List;ILkotlin/jvm/functions/Function3;Lcrow/live/AndroidHotReloadClient;ZILjava/lang/Object;)Lcrow/live/HotReloadOutcome;

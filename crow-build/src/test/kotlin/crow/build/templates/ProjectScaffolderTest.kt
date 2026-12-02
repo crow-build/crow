@@ -5,10 +5,10 @@ import crow.build.daemon.CrowDaemonConfig
 import crow.build.daemon.CrowDaemonServer
 import crow.build.format.KotlinFormatter
 import crow.build.manifest.CrowManifestSchema
+import crow.codegen.app.CrowThemeResources
 import crow.codegen.manifest.ConfigNode
 import crow.codegen.manifest.CrowToolchainConfig
 import crow.codegen.manifest.ManifestLoader
-import crow.codegen.app.CrowThemeResources
 import java.io.File
 import java.nio.file.Files
 import kotlin.test.Test
@@ -166,7 +166,8 @@ class ProjectScaffolderTest {
             val app = File(src, "App.kt").readText()
             val home = File(src, "home/HomeScreen.kt").readText()
             for ((file, text) in listOf("crow.jsonc" to manifest, "App.kt" to app)) {
-                for (ds in listOf("material3", "crow.lens", "crow-lens", "MaterialTheme", "LensTheme")) {
+                for (ds in
+                    listOf("material3", "crow.lens", "crow-lens", "MaterialTheme", "LensTheme")) {
                     assertFalse(ds in text, "$file must not mention $ds:\n$text")
                 }
             }
@@ -188,7 +189,12 @@ class ProjectScaffolderTest {
                 for (toml in listOf(false, true)) {
                     val name = "bars-${ds.name.lowercase()}-$toml"
                     ProjectScaffolder.scaffold(
-                        ProjectScaffolder.Request(name = name, cwd = work, designSystem = ds, toml = toml),
+                        ProjectScaffolder.Request(
+                            name = name,
+                            cwd = work,
+                            designSystem = ds,
+                            toml = toml,
+                        ),
                         TEST_CROW_VERSION,
                     )
                     val android = ManifestLoader.load(File(work, name)).manifest.android

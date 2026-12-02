@@ -1,6 +1,6 @@
 # Hot reload and screen state
 
-Status: 2026-12-02. The first proposal (retain every object built in a `@Ui` body) was withdrawn after Gemini's review; the starter was fixed instead. A second gap, found while checking the fix, is open below.
+Status: 2026-12-02. The first proposal (retain every object built in a `@Ui` body) was withdrawn after Gemini's review; the starter was fixed instead. A second gap, found while checking the fix, is fixed by A and B below (built 12-02; Gemini's review of the design couldn't run, its provider was signed out).
 
 ## 1. The starter lost its count on every reload (fixed)
 
@@ -42,3 +42,10 @@ A *UI family* is a top-level class and its nested classes (`Outer`, `Outer$...`)
 5. **`crow dev` says what happened:** `Counter.kt: reloaded 2 classes, remounted HomeScreen` or `Repo.kt: restarted the app (TasksGraphImpl uses the edited Repo, and the running app can't swap it)`.
 
 Edits to `crow.jsonc`, resources and the manifest are out of scope, as today.
+
+### Verified on the emulator (branch build, 2026-12-02)
+
+- Default starter: three taps, a label edit (count stays 3), `Counter.next` changed to add 10 (the next tap gives 13, state kept), then another label edit (the next tap gives 23: the edited rule survives later reloads).
+- `--inject` starter: editing the App-scoped `Counter` restarts the app in 3.2 s with `HsinjGraph uses the edited Counter, and the running app can't swap it`; the new rule runs, and hot reload keeps working afterwards.
+
+Follow-up: on a brand-new `CROW_HOME`, the first `crow dev` took two minutes before "Hot reload ready" (a cold artifact cache); with a warm cache it's under 100 ms. Worth finding what that first session downloads.

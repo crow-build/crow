@@ -484,6 +484,9 @@ public class Tier2HotReloadService : AutoCloseable {
         if (debugClassesDir.isDirectory) {
             reloader.seedFromClassesDir(debugClassesDir)
         }
+        // Generated code (routes, the DI graph) that the session doesn't compile itself still uses
+        // the app's classes: index it so an edit it depends on restarts the app.
+        reloader.indexInstalledReferences(debugClassesDir)
 
         val pushClient =
             AndroidHotReloadClient(

@@ -165,10 +165,11 @@ private class TcpAgentListener(port: Int) : AgentListener {
  *
  * Supports two wire frames cleanly on the same connection:
  * 1. **Delta-DEX hot reload (`[int len][dex bytes]` where `len >= 112`):** loads the incoming
- *    `classes.dex` in a flat barrier [InMemoryDexClassLoader] parented directly to
- *    [parentClassLoader] (zero loader chaining), discovers compiler-emitted `@HotComponent` bodies,
- *    invokes [HotRegistry.reload] + [flush] on the main thread, and returns a JSON
- *    [HotReloadReport] framed as `[int jsonLen][utf8 bytes]`.
+ *    `classes.dex` in an [InMemoryDexClassLoader] over the loader of the last delta that applied
+ *    (at first [parentClassLoader]), so a class edited by an earlier delta stays the version later
+ *    ones link to; discovers compiler-emitted `@HotComponent` bodies, invokes [HotRegistry.reload]
+ *     + [flush] on the main thread, and returns a JSON [HotReloadReport] framed as `[int
+ *       jsonLen][utf8 bytes]`.
  * 2. **`LiveProtocol` v2 inspection & control commands (`1..99`):** serves `CMD_INSPECT_TREE`,
  *    `CMD_HIT_TEST`, `CMD_INSPECT_GRAPH`, `CMD_TRACE_CAPTURE`, `CMD_DUMP_TREE`, `CMD_SNAPSHOT_PNG`,
  *    and `CMD_ACT` (`tap`/`type`/`scroll`/`back`) so `crow inspect`, `crow mcp`, and coding agents
@@ -187,6 +188,12 @@ public class CrowDevAgent(
     private val hostProvider: () -> CrowView? = { null },
 ) : AutoCloseable {
     private val running = AtomicBoolean(false)
+
+    /**
+     * The loader the next delta loads over: the last delta that applied, or the app's at first. A
+     * delta that rolled back never becomes it, so its classes don't leak into later reloads.
+     */
+    @Volatile private var generationLoader: ClassLoader = parentClassLoader
     private var listener: AgentListener? = null
     private var acceptThread: Thread? = null
 
@@ -386,13 +393,15 @@ public class CrowDevAgent(
     public fun applyDeltaDex(dexBytes: ByteArray): String {
         val startNanos = System.nanoTime()
         return try {
-            val bodies =
-                dexBodyLoader?.invoke(dexBytes) ?: loadDeltaDexBodies(dexBytes, parentClassLoader)
+            val loaded =
+                dexBodyLoader?.let { LoadedDelta(it(dexBytes), null) }
+                    ?: loadDeltaGeneration(dexBytes, generationLoader)
             val report = runOnMainSync {
-                val r = HotRegistry.reload(bodies)
+                val r = HotRegistry.reload(loaded.bodies)
                 flush()
                 r
             }
+            if (report.succeeded) loaded.loader?.let { generationLoader = it }
             val elapsedMs = (System.nanoTime() - startNanos) / 1_000_000L
             formatHotReloadReportJson(report, elapsedMs)
         } catch (t: Throwable) {
@@ -534,15 +543,21 @@ public class CrowDevAgent(
         public fun loadDeltaDexBodies(
             dexBytes: ByteArray,
             parentClassLoader: ClassLoader,
-        ): Map<String, HotBody> {
+        ): Map<String, HotBody> = loadDeltaGeneration(dexBytes, parentClassLoader).bodies
+
+        /** [loadDeltaDexBodies], keeping the delta's loader so later deltas can load over it. */
+        internal fun loadDeltaGeneration(
+            dexBytes: ByteArray,
+            parentClassLoader: ClassLoader,
+        ): LoadedDelta {
             val classNames = parseDexClassNames(dexBytes)
-            if (classNames.isEmpty()) return emptyMap()
+            if (classNames.isEmpty()) return LoadedDelta(emptyMap(), null)
             val loader =
                 InMemoryDexClassLoader(
                     ByteBuffer.wrap(dexBytes),
                     HidingParentClassLoader(parentClassLoader, classNames.toSet()),
                 )
-            return discoverHotBodies(loader, classNames)
+            return LoadedDelta(discoverHotBodies(loader, classNames), loader)
         }
 
         /**
@@ -593,12 +608,16 @@ public class CrowDevAgent(
     }
 }
 
+/** A loaded delta: its `@HotComponent` bodies, and its loader (`null` when it had no classes). */
+internal class LoadedDelta(val bodies: Map<String, HotBody>, val loader: ClassLoader?)
+
 /**
- * The parent of a hot-reload delta's [InMemoryDexClassLoader]: the app's loader with the delta's
- * own class names ([deltaClasses]) hidden. The app's loader already has the old versions under
- * those names, and a class loader asks its parent first, so without this every reload would run the
- * old code. Hidden here, they load from the delta; every other class still comes from [app], so new
- * code shares the app's types and state.
+ * The parent of a hot-reload delta's [InMemoryDexClassLoader]: the previous generation's loader
+ * (the last delta that applied, or the app's) with the delta's own class names ([deltaClasses])
+ * hidden. That loader already has older versions under those names, and a class loader asks its
+ * parent first, so without this every reload would run the old code. Hidden here, they load from
+ * the delta; every other class still comes from [app], so new code shares the latest versions of
+ * the other edited classes, and the app's types and state.
  */
 internal class HidingParentClassLoader(
     private val app: ClassLoader,

@@ -252,7 +252,10 @@ internal object ProjectScaffolder {
             renderHomeScreen(request, packageName, displayTitle),
         )
         write("src/main/kotlin/$pkgPath/home/Counter.kt", renderCounter(request, packageName))
-        write("src/test/kotlin/$pkgPath/home/CounterTest.kt", renderCounterTest(request, packageName))
+        write(
+            "src/test/kotlin/$pkgPath/home/CounterTest.kt",
+            renderCounterTest(request, packageName),
+        )
         if (request.routes) {
             write("src/main/kotlin/$pkgPath/routes/index.kt", renderIndexRoute(packageName))
         }
@@ -298,7 +301,9 @@ internal object ProjectScaffolder {
         appendLine("""    "versionCode": 1,""")
         appendLine("""    "label": "$displayTitle",""")
         val (light, dark) = req.designSystem.windowBackgrounds
-        appendLine("""    // Window color before the first frame; it also sets the status bar icon color.""")
+        appendLine(
+            """    // Window color before the first frame; it also sets the status bar icon color."""
+        )
         appendLine("""    "background": "$light",""")
         appendLine("""    "backgroundDark": "$dark",""")
         appendLine("""  },""")
@@ -570,7 +575,9 @@ internal object ProjectScaffolder {
         imports += counterImports(req)
         for (i in imports) appendLine("import $i")
         appendLine()
-        appendLine("// No design system: the screen owns its colors. Add crow-material3 or crow-lens to")
+        appendLine(
+            "// No design system: the screen owns its colors. Add crow-material3 or crow-lens to"
+        )
         appendLine("// crow.jsonc when you want ready-made components.")
         appendLine("private const val Ink = 0xFF1C1B1F.toInt()")
         appendLine("private const val Paper = 0xFFFAF9F7.toInt()")
@@ -616,9 +623,10 @@ internal object ProjectScaffolder {
     }
 
     /**
-     * The screen's count. With `--inject` it's an App-scoped `Counter` from the graph. Otherwise it's
-     * the lowest rung of the lifetime ladder (APP-STRUCTURE.md §3), a signal in the `@Ui` function,
-     * which hot reload keeps; an object built in the body would be rebuilt by every reload.
+     * The screen's count. With `--inject` it's an App-scoped `Counter` from the graph. Otherwise
+     * it's the lowest rung of the lifetime ladder (APP-STRUCTURE.md §3), a signal in the `@Ui`
+     * function, which hot reload keeps; an object built in the body would be rebuilt by every
+     * reload.
      */
     private fun StringBuilder.appendCounter(req: Request) {
         if (req.inject) {
@@ -660,7 +668,9 @@ internal object ProjectScaffolder {
     private fun renderCounterRules(packageName: String): String = buildString {
         appendLine("package $packageName.home")
         appendLine()
-        appendLine("/** The home feature's rules: plain Kotlin, no UI or Android, so JVM tests run them. */")
+        appendLine(
+            "/** The home feature's rules: plain Kotlin, no UI or Android, so JVM tests run them. */"
+        )
         appendLine("object Counter {")
         appendLine("    /** The count after one more tap. */")
         appendLine("    fun next(count: Int): Int = count + 1")

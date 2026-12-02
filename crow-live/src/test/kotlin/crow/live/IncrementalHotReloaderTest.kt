@@ -138,7 +138,8 @@ class IncrementalHotReloaderTest {
     @Test
     fun deltaShipsUnchangedNestedClassesWithTheirChangedOuterClass() {
         // Regression: ART scopes a runtime package to one class loader, and Kotlin nested and
-        // lambda classes are package-private. If only the changed outer class ships, it resolves its
+        // lambda classes are package-private. If only the changed outer class ships, it resolves
+        // its
         // unchanged nested classes from the app loader and fails with IllegalAccessError.
         val dir = Files.createTempDirectory("crow-tier2-family-").toFile()
         fun screen(label: String) =
@@ -166,8 +167,13 @@ class IncrementalHotReloaderTest {
                 val warm = reloader.warmUp(listOf(screenFile))
                 assertTrue(warm is CompileResult.Success, "Warm-up failed: $warm")
                 val nested =
-                    reloader.cachedClassHashes.keys.filter { it.startsWith("demo.family.ScreenKt$") }
-                assertTrue(nested.isNotEmpty(), "Expected nested classes: ${reloader.cachedClassHashes.keys}")
+                    reloader.cachedClassHashes.keys.filter {
+                        it.startsWith("demo.family.ScreenKt$")
+                    }
+                assertTrue(
+                    nested.isNotEmpty(),
+                    "Expected nested classes: ${reloader.cachedClassHashes.keys}",
+                )
 
                 screenFile.writeText(screen("v2"))
                 val inc =
@@ -187,6 +193,128 @@ class IncrementalHotReloaderTest {
             }
         } finally {
             dir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun anEditToPlainCodeShipsTheUiThatUsesItOrAsksForARestart() {
+        // A rule edited outside @Ui code: the running screens still link to the installed version,
+        // so the delta must carry the UI that calls it (its bodies remount against the new class),
+        // and plain code that calls it can't be swapped at all.
+        val dir = Files.createTempDirectory("crow-tier2-plain-").toFile()
+        fun rules(step: Int) =
+            """
+            package demo.plain
+
+            object Counter {
+                fun next(count: Int): Int = count + $step
+            }
+
+            fun twice(count: Int): Int = Counter.next(Counter.next(count))
+            """
+                .trimIndent()
+        try {
+            val rulesFile = File(dir, "Counter.kt").apply { writeText(rules(1)) }
+            val screenFile =
+                File(dir, "Home.kt").apply {
+                    writeText(
+                        """
+                        package demo.plain
+
+                        import crow.runtime.Ui
+
+                        var shown: Int = 0
+
+                        @Ui
+                        fun Home() {
+                            shown = twice(0)
+                        }
+                        """
+                            .trimIndent()
+                    )
+                }
+            val sources = listOf(rulesFile, screenFile)
+            IncrementalHotReloader(compiler = newCompiler(), moduleName = "plain_demo").use {
+                reloader ->
+                assertTrue(reloader.warmUp(sources) is CompileResult.Success)
+
+                rulesFile.writeText(rules(10))
+                val inc = reloader.compileIncremental(listOf(rulesFile), sources, false)
+                assertTrue(inc.ok, "Incremental compile failed: ${inc.diagnostics}")
+                assertEquals(null, inc.restartReason)
+                // The edited object, the same file's helper that calls it, and the screen using it.
+                for (name in
+                    listOf("demo.plain.Counter", "demo.plain.CounterKt", "demo.plain.HomeKt")) {
+                    assertTrue(
+                        name in inc.deltaClasses,
+                        "$name must ship: ${inc.deltaClasses.keys}",
+                    )
+                }
+                assertTrue(inc.affectedHotKeys.isNotEmpty(), "Home must remount")
+
+                // An installed class outside the session (generated code, say) that calls the rule
+                // keeps the old one: the app has to restart.
+                val installed = Files.createTempDirectory("crow-tier2-installed-").toFile()
+                try {
+                    val caller =
+                        File(dir, "Caller.kt").apply {
+                            writeText(
+                                "package demo.plain\n\nclass Caller { fun go() = Counter.next(1) }\n"
+                            )
+                        }
+                    val callerClasses =
+                        (newCompiler().compile("caller", listOf(caller, rulesFile))
+                                as CompileResult.Success)
+                            .classes
+                    File(installed, "demo/plain/Caller.class").apply {
+                        parentFile.mkdirs()
+                        writeBytes(callerClasses.getValue("demo.plain.Caller"))
+                    }
+                    caller.delete()
+                    reloader.indexInstalledReferences(installed)
+                    rulesFile.writeText(rules(100))
+                    val blocked = reloader.compileIncremental(listOf(rulesFile), sources, false)
+                    assertTrue(blocked.ok, "Incremental compile failed: ${blocked.diagnostics}")
+                    assertEquals(
+                        "Caller uses the edited Counter, and the running app can't swap it",
+                        blocked.restartReason,
+                    )
+                } finally {
+                    installed.deleteRecursively()
+                }
+
+                // A UI-only edit ships just the UI, as before.
+                screenFile.writeText(screenFile.readText().replace("twice(0)", "twice(1)"))
+                val ui = reloader.compileIncremental(listOf(screenFile), sources, false)
+                assertEquals(null, ui.restartReason)
+                assertEquals(
+                    setOf("demo.plain.HomeKt"),
+                    ui.deltaClasses.keys.map { it.substringBefore('$') }.toSet(),
+                )
+            }
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun aRollbackFromALiveObjectOfAnEditedClassAsksForARestartAndAUserErrorDoesNot() {
+        IncrementalHotReloader(compiler = newCompiler()).use { reloader ->
+            for (error in
+                listOf(
+                    "ClassCastException: demo.Counter cannot be cast to demo.Counter",
+                    "NoSuchMethodError: No virtual method next(I)I in class Ldemo/Repo;",
+                    "IncompatibleClassChangeError: demo.Repo",
+                )) {
+                assertTrue(
+                    reloader.restartReasonForDeviceError(error)?.contains(error) == true,
+                    error,
+                )
+            }
+            for (error in
+                listOf(null, "IllegalStateException: boom", "Error: ClassCastException")) {
+                assertEquals(null, reloader.restartReasonForDeviceError(error), error)
+            }
         }
     }
 

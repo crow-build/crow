@@ -21,6 +21,9 @@ import java.util.concurrent.atomic.AtomicInteger
  *   changed so `CrowDevAgent.discoverHotBodies` finds its `@HotComponent` methods).
  * @property affectedHotKeys `@HotComponent` keys discovered across [deltaClasses].
  * @property diagnostics Compiler diagnostics reported during compilation.
+ * @property restartReason Why the running app can't take this edit in place (code outside the delta
+ *   that isn't UI still uses an edited class), or `null`. When set, nothing is pushed: the app has
+ *   to be reinstalled and restarted.
  */
 public data class IncrementalCompileOutcome(
     public val ok: Boolean,
@@ -32,6 +35,7 @@ public data class IncrementalCompileOutcome(
     public val deltaClasses: Map<String, ByteArray>,
     public val affectedHotKeys: List<String>,
     public val diagnostics: List<CompileDiagnostic>,
+    public val restartReason: String? = null,
 )
 
 /**
@@ -57,6 +61,10 @@ public data class IncrementalCompileOutcome(
  *   socket.
  * @property diagnostics Any compiler diagnostics reported during the reload attempt.
  * @property message Human-readable status summary or error message.
+ * @property restartReason Why the app must be restarted to run the edit, or `null`: code outside
+ *   the delta still uses an edited class ([IncrementalCompileOutcome.restartReason]), or the device
+ *   rolled the reload back with a linkage error, which is what a live instance of an edited class
+ *   meets in a reloaded body.
  */
 public data class HotReloadOutcome(
     public val ok: Boolean,
@@ -74,6 +82,7 @@ public data class HotReloadOutcome(
     public val reusedConnection: Boolean = false,
     public val diagnostics: List<CompileDiagnostic> = emptyList(),
     public val message: String = "",
+    public val restartReason: String? = null,
 )
 
 /**
@@ -116,6 +125,15 @@ public class IncrementalHotReloader(
 
     /** `binaryClassName -> @HotComponent keys` declared on that class. */
     private val hotKeysByClass = LinkedHashMap<String, List<String>>()
+
+    /**
+     * `binaryClassName -> classes it references`, for every cached class and for the installed
+     * classes indexed by [indexInstalledReferences]: who still links to an edited class.
+     */
+    private val refsByClass = LinkedHashMap<String, Set<String>>()
+
+    /** The installed build's classes, re-indexed after a full [warmUp] clears [refsByClass]. */
+    private var installedClassesDir: File? = null
 
     @Volatile private var initialized: Boolean = false
 
@@ -162,6 +180,7 @@ public class IncrementalHotReloader(
                         if (info.hotComponentKeys.isNotEmpty()) {
                             hotKeysByClass[binaryName] = info.hotComponentKeys
                         }
+                        refsByClass[binaryName] = info.referencedClasses
                         count++
                     }
                 }
@@ -195,6 +214,7 @@ public class IncrementalHotReloader(
                 classSourceFile.clear()
                 sourceToClasses.clear()
                 hotKeysByClass.clear()
+                refsByClass.clear()
 
                 writeModuleFilesLocked(moduleFiles)
                 val sourceNameToPaths = validSources.groupBy { it.name }
@@ -214,7 +234,9 @@ public class IncrementalHotReloader(
                     if (info.hotComponentKeys.isNotEmpty()) {
                         hotKeysByClass[binName] = info.hotComponentKeys
                     }
+                    refsByClass[binName] = info.referencedClasses
                 }
+                installedClassesDir?.let { indexInstalledReferencesLocked(it) }
                 initialized = true
             }
             res
@@ -450,6 +472,28 @@ public class IncrementalHotReloader(
             )
         }
 
+        if (compiled.restartReason != null) {
+            // Pushing would leave the app running a mix of old and new code: restart instead.
+            val totalMs = (System.nanoTime() - totalStart) / 1_000_000L
+            return HotReloadOutcome(
+                ok = true,
+                skippedNoOp = false,
+                incremental = compiled.incremental,
+                compileMs = compiled.compileMs,
+                diffMs = compiled.diffMs,
+                dexMs = 0L,
+                pushMs = 0L,
+                applyMs = 0L,
+                totalMs = totalMs,
+                changedClassCount = compiled.changedClasses.size,
+                dexBytes = 0,
+                reloadedKeys = emptyList(),
+                diagnostics = compiled.diagnostics,
+                message = "Needs a restart: ${compiled.restartReason}",
+                restartReason = compiled.restartReason,
+            )
+        }
+
         val tmpDir = Files.createTempDirectory("crow-tier2-dex-").toFile()
         try {
             val dexStart = System.nanoTime()
@@ -508,6 +552,7 @@ public class IncrementalHotReloader(
                 diagnostics = compiled.diagnostics,
                 message =
                     if (parsed.ok) pushReply.replyJson else (parsed.error ?: pushReply.replyJson),
+                restartReason = if (parsed.ok) null else restartReasonForDeviceError(parsed.error),
             )
         } catch (t: Throwable) {
             val totalMs = (System.nanoTime() - totalStart) / 1_000_000L
@@ -576,6 +621,7 @@ public class IncrementalHotReloader(
             } else {
                 hotKeysByClass.remove(binName)
             }
+            refsByClass[binName] = info.referencedClasses
         }
 
         // Record updated source -> classes ownership and prune deleted nested classes for compiled
@@ -586,13 +632,15 @@ public class IncrementalHotReloader(
                 classHashes.remove(removed)
                 classSourceFile.remove(removed)
                 hotKeysByClass.remove(removed)
+                refsByClass.remove(removed)
                 File(cacheDir, removed.replace('.', '/') + ".class").delete()
             }
             sourceToClasses[srcPath] = owned
         }
 
         // Build the delta class map: every class that belongs to the same top-level class as a
-        // changed class (`Outer` and every `Outer$...`), not only the changed ones. The device loads
+        // changed class (`Outer` and every `Outer$...`), not only the changed ones. The device
+        // loads
         // the delta in its own class loader, and on ART a runtime package is per class loader:
         // Kotlin lambda and nested classes are package-private, so an outer class in the delta
         // that references an unchanged lambda left in the app loader fails with
@@ -600,8 +648,9 @@ public class IncrementalHotReloader(
         // top-level class lets CrowDevAgent.discoverHotBodies find @HotComponent.
         val families = LinkedHashSet<String>()
         for (binName in changed) {
-            families.add(binName.substringBefore('$'))
+            families.add(familyOf(binName))
         }
+        val restartReason = addUsersOfPlainEditsLocked(families, emittedClasses.keys)
         val delta = LinkedHashMap<String, ByteArray>()
         for (binName in emittedClasses.keys + classHashes.keys) {
             if (binName in delta) continue
@@ -627,8 +676,91 @@ public class IncrementalHotReloader(
             deltaClasses = delta,
             affectedHotKeys = affectedHotKeys.toList(),
             diagnostics = diagnostics,
+            restartReason = restartReason,
         )
     }
+
+    /**
+     * Records the references of the installed build's classes in [classesDir] that this session
+     * doesn't compile itself (generated routes, the DI graph, the activity), so an edit used by
+     * them is known to need a restart. Classes the session already tracks are left alone.
+     */
+    public fun indexInstalledReferences(classesDir: File): Int =
+        synchronized(sessionLock) {
+            installedClassesDir = classesDir
+            indexInstalledReferencesLocked(classesDir)
+        }
+
+    private fun indexInstalledReferencesLocked(classesDir: File): Int {
+        if (!classesDir.isDirectory) return 0
+        var count = 0
+        classesDir
+            .walkTopDown()
+            .filter { it.isFile && it.extension == "class" }
+            .forEach { f ->
+                val rel = f.relativeTo(classesDir).path
+                val binaryName = rel.replace(File.separatorChar, '.').removeSuffix(".class")
+                if (binaryName in refsByClass) return@forEach
+                refsByClass[binaryName] =
+                    runCatching { BytecodeDiffer.referencedClasses(f.readBytes()) }
+                        .getOrDefault(emptySet())
+                count++
+            }
+        return count
+    }
+
+    /**
+     * Grows [families] (the families of the changed classes) with what an edit to *plain* code (a
+     * family with no `@HotComponent` body) needs to take effect, and returns why it can't, if so.
+     *
+     * The device loads each delta over the previous one, so the new classes are what later deltas
+     * see; but code loaded earlier still links to the old ones. UI code is fine to ship again: its
+     * bodies remount and link to the new classes. Plain code compiled in this same pass ships too
+     * (its fresh version is at hand). Any other plain code that uses an edited class (a repository,
+     * the DI graph) keeps running the old one, so the app has to restart.
+     */
+    private fun addUsersOfPlainEditsLocked(
+        families: MutableSet<String>,
+        emittedNow: Set<String>,
+    ): String? {
+        val uiFamilies = hotKeysByClass.keys.mapTo(HashSet(), ::familyOf)
+        val plain = families.filterTo(HashSet()) { it !in uiFamilies }
+        if (plain.isEmpty()) return null
+        val emittedPlain = emittedNow.mapTo(HashSet(), ::familyOf).apply { removeAll(uiFamilies) }
+        do {
+            var grew = false
+            for ((cls, refs) in refsByClass) {
+                val family = familyOf(cls)
+                if (family in plain || family !in emittedPlain) continue
+                if (refs.any { familyOf(it) in plain }) grew = plain.add(family) || grew
+            }
+        } while (grew)
+        families += plain
+        val blockers = sortedSetOf<String>()
+        for ((cls, refs) in refsByClass) {
+            val family = familyOf(cls)
+            if (family in families) continue
+            val used = refs.firstOrNull { familyOf(it) in plain } ?: continue
+            if (family in uiFamilies) families += family
+            else blockers += "${simpleName(cls)} uses the edited ${simpleName(used)}"
+        }
+        if (blockers.isEmpty()) return null
+        val more = if (blockers.size > 1) " and ${blockers.size - 1} more" else ""
+        return "${blockers.first()}$more, and the running app can't swap it"
+    }
+
+    /**
+     * Why a reload the device rolled back with [error] (`SimpleName: message`) needs a restart, or
+     * `null` when restarting wouldn't help (an exception in the user's own code).
+     */
+    internal fun restartReasonForDeviceError(error: String?): String? =
+        error
+            ?.takeIf { LINKAGE_ERROR.containsMatchIn(it) }
+            ?.let { "the reloaded code met a live object of an edited class ($it)" }
+
+    private fun familyOf(binName: String): String = binName.substringBefore('$')
+
+    private fun simpleName(binName: String): String = familyOf(binName).substringAfterLast('.')
 
     private fun findOwnedClassesLocked(targets: List<File>): Set<String> {
         val owned = HashSet<String>()
@@ -715,5 +847,17 @@ public class IncrementalHotReloader(
         private val RELOADED_KEYS_REGEX = Regex("\"reloadedKeys\"\\s*:\\s*\\[(.*?)]")
         private val QUOTED_STRING_REGEX = Regex("\"((?:\\\\.|[^\"\\\\])*)\"")
         private val ERROR_STRING_REGEX = Regex("\"error\"\\s*:\\s*\"((?:\\\\.|[^\"\\\\])*)\"")
+
+        /**
+         * The errors a reloaded body gets from a live instance of a class the reload replaced (the
+         * device reports `SimpleName: message`): `ClassCastException` and the `LinkageError`
+         * family.
+         */
+        private val LINKAGE_ERROR =
+            Regex(
+                "^(ClassCastException|LinkageError|IncompatibleClassChangeError|NoSuchMethodError|" +
+                    "NoSuchFieldError|AbstractMethodError|IllegalAccessError|NoClassDefFoundError|" +
+                    "VerifyError):"
+            )
     }
 }
