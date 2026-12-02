@@ -36,6 +36,7 @@ If you used a `crow` CLI built from source before `0.1.0`:
 - `crow lsp` no longer shows a closed or saved file's old errors, reports route errors (including a missing `index.kt`) on the route file, and analyzes untitled Kotlin buffers.
 - `crow mcp` answers a wrongly typed tool argument (`"release": "true"`) with an invalid-params error instead of using the default.
 - The daemon uses loopback TCP when `CROW_HOME` is too deep for a Unix socket path, instead of failing to start.
+- `crow dev` applies edits outside `@Ui` code (a rule, a helper): the components that use them reload with their state kept. When the running app can't take an edit in place (an App-scoped holder, a changed public constant), `crow dev` restarts it and says why, instead of reporting a reload that changed nothing.
 
 ### Known Limits in `0.1.0`
 
