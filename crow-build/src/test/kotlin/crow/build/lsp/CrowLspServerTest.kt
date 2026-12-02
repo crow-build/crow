@@ -535,6 +535,12 @@ class CrowLspServerTest {
             ((routeError.entries["range"] as ConfigNode.ObjectNode).entries["start"]
                 as ConfigNode.ObjectNode)
         assertEquals(5L, (start.entries["line"] as ConfigNode.IntNode).value)
+        // The folder-wide error (no index.kt yet) shows on the open route file too.
+        val noStartPage =
+            diagnostics.singleOrNull {
+                "no start page" in (it.entries["message"] as ConfigNode.StringNode).value
+            }
+        assertNotNull(noStartPage, "expected the folder-wide route error, got $diagnostics")
     }
 
     @Test

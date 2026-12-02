@@ -65,6 +65,8 @@ public class CrowLspServer(
         val file: File?,
         val version: Int,
         val text: String,
+        /** The editor's language for the buffer; it decides whether a non-file buffer is Kotlin. */
+        val languageId: String? = null,
     )
 
     private data class FileFingerprint(
@@ -283,7 +285,14 @@ public class CrowLspServer(
                 val text = str(td, "text") ?: return
                 val version = int(td, "version") ?: 0
                 val file = uriToFile(uri)
-                val doc = OpenDocument(uri = uri, file = file, version = version, text = text)
+                val doc =
+                    OpenDocument(
+                        uri = uri,
+                        file = file,
+                        version = version,
+                        text = text,
+                        languageId = str(td, "languageId"),
+                    )
                 openDocuments[uri] = doc
                 scheduleDiagnostics(doc, output)
             }
@@ -304,6 +313,7 @@ public class CrowLspServer(
                         file = prev?.file ?: uriToFile(uri),
                         version = version,
                         text = latestText,
+                        languageId = prev?.languageId,
                     )
                 openDocuments[uri] = doc
                 scheduleDiagnostics(doc, output)
@@ -323,6 +333,7 @@ public class CrowLspServer(
                         file = existing?.file ?: uriToFile(uri),
                         version = existing?.version ?: 0,
                         text = savedText,
+                        languageId = existing?.languageId,
                     )
                 openDocuments[uri] = doc
                 scheduleDiagnostics(doc, output)
@@ -417,6 +428,10 @@ public class CrowLspServer(
     private fun analyzeDocumentDiagnostics(doc: OpenDocument): List<CompileDiagnostic> {
         val targetFile = doc.file?.canonicalFile
         if (targetFile != null && targetFile.extension != "kt") return emptyList()
+        // An untitled buffer has no extension to go by: only one the editor calls Kotlin is.
+        if (targetFile == null && doc.languageId?.equals("kotlin", ignoreCase = true) == false) {
+            return emptyList()
+        }
         // A file outside the workspace has no project: no manifest, no dependency resolution, no
         // compile.
         if (targetFile != null && !isInWorkspace(targetFile)) return emptyList()
@@ -465,11 +480,14 @@ public class CrowLspServer(
             }
 
             // Include the active document even if it isn't saved on disk yet or lives outside src/.
-            val activeCanon = targetFile?.canonicalPath
-            if (activeCanon == null || activeCanon !in seenCanonicals) {
+            // The path the active document's diagnostics carry: its own, or its overlay's when the
+            // buffer is untitled.
+            var activePath = targetFile?.canonicalPath
+            if (activePath == null || activePath !in seenCanonicals) {
                 val fallbackFile = targetFile ?: File(projectRoot, "Untitled.kt")
                 val mirrored = writeOverlayFile(overlayDir, projectRoot, fallbackFile, doc.text)
-                overlayPathMap[mirrored.canonicalPath] = activeCanon ?: mirrored.canonicalPath
+                if (activePath == null) activePath = mirrored.canonicalPath
+                overlayPathMap[mirrored.canonicalPath] = activePath
                 compileSources.add(mirrored)
             }
 
@@ -502,7 +520,9 @@ public class CrowLspServer(
                         } catch (e: RoutesException) {
                             // A route file mid-edit (no @Page yet, a duplicate path): report it on
                             // that file and still analyze the rest, instead of clearing everything.
-                            e.errors.mapTo(routeErrors) { routeDiagnostic(routesDir, it) }
+                            e.errors.mapNotNullTo(routeErrors) {
+                                routeDiagnostic(routesDir, it, targetFile)
+                            }
                         }
                     }
                 }
@@ -555,13 +575,12 @@ public class CrowLspServer(
                 )
 
             // Map mirrored overlay paths back to the real file path and filter to the active doc.
-            val docPathFilter = activeCanon ?: overlayPathMap.keys.firstOrNull()
             (outcome.diagnostics + routeErrors).mapNotNull { diag ->
                 val diagCanon =
                     diag.file?.let { runCatching { File(it).canonicalPath }.getOrNull() }
                 val mappedPath =
                     if (diagCanon != null) overlayPathMap[diagCanon] ?: diagCanon else null
-                if (docPathFilter != null && mappedPath != null && mappedPath != docPathFilter) {
+                if (mappedPath != null && mappedPath != activePath) {
                     null
                 } else {
                     diag.copy(file = mappedPath ?: doc.file?.absolutePath)
@@ -659,13 +678,31 @@ public class CrowLspServer(
         return K2BuildCompiler.ensureKotlinStdlibOnClasspath(cp)
     }
 
-    /** A `RoutesGenerator` error (`relative/path.kt:line: message`) as a diagnostic on that file. */
-    private fun routeDiagnostic(routesDir: File, error: String): CompileDiagnostic {
+    /**
+     * A `RoutesGenerator` error as a diagnostic. `relative/path.kt:line: message` lands on that
+     * file; a folder-wide one (`routes:1: no start page ...`) lands on [activeFile] when it is a
+     * route file, and is left out otherwise.
+     */
+    private fun routeDiagnostic(
+        routesDir: File,
+        error: String,
+        activeFile: File?,
+    ): CompileDiagnostic? {
         val match = ROUTE_ERROR.matchEntire(error)
+        val path = match?.groupValues?.get(1)
+        val onFile = path != null && path.endsWith(".kt")
+        val file =
+            when {
+                onFile -> File(routesDir, path).canonicalPath
+                activeFile != null &&
+                    activeFile.toPath().startsWith(routesDir.canonicalFile.toPath()) ->
+                    activeFile.canonicalPath
+                else -> return null
+            }
         return CompileDiagnostic(
             severity = "error",
-            file = match?.let { File(routesDir, it.groupValues[1]).canonicalPath },
-            line = match?.groupValues?.get(2)?.toInt() ?: 1,
+            file = file,
+            line = if (onFile) match.groupValues[2].toIntOrNull() ?: 1 else 1,
             column = 1,
             message = match?.groupValues?.get(3) ?: error,
         )

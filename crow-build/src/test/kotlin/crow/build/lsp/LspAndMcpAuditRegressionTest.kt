@@ -613,63 +613,64 @@ class LspAndMcpAuditRegressionTest {
     fun anUntitledBufferIsAnalyzedInsteadOfTreatedAsAFilePath() {
         val dir = Files.createTempDirectory("crow-lsp-untitled-").toFile()
         try {
-            val uri = "untitled:Untitled-1"
-            val input =
+            val broken = "package demo\nval broken: Int = \"text\"\n"
+            // A workspace file is already open: its overlay must not take the untitled buffer's
+            // place when the server picks which diagnostics belong to the analyzed document.
+            val other =
+                File(dir, "src/Other.kt").apply {
+                    parentFile.mkdirs()
+                    writeText("package demo\nval other: Int = 1\n")
+                }
+            fun open(uri: String, languageId: String, text: String) =
                 lspFrame(
                     obj(
                         "jsonrpc" to ConfigNode.StringNode("2.0"),
-                        "id" to ConfigNode.IntNode(1L),
-                        "method" to ConfigNode.StringNode("initialize"),
-                        "params" to obj("rootUri" to ConfigNode.StringNode(dir.toURI().toString())),
+                        "method" to ConfigNode.StringNode("textDocument/didOpen"),
+                        "params" to
+                            obj(
+                                "textDocument" to
+                                    obj(
+                                        "uri" to ConfigNode.StringNode(uri),
+                                        "languageId" to ConfigNode.StringNode(languageId),
+                                        "version" to ConfigNode.IntNode(1L),
+                                        "text" to ConfigNode.StringNode(text),
+                                    )
+                            ),
                     )
+                )
+            val input =
+                lspRawFrame(
+                    """{"jsonrpc":"2.0","id":1,"method":"initialize",""" +
+                        """"params":{"rootUri":"${dir.toURI()}"}}"""
                 ) +
-                    lspFrame(
-                        obj(
-                            "jsonrpc" to ConfigNode.StringNode("2.0"),
-                            "method" to ConfigNode.StringNode("textDocument/didOpen"),
-                            "params" to
-                                obj(
-                                    "textDocument" to
-                                        obj(
-                                            "uri" to ConfigNode.StringNode(uri),
-                                            "languageId" to ConfigNode.StringNode("kotlin"),
-                                            "version" to ConfigNode.IntNode(1L),
-                                            "text" to
-                                                ConfigNode.StringNode(
-                                                    "package demo\nval broken: Int = \"text\"\n"
-                                                ),
-                                        )
-                                ),
-                        )
-                    ) +
-                    lspFrame(
-                        obj(
-                            "jsonrpc" to ConfigNode.StringNode("2.0"),
-                            "id" to ConfigNode.IntNode(2L),
-                            "method" to ConfigNode.StringNode("shutdown"),
-                        )
-                    ) +
-                    lspFrame(
-                        obj(
-                            "jsonrpc" to ConfigNode.StringNode("2.0"),
-                            "method" to ConfigNode.StringNode("exit"),
-                        )
-                    )
+                    open(other.canonicalFile.toURI().toString(), "kotlin", other.readText()) +
+                    open("untitled:Untitled-1", "kotlin", broken) +
+                    // A scratch note isn't Kotlin, whatever it contains.
+                    open("untitled:Untitled-2", "plaintext", broken) +
+                    lspRawFrame("""{"jsonrpc":"2.0","id":2,"method":"shutdown"}""") +
+                    lspRawFrame("""{"jsonrpc":"2.0","method":"exit"}""")
             val out = ByteArrayOutputStream()
             val rc =
                 CrowLspServer(defaultWorkspaceDir = dir, asyncDiagnostics = false).use {
                     it.serve(ByteArrayInputStream(input), out)
                 }
             assertEquals(0, rc)
-            val published =
-                parseLspFrames(out.toByteArray()).filter {
-                    (it.entries["method"] as? ConfigNode.StringNode)?.value ==
-                        "textDocument/publishDiagnostics"
-                }
-            val params = published.last().entries["params"] as ConfigNode.ObjectNode
-            assertEquals(uri, (params.entries["uri"] as ConfigNode.StringNode).value)
-            val diagnostics = (params.entries["diagnostics"] as ConfigNode.ArrayNode).elements
-            assertTrue(diagnostics.isNotEmpty(), "the type error in the untitled buffer is reported")
+            val diagnosticsByUri =
+                parseLspFrames(out.toByteArray())
+                    .filter {
+                        (it.entries["method"] as? ConfigNode.StringNode)?.value ==
+                            "textDocument/publishDiagnostics"
+                    }
+                    .associate {
+                        val params = it.entries["params"] as ConfigNode.ObjectNode
+                        (params.entries["uri"] as ConfigNode.StringNode).value to
+                            (params.entries["diagnostics"] as ConfigNode.ArrayNode).elements
+                    }
+            assertTrue(
+                diagnosticsByUri["untitled:Untitled-1"].orEmpty().isNotEmpty(),
+                "the type error in the untitled Kotlin buffer is reported: $diagnosticsByUri",
+            )
+            assertEquals(emptyList(), diagnosticsByUri["untitled:Untitled-2"])
         } finally {
             dir.deleteRecursively()
         }
