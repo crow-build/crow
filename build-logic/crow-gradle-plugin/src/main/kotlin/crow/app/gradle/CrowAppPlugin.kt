@@ -55,8 +55,10 @@ import org.jetbrains.kotlin.gradle.tasks.KotlinJvmCompile
  *
  * Notes on manifest-driven defaults and conflict detection:
  * - `android.testOptions.unitTests.isIncludeAndroidResources` is enabled automatically (`true`) for
- *   every manifest app so Robolectric (`crow-ui-test`) unit tests work without extra Gradle
- *   boilerplate, even though `crow.jsonc` does not expose a knob for it.
+ *   every app so Robolectric (`crow-ui-test`) unit tests work without extra Gradle boilerplate,
+ *   even though `crow.jsonc` does not expose a knob for it.
+ * - Without a manifest, Crow's compiler plugin (`crow-compiler` at this plugin's version) is wired
+ *   too, unless the build declares its own.
  * - `android.buildTypes.release` defaults to R8 code shrinking (`isMinifyEnabled = true`), resource
  *   shrinking (`isShrinkResources = true`), and `proguard-android-optimize.txt` (plus any
  *   `android.proguardFiles` listed in `crow.jsonc`). Build scripts can still override those flags
@@ -265,6 +267,12 @@ public class CrowAppPlugin : Plugin<Project> {
                                 dsl = dsl,
                                 verifyTask = verifyReleaseSigning,
                             )
+                    }
+                } else {
+                    wireCompilerPluginUnlessDeclared(project, crowGroup)
+                    // As for manifest apps: crow-ui-test (Robolectric) needs the app's resources.
+                    if (!dsl.testOptions.unitTests.isIncludeAndroidResources) {
+                        dsl.testOptions.unitTests.isIncludeAndroidResources = true
                     }
                 }
 
@@ -655,6 +663,33 @@ public class CrowAppPlugin : Plugin<Project> {
                     }
                     is ResolvedCompilerPlugin.External -> {
                         dependencies.add(project.dependencies.create(cp.notation))
+                    }
+                }
+            }
+    }
+
+    /**
+     * Without a manifest the app still needs Crow's K2 compiler plugin, or `@Ui` and `@Inject`
+     * code compiles without Crow's lowering: wires `crow-compiler` at this plugin's own version
+     * (or the sibling `:crow-compiler` project in Crow's own build) into every
+     * `kotlinCompilerPluginClasspath*` configuration. A build that declares its own
+     * `crow-compiler` there keeps it.
+     */
+    private fun wireCompilerPluginUnlessDeclared(project: Project, crowGroup: String) {
+        val notation: Any =
+            if (project.rootProject.findProject(":crow-compiler") != null) {
+                project.dependencies.project(mapOf("path" to ":crow-compiler"))
+            } else {
+                "$crowGroup:crow-compiler:${crow.codegen.CrowVersion.CURRENT}"
+            }
+        project.configurations
+            .matching { it.name.startsWith("kotlinCompilerPluginClasspath") }
+            .configureEach {
+                // At resolution, after every build script and plugin had its say: the variant
+                // configurations of AGP's built-in Kotlin may not exist yet when the DSL is final.
+                withDependencies {
+                    if (none { it.name == "crow-compiler" }) {
+                        add(project.dependencies.create(notation))
                     }
                 }
             }

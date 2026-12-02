@@ -432,4 +432,87 @@ EOF
 GRADLE_APK="$GRADLE_DIR/build/outputs/apk/debug/hello-gradle-debug.apk"
 verify_apk "$GRADLE_APK" "Gradle APK"
 
+echo "=== 6. Plain Gradle (no crow.jsonc), as docs/start/installation.mdx shows ==="
+# build.crow.app without a manifest must wire crow-compiler itself, and the BOM on
+# `implementation` must reach test dependencies: a headless crow-ui-test test that renders the
+# starter and taps it proves both (it only renders if Crow's compiler ran).
+PLAIN_DIR="$WORK_DIR/projects/hello-plain"
+mkdir -p "$PLAIN_DIR"
+cp -R "$HELLO_DIR/src" "$PLAIN_DIR/src"
+sed 's/rootProject.name = "hello-gradle"/rootProject.name = "hello-plain"/' \
+    "$GRADLE_DIR/settings.gradle.kts" > "$PLAIN_DIR/settings.gradle.kts"
+cat > "$PLAIN_DIR/build.gradle.kts" <<EOF
+plugins {
+    id("com.android.application") version "$AGP_VERSION"
+    id("build.crow.app") version "$VERSION"
+}
+
+android {
+    namespace = "com.example.hello"
+    compileSdk = 36
+
+    defaultConfig {
+        applicationId = "com.example.hello"
+        minSdk = 26
+        targetSdk = 36
+        versionCode = 1
+        versionName = "1.0.0"
+    }
+
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
+    }
+}
+
+dependencies {
+    implementation(platform("build.crow:crow-bom:$VERSION"))
+    implementation("build.crow:crow-ui")
+    implementation("build.crow:crow-material3")
+
+    testImplementation(kotlin("test-junit"))
+    testImplementation("build.crow:crow-ui-test")
+}
+EOF
+mkdir -p "$PLAIN_DIR/src/test/resources" "$PLAIN_DIR/src/test/kotlin/com/example/hello/home"
+printf 'sdk=34\ngraphicsMode=NATIVE\n' > "$PLAIN_DIR/src/test/resources/robolectric.properties"
+cat > "$PLAIN_DIR/src/test/kotlin/com/example/hello/home/HomeScreenUiTest.kt" <<'EOF'
+package com.example.hello.home
+
+import crow.ui.test.headless
+import kotlin.test.assertNotNull
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+
+@RunWith(RobolectricTestRunner::class)
+class HomeScreenUiTest {
+    @Test
+    fun tappingTheButtonCounts() {
+        headless { HomeScreen() }.use { app ->
+            app.settle()
+            app.tap("Increment")
+            app.settle()
+            assertNotNull(app.findOrNull("Count: 1"), app.dump())
+        }
+    }
+}
+EOF
+(
+    cd "$PLAIN_DIR" && \
+    HOME="$STRANGER_HOME" \
+    GRADLE_USER_HOME="$STRANGER_HOME/.gradle" \
+    ANDROID_HOME="$SDK_DIR" \
+    ANDROID_SDK_ROOT="$SDK_DIR" \
+    ANDROID_USER_HOME="$STRANGER_HOME/.android" \
+    gradle --no-daemon assembleDebug testDebugUnitTest
+)
+PLAIN_APK="$PLAIN_DIR/build/outputs/apk/debug/hello-plain-debug.apk"
+verify_apk "$PLAIN_APK" "plain Gradle APK"
+PLAIN_MANIFEST="$(find "$PLAIN_DIR/build/intermediates" -path '*debug*' -path '*merged*' -name AndroidManifest.xml | head -1)"
+if ! grep -q "android.intent.action.MAIN" "$PLAIN_MANIFEST"; then
+    echo "error: the plain Gradle app has no launcher activity ($PLAIN_MANIFEST)" >&2
+    exit 1
+fi
+
 echo "=== Stranger test PASSED ==="

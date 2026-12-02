@@ -126,7 +126,7 @@ Crow supports two build paths from one [`crow.jsonc`](/docs/start/project-layout
 
     #### Without `crow.jsonc` (pure Gradle)
 
-    If you prefer to manage all Android settings in Gradle, declare `build.crow:crow-bom:0.1.0`, `build.crow:crow-compiler:0.1.0`, and your Crow modules directly:
+    If you prefer to manage all Android settings in Gradle, declare the Android settings yourself and add `build.crow:crow-bom:0.1.0` and your Crow modules. `build.crow.app` still wires Crow's compiler plugin (`build.crow:crow-compiler` at its own version) and enables Android resources for `crow-ui-test` unit tests:
 
     ```kts title="app/build.gradle.kts"
     plugins {
@@ -153,8 +153,6 @@ Crow supports two build paths from one [`crow.jsonc`](/docs/start/project-layout
     }
 
     dependencies {
-        kotlinCompilerPluginClasspath("build.crow:crow-compiler:0.1.0")
-
         implementation(platform("build.crow:crow-bom:0.1.0"))
         implementation("build.crow:crow-ui")
         implementation("build.crow:crow-material3") // or build.crow:crow-lens
