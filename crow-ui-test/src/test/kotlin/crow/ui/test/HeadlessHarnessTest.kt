@@ -120,6 +120,28 @@ class HeadlessHarnessTest {
     }
 
     @Test
+    fun aQuickFirstTapDoesNotLeaveTheButtonLookingPressed() {
+        // The press started a spring towards alpha 0.8; the release, before any frame ran it,
+        // asked for identity on a node with no layer props yet and was skipped, so the spring
+        // landed on 0.8 and stayed (the crow new starter's button after its first tap).
+        val btnStyle = style {
+            background(0xFF1C1B1F.toInt())
+            padding(horizontal = 16.dp, vertical = 8.dp)
+            pressed { alpha(0.8f) }
+        }
+        headless(widthDp = 300, heightDp = 200, density = 2f) {
+                ButtonBase(onClick = {}, style = btnStyle) { Text("Increment", style = Body) }
+            }
+            .use { app ->
+                app.settle()
+                app.tap("Increment")
+                app.settle()
+                val settled = app.dump()
+                assertFalse("alpha=" in settled, "The button must not stay pressed:\n$settled")
+            }
+    }
+
+    @Test
     fun dumpReportsRolesCheckedLayerPropsAndSkipsAnchorsByDefault() {
         val btnStyle = style {
             background(0xFF6750A4.toInt())

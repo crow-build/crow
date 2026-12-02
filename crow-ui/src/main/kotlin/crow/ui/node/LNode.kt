@@ -3501,13 +3501,16 @@ public open class LNode(@JvmField public val kind: Int) : IntBindable {
         spatialSpring: Spring?,
     ) {
         // At identity on a node without layer properties there is nothing to do: don't give every
-        // styled button its own layer before anything moves it.
+        // styled button its own layer before anything moves it. Unless a spring is already heading
+        // away from identity: a press starts one, and a release before its first frame must still
+        // turn it back, or it lands on the pressed value and stays there.
         if (
             alpha == 1f &&
                 scale == 1f &&
                 translationX == 0f &&
                 translationY == 0f &&
-                ext?.hasLayerProps != true
+                ext?.hasLayerProps != true &&
+                ext?.animator == null
         )
             return
         if (alphaSpring == null || spatialSpring == null || !has(F_DRAWN)) {
