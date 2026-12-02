@@ -28,6 +28,7 @@ If you used a `crow` CLI built from source before `0.1.0`:
 - `crow schema` prints readable JSON; with `--json` the schema is a JSON object, not an escaped string.
 - `crow upgrade` without a version moves an rc install to the newest rc or stable release, and a stable install to the newest stable one.
 - `crow new` starts with no design system: the starter uses core `crow-ui` components only. Pass `--design-system material3` or `--design-system lens` for one.
+- The `crow new` starter keeps its count in a `signal` in `HomeScreen`, so the count survives hot reloads; `Counter` holds the rules.
 
 ### Editor and agent fixes since the release candidates
 

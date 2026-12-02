@@ -44,6 +44,8 @@ In debug builds with hot reload enabled (`android.hotReload: true`, the default 
 - Changing a `signal(...)` type or narrowing its nullability resets that signal to its new initial value rather than throwing `ClassCastException` or `NullPointerException`.
 - Changing `crow.jsonc` dependencies, Android permissions, XML resources, `@CrowApp` / `@CrowApplication` signatures, or native libraries requires rebuilding and reinstalling the APK.
 - Inline, generic, or non-`Unit`-returning `@Ui` functions are not split into reload shells; editing them reloads their enclosing top-level `@Ui` caller.
+- Edits to code outside `@Ui` functions (a state holder, a repository, a plain rule like the starter's `Counter`) don't apply until the next `crow run`: the reloaded class is loaded, but the running screens still call the installed version. Applying them in place is planned.
+- Objects you build in a `@Ui` body (`val x = Foo()`) are built again on each reload. Keep state that should survive a reload in a `signal` or `saved`, or in a `StateHolder`, as in [Where state lives](/docs/app/structure).
 
 If a reload throws while remounting a component, `HotRegistry` rolls back the affected keys and reports the error without crashing the process.
 

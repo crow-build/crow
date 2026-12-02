@@ -37,7 +37,7 @@ Running `crow new tasks` generates a flat Android project with no Gradle wrapper
 | `crow.jsonc` | Single manifest for app identity, Android SDK targets, permissions, dependencies, and Crow features (pass `--toml` to `crow new` for `crow.toml`). |
 | `src/main/kotlin/.../App.kt` | Root `@CrowApp @Ui fun App()` and `@Preview` functions. `crow-build` and `build.crow.app` generate the Android `Activity` and `AndroidManifest.xml` from `@CrowApp` ([App entry and process](/docs/app/entry-and-process)). |
 | `src/main/kotlin/.../home/HomeScreen.kt` | Feature UI file: `@Ui` functions only, reading state from `Counter`. |
-| `src/main/kotlin/.../home/Counter.kt` | Feature state and logic: plain Kotlin with `crow-signals`, zero `android.*` or `crow.ui` imports. |
+| `src/main/kotlin/.../home/Counter.kt` | The feature's rules: plain Kotlin with zero `android.*` or `crow.ui` imports. The count itself is a `signal` in `HomeScreen` (with `--inject`, `Counter` is an App-scoped state holder instead). |
 | `src/test/kotlin/.../home/CounterTest.kt` | Plain-JVM unit test executed by `crow test`. |
 | `.agents/skills/` and `.claude/skills/` | Crow's six Agent Skills, installed automatically (skip with `--no-skills`, refresh with `crow skills update`). |
 

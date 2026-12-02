@@ -1,56 +1,34 @@
-# Hot reload keeps screen state holders
+# Hot reload and screen state
 
-Status: maintainer proposal, 2026-12-02, for Gemini's review before building.
+Status: 2026-12-02. The first proposal (retain every object built in a `@Ui` body) was withdrawn after Gemini's review; the starter was fixed instead. A second gap, found while checking the fix, is open below.
 
-## The problem
+## 1. The starter lost its count on every reload (fixed)
 
-Crow's app guidance ([APP-STRUCTURE.md](../APP-STRUCTURE.md), the `crow-app` skill) puts a screen's state and logic in a plain class created in the `@Ui` function:
+`crow new` built `val counter = Counter()` in `HomeScreen`, where `Counter` held a signal. Hot reload keeps local `signal`s and six framework controllers, not other objects, so every edit reset the count (checked on rc.2 with the emulator).
 
-```kotlin
-@Ui
-fun HomeScreen() {
-    val counter = Counter() // class Counter { var count by signal(0) ... }
-    Text("Count: ${counter.count}")
-    ButtonBase(onClick = counter::increment) { Text("Increment") }
-}
-```
+**Withdrawn: retain every `val x = C(args)` in a `@Ui` body.** Gemini's review found it unsafe:
+- it freezes value objects (`RoundedCornerShape(r)` keeps an old `r`, because the initializer's IR doesn't change when `r`'s does);
+- a retained object holding a lambda keeps the old generation's signals and class loader alive;
+- the proposed owner probe flags every holder that declares `val x by { }` (a derived node on the current owner), and disposing the probe breaks `currentCoroutineScope()` and `onSettled` captured during construction;
+- a `val` inside `for` or `if` shares one slot across iterations or branches.
 
-`crow new` writes exactly this. Hot reload keeps local `signal`s and six framework controllers (`TextState`, `BackStack`, `ScrollState`, `LazyListState`, `LazyGridState`, `PagerState`), but not `Counter`: the reloaded body builds a new one. Checked on rc.2 with the emulator: tap three times, change the button's label, and the count is back to 0. The first edit a new user makes resets their state, while the docs promise it is kept.
+**Done instead: the starter follows the lifetime ladder** ([APP-STRUCTURE.md](../APP-STRUCTURE.md) §3). Component-lifetime state is a `signal` in the `@Ui` function, which hot reload keeps; the rules are a plain `object Counter` with no signals (§6), still tested by `CounterTest`. With `--inject`, `Counter` stays an App-scoped holder from the graph, which reloads don't touch. Verified on the emulator: three taps, a label edit, the count stays 3.
 
-## Proposal
+## 2. An edit to a file with no `@Ui` code is lost (open)
 
-**A local `val` in a `@Ui` function body initialized by a constructor call keeps its instance across reloads**, unless the reload changed what it would construct.
+Found while checking the fix: change `Counter.next` to add 10, save, tap, and the count goes up by 1.
 
-1. **Compiler (`HotReloadLowering`, pre-UI pass):** for `val x = C(args)` directly in a `@Ui` function's body (not in a lambda or a nested function), rewrite the initializer to `HotRegistry.hotRetain(key, C::class) { C(args) }`. The key is the variable's name plus a fingerprint of the initializer's IR (the constructor and its argument expressions, without source offsets). The six controllers keep today's rewrite, which applies wherever they're constructed.
-2. **What resets it:**
-   - Editing the initializer (`Counter()` to `Counter(start = 5)`): the fingerprint changes, so the key does too, and a new instance is built.
-   - Editing the class: a reloaded `Counter` is a new class, `isInstance` fails in `hotRetain`, and a new instance is built (already how `hotRetain` works).
-   - Removing the declaration: the unclaimed instance is dropped, and closed if `AutoCloseable` (already how `hotRetain` works).
-3. **Runtime guard (`HotRegistry.hotRetain`):** an object whose constructor registered effects or cleanups on the component's owner must not outlive that owner, or its effects are dead after the reload. `hotRetain` runs the factory under a child owner of the current one and checks it afterwards. If the child owner gained children or cleanups, the object is owner-bound: it keeps its child owner (so its lifetime is the component's, as today) and is never carried into a reload, so it's rebuilt as today. Otherwise the empty child owner is disposed and the object is retainable.
-4. **Excluded at compile time:** `android.view.View` subclasses (a retained view still has its old parent), and classes from `kotlin.*` and `java.*` (values like `StringBuilder()`, which aren't state holders and would only surprise).
+**Why.** The device loads each delta in its own class loader over the app's loader, hiding only that delta's classes from the parent (`HidingParentClassLoader`). The delta holds the changed classes' families and nothing else (`IncrementalHotReloader`), and nothing reads `affectedHotKeys`. So:
+- the new `Counter` is loaded, but no loaded code links to it: `HomeScreen`'s body was loaded from the APK or an earlier delta, and resolves `Counter` there;
+- a later edit to `HomeScreen` ships a delta without `Counter`, which again resolves to the installed version.
 
-Release builds are untouched: the lowering only runs with `hotReload = true`.
+The edit has no effect until the next `crow run`, and `crow dev` reports it as reloaded. Any change to a state holder, repository or rule (anything outside a `@Ui` file) behaves this way.
 
-## Why this rule
+**Options:**
+- **A. Restart when a reload can't apply.** If a delta has no `@HotComponent` body, reinstall and restart the app (as Flutter's hot restart does) and say why. State is lost, but the code that runs is the code on disk. Small: the daemon already builds and installs.
+- **B. Ship what the edit affects.** Each delta carries the latest version of every class edited this session, plus the `@Ui` bodies that reference an edited class directly, and remounts those bodies. Edits to rules and stateless objects apply with state kept. Live instances of an edited class (an App-scoped holder) still have the old class, so a body that receives one fails its cast; the reload rolls back, and A's restart takes over.
+- **C. Redefine classes in place** with ART's JVMTI class redefinition, as Android Studio's Apply Code Changes does: method bodies change for live instances too. The best result, and the largest change; it needs an agent attached to a debuggable app and has its own limits on structural changes.
 
-- **It matches where state lives.** The guidance says screen state goes in a plain class; hot reload should keep exactly that, the way it keeps local signals.
-- **It matches what users already expect.** Compose's Live Edit keeps `remember { Counter() }` until the code inside the `remember` changes; React Fast Refresh keeps hook state until the hook changes. Crow has no `remember` because the body runs once per mount, so the local `val` is the slot.
-- **No new API.** A `retain { }` wrapper would teach every new user a hot-reload-only concept.
+**Recommendation:** A now, so `crow dev` never runs stale code silently; then B, which makes the common case (editing a rule or a stateless helper) apply in place. C stays a later option.
 
-## Alternatives
-
-- **Only classes declared in the project:** the obvious filter, but it doesn't work. On device, `crow dev` compiles only the changed files against the cached classes of the rest, so a project class declared in another file looks external to the compiler.
-- **Change the starter instead** (local signals, or the state in DI): it fixes the first impression and nothing else, and contradicts the guidance.
-- **Keep everything constructed in a `@Ui` body, lambdas included:** a click handler that builds `Item()` would get the same item back; the rule must be the local `val` slot.
-
-## Tests
-
-- `HotReloadLoweringTest`: a `Counter` from a parent class loader survives a body edit with its count; changing its constructor arguments resets it; a reloaded `Counter` class resets it; a holder whose constructor calls `effect { }` is rebuilt and its effect still runs after the reload; a `val` in a lambda isn't retained; release mode emits no `hotRetain`.
-- `HotReloadTest` (runtime): the owner guard, both outcomes.
-- On the emulator with an rc build: the `crow new` starter keeps its count through a label edit.
-
-## Open questions for review
-
-1. Is "the constructor registered on the current owner" the right test for owner-bound objects, or can an object bind to the component's lifetime in ways it misses (a coroutine scope captured from `currentCoroutineScope()`, a context read)?
-2. Is an IR-dump fingerprint stable enough across compiles of the same source (synthetic names, lambda numbering), or does it need its own structural hash?
-3. Should the rule also cover `val x = factory()` calls (not constructors), as Compose's `remember` would? The proposal says no: a function call may return shared or fresh objects, and the compiler can't tell.
+Until then, the [hot reload docs](../../site/content/docs/tools/hot-reload.mdx) say that edits outside `@Ui` code need `crow run`.

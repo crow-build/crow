@@ -111,7 +111,7 @@ class ProjectScaffolderTest {
     }
 
     @Test
-    fun aNewAppIsLaidOutByFeatureWithStateApartFromUiAndATest() {
+    fun aNewAppIsLaidOutByFeatureWithRulesApartFromUiAndATest() {
         val work = tempDir("layout")
         try {
             val res =
@@ -130,19 +130,22 @@ class ProjectScaffolderTest {
                 ),
                 src.walkTopDown().filter { it.isFile }.map(::rel).sorted().toList(),
             )
-            // APP-STRUCTURE.md §2: state and logic import no UI, no Android and no design system.
+            // APP-STRUCTURE.md §2 and §6: logic imports no UI, no Android, no design system, and
+            // holds no signals.
             val counter = File(src, "main/kotlin/com/example/hello/home/Counter.kt").readText()
-            for (forbidden in listOf("crow.ui", "android.", "crow.material3", "crow.lens", "@Ui")) {
+            for (forbidden in
+                listOf("crow.ui", "android.", "crow.material3", "crow.lens", "@Ui", "signal")) {
                 assertFalse(
                     forbidden in counter,
                     "Counter.kt must not mention $forbidden:\n$counter",
                 )
             }
-            assertTrue(
-                "class Counter {" in counter &&
-                    "val counter = Counter()" in
-                        File(src, "main/kotlin/com/example/hello/home/HomeScreen.kt").readText()
-            )
+            // The count is a signal in the @Ui function (APP-STRUCTURE.md §3), which hot reload
+            // keeps; an object built in the body would be rebuilt by every reload.
+            val home = File(src, "main/kotlin/com/example/hello/home/HomeScreen.kt").readText()
+            assertTrue("object Counter {" in counter, counter)
+            assertTrue("    var count by signal(0)" in home, home)
+            assertFalse("Counter()" in home, home)
         } finally {
             work.deleteRecursively()
         }
@@ -168,7 +171,7 @@ class ProjectScaffolderTest {
                 }
             }
             assertFalse("crow.material3" in home || "crow.lens" in home, home)
-            assertTrue("ButtonBase(onClick = counter::increment" in home, home)
+            assertTrue("ButtonBase(onClick = { count = Counter.next(count) }" in home, home)
             assertTrue("systemDarkTheme()" in home, "The starter must follow dark mode:\n$home")
         } finally {
             work.deleteRecursively()

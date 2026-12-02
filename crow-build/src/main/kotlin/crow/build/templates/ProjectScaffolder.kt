@@ -252,7 +252,7 @@ internal object ProjectScaffolder {
             renderHomeScreen(request, packageName, displayTitle),
         )
         write("src/main/kotlin/$pkgPath/home/Counter.kt", renderCounter(request, packageName))
-        write("src/test/kotlin/$pkgPath/home/CounterTest.kt", renderCounterTest(packageName))
+        write("src/test/kotlin/$pkgPath/home/CounterTest.kt", renderCounterTest(request, packageName))
         if (request.routes) {
             write("src/main/kotlin/$pkgPath/routes/index.kt", renderIndexRoute(packageName))
         }
@@ -498,7 +498,7 @@ internal object ProjectScaffolder {
         appendLine("}")
     }
 
-    /** The home feature's screen: UI only, reading [renderCounter]'s state. */
+    /** The home feature's screen, drawing the count. */
     private fun renderHomeScreen(req: Request, packageName: String, displayTitle: String): String =
         if (req.designSystem == DesignSystem.None) {
             renderCoreHomeScreen(req, packageName, displayTitle)
@@ -519,12 +519,10 @@ internal object ProjectScaffolder {
             if (req.designSystem == DesignSystem.Lens) "crow.lens.Button"
             else "crow.material3.Button"
         if (req.designSystem == DesignSystem.Material3) imports += "crow.material3.Surface"
-        if (req.inject) imports += "crow.inject.inject"
+        imports += counterImports(req)
         for (i in imports) appendLine("import $i")
         appendLine()
-        appendLine(
-            "/** The home screen. Its state and logic live in [Counter]: this file only draws them. */"
-        )
+        appendLine(homeScreenDoc(req))
         appendLine("@Ui")
         appendLine("fun HomeScreen() {")
         appendCounter(req)
@@ -535,8 +533,8 @@ internal object ProjectScaffolder {
                 "    verticalArrangement = Arrangement.spacedBy(16.dp),",
                 ") {",
                 "    Text(\"Welcome to $displayTitle\", style = TextStyle(fontSizeSp = 24f))",
-                "    Text(\"Count: ${'$'}{counter.count}\")",
-                "    Button(onClick = counter::increment) { Text(\"Increment\") }",
+                "    Text(\"Count: ${countRead(req)}\")",
+                "    Button(onClick = ${increment(req)}) { Text(\"Increment\") }",
                 "}",
             )
         if (req.designSystem == DesignSystem.Material3) {
@@ -569,7 +567,7 @@ internal object ProjectScaffolder {
                 "crow.style.style",
                 "crow.ui.*",
             )
-        if (req.inject) imports += "crow.inject.inject"
+        imports += counterImports(req)
         for (i in imports) appendLine("import $i")
         appendLine()
         appendLine("// No design system: the screen owns its colors. Add crow-material3 or crow-lens to")
@@ -577,9 +575,7 @@ internal object ProjectScaffolder {
         appendLine("private const val Ink = 0xFF1C1B1F.toInt()")
         appendLine("private const val Paper = 0xFFFAF9F7.toInt()")
         appendLine()
-        appendLine(
-            "/** The home screen. Its state and logic live in [Counter]: this file only draws them. */"
-        )
+        appendLine(homeScreenDoc(req))
         appendLine("@Ui")
         appendLine("fun HomeScreen() {")
         appendCounter(req)
@@ -600,15 +596,30 @@ internal object ProjectScaffolder {
                 "    verticalArrangement = Arrangement.spacedBy(16.dp),",
                 ") {",
                 "    Text(\"Welcome to $displayTitle\", style = TextStyle(fontSizeSp = 24f), color = ink)",
-                "    Text(\"Count: ${'$'}{counter.count}\", color = ink)",
-                "    ButtonBase(onClick = counter::increment, style = buttonStyle) { Text(\"Increment\") }",
-                "}",
-            )
+                "    Text(\"Count: ${countRead(req)}\", color = ink)",
+            ) +
+                // ktfmt's own break: the no-DI handler doesn't fit on one line.
+                if (req.inject) {
+                    listOf(
+                        "    ButtonBase(onClick = ${increment(req)}, style = buttonStyle) { Text(\"Increment\") }"
+                    )
+                } else {
+                    listOf(
+                        "    ButtonBase(onClick = ${increment(req)}, style = buttonStyle) {",
+                        "        Text(\"Increment\")",
+                        "    }",
+                    )
+                } +
+                "}"
         for (l in body) appendLine("    $l")
         appendLine("}")
     }
 
-    /** The screen's `counter`: injected and App-scoped with `--inject`, else screen-scoped. */
+    /**
+     * The screen's count. With `--inject` it's an App-scoped `Counter` from the graph. Otherwise it's
+     * the lowest rung of the lifetime ladder (APP-STRUCTURE.md §3), a signal in the `@Ui` function,
+     * which hot reload keeps; an object built in the body would be rebuilt by every reload.
+     */
     private fun StringBuilder.appendCounter(req: Request) {
         if (req.inject) {
             appendLine(
@@ -617,32 +628,65 @@ internal object ProjectScaffolder {
             appendLine("    val counter = inject<Counter>()")
         } else {
             appendLine(
-                "    // Screen-scoped; move up the lifetime ladder (APP-STRUCTURE.md §3) to outlive it."
+                "    // Lives as long as the screen, and through hot reloads. To outlive the screen,"
             )
-            appendLine("    val counter = Counter()")
+            appendLine("    // move it up the lifetime ladder (APP-STRUCTURE.md §3).")
+            appendLine("    var count by signal(0)")
         }
     }
 
-    /**
-     * The home feature's state and logic: a plain class, no UI or Android, so plain JVM tests run
-     * it.
-     */
-    private fun renderCounter(req: Request, packageName: String): String = buildString {
+    private fun counterImports(req: Request): List<String> =
+        if (req.inject) listOf("crow.inject.inject")
+        else listOf("crow.signals.getValue", "crow.signals.setValue", "crow.signals.signal")
+
+    private fun homeScreenDoc(req: Request): String =
+        if (req.inject) {
+            "/** The home screen. Its state and logic live in [Counter]: this file only draws them. */"
+        } else {
+            "/** The home screen: it holds the count and draws it; the rules live in [Counter]. */"
+        }
+
+    private fun countRead(req: Request): String =
+        if (req.inject) "${'$'}{counter.count}" else "${'$'}count"
+
+    private fun increment(req: Request): String =
+        if (req.inject) "counter::increment" else "{ count = Counter.next(count) }"
+
+    /** The home feature's state or rules: no UI or Android, so plain JVM tests run it. */
+    private fun renderCounter(req: Request, packageName: String): String =
+        if (req.inject) renderCounterHolder(packageName) else renderCounterRules(packageName)
+
+    /** Without DI: the rules only. The count itself is a signal in [renderHomeScreen]. */
+    private fun renderCounterRules(packageName: String): String = buildString {
+        appendLine("package $packageName.home")
+        appendLine()
+        appendLine("/** The home feature's rules: plain Kotlin, no UI or Android, so JVM tests run them. */")
+        appendLine("object Counter {")
+        appendLine("    /** The count after one more tap. */")
+        appendLine("    fun next(count: Int): Int = count + 1")
+        appendLine("}")
+    }
+
+    /** With `--inject`: an App-scoped state holder the graph builds once. */
+    private fun renderCounterHolder(packageName: String): String = buildString {
         appendLine("package $packageName.home")
         appendLine()
         val imports =
-            sortedSetOf("crow.signals.getValue", "crow.signals.setValue", "crow.signals.signal")
-        if (req.inject)
-            imports += listOf("crow.inject.Inject", "crow.inject.Scoped", "crow.inject.App")
+            sortedSetOf(
+                "crow.inject.App",
+                "crow.inject.Inject",
+                "crow.inject.Scoped",
+                "crow.signals.getValue",
+                "crow.signals.setValue",
+                "crow.signals.signal",
+            )
         for (i in imports) appendLine("import $i")
         appendLine()
         appendLine(
             "/** How many times the button was tapped. A signal per field: readers update on their own. */"
         )
-        if (req.inject) {
-            appendLine("@Inject")
-            appendLine("@Scoped(App::class)")
-        }
+        appendLine("@Inject")
+        appendLine("@Scoped(App::class)")
         appendLine("class Counter {")
         appendLine("    var count by signal(0)")
         appendLine("        private set")
@@ -653,7 +697,7 @@ internal object ProjectScaffolder {
         appendLine("}")
     }
 
-    private fun renderCounterTest(packageName: String): String = buildString {
+    private fun renderCounterTest(req: Request, packageName: String): String = buildString {
         appendLine("package $packageName.home")
         appendLine()
         appendLine("import kotlin.test.Test")
@@ -665,10 +709,15 @@ internal object ProjectScaffolder {
         appendLine("class CounterTest {")
         appendLine("    @Test")
         appendLine("    fun eachTapCountsOnce() {")
-        appendLine("        val counter = Counter()")
-        appendLine("        counter.increment()")
-        appendLine("        counter.increment()")
-        appendLine("        assertEquals(2, counter.count)")
+        if (req.inject) {
+            appendLine("        val counter = Counter()")
+            appendLine("        counter.increment()")
+            appendLine("        counter.increment()")
+            appendLine("        assertEquals(2, counter.count)")
+        } else {
+            appendLine("        assertEquals(1, Counter.next(0))")
+            appendLine("        assertEquals(2, Counter.next(Counter.next(0)))")
+        }
         appendLine("    }")
         appendLine("}")
     }
