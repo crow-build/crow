@@ -605,7 +605,7 @@ public fun ProgressBar(
 
 /**
  * Indeterminate Lens progress bar: a 4 dp capsule track in [LensColors.fill] with a sweeping
- * [LensColors.accent] bar driven in the layer phase by a single `crow-motion` [Animatable]. Exposes
+ * [LensColors.accent] bar driven in the layer phase by a single `crow-motion` [crow.motion.Animatable]. Exposes
  * [LNode.ROLE_PROGRESS] without a `RangeInfo`.
  */
 @Ui

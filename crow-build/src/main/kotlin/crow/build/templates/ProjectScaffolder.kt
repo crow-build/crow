@@ -554,7 +554,7 @@ internal object ProjectScaffolder {
 
     /**
      * The home screen with no design system: core `crow-ui` components, colors the screen owns that
-     * follow dark mode, and a [crow.ui.ButtonBase] styled in place, so the starter shows how to
+     * follow dark mode, and a `crow.ui.ButtonBase` styled in place, so the starter shows how to
      * draw without a design system rather than an unstyled one.
      */
     private fun renderCoreHomeScreen(

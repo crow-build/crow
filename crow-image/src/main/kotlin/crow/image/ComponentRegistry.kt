@@ -165,7 +165,7 @@ public fun interface Fetcher {
     /** Executes the fetch on a background worker dispatcher. */
     public suspend fun fetch(): FetchResult
 
-    /** Factory consulted in registration order to claim a mapped [data] item. */
+    /** Factory consulted in registration order to claim a mapped `data` item. */
     public fun interface Factory {
         /**
          * Returns a [Fetcher] if this factory handles [data], or `null` to defer to the next

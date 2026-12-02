@@ -176,10 +176,10 @@ public fun LinearProgressIndicator(
 
 /**
  * An indeterminate Material 3 linear progress indicator: two bars sweep continuously across the
- * track, driven by a single `crow-motion` [Animatable] whose value is read only in layer-phase
+ * track, driven by a single `crow-motion` [crow.motion.Animatable] whose value is read only in layer-phase
  * `graphicsLayer` bindings (no re-layout, no re-recording, and at most one animated value per
  * frame). The animation loop stops automatically on owner disposal (`onCleanup`), and under reduced
- * motion (`Motion.timeScale <= 0f` or no [Motion.clock]) freezes at a visible static phase.
+ * motion (`Motion.timeScale <= 0f` or no [crow.motion.Motion.clock]) freezes at a visible static phase.
  *
  * Exposes [LNode.ROLE_PROGRESS] without a `RangeInfo` so accessibility services announce it as an
  * indeterminate progress indicator without per-frame semantics churn.
@@ -323,10 +323,10 @@ public fun CircularProgressIndicator(
 
 /**
  * An indeterminate Material 3 circular progress indicator (default 40 × 40 dp): an arc that grows,
- * shrinks, and rotates continuously, driven by a single `crow-motion` [Animatable] read only in the
+ * shrinks, and rotates continuously, driven by a single `crow-motion` [crow.motion.Animatable] read only in the
  * draw-phase [Canvas] block (no re-layout). Stops automatically on owner disposal (`onCleanup`) and
  * freezes at a visible static arc under reduced motion (`Motion.timeScale <= 0f` or no
- * [Motion.clock]).
+ * [crow.motion.Motion.clock]).
  *
  * Exposes [LNode.ROLE_PROGRESS] without a `RangeInfo` so accessibility services announce it as
  * indeterminate.

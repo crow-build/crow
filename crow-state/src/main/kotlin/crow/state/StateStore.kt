@@ -10,7 +10,7 @@ import crow.signals.untrack
 /**
  * Intercepts intents dispatched to a [StateStore] before and/or after [StateStore.handle].
  *
- * Middleware may inspect, log, transform, suppress, or wrap intents around [next].
+ * Middleware may inspect, log, transform, suppress, or wrap intents around `next`.
  */
 public fun interface StoreMiddleware<I> {
     /** Intercepts [intent]; call `next(intent)` to continue down the chain to the store handler. */

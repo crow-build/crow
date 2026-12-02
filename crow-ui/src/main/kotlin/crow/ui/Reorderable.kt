@@ -21,7 +21,7 @@ import kotlin.math.abs
  *
  * @param orientation Drag and slot axis ([Orientation.Vertical] for `Column`/`LazyColumn`,
  *   [Orientation.Horizontal] for `Row`/`LazyRow`).
- * @param onMove Called on the UI thread whenever the dragged item crosses into [toKey]'s slot.
+ * @param onMove Called on the UI thread whenever the dragged item crosses into `toKey`'s slot.
  *   Callers should reorder their backing list signal so `fromKey` moves to `toKey`'s position.
  */
 public class ReorderableState<K : Any>(

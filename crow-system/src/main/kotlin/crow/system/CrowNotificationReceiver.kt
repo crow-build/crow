@@ -19,8 +19,8 @@ import kotlinx.coroutines.withTimeout
  * `android:exported="false"`. Public solely so Android can instantiate it from the manifest; apps
  * do not construct or invoke this receiver directly.
  *
- * Runs each handler on [ProcessHost.systemScope] (`Dispatchers.Crow`) using [goAsync] with a
- * 9-second timeout budget and always calls `PendingResult.finish()` in `finally`. If an inline
+ * Runs each handler on the process host's `systemScope` (`Dispatchers.Crow`) using [goAsync]
+ * with a 9-second timeout budget and always calls `PendingResult.finish()` in `finally`. If an inline
  * reply handler completes without posting or cancelling that notification id, the receiver clears
  * Android's reply spinner via `activeNotifications` + `Notification.Builder.recoverBuilder`.
  */

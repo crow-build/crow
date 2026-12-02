@@ -80,6 +80,9 @@ dokka {
 
     dokkaPublications.html {
         includes.from(moduleDocOutput)
+        // A KDoc link Dokka can't resolve renders as plain text in the API reference: fail the
+        // build instead of shipping broken links (13 had piled up by 0.1.0-rc.5).
+        failOnWarning.set(true)
     }
 
     if (!isRoot) {

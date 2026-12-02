@@ -136,6 +136,8 @@ public class DeckState<T>(
     }
 }
 
+private data class IndexedDeckCard<T>(val index: Int, val item: T)
+
 /**
  * Interactive swipeable card stack displaying up to [visibleDepth] cards simultaneously in pure
  * hardware layers (zero recomposition per drag frame; NAVIGATION-MOTION.md §5).
@@ -146,8 +148,6 @@ public class DeckState<T>(
  * - Release decisions use velocity-projected [settle] physics, handing exact release velocity into
  *   analytic springs.
  */
-private data class IndexedDeckCard<T>(val index: Int, val item: T)
-
 @Ui
 public fun <T> CardDeck(
     @Once state: DeckState<T>,

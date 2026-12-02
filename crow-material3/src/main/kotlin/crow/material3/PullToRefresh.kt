@@ -181,7 +181,7 @@ internal fun indicatorScale(distanceFraction: Float, isRefreshing: Boolean): Flo
  * A Material 3 pull-to-refresh container wrapping a vertically scrollable child (`VerticalScroll`
  * or `LazyColumn`).
  *
- * Attaches a [NestedScrollConnection] that intercepts downward overscroll the child list does not
+ * Attaches a [crow.ui.NestedScrollConnection] that intercepts downward overscroll the child list does not
  * consume (`onPostScroll`), lets upward drags retract the pulled indicator before scrolling the
  * list (`onPreScroll`), and settles the indicator when the gesture ends (`onPreFling` /
  * `onPostFling`). Pulling past [threshold] invokes [onRefresh] and springs the indicator to the
