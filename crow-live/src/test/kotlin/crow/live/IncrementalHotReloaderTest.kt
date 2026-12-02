@@ -309,7 +309,7 @@ class IncrementalHotReloaderTest {
             const val LIMIT = $limit
             private const val HIDDEN = $private
 
-            inline fun bump(count: Int): Int = count + $step
+            inline fun bump(count: Int, by: Int = $step): Int = count + by
 
             fun hidden(): Int = HIDDEN
             """
@@ -352,6 +352,7 @@ class IncrementalHotReloaderTest {
                     edit(limit = 20, step = 1, private = 5),
                 )
                 assertEquals(
+                    // Only the default changed: the edited method is `bump${'$'}default`.
                     "HomeKt has a copy of the edited inline function RulesKt.bump",
                     edit(limit = 20, step = 2, private = 5),
                 )
@@ -362,24 +363,136 @@ class IncrementalHotReloaderTest {
     }
 
     @Test
-    fun aRollbackFromALiveObjectOfAnEditedClassAsksForARestartAndAUserErrorDoesNot() {
-        IncrementalHotReloader(compiler = newCompiler()).use { reloader ->
-            for (error in
-                listOf(
-                    "ClassCastException: demo.Counter cannot be cast to demo.Counter",
-                    "NoSuchMethodError: No virtual method next(I)I in class Ldemo/Repo;",
-                    "IncompatibleClassChangeError: demo.Repo",
-                )) {
-                assertTrue(
-                    reloader.restartReasonForDeviceError(error)?.contains(error) == true,
-                    error,
-                )
+    fun aReloadTheDeviceDidntApplyLeavesTheCacheAsItWas() {
+        // The cache must never run ahead of the app: if the device rolls a reload back (or the
+        // edit needs a restart), the next save of the same file is a change again.
+        val dir = Files.createTempDirectory("crow-tier2-undo-").toFile()
+        val server = ServerSocket(0, 4, InetAddress.getByName("127.0.0.1"))
+        val reply = java.util.concurrent.atomic.AtomicReference("")
+        val pushes = AtomicInteger(0)
+        Thread(
+                {
+                    runCatching {
+                        while (!server.isClosed) {
+                            server.accept().use { s ->
+                                val inp = DataInputStream(BufferedInputStream(s.getInputStream()))
+                                val out =
+                                    DataOutputStream(BufferedOutputStream(s.getOutputStream()))
+                                while (true) {
+                                    val len = runCatching { inp.readInt() }.getOrNull() ?: break
+                                    if (len == LiveProtocol.CMD_QUIT) break
+                                    inp.readFully(ByteArray(len))
+                                    pushes.incrementAndGet()
+                                    val bytes = reply.get().encodeToByteArray()
+                                    out.writeInt(bytes.size)
+                                    out.write(bytes)
+                                    out.flush()
+                                }
+                            }
+                        }
+                    }
+                },
+                "mock-undo-agent",
+            )
+            .apply {
+                isDaemon = true
+                start()
             }
-            for (error in
-                listOf(null, "IllegalStateException: boom", "Error: ClassCastException")) {
-                assertEquals(null, reloader.restartReasonForDeviceError(error), error)
+        try {
+            val model =
+                File(dir, "Model.kt").apply {
+                    writeText("package demo\ndata class Item(val name: String)\n")
+                }
+            fun card(version: Int) =
+                "package demo\nimport crow.runtime.Ui\n\n" +
+                    "@Ui\nfun Badge(item: Item): String = \"${'$'}{item.name}:v$version\"\n"
+            val card = File(dir, "Card.kt").apply { writeText(card(1)) }
+            val sources = listOf(model, card)
+            val dex: (List<File>, File, Int) -> File = { _, outDir, _ ->
+                File(outDir, "classes.dex").apply {
+                    writeBytes(
+                        ByteArray(160).also { "dex\n035\u0000".encodeToByteArray().copyInto(it) }
+                    )
+                }
             }
+            val compiler = newCompiler()
+            IncrementalHotReloader(compiler = compiler, moduleName = "undo_demo").use { reloader ->
+                AndroidHotReloadClient(compiler = compiler, port = server.localPort).use { client ->
+                    fun reload(vararg changed: File) =
+                        reloader.reload(
+                            changed.toList(),
+                            sources,
+                            dexCompiler = dex,
+                            pushClient = client,
+                        )
+                    assertTrue(reloader.warmUp(sources) is CompileResult.Success)
+
+                    reply.set(
+                        """{"ok":false,"reloadedKeys":[],"elapsedMs":3,""" +
+                            """"error":"ClassCastException: demo.Item","needsRestart":true}"""
+                    )
+                    card.writeText(card(2))
+                    val rolledBack = reload(card)
+                    assertFalse(rolledBack.ok)
+                    assertEquals(
+                        "the reloaded code met a live object of an edited class " +
+                            "(ClassCastException: demo.Item)",
+                        rolledBack.restartReason,
+                    )
+                    // Not applied, so not cached: the same save is a change again.
+                    val again = reload(card)
+                    assertFalse(again.skippedNoOp, "the unapplied edit must be pushed again")
+                    assertEquals(2, pushes.get())
+
+                    reply.set("""{"ok":true,"reloadedKeys":["demo.CardKt#Badge"],"elapsedMs":3}""")
+                    assertTrue(reload(card).ok)
+                    assertTrue(reload(card).skippedNoOp, "an applied edit is cached")
+
+                    // A class whose objects carry state can't be swapped under the running app.
+                    model.writeText(
+                        "package demo\ndata class Item(val name: String, val n: Int = 0)\n"
+                    )
+                    val stateful = reload(model)
+                    assertFalse(stateful.ok)
+                    assertEquals(
+                        "Item holds state, and the running app keeps objects of the old version",
+                        stateful.restartReason,
+                    )
+                    assertEquals(3, pushes.get(), "a restart pushes nothing")
+                }
+            }
+        } finally {
+            server.close()
+            dir.deleteRecursively()
         }
+    }
+
+    @Test
+    fun aClassNamedOnlyInAGenericSignatureIsAReference() {
+        // A field typed `List<Box<Item>>` erases to `List` in its descriptor: Box appears only in
+        // the generic signature, followed by its own type arguments (`Ldemo/Box<`). Built with ASM,
+        // so no Kotlin metadata names it a second way.
+        val writer = org.objectweb.asm.ClassWriter(0)
+        writer.visit(
+            org.objectweb.asm.Opcodes.V1_8,
+            org.objectweb.asm.Opcodes.ACC_PUBLIC,
+            "demo/Holder",
+            null,
+            "java/lang/Object",
+            null,
+        )
+        writer
+            .visitField(
+                org.objectweb.asm.Opcodes.ACC_PUBLIC,
+                "boxes",
+                "Ljava/util/List;",
+                "Ljava/util/List<Ldemo/Box<Ldemo/Item;>;>;",
+                null,
+            )
+            .visitEnd()
+        writer.visitEnd()
+        val refs = BytecodeDiffer.inspect(writer.toByteArray()).referencedClasses
+        assertTrue("demo.Box" in refs && "demo.Item" in refs, refs.toString())
     }
 
     @Test

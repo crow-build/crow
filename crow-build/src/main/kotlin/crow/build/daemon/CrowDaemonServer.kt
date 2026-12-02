@@ -1741,15 +1741,18 @@ public class CrowDaemonServer(private val config: CrowDaemonConfig = CrowDaemonC
                                     }
                                 }
                                 val restartReason = outcome.getOrNull()?.restartReason
+                                val restart =
+                                    restartReason?.let { reason ->
+                                        restartForEdit(
+                                            projectDir,
+                                            resolvedDevice,
+                                            reloadOptions,
+                                            reason,
+                                        )
+                                    }
                                 val line =
-                                    if (restartReason != null) {
-                                        "$names: " +
-                                            restartForEdit(
-                                                projectDir,
-                                                resolvedDevice,
-                                                reloadOptions,
-                                                restartReason,
-                                            )
+                                    if (restart != null) {
+                                        "$names: ${restart.second}"
                                     } else {
                                         outcome.fold(
                                             onSuccess = { res -> "$names: ${reloadSummary(res)}" },
@@ -1759,7 +1762,7 @@ public class CrowDaemonServer(private val config: CrowDaemonConfig = CrowDaemonC
                                         )
                                     }
                                 val failed =
-                                    outcome.getOrNull()?.ok != true && restartReason == null
+                                    restart?.first?.not() ?: (outcome.getOrNull()?.ok != true)
                                 // The terminal shows it; the daemon log keeps it for `crow daemon
                                 // logs`.
                                 System.err.println("crow dev: $line")
@@ -1824,15 +1827,15 @@ public class CrowDaemonServer(private val config: CrowDaemonConfig = CrowDaemonC
 
     /**
      * Applies an edit hot reload can't apply in place ([restartReason]): rebuilds, reinstalls and
-     * restarts the app, then starts a fresh reload session from what it installed. Returns the line
-     * `crow dev` prints.
+     * restarts the app, then starts a fresh reload session from what it installed. Returns whether
+     * it worked, and the line `crow dev` prints.
      */
     private fun restartForEdit(
         projectDir: File,
         device: String?,
         reloadOptions: Tier2HotReloadOptions,
         restartReason: String,
-    ): String {
+    ): Pair<Boolean, String> {
         val startNs = System.nanoTime()
         val run =
             withProjectLock(projectDir) {
@@ -1843,14 +1846,14 @@ public class CrowDaemonServer(private val config: CrowDaemonConfig = CrowDaemonC
                 (run.entries["output"] as? ConfigNode.StringNode)?.value.orEmpty().ifBlank {
                     "the build failed"
                 }
-            return "couldn't restart the app to apply it ($restartReason): $why"
+            return false to "couldn't restart the app to apply it ($restartReason): $why"
         }
         hotReloadService.closeSession(projectDir, reloadOptions.host, reloadOptions.port)
         runCatching {
             withProjectLock(projectDir) { hotReloadService.warmUp(projectDir, reloadOptions) }
         }
         val seconds = (System.nanoTime() - startNs) / 1_000_000_000.0
-        return "restarted the app in ${"%.1f".format(seconds)} s ($restartReason)"
+        return true to "restarted the app in ${"%.1f".format(seconds)} s ($restartReason)"
     }
 
     /** One line describing a reload's outcome (the `live/reload` result and the `crow dev` log). */

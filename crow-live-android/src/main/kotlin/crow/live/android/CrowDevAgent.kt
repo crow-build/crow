@@ -29,9 +29,11 @@ import java.net.InetAddress
 import java.net.ServerSocket
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
 
 /**
@@ -190,10 +192,14 @@ public class CrowDevAgent(
     private val running = AtomicBoolean(false)
 
     /**
-     * The loader the next delta loads over: the last delta that applied, or the app's at first. A
-     * delta that rolled back never becomes it, so its classes don't leak into later reloads.
+     * Where the newest version of each reloaded class lives: its name, to the generation and loader
+     * of the last applied delta that defined it. Every delta resolves through it, so an edit made
+     * by an earlier delta stays what later ones link to. A delta that rolled back never enters it,
+     * and a loader nothing routes to any more can be collected.
      */
-    @Volatile private var generationLoader: ClassLoader = parentClassLoader
+    private val routes = ConcurrentHashMap<String, Route>()
+    private val generations = AtomicInteger(0)
+    private val applyLock = Any()
     private var listener: AgentListener? = null
     private var acceptThread: Thread? = null
 
@@ -390,26 +396,44 @@ public class CrowDevAgent(
      * Loads [dexBytes] into a flat barrier classloader, discovers `@HotComponent` bodies, invokes
      * [HotRegistry.reload] on the main thread, and returns a JSON [HotReloadReport].
      */
-    public fun applyDeltaDex(dexBytes: ByteArray): String {
-        val startNanos = System.nanoTime()
-        return try {
-            val loaded =
-                dexBodyLoader?.let { LoadedDelta(it(dexBytes), null) }
-                    ?: loadDeltaGeneration(dexBytes, generationLoader)
-            val report = runOnMainSync {
-                val r = HotRegistry.reload(loaded.bodies)
-                flush()
-                r
+    public fun applyDeltaDex(dexBytes: ByteArray): String =
+        synchronized(applyLock) {
+            val startNanos = System.nanoTime()
+            var deltaClasses: Set<String> = emptySet()
+            try {
+                val loaded =
+                    dexBodyLoader?.let { LoadedDelta(it(dexBytes), null, emptySet(), 0) }
+                        ?: loadDeltaGeneration(
+                            dexBytes,
+                            parentClassLoader,
+                            routes,
+                            generations.incrementAndGet(),
+                        )
+                deltaClasses = loaded.classNames
+                val report = runOnMainSync {
+                    val r = HotRegistry.reload(loaded.bodies)
+                    flush()
+                    r
+                }
+                if (report.succeeded) {
+                    loaded.loader?.let { loader ->
+                        for (name in loaded.classNames) routes[name] =
+                            Route(loaded.generation, loader)
+                    }
+                }
+                val elapsedMs = (System.nanoTime() - startNanos) / 1_000_000L
+                formatHotReloadReportJson(
+                    report,
+                    elapsedMs,
+                    needsRestart = report.error?.let { needsRestart(it, deltaClasses) } == true,
+                )
+            } catch (t: Throwable) {
+                val elapsedMs = (System.nanoTime() - startNanos) / 1_000_000L
+                val msg = "${t::class.simpleName}: ${t.message ?: "reload failed"}"
+                val restart = needsRestart(t, deltaClasses)
+                """{"ok":false,"reloadedKeys":[],"remountedSlots":0,"preservedStates":0,"retainedInstances":0,"rolledBackKeys":[],"elapsedMs":$elapsedMs,"error":${quoteJson(msg)},"needsRestart":$restart}"""
             }
-            if (report.succeeded) loaded.loader?.let { generationLoader = it }
-            val elapsedMs = (System.nanoTime() - startNanos) / 1_000_000L
-            formatHotReloadReportJson(report, elapsedMs)
-        } catch (t: Throwable) {
-            val elapsedMs = (System.nanoTime() - startNanos) / 1_000_000L
-            val msg = "${t::class.simpleName}: ${t.message ?: "reload failed"}"
-            """{"ok":false,"reloadedKeys":[],"remountedSlots":0,"preservedStates":0,"retainedInstances":0,"rolledBackKeys":[],"elapsedMs":$elapsedMs,"error":${quoteJson(msg)}}"""
         }
-    }
 
     private fun <T> runOnMainSync(block: () -> T): T {
         val resultRef = AtomicReference<T>()
@@ -445,33 +469,36 @@ public class CrowDevAgent(
         private const val MAX_CMD_BYTES: Int = 4 * 1024 * 1024
 
         /** Formats a [HotReloadReport] and elapsed duration into the canonical agent JSON reply. */
-        public fun formatHotReloadReportJson(report: HotReloadReport, elapsedMs: Long): String =
-            buildString {
-                append('{')
-                append("\"ok\":").append(report.succeeded).append(',')
-                append("\"reloadedKeys\":[")
-                report.reloadedKeys.forEachIndexed { idx, k ->
-                    if (idx > 0) append(',')
-                    append(quoteJson(k))
-                }
-                append("],\"remountedSlots\":").append(report.remountedSlots).append(',')
-                append("\"preservedStates\":").append(report.preservedStates).append(',')
-                append("\"retainedInstances\":").append(report.retainedInstances).append(',')
-                append("\"rolledBackKeys\":[")
-                report.rolledBackKeys.forEachIndexed { idx, k ->
-                    if (idx > 0) append(',')
-                    append(quoteJson(k))
-                }
-                append("],\"elapsedMs\":").append(elapsedMs)
-                val err = report.error
-                if (err != null) {
-                    append(",\"error\":")
-                        .append(quoteJson("${err::class.simpleName}: ${err.message}"))
-                } else {
-                    append(",\"error\":null")
-                }
-                append('}')
+        public fun formatHotReloadReportJson(
+            report: HotReloadReport,
+            elapsedMs: Long,
+            needsRestart: Boolean = false,
+        ): String = buildString {
+            append('{')
+            append("\"ok\":").append(report.succeeded).append(',')
+            append("\"reloadedKeys\":[")
+            report.reloadedKeys.forEachIndexed { idx, k ->
+                if (idx > 0) append(',')
+                append(quoteJson(k))
             }
+            append("],\"remountedSlots\":").append(report.remountedSlots).append(',')
+            append("\"preservedStates\":").append(report.preservedStates).append(',')
+            append("\"retainedInstances\":").append(report.retainedInstances).append(',')
+            append("\"rolledBackKeys\":[")
+            report.rolledBackKeys.forEachIndexed { idx, k ->
+                if (idx > 0) append(',')
+                append(quoteJson(k))
+            }
+            append("],\"elapsedMs\":").append(elapsedMs)
+            val err = report.error
+            if (err != null) {
+                append(",\"error\":").append(quoteJson("${err::class.simpleName}: ${err.message}"))
+            } else {
+                append(",\"error\":null")
+            }
+            append(",\"needsRestart\":").append(needsRestart)
+            append('}')
+        }
 
         /**
          * Parses all defined class binary names (`pkg.FooKt`) directly from a standard DEX binary's
@@ -543,21 +570,56 @@ public class CrowDevAgent(
         public fun loadDeltaDexBodies(
             dexBytes: ByteArray,
             parentClassLoader: ClassLoader,
-        ): Map<String, HotBody> = loadDeltaGeneration(dexBytes, parentClassLoader).bodies
+        ): Map<String, HotBody> =
+            loadDeltaGeneration(dexBytes, parentClassLoader, emptyMap(), 0).bodies
 
-        /** [loadDeltaDexBodies], keeping the delta's loader so later deltas can load over it. */
+        /**
+         * [loadDeltaDexBodies] as generation [generation], resolving other reloaded classes through
+         * [routes], and keeping the delta's loader so later deltas can route to it.
+         */
         internal fun loadDeltaGeneration(
             dexBytes: ByteArray,
             parentClassLoader: ClassLoader,
+            routes: Map<String, Route>,
+            generation: Int,
         ): LoadedDelta {
-            val classNames = parseDexClassNames(dexBytes)
-            if (classNames.isEmpty()) return LoadedDelta(emptyMap(), null)
+            val classNames = parseDexClassNames(dexBytes).toSet()
+            if (classNames.isEmpty()) return LoadedDelta(emptyMap(), null, classNames, generation)
             val loader =
                 InMemoryDexClassLoader(
                     ByteBuffer.wrap(dexBytes),
-                    HidingParentClassLoader(parentClassLoader, classNames.toSet()),
+                    HidingParentClassLoader(parentClassLoader, classNames, routes, generation),
                 )
-            return LoadedDelta(discoverHotBodies(loader, classNames), loader)
+            return LoadedDelta(
+                discoverHotBodies(loader, classNames),
+                loader,
+                classNames,
+                generation,
+            )
+        }
+
+        /**
+         * Whether [error] from loading or remounting a delta means the app has to restart: it, or a
+         * cause, is a linkage failure (a class that no longer fits the classes around it), an
+         * `ArrayStoreException`, or a `ClassCastException` naming one of [deltaClasses] (an object
+         * of an old version reaching code that expects the new one). An exception in a static
+         * initializer is the app's own error, so its cause decides.
+         */
+        internal fun needsRestart(error: Throwable, deltaClasses: Set<String>): Boolean {
+            var t: Throwable? = error
+            var depth = 0
+            while (t != null && depth++ < 16) {
+                when {
+                    t is ExceptionInInitializerError -> {}
+                    t is LinkageError || t is ArrayStoreException -> return true
+                    t is ClassCastException -> {
+                        val message = t.message.orEmpty()
+                        if (deltaClasses.any { it in message }) return true
+                    }
+                }
+                t = t.cause
+            }
+            return false
         }
 
         /**
@@ -571,8 +633,10 @@ public class CrowDevAgent(
             val result = LinkedHashMap<String, HotBody>()
             for (binaryName in classNames) {
                 if ('$' in binaryName) continue
-                val cls = runCatching { loader.loadClass(binaryName) }.getOrNull() ?: continue
-                val methods = runCatching { cls.declaredMethods }.getOrNull() ?: continue
+                // A class of the delta that doesn't load or link is a failed reload, not one with
+                // fewer components: it propagates, and the delta never becomes a route.
+                val cls = loader.loadClass(binaryName)
+                val methods = cls.declaredMethods
                 for (m in methods) {
                     if (!Modifier.isStatic(m.modifiers)) continue
                     val ann = m.getAnnotation(HotComponent::class.java) ?: continue
@@ -608,25 +672,47 @@ public class CrowDevAgent(
     }
 }
 
-/** A loaded delta: its `@HotComponent` bodies, and its loader (`null` when it had no classes). */
-internal class LoadedDelta(val bodies: Map<String, HotBody>, val loader: ClassLoader?)
+/**
+ * A loaded delta: its `@HotComponent` bodies, its loader (`null` when it had no classes), the
+ * classes it defines, and its generation.
+ */
+internal class LoadedDelta(
+    val bodies: Map<String, HotBody>,
+    val loader: ClassLoader?,
+    val classNames: Set<String>,
+    val generation: Int,
+)
+
+/** Where the newest version of a reloaded class lives: the delta generation and its loader. */
+internal class Route(val generation: Int, val loader: ClassLoader)
 
 /**
- * The parent of a hot-reload delta's [InMemoryDexClassLoader]: the previous generation's loader
- * (the last delta that applied, or the app's) with the delta's own class names ([deltaClasses])
- * hidden. That loader already has older versions under those names, and a class loader asks its
- * parent first, so without this every reload would run the old code. Hidden here, they load from
- * the delta; every other class still comes from [app], so new code shares the latest versions of
- * the other edited classes, and the app's types and state.
+ * The parent of a hot-reload delta's [InMemoryDexClassLoader] (generation [generation]). A class
+ * loader asks its parent first, and the app's loader has older versions of the delta's classes
+ * ([deltaClasses]), so those are hidden here and load from the delta itself, unless a newer
+ * generation has replaced one since ([routes]). Every other class comes from the delta that last
+ * defined it, else from [app], so new code shares the latest version of each edited class and the
+ * app's types and state. Resources always come from the app.
  */
 internal class HidingParentClassLoader(
     private val app: ClassLoader,
     private val deltaClasses: Set<String>,
+    private val routes: Map<String, Route> = emptyMap(),
+    private val generation: Int = 0,
 ) : ClassLoader(null) {
     override fun loadClass(name: String, resolve: Boolean): Class<*> {
-        if (name in deltaClasses) throw ClassNotFoundException("$name is in the hot-reload delta")
-        return app.loadClass(name)
+        val route = routes[name]
+        if (name in deltaClasses) {
+            if (route != null && route.generation > generation) return route.loader.loadClass(name)
+            throw ClassNotFoundException("$name is in the hot-reload delta")
+        }
+        return route?.loader?.loadClass(name) ?: app.loadClass(name)
     }
+
+    override fun getResource(name: String): java.net.URL? = app.getResource(name)
+
+    override fun getResources(name: String): java.util.Enumeration<java.net.URL> =
+        app.getResources(name)
 }
 
 /**

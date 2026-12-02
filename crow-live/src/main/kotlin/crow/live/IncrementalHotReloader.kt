@@ -138,6 +138,16 @@ public class IncrementalHotReloader(
     /** `binaryClassName -> names of the inline functions it holds copies of`. */
     private val inlinedFunctionsByClass = LinkedHashMap<String, Set<String>>()
 
+    /**
+     * While a [reload] waits for the device: each cache file's bytes before this reload wrote or
+     * deleted it (`null`: it didn't exist). Rolled back unless the device applied the reload, so
+     * the cache never runs ahead of what the app is running.
+     */
+    private var pendingUndo: LinkedHashMap<String, ByteArray?>? = null
+
+    /** The bookkeeping maps as they were before the pending reload, for [rollbackLocked]. */
+    private var pendingState: List<Any>? = null
+
     /** The installed build's classes, re-indexed after a full [warmUp] clears [refsByClass]. */
     private var installedClassesDir: File? = null
 
@@ -434,6 +444,36 @@ public class IncrementalHotReloader(
         pushClient: AndroidHotReloadClient,
         fallbackToFullOnError: Boolean = true,
     ): HotReloadOutcome {
+        synchronized(sessionLock) { beginReloadLocked() }
+        var outcome: HotReloadOutcome? = null
+        try {
+            outcome =
+                pushReload(
+                    changedFiles,
+                    allSourceFiles,
+                    minSdk,
+                    dexCompiler,
+                    pushClient,
+                    fallbackToFullOnError,
+                )
+            return outcome
+        } finally {
+            // The cache keeps an edit only once the app runs it; otherwise the next save of the
+            // same file is seen as a change again (and fails, or restarts, again).
+            synchronized(sessionLock) {
+                if (outcome?.ok == true) commitReloadLocked() else rollbackLocked()
+            }
+        }
+    }
+
+    private fun pushReload(
+        changedFiles: List<File>,
+        allSourceFiles: List<File>,
+        minSdk: Int,
+        dexCompiler: (classFiles: List<File>, outputDir: File, minSdk: Int) -> File,
+        pushClient: AndroidHotReloadClient,
+        fallbackToFullOnError: Boolean,
+    ): HotReloadOutcome {
         val totalStart = System.nanoTime()
         val compiled =
             compileIncremental(
@@ -488,7 +528,7 @@ public class IncrementalHotReloader(
             // Pushing would leave the app running a mix of old and new code: restart instead.
             val totalMs = (System.nanoTime() - totalStart) / 1_000_000L
             return HotReloadOutcome(
-                ok = true,
+                ok = false,
                 skippedNoOp = false,
                 incremental = compiled.incremental,
                 compileMs = compiled.compileMs,
@@ -564,7 +604,9 @@ public class IncrementalHotReloader(
                 diagnostics = compiled.diagnostics,
                 message =
                     if (parsed.ok) pushReply.replyJson else (parsed.error ?: pushReply.replyJson),
-                restartReason = if (parsed.ok) null else restartReasonForDeviceError(parsed.error),
+                restartReason =
+                    if (parsed.ok || !parsed.needsRestart) null
+                    else "the reloaded code met a live object of an edited class (${parsed.error})",
             )
         } catch (t: Throwable) {
             val totalMs = (System.nanoTime() - totalStart) / 1_000_000L
@@ -608,6 +650,8 @@ public class IncrementalHotReloader(
     ): IncrementalCompileOutcome {
         val changed = ArrayList<String>()
         val changedConstants = sortedSetOf<String>()
+        // Edited classes whose objects or statics carry state: the app's old ones live on.
+        val changedStateful = sortedSetOf<String>()
         // `class -> its methods this edit changed, added or removed`, for inline copies.
         val changedMethods = LinkedHashMap<String, Set<String>>()
         val sourceNameToPaths = compiledFiles.groupBy { it.name }
@@ -625,10 +669,13 @@ public class IncrementalHotReloader(
                     }
                 }
                 val old = before?.methodHashes.orEmpty()
+                // By source name: `foo$default` (default arguments) and `foo$<module>` (internal)
+                // are copies of `foo` as far as inlining callers are concerned.
                 changedMethods[binName] =
-                    (old.keys + info.methodHashes.keys).filterTo(HashSet()) {
-                        old[it] != info.methodHashes[it]
-                    }
+                    (old.keys + info.methodHashes.keys)
+                        .filter { old[it] != info.methodHashes[it] }
+                        .mapTo(HashSet()) { it.substringBefore('$') }
+                if (info.holdsState || before?.holdsState == true) changedStateful += binName
             }
             if (isChanged) {
                 writeClassToCacheLocked(binName, bytes)
@@ -665,6 +712,7 @@ public class IncrementalHotReloader(
                 refsByClass.remove(removed)
                 inlinedByClass.remove(removed)
                 inlinedFunctionsByClass.remove(removed)
+                recordUndoLocked(removed)
                 File(cacheDir, removed.replace('.', '/') + ".class").delete()
             }
             sourceToClasses[srcPath] = owned
@@ -683,7 +731,13 @@ public class IncrementalHotReloader(
             families.add(familyOf(binName))
         }
         val restartReason =
-            addUsersOfEditsLocked(families, emittedClasses.keys, changedConstants, changedMethods)
+            addUsersOfEditsLocked(
+                families,
+                emittedClasses.keys,
+                changedConstants,
+                changedMethods,
+                changedStateful,
+            )
         val delta = LinkedHashMap<String, ByteArray>()
         for (binName in emittedClasses.keys + classHashes.keys) {
             if (binName in delta) continue
@@ -734,9 +788,10 @@ public class IncrementalHotReloader(
                 val rel = f.relativeTo(classesDir).path
                 val binaryName = rel.replace(File.separatorChar, '.').removeSuffix(".class")
                 if (binaryName in refsByClass) return@forEach
-                refsByClass[binaryName] =
-                    runCatching { BytecodeDiffer.referencedClasses(f.readBytes()) }
-                        .getOrDefault(emptySet())
+                val info = runCatching { BytecodeDiffer.inspect(f.readBytes()) }.getOrNull()
+                refsByClass[binaryName] = info?.referencedClasses.orEmpty()
+                inlinedByClass[binaryName] = info?.inlinedFrom.orEmpty()
+                inlinedFunctionsByClass[binaryName] = info?.inlinedFunctions.orEmpty()
                 count++
             }
         return count
@@ -760,6 +815,7 @@ public class IncrementalHotReloader(
         emittedNow: Set<String>,
         changedConstants: Set<String>,
         changedMethods: Map<String, Set<String>>,
+        changedStateful: Set<String>,
     ): String? {
         if (changedConstants.isNotEmpty()) {
             return "the constant ${changedConstants.first()} changed, and code compiled against it " +
@@ -780,6 +836,14 @@ public class IncrementalHotReloader(
         val uiFamilies = hotKeysByClass.keys.mapTo(HashSet(), ::familyOf)
         val plain = families.filterTo(HashSet()) { it !in uiFamilies }
         if (plain.isEmpty()) return null
+        // A reloaded class with state can't take over: the app keeps objects (or statics) of the
+        // old one, in signals and lists a reloaded screen would later read as the new class.
+        changedStateful
+            .firstOrNull { familyOf(it) in plain }
+            ?.let {
+                return "${simpleName(it)} holds state, and the running app keeps objects of the old " +
+                    "version"
+            }
         val emittedPlain = emittedNow.mapTo(HashSet(), ::familyOf).apply { removeAll(uiFamilies) }
         do {
             var grew = false
@@ -802,15 +866,6 @@ public class IncrementalHotReloader(
         val more = if (blockers.size > 1) " and ${blockers.size - 1} more" else ""
         return "${blockers.first()}$more, and the running app can't swap it"
     }
-
-    /**
-     * Why a reload the device rolled back with [error] (`SimpleName: message`) needs a restart, or
-     * `null` when restarting wouldn't help (an exception in the user's own code).
-     */
-    internal fun restartReasonForDeviceError(error: String?): String? =
-        error
-            ?.takeIf { LINKAGE_ERROR.containsMatchIn(it) }
-            ?.let { "the reloaded code met a live object of an edited class ($it)" }
 
     private fun familyOf(binName: String): String = binName.substringBefore('$')
 
@@ -855,9 +910,62 @@ public class IncrementalHotReloader(
     }
 
     private fun writeClassToCacheLocked(binaryName: String, bytes: ByteArray) {
+        recordUndoLocked(binaryName)
         val out = File(cacheDir, binaryName.replace('.', '/') + ".class")
         out.parentFile?.mkdirs()
         out.writeBytes(bytes)
+    }
+
+    private fun recordUndoLocked(binaryName: String) {
+        val undo = pendingUndo ?: return
+        if (binaryName !in undo) undo[binaryName] = readCachedClassLocked(binaryName)
+    }
+
+    private fun maps(): List<MutableMap<String, *>> =
+        listOf(
+            classHashes,
+            classSourceFile,
+            sourceToClasses,
+            hotKeysByClass,
+            refsByClass,
+            inlinedByClass,
+            inlinedFunctionsByClass,
+        )
+
+    private fun beginReloadLocked() {
+        pendingUndo = LinkedHashMap()
+        pendingState =
+            maps().map { m ->
+                LinkedHashMap(m).also { copy ->
+                    // sourceToClasses holds mutable sets: copy them too.
+                    for ((k, v) in copy) if (v is MutableSet<*>) copy[k] = LinkedHashSet(v)
+                }
+            }
+    }
+
+    private fun commitReloadLocked() {
+        pendingUndo = null
+        pendingState = null
+    }
+
+    /** Puts the cache and its bookkeeping back to how they were before the pending reload. */
+    @Suppress("UNCHECKED_CAST") // Each saved map is the copy of the live map at the same index.
+    private fun rollbackLocked() {
+        val undo = pendingUndo ?: return
+        for ((binaryName, bytes) in undo) {
+            val f = File(cacheDir, binaryName.replace('.', '/') + ".class")
+            if (bytes == null) f.delete()
+            else {
+                f.parentFile?.mkdirs()
+                f.writeBytes(bytes)
+            }
+        }
+        val saved = pendingState.orEmpty()
+        maps().forEachIndexed { i, live ->
+            live.clear()
+            (live as MutableMap<String, Any?>).putAll(saved[i] as Map<String, Any?>)
+        }
+        commitReloadLocked()
     }
 
     private fun readCachedClassLocked(binaryName: String): ByteArray? {
@@ -884,6 +992,8 @@ public class IncrementalHotReloader(
         val elapsedMs: Long,
         val reloadedKeys: List<String>,
         val error: String?,
+        /** The device judged the failure a clash with live old classes (`needsRestart`). */
+        val needsRestart: Boolean,
     )
 
     private fun parseAgentReply(json: String): ParsedAgentReply {
@@ -892,7 +1002,13 @@ public class IncrementalHotReloader(
         val keysBlock = RELOADED_KEYS_REGEX.find(json)?.groupValues?.get(1).orEmpty()
         val keys = QUOTED_STRING_REGEX.findAll(keysBlock).map { it.groupValues[1] }.toList()
         val err = ERROR_STRING_REGEX.find(json)?.groupValues?.get(1)
-        return ParsedAgentReply(ok = ok, elapsedMs = elapsedMs, reloadedKeys = keys, error = err)
+        return ParsedAgentReply(
+            ok = ok,
+            elapsedMs = elapsedMs,
+            reloadedKeys = keys,
+            error = err,
+            needsRestart = NEEDS_RESTART_REGEX.containsMatchIn(json),
+        )
     }
 
     private companion object {
@@ -901,17 +1017,6 @@ public class IncrementalHotReloader(
         private val RELOADED_KEYS_REGEX = Regex("\"reloadedKeys\"\\s*:\\s*\\[(.*?)]")
         private val QUOTED_STRING_REGEX = Regex("\"((?:\\\\.|[^\"\\\\])*)\"")
         private val ERROR_STRING_REGEX = Regex("\"error\"\\s*:\\s*\"((?:\\\\.|[^\"\\\\])*)\"")
-
-        /**
-         * The errors a reloaded body gets from a live instance of a class the reload replaced (the
-         * device reports `SimpleName: message`): `ClassCastException` and the `LinkageError`
-         * family.
-         */
-        private val LINKAGE_ERROR =
-            Regex(
-                "^(ClassCastException|LinkageError|IncompatibleClassChangeError|NoSuchMethodError|" +
-                    "NoSuchFieldError|AbstractMethodError|IllegalAccessError|NoClassDefFoundError|" +
-                    "VerifyError):"
-            )
+        private val NEEDS_RESTART_REGEX = Regex("\"needsRestart\"\\s*:\\s*true")
     }
 }

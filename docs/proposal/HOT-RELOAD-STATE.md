@@ -50,4 +50,17 @@ Edits to `crow.jsonc`, resources and the manifest are out of scope, as today.
 - A public `const val STEP` used by `Counter.next`: added, it reloads in place; changed from 50 to 7, the app restarts in 3.1 s with `the constant CounterKt.STEP changed, and code compiled against it keeps the old value`, and the next tap adds 7.
 - `--inject` starter: editing the App-scoped `Counter` restarts the app in 3.2 s with `HsinjGraph uses the edited Counter, and the running app can't swap it`; the new rule runs, and hot reload keeps working afterwards.
 
+### Changes after review
+
+Gemini's review of the merged code (2026-12-02, after rc.3 was tagged) found these; fixed for rc.4:
+
+- **The cache ran ahead of the app.** The reloader wrote new classes to its cache before the device confirmed them, so after a rollback or a needed restart the next save of the same file looked unchanged. Cache writes are now a transaction, committed only when the device applied the reload. An outcome that needs a restart now reports `ok = false` (so `crow mcp` and `live/reload` say so), and a restart that fails is shown as an error.
+- **A class that failed to load was skipped**, the reload reported success, and the broken delta became the base of later ones. A delta class that doesn't load now fails the reload.
+- **An edited model was swapped under live objects.** A data class used only by UI reloaded in place while signals and lists still held objects of the old class (a `ClassCastException` later, or state silently reset). An edited plain class that holds state (an instance field, a non-final static, a static object) now restarts the app; an `object` of functions still reloads in place.
+- **Chained loaders kept every generation alive**, and lookups grew with each one. The device now routes each reloaded class to the newest delta that defined it (by generation), so superseded loaders can be collected; deltas are applied one at a time; resources come from the app.
+- **The restart decision moved to the device**, which sees the exception and its causes: a `LinkageError`, an `ArrayStoreException`, or a `ClassCastException` naming a class of the delta (`needsRestart` in the reply). An error in a static initializer is the app's own.
+- **Smaller:** a class named only inside generic type arguments (`List<Box<Item>>`) is now a reference; inline copies are matched through `$default` and module-suffixed names; inlining no longer counts as a reference (needless restarts); installed classes are indexed for inlining too.
+
+Not fixed (as before this work): a plain helper declared in a file with `@Ui` functions and called from plain code keeps its old version; the docs say so.
+
 Follow-up: on a brand-new `CROW_HOME`, the first `crow dev` took two minutes before "Hot reload ready" (a cold artifact cache); with a warm cache it's under 100 ms. Worth finding what that first session downloads.

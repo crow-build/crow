@@ -27,6 +27,11 @@ import org.objectweb.asm.Opcodes
  *   each copy with a `$i$f$<name>` local).
  * @property methodHashes A hash of each method's code without debug info, by name: which methods an
  *   edit changed.
+ * @property holdsState Whether objects of this class, or the class itself, carry state: an instance
+ *   field, a non-final static field, or a static field holding an object. A reloaded copy of such a
+ *   class can't take over from the old one (the running app keeps its objects), so an edit to it
+ *   restarts the app. Constants, Kotlin's `INSTANCE` / `Companion`, and compiler fields (`$...`)
+ *   don't count.
  * @property constants This class's compile-time constants (`const val`, static final fields with a
  *   `ConstantValue`), by field name. Callers hold copies, so a changed value doesn't reach them
  *   either.
@@ -40,6 +45,7 @@ public data class ClassBytecodeInfo(
     public val inlinedFunctions: Set<String> = emptySet(),
     public val methodHashes: Map<String, String> = emptyMap(),
     public val constants: Map<String, Any> = emptyMap(),
+    public val holdsState: Boolean = false,
 )
 
 /**
@@ -62,6 +68,7 @@ public object BytecodeDiffer {
         var sourceFile: String? = null
         val hotKeys = ArrayList<String>()
         val constants = LinkedHashMap<String, Any>()
+        var holdsState = false
 
         // Pass 1: capture SourceFile and @HotComponent keys without expanding code frames.
         val metaReader = ClassReader(bytecode)
@@ -78,11 +85,16 @@ public object BytecodeDiffer {
                     signature: String?,
                     value: Any?,
                 ): org.objectweb.asm.FieldVisitor? {
+                    val static = access and Opcodes.ACC_STATIC != 0
                     // A private constant is only read by its own file, which is recompiled with it.
                     val shared = access and Opcodes.ACC_PRIVATE == 0
-                    if (value != null && shared && access and Opcodes.ACC_STATIC != 0) {
-                        constants[name] = value
-                    }
+                    if (value != null && shared && static) constants[name] = value
+                    val compilerField =
+                        access and Opcodes.ACC_SYNTHETIC != 0 ||
+                            name.startsWith('$') ||
+                            (static && (name == "INSTANCE" || name == "Companion"))
+                    val constant = static && access and Opcodes.ACC_FINAL != 0 && value != null
+                    if (!compilerField && !constant) holdsState = true
                     return null
                 }
 
@@ -169,6 +181,7 @@ public object BytecodeDiffer {
             inlinedFunctions = pool.inlinedFunctions,
             methodHashes = methodHashes,
             constants = constants,
+            holdsState = holdsState,
         )
     }
 
@@ -249,7 +262,6 @@ public object BytecodeDiffer {
             if (';' !in text) continue
             DESCRIPTOR_CLASS.findAll(text).forEach { names += it.groupValues[1] }
         }
-        names += inlined
         return PoolNames(
             referenced = names.mapTo(HashSet()) { it.replace('/', '.') },
             inlinedFrom = inlined.mapTo(HashSet()) { it.replace('/', '.') },
@@ -275,7 +287,11 @@ public object BytecodeDiffer {
 
     private const val INLINED_FUNCTION_MARKER = "\$i\$f\$"
 
-    private val DESCRIPTOR_CLASS = Regex("""L([\w/$]+);""")
+    /**
+     * A class named in a descriptor or a generic signature: `Lcom/x/Y;`, or `Lcom/x/Y<` before its
+     * type arguments.
+     */
+    private val DESCRIPTOR_CLASS = Regex("""L([^;<>()\[\]\s:.]+)[;<]""")
 
     /** Computes the normalized SHA-256 bytecode hash of [bytecode] (ignoring debug line info). */
     public fun normalizeAndHash(bytecode: ByteArray): String = inspect(bytecode).normalizedHash

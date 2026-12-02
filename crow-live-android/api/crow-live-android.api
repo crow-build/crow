@@ -38,7 +38,8 @@ public final class crow/live/android/CrowDevAgent : java/lang/AutoCloseable {
 
 public final class crow/live/android/CrowDevAgent$Companion {
 	public final fun discoverHotBodies (Ljava/lang/ClassLoader;Ljava/util/Collection;)Ljava/util/Map;
-	public final fun formatHotReloadReportJson (Lcrow/runtime/HotReloadReport;J)Ljava/lang/String;
+	public final fun formatHotReloadReportJson (Lcrow/runtime/HotReloadReport;JZ)Ljava/lang/String;
+	public static synthetic fun formatHotReloadReportJson$default (Lcrow/live/android/CrowDevAgent$Companion;Lcrow/runtime/HotReloadReport;JZILjava/lang/Object;)Ljava/lang/String;
 	public final fun loadDeltaDexBodies ([BLjava/lang/ClassLoader;)Ljava/util/Map;
 	public final fun parseDexClassNames ([B)Ljava/util/List;
 }
