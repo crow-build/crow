@@ -77,6 +77,7 @@ class DownloadStallTest {
             .apply {
                 bodyStallTimeout = stall
                 retryDelays = listOf(Duration.ofMillis(10), Duration.ofMillis(10))
+                rateLimitDelays = List(4) { Duration.ofMillis(10) }
             }
 
     @Test
@@ -160,6 +161,25 @@ class DownloadStallTest {
         assertTrue("Couldn't reach a repository" in outage && "HTTP 503" in outage, outage)
         val missing = resolveFrom(404)
         assertTrue("Could not find com.example:lib:1.0.0" in missing, missing)
+    }
+
+    @Test
+    fun aRateLimitedDownloadWaitsLongerThanABlip() {
+        // Maven Central throttles shared CI runners with HTTP 429 for longer than the three tries
+        // a dropped connection gets: five refusals in a row still end in the file.
+        withServer({ ex, n, release ->
+            if (n <= 5) {
+                ex.responseHeaders.add("Retry-After", "0")
+                ex.sendResponseHeaders(429, -1)
+                ex.close()
+            } else {
+                sendPayload(ex, chunkDelayMs = 0, stall = false, release)
+            }
+        }) { url, requests ->
+            val file = resolver(Duration.ofMillis(400)).fetchVerified(url, "tool.jar", sha256)
+            assertContentEquals(payload, file.readBytes())
+            assertEquals(6, requests.get())
+        }
     }
 
     @Test

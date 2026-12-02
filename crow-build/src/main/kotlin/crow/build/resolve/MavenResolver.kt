@@ -145,6 +145,14 @@ public class MavenResolver(
      */
     internal var retryDelays: List<Duration> = listOf(Duration.ofSeconds(1), Duration.ofSeconds(4))
 
+    /**
+     * Pauses after an HTTP 429 (rate limited), used before [retryDelays]: Maven Central throttles
+     * busy addresses (shared CI runners) for longer than a blip, and a few seconds aren't enough.
+     * A `Retry-After` in seconds, up to [MAX_RETRY_AFTER], stretches a pause.
+     */
+    internal var rateLimitDelays: List<Duration> =
+        listOf(5, 15, 30, 60).map { Duration.ofSeconds(it.toLong()) }
+
     private data class ModuleDep(
         val group: String,
         val artifact: String,
@@ -1213,16 +1221,42 @@ public class MavenResolver(
      * fails the build with its own message.
      */
     private fun httpGet(url: String, headerTimeout: Duration): HttpResponse<ByteArray> {
-        for (delay in retryDelays) {
+        var retries = 0
+        var rateLimited = 0
+        while (true) {
             BuildCancellation.checkCancelled()
-            try {
-                val resp = httpGetOnce(url, headerTimeout)
-                if (resp.statusCode() !in RETRYABLE_STATUSES) return resp
-            } catch (_: StalledDownloadException) {
-                // Retried below.
-            } catch (_: IOException) {
-                // Connection reset, refused, or header timeout: retried below.
-            }
+            val resp =
+                try {
+                    httpGetOnce(url, headerTimeout)
+                } catch (e: StalledDownloadException) {
+                    if (retries >= retryDelays.size) {
+                        throw DependencyResolutionException(
+                            "${e.message} Tried ${retries + rateLimited + 1} times; check the " +
+                                "network and retry."
+                        )
+                    }
+                    null
+                } catch (e: IOException) {
+                    // Connection reset, refused, or header timeout: retried below.
+                    if (retries >= retryDelays.size) throw e
+                    null
+                }
+            val status = resp?.statusCode()
+            if (resp != null && status !in RETRYABLE_STATUSES) return resp
+            val delay =
+                if (status == 429 && rateLimited < rateLimitDelays.size) {
+                    val retryAfter =
+                        resp.headers().firstValue("Retry-After").orElse(null)?.trim()?.toLongOrNull()
+                    val planned = rateLimitDelays[rateLimited++]
+                    retryAfter
+                        ?.let { Duration.ofSeconds(it.coerceIn(0, MAX_RETRY_AFTER.seconds)) }
+                        ?.takeIf { it > planned } ?: planned
+                } else if (retries < retryDelays.size) {
+                    retryDelays[retries++]
+                } else {
+                    // Out of attempts: the caller sees the last answer.
+                    return checkNotNull(resp)
+                }
             try {
                 Thread.sleep(delay.toMillis())
             } catch (e: InterruptedException) {
@@ -1232,14 +1266,6 @@ public class MavenResolver(
                 Thread.currentThread().interrupt()
                 throw e
             }
-        }
-        BuildCancellation.checkCancelled()
-        return try {
-            httpGetOnce(url, headerTimeout)
-        } catch (e: StalledDownloadException) {
-            throw DependencyResolutionException(
-                "${e.message} Tried ${retryDelays.size + 1} times; check the network and retry."
-            )
         }
     }
 
@@ -1428,6 +1454,9 @@ public class MavenResolver(
          * Responses worth another try: request timeout, rate limiting, and server-side failures.
          */
         private val RETRYABLE_STATUSES: Set<Int> = setOf(408, 429, 500, 502, 503, 504)
+
+        /** The longest `Retry-After` honoured: a server asking for more is retried sooner anyway. */
+        private val MAX_RETRY_AFTER: Duration = Duration.ofSeconds(60)
 
         /**
          * The answers that mean "this repository doesn't have it": not found or gone, and the 401
