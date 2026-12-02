@@ -144,6 +144,7 @@ public final class crow/runtime/ControlFlowKt {
 	public static final fun uiIf (Lcrow/runtime/UiScope;Lcrow/signals/BooleanProp;Lkotlin/jvm/functions/Function1;)V
 	public static final fun uiIf (Lcrow/runtime/UiScope;Lcrow/signals/BooleanProp;ZLkotlin/jvm/functions/Function1;)V
 	public static final fun uiSwitch (Lcrow/runtime/UiScope;Lkotlin/jvm/functions/Function0;Lkotlin/jvm/functions/Function2;)V
+	public static final fun uiWhen (Lcrow/runtime/UiScope;Lkotlin/jvm/functions/Function0;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function3;)V
 }
 
 public abstract interface annotation class crow/runtime/CrowApp : java/lang/annotation/Annotation {

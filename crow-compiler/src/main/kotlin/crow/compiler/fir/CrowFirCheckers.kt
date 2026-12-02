@@ -36,6 +36,7 @@ import org.jetbrains.kotlin.fir.expressions.FirExpression
 import org.jetbrains.kotlin.fir.expressions.FirFunctionCall
 import org.jetbrains.kotlin.fir.expressions.FirPropertyAccessExpression
 import org.jetbrains.kotlin.fir.expressions.FirVariableAssignment
+import org.jetbrains.kotlin.fir.expressions.FirWhenExpression
 import org.jetbrains.kotlin.fir.expressions.FirWrappedArgumentExpression
 import org.jetbrains.kotlin.fir.expressions.resolvedArgumentMapping
 import org.jetbrains.kotlin.fir.extensions.FirExtensionRegistrar
@@ -86,6 +87,13 @@ object CrowErrors : KtDiagnosticsContainer() {
      */
     val CR1003_UI_LAMBDA_IN_FIELD by error1<PsiElement, String>()
 
+    /**
+     * A `return` inside a reactive branch that isn't the last step on its path (in a loop, say):
+     * the branch becomes a lambda, so the return can't leave the component. Reported by the IR
+     * lowering; guard clauses (`if (c) { ...; return }`) are rewritten and never reach it.
+     */
+    val CR1004_RETURN_IN_REACTIVE_BRANCH by error1<PsiElement, String>()
+
     override fun getRendererFactory(): BaseDiagnosticRendererFactory = CrowErrorMessages
 }
 
@@ -108,6 +116,14 @@ object CrowErrorMessages : BaseDiagnosticRendererFactory() {
                 CrowErrors.CR1003_UI_LAMBDA_IN_FIELD,
                 "[CR1003] ''{0}'' cannot hold a @Ui function type in a property or constructor parameter. " +
                     "Pass @Ui lambdas as parameters of a @Ui function (or accept a non-@Ui callback / factory).",
+                CommonRenderers.STRING,
+            )
+            map.put(
+                CrowErrors.CR1004_RETURN_IN_REACTIVE_BRANCH,
+                "[CR1004] This return leaves ''{0}'' from the middle of a branch that follows a reactive condition. " +
+                    "Crow rewrites a guard (''if (c) '{' ...; return '}''') into if/else, but not a return inside a loop " +
+                    "or before more code in the same branch. Move the rest into ''else'', or compute what to show first " +
+                    "(''val items by '{' ... '}''') and branch on that.",
                 CommonRenderers.STRING,
             )
         }
@@ -244,6 +260,10 @@ private fun CheckerContext.position(): Position {
             is FirProperty -> {
                 // Compiler-made locals (`when` subjects, `for` iterators) are not user vals.
                 if (element.name.isSpecial) continue
+                // Nor is `when (val s = state.value)`'s subject: the lowering re-evaluates a
+                // reactive subject and hands the branches a live read of it (`uiWhen`).
+                val owner = containingElements.getOrNull(i - 1) as? FirWhenExpression
+                if (owner?.subjectVariable === element) continue
                 if (element.isLocal) {
                     if (element.delegate != null)
                         return Position.Elsewhere // `val x by { }`, `by signal(..)`

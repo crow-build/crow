@@ -341,15 +341,15 @@ def validate() -> int:
     else:
         print(f"  [OK] All {len(EXPECTED_ABI_SYMBOLS)} key API symbols verified against */api/*.api dumps")
 
-    # Verify CR1001-CR1003 and CR2001-CR2007 in crow-compiler
+    # Verify CR1001-CR1004 and CR2001-CR2007 in crow-compiler
     compiler_src = "\n".join(
         p.read_text(encoding="utf-8")
         for p in (REPO_ROOT / "crow-compiler" / "src").rglob("*.kt")
     )
-    for code in ("CR1001", "CR1002", "CR1003", "CR2001", "CR2002", "CR2003", "CR2004", "CR2005", "CR2006", "CR2007"):
+    for code in ("CR1001", "CR1002", "CR1003", "CR1004", "CR2001", "CR2002", "CR2003", "CR2004", "CR2005", "CR2006", "CR2007"):
         if code not in compiler_src:
             errors.append(f"Compiler diagnostic {code} not found in crow-compiler/src")
-    print("  [OK] Compiler diagnostics CR1001-CR1003 and CR2001-CR2007 verified in crow-compiler")
+    print("  [OK] Compiler diagnostics CR1001-CR1004 and CR2001-CR2007 verified in crow-compiler")
 
     # Verify build.crow.app and build.crow.routes plugin IDs in build-logic/crow-gradle-plugin
     bl_gradle = (REPO_ROOT / "build-logic" / "crow-gradle-plugin" / "build.gradle.kts").read_text(encoding="utf-8")

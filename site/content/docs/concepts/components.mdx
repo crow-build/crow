@@ -115,6 +115,10 @@ When an `if` or `when` inside a `@Ui` body builds UI and its condition reads a s
 
 Each branch mounts in its own [owner](/docs/concepts/effects). When the active branch changes, Crow disposes the old branch (cleaning up its effects, bindings, and child nodes) and mounts the new branch once.
 
+**`when` with a subject** works with a changing subject too, including `when (val s = state.value) { is Loaded -> ... }`. The branch reads the subject live: when the subject changes but stays in the same branch (a `Loading` with new progress), the branch updates in place and keeps its local state. A branch being left never sees a value from another branch, so smart casts in it stay valid.
+
+**Early returns** work as guards. `if (cond) { ...; return }` makes the rest of the body the other branch: it mounts when the condition turns false and is disposed when it turns true again, so local state declared after a guard resets when the guard flips. A `return` in the middle of a reactive branch (inside a loop, say) is a compile error, [`CR1004`](/docs/reference/diagnostics#cr1004).
+
 ```kotlin title="StatusBanner.kt"
 import crow.runtime.Ui // hide
 import crow.ui.Text // hide
@@ -125,6 +129,30 @@ fun StatusBanner(isOffline: Boolean) {
         Text("You are offline")
     } else {
         Text("Connected")
+    }
+}
+```
+
+```kotlin title="SignInFlow.kt"
+import crow.runtime.Ui // hide
+import crow.ui.Text // hide
+
+sealed interface Step
+data class EnterPhone(val prefill: String) : Step
+data class EnterCode(val phone: String, val secondsLeft: Int) : Step
+data object Done : Step
+
+@Ui
+fun SignInFlow(step: Step, signedIn: Boolean) {
+    if (signedIn) {
+        Text("Welcome back")
+        return
+    }
+    when (step) {
+        is EnterPhone -> Text("Phone: ${step.prefill}")
+        // A new secondsLeft updates this text in place; the branch is not rebuilt.
+        is EnterCode -> Text("Code sent to ${step.phone} (${step.secondsLeft}s)")
+        Done -> Text("All set")
     }
 }
 ```

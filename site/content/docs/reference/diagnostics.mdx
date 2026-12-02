@@ -1,13 +1,13 @@
 ---
 title: "Compiler diagnostics"
-description: "Every Crow K2 compiler diagnostic code (CR1001–CR1003, CR2001–CR2007): what triggers it, why it exists, and how to fix it."
+description: "Every Crow K2 compiler diagnostic code (CR1001–CR1004, CR2001–CR2007): what triggers it, why it exists, and how to fix it."
 ---
 
-Look up every compile-time error emitted by the Crow K2 compiler plugin, why the check exists, and how to fix the code. Reactivity checks (`CR1001`–`CR1003`) guard Crow's run-once UI model; dependency injection checks (`CR2001`–`CR2007`) validate `crow-inject` graphs before your app ever runs.
+Look up every compile-time error emitted by the Crow K2 compiler plugin, why the check exists, and how to fix the code. Reactivity checks (`CR1001`–`CR1004`) guard Crow's run-once UI model; dependency injection checks (`CR2001`–`CR2007`) validate `crow-inject` graphs before your app ever runs.
 
 For the mental model behind reactivity checks, see [The compiler and its diagnostics](/docs/concepts/compiler). For wiring DI graphs, see [Dependency injection](/docs/app/dependency-injection).
 
-## Reactivity and UI (`CR1001`–`CR1003`)
+## Reactivity and UI (`CR1001`–`CR1004`)
 
 ### CR1001
 
@@ -95,6 +95,47 @@ Fix by passing the `@Ui` lambda directly to a `@Ui` function:
 import crow.runtime.Ui // hide
 @Ui fun CardSlot(body: @Ui () -> Unit) {
     body()
+}
+```
+
+### CR1004
+
+**`return` in the middle of a reactive branch.**
+
+- **What triggers it:** A `return` from a `@Ui` function (or `return@label` from a `@Ui` lambda) inside a branch whose condition is reactive, where the return isn't the last step of its path: inside a `for` loop, or before more code in the same branch.
+- **Why it exists:** A reactive branch mounts and unmounts on its own, so its body is compiled into a lambda. Guard clauses (`if (cond) { ...; return }`, also nested ones) are rewritten into `if`/`else` with the rest of the body in the other branch, but a return from the middle of a branch has no equivalent: it would only leave that branch's lambda.
+- **How to fix it:** Move the code after the return into an `else`, or compute what to show first and branch on that.
+
+```kotlin expect-error=CR1004
+import crow.runtime.Ui // hide
+import crow.ui.Text // hide
+
+@Ui
+fun Messages(showAll: Boolean, messages: List<String>) {
+    if (showAll) {
+        for (message in messages) {
+            if (message.isEmpty()) return
+            Text(message)
+        }
+    }
+}
+```
+
+Fix by deciding what to show first:
+
+```kotlin
+import crow.runtime.For // hide
+import crow.runtime.Ui // hide
+import crow.signals.getValue // hide
+import crow.signals.provideDelegate // hide
+import crow.ui.Text // hide
+
+@Ui
+fun Messages(showAll: Boolean, messages: List<String>) {
+    val shown by { messages.takeWhile { it.isNotEmpty() } }
+    if (showAll) {
+        For(shown) { message -> Text(message) }
+    }
 }
 ```
 

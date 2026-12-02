@@ -498,7 +498,7 @@ In UI-emitting position only:
 
 - `if/else`, `when` → reactive branches with a tracked condition. Each branch is an owner.
 - **Smart casts are preserved soundly:** for every smart-cast *subject* in a branch condition — bare names and stable paths alike (`if (user != null && user.address != null)`, `when (val s = state.current) { is Loaded -> }`) — the compiler synthesizes a narrowed getter inside the branch that returns the current value while the condition holds and the **last value that satisfied it** once the branch starts leaving (exit animation, §7.3). No NPE, no `ClassCastException`.
-- **Early `return` is allowed only as a top-level guard**: `if (cond) { …; return }` (or a `when` branch ending in `return`) directly in the component body. The rest of the body lowers to that guard's `else`. `return` nested inside another `if`, a loop or a lambda in UI position is a compile error with a quick-fix to restructure as `if/else`. Because everything after a guard lives in the guard's `else` owner, state declared after the guard resets when the guard flips; the compiler emits info CR1104 ("move `signal()` above the guard to keep it") and the IDE shades the guarded region.
+- **Early `return` works as a guard**: `if (cond) { …; return }` (or a `when` branch ending in `return`, also nested inside another branch). The rest of the body lowers to that guard's `else` (implemented 2026-12-02, `GuardClauses`). A `return` that isn't the last step of its path inside a reactive branch (in a loop, say) is a compile error, CR1004. Because everything after a guard lives in the guard's `else` owner, state declared after the guard resets when the guard flips; a planned info diagnostic (CR1104, "move `signal()` above the guard to keep it") and IDE shading of the guarded region are not built yet.
 - `x?.let { … }` in UI position → `Show(when = x) { narrowed -> … }`.
 - **Kotlin `for`/`while` that emits UI is a compile error** with a one-click fix to `For(items, key = …) { item -> }`. Loops imply imperative semantics (`break`, `continue`, accumulators) that a keyed reactive list cannot honor; an explicit `For` makes the per-key reactive item visible. (`Repeat(count) { i -> }` covers index loops.)
 - Non-emitting statements keep normal Kotlin semantics (run once); §6.5 makes the one dangerous case — a frozen reactive read — a compile error.
@@ -509,7 +509,7 @@ In UI-emitting position only:
 |---|---|
 | Signal write in component body / `derived` / `track` / resource tracking phase | error (+ fix) |
 | Bare reactive read in a `val` initializer (CR1001) | **error** (+ fixes: `by { }` / `untrack { }`) |
-| Nested early `return` in UI position | error (+ fix: restructure) |
+| `return` in the middle of a reactive branch (CR1004; guards are rewritten) | error (+ fix: restructure) |
 | `Image`/`Icon`/`IconButton` without `contentDescription` (or explicit `decorative = true`) | warning |
 | `clickable` with a static size < 48 dp and no touch-target expansion | warning |
 | Nested `clickable`s / same-direction nested scroll with unbounded constraints (Compose's classic `LazyColumn` in `verticalScroll` crash) where statically visible | error |
