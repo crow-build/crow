@@ -85,6 +85,8 @@ Root `crow` with no arguments prints a three-line quick start; `crow --help` gro
 - downloads with `curl --proto =https --tlsv1.2 -fsSL --max-time 120`, verifies the archive against `SHA256SUMS.txt` with SHA-256 in Rust, and rejects tar entries that would escape the target;
 - stages into `$CROW_HOME/.upgrade-<pid>/` (same filesystem, so every swap is a `rename`), holds the daemon spawn lock, stops the daemon and waits for its process to exit, swaps `lib/`, `skills/` and `bin/crow`, and restores the previous ones if any step fails.
 
+`crow upgrade project` moves a project to the installed version instead: `"crow"`, any explicit `"kotlin"` and `kotlin-test` versions, and `https://maven.crow.build` in `repositories` for an rc, keeping comments; never a downgrade. The compiler plugin always comes from the installed `crow` and the libraries from the project's `"crow"`, so `build`, `run`, `dev` and `test` check the two first (locally; the daemon is asked only on a mismatch): an older project gets a prompt in a terminal (`-y` says yes) and a warning otherwise, a newer one is told which `crow upgrade` installs its version.
+
 There is no passive update notice in 0.x (no background network calls).
 
 ## Command fixes from the audit
