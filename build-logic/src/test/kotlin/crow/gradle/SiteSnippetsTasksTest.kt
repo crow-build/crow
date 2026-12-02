@@ -86,6 +86,19 @@ class SiteSnippetsTasksTest {
     }
 
     @Test
+    fun aLongTemplateWithEscapesIsExtractedWithoutRecursingPerCharacter() {
+        // The regex this replaced recursed once per character of the template and overflowed the
+        // stack in CI on a 2 KB snippet; 200 KB is far past any thread's stack.
+        val body = "val x = 1\n".repeat(20_000)
+        val tsx = "const a = /* kotlin */ `${body}val s = \"\\${'$'}{x} \\`q\\`\"`;\n"
+        val snippet = SiteSnippetExtractor.extractTypeScript(tsx, "site/src/pages/big.tsx").single()
+        assertEquals(body + "val s = \"${'$'}{x} `q`\"", snippet.rawCode)
+        assertFailsWith<GradleException> {
+            SiteSnippetExtractor.extractTypeScript("/* kotlin */ `never closed", "x.tsx")
+        }
+    }
+
+    @Test
     fun rejectsMalformedExpectErrorAndConflictingModes() {
         assertFailsWith<GradleException> {
             SiteSnippetExtractor.parseMode("expect-error=BAD", "docs/x.mdx", 4)

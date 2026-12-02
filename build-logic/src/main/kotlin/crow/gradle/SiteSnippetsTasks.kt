@@ -52,8 +52,8 @@ public object SiteSnippetExtractor {
     private val DIAGNOSTIC_CODE_RE = Regex("""^CR\d{4}$""")
     private val NO_COMPILE_RE = Regex("""(?:^|\s)no-compile(?:\s|$)""")
     private val HIDE_LINE_RE = Regex("""(?:^|\s)//\s*hide\s*$""")
-    private val TSX_TAGGED_TEMPLATE_RE =
-        Regex("""/\*\s*kotlin(?:\s+([^*]*?))?\s*\*/\s*`((?:\\.|[^`\\])*)`""", setOf(RegexOption.DOT_MATCHES_ALL))
+    /** `/* kotlin [meta] */` before a template literal; the literal itself is scanned by hand. */
+    private val TSX_KOTLIN_MARKER_RE = Regex("""/\*\s*kotlin(?:\s+([^*]*?))?\s*\*/\s*`""")
 
     /** Extracts all Kotlin snippets from [file], labeled with [displayPath]. */
     public fun extract(file: File, displayPath: String = file.invariantSeparatorsPath): List<ExtractedSnippet> {
@@ -120,10 +120,24 @@ public object SiteSnippetExtractor {
      */
     public fun extractTypeScript(content: String, displayPath: String): List<ExtractedSnippet> {
         val snippets = mutableListOf<ExtractedSnippet>()
-        for (match in TSX_TAGGED_TEMPLATE_RE.findAll(content)) {
-            val meta = match.groupValues[1].trim()
-            val rawTemplate = match.groupValues[2]
+        var searchFrom = 0
+        while (true) {
+            val match = TSX_KOTLIN_MARKER_RE.find(content, searchFrom) ?: break
+            // The template body, scanned to its closing backtick: a regex over the whole body
+            // (`(?:\\.|[^`\\])*`) recurses once per character in java.util.regex and overflowed
+            // the stack on a long snippet in CI.
             val startLine = content.substring(0, match.range.first).count { it == '\n' } + 1
+            val bodyStart = match.range.last + 1
+            var i = bodyStart
+            while (i < content.length && content[i] != '`') i += if (content[i] == '\\') 2 else 1
+            if (i >= content.length) {
+                throw GradleException(
+                    "$displayPath:$startLine: Kotlin snippet template literal is never closed."
+                )
+            }
+            val rawTemplate = content.substring(bodyStart, i)
+            searchFrom = i + 1
+            val meta = match.groupValues[1].trim()
             val unescaped =
                 rawTemplate
                     .replace("""\`""", "`")
