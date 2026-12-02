@@ -522,6 +522,8 @@ class LspAndMcpAuditRegressionTest {
                     Triple("crow_screenshot", """{"out":123}""", "out"),
                     Triple("crow_hot_reload", """{"files":"App.kt"}""", "files"),
                     Triple("crow_hot_reload", """{"files":[42]}""", "files"),
+                    Triple("crow_act", """{"action":"type","append":"yes"}""", "append"),
+                    Triple("crow_act", """{"action":"scroll","dy":"down"}""", "dy"),
                 )) {
                 val reply = call(tool, arguments)
                 assertTrue("-32602" in reply, "$tool $arguments: $reply")

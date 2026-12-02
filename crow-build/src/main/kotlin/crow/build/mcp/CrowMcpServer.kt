@@ -593,6 +593,11 @@ public class CrowMcpServer(
                 if (action.isNullOrEmpty()) {
                     throw InvalidParamsException("Missing required 'action' argument for crow_act")
                 }
+                // The app reads these leniently (a wrong type falls back to a default), so a
+                // mistyped argument is caught here rather than acted on.
+                for (key in listOf("nodeId", "text", "value")) str(args, key)
+                bool(args, "append")
+                for (key in listOf("x", "y", "dx", "dy")) number(args, key)
                 val host = requireLoopbackHost(args, defaultHost)
                 runDevAgentTool(host, port) {
                     // Strip transport routing keys before sending action payload to CrowDevAgent.
@@ -848,6 +853,14 @@ public class CrowMcpServer(
 
     private fun bool(o: ConfigNode.ObjectNode, key: String): Boolean? =
         typed<ConfigNode.BoolNode>(o, key, "true or false")?.value
+
+    private fun number(o: ConfigNode.ObjectNode, key: String): Double? =
+        when (val node = typed<ConfigNode>(o, key, "a number")) {
+            null -> null
+            is ConfigNode.IntNode -> node.value.toDouble()
+            is ConfigNode.DoubleNode -> node.value
+            else -> throw InvalidParamsException("Invalid '$key' argument (expected a number)")
+        }
 
     private fun int(o: ConfigNode.ObjectNode, key: String): Int? {
         val raw = typed<ConfigNode.IntNode>(o, key, "an integer")?.value ?: return null
