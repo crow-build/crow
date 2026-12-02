@@ -7,6 +7,7 @@ import org.jetbrains.kotlin.descriptors.DescriptorVisibilities
 import org.jetbrains.kotlin.descriptors.Modality
 import org.jetbrains.kotlin.ir.IrElement
 import org.jetbrains.kotlin.ir.IrStatement
+import org.jetbrains.kotlin.ir.builders.declarations.addConstructor
 import org.jetbrains.kotlin.ir.builders.declarations.addField
 import org.jetbrains.kotlin.ir.builders.declarations.addValueParameter
 import org.jetbrains.kotlin.ir.builders.declarations.buildClass
@@ -17,6 +18,7 @@ import org.jetbrains.kotlin.ir.builders.irBlock
 import org.jetbrains.kotlin.ir.builders.irBlockBody
 import org.jetbrains.kotlin.ir.builders.irCall
 import org.jetbrains.kotlin.ir.builders.irCallConstructor
+import org.jetbrains.kotlin.ir.builders.irDelegatingConstructorCall
 import org.jetbrains.kotlin.ir.builders.irEqeqeq
 import org.jetbrains.kotlin.ir.builders.irEquals
 import org.jetbrains.kotlin.ir.builders.irGet
@@ -34,6 +36,7 @@ import org.jetbrains.kotlin.ir.builders.irSetField
 import org.jetbrains.kotlin.ir.builders.irTemporary
 import org.jetbrains.kotlin.ir.builders.irTrue
 import org.jetbrains.kotlin.ir.declarations.IrClass
+import org.jetbrains.kotlin.ir.declarations.IrConstructor
 import org.jetbrains.kotlin.ir.declarations.IrDeclaration
 import org.jetbrains.kotlin.ir.declarations.IrDeclarationOrigin
 import org.jetbrains.kotlin.ir.declarations.IrDeclarationParent
@@ -73,6 +76,7 @@ import org.jetbrains.kotlin.ir.expressions.impl.IrElseBranchImpl
 import org.jetbrains.kotlin.ir.expressions.impl.IrFunctionExpressionImpl
 import org.jetbrains.kotlin.ir.expressions.impl.IrGetObjectValueImpl
 import org.jetbrains.kotlin.ir.expressions.impl.IrGetValueImpl
+import org.jetbrains.kotlin.ir.expressions.impl.IrInstanceInitializerCallImpl
 import org.jetbrains.kotlin.ir.expressions.impl.IrSetFieldImpl
 import org.jetbrains.kotlin.ir.expressions.impl.IrTypeOperatorCallImpl
 import org.jetbrains.kotlin.ir.expressions.impl.IrWhenImpl
@@ -100,7 +104,6 @@ import org.jetbrains.kotlin.ir.types.makeNotNull
 import org.jetbrains.kotlin.ir.types.makeNullable
 import org.jetbrains.kotlin.ir.types.typeWith
 import org.jetbrains.kotlin.ir.util.addFakeOverrides
-import org.jetbrains.kotlin.ir.util.addSimpleDelegatingConstructor
 import org.jetbrains.kotlin.ir.util.constructors
 import org.jetbrains.kotlin.ir.util.copyParametersFrom
 import org.jetbrains.kotlin.ir.util.copyTo
@@ -1047,6 +1050,39 @@ class UiScopeLowering(private val context: IrPluginContext, scopeClass: IrClassS
             localGraph!!.owner.functions.single { it.name.asString() == name }
 
         /**
+         * Adds a primary constructor that takes [superConstructor]'s parameters and passes them
+         * on, then runs the class's initializers. Kotlin 2.4's `addSimpleDelegatingConstructor`
+         * did this; 2.5.0 removed it from the compiler's IR utilities.
+         */
+        private fun IrClass.addPrimaryConstructorCallingSuper(
+            superConstructor: IrConstructor
+        ): IrConstructor {
+            val cls = this
+            val ctor =
+                addConstructor {
+                    startOffset = cls.startOffset
+                    endOffset = cls.endOffset
+                    origin = cls.origin
+                    visibility = superConstructor.visibility
+                    isPrimary = true
+                }
+            ctor.parameters = superConstructor.parameters.map { it.copyTo(ctor) }
+            ctor.body =
+                DeclarationIrBuilder(context, ctor.symbol).irBlockBody {
+                    +irDelegatingConstructorCall(superConstructor).apply {
+                        ctor.parameters.forEachIndexed { i, p -> arguments[i] = irGet(p) }
+                    }
+                    +IrInstanceInitializerCallImpl(
+                        startOffset,
+                        endOffset,
+                        cls.symbol,
+                        context.irBuiltIns.unitType,
+                    )
+                }
+            return ctor
+        }
+
+        /**
          * `signal(init)` or `<prim>Signal(init)` with every other parameter left at its default.
          */
         private fun IrExpression?.isPlainSignal(): Boolean {
@@ -1177,11 +1213,7 @@ class UiScopeLowering(private val context: IrPluginContext, scopeClass: IrClassS
             cls.parent = fn
             cls.createThisReceiverParameter()
             cls.superTypes = listOf(base.defaultType)
-            cls.addSimpleDelegatingConstructor(
-                base.owner.constructors.single(),
-                context.irBuiltIns,
-                isPrimary = true,
-            )
+            cls.addPrimaryConstructorCallingSuper(base.owner.constructors.single())
             val variable =
                 buildVariable(
                     fn,

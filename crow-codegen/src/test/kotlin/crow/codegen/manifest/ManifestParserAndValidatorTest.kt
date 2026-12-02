@@ -38,7 +38,7 @@ class ManifestParserAndValidatorTest {
               "package": "com.example.coffeejournal",
               /* Multi-line block comment */
               "crow": "0.1.0",
-              "kotlin": "2.4.21",
+              "kotlin": "2.5.0",
               "targets": ["android",],
               "android": {
                 "applicationId": "com.example.coffeejournal",
@@ -76,7 +76,7 @@ class ManifestParserAndValidatorTest {
             version = "1.2.0"
             package = "com.example.coffeejournal"
             crow = "0.1.0"
-            kotlin = "2.4.21"
+            kotlin = "2.5.0"
             targets = [
               "android",
             ]
@@ -373,7 +373,7 @@ class ManifestParserAndValidatorTest {
 
             [crow]
             version = "0.1.0"
-            kotlin = "2.4.21"
+            kotlin = "2.5.0"
             routes = true
 
             [repositories]
@@ -412,7 +412,7 @@ class ManifestParserAndValidatorTest {
                 crow =
                     CrowToolchainConfig(
                         version = "0.1.0",
-                        kotlinVersion = "2.4.21",
+                        kotlinVersion = "2.5.0",
                         jvmTarget = 17,
                         routes = true,
                     ),
