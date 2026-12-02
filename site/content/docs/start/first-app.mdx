@@ -18,20 +18,28 @@ This tutorial assumes you have installed the `crow` CLI ([Installation](/docs/st
     cd tasks
     ```
 
-    `crow new` creates `crow.jsonc`, an app entry point, a starter `home/` feature package, a plain-JVM test, and Crow's Agent Skills:
+    `crow new` creates `crow.jsonc`, an app entry point, a starter `home/` feature package, a plain-JVM test, and Crow's Agent Skills (timings left out here):
 
     ```text
-    Created Crow project 'tasks' in ./tasks
-      + crow.jsonc
-      + src/main/kotlin/com/example/tasks/App.kt
-      + src/main/kotlin/com/example/tasks/home/HomeScreen.kt
-      + src/main/kotlin/com/example/tasks/home/Counter.kt
-      + src/test/kotlin/com/example/tasks/home/CounterTest.kt
-      + .gitignore
-      + .agents/skills/ (6 Crow skills)
-      + .claude/skills/ (6 Crow skills)
-    Next: cd ./tasks && crow build
-          6 Crow agent skills installed in .agents/skills/ and .claude/skills/ ('crow skills update' to refresh).
+    Creating tasks (com.example.tasks)
+      Material 3 · skills
+
+      ✓ Created 6 files
+      ✓ Installed 6 Crow skills
+
+      tasks/
+      ├── .agents/skills/  (6 Crow skills)
+      ├── .claude/skills/  (6 Crow skills)
+      ├── .gitignore
+      ├── crow.jsonc
+      └── src/
+          ├── main/kotlin/com/example/tasks/
+          │   ├── App.kt
+          │   └── home/
+          │       ├── Counter.kt
+          │       └── HomeScreen.kt
+          └── test/kotlin/com/example/tasks/home/
+              └── CounterTest.kt
     ```
 
     Run the starter test once to confirm your toolchain works:
@@ -41,14 +49,14 @@ This tutorial assumes you have installed the `crow` CLI ([Installation](/docs/st
     ```
 
     ```text
-    Loading manifest for tests
-    Resolving test classpath
-    Compiling main sources
-    Compiling test sources
-    Discovering @Test methods
-    Executing 1 test(s)
-    Tests finished: 1 passed, 0 failed, 0 skipped
-    Tests passed: 1/1
+      ✓ Loaded crow.jsonc
+      ✓ Resolved 16 dependencies
+      ✓ Compiled 4 main Kotlin files
+      ✓ Compiled 1 test Kotlin file
+      ✓ Ran 1 test
+      ✓ CounterTest › eachTapCountsOnce
+
+      ✓ 1 passed
     ```
   </Step>
 
@@ -379,14 +387,15 @@ This tutorial assumes you have installed the `crow` CLI ([Installation](/docs/st
     ```
 
     ```text
-    Loading manifest for tests
-    Resolving test classpath
-    Compiling main sources
-    Compiling test sources
-    Discovering @Test methods
-    Executing 2 test(s)
-    Tests finished: 2 passed, 0 failed, 0 skipped
-    Tests passed: 2/2
+      ✓ Loaded crow.jsonc
+      ✓ Resolved 16 dependencies
+      ✓ Compiled 6 main Kotlin files
+      ✓ Compiled 1 test Kotlin file
+      ✓ Ran 2 tests
+      ✓ TaskStoreTest › addsTasksAndIgnoresBlankTitles
+      ✓ TaskStoreTest › togglingUpdatesRemainingCount
+
+      ✓ 2 passed
     ```
   </Step>
 
@@ -400,18 +409,13 @@ This tutorial assumes you have installed the `crow` CLI ([Installation](/docs/st
     ```
 
     ```text
-    Loading manifest from tasks
-    Locating Android SDK tools
-    Resolving dependencies
-    Generating @CrowApp Android entry points
-    Merging Android manifests
-    Compiling and linking resources with aapt2
-    Synthesizing R.class bytecode via ASM
-    Compiling Kotlin sources with K2
-    Dexing bytecode in-process with D8
-    Packaging aligned APK and signing
-    Built tasks-debug.apk in 3280ms
-    Built Android APK: ./.crow/build/android/debug/tasks-debug.apk (3280 ms)
+      ✓ Loaded crow.jsonc
+      ✓ Resolved 13 dependencies
+      ✓ Linked resources
+      ✓ Compiled 6 Kotlin files
+      ✓ Dexed 1 dex file
+      ✓ Packaged and signed APK
+      ✓ Built tasks-debug.apk   .crow/build/android/debug/tasks-debug.apk
     ```
 
     To install on a connected Android phone or emulator and hot-reload edits as you save:
