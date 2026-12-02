@@ -14,7 +14,7 @@ Status: 2026-12-02. The first proposal (retain every object built in a `@Ui` bod
 
 **Done instead: the starter follows the lifetime ladder** ([APP-STRUCTURE.md](../APP-STRUCTURE.md) §3). Component-lifetime state is a `signal` in the `@Ui` function, which hot reload keeps; the rules are a plain `object Counter` with no signals (§6), still tested by `CounterTest`. With `--inject`, `Counter` stays an App-scoped holder from the graph, which reloads don't touch. Verified on the emulator: three taps, a label edit, the count stays 3.
 
-## 2. An edit to a file with no `@Ui` code is lost (open)
+## 2. An edit to a file with no `@Ui` code was lost (fixed in rc.3)
 
 Found while checking the fix: change `Counter.next` to add 10, save, tap, and the count goes up by 1.
 
