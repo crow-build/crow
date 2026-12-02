@@ -685,6 +685,43 @@ jobs:
           name: maven-repo
           path: maven-repo
 
+      # A failed attempt's cleanup deletes the draft release, and "re-run failed jobs" doesn't
+      # recreate it: without this, the libraries would be published and the undraft would fail.
+      # Checked before anything is published, so the release can always be completed.
+      - name: Check the draft release still exists
+        id: draft
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          if gh release view "${{ needs.verify.outputs.tag }}" >/dev/null 2>&1; then
+            echo "missing=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "missing=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Download release assets (to recreate the draft)
+        if: steps.draft.outputs.missing == 'true'
+        uses: actions/download-artifact@v7
+        with:
+          name: release-assets
+          path: release-assets
+
+      - name: Recreate the draft release
+        if: steps.draft.outputs.missing == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VERSION: ${{ needs.verify.outputs.version }}
+        run: |
+          # shellcheck disable=SC2016 # The backticks are Markdown, not command substitution.
+          printf 'Pre-release `%s` (install with `curl -fsSL https://preview.crow.build/install.sh | CROW_VERSION=%s sh`; libraries are on `https://maven.crow.build`, not Maven Central).\n' \
+            "$VERSION" "$VERSION" > release-notes.md
+          gh release create "${{ needs.verify.outputs.tag }}" release-assets/* \
+            --draft \
+            --target "${{ github.sha }}" \
+            --prerelease \
+            --title "Crow ${{ needs.verify.outputs.tag }}" \
+            --notes-file release-notes.md
+
       - name: Upload RC to maven.crow.build (never overwriting a published version)
         env:
           AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
