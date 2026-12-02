@@ -120,6 +120,42 @@ class HeadlessHarnessTest {
     }
 
     @Test
+    fun aScreenPushedOverAFocusedFieldTakesTheKeyboardAway() {
+        // The covered screen stays alive but dormant; its field kept focus and the keyboard, so
+        // typing on the detail screen edited the list's hidden field (the first-app tutorial).
+        val title = TextState("")
+        headless(widthDp = 300, heightDp = 400, density = 2f) {
+                val stack = BackStack<Route>(HomeRoute)
+                NavHost(stack) { route ->
+                    when (route) {
+                        HomeRoute ->
+                            Column(Modifier.fillMaxSize()) {
+                                TextField(title, Modifier.fillMaxWidth().padding(all = 12.dp))
+                                ButtonBase(onClick = { stack.push(DetailRoute(1)) }) {
+                                    Text("Open", style = Body)
+                                }
+                            }
+                        is DetailRoute -> Text("Detail ${route.n}", style = Body)
+                        else -> Unit
+                    }
+                }
+            }
+            .use { app ->
+                app.settle()
+                val field = app.findAll { it is TextFieldNode }.single()
+                app.tap(field.centerX, field.centerY)
+                app.type("a")
+                app.tap("Open")
+                app.settle()
+                assertNotNull(app.findOrNull("Detail 1"), app.dump())
+                assertFailsWith<IllegalStateException> { app.type("ghost") }
+                app.back()
+                app.settle()
+                assertEquals("a", title.text.toString())
+            }
+    }
+
+    @Test
     fun aQuickFirstTapDoesNotLeaveTheButtonLookingPressed() {
         // The press started a spring towards alpha 0.8; the release, before any frame ran it,
         // asked for identity on a node with no layer props yet and was skipped, so the spring

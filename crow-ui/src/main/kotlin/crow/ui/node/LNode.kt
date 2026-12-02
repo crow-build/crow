@@ -1259,6 +1259,7 @@ public open class LNode(@JvmField public val kind: Int) : IntBindable {
             set(F_HIDDEN, value)
             if (value) {
                 pruneInactiveShaderClock()
+                releaseFocusIfUnreachable()
             } else {
                 markShaderLayersDirty()
             }
@@ -1278,9 +1279,7 @@ public open class LNode(@JvmField public val kind: Int) : IntBindable {
         if (value) {
             ext().unplaced = true
             pruneInactiveShaderClock()
-            val focus = hostOf(this)?.hostFocus
-            val f = focus?.focused
-            if (f != null && !f.canTakeFocus) focus.clearFocus()
+            releaseFocusIfUnreachable()
         } else {
             ext?.unplaced = false
             markShaderLayersDirty()
@@ -1313,7 +1312,12 @@ public open class LNode(@JvmField public val kind: Int) : IntBindable {
         set(value) {
             if (has(F_DORMANT) == value) return
             set(F_DORMANT, value)
-            if (value) pruneInactiveShaderClock()
+            if (value) {
+                pruneInactiveShaderClock()
+                // A covered screen's text field must not keep focus and the keyboard: typing on
+                // the screen above would edit the field nobody can see.
+                releaseFocusIfUnreachable()
+            }
             // Nothing below was measured, shaped or recorded meanwhile, and incremental layout only
             // revisits children marked dirty: waking lays out the whole subtree again.
             if (!value) markSubtreeDirty()
@@ -2708,6 +2712,13 @@ public open class LNode(@JvmField public val kind: Int) : IntBindable {
      * Whether this node can take focus now: focusable, enabled, attached, and not hidden, dormant
      * or inert.
      */
+    /** Clears focus (and so the keyboard) when hiding this subtree left the focused node unreachable. */
+    private fun releaseFocusIfUnreachable() {
+        val focus = hostOf(this)?.hostFocus ?: return
+        val f = focus.focused ?: return
+        if (!f.canTakeFocus) focus.clearFocus()
+    }
+
     internal val canTakeFocus: Boolean
         get() {
             if (!focusable) return false
