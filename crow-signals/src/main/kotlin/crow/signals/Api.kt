@@ -193,13 +193,15 @@ public fun bindInt(source: IntProp, target: IntBindable, slot: Int = 0): Disposa
  */
 public fun <T> root(block: (dispose: () -> Unit) -> T): T {
     val scope = ScopeOwner(Runtime.owner)
-    return runIn(scope) { block(scope::dispose) }
+    // A lambda, not `scope::dispose`: a bound function reference is a FunctionReferenceImpl with
+    // six fields (seven since Kotlin 2.5), a capturing lambda holds only the scope.
+    return runIn(scope) { block { scope.dispose() } }
 }
 
 /** Like [root], but never owned by the current owner: its lifetime is entirely manual. */
 public fun <T> detachedRoot(block: (dispose: () -> Unit) -> T): T {
     val scope = ScopeOwner(null)
-    return runIn(scope) { block(scope::dispose) }
+    return runIn(scope) { block { scope.dispose() } }
 }
 
 /** The current owner, for use with [runWithOwner]. */

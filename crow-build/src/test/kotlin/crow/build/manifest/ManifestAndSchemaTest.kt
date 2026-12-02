@@ -38,7 +38,7 @@ class ManifestAndSchemaTest {
             crow =
                 CrowToolchainConfig(
                     version = "0.1.0",
-                    kotlinVersion = "2.4.21",
+                    kotlinVersion = "2.5.0",
                     jvmTarget = 17,
                     routes = false,
                 ),

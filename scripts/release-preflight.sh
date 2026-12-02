@@ -110,6 +110,42 @@ if not matched:
     raise SystemExit(f"FAIL: no dated changelog entry found in site/content/changelog/*.mdx for version {version}")
 PY
 
+# The docs show exact versions in install and project snippets; nothing rewrites them at release,
+# so a release whose docs still name an older Crow or Kotlin would teach readers the wrong setup.
+KOTLIN_PIN="$(awk -F'"' '/^kotlin[[:space:]]*=/ { print $2; exit }' gradle/libs.versions.toml)"
+python3 - "$BASE_VERSION" "$KOTLIN_PIN" <<'PY'
+import glob, re, sys
+crow, kotlin = sys.argv[1], sys.argv[2]
+V = r"(\d+\.\d+\.\d+(?:-[0-9A-Za-z.]+)?)"
+crow_patterns = [
+    rf'id\("build\.crow\.(?:app|routes)"\) version "{V}"',
+    rf"build\.crow:crow-[a-z0-9-]+:{V}",
+    rf'"crow": "{V}"',
+    rf'"version": "{V}", "jvmTarget"',
+    rf"Crow is currently at `{V}`",
+    rf"under group `build\.crow`, version `{V}`",
+    rf"Available Maven coordinates \(`{V}`\)",
+    rf"All libraries share version `{V}`",
+    rf"^\s*crow {V}\s*$",
+    rf'compiler plugin version \(`"{V}"`\)',
+]
+kotlin_patterns = [
+    rf"bundles Kotlin `{V}`",
+    rf'"org\.jetbrains\.kotlin:kotlin-test-junit": "{V}"',
+]
+stale = []
+for path in sorted(glob.glob("site/content/docs/**/*.mdx", recursive=True)):
+    for n, line in enumerate(open(path, encoding="utf-8"), 1):
+        for patterns, want, what in ((crow_patterns, crow, "Crow"), (kotlin_patterns, kotlin, "Kotlin")):
+            for pat in patterns:
+                for found in re.findall(pat, line):
+                    if found != want:
+                        stale.append(f"{path}:{n}: {what} {found}, expected {want}")
+if stale:
+    raise SystemExit("FAIL: the docs show versions other than this release's:\n  " + "\n  ".join(stale))
+print(f"  [OK] Docs show Crow {crow} and Kotlin {kotlin}")
+PY
+
 # Verify executable bits on scripts/*.sh (and gradlew if present) and .gitattributes LF rules.
 for s in scripts/*.sh; do
     if [[ ! -x "$s" ]]; then

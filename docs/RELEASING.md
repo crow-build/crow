@@ -16,7 +16,7 @@ Crow uses three channels ([docs/proposal/RELEASES.md](proposal/RELEASES.md)): **
 ## Cutting a release
 
 1. Verify `main` is green in CI (tests, hygiene, ABI, `stranger-test`, site build).
-2. Set base version `X.Y.Z` (no `-SNAPSHOT`) in **both** [gradle.properties](../gradle.properties) (`crow.version`) and [crow-cli/Cargo.toml](../crow-cli/Cargo.toml) (`version`), and add a dated entry under `site/content/changelog/`.
+2. Set base version `X.Y.Z` (no `-SNAPSHOT`) in **both** [gradle.properties](../gradle.properties) (`crow.version`) and [crow-cli/Cargo.toml](../crow-cli/Cargo.toml) (`version`), add a dated entry under `site/content/changelog/`, and update the versions the docs show (`site/content/docs`: install snippets, `crow.jsonc` examples, the BOM coordinates; preflight lists any it still finds, for Crow and for the Kotlin pin).
 3. Run the local dry run, preflight, and stranger test:
    ```bash
    gradle cleanLocalStaging && gradle bundleCentralPortal

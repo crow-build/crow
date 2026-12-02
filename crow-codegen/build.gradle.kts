@@ -33,12 +33,16 @@ description =
 
 val generatedVersionDir = layout.buildDirectory.dir("generated/crow-version")
 val crowVersionValue = version.toString()
+// The one Kotlin pin (gradle/libs.versions.toml): crow-compiler is built against it, and
+// generated code reads it as CrowVersion.KOTLIN.
+val kotlinVersionValue = libs.versions.kotlin.get()
 
 val generateCrowVersion =
     tasks.register("generateCrowVersion") {
         group = "build"
-        description = "Generates crow.codegen.CrowVersion from crow.version."
+        description = "Generates crow.codegen.CrowVersion from crow.version and the Kotlin pin."
         inputs.property("crowVersion", crowVersionValue)
+        inputs.property("kotlinVersion", kotlinVersionValue)
         outputs.dir(generatedVersionDir)
         doLast {
             val outFile = generatedVersionDir.get().file("crow/codegen/CrowVersion.kt").asFile
@@ -51,6 +55,12 @@ val generateCrowVersion =
             public object CrowVersion {
                 /** Current Crow framework version string (e.g. `"$crowVersionValue"`). */
                 public const val CURRENT: String = "$crowVersionValue"
+
+                /**
+                 * The Kotlin version Crow is built with, generated from `gradle/libs.versions.toml`.
+                 * Crow's K2 compiler plugin works only with this exact Kotlin compiler.
+                 */
+                public const val KOTLIN: String = "$kotlinVersionValue"
             }
             """
                     .trimIndent() + "\n"

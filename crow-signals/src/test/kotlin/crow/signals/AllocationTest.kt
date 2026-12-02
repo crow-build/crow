@@ -68,7 +68,8 @@ class AllocationTest {
         assertTrue(binding <= 104, "bind() allocates $binding bytes")
         assertTrue(intBinding <= 104, "bindInt() allocates $intBinding bytes")
         assertTrue(effect <= 144, "renderEffect() allocates $effect bytes")
-        // root { }: the scope owner plus root's dispose function reference.
-        assertTrue(scope <= 72, "an empty scope allocates $scope bytes")
+        // root { }: the scope owner plus a one-field dispose lambda. It was a bound `scope::dispose`
+        // reference until Kotlin 2.5.0 grew those by a field (72 B, then 80 B).
+        assertTrue(scope <= 48, "an empty scope allocates $scope bytes")
     }
 }
