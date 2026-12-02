@@ -98,6 +98,11 @@ pub enum Command {
         version: Option<String>,
         json: bool,
     },
+    /// `crow upgrade project`: sets the project's `"crow"` version to this crow's.
+    UpgradeProject {
+        project_dir: String,
+        json: bool,
+    },
     Doctor {
         project_dir: PathBuf,
         json: bool,
@@ -846,10 +851,19 @@ fn build_typed_command(
     let project_or_dot = || globals.project_dir.clone().unwrap_or_else(|| ".".to_string());
 
     match spec.name {
-        "upgrade" => Ok(Command::Upgrade {
-            version: m.positionals.into_iter().next(),
-            json,
-        }),
+        "upgrade" => {
+            let target = m.positionals.into_iter().next();
+            if target.as_deref() == Some("project") {
+                return Ok(Command::UpgradeProject {
+                    project_dir: project_or_dot(),
+                    json,
+                });
+            }
+            Ok(Command::Upgrade {
+                version: target,
+                json,
+            })
+        }
         "completions" => {
             let shell = m.positionals.into_iter().next().unwrap_or_default();
             if crate::completions::script(&shell).is_none() {
