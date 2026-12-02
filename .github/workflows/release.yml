@@ -236,32 +236,33 @@ jobs:
           if-no-files-found: error
 
   build-cli:
-    name: Build CLI archive (${{ matrix.platform }})
+    name: Build CLI archive (${{ matrix.name }})
     needs: [verify, build-daemon]
     if: needs.verify.outputs.channel != 'resume'
     runs-on: ${{ matrix.runner }}
     strategy:
       fail-fast: false
       matrix:
+        # `builds` is `platform:rust-target` pairs built one after another on the same runner.
+        # Both macOS archives share one runner: hosted macOS capacity is the scarce resource
+        # (rc.2 and rc.4 each lost an attempt waiting for macOS runners that never came).
         include:
-          - platform: darwin-arm64
+          - name: darwin
             runner: macos-15
-            target: aarch64-apple-darwin
+            builds: darwin-arm64:aarch64-apple-darwin darwin-x64:x86_64-apple-darwin
+            targets: aarch64-apple-darwin,x86_64-apple-darwin
             macos_target: '12.0'
             musl: false
-          - platform: darwin-x64
-            runner: macos-15
-            target: x86_64-apple-darwin
-            macos_target: '12.0'
-            musl: false
-          - platform: linux-x64
+          - name: linux-x64
             runner: ubuntu-latest
-            target: x86_64-unknown-linux-musl
+            builds: linux-x64:x86_64-unknown-linux-musl
+            targets: x86_64-unknown-linux-musl
             macos_target: ''
             musl: true
-          - platform: linux-arm64
+          - name: linux-arm64
             runner: ubuntu-24.04-arm
-            target: aarch64-unknown-linux-musl
+            builds: linux-arm64:aarch64-unknown-linux-musl
+            targets: aarch64-unknown-linux-musl
             macos_target: ''
             musl: true
     steps:
@@ -275,7 +276,7 @@ jobs:
       - name: Setup Rust toolchain
         uses: dtolnay/rust-toolchain@stable
         with:
-          targets: ${{ matrix.target }}
+          targets: ${{ matrix.targets }}
 
       - name: Download crow-daemon lib JARs
         uses: actions/download-artifact@v7
@@ -297,21 +298,25 @@ jobs:
           out = re.sub(r"^version\s*=\s*\"[^\"]+\"", f"version = \"{ver}\"", txt, count=1, flags=re.M)
           open(p, "w", encoding="utf-8").write(out)
           ' "$CROW_VERSION"
-          cargo build --release --target "${{ matrix.target }}"
+          for build in ${{ matrix.builds }}; do
+            cargo build --release --target "${build#*:}"
+          done
 
-      - name: Package release archive
+      - name: Package release archives
         run: |
-          ./scripts/package-cli.sh \
-            "${{ needs.verify.outputs.version }}" \
-            "${{ matrix.platform }}" \
-            "crow-cli/target/${{ matrix.target }}/release/crow" \
-            "daemon-lib" \
-            "dist"
+          for build in ${{ matrix.builds }}; do
+            ./scripts/package-cli.sh \
+              "${{ needs.verify.outputs.version }}" \
+              "${build%%:*}" \
+              "crow-cli/target/${build#*:}/release/crow" \
+              "daemon-lib" \
+              "dist"
+          done
 
       - name: Upload CLI archive
         uses: actions/upload-artifact@v6
         with:
-          name: crow-cli-${{ matrix.platform }}
+          name: crow-cli-${{ matrix.name }}
           path: dist/crow-v*.tar.gz
           if-no-files-found: error
 
