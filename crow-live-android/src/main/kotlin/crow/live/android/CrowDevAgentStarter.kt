@@ -9,6 +9,7 @@ import android.net.Uri
 import android.os.Bundle
 import android.view.View
 import android.view.ViewGroup
+import android.view.Window
 import crow.ui.node.CrowView
 import java.lang.ref.WeakReference
 
@@ -16,8 +17,9 @@ import java.lang.ref.WeakReference
  * Starts the app's [CrowDevAgent] when the process starts, before `Application.onCreate`: Android
  * creates the providers a build's merged manifest declares, and this library declares this one, so
  * a build that includes `crow-live-android` (crow-build's hot-reload debug builds) gets an agent
- * with no app code. It listens on the app's abstract socket ([devAgentSocketName]) and inspects the
- * [CrowView] of the activity in front.
+ * with no app code. It listens on the app's abstract socket ([devAgentSocketName]), inspects the
+ * [CrowView] of the activity in front, takes screenshots of its window, and tracks the reactive
+ * graph from process start.
  *
  * An app that also starts an agent itself ([attachDevAgent]) on the default endpoint gets a second
  * one that can't bind the socket: use one or the other.
@@ -27,10 +29,13 @@ public class CrowDevAgentStarter : ContentProvider() {
         val app = context?.applicationContext as? Application ?: return false
         val front = FrontHostTracker()
         app.registerActivityLifecycleCallbacks(front)
+        // Before the app creates any state, so `crow inspect signals` sees all of it.
+        AndroidSignalGraphInspector.enable()
         agent =
             CrowDevAgent(
                     endpoint = DevAgentEndpoint.AbstractSocket(devAgentSocketName(app.packageName)),
                     rootProvider = { front.host()?.root },
+                    screenshotProvider = { front.window()?.let(::captureWindowPng) },
                     hostProvider = { front.host() },
                 )
                 .start()
@@ -69,6 +74,9 @@ internal class FrontHostTracker : Application.ActivityLifecycleCallbacks {
     private var activity: WeakReference<Activity>? = null
 
     fun host(): CrowView? = activity?.get()?.window?.decorView?.let(::findHost)
+
+    /** The window of the activity in front, for screenshots. */
+    fun window(): Window? = activity?.get()?.window
 
     private fun findHost(view: View): CrowView? {
         if (view is CrowView) return view
