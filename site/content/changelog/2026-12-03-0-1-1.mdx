@@ -1,0 +1,53 @@
+---
+title: Crow 0.1.1
+description: Kotlin 2.5.0, a version check between your project and the CLI, and the fixes and additions the first real Crow apps asked for.
+date: 2026-12-03T00:00:00.000Z
+packages:
+  crow:
+    version: 0.1.1
+---
+
+Crow `0.1.1` moves to Kotlin `2.5.0` and fixes what the first apps built on `0.1.0` ran into: three apps (a large right-to-left app on Lens, store, query, inject and schema; a small tasks app on core only; a 16-module showcase) reported back, and every item below has a test that failed first.
+
+Upgrade an existing project with `crow upgrade`, then `crow upgrade project` (it moves `"crow"` and the Kotlin test versions in `crow.jsonc` and keeps your comments).
+
+### Breaking changes
+
+- **Kotlin `2.5.0`.** `crow-compiler` is a K2 plugin tied to one compiler version; Gradle builds need Kotlin `2.5.0` (the `build.crow.app` plugin checks it).
+- **Lens parameter names follow ui-sdk:** `Popover(open = …)` (was `expanded`), `MenuItem(label = …)` (was `text`), `SegmentedControl(items = …)` (was `options`).
+- **`CR1005` is a compile error:** a reactive read passed to an `@Once` parameter, which is read once at mount and would never update. The message says how to keep it live or mark the read as once.
+- **`fillMaxSize()` / `fillMaxHeight()` on an unweighted child of a bounded `Column` now take the remaining height**, like `weight(1f)` (it filled nothing before). `Column { Header(); LazyColumn(Modifier.fillMaxSize()) }` works as it does in Compose; a footer after the filling child keeps its size.
+
+### Compiler
+
+- An early `return` inside a reactive `if` in `@Ui` code compiles and runs (it built but failed ART verification at mount), and `when (subject)` in `@Ui` code lowers instead of crashing the compiler. Anything the lowering can't handle is a located diagnostic, never a crash.
+
+### CLI and tooling
+
+- `crow build`, `run`, `dev` and `test` check the project's `"crow"` version against the CLI's: an older project gets a prompt (`-y` says yes) or a warning, a newer one is told to `crow upgrade <version>`. `crow upgrade project` moves it.
+- `crow test` locks `testDependencies` in `crow.lock` and caches the test classpath: a warm run on a `crow new` project went from 7.1 s to 0.5 s.
+- A second `crow` command waits for the daemon with a status line instead of failing with "File exists (os error 17)"; `crow schema`, `--version` and `--help` never wait.
+- `crow dev` restarts the app by itself when a change to `crow.jsonc` or `crow.lock` affects the running app, prints each compile error once with its location, and keeps concurrent edits made during the rebuild. Daemon log lines carry their project, and `crow daemon logs` can filter by it.
+- `crow inspect screenshot` returns a real PNG on Android, and `crow inspect signals` starts tracking by itself.
+- A `symbols.keep` entry that matches no glyph, or has no `style:` prefix (which the subsetter drops), warns with suggestions in both build paths.
+- Hints for `INSTALL_FAILED_UPDATE_INCOMPATIBLE` and other install failures.
+
+### UI
+
+- **Sheet routes:** a route can present as a sheet (`routeSheetState()`, an `onRouteExit` hook), with presenters in Lens and Material 3.
+- Lens and Material 3 `Button` lay an icon and a label out in a centered row (they overlapped).
+- Lens `TabBar` keeps clear of the system navigation bar; each window inset is padded once down a branch, so `imePadding()` after `safeDrawingPadding()` no longer pads the keyboard twice.
+- New: `TabSpec.title`, `processHost()`, `TextStyle.strikethrough`, `TextState.clear()`, `Role.Tab` / `Role.TabList`, `BalloonState.toggle()`, `Double.dp` / `Double.sp`.
+- A [recipes page](/docs/ui/recipes): tabs, check rows, progress, empty states, and a composer above the keyboard.
+
+### Testing
+
+- **`crow-runtime-test`**, a pure-JVM artifact with `TestProcessHost`, `TestAppHost` and `TestNavRuntime` in `crow.runtime`, so `crow test` can test process-level code without Robolectric. The old `crow.ui.test` names remain as deprecated aliases until `0.2`.
+- `TestQueryClock` is public in `crow-query`, for deterministic stale times and retries.
+- Headless tests can set window insets (`HeadlessApp.windowInsets()`).
+
+### Docs and skills
+
+- Skill references for `crow-state`, `crow-media` and `crow-system`, with signatures checked against the source like Lens's; fixes for `Stroke`, `LayoutDirection` and `currentCoroutineScope`.
+- The CLI reference covers `crow upgrade`, `crow upgrade project` and `crow completions`.
+- The site shows which version it documents; release candidates have their own site at `rc.crow.build`.

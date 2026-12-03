@@ -19,7 +19,7 @@ Crow is a clean-slate, K2-compiled native Android application framework built fo
 - **Core RFC:** [docs/proposal/CROW.md](docs/proposal/CROW.md)
 - **Benchmarks:** [docs/benchmarks/](docs/benchmarks/)
 
-## Install (`0.1.0`)
+## Install (`0.1.1`)
 
 Install the `crow` CLI and daemon into `~/.crow`, scaffold an app, and run it on a connected Android device or emulator:
 
@@ -32,7 +32,7 @@ crow test
 crow dev
 ```
 
-Libraries publish to Maven Central under group `build.crow`, version `0.1.0` (aligned via `build.crow:crow-bom:0.1.0`). See [Installation](https://crow.build/docs/installation) for Gradle setup and [Quickstart](https://crow.build/docs/quickstart) for your first screen.
+Libraries publish to Maven Central under group `build.crow`, version `0.1.1` (aligned via `build.crow:crow-bom:0.1.1`). See [Installation](https://crow.build/docs/installation) for Gradle setup and [Quickstart](https://crow.build/docs/quickstart) for your first screen.
 
 ## Quick verification (in-repo)
 

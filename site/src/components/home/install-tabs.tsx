@@ -14,7 +14,7 @@ const INSTALL_OPTIONS = [
     id: "gradle",
     label: "Gradle",
     note: "build.gradle.kts",
-    command: `plugins { id("build.crow.app") version "0.1.0" }\ndependencies { implementation(platform("build.crow:crow-bom:0.1.0")) }`,
+    command: `plugins { id("build.crow.app") version "0.1.1" }\ndependencies { implementation(platform("build.crow:crow-bom:0.1.1")) }`,
   },
 ] as const;
 
