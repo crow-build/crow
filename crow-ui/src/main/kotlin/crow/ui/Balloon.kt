@@ -38,6 +38,11 @@ public class BalloonState(visible: Boolean = false) {
     public fun dismiss() {
         shown.value = false
     }
+
+    /** Toggles visibility on the UI thread: dismisses if visible, shows otherwise. */
+    public fun toggle() {
+        shown.value = !shown.peek()
+    }
 }
 
 /**
