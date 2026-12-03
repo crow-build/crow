@@ -106,7 +106,7 @@ GRADLE_EXTRA_URI=""
 if [[ "$PUBLIC_MODE" -eq 1 ]]; then
     echo "=== 1. Public post-release smoke (version=$VERSION, platform=$PLATFORM) ==="
     if [[ "$VERSION" == *-* ]]; then
-        INSTALL_URL="${CROW_INSTALL_URL:-https://preview.crow.build/install.sh}"
+        INSTALL_URL="${CROW_INSTALL_URL:-https://rc.crow.build/install.sh}"
         echo "Installing pre-release v$VERSION via $INSTALL_URL (CROW_VERSION=$VERSION)..."
         curl -fsSL "$INSTALL_URL" | env -i \
             HOME="$STRANGER_HOME" \

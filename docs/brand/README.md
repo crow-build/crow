@@ -8,7 +8,8 @@ The mark is the founder's cartoon crow (chosen 2026-12-01), traced to vector as 
 | [crow-dark.svg](crow-dark.svg) | The same crow with a paper border, for dark backgrounds (a dark crow alone disappears there). |
 | [favicon.svg](favicon.svg) | The crow in a light browser theme; with a thicker border in a dark one, so it survives 16 px. |
 | [crow-icon.svg](crow-icon.svg) | The app icon: the crow on a lime rounded square. Org avatar, plugin icon, PWA. |
-| `crow-icon-{16,32,64,180,192,512,1024}.png`, `crow-{64,512}.png`, `crow-dark-{64,512}.png` | Rendered by the build script with `rsvg-convert`. |
+| `crow-preview*.svg`, `favicon-preview.svg` (amber) and `crow-rc*.svg`, `favicon-rc.svg` (blueprint blue) | The same marks recolored for the pre-release sites only (header, tab and API pages): amber on preview.crow.build (`main`), blue on rc.crow.build (release candidates), so nobody mistakes either for the released site. Never on crow.build, in the README or in apps. |
+| `crow-icon-{16,32,64,180,192,512,1024}.png`, `crow-{64,512}.png`, `crow-dark-{64,512}.png`, `crow-{preview,rc}-icon-{32,180}.png` | Rendered by the build script with `rsvg-convert`. |
 
 An app's launcher icon (adaptive: lime background, the crow inside the 66 dp safe zone) and its splash mark come from [source/android_icons.py](source/android_icons.py): `python3 docs/brand/source/android_icons.py apps/<app>/src/main/res`.
 

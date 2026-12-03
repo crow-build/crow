@@ -1,6 +1,6 @@
 # Releasing Crow
 
-Crow uses three channels ([docs/proposal/RELEASES.md](proposal/RELEASES.md)): **main** (`preview.crow.build`), **rc** (`vX.Y.Z-rc.N` → auto-published to Crow's own repository `https://maven.crow.build` + GitHub pre-release + `preview.crow.build`; never Maven Central, whose monthly limits count every release), and **stable** (`vX.Y.Z` → founder approval → Maven Central + latest GitHub release + `crow.build`). Stable tags are refused unless the exact same commit already has a published `vX.Y.Z-rc.N` release.
+Crow uses three channels ([docs/proposal/RELEASES.md](proposal/RELEASES.md)): **main** (`preview.crow.build`), **rc** (`vX.Y.Z-rc.N` → auto-published to Crow's own repository `https://maven.crow.build` + GitHub pre-release + `rc.crow.build`; never Maven Central, whose monthly limits count every release), and **stable** (`vX.Y.Z` → founder approval → Maven Central + latest GitHub release + `crow.build`). Stable tags are refused unless the exact same commit already has a published `vX.Y.Z-rc.N` release.
 
 ## GitHub environments and secrets
 
@@ -29,8 +29,8 @@ Crow uses three channels ([docs/proposal/RELEASES.md](proposal/RELEASES.md)): **
    git tag -a vX.Y.Z-rc.1 -m "Crow X.Y.Z-rc.1"
    git push origin vX.Y.Z-rc.1
    ```
-   The rc is not uploaded to Central. Once the Ubuntu + macOS stranger tests pass against the built files, `release-rc` uploads them to `maven.crow.build` (refusing a version that is already there), undrafts the pre-release, deploys `preview.crow.build`, and runs the public smoke test (`CROW_VERSION=X.Y.Z-rc.1`; `crow new` from an rc CLI adds `https://maven.crow.build` to crow.jsonc).
-6. Dogfood the RC (`curl -fsSL https://preview.crow.build/install.sh | CROW_VERSION=X.Y.Z-rc.1 sh`; `crow.build` serves the installer only once a stable release exists). If fixes are needed, commit and tag `vX.Y.Z-rc.2`.
+   The rc is not uploaded to Central. Once the Ubuntu + macOS stranger tests pass against the built files, `release-rc` uploads them to `maven.crow.build` (refusing a version that is already there), undrafts the pre-release, deploys `rc.crow.build`, and runs the public smoke test (`CROW_VERSION=X.Y.Z-rc.1`; `crow new` from an rc CLI adds `https://maven.crow.build` to crow.jsonc).
+6. Dogfood the RC (`curl -fsSL https://rc.crow.build/install.sh | CROW_VERSION=X.Y.Z-rc.1 sh`; `crow.build` serves the installer only once a stable release exists). If fixes are needed, commit and tag `vX.Y.Z-rc.2`.
 7. Promote the passing RC commit to stable:
    ```bash
    git tag -a vX.Y.Z -m "Crow X.Y.Z"

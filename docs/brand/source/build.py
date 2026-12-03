@@ -32,6 +32,25 @@ PAPER = "#FAFAF7"
 LIME = "#C6F432"
 BORDER = 40  # light border on dark backgrounds, in traced px (the crow is ~1300 wide)
 BORDER_SMALL = 70  # thicker for the favicon, where a thin border vanishes
+# The pre-release sites recolor the crow so a tab or header shows at a glance that it isn't the
+# released site (the founder, 2026-12-03): amber on preview.crow.build (main), blueprint blue on
+# rc.crow.build (release candidates). The eye stays white.
+VARIANT_TONES = {
+    "preview": {
+        "#08070D": "#3A1E00",
+        "#121119": "#5C3200",
+        "#1B1A25": "#8A4B00",
+        "#393747": "#D27A00",
+        "#7A7890": "#FFC25C",
+    },
+    "rc": {
+        "#08070D": "#0B1F4D",
+        "#121119": "#123172",
+        "#1B1A25": "#1A46A3",
+        "#393747": "#3D74DB",
+        "#7A7890": "#9BBCF7",
+    },
+}
 
 
 def clean(mask, radius, min_area):
@@ -100,26 +119,38 @@ def main():
     def svg(view_box, body):
         return f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="{view_box}">{body}</svg>\n'
 
-    out = {
-        "crow.svg": svg(box(0), crow),
-        "crow-dark.svg": svg(box(BORDER), halo(BORDER) + crow),
-        "favicon.svg": svg(
-            box(BORDER_SMALL, square=True),
-            "<style>.d{display:none}@media (prefers-color-scheme:dark){.l{display:none}.d{display:inline}}</style>"
-            f'<g class="l">{crow}</g><g class="d">{halo(BORDER_SMALL)}{crow}</g>',
-        ),
-    }
     # App icon: the crow on a lime rounded square, filling ~72% of it.
     side = max(x1 - x0, y1 - y0) / 0.72
     ix, iy = (x0 + x1 - side) / 2, (y0 + y1 - side) / 2
-    out["crow-icon.svg"] = svg(
-        f"{ix:g} {iy:g} {side:g} {side:g}",
-        f'<rect x="{ix:g}" y="{iy:g}" width="{side:g}" height="{side:g}" rx="{side * 0.226:g}" fill="{LIME}"/>{crow}',
-    )
+
+    def marks(prefix, favicon, art):
+        return {
+            f"{prefix}.svg": svg(box(0), art),
+            f"{prefix}-dark.svg": svg(box(BORDER), halo(BORDER) + art),
+            favicon: svg(
+                box(BORDER_SMALL, square=True),
+                "<style>.d{display:none}@media (prefers-color-scheme:dark){.l{display:none}.d{display:inline}}</style>"
+                f'<g class="l">{art}</g><g class="d">{halo(BORDER_SMALL)}{art}</g>',
+            ),
+            f"{prefix}-icon.svg": svg(
+                f"{ix:g} {iy:g} {side:g} {side:g}",
+                f'<rect x="{ix:g}" y="{iy:g}" width="{side:g}" height="{side:g}" rx="{side * 0.226:g}" fill="{LIME}"/>{art}',
+            ),
+        }
+
+    out = marks("crow", "favicon.svg", crow)
+    for variant, tones in VARIANT_TONES.items():
+        art = "".join(f'<path fill="{tones.get(f, f)}" transform="{t}" d="{d}"/>' for f, t, d in layers)
+        out.update(marks(f"crow-{variant}", f"favicon-{variant}.svg", art))
     for name, text in out.items():
         (BRAND / name).write_text(text)
 
-    renders = {"crow-icon.svg": [16, 32, 64, 180, 192, 512, 1024], "crow.svg": [64, 512], "crow-dark.svg": [64, 512]}
+    renders = {
+        "crow-icon.svg": [16, 32, 64, 180, 192, 512, 1024],
+        "crow.svg": [64, 512],
+        "crow-dark.svg": [64, 512],
+        **{f"crow-{variant}-icon.svg": [32, 180] for variant in VARIANT_TONES},
+    }
     for name, widths in renders.items():
         for w in widths:
             png = BRAND / f"{name.removesuffix('.svg')}-{w}.png"

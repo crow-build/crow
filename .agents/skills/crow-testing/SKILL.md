@@ -13,7 +13,7 @@ description: >-
 license: Apache-2.0
 metadata:
   framework: crow
-  version: "0.1.0"
+  version: "0.1.1"
 ---
 
 # Crow Headless UI Testing & Visual Verification
@@ -24,7 +24,7 @@ Crow splits JVM testing cleanly into two artifacts, and `crow test` runs **both*
 
 ## Minimal Headless Test Template
 
-Declare `"build.crow:crow-ui-test": "bom"` in `crow.jsonc` `testDependencies` (or `testImplementation("build.crow:crow-ui-test:0.1.0")` / `project(":crow-ui-test")` in Gradle with `unitTests.isIncludeAndroidResources = true` and `src/test/resources/robolectric.properties` setting `sdk=34` and `graphicsMode=NATIVE`; `crow test` provides that fallback automatically). Pass `darkTheme = true` to `headless(darkTheme = true)` to mount dark from frame 0.
+Declare `"build.crow:crow-ui-test": "bom"` in `crow.jsonc` `testDependencies` (or `testImplementation("build.crow:crow-ui-test:0.1.1")` / `project(":crow-ui-test")` in Gradle with `unitTests.isIncludeAndroidResources = true` and `src/test/resources/robolectric.properties` setting `sdk=34` and `graphicsMode=NATIVE`; `crow test` provides that fallback automatically). Pass `darkTheme = true` to `headless(darkTheme = true)` to mount dark from frame 0.
 
 ```kotlin
 @RunWith(RobolectricTestRunner::class)

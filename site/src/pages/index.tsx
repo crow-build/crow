@@ -1,7 +1,7 @@
 import { getPressContext, type WakuRouteConfig } from "fumapress";
 import { Link } from "fumapress/client";
 import { ArrowDown, ArrowRight, ArrowUpRight } from "lucide-react";
-import { SITE_DESCRIPTION, SITE_TAGLINE, type app } from "../../press.config";
+import { HERO_BUILD_LINE, SITE_DESCRIPTION, SITE_TAGLINE, type app } from "../../press.config";
 import { InstallTabs } from "@/components/home/install-tabs";
 import { LiveCounter } from "@/components/home/live-counter";
 import { MeasuredResults } from "@/components/home/measured-results";
@@ -228,7 +228,7 @@ export default async function HomePage() {
             <div className="min-w-0">
               <div className="mb-6 inline-flex items-center gap-2 rounded-md border border-fd-border bg-fd-card px-2.5 py-1 font-mono text-xs text-fd-muted-foreground">
                 <span className="crow-lime-badge inline-block size-2 rounded-[2px]" />
-                <span>0.x preview · Kotlin · Android</span>
+                <span>{HERO_BUILD_LINE}</span>
               </div>
 
               <h1 className="max-w-3xl text-balance text-4xl font-semibold tracking-[-0.035em] text-fd-foreground sm:text-5xl lg:text-[60px] lg:leading-[1.05]">

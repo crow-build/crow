@@ -20,6 +20,8 @@ import {
 } from "@fumapress/tegami/schema";
 import { crowAiPlugin } from "./src/lib/ai";
 import { crowFeedbackPlugin } from "./src/lib/feedback";
+// Written by scripts/prepare.mjs before every dev run and build.
+import buildInfo from "./src/generated/build-info.json";
 
 export const SITE_TAGLINE = "Native Android apps, built precisely.";
 export const SITE_DESCRIPTION =
@@ -62,7 +64,57 @@ const basePrefix =
     ? ""
     : `/${rawBase.replace(/^\/+|\/+$/g, "")}`;
 const baseUrl = siteOrigin ? `${siteOrigin}${basePrefix}` : undefined;
-// Only crow.build is for search engines; preview.crow.build and local builds must not be indexed
+// Each channel has its own crow and label (scripts/prepare.mjs decides the channel), so nobody
+// mistakes a pre-release site for the released docs: crow.build shows the black crow and the
+// released version; rc.crow.build the blue crow, an "rc" pill and the rc's version;
+// preview.crow.build the amber crow, a "preview" pill and the commit of main.
+const channel = buildInfo.channel as "production" | "rc" | "preview";
+const marks = channel === "production" ? "crow" : `crow-${channel}`;
+const brand = {
+  favicon: channel === "production" ? "/favicon.svg" : `/favicon-${channel}.svg`,
+  icon32: `/${marks}-icon-32.png`,
+  icon180: `/${marks}-icon-180.png`,
+  light: `/${marks}.svg`,
+  dark: `/${marks}-dark.svg`,
+};
+const channelPill = {
+  production: null,
+  rc: {
+    text: "rc",
+    className: "bg-[#1A46A3]/10 text-[#1A46A3] dark:bg-[#9BBCF7]/15 dark:text-[#9BBCF7]",
+  },
+  preview: {
+    text: "preview",
+    className: "bg-[#D27A00]/12 text-[#8A4B00] dark:bg-[#FFC25C]/15 dark:text-[#FFC25C]",
+  },
+}[channel];
+// A build with no release version (a push to main) shows its commit: main is past every version.
+const buildLabel = buildInfo.version === "main" && buildInfo.commit ? buildInfo.commit : buildInfo.version;
+// rc and preview builds say so above every page, with a way back to the released docs
+// (the usual "unreleased docs" banner). It stays put: a dismissed warning is no warning.
+const unreleasedBanner =
+  channel === "production"
+    ? null
+    : {
+        text:
+          channel === "rc"
+            ? `Release candidate ${buildInfo.version} docs.`
+            : "Unreleased docs from main.",
+        className:
+          channel === "rc"
+            ? "bg-[#1A46A3]/10 text-[#123172] dark:bg-[#9BBCF7]/12 dark:text-[#C9DBFB]"
+            : "bg-[#D27A00]/12 text-[#5C3200] dark:bg-[#FFC25C]/12 dark:text-[#FFDCA0]",
+      };
+
+/** The landing hero's eyebrow: what this site documents, and the Kotlin it needs. */
+export const HERO_BUILD_LINE = `${
+  buildInfo.version === "main" && buildInfo.commit ? `main @ ${buildInfo.commit}` : buildInfo.version
+} · Kotlin ${buildInfo.kotlin} · Android`;
+const buildTitle = buildInfo.commitFull
+  ? `Crow ${buildInfo.version}, built from commit ${buildInfo.commitFull}`
+  : undefined;
+
+// Only crow.build is for search engines; rc, preview and local builds must not be indexed
 // as a duplicate of the docs.
 const indexable = siteOrigin === "https://crow.build";
 
@@ -219,7 +271,7 @@ export default app.config({
           tag: "link",
           attrs: {
             rel: "icon",
-            href: this.withBase("/favicon.svg"),
+            href: this.withBase(brand.favicon),
             sizes: "any",
             type: "image/svg+xml",
           },
@@ -228,7 +280,7 @@ export default app.config({
           tag: "link",
           attrs: {
             rel: "icon",
-            href: this.withBase("/crow-icon-32.png"),
+            href: this.withBase(brand.icon32),
             sizes: "32x32",
             type: "image/png",
           },
@@ -237,7 +289,7 @@ export default app.config({
           tag: "link",
           attrs: {
             rel: "apple-touch-icon",
-            href: this.withBase("/crow-icon-180.png"),
+            href: this.withBase(brand.icon180),
             sizes: "180x180",
             type: "image/png",
           },
@@ -306,6 +358,19 @@ export default app.config({
         <html lang={lang ?? "en"} suppressHydrationWarning>
           <head>{head}</head>
           <body className="flex min-h-screen flex-col bg-fd-background text-fd-foreground antialiased">
+            {unreleasedBanner ? (
+              <>
+                <style>{":root { --fd-banner-height: 2.25rem; }"}</style>
+                <div
+                  className={`sticky top-0 z-40 flex h-9 items-center justify-center gap-1.5 whitespace-nowrap px-4 text-center text-[13px] font-medium ${unreleasedBanner.className}`}
+                >
+                  <span>{unreleasedBanner.text}</span>
+                  <a href="https://crow.build" className="underline underline-offset-2">
+                    Stable docs →
+                  </a>
+                </div>
+              </>
+            ) : null}
             {children}
           </body>
         </html>
@@ -317,20 +382,33 @@ export default app.config({
           title: (
             <span className="inline-flex items-center gap-2.5 font-semibold tracking-tight text-fd-foreground">
               <img
-                src={this.withBase("/crow.svg")}
+                src={this.withBase(brand.light)}
                 alt="Crow"
                 width={26}
                 height={26}
                 className="size-[26px] object-contain dark:hidden"
               />
               <img
-                src={this.withBase("/crow-dark.svg")}
+                src={this.withBase(brand.dark)}
                 alt="Crow"
                 width={26}
                 height={26}
                 className="hidden size-[26px] object-contain dark:block"
               />
               <span className="text-[15px] tracking-[-0.02em]">Crow</span>
+              {channelPill ? (
+                <span
+                  className={`whitespace-nowrap rounded-full px-2 py-0.5 text-[11px] font-medium tracking-normal ${channelPill.className}`}
+                >
+                  {channelPill.text}
+                </span>
+              ) : null}
+              <span
+                className={`whitespace-nowrap font-mono text-[11px] font-normal tracking-normal text-fd-muted-foreground${channelPill ? " max-sm:hidden" : ""}`}
+                title={buildTitle}
+              >
+                {buildLabel}
+              </span>
             </span>
           ),
           url: "/",

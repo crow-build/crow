@@ -1,3 +1,4 @@
+import fs from "node:fs";
 import { createRequire } from "node:module";
 import path from "node:path";
 import { defineConfig, type Plugin } from "vite";
@@ -7,6 +8,7 @@ import { fumadocsMdx } from "fumadocs-mdx/vite";
 import { remarkBlockId } from "fumadocs-core/mdx-plugins/remark-block-id";
 import { CROW_SHIKI_THEMES } from "./src/lib/shiki-theme.mjs";
 import { remarkStripHide } from "./src/lib/remark-strip-hide.mjs";
+import { remarkChannelSnippets, snippetRewriterFor } from "./src/lib/remark-channel-snippets.mjs";
 
 const require = createRequire(import.meta.url);
 // Upstream incompatibility: `@fumapress/ai` -> `ai` -> `@ai-sdk/gateway` imports
@@ -17,6 +19,11 @@ const require = createRequire(import.meta.url);
 const vercelOidcBrowserEntry = path.join(
   path.dirname(require.resolve("@vercel/oidc")),
   "index-browser.js",
+);
+
+// scripts/prepare.mjs stamps the build before every dev run and build.
+const buildInfo = JSON.parse(
+  fs.readFileSync(path.join(import.meta.dirname, "src", "generated", "build-info.json"), "utf8"),
 );
 
 const rawBase = (process.env.SITE_BASE || "").trim();
@@ -56,6 +63,7 @@ export default defineConfig({
       globalOptions: {
         mdxOptions: {
           remarkPlugins: [
+            [remarkChannelSnippets, { rewrite: snippetRewriterFor(buildInfo) }],
             remarkStripHide,
             [remarkBlockId, { addDataAttribute: "feedback" }],
           ],

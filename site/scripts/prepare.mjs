@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 
@@ -23,6 +24,14 @@ const brandAssets = [
   'crow-icon-180.png',
   'crow-icon-192.png',
   'crow-icon-512.png',
+  // preview.crow.build and rc.crow.build recolor the crow in the header and tab (see writeBuildInfo).
+  ...['preview', 'rc'].flatMap((variant) => [
+    `favicon-${variant}.svg`,
+    `crow-${variant}.svg`,
+    `crow-${variant}-dark.svg`,
+    `crow-${variant}-icon-32.png`,
+    `crow-${variant}-icon-180.png`,
+  ]),
 ];
 
 for (const file of brandAssets) {
@@ -32,12 +41,55 @@ for (const file of brandAssets) {
   }
 }
 
-// 2. Sync Dokka HTML API reference into public/api/ when available
+// 2. Stamp which build this is, for the header's version label and logo. Channels:
+// - production: crow.build, the released version, the black crow;
+// - rc: rc.crow.build, deployed by rc releases, the rc's version, the blue crow;
+// - preview: preview.crow.build (and any other host), deployed by pushes to main, the commit,
+//   the amber crow (main is past every version).
+// The release jobs set CROW_SITE_VERSION to the tag's version; other builds fall back to
+// gradle.properties, which holds the next release's base version.
+function writeBuildInfo() {
+  const origin = (process.env.SITE_URL || 'https://crow.build').trim().replace(/\/+$/, '');
+  const releaseVersion = (process.env.CROW_SITE_VERSION || '').trim().replace(/^v/, '');
+  const channel =
+    origin === 'https://crow.build'
+      ? 'production'
+      : origin === 'https://rc.crow.build'
+        ? 'rc'
+        : 'preview';
+  const gradleProps = fs.readFileSync(path.join(REPO_ROOT, 'gradle.properties'), 'utf8');
+  const baseVersion = /^crow\.version=(.+)$/m.exec(gradleProps)?.[1]?.trim();
+  if (!baseVersion) throw new Error('gradle.properties has no crow.version');
+  const versionCatalog = fs.readFileSync(path.join(REPO_ROOT, 'gradle', 'libs.versions.toml'), 'utf8');
+  const kotlin = /^kotlin\s*=\s*"([^"]+)"/m.exec(versionCatalog)?.[1];
+  if (!kotlin) throw new Error('gradle/libs.versions.toml has no kotlin version');
+  let commit = (process.env.GITHUB_SHA || '').trim();
+  if (!commit) {
+    try {
+      commit = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: REPO_ROOT, encoding: 'utf8' }).trim();
+    } catch {
+      commit = '';
+    }
+  }
+  const version = releaseVersion || (channel === 'production' ? baseVersion : 'main');
+  const info = { channel, version, baseVersion, kotlin, commit: commit.slice(0, 7), commitFull: commit };
+  const outDir = path.join(SITE_DIR, 'src', 'generated');
+  fs.mkdirSync(outDir, { recursive: true });
+  fs.writeFileSync(path.join(outDir, 'build-info.json'), `${JSON.stringify(info, null, 2)}\n`, 'utf8');
+  console.log(`[prepare] Build info: ${channel} ${version}${info.commit ? ` (${info.commit})` : ''}`);
+  return info;
+}
+
+const buildInfo = writeBuildInfo();
+const marksPrefix = buildInfo.channel === 'production' ? 'crow' : `crow-${buildInfo.channel}`;
+const faviconName = buildInfo.channel === 'production' ? 'favicon.svg' : `favicon-${buildInfo.channel}.svg`;
+
+// 3. Sync Dokka HTML API reference into public/api/ when available
 const dokkaOut = path.join(REPO_ROOT, 'build', 'dokka', 'html');
 const apiOut = path.join(PUBLIC_DIR, 'api');
 const crowDokkaCss = path.join(SITE_DIR, 'dokka', 'crow-dokka.css');
-const crowDarkSvg = path.join(brandDir, 'crow-dark.svg');
-const crowFaviconSvg = path.join(brandDir, 'favicon.svg');
+const crowDarkSvg = path.join(brandDir, `${marksPrefix}-dark.svg`);
+const crowFaviconSvg = path.join(brandDir, faviconName);
 const requireDokka =
   process.env.DOKKA_REQUIRED === '1' || process.env.DOKKA_REQUIRED === 'true';
 
@@ -118,7 +170,7 @@ if (hasBuiltDokka) {
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>Crow API Reference</title>
-  <link rel="icon" href="${basePrefix}/favicon.svg" type="image/svg+xml" />
+  <link rel="icon" href="${basePrefix}/${faviconName}" type="image/svg+xml" />
   <script>
     (function () {
       try {
