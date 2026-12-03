@@ -1,8 +1,8 @@
 package crow.build.android
 
-import crow.build.resolve.CrowLock
 import crow.build.resolve.MavenResolver
 import java.io.File
+import java.util.concurrent.atomic.AtomicLong
 
 /**
  * The D8/R8 that crow-build dexes and shrinks with: the version the AGP of Crow's ship path runs
@@ -22,6 +22,26 @@ public object R8Toolchain {
     internal const val URL: String =
         "https://dl.google.com/dl/android/maven2/com/android/tools/r8/$VERSION/r8-$VERSION.jar"
 
+    private const val PROGRESS_INTERVAL_MS: Long = 350L
+
+    /**
+     * Returns `true` when the verified R8 jar is already present locally in [cacheDir] or
+     * [sharedCacheDir] so callers know whether fetching it will hit the network.
+     */
+    internal fun isCached(
+        cacheDir: File,
+        sharedCacheDir: File = MavenResolver.defaultCacheDir(),
+        sha256: String = SHA256,
+    ): Boolean {
+        val local = File(cacheDir, "artifacts/$sha256/r8-$VERSION.jar")
+        if (local.isFile) return true
+        if (sharedCacheDir.canonicalFile != cacheDir.canonicalFile) {
+            val shared = File(sharedCacheDir, "artifacts/$sha256/r8-$VERSION.jar")
+            if (shared.isFile) return true
+        }
+        return false
+    }
+
     /**
      * The pinned R8 jar, downloaded once into [cacheDir] and checked against [SHA256]. When it
      * can't be had (offline before the first download), returns [fallback] (the SDK build-tools
@@ -34,13 +54,40 @@ public object R8Toolchain {
         cacheDir: File,
         fallback: File,
         onFallback: (String) -> Unit,
-        url: String,
-        sha256: String,
+        url: String = URL,
+        sha256: String = SHA256,
         sharedCacheDir: File = MavenResolver.defaultCacheDir(),
+        onProgress: (String) -> Unit = {},
     ): File =
         try {
             sharedCopy(sharedCacheDir, cacheDir, sha256)
-                ?: MavenResolver(cacheDir = cacheDir).fetchVerified(url, "r8-$VERSION.jar", sha256)
+                ?: run {
+                    val lastEmitMs = AtomicLong(0L)
+                    MavenResolver(cacheDir = cacheDir)
+                        .fetchVerified(
+                            url = url,
+                            fileName = "r8-$VERSION.jar",
+                            sha256 = sha256,
+                            onDownloadProgress = { downloaded, total ->
+                                val now = System.currentTimeMillis()
+                                val prev = lastEmitMs.get()
+                                if (
+                                    (prev == 0L || now - prev >= PROGRESS_INTERVAL_MS) &&
+                                        lastEmitMs.compareAndSet(prev, now)
+                                ) {
+                                    val dlMb = downloaded / (1024L * 1024L)
+                                    if (total > 0L) {
+                                        val totalMb = maxOf(1L, total / (1024L * 1024L))
+                                        onProgress(
+                                            "Downloading D8/R8 $VERSION ($dlMb / $totalMb MB)…"
+                                        )
+                                    } else {
+                                        onProgress("Downloading D8/R8 $VERSION ($dlMb MB)…")
+                                    }
+                                }
+                            },
+                        )
+                }
         } catch (e: BuildCancelledException) {
             throw e
         } catch (e: Exception) {
@@ -58,6 +105,6 @@ public object R8Toolchain {
     private fun sharedCopy(sharedCacheDir: File, cacheDir: File, sha256: String): File? {
         if (sharedCacheDir.canonicalFile == cacheDir.canonicalFile) return null
         val jar = File(sharedCacheDir, "artifacts/$sha256/r8-$VERSION.jar")
-        return jar.takeIf { it.isFile && CrowLock.sha256Hex(it).equals(sha256, ignoreCase = true) }
+        return jar.takeIf { MavenResolver.isFileVerified(it, sha256) }
     }
 }

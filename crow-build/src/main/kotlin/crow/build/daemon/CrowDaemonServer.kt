@@ -127,7 +127,8 @@ public class CrowDaemonServer(private val config: CrowDaemonConfig = CrowDaemonC
         AndroidBuildPipeline(k2Compiler).apply { graphCache = resolvedGraphCache }
     private val testRunner = TestRunner(k2Compiler).apply { graphCache = resolvedGraphCache }
     private val previewRunner = PreviewRunner(k2Compiler).apply { graphCache = resolvedGraphCache }
-    private val hotReloadService = Tier2HotReloadService()
+    private val hotReloadService =
+        Tier2HotReloadService().apply { graphCache = resolvedGraphCache }
 
     /** Internal test seams for `live/dev` session tests (null in production). */
     internal var devRunOnDeviceOverride:
@@ -1970,7 +1971,12 @@ public class CrowDaemonServer(private val config: CrowDaemonConfig = CrowDaemonC
             forwardToDevAgent(sdk, port, appId, resolvedDevice, emitLog)
         }
         val reloadOptions =
-            Tier2HotReloadOptions(host = host, port = port, androidSdkDir = sdk?.sdkDir)
+            Tier2HotReloadOptions(
+                host = host,
+                port = port,
+                androidSdkDir = sdk?.sdkDir,
+                cacheDir = File(config.crowHome, "cache"),
+            )
         val warmStartNs = System.nanoTime()
         emitProgress(
             BuildProgressEvent(
@@ -2456,6 +2462,7 @@ public class CrowDaemonServer(private val config: CrowDaemonConfig = CrowDaemonC
                             port = port,
                             minSdk = minSdk,
                             androidSdkDir = sdkDir,
+                            cacheDir = File(config.crowHome, "cache"),
                         ),
                 )
             }

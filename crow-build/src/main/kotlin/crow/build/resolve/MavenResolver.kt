@@ -24,13 +24,19 @@ import java.nio.file.AtomicMoveNotSupportedException
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
 import java.nio.file.StandardOpenOption
+import java.nio.file.attribute.BasicFileAttributes
 import java.time.Duration
+import java.util.concurrent.Callable
 import java.util.concurrent.CompletionStage
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ExecutionException
 import java.util.concurrent.Flow
+import java.util.concurrent.Future
+import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.TimeoutException
+import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicReference
 import javax.xml.parsers.DocumentBuilderFactory
@@ -141,11 +147,7 @@ public class DependencyResolutionException(message: String, cause: Throwable? = 
 public class MavenResolver(
     public val cacheDir: File = defaultCacheDir(),
     public val mavenLocalDir: File = File(System.getProperty("user.home"), ".m2/repository"),
-    private val httpClient: HttpClient =
-        HttpClient.newBuilder()
-            .connectTimeout(Duration.ofSeconds(15))
-            .followRedirects(HttpClient.Redirect.NORMAL)
-            .build(),
+    private val httpClient: HttpClient = defaultHttpClient,
 ) {
     /**
      * How long a response body may go without a single new byte before the download fails.
@@ -163,10 +165,27 @@ public class MavenResolver(
     internal var retryDelays: List<Duration> = listOf(Duration.ofSeconds(1), Duration.ofSeconds(4))
 
     /**
-     * How long a negative HTTP 404/410 metadata lookup stays cached on disk so repeated cold
-     * resolutions don't re-query absent `.module` files or non-matching repositories.
+     * How long a negative HTTP 404/410 metadata lookup stays cached in memory and on disk so
+     * repeated cold resolutions don't re-query absent `.module` files or non-matching repositories.
      */
     internal var negativeCacheTtl: Duration = Duration.ofHours(24)
+
+    /**
+     * Racy-clean window for mutable local `file:` (`mavenLocal`) artifacts: a file modified within
+     * this window is always re-hashed to catch same-tick republishes with identical size/mtime;
+     * older unchanged files reuse the in-memory `(path, size, mtimeNanos, fileKey)` verification
+     * memo.
+     */
+    internal var racyCleanWindowMs: Long = DEFAULT_RACY_CLEAN_WINDOW_MS
+
+    /**
+     * Number of on-disk SHA-256 computations performed by this resolver instance (used by tests to
+     * assert zero redundant re-hashing on warm lock runs).
+     */
+    internal val hashComputations = AtomicInteger(0)
+
+    /** Maximum concurrent metadata/artifact fetches (tests may lower or verify concurrency). */
+    internal var maxConcurrentFetches: Int = MAX_CONCURRENT_FETCHES
 
     /**
      * Pauses after an HTTP 429 (rate limited), used before [retryDelays]: Maven Central throttles
@@ -304,6 +323,8 @@ public class MavenResolver(
                 localProjects = localProjects,
                 rootRequests = fastPathRequests,
                 allowDownload = true,
+                strictVerify = true,
+                onProgress = onProgress,
             )
                 ?: throw DependencyResolutionException(
                     "crow.lock is missing one or more required artifacts for variant '${query.variantKey}' (--locked mode). " +
@@ -311,9 +332,15 @@ public class MavenResolver(
                 )
         }
 
-        // Fast path: warm lockfile with matching manifestHash & all reachable artifacts cached
-        // locally. Runs BEFORE BOM lookup so warm builds/tests never touch remote BOM metadata.
-        if (existingLock != null && existingLock.manifestHash == manifest.manifestHash()) {
+        // Fast path: warm lockfile with matching manifestHash & repositories & all reachable
+        // artifacts cached locally. Runs BEFORE BOM lookup so warm builds/tests never touch remote
+        // BOM metadata.
+        val expectedRepoUrls = manifest.repositories.map { it.url }
+        if (
+            existingLock != null &&
+                existingLock.manifestHash == manifest.manifestHash() &&
+                existingLock.repositories == expectedRepoUrls
+        ) {
             val fast =
                 tryResolveFromLock(
                     lock = existingLock,
@@ -321,20 +348,29 @@ public class MavenResolver(
                     localProjects = localProjects,
                     rootRequests = fastPathRequests,
                     allowDownload = false,
+                    strictVerify = false,
+                    onProgress = onProgress,
                 )
             if (fast != null) return fast
         }
 
         val resolveStartNs = System.nanoTime()
+        val progressLock = Any()
         var lastProgressNs = 0L
         fun maybeEmitProgress(message: String) {
-            val now = System.nanoTime()
-            val sinceStartMs = (now - resolveStartNs) / 1_000_000L
-            if (sinceStartMs < PROGRESS_INITIAL_DELAY_MS) return
-            val sinceLastMs = (now - lastProgressNs) / 1_000_000L
-            if (lastProgressNs != 0L && sinceLastMs < PROGRESS_INTERVAL_MS) return
-            lastProgressNs = now
-            onProgress(message)
+            val emit =
+                synchronized(progressLock) {
+                    val now = System.nanoTime()
+                    val sinceStartMs = (now - resolveStartNs) / 1_000_000L
+                    if (sinceStartMs < PROGRESS_INITIAL_DELAY_MS) return@synchronized false
+                    val sinceLastMs = (now - lastProgressNs) / 1_000_000L
+                    if (lastProgressNs != 0L && sinceLastMs < PROGRESS_INTERVAL_MS) {
+                        return@synchronized false
+                    }
+                    lastProgressNs = now
+                    true
+                }
+            if (emit) onProgress(message)
         }
 
         val rootRequests = ArrayList<ModuleDep>()
@@ -432,53 +468,102 @@ public class MavenResolver(
         var resolvedMetaCount = 0
         while (queue.isNotEmpty()) {
             BuildCancellation.checkCancelled()
-            val cur = queue.removeFirst()
-            val ga = "${cur.group}:${cur.artifact}"
-            val activeVersion = selectedVersion[ga] ?: continue
-            val gav = "$ga:$activeVersion"
-            if (!visitedGav.add(gav)) continue
+            // Drain a wave of distinct unvisited GAVs to fetch metadata concurrently, then process
+            // results in exact queue order so highest-version mediation and diamond exclude
+            // intersection remain deterministic.
+            val wave = ArrayList<Triple<ModuleDep, String, String>>()
+            val waveGavs = HashSet<String>()
+            val waveLimit = maxConcurrentFetches.coerceAtLeast(1)
+            while (queue.isNotEmpty() && wave.size < waveLimit) {
+                val cur = queue.removeFirst()
+                val ga = "${cur.group}:${cur.artifact}"
+                val activeVersion = selectedVersion[ga] ?: continue
+                val gav = "$ga:$activeVersion"
+                if (gav in visitedGav || !waveGavs.add(gav)) continue
+                wave += Triple(cur, ga, gav)
+            }
+            if (wave.isEmpty()) continue
 
-            maybeEmitProgress(
-                "Resolving dependencies ($resolvedMetaCount resolved, ${queue.size + 1} remaining: ${cur.artifact})"
-            )
-            val meta =
-                metadataByGav[gav]
-                    ?: resolveMetadata(
-                            group = cur.group,
-                            artifact = cur.artifact,
-                            version = activeVersion,
-                            repositories = manifest.repositories,
-                            query = query,
-                            projectDir = projectDir,
+            val toFetch = wave.filter { (_, _, gav) -> gav !in metadataByGav }
+            if (toFetch.size == 1) {
+                val (cur, _, gav) = toFetch[0]
+                val activeVersion = gav.substringAfterLast(':')
+                maybeEmitProgress(
+                    "Resolving dependencies ($resolvedMetaCount resolved, ${queue.size + 1} remaining: ${cur.artifact})"
+                )
+                metadataByGav[gav] =
+                    resolveMetadata(
+                        group = cur.group,
+                        artifact = cur.artifact,
+                        version = activeVersion,
+                        repositories = manifest.repositories,
+                        query = query,
+                        projectDir = projectDir,
+                    )
+            } else if (toFetch.size > 1) {
+                val waveDone = AtomicInteger(0)
+                val baseResolved = resolvedMetaCount
+                val totalRemaining = queue.size + wave.size
+                maybeEmitProgress(
+                    "Resolving dependencies ($baseResolved resolved, $totalRemaining remaining: ${toFetch.first().first.artifact})"
+                )
+                val fetched =
+                    fetchInParallel(toFetch) { (cur, _, gav) ->
+                        val activeVersion = gav.substringAfterLast(':')
+                        val meta =
+                            resolveMetadata(
+                                group = cur.group,
+                                artifact = cur.artifact,
+                                version = activeVersion,
+                                repositories = manifest.repositories,
+                                query = query,
+                                projectDir = projectDir,
+                            )
+                        val doneInWave = waveDone.incrementAndGet()
+                        maybeEmitProgress(
+                            "Resolving dependencies (${baseResolved + doneInWave} resolved, ${(totalRemaining - doneInWave).coerceAtLeast(0)} remaining: ${cur.artifact})"
                         )
-                        .also { metadataByGav[gav] = it }
-            resolvedMetaCount++
-            if (meta.bomConstraints.isNotEmpty()) {
-                var addedConstraint = false
-                for ((k, v) in meta.bomConstraints) {
-                    if (bomMap.putIfAbsent(k, v) == null) {
-                        addedConstraint = true
+                        gav to meta
                     }
-                }
-                if (addedConstraint && pendingUnversioned.isNotEmpty()) {
-                    val ready = ArrayList<Pair<ModuleDep, Set<String>>>()
-                    val iter = pendingUnversioned.iterator()
-                    while (iter.hasNext()) {
-                        val item = iter.next()
-                        val pendingGa = "${item.first.group}:${item.first.artifact}"
-                        if (pendingGa in bomMap) {
-                            iter.remove()
-                            ready += item
-                        }
-                    }
-                    for ((pendingDep, pendingExcludes) in ready) {
-                        enqueue(pendingDep, pendingExcludes)
-                    }
+                for ((gav, meta) in fetched) {
+                    metadataByGav[gav] = meta
                 }
             }
-            val childExcludes = excludesByGa[ga].orEmpty()
-            for (child in meta.dependencies) {
-                enqueue(child, childExcludes)
+
+            for ((_, ga, gav) in wave) {
+                // An earlier item in this wave may have upgraded this GA to a newer version; skip
+                // the superseded version now and resolve the upgraded version in the next wave.
+                if (selectedVersion[ga] != gav.substringAfterLast(':')) continue
+                if (!visitedGav.add(gav)) continue
+                val meta = metadataByGav[gav] ?: continue
+                resolvedMetaCount++
+                if (meta.bomConstraints.isNotEmpty()) {
+                    var addedConstraint = false
+                    for ((k, v) in meta.bomConstraints) {
+                        if (bomMap.putIfAbsent(k, v) == null) {
+                            addedConstraint = true
+                        }
+                    }
+                    if (addedConstraint && pendingUnversioned.isNotEmpty()) {
+                        val ready = ArrayList<Pair<ModuleDep, Set<String>>>()
+                        val iter = pendingUnversioned.iterator()
+                        while (iter.hasNext()) {
+                            val item = iter.next()
+                            val pendingGa = "${item.first.group}:${item.first.artifact}"
+                            if (pendingGa in bomMap) {
+                                iter.remove()
+                                ready += item
+                            }
+                        }
+                        for ((pendingDep, pendingExcludes) in ready) {
+                            enqueue(pendingDep, pendingExcludes)
+                        }
+                    }
+                }
+                val childExcludes = excludesByGa[ga].orEmpty()
+                for (child in meta.dependencies) {
+                    enqueue(child, childExcludes)
+                }
             }
         }
 
@@ -526,54 +611,178 @@ public class MavenResolver(
         val lockedShaByRemoteUrl = HashMap<String, String>()
         existingLock?.artifacts?.values?.forEach { art ->
             for (v in art.variants.values) {
-                if (!v.url.startsWith("file:")) lockedShaByRemoteUrl[v.url] = v.sha256
+                if (v.url.isNotEmpty() && v.sha256.isNotEmpty() && !v.url.startsWith("file:")) {
+                    lockedShaByRemoteUrl[v.url] = v.sha256
+                }
             }
         }
 
+        // Flattens transitive edges across POM-only / artifactless nodes (e.g. POM aggregators or
+        // platform BOMs) with cycle detection and diamond exclude intersection so transitive
+        // concrete children are never dropped on subsequent warm lock runs while platform BOMs with
+        // no dependencies cleanly vanish.
+        fun collectConcreteDepGavs(startGa: String): List<String> {
+            val startVer = selectedVersion[startGa] ?: return emptyList()
+            val startMeta = metadataByGav["$startGa:$startVer"] ?: return emptyList()
+            val startExcl = excludesByGa[startGa].orEmpty()
+            val concrete = LinkedHashSet<String>()
+            val activeStack = HashSet<String>()
+            val seenExcludesByArtifactless = HashMap<String, MutableSet<String>>()
+
+            fun walk(deps: List<ModuleDep>, inheritedExcludes: Set<String>) {
+                for (d in deps) {
+                    if (isExcluded(d.group, d.artifact, inheritedExcludes)) continue
+                    val dga = "${d.group}:${d.artifact}"
+                    if (dga !in reachableGa) continue
+                    val dv = selectedVersion[dga] ?: continue
+                    val dMeta = metadataByGav["$dga:$dv"] ?: continue
+                    if (dMeta.artifactUrl != null) {
+                        concrete += "$dga:$dv"
+                    } else {
+                        if (dga in activeStack) continue
+                        val childExcl =
+                            if (d.excludes.isEmpty()) {
+                                inheritedExcludes
+                            } else {
+                                HashSet<String>(inheritedExcludes.size + d.excludes.size).apply {
+                                    addAll(inheritedExcludes)
+                                    addAll(d.excludes)
+                                }
+                            }
+                        val prevExcl = seenExcludesByArtifactless[dga]
+                        if (prevExcl != null) {
+                            if (!prevExcl.retainAll(childExcl)) continue
+                        } else {
+                            seenExcludesByArtifactless[dga] = HashSet(childExcl)
+                        }
+                        activeStack.add(dga)
+                        walk(dMeta.dependencies, seenExcludesByArtifactless.getValue(dga))
+                        activeStack.remove(dga)
+                    }
+                }
+            }
+
+            walk(startMeta.dependencies, startExcl)
+            return concrete.sorted()
+        }
+
+        val rootGaSet = rootRequests.mapTo(HashSet()) { "${it.group}:${it.artifact}" }
         val sortedReachable = reachableGa.sorted()
-        var downloadedArtifacts = 0
+
+        data class ArtifactDownloadPlan(
+            val ga: String,
+            val group: String,
+            val artifact: String,
+            val version: String,
+            val gav: String,
+            val meta: ParsedMetadata,
+            val url: String,
+            val fileName: String,
+        )
+
+        val downloadPlans = ArrayList<ArtifactDownloadPlan>()
+        val cachedMaterialized = HashMap<String, Triple<File, String, UnpackedAar?>>()
+        val needsNetworkOrLocalFetch = ArrayList<ArtifactDownloadPlan>()
         for (ga in sortedReachable) {
             val version = selectedVersion.getValue(ga)
             val gav = "$ga:$version"
             val meta = metadataByGav[gav] ?: continue
-            val (group, artifact) = splitGa(ga)
             val url = meta.artifactUrl ?: continue
+            val (group, artifact) = splitGa(ga)
             val fileName = meta.artifactFileName ?: "$artifact-$version.${meta.packaging}"
-
-            maybeEmitProgress(
-                "Fetching dependencies (${downloadedArtifacts + 1}/${sortedReachable.size}: $artifact)"
-            )
-            val (localFile, sha256) =
-                cachedRemoteArtifact(url, fileName, lockedShaByRemoteUrl[url])
-                    ?: fetchArtifactFile(url, fileName, expectedSha256 = null)
-            downloadedArtifacts++
-            val unpacked =
-                if (
-                    meta.packaging.equals("aar", ignoreCase = true) ||
-                        localFile.extension.equals("aar", ignoreCase = true)
-                ) {
-                    AarUnpacker.unpack(gav, localFile, sha256, cacheDir)
-                } else {
-                    null
-                }
-
-            val excl = excludesByGa[ga].orEmpty()
-            val depGavs =
-                meta.dependencies
-                    .mapNotNull { d ->
-                        if (isExcluded(d.group, d.artifact, excl)) return@mapNotNull null
-                        val dga = "${d.group}:${d.artifact}"
-                        if (dga !in reachableGa) return@mapNotNull null
-                        val dv = selectedVersion[dga] ?: return@mapNotNull null
-                        // A platform (BOM) dependency, such as kotlinx-coroutines-core's
-                        // kotlinx-coroutines-bom, has no artifact and so no crow.lock entry; an
-                        // edge to it
-                        // would make every later fast-path lookup miss.
-                        if (metadataByGav["$dga:$dv"]?.artifactUrl == null) return@mapNotNull null
-                        "$dga:$dv"
+            val plan = ArtifactDownloadPlan(ga, group, artifact, version, gav, meta, url, fileName)
+            downloadPlans += plan
+            val cached = cachedRemoteArtifact(url, fileName, lockedShaByRemoteUrl[url])
+            if (cached != null) {
+                val (localFile, sha256) = cached
+                val unpacked =
+                    if (
+                        meta.packaging.equals("aar", ignoreCase = true) ||
+                            localFile.extension.equals("aar", ignoreCase = true)
+                    ) {
+                        AarUnpacker.unpack(gav, localFile, sha256, cacheDir)
+                    } else {
+                        null
                     }
-                    .distinct()
-                    .sorted()
+                cachedMaterialized[ga] = Triple(localFile, sha256, unpacked)
+            } else {
+                needsNetworkOrLocalFetch += plan
+            }
+        }
+
+        if (needsNetworkOrLocalFetch.isNotEmpty()) {
+            val totalToFetch = needsNetworkOrLocalFetch.size
+            val completedCount = AtomicInteger(0)
+            fun materialize(plan: ArtifactDownloadPlan): Pair<String, Triple<File, String, UnpackedAar?>> {
+                val (localFile, sha256) =
+                    fetchArtifactFile(
+                        url = plan.url,
+                        fileName = plan.fileName,
+                        expectedSha256 = null,
+                        onDownloadProgress = { downloaded, total ->
+                            val dlMb = downloaded / (1024L * 1024L)
+                            if (total >= 2L * 1024L * 1024L) {
+                                val totalMb = maxOf(1L, total / (1024L * 1024L))
+                                maybeEmitProgress("Downloading ${plan.artifact} ($dlMb / $totalMb MB)…")
+                            }
+                        },
+                    )
+                val unpacked =
+                    if (
+                        plan.meta.packaging.equals("aar", ignoreCase = true) ||
+                            localFile.extension.equals("aar", ignoreCase = true)
+                    ) {
+                        AarUnpacker.unpack(plan.gav, localFile, sha256, cacheDir)
+                    } else {
+                        null
+                    }
+                val done = completedCount.incrementAndGet()
+                maybeEmitProgress("Fetching dependencies ($done/$totalToFetch: ${plan.artifact})")
+                return plan.ga to Triple(localFile, sha256, unpacked)
+            }
+
+            if (needsNetworkOrLocalFetch.size == 1) {
+                val p = needsNetworkOrLocalFetch[0]
+                maybeEmitProgress("Fetching dependencies (1/1: ${p.artifact})")
+                val (ga, res) = materialize(p)
+                cachedMaterialized[ga] = res
+            } else {
+                maybeEmitProgress(
+                    "Fetching dependencies (0/$totalToFetch: ${needsNetworkOrLocalFetch.first().artifact})"
+                )
+                for ((ga, res) in fetchInParallel(needsNetworkOrLocalFetch, ::materialize)) {
+                    cachedMaterialized[ga] = res
+                }
+            }
+        }
+
+        for (ga in sortedReachable) {
+            val version = selectedVersion.getValue(ga)
+            val gav = "$ga:$version"
+            val meta = metadataByGav[gav] ?: continue
+            val depGavs = collectConcreteDepGavs(ga)
+            val url = meta.artifactUrl
+            if (url == null) {
+                // Direct root POM-only / artifactless aggregators must be recorded in crow.lock so
+                // subsequent warm fast-path and --locked resolutions find the root and traverse to
+                // its flattened concrete children without emitting a fake binary artifact.
+                if (ga in rootGaSet) {
+                    val prevVariants =
+                        lockedArtifacts[gav]?.variants?.toMutableMap() ?: LinkedHashMap()
+                    prevVariants[query.variantKey] =
+                        LockedVariant(
+                            url = "",
+                            sha256 = "",
+                            packaging = "pom",
+                            dependencies = depGavs,
+                        )
+                    lockedArtifacts[gav] =
+                        LockedArtifact(metadata = meta.kind, variants = prevVariants)
+                }
+                continue
+            }
+            val (group, artifact) = splitGa(ga)
+            val (localFile, sha256, unpacked) = cachedMaterialized.getValue(ga)
 
             resolvedArtifacts +=
                 ResolvedArtifact(
@@ -627,6 +836,8 @@ public class MavenResolver(
         localProjects: List<File>,
         rootRequests: List<ModuleDep>,
         allowDownload: Boolean,
+        strictVerify: Boolean = false,
+        onProgress: (String) -> Unit = {},
     ): ResolvedGraph? {
         if (rootRequests.isEmpty()) {
             return ResolvedGraph(
@@ -683,10 +894,36 @@ public class MavenResolver(
             }
         }
 
-        val resolved = ArrayList<ResolvedArtifact>(reachableGavs.size)
+        data class LockedMaterializePlan(
+            val gav: String,
+            val group: String,
+            val artifact: String,
+            val version: String,
+            val art: LockedArtifact,
+            val variant: LockedVariant,
+            val safeSha: String,
+            val fileName: String,
+            val cached: File,
+        )
+
+        val plans = ArrayList<LockedMaterializePlan>(reachableGavs.size)
+        val cachedFiles = HashMap<String, File>()
+        val toDownload = ArrayList<LockedMaterializePlan>()
+
         for (gav in reachableGavs.sorted()) {
             val art = lock.artifacts.getValue(gav)
             val variant = art.variants[query.variantKey] ?: return null
+            // Direct root POM-only / artifactless aggregator: used to traverse to its concrete
+            // transitive children above, but produces no binary artifact itself.
+            if (
+                variant.packaging.equals("pom", ignoreCase = true) &&
+                    variant.url.isEmpty() &&
+                    variant.sha256.isEmpty()
+            ) {
+                continue
+            }
+            val parts = gav.split(':')
+            if (parts.size != 3) return null
             val safeSha = validateSha256(variant.sha256)
             val fileName = validateCacheFileName(variant.url.substringAfterLast('/'))
             val cached = File(cacheDir, "artifacts/$safeSha/$fileName")
@@ -694,39 +931,85 @@ public class MavenResolver(
             // bytes at the same URL: fall back to full resolution rather than serve the stale copy.
             if (variant.url.startsWith("file:")) {
                 val source = fileFromFileUrl(variant.url)
-                if (
-                    !source.isFile || !CrowLock.sha256Hex(source).equals(safeSha, ignoreCase = true)
-                )
-                    return null
-            }
-            val localFile =
-                if (cached.isFile) {
-                    verifyCachedArtifactOrThrow(cached, safeSha, "$gav ($fileName)")
-                    cached
-                } else if (allowDownload) {
-                    fetchArtifactFile(variant.url, fileName, expectedSha256 = safeSha).first
-                } else {
+                if (!source.isFile || !isLocalSourceVerified(source, safeSha, strictVerify)) {
                     return null
                 }
-            val parts = gav.split(':')
-            if (parts.size != 3) return null
+            }
+            val plan =
+                LockedMaterializePlan(
+                    gav = gav,
+                    group = parts[0],
+                    artifact = parts[1],
+                    version = parts[2],
+                    art = art,
+                    variant = variant,
+                    safeSha = safeSha,
+                    fileName = fileName,
+                    cached = cached,
+                )
+            plans += plan
+            if (cached.isFile) {
+                verifyCachedArtifactOrThrow(
+                    cached = cached,
+                    expectedSha = safeSha,
+                    label = "$gav ($fileName)",
+                    forceHash = strictVerify,
+                )
+                cachedFiles[gav] = cached
+            } else if (allowDownload) {
+                toDownload += plan
+            } else {
+                return null
+            }
+        }
+
+        if (toDownload.isNotEmpty()) {
+            val total = toDownload.size
+            val doneCount = AtomicInteger(0)
+            fun fetchOne(p: LockedMaterializePlan): Pair<String, File> {
+                val file =
+                    fetchArtifactFile(
+                            url = p.variant.url,
+                            fileName = p.fileName,
+                            expectedSha256 = p.safeSha,
+                        )
+                        .first
+                val done = doneCount.incrementAndGet()
+                if (total > 1) {
+                    onProgress("Fetching locked dependencies ($done/$total: ${p.artifact})")
+                }
+                return p.gav to file
+            }
+            if (toDownload.size == 1) {
+                val (gav, file) = fetchOne(toDownload[0])
+                cachedFiles[gav] = file
+            } else {
+                for ((gav, file) in fetchInParallel(toDownload, ::fetchOne)) {
+                    cachedFiles[gav] = file
+                }
+            }
+        }
+
+        val resolved = ArrayList<ResolvedArtifact>(plans.size)
+        for (p in plans) {
+            val localFile = cachedFiles.getValue(p.gav)
             val unpacked =
-                if (variant.packaging.equals("aar", ignoreCase = true)) {
-                    AarUnpacker.unpack(gav, localFile, safeSha, cacheDir)
+                if (p.variant.packaging.equals("aar", ignoreCase = true)) {
+                    AarUnpacker.unpack(p.gav, localFile, p.safeSha, cacheDir)
                 } else {
                     null
                 }
             resolved +=
                 ResolvedArtifact(
-                    group = parts[0],
-                    artifact = parts[1],
-                    version = parts[2],
-                    packaging = variant.packaging,
-                    url = variant.url,
-                    sha256 = safeSha,
+                    group = p.group,
+                    artifact = p.artifact,
+                    version = p.version,
+                    packaging = p.variant.packaging,
+                    url = p.variant.url,
+                    sha256 = p.safeSha,
                     localFile = localFile,
-                    metadataKind = art.metadata,
-                    dependencies = variant.dependencies,
+                    metadataKind = p.art.metadata,
+                    dependencies = p.variant.dependencies,
                     unpackedAar = unpacked,
                 )
         }
@@ -746,10 +1029,11 @@ public class MavenResolver(
         val nextVisited = visitedPoms + bomGav
         val out = LinkedHashMap<String, String>()
         val relBase = mavenRelativeBase(group, artifact, version)
+        val orderedRepos = orderRepositoriesForGroup(repositories, group)
         // 1. Try .module dependencyConstraints first
         val modFetch =
             fetchFirstBytes(
-                repositories,
+                orderedRepos,
                 "$relBase/$artifact-$version.module",
                 projectDir,
                 required = false,
@@ -778,7 +1062,7 @@ public class MavenResolver(
             if (out.isNotEmpty()) return out
         }
         // 2. Fall back to .pom dependencyManagement
-        val pomFetch = fetchFirstBytes(repositories, "$relBase/$artifact-$version.pom", projectDir)
+        val pomFetch = fetchFirstBytes(orderedRepos, "$relBase/$artifact-$version.pom", projectDir)
         if (pomFetch != null) {
             val pom =
                 parsePom(pomFetch.second.decodeToString(), repositories, nextVisited, projectDir)
@@ -802,11 +1086,12 @@ public class MavenResolver(
             )
         }
         val relBase = mavenRelativeBase(group, artifact, version)
+        val orderedRepos = orderRepositoriesForGroup(repositories, group)
 
         // 1. Try Gradle Module Metadata (.module JSON v1.1) first.
         val modFetch =
             fetchFirstBytes(
-                repositories,
+                orderedRepos,
                 "$relBase/$artifact-$version.module",
                 projectDir,
                 required = false,
@@ -855,7 +1140,7 @@ public class MavenResolver(
 
         // 2. Fallback to Maven POM (.pom XML).
         val pomFetch =
-            fetchFirstBytes(repositories, "$relBase/$artifact-$version.pom", projectDir)
+            fetchFirstBytes(orderedRepos, "$relBase/$artifact-$version.pom", projectDir)
                 ?: throw DependencyResolutionException(
                     "Could not find $group:$artifact:$version (.module or .pom) in repositories: ${repositories.joinToString { it.url }}"
                 )
@@ -1065,7 +1350,12 @@ public class MavenResolver(
                 val parentGav = "$pg:$pa:$pv"
                 if (parentGav !in nextVisited && nextVisited.size < 32) {
                     val parentRel = "${mavenRelativeBase(pg, pa, pv)}/$pa-$pv.pom"
-                    val parentFetch = fetchFirstBytes(repositories, parentRel, projectDir)
+                    val parentFetch =
+                        fetchFirstBytes(
+                            orderRepositoriesForGroup(repositories, pg),
+                            parentRel,
+                            projectDir,
+                        )
                     if (parentFetch != null) {
                         val parentParsed =
                             parsePom(
@@ -1182,6 +1472,140 @@ public class MavenResolver(
         )
     }
 
+    private data class AbsentMarker(val memKey: String, val diskFile: File)
+
+    /**
+     * Reorders ONLY known public repositories relative to each other to avoid guaranteed 404 probes
+     * while preserving custom/local repositories in their exact declared order and keeping every
+     * repository as fallback:
+     * - For `androidx.*` and `com.android.*`, tries Google Maven before Maven Central (Maven
+     *   Central does not host AndroidX/Android tools).
+     * - For non-`build.crow` groups, tries Maven Central / Google Maven before `maven.crow.build`
+     *   (which only hosts Crow pre-releases).
+     */
+    internal fun orderRepositoriesForGroup(
+        repositories: List<RepositorySpec>,
+        group: String,
+    ): List<RepositorySpec> {
+        if (repositories.size <= 1) return repositories
+        var ordered = repositories
+
+        val isGoogleOnlyGroup =
+            group == "androidx" ||
+                group.startsWith("androidx.") ||
+                group == "com.android" ||
+                group.startsWith("com.android.")
+        if (isGoogleOnlyGroup) {
+            val centralIdx =
+                ordered.indexOfFirst {
+                    it.url.trimEnd('/').equals(RepositorySpec.MAVEN_CENTRAL.url, ignoreCase = true)
+                }
+            val googleIdx =
+                ordered.indexOfFirst {
+                    it.url.trimEnd('/').equals(RepositorySpec.GOOGLE.url, ignoreCase = true)
+                }
+            if (centralIdx >= 0 && googleIdx > centralIdx) {
+                val copy = ArrayList(ordered)
+                val tmp = copy[centralIdx]
+                copy[centralIdx] = copy[googleIdx]
+                copy[googleIdx] = tmp
+                ordered = copy
+            }
+        }
+
+        val isCrowGroup = group == "build.crow" || group.startsWith("build.crow.")
+        if (!isCrowGroup) {
+            val crowIdx =
+                ordered.indexOfFirst {
+                    it.url.trimEnd('/').equals(CROW_MAVEN_URL, ignoreCase = true)
+                }
+            if (crowIdx >= 0) {
+                val lastPublicIdx =
+                    ordered.indexOfLast {
+                        val u = it.url.trimEnd('/')
+                        u.equals(RepositorySpec.MAVEN_CENTRAL.url, ignoreCase = true) ||
+                            u.equals(RepositorySpec.GOOGLE.url, ignoreCase = true)
+                    }
+                if (lastPublicIdx > crowIdx) {
+                    val copy = ArrayList(ordered)
+                    val crowRepo = copy.removeAt(crowIdx)
+                    copy.add(lastPublicIdx, crowRepo)
+                    ordered = copy
+                }
+            }
+        }
+        return ordered
+    }
+
+    /**
+     * Runs [task] over [items] with bounded concurrency on [fetchExecutor], inheriting the caller's
+     * [BuildCancellation] job and returning results in exact input order. Cancels remaining tasks
+     * promptly if any task throws or the build is cancelled.
+     */
+    private fun <I, O> fetchInParallel(items: List<I>, task: (I) -> O): List<O> {
+        if (items.isEmpty()) return emptyList()
+        if (items.size == 1 || maxConcurrentFetches <= 1) {
+            return items.map(task)
+        }
+        val parentJob = BuildCancellation.currentJob()
+        val futures = ArrayList<Future<O>>(items.size)
+        var firstError: Throwable? = null
+        try {
+            for (item in items) {
+                BuildCancellation.checkCancelled()
+                futures +=
+                    fetchExecutor.submit(
+                        Callable {
+                            BuildCancellation.withInheritedJob(parentJob) {
+                                BuildCancellation.checkCancelled()
+                                task(item)
+                            }
+                        }
+                    )
+            }
+            val results = ArrayList<O>(items.size)
+            for (future in futures) {
+                try {
+                    results += future.get()
+                } catch (e: InterruptedException) {
+                    firstError =
+                        if (BuildCancellation.isCancelled()) {
+                            BuildCancelledException()
+                        } else {
+                            Thread.currentThread().interrupt()
+                            e
+                        }
+                    break
+                } catch (e: ExecutionException) {
+                    val cause = e.cause ?: e
+                    firstError =
+                        if (BuildCancellation.isCancelled()) {
+                            BuildCancelledException()
+                        } else {
+                            cause
+                        }
+                    break
+                } catch (e: java.util.concurrent.CancellationException) {
+                    firstError =
+                        if (BuildCancellation.isCancelled()) {
+                            BuildCancelledException()
+                        } else {
+                            e
+                        }
+                    break
+                }
+            }
+            if (firstError != null) {
+                for (f in futures) f.cancel(true)
+                throw firstError
+            }
+            return results
+        } catch (t: Throwable) {
+            for (f in futures) f.cancel(true)
+            throw t
+        }
+    }
+
     /**
      * The first of [repositories] that has [relativePath], with its bytes, or `null` when none has
      * it. A repository that couldn't answer (a 5xx or 429 after retries, a dropped connection)
@@ -1196,7 +1620,7 @@ public class MavenResolver(
         required: Boolean = true,
     ): Pair<String, ByteArray>? {
         var failure: String? = null
-        val checkedAbsentMarkers = ArrayList<File>()
+        val checkedAbsentMarkers = ArrayList<AbsentMarker>()
         for (repo in repositories) {
             val base = resolveRepoBase(repo, projectDir)
             val bytes =
@@ -1212,11 +1636,12 @@ public class MavenResolver(
             if (bytes != null) return base to bytes
         }
         if (required) {
-            // If a required file (e.g. .pom) was not found in ANY repository, clear the negative
-            // 404 markers for this lookup so publishing or fixing a repo and retrying works right
-            // away without waiting for TTL expiry.
+            // If a required file (e.g. .pom) was not found in ANY repository, clear both in-memory
+            // and on-disk negative 404 markers for this lookup so publishing or fixing a repo and
+            // retrying works right away without waiting for TTL expiry.
             for (marker in checkedAbsentMarkers) {
-                runCatching { marker.delete() }
+                absentUrlCache.remove(marker.memKey)
+                runCatching { marker.diskFile.delete() }
             }
             if (failure != null) {
                 throw DependencyResolutionException(
@@ -1257,7 +1682,7 @@ public class MavenResolver(
     private fun readFromRepo(
         baseUrl: String,
         relativePath: String,
-        absentMarkersOut: MutableList<File>? = null,
+        absentMarkersOut: MutableList<AbsentMarker>? = null,
     ): ByteArray? {
         val fullUrl = joinUrl(baseUrl, relativePath)
         if (fullUrl.startsWith("file:")) {
@@ -1270,12 +1695,26 @@ public class MavenResolver(
         if (metaCacheFile.isFile) return metaCacheFile.readBytes()
 
         val cacheableNegative = !fullUrl.contains("SNAPSHOT", ignoreCase = true)
+        val ttlMs = negativeCacheTtl.toMillis()
+        val memKey = "${cacheDir.canonicalPath}|$fullUrl"
         val absentCacheFile = File(cacheDir, "meta/$cacheKey.404")
-        if (cacheableNegative && absentCacheFile.isFile) {
-            val ageMs = System.currentTimeMillis() - absentCacheFile.lastModified()
-            if (ageMs in 0L until negativeCacheTtl.toMillis()) {
-                absentMarkersOut?.add(absentCacheFile)
-                return null
+        if (cacheableNegative && ttlMs > 0L) {
+            val now = System.currentTimeMillis()
+            val memTs = absentUrlCache[memKey]
+            if (memTs != null) {
+                if ((now - memTs) in 0L until ttlMs) {
+                    absentMarkersOut?.add(AbsentMarker(memKey, absentCacheFile))
+                    return null
+                }
+                absentUrlCache.remove(memKey, memTs)
+            }
+            if (absentCacheFile.isFile) {
+                val diskTs = absentCacheFile.lastModified()
+                if ((now - diskTs) in 0L until ttlMs) {
+                    absentUrlCache[memKey] = diskTs
+                    absentMarkersOut?.add(AbsentMarker(memKey, absentCacheFile))
+                    return null
+                }
             }
         }
 
@@ -1283,13 +1722,15 @@ public class MavenResolver(
         if (resp.statusCode() == 200) {
             val body = resp.body()
             writeBytesAtomically(metaCacheFile, body)
+            absentUrlCache.remove(memKey)
             if (absentCacheFile.isFile) runCatching { absentCacheFile.delete() }
             return body
         }
         if (resp.statusCode() in ABSENT_STATUSES) {
-            if (cacheableNegative && (resp.statusCode() == 404 || resp.statusCode() == 410)) {
+            if (cacheableNegative && ttlMs > 0L && (resp.statusCode() == 404 || resp.statusCode() == 410)) {
+                absentUrlCache[memKey] = System.currentTimeMillis()
                 runCatching { writeBytesAtomically(absentCacheFile, ByteArray(0)) }
-                absentMarkersOut?.add(absentCacheFile)
+                absentMarkersOut?.add(AbsentMarker(memKey, absentCacheFile))
             }
             return null
         }
@@ -1300,8 +1741,12 @@ public class MavenResolver(
      * Downloads [url] into the cache as [fileName] unless it's already there, failing unless its
      * SHA-256 is [sha256]: for pinned tools such as [crow.build.android.R8Toolchain].
      */
-    internal fun fetchVerified(url: String, fileName: String, sha256: String): File =
-        fetchArtifactFile(url, fileName, sha256).first
+    internal fun fetchVerified(
+        url: String,
+        fileName: String,
+        sha256: String,
+        onDownloadProgress: ((downloadedBytes: Long, totalBytes: Long) -> Unit)? = null,
+    ): File = fetchArtifactFile(url, fileName, sha256, onDownloadProgress).first
 
     /**
      * The cached copy of remote [url] pinned to [lockedSha256] by crow.lock, or `null` to download
@@ -1346,51 +1791,96 @@ public class MavenResolver(
         } catch (_: Throwable) {}
     }
 
+    private fun sha256OfFile(file: File): String {
+        hashComputations.incrementAndGet()
+        return CrowLock.sha256Hex(file)
+    }
+
+    private fun sha256OfLocalFile(file: File, forceHash: Boolean): String {
+        val key = file.canonicalPath
+        val stamp = readFileMeta(file)
+        if (!forceHash && stamp != null) {
+            val existing = verifiedCacheFiles[key]
+            val ageMs = System.currentTimeMillis() - stamp.lastModifiedMillis
+            if (
+                existing != null &&
+                    existing.matches(stamp) &&
+                    ageMs >= racyCleanWindowMs
+            ) {
+                return existing.sha256
+            }
+        }
+        val actual = sha256OfFile(file)
+        if (stamp != null) {
+            verifiedCacheFiles[key] =
+                VerifiedFileStamp(stamp.length, stamp.lastModifiedNanos, stamp.fileKey, actual)
+        }
+        return actual
+    }
+
+    private fun isLocalSourceVerified(source: File, expectedSha: String, strictVerify: Boolean): Boolean {
+        val actual = sha256OfLocalFile(source, forceHash = strictVerify)
+        return actual.equals(expectedSha, ignoreCase = true)
+    }
+
     private fun isCachedArtifactVerified(cached: File, expectedSha: String): Boolean {
         val key = cached.canonicalPath
-        val len = cached.length()
-        val mtime = cached.lastModified()
-        val existing = verifiedCacheFiles[key]
-        if (
-            existing != null &&
-                existing.length == len &&
-                existing.lastModified == mtime &&
-                existing.sha256.equals(expectedSha, ignoreCase = true)
-        ) {
-            return true
+        val stamp = readFileMeta(cached)
+        if (stamp != null) {
+            val existing = verifiedCacheFiles[key]
+            if (
+                existing != null &&
+                    existing.matches(stamp) &&
+                    existing.sha256.equals(expectedSha, ignoreCase = true)
+            ) {
+                return true
+            }
         }
-        val actual = CrowLock.sha256Hex(cached)
+        val actual = sha256OfFile(cached)
         if (!actual.equals(expectedSha, ignoreCase = true)) return false
-        verifiedCacheFiles[key] = VerifiedFileStamp(len, mtime, actual)
+        if (stamp != null) {
+            verifiedCacheFiles[key] =
+                VerifiedFileStamp(stamp.length, stamp.lastModifiedNanos, stamp.fileKey, actual)
+        }
         return true
     }
 
-    private fun verifyCachedArtifactOrThrow(cached: File, expectedSha: String, label: String) {
+    private fun verifyCachedArtifactOrThrow(
+        cached: File,
+        expectedSha: String,
+        label: String,
+        forceHash: Boolean = false,
+    ) {
         val key = cached.canonicalPath
-        val len = cached.length()
-        val mtime = cached.lastModified()
-        val existing = verifiedCacheFiles[key]
-        if (
-            existing != null &&
-                existing.length == len &&
-                existing.lastModified == mtime &&
-                existing.sha256.equals(expectedSha, ignoreCase = true)
-        ) {
-            return
+        val stamp = readFileMeta(cached)
+        if (!forceHash && stamp != null) {
+            val existing = verifiedCacheFiles[key]
+            if (
+                existing != null &&
+                    existing.matches(stamp) &&
+                    existing.sha256.equals(expectedSha, ignoreCase = true)
+            ) {
+                return
+            }
         }
-        val actual = CrowLock.sha256Hex(cached)
+        val actual = sha256OfFile(cached)
         if (!actual.equals(expectedSha, ignoreCase = true)) {
+            verifiedCacheFiles.remove(key)
             throw DependencyResolutionException(
                 "Checksum mismatch for cached artifact $label: expected $expectedSha, actual $actual"
             )
         }
-        verifiedCacheFiles[key] = VerifiedFileStamp(len, mtime, actual)
+        if (stamp != null) {
+            verifiedCacheFiles[key] =
+                VerifiedFileStamp(stamp.length, stamp.lastModifiedNanos, stamp.fileKey, actual)
+        }
     }
 
     private fun fetchArtifactFile(
         url: String,
         fileName: String,
         expectedSha256: String?,
+        onDownloadProgress: ((downloadedBytes: Long, totalBytes: Long) -> Unit)? = null,
     ): Pair<File, String> {
         val safeFileName = validateCacheFileName(fileName)
         val normalizedExpected = expectedSha256?.let { validateSha256(it) }
@@ -1405,7 +1895,7 @@ public class MavenResolver(
         if (url.startsWith("file:")) {
             val f = fileFromFileUrl(url)
             if (!f.isFile) throw DependencyResolutionException("Artifact not found at $url")
-            val sha256 = validateSha256(CrowLock.sha256Hex(f))
+            val sha256 = validateSha256(sha256OfLocalFile(f, forceHash = false))
             if (normalizedExpected != null && !sha256.equals(normalizedExpected, ignoreCase = true)) {
                 throw DependencyResolutionException(
                     "Checksum mismatch for downloaded $url: expected $normalizedExpected, actual $sha256"
@@ -1415,8 +1905,7 @@ public class MavenResolver(
             if (!dest.isFile) {
                 copyFileAtomically(f, dest)
             }
-            verifiedCacheFiles[dest.canonicalPath] =
-                VerifiedFileStamp(dest.length(), dest.lastModified(), sha256)
+            recordVerifiedFile(dest, sha256)
             return dest to sha256
         }
 
@@ -1426,16 +1915,22 @@ public class MavenResolver(
         val tmp =
             File(
                 tmpDir,
-                "$safeFileName.dl-${ProcessHandle.current().pid()}-${System.nanoTime()}",
+                "$safeFileName.dl-${ProcessHandle.current().pid()}-${tmpCounter.incrementAndGet()}",
             )
         try {
-            val resp = httpGetToFile(url, tmp, headerTimeout = Duration.ofSeconds(60))
+            val resp =
+                httpGetToFile(
+                    url = url,
+                    targetFile = tmp,
+                    headerTimeout = Duration.ofSeconds(60),
+                    onDownloadProgress = onDownloadProgress,
+                )
             if (resp.statusCode() != 200) {
                 throw DependencyResolutionException(
                     "HTTP ${resp.statusCode()} fetching artifact $url"
                 )
             }
-            val sha256 = validateSha256(CrowLock.sha256Hex(tmp))
+            val sha256 = validateSha256(sha256OfFile(tmp))
             if (normalizedExpected != null && !sha256.equals(normalizedExpected, ignoreCase = true)) {
                 throw DependencyResolutionException(
                     "Checksum mismatch for downloaded $url: expected $normalizedExpected, actual $sha256"
@@ -1448,8 +1943,7 @@ public class MavenResolver(
                 tmp.delete()
             }
             recordCachedUrlSha256(url, sha256)
-            verifiedCacheFiles[dest.canonicalPath] =
-                VerifiedFileStamp(dest.length(), dest.lastModified(), sha256)
+            recordVerifiedFile(dest, sha256)
             return dest to sha256
         } finally {
             if (tmp.exists()) {
@@ -1483,8 +1977,9 @@ public class MavenResolver(
         url: String,
         targetFile: File,
         headerTimeout: Duration,
+        onDownloadProgress: ((downloadedBytes: Long, totalBytes: Long) -> Unit)? = null,
     ): HttpResponse<java.nio.file.Path> =
-        httpGetWithRetry(url, headerTimeout) {
+        httpGetWithRetry(url, headerTimeout, onDownloadProgress) {
             targetFile.parentFile?.mkdirs()
             // Unlink any partial or error body written by an earlier attempt and truncate explicitly
             // because BodySubscribers.ofFile(Path) defaults to CREATE + WRITE without TRUNCATE_EXISTING.
@@ -1500,6 +1995,7 @@ public class MavenResolver(
     private fun <T> httpGetWithRetry(
         url: String,
         headerTimeout: Duration,
+        onDownloadProgress: ((downloadedBytes: Long, totalBytes: Long) -> Unit)? = null,
         subscriberFactory: () -> HttpResponse.BodySubscriber<T>,
     ): HttpResponse<T> {
         var activeUrl = url
@@ -1510,7 +2006,7 @@ public class MavenResolver(
             BuildCancellation.checkCancelled()
             val resp =
                 try {
-                    httpGetOnce(activeUrl, headerTimeout, subscriberFactory)
+                    httpGetOnce(activeUrl, headerTimeout, onDownloadProgress, subscriberFactory)
                 } catch (e: StalledDownloadException) {
                     if (retries >= retryDelays.size) {
                         throw DependencyResolutionException(
@@ -1585,6 +2081,7 @@ public class MavenResolver(
     private fun <T> httpGetOnce(
         url: String,
         headerTimeout: Duration,
+        onDownloadProgress: ((downloadedBytes: Long, totalBytes: Long) -> Unit)? = null,
         subscriberFactory: () -> HttpResponse.BodySubscriber<T>,
     ): HttpResponse<T> {
         BuildCancellation.checkCancelled()
@@ -1599,9 +2096,16 @@ public class MavenResolver(
         val lastProgress = AtomicLong(NO_PROGRESS)
         val bodyRef = AtomicReference<ProgressBody<T>?>(null)
         val future =
-            httpClient.sendAsync(req) { _ ->
+            httpClient.sendAsync(req) { responseInfo ->
                 lastProgress.set(System.nanoTime())
-                ProgressBody(subscriberFactory(), lastProgress).also {
+                val totalBytes =
+                    if (responseInfo.statusCode() == 200) {
+                        responseInfo.headers().firstValueAsLong("content-length").orElse(-1L)
+                    } else {
+                        -1L
+                    }
+                val progressCb = if (responseInfo.statusCode() == 200) onDownloadProgress else null
+                ProgressBody(subscriberFactory(), lastProgress, totalBytes, progressCb).also {
                     bodyRef.set(it)
                 }
             }
@@ -1673,8 +2177,11 @@ public class MavenResolver(
     private class ProgressBody<T>(
         private val inner: HttpResponse.BodySubscriber<T>,
         private val lastProgress: AtomicLong,
+        private val totalBytes: Long = -1L,
+        private val onDownloadProgress: ((downloadedBytes: Long, totalBytes: Long) -> Unit)? = null,
     ) : HttpResponse.BodySubscriber<T> {
         @Volatile private var subscription: Flow.Subscription? = null
+        private var receivedBytes: Long = 0L
 
         fun cancel() {
             subscription?.cancel()
@@ -1689,6 +2196,12 @@ public class MavenResolver(
 
         override fun onNext(item: List<ByteBuffer>) {
             lastProgress.set(System.nanoTime())
+            if (onDownloadProgress != null) {
+                var chunk = 0L
+                for (buf in item) chunk += buf.remaining().toLong()
+                receivedBytes += chunk
+                onDownloadProgress.invoke(receivedBytes, totalBytes)
+            }
             inner.onNext(item)
         }
 
@@ -1703,7 +2216,7 @@ public class MavenResolver(
         val tmp =
             File(
                 parent ?: File("."),
-                "${dest.name}.tmp-${ProcessHandle.current().pid()}-${System.nanoTime()}",
+                "${dest.name}.tmp-${ProcessHandle.current().pid()}-${tmpCounter.incrementAndGet()}",
             )
         try {
             Files.copy(src.toPath(), tmp.toPath(), StandardCopyOption.REPLACE_EXISTING)
@@ -1737,7 +2250,7 @@ public class MavenResolver(
         val tmp =
             File(
                 parent ?: File("."),
-                "${dest.name}.tmp-${ProcessHandle.current().pid()}-${System.nanoTime()}",
+                "${dest.name}.tmp-${ProcessHandle.current().pid()}-${tmpCounter.incrementAndGet()}",
             )
         try {
             tmp.writeBytes(bytes)
@@ -1795,23 +2308,173 @@ public class MavenResolver(
         firstChildElement(parent, name)?.textContent?.trim()?.takeIf { it.isNotEmpty() }
 
     public companion object {
-        private data class VerifiedFileStamp(
+        private data class FileMeta(
             val length: Long,
-            val lastModified: Long,
-            val sha256: String,
+            val lastModifiedNanos: Long,
+            val lastModifiedMillis: Long,
+            val fileKey: Any?,
         )
 
+        private data class VerifiedFileStamp(
+            val length: Long,
+            val lastModifiedNanos: Long,
+            val fileKey: Any?,
+            val sha256: String,
+        ) {
+            fun matches(meta: FileMeta): Boolean =
+                length == meta.length &&
+                    lastModifiedNanos == meta.lastModifiedNanos &&
+                    fileKey == meta.fileKey
+        }
+
         /**
-         * Process-wide verification memo for immutable content-addressed cache files so warm daemon
-         * builds and tests don't re-hash megabytes of unchanged JARs/AARs on every run.
+         * Shared HTTP/2-capable client across daemon builds so TLS handshakes and connections stay
+         * warm instead of spawning a new selector pool per `MavenResolver` instance.
+         */
+        private val defaultHttpClient: HttpClient by lazy {
+            HttpClient.newBuilder()
+                .connectTimeout(Duration.ofSeconds(15))
+                .followRedirects(HttpClient.Redirect.NORMAL)
+                .build()
+        }
+
+        private const val MAX_CONCURRENT_FETCHES: Int = 8
+
+        private val fetchThreadSeq = AtomicInteger(0)
+
+        /**
+         * Bounded daemon worker pool for concurrent Maven metadata and binary artifact fetches;
+         * core threads time out when idle so no idle threads linger.
+         */
+        internal val fetchExecutor: ThreadPoolExecutor by lazy {
+            ThreadPoolExecutor(
+                    MAX_CONCURRENT_FETCHES,
+                    MAX_CONCURRENT_FETCHES,
+                    30L,
+                    TimeUnit.SECONDS,
+                    LinkedBlockingQueue(),
+                ) { r ->
+                    Thread(r, "crow-resolve-${fetchThreadSeq.incrementAndGet()}").apply {
+                        isDaemon = true
+                    }
+                }
+                .apply { allowCoreThreadTimeOut(true) }
+        }
+
+        private val tmpCounter = AtomicLong(0L)
+
+        /**
+         * Process-wide verification memo for immutable content-addressed cache files and racy-clean
+         * local files so warm daemon builds and tests don't re-hash megabytes of unchanged
+         * JARs/AARs on every run.
          */
         private val verifiedCacheFiles = ConcurrentHashMap<String, VerifiedFileStamp>()
 
+        /**
+         * Process-wide in-memory negative 404/410 cache keyed by `"<canonicalCacheDir>|<url>"` to
+         * epoch-ms timestamp, backed by `<cacheDir>/meta/<sha>.404` on disk.
+         */
+        private val absentUrlCache = ConcurrentHashMap<String, Long>()
+
+        private const val DEFAULT_RACY_CLEAN_WINDOW_MS: Long = 2_000L
+
+        private const val CROW_MAVEN_URL: String = "https://maven.crow.build"
+
         /** Wait briefly before streaming intermediate resolution lines so warm runs stay quiet. */
-        private const val PROGRESS_INITIAL_DELAY_MS: Long = 350L
+        private const val PROGRESS_INITIAL_DELAY_MS: Long = 100L
 
         /** Minimum gap between intermediate resolution progress lines. */
         private const val PROGRESS_INTERVAL_MS: Long = 350L
+
+        private fun readFileMeta(file: File): FileMeta? =
+            runCatching {
+                val attrs = Files.readAttributes(file.toPath(), BasicFileAttributes::class.java)
+                val mtime = attrs.lastModifiedTime()
+                val inst = mtime.toInstant()
+                FileMeta(
+                    length = attrs.size(),
+                    lastModifiedNanos = inst.epochSecond * 1_000_000_000L + inst.nano,
+                    lastModifiedMillis = mtime.toMillis(),
+                    fileKey = attrs.fileKey(),
+                )
+            }
+                .getOrNull()
+
+        private fun recordVerifiedFile(file: File, sha256: String) {
+            val meta = readFileMeta(file) ?: return
+            verifiedCacheFiles[file.canonicalPath] =
+                VerifiedFileStamp(meta.length, meta.lastModifiedNanos, meta.fileKey, sha256)
+        }
+
+        /**
+         * Returns the cached SHA-256 of [file] when its `(path, size, mtimeNanos, fileKey)` stamp
+         * matches and is outside the racy-clean window; otherwise hashes [file] and updates the
+         * memo. Used by `InProcessD8` and `R8Toolchain` to avoid re-hashing unchanged JARs on warm
+         * runs.
+         */
+        internal fun cachedSha256Hex(file: File): String {
+            val key = file.canonicalPath
+            val meta = readFileMeta(file)
+            if (meta != null) {
+                val existing = verifiedCacheFiles[key]
+                val ageMs = System.currentTimeMillis() - meta.lastModifiedMillis
+                if (
+                    existing != null &&
+                        existing.matches(meta) &&
+                        ageMs >= DEFAULT_RACY_CLEAN_WINDOW_MS
+                ) {
+                    return existing.sha256
+                }
+            }
+            val actual = CrowLock.sha256Hex(file)
+            if (meta != null) {
+                verifiedCacheFiles[key] =
+                    VerifiedFileStamp(meta.length, meta.lastModifiedNanos, meta.fileKey, actual)
+            }
+            return actual
+        }
+
+        /**
+         * Verifies that [file] matches [expectedSha256], reusing the `(path, size, mtimeNanos,
+         * fileKey)` memo when unchanged.
+         */
+        internal fun isFileVerified(file: File, expectedSha256: String): Boolean {
+            if (!file.isFile) return false
+            val key = file.canonicalPath
+            val meta = readFileMeta(file)
+            if (meta != null) {
+                val existing = verifiedCacheFiles[key]
+                if (
+                    existing != null &&
+                        existing.matches(meta) &&
+                        existing.sha256.equals(expectedSha256, ignoreCase = true)
+                ) {
+                    return true
+                }
+            }
+            val actual = CrowLock.sha256Hex(file)
+            if (!actual.equals(expectedSha256, ignoreCase = true)) return false
+            if (meta != null) {
+                verifiedCacheFiles[key] =
+                    VerifiedFileStamp(meta.length, meta.lastModifiedNanos, meta.fileKey, actual)
+            }
+            return true
+        }
+
+        /** Clears in-memory negative 404 entries (all or for a specific [cacheDir]). */
+        internal fun clearNegativeCache(cacheDir: File? = null) {
+            if (cacheDir == null) {
+                absentUrlCache.clear()
+            } else {
+                val prefix = "${cacheDir.canonicalPath}|"
+                absentUrlCache.keys.removeIf { it.startsWith(prefix) }
+            }
+        }
+
+        /** Clears the in-memory file SHA-256 verification memo (for tests). */
+        internal fun clearVerifiedFileCache() {
+            verifiedCacheFiles.clear()
+        }
 
         /**
          * [httpGet]'s "headers not here yet" marker; never a real [System.nanoTime] reading in
