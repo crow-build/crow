@@ -533,7 +533,7 @@ const DAEMON_SUBCOMMANDS: &[SubcommandSpec] = &[
         name: "logs",
         aliases: &[],
         usage_args: "[--lines <n>]",
-        summary: "Show trailing lines of the daemon log",
+        summary: "Show trailing lines of the daemon log (filtered to -C or current project)",
         args: &[],
         flags: DAEMON_LOGS_FLAGS,
     },
@@ -797,7 +797,7 @@ Install:
         args: &[],
         flags: &[],
         notes: "",
-        examples: &["crow daemon status", "crow daemon logs -n 100"],
+        examples: &["crow daemon status", "crow daemon logs -n 100", "crow daemon logs -C ./my-app"],
     },
     CommandSpec {
         name: "help",

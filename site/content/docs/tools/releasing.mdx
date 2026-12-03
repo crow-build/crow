@@ -93,7 +93,7 @@ crow build --release --minify --locked
 
 ## Font subsetting and backup exclusions
 
-- **Material Symbols font subsetting (`symbols`):** Enabled by default (`symbols.subsetFonts: true`). Both `crow build` and `build.crow.app` scan your Kotlin sources for referenced symbols and strip unused glyphs from the bundled variable font. If your app selects icon names dynamically at runtime, list them in `symbols.keep` in `crow.jsonc`.
+- **Material Symbols font subsetting (`symbols`):** Enabled by default (`symbols.subsetFonts: true`). Both `crow build` and `build.crow.app` scan your Kotlin sources for referenced symbols and strip unused glyphs from the bundled variable font. If your app selects icon names dynamically at runtime, list them in `symbols.keep` in `crow.jsonc` (unrecognized entries emit a build warning with closest Material Symbol suggestions).
 - **Backup exclusions (`android.backup`):** `crow-store`'s `SecretStore` and Crow's encrypted saved-state vault live under `noBackupFilesDir` automatically. Exclude large caches or media folders from cloud backup or device-to-device transfer via `android.backup.exclude` and `android.backup.excludeFromCloud` (see [`crow.jsonc`](/docs/reference/crow-jsonc#androidbackup)).
 
 ## Next

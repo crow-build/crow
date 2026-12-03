@@ -873,6 +873,7 @@ public final class crow/build/resolve/ResolutionQuery {
 public final class crow/build/resolve/ResolutionQuery$Companion {
 	public final fun getAndroidCompile ()Lcrow/build/resolve/ResolutionQuery;
 	public final fun getAndroidRuntime ()Lcrow/build/resolve/ResolutionQuery;
+	public final fun getAndroidTest ()Lcrow/build/resolve/ResolutionQuery;
 }
 
 public final class crow/build/resolve/ResolvedArtifact {

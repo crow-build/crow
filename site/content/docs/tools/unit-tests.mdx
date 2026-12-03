@@ -6,12 +6,12 @@ description: "Write and run fast plain-JVM unit tests for signals, state machine
 Write plain-JVM unit tests for signals, derived values, state holders, schemas, state machines, and repositories, assert zero reactive leaks with `subscriberCount`, and run them in milliseconds with `crow test`.
 
 <Callout type="info">
-**The test runner split:** `crow test` compiles and runs **plain-JVM `@Test` suites** without Gradle. Headless Android UI tests (`crow-ui-test` on Robolectric) require Android resources and run with **Gradle** (`gradle testDebugUnitTest` or `testReleaseUnitTest`). See [UI tests](/docs/tools/ui-tests).
+**The test runner split:** `crow test` compiles and runs **plain-JVM `@Test` suites** without Gradle. Headless Android UI tests (`crow-ui-test` on Robolectric) require Android resources and run with **Gradle** (`gradle testDebugUnitTest` or `testReleaseUnitTest`). If `build.crow:crow-ui-test` or `org.robolectric:robolectric` is listed in `testDependencies`, `crow test` fails fast with a message pointing to Gradle. See [UI tests](/docs/tools/ui-tests).
 </Callout>
 
 ## Running tests with `crow test`
 
-Place unit tests under `src/test/kotlin/`. `crow test` compiles your main sources (including generated `@CrowApp` and route code) and test sources with `crow-compiler`, discovers `@Test` methods (`kotlin.test.Test`, `org.junit.Test`, and `org.junit.jupiter.api.Test`) along with `@Before` / `@After` hooks and `@Ignore` / `@Disabled`, and runs them in an isolated JVM classloader.
+Place unit tests under `src/test/kotlin/`. `crow test` locks `testDependencies` (plus its built-in test runner libraries) in `crow.lock` and caches the resolved test classpath in `crow-daemon`. It compiles your main sources (including generated `@CrowApp` and route code) and test sources with `crow-compiler`, discovers `@Test` methods (`kotlin.test.Test`, `org.junit.Test`, and `org.junit.jupiter.api.Test`) along with `@Before` / `@After` hooks and `@Ignore` / `@Disabled`, and runs them in an isolated JVM classloader.
 
 ```bash
 # Run all plain-JVM unit tests

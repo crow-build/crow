@@ -25,6 +25,7 @@ import java.nio.file.Files
 import java.nio.file.StandardCopyOption
 import java.time.Duration
 import java.util.concurrent.CompletionStage
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ExecutionException
 import java.util.concurrent.Flow
 import java.util.concurrent.TimeUnit
@@ -55,6 +56,21 @@ public data class ResolutionQuery(
         public val AndroidRuntime: ResolutionQuery =
             ResolutionQuery(
                 variantKey = "android-runtime",
+                preferredUsages =
+                    listOf("java-runtime", "kotlin-runtime", "java-api", "kotlin-api"),
+                preferredPlatforms = listOf("androidJvm", "jvm"),
+                preferredJvmEnvironments = listOf("android", "standard-jvm"),
+            )
+
+        /**
+         * Test runtime query used by `crow test` (`manifest.dependencies` plus
+         * `manifest.testDependencies`). Kept under its own `crow.lock` variant (`"android-test"`)
+         * so `crow build` and `crow test` share one lockfile without clobbering each other's extra
+         * dependencies.
+         */
+        public val AndroidTest: ResolutionQuery =
+            ResolutionQuery(
+                variantKey = "android-test",
                 preferredUsages =
                     listOf("java-runtime", "kotlin-runtime", "java-api", "kotlin-api"),
                 preferredPlatforms = listOf("androidJvm", "jvm"),
@@ -146,9 +162,15 @@ public class MavenResolver(
     internal var retryDelays: List<Duration> = listOf(Duration.ofSeconds(1), Duration.ofSeconds(4))
 
     /**
+     * How long a negative HTTP 404/410 metadata lookup stays cached on disk so repeated cold
+     * resolutions don't re-query absent `.module` files or non-matching repositories.
+     */
+    internal var negativeCacheTtl: Duration = Duration.ofHours(24)
+
+    /**
      * Pauses after an HTTP 429 (rate limited), used before [retryDelays]: Maven Central throttles
-     * busy addresses (shared CI runners) for longer than a blip, and a few seconds aren't enough.
-     * A `Retry-After` in seconds, up to [MAX_RETRY_AFTER], stretches a pause.
+     * busy addresses (shared CI runners) for longer than a blip, and a few seconds aren't enough. A
+     * `Retry-After` in seconds, up to [MAX_RETRY_AFTER], stretches a pause.
      */
     internal var rateLimitDelays: List<Duration> =
         listOf(5, 15, 30, 60).map { Duration.ofSeconds(it.toLong()) }
@@ -192,6 +214,29 @@ public class MavenResolver(
         extraDependencies: Map<String, DependencySpec> = emptyMap(),
         existingLock: CrowLock? = null,
         locked: Boolean = false,
+    ): ResolvedGraph =
+        resolve(
+            projectDir = projectDir,
+            manifest = manifest,
+            query = query,
+            extraDependencies = extraDependencies,
+            existingLock = existingLock,
+            locked = locked,
+            onProgress = {},
+        )
+
+    /**
+     * Internal entry point supporting incremental [onProgress] status lines during long metadata or
+     * artifact downloads.
+     */
+    internal fun resolve(
+        projectDir: File,
+        manifest: CrowManifest,
+        query: ResolutionQuery,
+        extraDependencies: Map<String, DependencySpec> = emptyMap(),
+        existingLock: CrowLock? = null,
+        locked: Boolean = false,
+        onProgress: (String) -> Unit,
     ): ResolvedGraph {
         if (locked) {
             val lock =
@@ -207,23 +252,7 @@ public class MavenResolver(
         combinedDeps.putAll(extraDependencies)
 
         val localProjects = ArrayList<File>()
-        val rootRequests = ArrayList<ModuleDep>()
-        val bomMap = HashMap<String, String>()
-
-        // Load Crow BOM if any dependency uses "bom".
-        val needsBom = combinedDeps.values.any { it is DependencySpec.Bom }
-        if (needsBom) {
-            val loadedBom =
-                loadBomConstraints(
-                    group = "build.crow",
-                    artifact = "crow-bom",
-                    version = manifest.crow.version,
-                    repositories = manifest.repositories,
-                    projectDir = projectDir,
-                )
-            bomMap.putAll(loadedBom)
-        }
-
+        val fastPathRequests = ArrayList<ModuleDep>()
         for ((rawCoord, spec) in combinedDeps) {
             val coord = ManifestLoader.normalizeDependencyCoordinate(rawCoord)
             when (spec) {
@@ -243,6 +272,94 @@ public class MavenResolver(
                     val (g, a) = splitGa(coord)
                     val ver =
                         manifest.overrides[coord]
+                            ?: (if (g == "build.crow") manifest.crow.version else null)
+                    fastPathRequests += ModuleDep(g, a, ver, spec.excludes.toSet())
+                }
+                is DependencySpec.Version -> {
+                    val (g, a) = splitGa(coord)
+                    val ver = manifest.overrides[coord] ?: spec.version
+                    fastPathRequests += ModuleDep(g, a, ver, spec.excludes.toSet())
+                }
+            }
+        }
+
+        // Strict --locked mode: resolve exclusively from existingLock BEFORE any BOM or repository
+        // metadata lookup (downloading cold-cache artifacts only from their locked URLs and
+        // verifying SHA-256). Never fall through to mutable repository metadata or accept unlocked
+        // artifacts.
+        if (locked) {
+            val lock = requireNotNull(existingLock)
+            if (fastPathRequests.isEmpty()) {
+                return ResolvedGraph(
+                    lock = lock,
+                    artifacts = emptyList(),
+                    localProjects = localProjects,
+                )
+            }
+            return tryResolveFromLock(
+                lock = lock,
+                query = query,
+                localProjects = localProjects,
+                rootRequests = fastPathRequests,
+                allowDownload = true,
+            )
+                ?: throw DependencyResolutionException(
+                    "crow.lock is missing one or more required artifacts for variant '${query.variantKey}' (--locked mode). " +
+                        "Re-run without --locked to update crow.lock."
+                )
+        }
+
+        // Fast path: warm lockfile with matching manifestHash & all reachable artifacts cached
+        // locally. Runs BEFORE BOM lookup so warm builds/tests never touch remote BOM metadata.
+        if (existingLock != null && existingLock.manifestHash == manifest.manifestHash()) {
+            val fast =
+                tryResolveFromLock(
+                    lock = existingLock,
+                    query = query,
+                    localProjects = localProjects,
+                    rootRequests = fastPathRequests,
+                    allowDownload = false,
+                )
+            if (fast != null) return fast
+        }
+
+        val resolveStartNs = System.nanoTime()
+        var lastProgressNs = 0L
+        fun maybeEmitProgress(message: String) {
+            val now = System.nanoTime()
+            val sinceStartMs = (now - resolveStartNs) / 1_000_000L
+            if (sinceStartMs < PROGRESS_INITIAL_DELAY_MS) return
+            val sinceLastMs = (now - lastProgressNs) / 1_000_000L
+            if (lastProgressNs != 0L && sinceLastMs < PROGRESS_INTERVAL_MS) return
+            lastProgressNs = now
+            onProgress(message)
+        }
+
+        val rootRequests = ArrayList<ModuleDep>()
+        val bomMap = HashMap<String, String>()
+
+        // Load Crow BOM only when full resolution is actually needed.
+        val needsBom = combinedDeps.values.any { it is DependencySpec.Bom }
+        if (needsBom) {
+            val loadedBom =
+                loadBomConstraints(
+                    group = "build.crow",
+                    artifact = "crow-bom",
+                    version = manifest.crow.version,
+                    repositories = manifest.repositories,
+                    projectDir = projectDir,
+                )
+            bomMap.putAll(loadedBom)
+        }
+
+        for ((rawCoord, spec) in combinedDeps) {
+            val coord = ManifestLoader.normalizeDependencyCoordinate(rawCoord)
+            when (spec) {
+                is DependencySpec.LocalPath -> Unit
+                is DependencySpec.Bom -> {
+                    val (g, a) = splitGa(coord)
+                    val ver =
+                        manifest.overrides[coord]
                             ?: bomMap[coord]
                             ?: (if (g == "build.crow") manifest.crow.version else null)
                             ?: throw DependencyResolutionException(
@@ -256,45 +373,6 @@ public class MavenResolver(
                     rootRequests += ModuleDep(g, a, ver, spec.excludes.toSet())
                 }
             }
-        }
-
-        // Strict --locked mode: resolve exclusively from existingLock (downloading cold-cache
-        // artifacts only from their locked URLs and verifying SHA-256). Never fall through to
-        // mutable repository metadata or accept unlocked artifacts.
-        if (locked) {
-            val lock = requireNotNull(existingLock)
-            if (rootRequests.isEmpty()) {
-                return ResolvedGraph(
-                    lock = lock,
-                    artifacts = emptyList(),
-                    localProjects = localProjects,
-                )
-            }
-            return tryResolveFromLock(
-                lock = lock,
-                query = query,
-                localProjects = localProjects,
-                rootRequests = rootRequests,
-                allowDownload = true,
-            )
-                ?: throw DependencyResolutionException(
-                    "crow.lock is missing one or more required artifacts for variant '${query.variantKey}' (--locked mode). " +
-                        "Re-run without --locked to update crow.lock."
-                )
-        }
-
-        // Fast path: warm lockfile with matching manifestHash & all reachable artifacts cached
-        // locally.
-        if (existingLock != null && existingLock.manifestHash == manifest.manifestHash()) {
-            val fast =
-                tryResolveFromLock(
-                    lock = existingLock,
-                    query = query,
-                    localProjects = localProjects,
-                    rootRequests = rootRequests,
-                    allowDownload = false,
-                )
-            if (fast != null) return fast
         }
 
         // Full transitive resolution with highest-version mediation and diamond exclude
@@ -343,6 +421,7 @@ public class MavenResolver(
 
         for (r in rootRequests) enqueue(r, emptySet())
 
+        var resolvedMetaCount = 0
         while (queue.isNotEmpty()) {
             BuildCancellation.checkCancelled()
             val cur = queue.removeFirst()
@@ -351,6 +430,9 @@ public class MavenResolver(
             val gav = "$ga:$activeVersion"
             if (!visitedGav.add(gav)) continue
 
+            maybeEmitProgress(
+                "Resolving dependencies ($resolvedMetaCount resolved, ${queue.size + 1} remaining: ${cur.artifact})"
+            )
             val meta =
                 metadataByGav[gav]
                     ?: resolveMetadata(
@@ -362,6 +444,7 @@ public class MavenResolver(
                             projectDir = projectDir,
                         )
                         .also { metadataByGav[gav] = it }
+            resolvedMetaCount++
             if (meta.bomConstraints.isNotEmpty()) {
                 for ((k, v) in meta.bomConstraints) bomMap.putIfAbsent(k, v)
             }
@@ -419,7 +502,9 @@ public class MavenResolver(
             }
         }
 
-        for (ga in reachableGa.sorted()) {
+        val sortedReachable = reachableGa.sorted()
+        var downloadedArtifacts = 0
+        for (ga in sortedReachable) {
             val version = selectedVersion.getValue(ga)
             val gav = "$ga:$version"
             val meta = metadataByGav[gav] ?: continue
@@ -427,9 +512,13 @@ public class MavenResolver(
             val url = meta.artifactUrl ?: continue
             val fileName = meta.artifactFileName ?: "$artifact-$version.${meta.packaging}"
 
+            maybeEmitProgress(
+                "Fetching dependencies (${downloadedArtifacts + 1}/${sortedReachable.size}: $artifact)"
+            )
             val (localFile, sha256) =
                 cachedRemoteArtifact(url, fileName, lockedShaByRemoteUrl[url])
                     ?: fetchArtifactFile(url, fileName, expectedSha256 = null)
+            downloadedArtifacts++
             val unpacked =
                 if (
                     meta.packaging.equals("aar", ignoreCase = true) ||
@@ -584,12 +673,7 @@ public class MavenResolver(
             }
             val localFile =
                 if (cached.isFile) {
-                    val actualSha = CrowLock.sha256Hex(cached)
-                    if (!actualSha.equals(safeSha, ignoreCase = true)) {
-                        throw DependencyResolutionException(
-                            "Checksum mismatch for cached artifact $gav ($fileName): expected $safeSha, actual $actualSha"
-                        )
-                    }
+                    verifyCachedArtifactOrThrow(cached, safeSha, "$gav ($fileName)")
                     cached
                 } else if (allowDownload) {
                     fetchArtifactFile(variant.url, fileName, expectedSha256 = safeSha).first
@@ -1073,11 +1157,12 @@ public class MavenResolver(
         required: Boolean = true,
     ): Pair<String, ByteArray>? {
         var failure: String? = null
+        val checkedAbsentMarkers = ArrayList<File>()
         for (repo in repositories) {
             val base = resolveRepoBase(repo, projectDir)
             val bytes =
                 try {
-                    readFromRepo(base, relativePath)
+                    readFromRepo(base, relativePath, checkedAbsentMarkers)
                 } catch (e: RepositoryUnavailableException) {
                     failure = failure ?: e.message
                     null
@@ -1087,11 +1172,19 @@ public class MavenResolver(
                 }
             if (bytes != null) return base to bytes
         }
-        if (failure != null && required) {
-            throw DependencyResolutionException(
-                "Couldn't reach a repository while resolving dependencies ($failure). It's " +
-                    "likely temporary: check the network and retry."
-            )
+        if (required) {
+            // If a required file (e.g. .pom) was not found in ANY repository, clear the negative
+            // 404 markers for this lookup so publishing or fixing a repo and retrying works right
+            // away without waiting for TTL expiry.
+            for (marker in checkedAbsentMarkers) {
+                runCatching { marker.delete() }
+            }
+            if (failure != null) {
+                throw DependencyResolutionException(
+                    "Couldn't reach a repository while resolving dependencies ($failure). It's " +
+                        "likely temporary: check the network and retry."
+                )
+            }
         }
         return null
     }
@@ -1122,7 +1215,11 @@ public class MavenResolver(
             File(URLDecoder.decode(stripped, Charsets.UTF_8))
         }
 
-    private fun readFromRepo(baseUrl: String, relativePath: String): ByteArray? {
+    private fun readFromRepo(
+        baseUrl: String,
+        relativePath: String,
+        absentMarkersOut: MutableList<File>? = null,
+    ): ByteArray? {
         val fullUrl = joinUrl(baseUrl, relativePath)
         if (fullUrl.startsWith("file:")) {
             val f = fileFromFileUrl(fullUrl)
@@ -1133,13 +1230,30 @@ public class MavenResolver(
         val metaCacheFile = File(cacheDir, "meta/$cacheKey")
         if (metaCacheFile.isFile) return metaCacheFile.readBytes()
 
+        val cacheableNegative = !fullUrl.contains("SNAPSHOT", ignoreCase = true)
+        val absentCacheFile = File(cacheDir, "meta/$cacheKey.404")
+        if (cacheableNegative && absentCacheFile.isFile) {
+            val ageMs = System.currentTimeMillis() - absentCacheFile.lastModified()
+            if (ageMs in 0L until negativeCacheTtl.toMillis()) {
+                absentMarkersOut?.add(absentCacheFile)
+                return null
+            }
+        }
+
         val resp = httpGet(fullUrl, headerTimeout = Duration.ofSeconds(30))
         if (resp.statusCode() == 200) {
             val body = resp.body()
             writeBytesAtomically(metaCacheFile, body)
+            if (absentCacheFile.isFile) runCatching { absentCacheFile.delete() }
             return body
         }
-        if (resp.statusCode() in ABSENT_STATUSES) return null
+        if (resp.statusCode() in ABSENT_STATUSES) {
+            if (cacheableNegative && (resp.statusCode() == 404 || resp.statusCode() == 410)) {
+                runCatching { writeBytesAtomically(absentCacheFile, ByteArray(0)) }
+                absentMarkersOut?.add(absentCacheFile)
+            }
+            return null
+        }
         throw RepositoryUnavailableException("$fullUrl answered HTTP ${resp.statusCode()}")
     }
 
@@ -1163,8 +1277,48 @@ public class MavenResolver(
         val sha = runCatching { validateSha256(lockedSha256) }.getOrNull() ?: return null
         val cached = File(cacheDir, "artifacts/$sha/${validateCacheFileName(fileName)}")
         if (!cached.isFile) return null
-        return if (CrowLock.sha256Hex(cached).equals(sha, ignoreCase = true)) cached to sha
-        else null
+        return if (isCachedArtifactVerified(cached, sha)) cached to sha else null
+    }
+
+    private fun isCachedArtifactVerified(cached: File, expectedSha: String): Boolean {
+        val key = cached.canonicalPath
+        val len = cached.length()
+        val mtime = cached.lastModified()
+        val existing = verifiedCacheFiles[key]
+        if (
+            existing != null &&
+                existing.length == len &&
+                existing.lastModified == mtime &&
+                existing.sha256.equals(expectedSha, ignoreCase = true)
+        ) {
+            return true
+        }
+        val actual = CrowLock.sha256Hex(cached)
+        if (!actual.equals(expectedSha, ignoreCase = true)) return false
+        verifiedCacheFiles[key] = VerifiedFileStamp(len, mtime, actual)
+        return true
+    }
+
+    private fun verifyCachedArtifactOrThrow(cached: File, expectedSha: String, label: String) {
+        val key = cached.canonicalPath
+        val len = cached.length()
+        val mtime = cached.lastModified()
+        val existing = verifiedCacheFiles[key]
+        if (
+            existing != null &&
+                existing.length == len &&
+                existing.lastModified == mtime &&
+                existing.sha256.equals(expectedSha, ignoreCase = true)
+        ) {
+            return
+        }
+        val actual = CrowLock.sha256Hex(cached)
+        if (!actual.equals(expectedSha, ignoreCase = true)) {
+            throw DependencyResolutionException(
+                "Checksum mismatch for cached artifact $label: expected $expectedSha, actual $actual"
+            )
+        }
+        verifiedCacheFiles[key] = VerifiedFileStamp(len, mtime, actual)
     }
 
     private fun fetchArtifactFile(
@@ -1177,13 +1331,8 @@ public class MavenResolver(
         if (normalizedExpected != null) {
             val cached = File(cacheDir, "artifacts/$normalizedExpected/$safeFileName")
             if (cached.isFile) {
-                val actual = CrowLock.sha256Hex(cached)
-                if (actual.equals(normalizedExpected, ignoreCase = true)) {
-                    return cached to actual
-                }
-                throw DependencyResolutionException(
-                    "Checksum mismatch for $safeFileName: expected $normalizedExpected, actual $actual"
-                )
+                verifyCachedArtifactOrThrow(cached, normalizedExpected, safeFileName)
+                return cached to normalizedExpected
             }
         }
 
@@ -1212,6 +1361,8 @@ public class MavenResolver(
         if (!dest.isFile) {
             writeBytesAtomically(dest, bytes)
         }
+        verifiedCacheFiles[dest.canonicalPath] =
+            VerifiedFileStamp(dest.length(), dest.lastModified(), sha256)
         return dest to sha256
     }
 
@@ -1246,7 +1397,12 @@ public class MavenResolver(
             val delay =
                 if (status == 429 && rateLimited < rateLimitDelays.size) {
                     val retryAfter =
-                        resp.headers().firstValue("Retry-After").orElse(null)?.trim()?.toLongOrNull()
+                        resp
+                            .headers()
+                            .firstValue("Retry-After")
+                            .orElse(null)
+                            ?.trim()
+                            ?.toLongOrNull()
                     val planned = rateLimitDelays[rateLimited++]
                     retryAfter
                         ?.let { Duration.ofSeconds(it.coerceIn(0, MAX_RETRY_AFTER.seconds)) }
@@ -1444,6 +1600,24 @@ public class MavenResolver(
         firstChildElement(parent, name)?.textContent?.trim()?.takeIf { it.isNotEmpty() }
 
     public companion object {
+        private data class VerifiedFileStamp(
+            val length: Long,
+            val lastModified: Long,
+            val sha256: String,
+        )
+
+        /**
+         * Process-wide verification memo for immutable content-addressed cache files so warm daemon
+         * builds and tests don't re-hash megabytes of unchanged JARs/AARs on every run.
+         */
+        private val verifiedCacheFiles = ConcurrentHashMap<String, VerifiedFileStamp>()
+
+        /** Wait briefly before streaming intermediate resolution lines so warm runs stay quiet. */
+        private const val PROGRESS_INITIAL_DELAY_MS: Long = 350L
+
+        /** Minimum gap between intermediate resolution progress lines. */
+        private const val PROGRESS_INTERVAL_MS: Long = 350L
+
         /**
          * [httpGet]'s "headers not here yet" marker; never a real [System.nanoTime] reading in
          * practice.
@@ -1455,7 +1629,9 @@ public class MavenResolver(
          */
         private val RETRYABLE_STATUSES: Set<Int> = setOf(408, 429, 500, 502, 503, 504)
 
-        /** The longest `Retry-After` honoured: a server asking for more is retried sooner anyway. */
+        /**
+         * The longest `Retry-After` honoured: a server asking for more is retried sooner anyway.
+         */
         private val MAX_RETRY_AFTER: Duration = Duration.ofSeconds(60)
 
         /**

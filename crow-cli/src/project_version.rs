@@ -41,6 +41,45 @@ pub fn read_project_version(project_dir: &Path) -> Option<String> {
     None
 }
 
+/// The project `"name"` declared in `crow.jsonc` (`name` or `app.name`) or `crow.toml` (`name` or
+/// `[app] name`), read offline without starting `crow-daemon`.
+pub fn read_project_name(project_dir: &Path) -> Option<String> {
+    if let Ok(text) = std::fs::read_to_string(project_dir.join("crow.jsonc")) {
+        let root = json::parse(&strip_jsonc(&text)).ok()?;
+        let direct = root.get("name").and_then(JsonValue::as_str);
+        let nested = root
+            .get("app")
+            .and_then(|app| app.get("name"))
+            .and_then(JsonValue::as_str);
+        return direct
+            .or(nested)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string);
+    }
+    let text = std::fs::read_to_string(project_dir.join("crow.toml")).ok()?;
+    let mut section = String::new();
+    for line in text.lines() {
+        let line = line.trim();
+        if let Some(name) = line.strip_prefix('[') {
+            section = name.split(']').next().unwrap_or("").trim().to_string();
+            continue;
+        }
+        let Some((key, value)) = line.split_once('=') else { continue };
+        let key = key.trim();
+        if (section.is_empty() || section == "app") && key == "name" {
+            let value = value.trim();
+            return value
+                .strip_prefix('"')
+                .and_then(|v| v.split('"').next())
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_string);
+        }
+    }
+    None
+}
+
 /// JSONC to JSON: drops `//` and `/* */` comments and trailing commas, leaving strings intact.
 fn strip_jsonc(src: &str) -> String {
     let chars: Vec<char> = src.chars().collect();

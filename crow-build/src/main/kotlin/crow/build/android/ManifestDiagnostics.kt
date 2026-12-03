@@ -1,5 +1,8 @@
 package crow.build.android
 
+import crow.codegen.app.SymbolKeepChecker
+import crow.codegen.manifest.ConfigNode
+import crow.codegen.manifest.LoadedManifest
 import crow.codegen.manifest.ManifestLoader
 import crow.codegen.manifest.ManifestParseException
 import crow.codegen.manifest.ManifestValidationException
@@ -62,6 +65,35 @@ internal object ManifestDiagnostics {
                 )
             }
             else -> emptyList()
+        }
+    }
+
+    internal fun symbolKeepWarnings(loaded: LoadedManifest): List<CompileDiagnostic> {
+        val entries = loaded.manifest.symbols.keep
+        if (entries.isEmpty()) return emptyList()
+        val warnings = SymbolKeepChecker.check(entries)
+        if (warnings.isEmpty()) return emptyList()
+
+        val symbolsNode = loaded.rawAst.entries["symbols"] as? ConfigNode.ObjectNode
+        val keepNode = symbolsNode?.entries?.get("keep") as? ConfigNode.ArrayNode
+        val filePath = runCatching {
+            loaded.file.canonicalPath
+        }
+            .getOrElse { loaded.file.absolutePath }
+
+        return warnings.map { warning ->
+            val span =
+                keepNode?.elements?.getOrNull(warning.index)?.span
+                    ?: keepNode?.span
+                    ?: symbolsNode?.span
+            CompileDiagnostic(
+                severity = "warning",
+                file = filePath,
+                line = span?.line ?: 1,
+                column = span?.column ?: 1,
+                message = warning.message,
+                code = "unknown_symbol",
+            )
         }
     }
 

@@ -23,6 +23,7 @@ import crow.build.manifest.ProjectVersion
 import crow.build.resolve.CrowLock
 import crow.build.resolve.MavenResolver
 import crow.build.resolve.ResolutionQuery
+import crow.build.resolve.ResolvedGraphCache
 import crow.codegen.CrowVersion
 import crow.codegen.manifest.ConfigNode
 import crow.codegen.manifest.CrowManifest
@@ -118,8 +119,10 @@ public class CrowDaemonServer(private val config: CrowDaemonConfig = CrowDaemonC
     private val autoJobSeq = AtomicLong(0L)
     private val projectLocks = ConcurrentHashMap<String, ReentrantLock>()
     private val k2Compiler = K2BuildCompiler()
-    private val androidPipeline = AndroidBuildPipeline(k2Compiler)
-    private val testRunner = TestRunner(k2Compiler)
+    private val resolvedGraphCache = ResolvedGraphCache()
+    private val androidPipeline =
+        AndroidBuildPipeline(k2Compiler).apply { graphCache = resolvedGraphCache }
+    private val testRunner = TestRunner(k2Compiler).apply { graphCache = resolvedGraphCache }
     private val hotReloadService = Tier2HotReloadService()
 
     @Volatile private var serverChannel: ServerSocketChannel? = null
@@ -723,6 +726,10 @@ public class CrowDaemonServer(private val config: CrowDaemonConfig = CrowDaemonC
                                         onProgress = ::emitProgress,
                                     )
                                 }
+                            writeProjectDaemonLog(
+                                resolveProjectLogName(projectDir),
+                                "build/android (${if (release) "release" else "debug"}): ${if (res.ok) "ok" else "failed"} (${res.durationMs} ms)",
+                            )
                             val finalApk: File? =
                                 if (res.ok && res.apkFile != null && outDest != null) {
                                     outDest.parentFile?.mkdirs()
@@ -810,6 +817,10 @@ public class CrowDaemonServer(private val config: CrowDaemonConfig = CrowDaemonC
                                         onProgress = ::emitProgress,
                                     )
                                 }
+                            writeProjectDaemonLog(
+                                resolveProjectLogName(projectDir),
+                                "build/test: ${if (res.ok) "ok" else "failed"} (${res.passed}/${res.passed + res.failed}, ${res.durationMs} ms)",
+                            )
                             val testOutput =
                                 if (res.ok) {
                                     "Tests passed: ${res.passed}/${res.passed + res.failed}" +
@@ -1029,22 +1040,26 @@ public class CrowDaemonServer(private val config: CrowDaemonConfig = CrowDaemonC
                                                     t,
                                                 )
                                             }
-                                        // 2. crow.lock pins the app's runtime graph, so refresh it
-                                        // from
-                                        //    the whole graph. If that can't resolve right now
-                                        // (offline, a
-                                        //    repository down), the add stands and the next build
-                                        // updates
-                                        //    the lock. Test-only dependencies aren't locked.
-                                        if (!test) {
+                                        // 2. crow.lock pins both runtime and test graphs, so
+                                        //    refresh the affected variant from the whole graph. If
+                                        //    that can't resolve right now (offline, a repository
+                                        //    down), the add stands and the next build or test
+                                        //    updates the lock.
+                                        run {
                                             val lockFile = File(canonicalDir, CrowLock.FILENAME)
+                                            val query =
+                                                if (test) ResolutionQuery.AndroidTest
+                                                else ResolutionQuery.AndroidRuntime
+                                            val extra =
+                                                if (test) manifest.testDependencies else emptyMap()
                                             lockNote =
                                                 try {
                                                     resolver
                                                         .resolve(
                                                             projectDir = canonicalDir,
                                                             manifest = manifest,
-                                                            query = ResolutionQuery.AndroidRuntime,
+                                                            query = query,
+                                                            extraDependencies = extra,
                                                             existingLock =
                                                                 CrowLock.readOrNull(lockFile),
                                                         )
@@ -1054,7 +1069,7 @@ public class CrowDaemonServer(private val config: CrowDaemonConfig = CrowDaemonC
                                                 } catch (e: BuildCancelledException) {
                                                     throw e
                                                 } catch (e: Exception) {
-                                                    "${CrowLock.FILENAME} updates on the next build " +
+                                                    "${CrowLock.FILENAME} updates on the next ${if (test) "test" else "build"} " +
                                                         "(couldn't resolve the whole graph now: ${e.message})"
                                                 }
                                         }
@@ -1782,6 +1797,7 @@ public class CrowDaemonServer(private val config: CrowDaemonConfig = CrowDaemonC
         )
         if (warmProblem != null) emitLog("crow dev: hot reload isn't ready: $warmProblem", true)
 
+        val devProjectName = resolveProjectLogName(projectDir)
         val stopped = java.util.concurrent.CountDownLatch(1)
         val stopFlag = AtomicBoolean(false)
         val watchThread =
@@ -1821,9 +1837,9 @@ public class CrowDaemonServer(private val config: CrowDaemonConfig = CrowDaemonC
                                     }
                                 val failed =
                                     restart?.first?.not() ?: (outcome.getOrNull()?.ok != true)
-                                // The terminal shows it; the daemon log keeps it for `crow daemon
-                                // logs`.
-                                System.err.println("crow dev: $line")
+                                // The terminal shows it; the daemon log keeps it tagged by project
+                                // for `crow daemon logs`.
+                                writeProjectDaemonLog(devProjectName, "crow dev: $line")
                                 runCatching { emitLog(line, failed) }
                             }
                         }
@@ -2512,7 +2528,30 @@ public class CrowDaemonServer(private val config: CrowDaemonConfig = CrowDaemonC
         )
     }
 
-    private companion object {
+    internal companion object {
+        /**
+         * Resolves the project name used to tag lines in `daemon.log`, preferring `name` from
+         * `crow.jsonc` / `crow.toml` and falling back to the directory basename.
+         */
+        internal fun resolveProjectLogName(projectDir: File): String =
+            runCatching { ManifestLoader.load(projectDir).manifest.name }
+                .getOrNull()
+                ?.takeIf { it.isNotBlank() }
+                ?: runCatching { projectDir.canonicalFile.name }
+                    .getOrNull()
+                    ?.takeIf { it.isNotBlank() }
+                ?: projectDir.name.ifBlank { "project" }
+
+        /** Prefixes every line of [message] with `"[<projectName>] "` for `crow daemon logs`. */
+        internal fun formatProjectLog(projectName: String, message: String): String {
+            val tag = "[$projectName] "
+            return message.lineSequence().joinToString("\n") { line -> "$tag$line" }
+        }
+
+        private fun writeProjectDaemonLog(projectName: String, message: String) {
+            System.err.println(formatProjectLog(projectName, message))
+        }
+
         /** How often a `crow dev` session checks its client is still there. */
         private const val DEV_HEARTBEAT_MS: Long = 1_000L
         /**

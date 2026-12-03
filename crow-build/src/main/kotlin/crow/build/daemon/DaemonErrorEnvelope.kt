@@ -8,8 +8,8 @@ import crow.live.CompileDiagnostic
 import java.net.ConnectException
 
 /**
- * Shared structured error object emitted by `crow-daemon` in both JSON-RPC error `data` and
- * `ok = false` RPC results so daemon failures match the CLI's `{ok, error: {kind, message, help}}`
+ * Shared structured error object emitted by `crow-daemon` in both JSON-RPC error `data` and `ok =
+ * false` RPC results so daemon failures match the CLI's `{ok, error: {kind, message, help}}`
  * contract (`docs/proposal/CLI.md`).
  */
 internal object DaemonErrorEnvelope {
@@ -96,6 +96,19 @@ internal object DaemonErrorEnvelope {
                     help =
                         "Run from a Crow project directory, pass -C/--project <dir>, or create one with 'crow new <name>'.",
                 )
+            msg.contains("does not support Robolectric", ignoreCase = true) -> {
+                val firstLine = msg.lineSequence().firstOrNull()?.trim().orEmpty().ifEmpty { msg }
+                val rest = msg.lineSequence().drop(1).joinToString(" ").trim()
+                ClassifiedError(
+                    kind = "unsupported_test_runner",
+                    message = firstLine,
+                    help =
+                        rest.ifEmpty {
+                            "Run headless UI tests with Gradle (`gradle testDebugUnitTest`), or remove `build.crow:crow-ui-test` from `testDependencies` to run plain-JVM tests with `crow test`."
+                        },
+                    docs = "https://crow.build/docs/tools/ui-tests",
+                )
+            }
             msg.contains("No tests matched filter", ignoreCase = true) ->
                 ClassifiedError(
                     kind = "no_matching_tests",
@@ -112,7 +125,8 @@ internal object DaemonErrorEnvelope {
                     message = msg,
                     help = "Run 'crow doctor' to inspect your Android SDK setup.",
                 )
-            diagnostics.isNotEmpty() && diagnostics.all(ManifestDiagnostics::isManifestDiagnostic) ->
+            diagnostics.isNotEmpty() &&
+                diagnostics.all(ManifestDiagnostics::isManifestDiagnostic) ->
                 ClassifiedError(
                     kind = "invalid_manifest",
                     message = msg,

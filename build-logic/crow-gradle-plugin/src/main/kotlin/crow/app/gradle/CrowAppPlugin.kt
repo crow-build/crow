@@ -5,6 +5,7 @@ import com.android.build.api.variant.ApplicationAndroidComponentsExtension
 import crow.codegen.app.CrowBackupResources
 import crow.codegen.app.CrowThemeConfig
 import crow.codegen.app.CrowThemeResources
+import crow.codegen.app.SymbolKeepChecker
 import crow.codegen.app.buildSourceManifestOverlayModel
 import crow.codegen.app.checkSourceManifestTheme
 import crow.codegen.app.renderCrowManifest
@@ -617,8 +618,13 @@ public class CrowAppPlugin : Plugin<Project> {
         }
 
         // 4. Material Symbols keep rules
-        if (plan.symbolKeep.isNotEmpty() && symbolFontsExt != null) {
-            addSymbolFontsKeep(symbolFontsExt, plan.symbolKeep)
+        if (plan.symbolKeep.isNotEmpty()) {
+            for (warning in SymbolKeepChecker.check(plan.symbolKeep)) {
+                project.logger.warn("warning: ${warning.message}")
+            }
+            if (symbolFontsExt != null) {
+                addSymbolFontsKeep(symbolFontsExt, plan.symbolKeep)
+            }
         }
 
         // 5. Dependencies & testDependencies
@@ -669,11 +675,11 @@ public class CrowAppPlugin : Plugin<Project> {
     }
 
     /**
-     * Without a manifest the app still needs Crow's K2 compiler plugin, or `@Ui` and `@Inject`
-     * code compiles without Crow's lowering: wires `crow-compiler` at this plugin's own version
-     * (or the sibling `:crow-compiler` project in Crow's own build) into every
-     * `kotlinCompilerPluginClasspath*` configuration. A build that declares its own
-     * `crow-compiler` there keeps it.
+     * Without a manifest the app still needs Crow's K2 compiler plugin, or `@Ui` and `@Inject` code
+     * compiles without Crow's lowering: wires `crow-compiler` at this plugin's own version (or the
+     * sibling `:crow-compiler` project in Crow's own build) into every
+     * `kotlinCompilerPluginClasspath*` configuration. A build that declares its own `crow-compiler`
+     * there keeps it.
      */
     private fun wireCompilerPluginUnlessDeclared(project: Project, crowGroup: String) {
         val notation: Any =

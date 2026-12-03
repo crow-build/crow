@@ -36,6 +36,11 @@ use std::time::{Duration, Instant};
 
 static JOB_SEQ: AtomicU64 = AtomicU64::new(1);
 
+/// Embedded Draft 2020-12 JSON Schema for `crow.jsonc`, kept in lockstep with
+/// `CrowManifestSchema.exportJsonSchema()` by `PublishedSchemaTest`. Serving it directly in Rust
+/// lets `crow schema` run offline without starting `crow-daemon` or touching the daemon lock.
+const CROW_V1_SCHEMA_JSON: &str = include_str!("../../site/public/schemas/crow.v1.schema.json");
+
 use crate::cli::{Command, DaemonCommand, ParsedInvocation, SkillsCommand, CROW_VERSION};
 use crate::daemon::{DaemonStatus, StopOutcome};
 use crate::doctor::DoctorEnv;
@@ -270,7 +275,7 @@ where
                 EXIT_FAILED
             }
         }
-        Command::Daemon(sub) => execute_daemon_command(sub, crow_home, caps, out, err),
+        Command::Daemon(sub) => execute_daemon_command(sub, crow_home, cwd, caps, out, err),
         Command::Skills(sub) => execute_skills_command(sub, crow_home, cwd, caps, out, err),
         Command::New {
             name,
@@ -368,18 +373,9 @@ where
         }
         Command::Schema {
             out: out_path,
-            project_dir,
+            project_dir: _,
             json,
-        } => {
-            let resolved_project = resolve_path_str(cwd, &project_dir);
-            let params = JsonObjectBuilder::new()
-                .str_field("projectDir", resolved_project)
-                .str_field("cwd", cwd.to_string_lossy())
-                .opt_str_field("out", out_path.as_deref())
-                .bool_field("json", json)
-                .build();
-            route_to_daemon("build/schema", params, json, false, crow_home, cwd, caps, out, err)
-        }
+        } => execute_schema_command(out_path.as_deref(), json, cwd, caps, out, err),
         Command::Dev {
             project_dir,
             port,
@@ -504,9 +500,78 @@ where
     }
 }
 
+fn execute_schema_command<Out, Err>(
+    out_path: Option<&str>,
+    json_mode: bool,
+    cwd: &Path,
+    caps: &TermCaps,
+    out: &mut Out,
+    err: &mut Err,
+) -> i32
+where
+    Out: Write,
+    Err: Write,
+{
+    let schema_val = match json::parse(CROW_V1_SCHEMA_JSON) {
+        Ok(v) => v,
+        Err(e) => {
+            let cli_err = CliError::new("schema_error", format!("embedded schema is invalid: {e}"));
+            return emit_cli_error(&cli_err, json_mode, caps.stderr_profile(), out, err);
+        }
+    };
+    let pretty = format!("{}\n", schema_val.to_pretty_json_string());
+
+    if let Some(raw_out) = out_path.filter(|s| !s.trim().is_empty()) {
+        let dest = resolve_path(cwd, Path::new(raw_out));
+        if let Some(parent) = dest.parent() {
+            if let Err(e) = fs::create_dir_all(parent) {
+                let cli_err = CliError::new(
+                    "io_error",
+                    format!("failed to create directory for {}: {e}", dest.display()),
+                );
+                return emit_cli_error(&cli_err, json_mode, caps.stderr_profile(), out, err);
+            }
+        }
+        if let Err(e) = fs::write(&dest, &pretty) {
+            let cli_err = CliError::new(
+                "io_error",
+                format!("failed to write {}: {e}", dest.display()),
+            );
+            return emit_cli_error(&cli_err, json_mode, caps.stderr_profile(), out, err);
+        }
+        let abs = fs::canonicalize(&dest).unwrap_or(dest);
+        let msg = format!("Wrote the crow.jsonc JSON Schema to {}", abs.display());
+        if json_mode {
+            let payload = JsonObjectBuilder::new()
+                .bool_field("ok", true)
+                .int_field("exitCode", 0)
+                .str_field("out", abs.to_string_lossy())
+                .str_field("output", &msg)
+                .build();
+            let _ = writeln!(out, "{}", payload.to_json_string());
+        } else {
+            let _ = writeln!(out, "{msg}");
+        }
+        return EXIT_OK;
+    }
+
+    if json_mode {
+        let payload = JsonObjectBuilder::new()
+            .bool_field("ok", true)
+            .int_field("exitCode", 0)
+            .field("schema", schema_val)
+            .build();
+        let _ = writeln!(out, "{}", payload.to_json_string());
+    } else {
+        let _ = write!(out, "{pretty}");
+    }
+    EXIT_OK
+}
+
 fn execute_daemon_command<Out, Err>(
     sub: DaemonCommand,
     crow_home: &Path,
+    cwd: &Path,
     caps: &TermCaps,
     out: &mut Out,
     err: &mut Err,
@@ -637,11 +702,20 @@ where
                     );
                 }
             }
-            execute_daemon_command(DaemonCommand::Start { json }, crow_home, caps, out, err)
+            execute_daemon_command(DaemonCommand::Start { json }, crow_home, cwd, caps, out, err)
         }
-        DaemonCommand::Logs { lines, json } => {
+        DaemonCommand::Logs {
+            lines,
+            project_dir,
+            json,
+        } => {
             let log_path = discovery::daemon_log_path(crow_home);
-            let tail = daemon::read_log_tail(&log_path, lines);
+            let filter_project = resolve_log_filter_project(cwd, project_dir.as_deref());
+            let tail = daemon::read_log_tail_for_project(
+                &log_path,
+                lines,
+                filter_project.as_deref(),
+            );
             if json {
                 let line_values: Vec<JsonValue> = if tail.is_empty() {
                     Vec::new()
@@ -651,6 +725,7 @@ where
                 let payload = JsonObjectBuilder::new()
                     .bool_field("ok", true)
                     .str_field("logPath", log_path.to_string_lossy())
+                    .opt_str_field("project", filter_project.as_deref())
                     .field("lines", JsonValue::Array(line_values))
                     .build();
                 let _ = writeln!(out, "{}", payload.to_json_string());
@@ -663,6 +738,37 @@ where
             EXIT_OK
         }
     }
+}
+
+/// Resolves the project name to filter `crow daemon logs` by:
+/// - With explicit `-C <dir>`: manifest `name` in `<dir>`, falling back to its directory basename.
+/// - Without `-C`: manifest `name` in the nearest ancestor directory containing `crow.jsonc` /
+///   `crow.toml`, or `None` (show all projects) when outside a Crow project.
+fn resolve_log_filter_project(cwd: &Path, explicit_dir: Option<&str>) -> Option<String> {
+    if let Some(raw) = explicit_dir {
+        let dir = resolve_path(cwd, Path::new(raw));
+        return project_version::read_project_name(&dir).or_else(|| {
+            let canon = fs::canonicalize(&dir).unwrap_or(dir);
+            canon
+                .file_name()
+                .and_then(|n| n.to_str())
+                .filter(|s| !s.is_empty())
+                .map(str::to_string)
+        });
+    }
+    let mut cursor = Some(cwd);
+    while let Some(dir) = cursor {
+        if dir.join("crow.jsonc").is_file() || dir.join("crow.toml").is_file() {
+            return project_version::read_project_name(dir).or_else(|| {
+                dir.file_name()
+                    .and_then(|n| n.to_str())
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_string)
+            });
+        }
+        cursor = dir.parent();
+    }
+    None
 }
 
 fn execute_skills_command<Out, Err>(

@@ -3,6 +3,7 @@ package crow.build.android
 import crow.build.resolve.CrowLock
 import crow.build.resolve.MavenResolver
 import crow.build.resolve.ResolutionQuery
+import crow.build.resolve.ResolvedGraphCache
 import crow.codegen.app.AppSource
 import crow.codegen.app.CrowBackupResources
 import crow.codegen.app.CrowManifestOptions
@@ -129,6 +130,8 @@ private val DEV_AGENT_DEPENDENCY: Map<String, DependencySpec> =
  * 8. Single-pass 4B / 16KB aligned APK assembly + `apksigner` signing
  */
 public class AndroidBuildPipeline(private val k2Compiler: K2BuildCompiler = K2BuildCompiler()) {
+    internal var graphCache: ResolvedGraphCache = ResolvedGraphCache()
+
     /** Builds an Android APK for [projectDir] with zero Gradle or AGP invocations. */
     public fun build(
         projectDir: File,
@@ -199,6 +202,7 @@ public class AndroidBuildPipeline(private val k2Compiler: K2BuildCompiler = K2Bu
             beginStep("manifest", "Loading manifest", 5)
             val loaded = ManifestLoader.load(canonicalDir)
             val manifest = loaded.manifest
+            val manifestWarnings = ManifestDiagnostics.symbolKeepWarnings(loaded)
             appId = manifest.resolvedApplicationId
             finishStep("Loaded ${loaded.file.name}", 8)
 
@@ -256,26 +260,71 @@ public class AndroidBuildPipeline(private val k2Compiler: K2BuildCompiler = K2Bu
             // 2. Resolve dependencies & lockfile
             beginStep("resolve", "Resolving dependencies", 20)
             val lockFile = File(canonicalDir, CrowLock.FILENAME)
-            val existingLock = CrowLock.readOrNull(lockFile)
-            val resolver = MavenResolver(cacheDir = options.cacheDir)
             val resolveManifest =
                 if (options.extraRepositories.isEmpty()) {
                     manifest
                 } else {
                     manifest.copy(repositories = options.extraRepositories + manifest.repositories)
                 }
+            val extraDeps = if (hotReloadBuild) DEV_AGENT_DEPENDENCY else emptyMap()
             val resolved =
-                resolver.resolve(
-                    projectDir = canonicalDir,
-                    manifest = resolveManifest,
-                    query = ResolutionQuery.AndroidRuntime,
-                    extraDependencies = if (hotReloadBuild) DEV_AGENT_DEPENDENCY else emptyMap(),
-                    existingLock = existingLock,
-                    locked = options.locked,
-                )
-            if (options.writeLockfile && !options.locked && options.extraRepositories.isEmpty()) {
-                resolved.lock.writeTo(lockFile)
-            }
+                (if (options.extraRepositories.isEmpty()) {
+                    graphCache.get(
+                        projectDir = canonicalDir,
+                        manifest = resolveManifest,
+                        query = ResolutionQuery.AndroidRuntime,
+                        extraDependencies = extraDeps,
+                        cacheDir = options.cacheDir,
+                        lockFile = lockFile,
+                        locked = options.locked,
+                    )
+                } else {
+                    null
+                })
+                    ?: run {
+                        val existingLock = CrowLock.readOrNull(lockFile)
+                        val resolver = MavenResolver(cacheDir = options.cacheDir)
+                        val fresh =
+                            resolver.resolve(
+                                projectDir = canonicalDir,
+                                manifest = resolveManifest,
+                                query = ResolutionQuery.AndroidRuntime,
+                                extraDependencies = extraDeps,
+                                existingLock = existingLock,
+                                locked = options.locked,
+                                onProgress = { msg ->
+                                    onProgress(
+                                        BuildProgressEvent(
+                                            phase = "resolve",
+                                            message = msg,
+                                            percent = 24,
+                                            status = BuildProgressEvent.STATUS_RUNNING,
+                                        )
+                                    )
+                                },
+                            )
+                        if (
+                            options.writeLockfile &&
+                                !options.locked &&
+                                options.extraRepositories.isEmpty() &&
+                                fresh.lock != existingLock
+                        ) {
+                            fresh.lock.writeTo(lockFile)
+                        }
+                        if (options.extraRepositories.isEmpty()) {
+                            graphCache.put(
+                                projectDir = canonicalDir,
+                                manifest = resolveManifest,
+                                query = ResolutionQuery.AndroidRuntime,
+                                extraDependencies = extraDeps,
+                                cacheDir = options.cacheDir,
+                                lockFile = lockFile,
+                                locked = options.locked,
+                                graph = fresh,
+                            )
+                        }
+                        fresh
+                    }
             val depCount = resolved.artifacts.size
             finishStep(
                 "Resolved $depCount ${plural(depCount, "dependency", "dependencies")}",
@@ -579,7 +628,7 @@ public class AndroidBuildPipeline(private val k2Compiler: K2BuildCompiler = K2Bu
                     applicationId = appId,
                     launchActivity = launchActivity,
                     durationMs = (System.nanoTime() - startNs) / 1_000_000L,
-                    diagnostics = compileOutcome.diagnostics,
+                    diagnostics = manifestWarnings + compileOutcome.diagnostics,
                     errorMessage = msg,
                 )
             }
@@ -710,7 +759,7 @@ public class AndroidBuildPipeline(private val k2Compiler: K2BuildCompiler = K2Bu
                 applicationId = appId,
                 launchActivity = launchActivity,
                 durationMs = totalMs,
-                diagnostics = compileOutcome.diagnostics,
+                diagnostics = manifestWarnings + compileOutcome.diagnostics,
                 mappingFile = mappingFile,
             )
         } catch (e: BuildCancelledException) {
@@ -743,7 +792,9 @@ public class AndroidBuildPipeline(private val k2Compiler: K2BuildCompiler = K2Bu
         val startNs = System.nanoTime()
         val canonicalDir = projectDir.canonicalFile
         return try {
-            val manifest = ManifestLoader.load(canonicalDir).manifest
+            val loaded = ManifestLoader.load(canonicalDir)
+            val manifest = loaded.manifest
+            val manifestWarnings = ManifestDiagnostics.symbolKeepWarnings(loaded)
             val buildRoot = File(canonicalDir, ".crow/build/diagnostics").apply { mkdirs() }
             val androidJar = runCatching {
                 AndroidSdkLocator.locate(
@@ -777,7 +828,7 @@ public class AndroidBuildPipeline(private val k2Compiler: K2BuildCompiler = K2Bu
                 return DiagnosticsResult(
                     ok = true,
                     durationMs = (System.nanoTime() - startNs) / 1_000_000L,
-                    diagnostics = emptyList(),
+                    diagnostics = manifestWarnings,
                 )
             }
 
@@ -867,7 +918,7 @@ public class AndroidBuildPipeline(private val k2Compiler: K2BuildCompiler = K2Bu
             DiagnosticsResult(
                 ok = outcome.ok,
                 durationMs = (System.nanoTime() - startNs) / 1_000_000L,
-                diagnostics = outcome.diagnostics,
+                diagnostics = manifestWarnings + outcome.diagnostics,
                 errorMessage =
                     if (outcome.ok) null
                     else "Compilation reported ${outcome.diagnostics.size} diagnostic(s)",

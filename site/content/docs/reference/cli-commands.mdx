@@ -3,7 +3,7 @@ title: "CLI commands"
 description: "Exact command, flag, and subcommand reference for the crow CLI."
 ---
 
-Look up every command, subcommand, flag, alias, and environment variable accepted by the `crow` CLI (`crow-cli`). Commands are either handled natively in Rust (`doctor`, `daemon`, `skills`, `help`, `version`) or routed over JSON-RPC to the persistent `crow-daemon` JVM (`new`, `build`, `run`, `add`, `schema`, `dev`, `inspect`, `test`, `format`, `mcp`, `lsp`).
+Look up every command, subcommand, flag, alias, and environment variable accepted by the `crow` CLI (`crow-cli`). Commands are either handled natively in Rust (`doctor`, `daemon`, `schema`, `skills`, `help`, `version`) or routed over JSON-RPC to the persistent `crow-daemon` JVM (`new`, `build`, `run`, `add`, `dev`, `inspect`, `test`, `format`, `mcp`, `lsp`).
 
 For workflow guides, see [The crow CLI](/docs/tools/cli), [Hot reload](/docs/tools/hot-reload), [Inspecting and debugging](/docs/tools/inspecting-and-debugging), and [AI agents](/docs/tools/ai-agents).
 
@@ -118,7 +118,7 @@ crow add <group:artifact[:version]> [options]
 
 ### `crow test`
 
-Compile and run plain-JVM `@Test` suites without Gradle. Headless Android UI tests (`crow-ui-test` on Robolectric) run with Gradle; see [Unit tests](/docs/tools/unit-tests) and [UI tests](/docs/tools/ui-tests).
+Compile and run plain-JVM `@Test` suites without Gradle. `crow test` locks `testDependencies` (along with its own test runner libraries) in `crow.lock` and keeps the resolved test classpath warm in `crow-daemon`. Headless Android UI tests (`crow-ui-test` on Robolectric) run with Gradle; if `build.crow:crow-ui-test` or `org.robolectric:robolectric` is in `testDependencies`, `crow test` fails fast with a message pointing to `gradle testDebugUnitTest`. See [Unit tests](/docs/tools/unit-tests) and [UI tests](/docs/tools/ui-tests).
 
 ```text
 crow test [filter] [options]
@@ -177,7 +177,7 @@ Targets (with accepted aliases):
 
 ### `crow schema`
 
-Export the authoritative Draft 2020-12 JSON Schema for `crow.jsonc`.
+Export the authoritative Draft 2020-12 JSON Schema for `crow.jsonc`. Runs natively in Rust without spawning `crow-daemon` or acquiring the daemon lock.
 
 ```text
 crow schema [options]
@@ -235,11 +235,12 @@ crow daemon <status|start|stop|restart|logs> [options]
 | `start` | Ensure `crow-daemon` is running and print its endpoint and PID. |
 | `stop` | Shut down the running `crow-daemon` cleanly. |
 | `restart` | Stop and restart `crow-daemon`. |
-| `logs` | Print trailing lines of `~/.crow/daemon.log`. |
+| `logs` | Print trailing lines of `~/.crow/daemon.log`. Lines belonging to a project are tagged `[<project>]`; when run inside a Crow project (or with `-C` / `--project`), only that project's lines plus global daemon lines are shown. |
 
 | Option | Default | Description |
 | --- | --- | --- |
 | `--lines`, `-n <n>` | `50` | Number of log lines to display (`crow daemon logs` only). |
+| `-C`, `--project <dir>` | current project (if any) | Filter `crow daemon logs` to the project in `<dir>` plus global lines. |
 | `--json` | off | Emit structured JSON output. |
 
 ### `crow mcp`

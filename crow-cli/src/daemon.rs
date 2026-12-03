@@ -342,38 +342,59 @@ pub fn ensure_daemon_running_with_caps<Err: Write>(
         sp.set_step(starting_label);
     }
 
-    let result = ensure_daemon_running_slow(crow_home, &json_path, restarted);
-
-    match result {
-        Ok(pair) => {
-            let elapsed_ms = cold_start.elapsed().as_millis() as u64;
-            let settled_label = if restarted {
-                "Restarted crow-daemon"
-            } else {
-                "Started crow-daemon"
-            };
-            if let Some(sp) = spinner {
-                let line = progress::render_settled_step(
-                    StepStatus::Done,
-                    settled_label,
-                    Some(elapsed_ms),
-                    false,
-                    caps.stderr_profile(),
-                );
-                sp.print_settled(&line);
-                sp.finish();
+    let result = ensure_daemon_running_slow(
+        crow_home,
+        &json_path,
+        restarted,
+        || {
+            if let Some(sp) = &spinner {
+                sp.set_step("Waiting for another crow command…");
             } else if !caps.json && !caps.quiet {
-                let line = progress::render_settled_step(
-                    StepStatus::Done,
-                    settled_label,
-                    Some(elapsed_ms),
-                    false,
-                    caps.stderr_profile(),
-                );
-                let _ = writeln!(err, "{line}");
+                let _ = writeln!(err, "Waiting for another crow command…");
                 let _ = err.flush();
             }
-            Ok(pair)
+        },
+        || {
+            if let Some(sp) = &spinner {
+                sp.set_step(starting_label);
+            }
+        },
+    );
+
+    match result {
+        Ok((info, stream, spawned)) => {
+            if spawned {
+                let elapsed_ms = cold_start.elapsed().as_millis() as u64;
+                let settled_label = if restarted {
+                    "Restarted crow-daemon"
+                } else {
+                    "Started crow-daemon"
+                };
+                if let Some(sp) = spinner {
+                    let line = progress::render_settled_step(
+                        StepStatus::Done,
+                        settled_label,
+                        Some(elapsed_ms),
+                        false,
+                        caps.stderr_profile(),
+                    );
+                    sp.print_settled(&line);
+                    sp.finish();
+                } else if !caps.json && !caps.quiet {
+                    let line = progress::render_settled_step(
+                        StepStatus::Done,
+                        settled_label,
+                        Some(elapsed_ms),
+                        false,
+                        caps.stderr_profile(),
+                    );
+                    let _ = writeln!(err, "{line}");
+                    let _ = err.flush();
+                }
+            } else if let Some(sp) = spinner {
+                sp.finish();
+            }
+            Ok((info, stream))
         }
         Err(e) => {
             if let Some(sp) = spinner {
@@ -384,11 +405,17 @@ pub fn ensure_daemon_running_with_caps<Err: Write>(
     }
 }
 
-fn ensure_daemon_running_slow(
+fn ensure_daemon_running_slow<W, S>(
     crow_home: &Path,
     json_path: &Path,
     restarted: bool,
-) -> Result<(DaemonInfo, DaemonStream), DaemonError> {
+    on_wait_lock: W,
+    mut on_spawning: S,
+) -> Result<(DaemonInfo, DaemonStream, bool), DaemonError>
+where
+    W: FnMut(),
+    S: FnMut(),
+{
     if restarted {
         if let Ok(Some(info)) = discovery::read_daemon_info(json_path) {
             let _ = stop_daemon(crow_home);
@@ -399,8 +426,18 @@ fn ensure_daemon_running_slow(
     // 2. Acquire advisory CLI spawn lock (`daemon-spawn.lock`) so parallel `crow` invocations
     // never double-spawn and never deadlock against `CrowDaemonServer`'s `daemon.lock`.
     let lock_path = discovery::daemon_spawn_lock_path(crow_home);
-    let _lock = DaemonLock::acquire(&lock_path, SPAWN_WAIT_TIMEOUT + Duration::from_secs(2))
-        .map_err(|e| DaemonError::LockFailed(format!("failed to acquire daemon lock: {e}")))?;
+    let _lock = DaemonLock::acquire_with_wait(
+        &lock_path,
+        SPAWN_WAIT_TIMEOUT + Duration::from_secs(2),
+        on_wait_lock,
+    )
+    .map_err(|e| {
+        if e.kind() == io::ErrorKind::Interrupted {
+            DaemonError::Interrupted
+        } else {
+            DaemonError::LockFailed(format!("failed to acquire daemon lock: {e}"))
+        }
+    })?;
 
     // 3. Double-check discovery after acquiring the lock, and clean stale files before spawning.
     match discovery::read_daemon_info(json_path) {
@@ -408,7 +445,7 @@ fn ensure_daemon_running_slow(
             if discovery::is_pid_alive(info.pid) {
                 if let Ok(mut stream) = transport::connect_and_handshake(&info, CONTROL_TIMEOUT) {
                     let _ = stream.set_read_timeout(None);
-                    return Ok((info, stream));
+                    return Ok((info, stream, false));
                 }
             }
             cleanup_stale_files(crow_home, Some(&info));
@@ -420,6 +457,7 @@ fn ensure_daemon_running_slow(
     }
 
     // 4. Spawn `crow-daemon` detached in background.
+    on_spawning();
     let mut child = spawn_daemon_detached(crow_home)?;
 
     // 5. Poll `daemon.json` until `HELLO` + `daemon/ping` succeeds or the spawned child exits.
@@ -434,7 +472,7 @@ fn ensure_daemon_running_slow(
                 match connect_and_ping(&info) {
                     Ok(mut stream) => {
                         let _ = stream.set_read_timeout(None);
-                        return Ok((info, stream));
+                        return Ok((info, stream, true));
                     }
                     Err(e) => {
                         last_err = e.to_string();
@@ -448,7 +486,7 @@ fn ensure_daemon_running_slow(
                 if discovery::is_pid_alive(info.pid) {
                     if let Ok(mut stream) = connect_and_ping(&info) {
                         let _ = stream.set_read_timeout(None);
-                        return Ok((info, stream));
+                        return Ok((info, stream, true));
                     }
                 }
             }
@@ -688,6 +726,32 @@ fn spawn_daemon_detached(crow_home: &Path) -> Result<Child, DaemonError> {
 /// Reads the trailing `max_lines` lines of `<crow_home>/daemon.log` without loading huge logs
 /// completely into memory.
 pub fn read_log_tail(log_path: &Path, max_lines: usize) -> String {
+    read_log_tail_for_project(log_path, max_lines, None)
+}
+
+/// Extracts a leading `[<project>] ` tag from a daemon log line, or `None` for global lines.
+pub fn parse_project_log_tag(line: &str) -> Option<&str> {
+    let rest = line.strip_prefix('[')?;
+    let close = rest.find("] ")?;
+    let tag = &rest[..close];
+    if !tag.is_empty()
+        && tag
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'.' | b'-'))
+    {
+        Some(tag)
+    } else {
+        None
+    }
+}
+
+/// Reads the trailing `max_lines` lines of `<crow_home>/daemon.log`, optionally keeping only
+/// lines tagged with `[<project_name>] ` plus global (untagged) lines.
+pub fn read_log_tail_for_project(
+    log_path: &Path,
+    max_lines: usize,
+    project_name: Option<&str>,
+) -> String {
     if max_lines == 0 {
         return String::new();
     }
@@ -712,7 +776,16 @@ pub fn read_log_tail(log_path: &Path, max_lines: usize) -> String {
     } else {
         text.as_ref()
     };
-    let lines: Vec<&str> = slice.lines().collect();
+    let lines: Vec<&str> = match project_name {
+        Some(target) => slice
+            .lines()
+            .filter(|line| match parse_project_log_tag(line) {
+                Some(tag) => tag == target,
+                None => true,
+            })
+            .collect(),
+        None => slice.lines().collect(),
+    };
     let start = lines.len().saturating_sub(max_lines);
     lines[start..].join("\n")
 }

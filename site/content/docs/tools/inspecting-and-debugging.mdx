@@ -52,11 +52,12 @@ crow doctor --json
 `crow-daemon` stays alive in the background to cache the K2 compiler and D8/R8 instances. Its discovery file and logs live in `~/.crow/` (override with `CROW_HOME`):
 
 ```bash
-crow daemon status          # Fast PID + RPC ping check (never spawns a JVM)
-crow daemon start           # Ensure daemon is running and print PID/endpoint
-crow daemon stop            # Shut down cleanly
-crow daemon restart         # Stop and start fresh
-crow daemon logs --lines 100
+crow daemon status                  # Fast PID + RPC ping check (never spawns a JVM)
+crow daemon start                   # Ensure daemon is running and print PID/endpoint
+crow daemon stop                    # Shut down cleanly
+crow daemon restart                 # Stop and start fresh
+crow daemon logs --lines 100        # Current project's [<project>] lines + global lines
+crow daemon logs -C path/to/app     # Filter logs to a specific project
 ```
 
 ## Formatting code with `crow format`

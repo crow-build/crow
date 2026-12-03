@@ -399,7 +399,6 @@ mod unix_mock_daemon_tests {
             (vec!["format", "--check", "src/App.kt"], "build/format"),
             (vec!["run", "--device", "emulator-5554"], "build/run"),
             (vec!["add", "build.crow:crow-query"], "build/add"),
-            (vec!["schema", "--out", "crow.schema.json"], "build/schema"),
             (vec!["dev", "--device", "emulator-5554"], "live/dev"),
             (vec!["inspect", "tree", "--json"], "live/inspect"),
         ];
@@ -665,7 +664,7 @@ mod tcp_mock_daemon_tests {
     }
 
     #[test]
-    fn schema_command_sends_cwd_and_new_toml_sends_toml_flag() {
+    fn schema_runs_offline_relative_to_cwd_and_new_toml_sends_toml_flag() {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let addr = listener.local_addr().unwrap();
         let token = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
@@ -684,54 +683,48 @@ mod tcp_mock_daemon_tests {
 
         let expected_cwd = dir.to_string_lossy().into_owned();
         let server = thread::spawn(move || {
-            for idx in 0..2 {
-                let (mut conn, _) = listener.accept().unwrap();
-                let _ = protocol::read_frame(&mut conn).unwrap();
-                protocol::write_frame(
-                    &mut conn,
-                    &Frame {
-                        channel_kind: CHANNEL_HELLO,
-                        stream_id: 0,
-                        payload: PROTOCOL_VERSION.to_be_bytes().to_vec(),
-                    },
-                )
-                .unwrap();
+            let (mut conn, _) = listener.accept().unwrap();
+            let _ = protocol::read_frame(&mut conn).unwrap();
+            protocol::write_frame(
+                &mut conn,
+                &Frame {
+                    channel_kind: CHANNEL_HELLO,
+                    stream_id: 0,
+                    payload: PROTOCOL_VERSION.to_be_bytes().to_vec(),
+                },
+            )
+            .unwrap();
 
-                let req = protocol::read_frame(&mut conn).unwrap();
-                let parsed = json::parse(std::str::from_utf8(&req.payload).unwrap()).unwrap();
-                let id = parsed.get("id").and_then(JsonValue::as_i64).unwrap();
-                let params = parsed.get("params").unwrap();
-                if idx == 0 {
-                    assert_eq!(parsed.get("method").and_then(JsonValue::as_str), Some("build/schema"));
-                    assert_eq!(params.get("cwd").and_then(JsonValue::as_str), Some(expected_cwd.as_str()));
-                    assert_eq!(params.get("out").and_then(JsonValue::as_str), Some("rel/crow.schema.json"));
-                } else {
-                    assert_eq!(parsed.get("method").and_then(JsonValue::as_str), Some("build/new"));
-                    assert_eq!(params.get("toml").and_then(JsonValue::as_bool), Some(true));
-                    assert_eq!(params.get("cwd").and_then(JsonValue::as_str), Some(expected_cwd.as_str()));
-                }
+            let req = protocol::read_frame(&mut conn).unwrap();
+            let parsed = json::parse(std::str::from_utf8(&req.payload).unwrap()).unwrap();
+            let id = parsed.get("id").and_then(JsonValue::as_i64).unwrap();
+            let params = parsed.get("params").unwrap();
+            assert_eq!(parsed.get("method").and_then(JsonValue::as_str), Some("build/new"));
+            assert_eq!(params.get("toml").and_then(JsonValue::as_bool), Some(true));
+            assert_eq!(params.get("cwd").and_then(JsonValue::as_str), Some(expected_cwd.as_str()));
 
-                let resp = JsonObjectBuilder::new()
-                    .str_field("jsonrpc", "2.0")
-                    .int_field("id", id)
-                    .field("result", JsonObjectBuilder::new().int_field("exitCode", 0).build())
-                    .build();
-                protocol::write_frame(
-                    &mut conn,
-                    &Frame {
-                        channel_kind: CHANNEL_RPC,
-                        stream_id: 1,
-                        payload: resp.to_json_string().into_bytes(),
-                    },
-                )
-                .unwrap();
-            }
+            let resp = JsonObjectBuilder::new()
+                .str_field("jsonrpc", "2.0")
+                .int_field("id", id)
+                .field("result", JsonObjectBuilder::new().int_field("exitCode", 0).build())
+                .build();
+            protocol::write_frame(
+                &mut conn,
+                &Frame {
+                    channel_kind: CHANNEL_RPC,
+                    stream_id: 1,
+                    payload: resp.to_json_string().into_bytes(),
+                },
+            )
+            .unwrap();
         });
 
         let mut out = Vec::new();
         let mut err = Vec::new();
+        // `crow schema` runs locally in Rust without touching the daemon at all.
         let schema_cmd = crow_cli::cli::parse_args(&["schema", "--out", "rel/crow.schema.json"]).unwrap();
         assert_eq!(crow_cli::execute(schema_cmd, &dir, &dir, &mut out, &mut err), 0);
+        assert!(dir.join("rel/crow.schema.json").is_file());
 
         let new_cmd = crow_cli::cli::parse_args(&["new", "toml-demo", "--toml"]).unwrap();
         assert_eq!(crow_cli::execute(new_cmd, &dir, &dir, &mut out, &mut err), 0);

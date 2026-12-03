@@ -1,4 +1,5 @@
 import java.util.Properties
+import java.util.zip.GZIPInputStream
 import org.gradle.api.publish.maven.MavenPublication
 import org.gradle.api.publish.maven.tasks.AbstractPublishToMaven
 import org.gradle.jvm.tasks.Jar
@@ -68,12 +69,42 @@ val generateCrowVersion =
         }
     }
 
+val generatedSymbolCatalogDir = layout.buildDirectory.dir("generated/symbol-catalog")
+val symbolCatalogSource = file("../crow-symbols/data/rounded.txt.gz")
+
+val generateSymbolCatalog =
+    tasks.register("generateSymbolCatalog") {
+        group = "build"
+        description =
+            "Generates the list of real Material Symbol names shipped by crow-symbols for build-time validation."
+        inputs.file(symbolCatalogSource).withPathSensitivity(PathSensitivity.RELATIVE)
+        outputs.dir(generatedSymbolCatalogDir)
+        doLast {
+            val names =
+                GZIPInputStream(symbolCatalogSource.inputStream().buffered()).bufferedReader().useLines {
+                    lines ->
+                    lines
+                        .map { it.substringBefore('\t').trim() }
+                        .filter { it.isNotEmpty() }
+                        .toSortedSet()
+                }
+            val outFile =
+                generatedSymbolCatalogDir
+                    .get()
+                    .file("crow/codegen/symbols/material-symbols.txt")
+                    .asFile
+            outFile.parentFile.mkdirs()
+            outFile.writeText(names.joinToString("\n", postfix = "\n"))
+        }
+    }
+
 kotlin {
     explicitApi()
     jvmToolchain(17)
     sourceSets {
         main {
             kotlin.srcDir(generateCrowVersion.map { generatedVersionDir.get() })
+            resources.srcDir(generateSymbolCatalog.map { generatedSymbolCatalogDir.get() })
         }
     }
 }

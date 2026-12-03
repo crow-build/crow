@@ -450,6 +450,7 @@ impl<'a, W: Write> StepReporter<'a, W> {
                     } else if prev.phase == ev.phase {
                         // Same phase updating its message (e.g. progress text update).
                         let started = prev.started;
+                        let changed = prev.message != ev.message;
                         self.active = Some(ActiveStep {
                             phase: ev.phase.clone(),
                             message: ev.message.clone(),
@@ -458,6 +459,16 @@ impl<'a, W: Write> StepReporter<'a, W> {
                         });
                         if let Some(live) = &self.live {
                             live.update_message(&ev.message);
+                        } else if changed {
+                            let line = render_settled_step(
+                                StepStatus::Running,
+                                &ev.message,
+                                None,
+                                false,
+                                self.caps.stderr_profile(),
+                            );
+                            let _ = writeln!(self.err, "{line}");
+                            let _ = self.err.flush();
                         }
                         return;
                     }
