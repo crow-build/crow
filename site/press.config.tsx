@@ -90,6 +90,22 @@ const channelPill = {
 }[channel];
 // A build with no release version (a push to main) shows its commit: main is past every version.
 const buildLabel = buildInfo.version === "main" && buildInfo.commit ? buildInfo.commit : buildInfo.version;
+// rc and preview builds say so above every page, with a way back to the released docs
+// (the usual "unreleased docs" banner). It stays put: a dismissed warning is no warning.
+const unreleasedBanner =
+  channel === "production"
+    ? null
+    : {
+        text:
+          channel === "rc"
+            ? `Release candidate ${buildInfo.version} docs.`
+            : "Unreleased docs from main.",
+        className:
+          channel === "rc"
+            ? "bg-[#1A46A3]/10 text-[#123172] dark:bg-[#9BBCF7]/12 dark:text-[#C9DBFB]"
+            : "bg-[#D27A00]/12 text-[#5C3200] dark:bg-[#FFC25C]/12 dark:text-[#FFDCA0]",
+      };
+
 /** The landing hero's eyebrow: what this site documents, and the Kotlin it needs. */
 export const HERO_BUILD_LINE = `${
   buildInfo.version === "main" && buildInfo.commit ? `main @ ${buildInfo.commit}` : buildInfo.version
@@ -342,6 +358,19 @@ export default app.config({
         <html lang={lang ?? "en"} suppressHydrationWarning>
           <head>{head}</head>
           <body className="flex min-h-screen flex-col bg-fd-background text-fd-foreground antialiased">
+            {unreleasedBanner ? (
+              <>
+                <style>{":root { --fd-banner-height: 2.25rem; }"}</style>
+                <div
+                  className={`sticky top-0 z-40 flex h-9 items-center justify-center gap-1.5 whitespace-nowrap px-4 text-center text-[13px] font-medium ${unreleasedBanner.className}`}
+                >
+                  <span>{unreleasedBanner.text}</span>
+                  <a href="https://crow.build" className="underline underline-offset-2">
+                    Stable docs →
+                  </a>
+                </div>
+              </>
+            ) : null}
             {children}
           </body>
         </html>

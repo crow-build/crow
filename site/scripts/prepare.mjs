@@ -72,7 +72,7 @@ function writeBuildInfo() {
     }
   }
   const version = releaseVersion || (channel === 'production' ? baseVersion : 'main');
-  const info = { channel, version, kotlin, commit: commit.slice(0, 7), commitFull: commit };
+  const info = { channel, version, baseVersion, kotlin, commit: commit.slice(0, 7), commitFull: commit };
   const outDir = path.join(SITE_DIR, 'src', 'generated');
   fs.mkdirSync(outDir, { recursive: true });
   fs.writeFileSync(path.join(outDir, 'build-info.json'), `${JSON.stringify(info, null, 2)}\n`, 'utf8');

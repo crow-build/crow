@@ -3,7 +3,11 @@
 import { useState } from "react";
 import { Check, Copy } from "lucide-react";
 import buildInfo from "@/generated/build-info.json";
-import { installCommandFor } from "@/lib/install-command.mjs";
+import { RC_REPOSITORY, installCommandFor } from "@/lib/install-command.mjs";
+
+// The release this site documents: rc.crow.build's rc, otherwise the stable version.
+const isRc = buildInfo.channel === "rc" && /-rc\.\d+$/.test(buildInfo.version);
+const gradleVersion = isRc ? buildInfo.version : buildInfo.baseVersion;
 
 const INSTALL_OPTIONS = [
   {
@@ -17,7 +21,9 @@ const INSTALL_OPTIONS = [
     id: "gradle",
     label: "Gradle",
     note: "build.gradle.kts",
-    command: `plugins { id("build.crow.app") version "0.1.1" }\ndependencies { implementation(platform("build.crow:crow-bom:0.1.1")) }`,
+    command:
+      (isRc ? `// settings.gradle.kts: add maven("${RC_REPOSITORY}") to both repositories blocks\n` : "") +
+      `plugins { id("build.crow.app") version "${gradleVersion}" }\ndependencies { implementation(platform("build.crow:crow-bom:${gradleVersion}")) }`,
   },
 ] as const;
 

@@ -8,8 +8,7 @@ import { fumadocsMdx } from "fumadocs-mdx/vite";
 import { remarkBlockId } from "fumadocs-core/mdx-plugins/remark-block-id";
 import { CROW_SHIKI_THEMES } from "./src/lib/shiki-theme.mjs";
 import { remarkStripHide } from "./src/lib/remark-strip-hide.mjs";
-import { installCommandFor } from "./src/lib/install-command.mjs";
-import { remarkInstallCommand } from "./src/lib/remark-install-command.mjs";
+import { remarkChannelSnippets, snippetRewriterFor } from "./src/lib/remark-channel-snippets.mjs";
 
 const require = createRequire(import.meta.url);
 // Upstream incompatibility: `@fumapress/ai` -> `ai` -> `@ai-sdk/gateway` imports
@@ -64,7 +63,7 @@ export default defineConfig({
       globalOptions: {
         mdxOptions: {
           remarkPlugins: [
-            [remarkInstallCommand, { command: installCommandFor(buildInfo) }],
+            [remarkChannelSnippets, { rewrite: snippetRewriterFor(buildInfo) }],
             remarkStripHide,
             [remarkBlockId, { addDataAttribute: "feedback" }],
           ],

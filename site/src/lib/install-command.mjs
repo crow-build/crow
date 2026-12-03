@@ -8,11 +8,15 @@
 
 export const STABLE_INSTALL_COMMAND = "curl -fsSL https://crow.build/install.sh | sh";
 
+/** Where release candidates publish their libraries (stable releases go to Maven Central). */
+export const RC_REPOSITORY = "https://maven.crow.build";
+
 /**
  * @param {{ channel: string, version: string }} info the stamp from scripts/prepare.mjs
  * @returns {string}
  */
 export function installCommandFor(info) {
+  // An rc deploy always carries its version; a manual rc.crow.build build without one falls back.
   if (info.channel === "rc" && /-rc\.\d+$/.test(info.version)) {
     return `curl -fsSL https://rc.crow.build/install.sh | CROW_VERSION=${info.version} sh`;
   }
