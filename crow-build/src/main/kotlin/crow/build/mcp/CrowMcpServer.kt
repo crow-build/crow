@@ -4,6 +4,7 @@ import crow.build.android.AndroidBuildOptions
 import crow.build.android.AndroidBuildPipeline
 import crow.build.android.K2BuildCompiler
 import crow.build.android.TestRunner
+import crow.build.headless.PreviewRunner
 import crow.build.live.LoopbackHostValidator
 import crow.build.live.Tier2HotReloadOptions
 import crow.build.live.Tier2HotReloadService
@@ -39,7 +40,8 @@ import java.util.Base64
  * and exposes 9 native Crow engineering tools to coding agents (Antigravity, Cursor, Claude Code,
  * Codex):
  * - `crow_build`: zero-Gradle Android APK build (debug or release + R8 `--minify`)
- * - `crow_test`: zero-Gradle headless JVM test runner with optional filter
+ * - `crow_test`: zero-Gradle JVM & headless Robolectric test runner with optional filter
+ * - `crow_preview`: zero-Gradle headless `@Preview` PNG renderer
  * - `crow_diagnostics`: fast K2 + `crow-compiler` (`CR1001`–`CR2007`) typecheck
  * - `crow_hot_reload`: Tier-2 single-file incremental delta-DEX hot reload over keep-alive TCP
  * - `crow_snapshot`: live `LNode` tree snapshot from a running Android app via `CrowDevAgent`
@@ -57,6 +59,7 @@ public class CrowMcpServer(
     private val testRunner: TestRunner = TestRunner(sharedCompiler),
     private val hotReloadService: Tier2HotReloadService = Tier2HotReloadService(),
 ) : AutoCloseable {
+    private val previewRunner: PreviewRunner = PreviewRunner(sharedCompiler)
     /** Closes any cached Tier-2 hot-reload sessions and keep-alive sockets owned by this server. */
     override fun close() {
         runCatching { hotReloadService.close() }
@@ -264,7 +267,7 @@ public class CrowMcpServer(
                 toolDef(
                     name = "crow_test",
                     description =
-                        "Compile and run headless @Test suites for a Crow project in-process without Gradle.",
+                        "Compile and run plain-JVM and headless Robolectric @Test suites for a Crow project without Gradle.",
                     properties =
                         linkedMapOf(
                             "projectDir" to prop("string", "Path to the Crow project directory."),
@@ -277,6 +280,35 @@ public class CrowMcpServer(
                                 prop(
                                     "boolean",
                                     "Require crow.lock to match manifest without network resolution (default: false).",
+                                ),
+                        ),
+                ),
+                toolDef(
+                    name = "crow_preview",
+                    description =
+                        "Compile and render @Preview @Ui functions headlessly to PNG snapshots (and optional .tree.txt dumps) without Gradle or an emulator.",
+                    properties =
+                        linkedMapOf(
+                            "projectDir" to prop("string", "Path to the Crow project directory."),
+                            "outDir" to
+                                prop(
+                                    "string",
+                                    "Output directory inside the project for rendered PNGs and previews.json (default: .crow/build/previews).",
+                                ),
+                            "filter" to
+                                prop(
+                                    "string",
+                                    "Optional case-insensitive class, function, or preview name filter.",
+                                ),
+                            "density" to
+                                prop(
+                                    "number",
+                                    "Display density in px/dp (default: 2.625).",
+                                ),
+                            "dump" to
+                                prop(
+                                    "boolean",
+                                    "Also write <slug>.tree.txt layout/semantics dumps next to each PNG (default: false).",
                                 ),
                         ),
                 ),
@@ -506,6 +538,33 @@ public class CrowMcpServer(
                         "skipped" to ConfigNode.IntNode(res.skipped.toLong()),
                     )
                 toolResultText(payload.toCanonicalJson(), isError = !res.ok)
+            }
+            "crow_preview" -> {
+                val outDir = resolveConfinedPreviewDir(projectDir, str(args, "outDir"))
+                val density =
+                    number(args, "density")?.toFloat() ?: PreviewRunner.DEFAULT_DENSITY
+                val dumpTree = bool(args, "dump") ?: false
+                val res =
+                    previewRunner.run(
+                        projectDir = projectDir,
+                        options =
+                            PreviewRunner.Options(
+                                outDir = outDir,
+                                filter = str(args, "filter"),
+                                density = density,
+                                dumpTree = dumpTree,
+                            ),
+                    )
+                val entries =
+                    linkedMapOf<String, ConfigNode>().apply {
+                        putAll(res.toJsonNode().entries)
+                        put("diagnostics", encodeDiagnostics(res.diagnostics))
+                        put(
+                            "error",
+                            res.errorMessage?.let(ConfigNode::StringNode) ?: ConfigNode.NullNode(),
+                        )
+                    }
+                toolResultText(ConfigNode.ObjectNode(entries).toCanonicalJson(), isError = !res.ok)
             }
             "crow_diagnostics" -> {
                 val res = buildPipeline.checkDiagnostics(projectDir = projectDir)
@@ -991,6 +1050,30 @@ public class CrowMcpServer(
         }
     }
 
+    private fun resolveConfinedPreviewDir(projectDir: File, outDir: String?): File {
+        val canonProject = projectDir.canonicalFile.toPath()
+        val rawTarget =
+            if (outDir.isNullOrBlank()) {
+                File(projectDir, ".crow/build/previews")
+            } else {
+                val f = File(outDir)
+                if (f.isAbsolute) f else File(projectDir, outDir)
+            }
+        val resolved = resolveRealPathIncludingDangling(rawTarget)
+        if (!resolved.startsWith(canonProject) || resolved == canonProject) {
+            val label = outDir ?: ".crow/build/previews"
+            throw IllegalArgumentException(
+                "crow_preview 'outDir' path must stay inside project directory ($canonProject); rejected '$label'"
+            )
+        }
+        if (Files.isRegularFile(resolved)) {
+            throw IllegalArgumentException(
+                "crow_preview 'outDir' path must be a directory, not a regular file: $resolved"
+            )
+        }
+        return resolved.toFile()
+    }
+
     private fun resolveConfinedScreenshotFile(projectDir: File, outPath: String?): File {
         val canonProject = projectDir.canonicalFile.toPath()
         val rawTarget =
@@ -1088,6 +1171,6 @@ public class CrowMcpServer(
          * inside.
          */
         private val PROJECT_TOOLS: Set<String> =
-            setOf("crow_build", "crow_test", "crow_diagnostics", "crow_hot_reload")
+            setOf("crow_build", "crow_test", "crow_preview", "crow_diagnostics", "crow_hot_reload")
     }
 }
