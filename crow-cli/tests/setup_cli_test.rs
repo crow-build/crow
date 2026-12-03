@@ -163,6 +163,7 @@ CMD="${{1:-}}"
 SUB="${{2:-}}"
 ARG="${{3:-}}"
 if [ "$CMD" = "sdk" ] && [ "$SUB" = "install" ]; then
+    echo "Installing $ARG (100%)"
     case "$ARG" in
         platform-tools)
             mkdir -p "$SDK/platform-tools"
@@ -186,6 +187,7 @@ if [ "$CMD" = "sdk" ] && [ "$SUB" = "install" ]; then
     exit 0
 fi
 if [ "$CMD" = "emulator" ] && [ "$SUB" = "create" ]; then
+    echo "Created AVD Medium_Phone_API_36"
     printf 'Medium_Phone_API_36\n' >> "{avd_log}"
     exit 0
 fi

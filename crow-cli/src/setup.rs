@@ -83,9 +83,10 @@ impl ShellKind {
 
     /// Shell command to reload the updated profile in the current terminal.
     pub fn reload_command(self, profile: &Path) -> String {
+        let p = escape_double_quoted_sh(&profile.display().to_string());
         match self {
-            Self::Sh => format!(". {}", profile.display()),
-            Self::Zsh | Self::Bash | Self::Fish => format!("source {}", profile.display()),
+            Self::Sh => format!(". \"{p}\""),
+            Self::Zsh | Self::Bash | Self::Fish => format!("source \"{p}\""),
         }
     }
 }
@@ -300,6 +301,29 @@ pub fn build_tools_version_for_api(api: &str) -> String {
     format!("{major}.0.0")
 }
 
+/// Escapes characters special inside double-quoted POSIX / fish strings.
+fn escape_double_quoted_sh(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len());
+    for c in raw.chars() {
+        match c {
+            '\\' | '"' | '$' | '`' => {
+                out.push('\\');
+                out.push(c);
+            }
+            _ => out.push(c),
+        }
+    }
+    out
+}
+
+/// Checks whether `needle` appears on any non-comment line of `profile_content`.
+fn profile_contains_active_line(profile_content: &str, needle: &str) -> bool {
+    profile_content.lines().any(|line| {
+        let trimmed = line.trim();
+        !trimmed.is_empty() && !trimmed.starts_with('#') && trimmed.contains(needle)
+    })
+}
+
 /// Computes idempotent shell profile lines to add any missing `path_dirs` and `ANDROID_HOME`.
 pub fn plan_profile_lines(
     shell: ShellKind,
@@ -309,8 +333,8 @@ pub fn plan_profile_lines(
 ) -> Vec<String> {
     let mut lines = Vec::new();
     if let Some(sdk) = android_home {
-        let sdk_str = sdk.display().to_string();
-        if !existing_profile.contains("ANDROID_HOME") {
+        let sdk_str = escape_double_quoted_sh(&sdk.display().to_string());
+        if !profile_contains_active_line(existing_profile, "ANDROID_HOME") {
             match shell {
                 ShellKind::Fish => lines.push(format!("set -gx ANDROID_HOME \"{sdk_str}\"")),
                 ShellKind::Zsh | ShellKind::Bash | ShellKind::Sh => {
@@ -321,17 +345,18 @@ pub fn plan_profile_lines(
     }
     let mut seen = BTreeSet::new();
     for dir in path_dirs {
-        let s = dir.display().to_string();
-        if s.is_empty() || !seen.insert(s.clone()) {
+        let raw = dir.display().to_string();
+        if raw.is_empty() || !seen.insert(raw.clone()) {
             continue;
         }
-        if existing_profile.contains(&s) {
+        if profile_contains_active_line(existing_profile, &raw) {
             continue;
         }
+        let escaped = escape_double_quoted_sh(&raw);
         match shell {
-            ShellKind::Fish => lines.push(format!("fish_add_path \"{s}\"")),
+            ShellKind::Fish => lines.push(format!("fish_add_path \"{escaped}\"")),
             ShellKind::Zsh | ShellKind::Bash | ShellKind::Sh => {
-                lines.push(format!("export PATH=\"{s}:$PATH\""));
+                lines.push(format!("export PATH=\"{escaped}:$PATH\""));
             }
         }
     }
@@ -525,10 +550,7 @@ pub fn list_avds(sdk_dir: Option<&Path>, env: &DoctorEnv) -> Vec<String> {
         if let Ok(out) = cmd.output() {
             if out.status.success() {
                 let text = String::from_utf8_lossy(&out.stdout);
-                let parsed = parse_avd_list(&text);
-                if !parsed.is_empty() {
-                    return parsed;
-                }
+                return parse_avd_list(&text);
             }
         }
     }
@@ -541,10 +563,7 @@ pub fn list_avds(sdk_dir: Option<&Path>, env: &DoctorEnv) -> Vec<String> {
         {
             if out.status.success() {
                 let text = String::from_utf8_lossy(&out.stdout);
-                let parsed = parse_avd_list(&text);
-                if !parsed.is_empty() {
-                    return parsed;
-                }
+                return parse_avd_list(&text);
             }
         }
     }
@@ -598,23 +617,37 @@ pub fn plan_setup(opts: &SetupOptions, env: &DoctorEnv, is_macos: bool) -> Setup
     let sdk_dir = opts
         .sdk_dir
         .clone()
-        .or(detected_sdk.clone())
+        .or(detected_sdk)
         .unwrap_or_else(|| default_sdk_dir(&home, is_macos));
     let sdk_exists = sdk_dir.is_dir();
 
-    let report = doctor::diagnose(env);
+    // Always inspect the exact target `sdk_dir` (even when `--sdk-dir` overrides an existing
+    // host SDK) so missing packages are never masked by another SDK directory.
     let mut missing_sdk_packages = Vec::new();
-
-    let adb_ok = report.checks.iter().any(|c| c.name == "adb" && c.ok)
-        || sdk_dir.join("platform-tools").join(if cfg!(windows) { "adb.exe" } else { "adb" }).is_file();
+    let adb_names = if cfg!(windows) {
+        ["adb.exe", "adb"]
+    } else {
+        ["adb", "adb.exe"]
+    };
+    let adb_ok = adb_names
+        .iter()
+        .any(|name| sdk_dir.join("platform-tools").join(name).is_file())
+        || (opts.sdk_dir.is_none() && doctor::find_adb_binary(env).is_some());
     if !adb_ok {
         missing_sdk_packages.push(SdkPackage::PlatformTools);
     }
 
-    let bt_ok = report.checks.iter().any(|c| c.name == "aapt2" && c.ok)
-        && report.checks.iter().any(|c| c.name == "d8.jar" && c.ok)
-        && report.checks.iter().any(|c| c.name == "apksigner" && c.ok);
-    if !bt_ok {
+    let bt_dirs = doctor::sorted_build_tools_dirs(&sdk_dir);
+    let has_aapt2 = bt_dirs
+        .iter()
+        .any(|d| d.join("aapt2").is_file() || d.join("aapt2.exe").is_file());
+    let has_d8 = bt_dirs.iter().any(|d| d.join("lib").join("d8.jar").is_file());
+    let has_apksigner = bt_dirs.iter().any(|d| {
+        d.join("apksigner").is_file()
+            || d.join("apksigner.bat").is_file()
+            || d.join("lib").join("apksigner.jar").is_file()
+    });
+    if !(has_aapt2 && has_d8 && has_apksigner) {
         missing_sdk_packages.push(SdkPackage::BuildTools(build_tools_version_for_api(
             &compile_sdk,
         )));
@@ -719,10 +752,51 @@ pub fn plan_setup(opts: &SetupOptions, env: &DoctorEnv, is_macos: bool) -> Setup
     }
 }
 
+/// Runs a child tool command while keeping `crow`'s `stdout` strictly clean in `--json` mode.
+/// Returns `(status, captured_detail)` where `captured_detail` is non-empty only when `capture`
+/// is `true` and the child wrote output.
+fn run_child_command(
+    cmd: &mut Command,
+    capture: bool,
+) -> std::io::Result<(std::process::ExitStatus, String)> {
+    if capture {
+        let out = cmd.output()?;
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        let detail = if !stderr.trim().is_empty() {
+            stderr.trim().to_string()
+        } else {
+            stdout.trim().to_string()
+        };
+        Ok((out.status, detail))
+    } else {
+        Ok((cmd.status()?, String::new()))
+    }
+}
+
+/// Applies `JAVA_HOME` (and prepends `<java_home>/bin` to `PATH`) on a child command when Crow
+/// resolved a JDK (e.g. freshly installed `$CROW_HOME/jdk`) so tools like `sdkmanager` find Java.
+fn apply_java_env(cmd: &mut Command, java_home: Option<&Path>, env: &DoctorEnv) {
+    let Some(home) = java_home else {
+        return;
+    };
+    cmd.env("JAVA_HOME", home);
+    let bin = home.join("bin");
+    let current_path = env.env_vars.get("PATH").map(String::as_str).unwrap_or("");
+    let sep = if cfg!(windows) { ";" } else { ":" };
+    let next_path = if current_path.is_empty() {
+        bin.display().to_string()
+    } else {
+        format!("{}{sep}{current_path}", bin.display())
+    };
+    cmd.env("PATH", next_path);
+}
+
 /// Downloads and unpacks Eclipse Temurin JDK 21 into `<crow_home>/jdk` (no Homebrew or sudo).
 pub fn install_jdk_21(
     crow_home: &Path,
     url_override: Option<&str>,
+    quiet_json: bool,
     err: &mut dyn Write,
     profile: TermProfile,
 ) -> Result<PathBuf, CliError> {
@@ -738,11 +812,13 @@ pub fn install_jdk_21(
     })?;
 
     let st = Style::new(profile);
-    let _ = writeln!(
-        err,
-        "  {} Downloading Eclipse Temurin JDK 21 (~200 MB)...",
-        st.dim("›")
-    );
+    if !quiet_json {
+        let _ = writeln!(
+            err,
+            "  {} Downloading Eclipse Temurin JDK 21 (~200 MB)...",
+            st.dim("›")
+        );
+    }
 
     let pid = std::process::id();
     let stage = crow_home.join(format!("jdk-stage.{pid}"));
@@ -756,45 +832,57 @@ pub fn install_jdk_21(
         )
     })?;
 
-    let dl = Command::new("curl")
+    let mut curl_cmd = Command::new("curl");
+    curl_cmd
         .args(["-fsSL", &url, "-o"])
         .arg(&archive)
-        .stdin(Stdio::null())
-        .status()
-        .map_err(|e| {
-            let _ = fs::remove_dir_all(&stage);
-            CliError::new("missing_curl", format!("Failed to run 'curl': {e}"))
-                .with_help("Install curl or install JDK 21 manually from https://adoptium.net.")
-        })?;
+        .stdin(Stdio::null());
+    let (dl, dl_detail) = run_child_command(&mut curl_cmd, quiet_json).map_err(|e| {
+        let _ = fs::remove_dir_all(&stage);
+        CliError::new("missing_curl", format!("Failed to run 'curl': {e}"))
+            .with_help("Install curl or install JDK 21 manually from https://adoptium.net.")
+    })?;
     if !dl.success() {
         let _ = fs::remove_file(&archive);
         let _ = fs::remove_dir_all(&stage);
+        let suffix = if dl_detail.is_empty() {
+            String::new()
+        } else {
+            format!(": {dl_detail}")
+        };
         return Err(CliError::new(
             "jdk_download_failed",
-            format!("Failed to download JDK 21 from {url} ({dl})"),
+            format!("Failed to download JDK 21 from {url} ({dl}){suffix}"),
         )
         .with_help("Check your network connection and re-run 'crow setup'."));
     }
 
-    let _ = writeln!(err, "  {} Extracting JDK 21...", st.dim("›"));
-    let untar = Command::new("tar")
+    if !quiet_json {
+        let _ = writeln!(err, "  {} Extracting JDK 21...", st.dim("›"));
+    }
+    let mut tar_cmd = Command::new("tar");
+    tar_cmd
         .args(["-xzf"])
         .arg(&archive)
         .arg("-C")
         .arg(&stage)
-        .stdin(Stdio::null())
-        .status()
-        .map_err(|e| {
-            let _ = fs::remove_file(&archive);
-            let _ = fs::remove_dir_all(&stage);
-            CliError::new("missing_tar", format!("Failed to run 'tar': {e}"))
-        })?;
+        .stdin(Stdio::null());
+    let (untar, untar_detail) = run_child_command(&mut tar_cmd, quiet_json).map_err(|e| {
+        let _ = fs::remove_file(&archive);
+        let _ = fs::remove_dir_all(&stage);
+        CliError::new("missing_tar", format!("Failed to run 'tar': {e}"))
+    })?;
     let _ = fs::remove_file(&archive);
     if !untar.success() {
         let _ = fs::remove_dir_all(&stage);
+        let suffix = if untar_detail.is_empty() {
+            String::new()
+        } else {
+            format!(": {untar_detail}")
+        };
         return Err(CliError::new(
             "jdk_extract_failed",
-            format!("Failed to extract JDK 21 archive ({untar})"),
+            format!("Failed to extract JDK 21 archive ({untar}){suffix}"),
         ));
     }
 
@@ -831,12 +919,14 @@ pub fn install_jdk_21(
     let _ = fs::remove_dir_all(&backup);
     let _ = fs::remove_dir_all(&stage);
 
-    let _ = writeln!(
-        err,
-        "  {} Installed JDK 21 at {}",
-        st.ok_glyph(),
-        target.display()
-    );
+    if !quiet_json {
+        let _ = writeln!(
+            err,
+            "  {} Installed JDK 21 at {}",
+            st.ok_glyph(),
+            target.display()
+        );
+    }
     Ok(target)
 }
 
@@ -866,6 +956,7 @@ fn find_extracted_jdk_home(stage: &Path) -> Option<PathBuf> {
 pub fn install_android_cli(
     install_dir: &Path,
     url_override: Option<&str>,
+    quiet_json: bool,
     err: &mut dyn Write,
     profile: TermProfile,
 ) -> Result<PathBuf, CliError> {
@@ -881,31 +972,38 @@ pub fn install_android_cli(
     })?;
 
     let st = Style::new(profile);
-    let _ = writeln!(
-        err,
-        "  {} Downloading Google Android CLI ({})...",
-        st.dim("›"),
-        url
-    );
+    if !quiet_json {
+        let _ = writeln!(
+            err,
+            "  {} Downloading Google Android CLI ({})...",
+            st.dim("›"),
+            url
+        );
+    }
 
     let bin_name = if cfg!(windows) { "android.exe" } else { "android" };
     let target = install_dir.join(bin_name);
     let tmp = install_dir.join(format!("{bin_name}.tmp.{}", std::process::id()));
 
-    let status = Command::new("curl")
+    let mut curl_cmd = Command::new("curl");
+    curl_cmd
         .args(["-fsSL", &url, "-o"])
         .arg(&tmp)
-        .stdin(Stdio::null())
-        .status()
-        .map_err(|e| {
-            CliError::new("missing_curl", format!("Failed to run 'curl': {e}"))
-                .with_help("Install curl or download the Android CLI manually.")
-        })?;
+        .stdin(Stdio::null());
+    let (status, detail) = run_child_command(&mut curl_cmd, quiet_json).map_err(|e| {
+        CliError::new("missing_curl", format!("Failed to run 'curl': {e}"))
+            .with_help("Install curl or download the Android CLI manually.")
+    })?;
     if !status.success() {
         let _ = fs::remove_file(&tmp);
+        let suffix = if detail.is_empty() {
+            String::new()
+        } else {
+            format!(": {detail}")
+        };
         return Err(CliError::new(
             "download_failed",
-            format!("Failed to download Android CLI from {url} ({status})"),
+            format!("Failed to download Android CLI from {url} ({status}){suffix}"),
         )
         .with_help("Check your network connection and re-run 'crow setup'."));
     }
@@ -924,22 +1022,28 @@ pub fn install_android_cli(
         )
     })?;
 
-    let _ = writeln!(
-        err,
-        "  {} Installed Android CLI at {}",
-        st.ok_glyph(),
-        target.display()
-    );
+    if !quiet_json {
+        let _ = writeln!(
+            err,
+            "  {} Installed Android CLI at {}",
+            st.ok_glyph(),
+            target.display()
+        );
+    }
     Ok(target)
 }
 
 /// Installs missing Android SDK packages using Google's `android` CLI (preferred) or legacy
 /// `sdkmanager` (fallback).
+#[allow(clippy::too_many_arguments)]
 pub fn install_sdk_packages(
     sdk_dir: &Path,
     packages: &[SdkPackage],
     android_cli: Option<&Path>,
     sdkmanager: Option<&Path>,
+    java_home: Option<&Path>,
+    env: &DoctorEnv,
+    quiet_json: bool,
     err: &mut dyn Write,
     profile: TermProfile,
 ) -> Result<(), CliError> {
@@ -957,26 +1061,33 @@ pub fn install_sdk_packages(
     if let Some(android) = android_cli {
         for pkg in packages {
             let id = pkg.android_cli_id();
-            let _ = writeln!(
-                err,
-                "  {} Installing Android SDK package '{}'...",
-                st.dim("›"),
-                id
-            );
-            let status = Command::new(android)
-                .arg(format!("--sdk={}", sdk_dir.display()))
-                .args(["sdk", "install", &id])
-                .status()
-                .map_err(|e| {
-                    CliError::new(
-                        "android_cli_error",
-                        format!("Failed to run '{} sdk install {id}': {e}", android.display()),
-                    )
-                })?;
+            if !quiet_json {
+                let _ = writeln!(
+                    err,
+                    "  {} Installing Android SDK package '{}'...",
+                    st.dim("›"),
+                    id
+                );
+            }
+            let mut cmd = Command::new(android);
+            apply_java_env(&mut cmd, java_home, env);
+            cmd.arg(format!("--sdk={}", sdk_dir.display()))
+                .args(["sdk", "install", &id]);
+            let (status, detail) = run_child_command(&mut cmd, quiet_json).map_err(|e| {
+                CliError::new(
+                    "android_cli_error",
+                    format!("Failed to run '{} sdk install {id}': {e}", android.display()),
+                )
+            })?;
             if !status.success() {
+                let suffix = if detail.is_empty() {
+                    String::new()
+                } else {
+                    format!(": {detail}")
+                };
                 return Err(CliError::new(
                     "sdk_install_failed",
-                    format!("'android sdk install {id}' failed ({status})"),
+                    format!("'android sdk install {id}' failed ({status}){suffix}"),
                 )
                 .with_help(format!(
                     "Try running '{} --sdk={} sdk install {id}' directly to inspect the output.",
@@ -984,55 +1095,87 @@ pub fn install_sdk_packages(
                     sdk_dir.display()
                 )));
             }
-            let _ = writeln!(err, "  {} Installed {}", st.ok_glyph(), id);
+            if !quiet_json {
+                let _ = writeln!(err, "  {} Installed {}", st.ok_glyph(), id);
+            }
         }
         return Ok(());
     }
 
     if let Some(sdkman) = sdkmanager {
         let ids: Vec<String> = packages.iter().map(SdkPackage::sdkmanager_id).collect();
-        let _ = writeln!(
-            err,
-            "  {} Installing Android SDK packages via sdkmanager: {}...",
-            st.dim("›"),
-            ids.join(", ")
-        );
-        let mut child = Command::new(sdkman)
-            .arg(format!("--sdk_root={}", sdk_dir.display()))
+        if !quiet_json {
+            let _ = writeln!(
+                err,
+                "  {} Installing Android SDK packages via sdkmanager: {}...",
+                st.dim("›"),
+                ids.join(", ")
+            );
+        }
+        let mut cmd = Command::new(sdkman);
+        apply_java_env(&mut cmd, java_home, env);
+        cmd.arg(format!("--sdk_root={}", sdk_dir.display()))
             .args(&ids)
-            .stdin(Stdio::piped())
-            .spawn()
-            .map_err(|e| {
-                CliError::new(
-                    "sdkmanager_error",
-                    format!("Failed to run '{}': {e}", sdkman.display()),
-                )
-            })?;
+            .stdin(Stdio::piped());
+        if quiet_json {
+            cmd.stdout(Stdio::piped()).stderr(Stdio::piped());
+        }
+        let mut child = cmd.spawn().map_err(|e| {
+            CliError::new(
+                "sdkmanager_error",
+                format!("Failed to run '{}': {e}", sdkman.display()),
+            )
+        })?;
         if let Some(mut stdin) = child.stdin.take() {
             let _ = stdin.write_all("y\n".repeat(32).as_bytes());
         }
-        let status = child.wait().map_err(|e| {
-            CliError::new(
-                "sdkmanager_error",
-                format!("Failed waiting for sdkmanager: {e}"),
-            )
-        })?;
+        let (status, detail) = if quiet_json {
+            let out = child.wait_with_output().map_err(|e| {
+                CliError::new(
+                    "sdkmanager_error",
+                    format!("Failed waiting for sdkmanager: {e}"),
+                )
+            })?;
+            let stderr = String::from_utf8_lossy(&out.stderr);
+            let stdout = String::from_utf8_lossy(&out.stdout);
+            let d = if !stderr.trim().is_empty() {
+                stderr.trim().to_string()
+            } else {
+                stdout.trim().to_string()
+            };
+            (out.status, d)
+        } else {
+            let st_res = child.wait().map_err(|e| {
+                CliError::new(
+                    "sdkmanager_error",
+                    format!("Failed waiting for sdkmanager: {e}"),
+                )
+            })?;
+            (st_res, String::new())
+        };
         if !status.success() {
+            let suffix = if detail.is_empty() {
+                String::new()
+            } else {
+                format!(": {detail}")
+            };
             return Err(CliError::new(
                 "sdk_install_failed",
-                format!("sdkmanager failed ({status})"),
+                format!("sdkmanager failed ({status}){suffix}"),
             )
             .with_help(format!(
                 "Run '{} --licenses' and retry 'crow setup'.",
                 sdkman.display()
             )));
         }
-        let _ = writeln!(
-            err,
-            "  {} Installed {}",
-            st.ok_glyph(),
-            ids.join(", ")
-        );
+        if !quiet_json {
+            let _ = writeln!(
+                err,
+                "  {} Installed {}",
+                st.ok_glyph(),
+                ids.join(", ")
+            );
+        }
         return Ok(());
     }
 
@@ -1049,33 +1192,40 @@ pub fn create_emulator(
     sdk_dir: &Path,
     profile_name: &str,
     env: &DoctorEnv,
+    quiet_json: bool,
     err: &mut dyn Write,
     term: TermProfile,
 ) -> Result<Option<String>, CliError> {
     let before: BTreeSet<String> = list_avds(Some(sdk_dir), env).into_iter().collect();
     let st = Style::new(term);
-    let _ = writeln!(
-        err,
-        "  {} Creating Android emulator ({profile_name}) via Android CLI...",
-        st.dim("›")
-    );
-    let status = Command::new(android_cli)
-        .arg(format!("--sdk={}", sdk_dir.display()))
-        .args(["emulator", "create", profile_name])
-        .status()
-        .map_err(|e| {
-            CliError::new(
-                "emulator_create_failed",
-                format!(
-                    "Failed to run '{} emulator create {profile_name}': {e}",
-                    android_cli.display()
-                ),
-            )
-        })?;
+    if !quiet_json {
+        let _ = writeln!(
+            err,
+            "  {} Creating Android emulator ({profile_name}) via Android CLI...",
+            st.dim("›")
+        );
+    }
+    let mut cmd = Command::new(android_cli);
+    cmd.arg(format!("--sdk={}", sdk_dir.display()))
+        .args(["emulator", "create", profile_name]);
+    let (status, detail) = run_child_command(&mut cmd, quiet_json).map_err(|e| {
+        CliError::new(
+            "emulator_create_failed",
+            format!(
+                "Failed to run '{} emulator create {profile_name}': {e}",
+                android_cli.display()
+            ),
+        )
+    })?;
     if !status.success() {
+        let suffix = if detail.is_empty() {
+            String::new()
+        } else {
+            format!(": {detail}")
+        };
         return Err(CliError::new(
             "emulator_create_failed",
-            format!("'android emulator create {profile_name}' failed ({status})"),
+            format!("'android emulator create {profile_name}' failed ({status}){suffix}"),
         )
         .with_help(format!(
             "Run '{} emulator create --list-profiles' to inspect available device profiles.",
@@ -1088,10 +1238,12 @@ pub fn create_emulator(
         .find(|name| !before.contains(*name))
         .cloned()
         .or_else(|| after.into_iter().next());
-    if let Some(ref name) = created {
-        let _ = writeln!(err, "  {} Created emulator '{name}'", st.ok_glyph());
-    } else {
-        let _ = writeln!(err, "  {} Emulator created", st.ok_glyph());
+    if !quiet_json {
+        if let Some(ref name) = created {
+            let _ = writeln!(err, "  {} Created emulator '{name}'", st.ok_glyph());
+        } else {
+            let _ = writeln!(err, "  {} Emulator created", st.ok_glyph());
+        }
     }
     Ok(created)
 }
@@ -1251,6 +1403,11 @@ pub fn run_setup<Out: Write, Err: Write>(
 ) -> i32 {
     let mut env = DoctorEnv::from_system(opts.project_dir.clone(), opts.crow_home.clone());
     let mut plan = plan_setup(opts, &env, cfg!(target_os = "macos"));
+    if opts.sdk_dir.is_some() && plan.sdk_dir.is_dir() {
+        env.env_vars
+            .insert("ANDROID_HOME".into(), plan.sdk_dir.display().to_string());
+        env.env_vars.remove("ANDROID_SDK_ROOT");
+    }
     let st_out = Style::new(caps.stdout_profile());
     let st_err = Style::new(caps.stderr_profile());
 
@@ -1272,16 +1429,15 @@ pub fn run_setup<Out: Write, Err: Write>(
         if opts.json {
             let payload = plan.to_json(false, &[], Some(&report));
             let _ = writeln!(out, "{}", payload.to_json_string());
-        } else {
+        } else if report.all_ok() {
             let _ = writeln!(
                 out,
                 "  {} Environment is already set up (Android SDK at {}).",
                 st_out.ok_glyph(),
                 plan.sdk_dir.display()
             );
-            if !plan.java_ok {
-                print_missing_java_guidance(&plan, caps.stderr_profile(), err);
-            }
+        } else {
+            let _ = writeln!(out, "{}", report.format_table_styled(caps.stdout_profile()));
         }
         return if report.all_ok() { 0 } else { 1 };
     }
@@ -1370,6 +1526,28 @@ pub fn run_setup<Out: Write, Err: Write>(
             }
         }
 
+        // Recompute PATH eligibility after interactive SDK/emulator answers (e.g. opting into
+        // the emulator may install `~/.local/bin/android` for the first time).
+        if opts.modify_path && !do_path && (do_sdk || do_emulator) {
+            if let Some(ref prof) = plan.profile_path {
+                let existing = fs::read_to_string(prof).unwrap_or_default();
+                let will_install_cli =
+                    plan.android_cli_path.is_none() && (do_emulator || plan.sdkmanager_path.is_none());
+                let mut extra_dirs = Vec::new();
+                if will_install_cli
+                    && !dir_is_in_path(
+                        env.env_vars.get("PATH").map(String::as_str),
+                        &plan.android_cli_install_dir,
+                    )
+                {
+                    extra_dirs.push(plan.android_cli_install_dir.clone());
+                }
+                if !plan_profile_lines(plan.shell, &existing, &extra_dirs, None).is_empty() {
+                    do_path = true;
+                }
+            }
+        }
+
         if do_path {
             if let Some(ref prof) = plan.profile_path {
                 let q = format!("Add Crow / Android paths to {}?", prof.display());
@@ -1387,22 +1565,30 @@ pub fn run_setup<Out: Write, Err: Write>(
 
     let mut actions = Vec::new();
     let mut android_cli = plan.android_cli_path.clone();
+    let mut resolved_java_home: Option<PathBuf> = None;
 
     if do_jdk {
         let url_override = env.env_vars.get("CROW_JDK_URL").map(String::as_str);
         match install_jdk_21(
             &opts.crow_home,
             url_override,
+            opts.json,
             err,
             caps.stderr_profile(),
         ) {
             Ok(jdk_home) => {
                 actions.push(format!("Installed JDK 21 at {}", jdk_home.display()));
+                resolved_java_home = Some(jdk_home);
             }
             Err(cli_err) => {
                 return emit_setup_error(&cli_err, opts.json, caps.stderr_profile(), out, err);
             }
         }
+    } else if let Some(java_bin) = doctor::find_java_binary_ge_17(&env) {
+        resolved_java_home = java_bin
+            .parent()
+            .and_then(Path::parent)
+            .map(PathBuf::from);
     }
 
     if do_sdk || do_emulator {
@@ -1412,6 +1598,7 @@ pub fn run_setup<Out: Write, Err: Write>(
             match install_android_cli(
                 &plan.android_cli_install_dir,
                 url_override,
+                opts.json,
                 err,
                 caps.stderr_profile(),
             ) {
@@ -1432,6 +1619,9 @@ pub fn run_setup<Out: Write, Err: Write>(
             &plan.missing_sdk_packages,
             android_cli.as_deref(),
             plan.sdkmanager_path.as_deref(),
+            resolved_java_home.as_deref(),
+            &env,
+            opts.json,
             err,
             caps.stderr_profile(),
         ) {
@@ -1458,6 +1648,7 @@ pub fn run_setup<Out: Write, Err: Write>(
             &plan.sdk_dir,
             DEFAULT_EMULATOR_PROFILE,
             &env,
+            opts.json,
             err,
             caps.stderr_profile(),
         ) {
@@ -1541,6 +1732,7 @@ pub fn run_setup<Out: Write, Err: Write>(
     if plan.sdk_dir.is_dir() {
         env.env_vars
             .insert("ANDROID_HOME".into(), plan.sdk_dir.display().to_string());
+        env.env_vars.remove("ANDROID_SDK_ROOT");
     }
     let final_report = doctor::diagnose(&env);
     if opts.json {
@@ -1567,21 +1759,6 @@ pub fn has_fixable_issues(report: &DoctorReport) -> bool {
                 "java" | "Android SDK" | "aapt2" | "d8.jar" | "apksigner" | "android.jar" | "adb"
             )
     })
-}
-
-fn print_missing_java_guidance<W: Write>(plan: &SetupPlan, profile: TermProfile, err: &mut W) {
-    let st = Style::new(profile);
-    let _ = writeln!(
-        err,
-        "  {} Java 17+ is required for crow-daemon ({}).",
-        st.err_glyph(),
-        plan.java_detail
-    );
-    let _ = writeln!(
-        err,
-        "    {} Install JDK 21 (no Homebrew required): https://adoptium.net/temurin/releases/?version=21  or  curl -s https://get.sdkman.io | bash && sdk install java 21-tem",
-        st.dim("= help:")
-    );
 }
 
 fn emit_setup_error<Out: Write, Err: Write>(
@@ -1836,8 +2013,14 @@ Pixel_10_Pro
         let crow_home = base.join("crow-home");
         let url = format!("file://{}", archive.display());
         let mut err = Vec::new();
-        let installed =
-            install_jdk_21(&crow_home, Some(&url), &mut err, TermProfile::plain(80)).unwrap();
+        let installed = install_jdk_21(
+            &crow_home,
+            Some(&url),
+            false,
+            &mut err,
+            TermProfile::plain(80),
+        )
+        .unwrap();
         assert_eq!(installed, crow_home.join("jdk"));
         assert!(installed.join("bin/java").is_file());
         assert!(installed.join("release").is_file());
@@ -1857,6 +2040,131 @@ Pixel_10_Pro
         assert!(check.ok, "{}", check.detail);
         assert!(check.detail.contains("21.0.13"), "{}", check.detail);
 
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn plan_setup_respects_explicit_sdk_dir_over_existing_host_sdk() {
+        let base = env::temp_dir().join(format!("crow-setup-sdk-override-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        let home = base.join("home");
+        let sdk_a = base.join("sdk-a");
+        let sdk_b = base.join("sdk-b");
+        fs::create_dir_all(&home).unwrap();
+        fs::create_dir_all(sdk_a.join("build-tools/36.0.0/lib")).unwrap();
+        fs::create_dir_all(sdk_a.join("platforms/android-36")).unwrap();
+        fs::create_dir_all(sdk_a.join("platform-tools")).unwrap();
+        fs::write(sdk_a.join("build-tools/36.0.0/aapt2"), b"").unwrap();
+        fs::write(sdk_a.join("build-tools/36.0.0/lib/d8.jar"), b"").unwrap();
+        fs::write(sdk_a.join("build-tools/36.0.0/apksigner"), b"").unwrap();
+        fs::write(sdk_a.join("platforms/android-36/android.jar"), b"").unwrap();
+        fs::write(sdk_a.join("platform-tools/adb"), b"").unwrap();
+
+        let mut vars = BTreeMap::new();
+        vars.insert("HOME".into(), home.display().to_string());
+        vars.insert("ANDROID_HOME".into(), sdk_a.display().to_string());
+        vars.insert("PATH".into(), "/usr/bin:/bin".into());
+
+        let env = DoctorEnv {
+            project_dir: base.clone(),
+            crow_home: home.join(".crow"),
+            env_vars: vars,
+            allow_java_exec_fallback: false,
+            scan_macos_jvm_dir: false,
+            probe_devices: false,
+        };
+        let opts = SetupOptions {
+            project_dir: base.clone(),
+            crow_home: home.join(".crow"),
+            sdk_dir: Some(sdk_b.clone()),
+            api: None,
+            emulator: None,
+            modify_path: false,
+            yes: false,
+            json: false,
+        };
+
+        let plan = plan_setup(&opts, &env, true);
+        assert_eq!(plan.sdk_dir, sdk_b);
+        assert_eq!(
+            plan.missing_sdk_packages,
+            vec![
+                SdkPackage::PlatformTools,
+                SdkPackage::BuildTools("36.0.0".into()),
+                SdkPackage::Platform("36".into()),
+            ],
+            "explicit --sdk-dir must not inherit build-tools/adb from ANDROID_HOME"
+        );
+
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn profile_planning_ignores_commented_lines_and_escapes_special_chars() {
+        let crow_bin = PathBuf::from("/home/u/.crow/bin");
+        let sdk = PathBuf::from("/home/u/My $SDK");
+        let commented = "# export ANDROID_HOME=\"/old\"\n# export PATH=\"/home/u/.crow/bin:$PATH\"\n";
+        let lines = plan_profile_lines(ShellKind::Zsh, commented, &[crow_bin], Some(&sdk));
+        assert_eq!(
+            lines,
+            vec![
+                "export ANDROID_HOME=\"/home/u/My \\$SDK\"",
+                "export PATH=\"/home/u/.crow/bin:$PATH\"",
+            ]
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn sdkmanager_fallback_receives_managed_java_home_and_captures_stdout_in_json_mode() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let base = env::temp_dir().join(format!("crow-sdkman-java-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        let sdk = base.join("sdk");
+        let jdk = base.join("crow-home/jdk");
+        fs::create_dir_all(&sdk).unwrap();
+        fs::create_dir_all(jdk.join("bin")).unwrap();
+
+        let marker = base.join("seen-java-home.txt");
+        let fake_sdkman = base.join("sdkmanager");
+        fs::write(
+            &fake_sdkman,
+            format!(
+                "#!/bin/sh\necho \"noisy stdout line\"\nprintf '%s' \"${{JAVA_HOME:-}}\" > \"{}\"\n",
+                marker.display()
+            ),
+        )
+        .unwrap();
+        fs::set_permissions(&fake_sdkman, fs::Permissions::from_mode(0o755)).unwrap();
+
+        let env = DoctorEnv {
+            project_dir: base.clone(),
+            crow_home: base.join("crow-home"),
+            env_vars: BTreeMap::new(),
+            allow_java_exec_fallback: false,
+            scan_macos_jvm_dir: false,
+            probe_devices: false,
+        };
+        let mut err = Vec::new();
+        install_sdk_packages(
+            &sdk,
+            &[SdkPackage::PlatformTools],
+            None,
+            Some(&fake_sdkman),
+            Some(&jdk),
+            &env,
+            true,
+            &mut err,
+            TermProfile::plain(80),
+        )
+        .unwrap();
+
+        assert_eq!(
+            fs::read_to_string(&marker).unwrap(),
+            jdk.display().to_string()
+        );
+        assert!(err.is_empty(), "quiet_json mode must not emit progress lines");
         let _ = fs::remove_dir_all(&base);
     }
 }

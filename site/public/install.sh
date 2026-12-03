@@ -167,7 +167,7 @@ add_to_path_profile() {
         zsh)
             profile_file="${ZDOTDIR:-$HOME}/.zshrc"
             path_line="export PATH=\"${BIN_DIR}:\$PATH\""
-            reload_cmd="source ${profile_file}"
+            reload_cmd="source \"${profile_file}\""
             ;;
         bash)
             if [ "$OS" = "darwin" ] && [ -f "${HOME}/.bash_profile" ]; then
@@ -178,17 +178,17 @@ add_to_path_profile() {
                 profile_file="${HOME}/.bashrc"
             fi
             path_line="export PATH=\"${BIN_DIR}:\$PATH\""
-            reload_cmd="source ${profile_file}"
+            reload_cmd="source \"${profile_file}\""
             ;;
         fish)
             profile_file="${XDG_CONFIG_HOME:-$HOME/.config}/fish/config.fish"
             path_line="fish_add_path \"${BIN_DIR}\""
-            reload_cmd="source ${profile_file}"
+            reload_cmd="source \"${profile_file}\""
             ;;
         *)
             profile_file="${HOME}/.profile"
             path_line="export PATH=\"${BIN_DIR}:\$PATH\""
-            reload_cmd=". ${profile_file}"
+            reload_cmd=". \"${profile_file}\""
             ;;
     esac
 
@@ -197,7 +197,7 @@ add_to_path_profile() {
         return 0
     fi
 
-    if [ -f "$profile_file" ] && grep -F -q -- "$BIN_DIR" "$profile_file" 2>/dev/null; then
+    if [ -f "$profile_file" ] && grep -v '^[[:space:]]*#' "$profile_file" 2>/dev/null | grep -F -q -- "$BIN_DIR"; then
         printf '\nPATH already configured in %s.\n' "$profile_file"
         printf 'Start a new terminal or run: %s\n' "$reload_cmd"
         return 0

@@ -418,6 +418,7 @@ fn offer_emulator_boot_or_setup(
                     setup::install_android_cli(
                         &home.join(".local").join("bin"),
                         url_override,
+                        false,
                         err,
                         caps.stderr_profile(),
                     )?
@@ -428,6 +429,7 @@ fn offer_emulator_boot_or_setup(
                 &target_sdk,
                 setup::DEFAULT_EMULATOR_PROFILE,
                 &env,
+                false,
                 err,
                 caps.stderr_profile(),
             )? else {
