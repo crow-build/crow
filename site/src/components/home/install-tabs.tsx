@@ -2,13 +2,16 @@
 
 import { useState } from "react";
 import { Check, Copy } from "lucide-react";
+import buildInfo from "@/generated/build-info.json";
+import { installCommandFor } from "@/lib/install-command.mjs";
 
 const INSTALL_OPTIONS = [
   {
     id: "cli",
     label: "CLI",
     note: "macOS, Linux",
-    command: "curl -fsSL https://crow.build/install.sh | sh",
+    // rc.crow.build installs its release candidate; see src/lib/install-command.mjs.
+    command: installCommandFor(buildInfo),
   },
   {
     id: "gradle",
