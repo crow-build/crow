@@ -164,6 +164,7 @@ pub fn diagnose(env: &DoctorEnv) -> DoctorReport {
         checks.push(check_devices(adb_path.as_deref()));
     }
     checks.push(check_daemon_jars(&env.crow_home));
+    checks.push(check_headless_runtime(&env.crow_home));
     checks.push(check_daemon(&env.crow_home));
 
     DoctorReport { checks }
@@ -617,6 +618,27 @@ fn check_daemon_jars(crow_home: &Path) -> DoctorCheck {
     }
 }
 
+/// Informational check reporting the offline Android 14 headless runtime cache location used by
+/// `crow test` (Robolectric `crow-ui-test`) and `crow preview --out`.
+fn check_headless_runtime(crow_home: &Path) -> DoctorCheck {
+    let sdk_dir = crow_home.join("cache").join("robolectric").join("sdk-34");
+    let sdk_jar = sdk_dir.join("android-all-instrumented-14-robolectric-10818077-i7.jar");
+    let detail = if sdk_jar.is_file() {
+        format!("cached ({})", sdk_dir.display())
+    } else {
+        format!(
+            "not cached yet ({}; downloads on first headless test or preview)",
+            sdk_dir.display()
+        )
+    };
+    DoctorCheck {
+        name: "headless".into(),
+        ok: true,
+        detail,
+        hint: None,
+    }
+}
+
 fn check_aapt2(build_tools: &[PathBuf]) -> DoctorCheck {
     let found = build_tools.iter().find_map(|dir| {
         for name in ["aapt2", "aapt2.exe"] {
@@ -835,7 +857,18 @@ mod tests {
         let names: Vec<&str> = report.checks.iter().map(|c| c.name.as_str()).collect();
         assert_eq!(
             names,
-            ["java", "Android SDK", "aapt2", "d8.jar", "apksigner", "android.jar", "adb", "daemon jars", "crow-daemon"]
+            [
+                "java",
+                "Android SDK",
+                "aapt2",
+                "d8.jar",
+                "apksigner",
+                "android.jar",
+                "adb",
+                "daemon jars",
+                "headless",
+                "crow-daemon",
+            ]
         );
         assert!(report.checks[0].detail.contains("17.0.12"));
         assert!(report.checks[2].detail.contains("aapt2"));
@@ -843,7 +876,8 @@ mod tests {
         assert!(report.checks[4].detail.contains("apksigner"));
         assert!(report.checks[5].detail.contains("API 36"));
         assert!(report.checks[6].detail.contains("adb"));
-        assert!(report.checks[8].detail.contains("stopped"));
+        assert!(report.checks[8].detail.contains("robolectric/sdk-34"));
+        assert!(report.checks[9].detail.contains("stopped"));
 
         // The project's compileSdk decides which android.jar is needed; a missing one says
         // exactly what to install.
