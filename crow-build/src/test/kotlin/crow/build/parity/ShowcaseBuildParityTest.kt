@@ -126,9 +126,28 @@ class ShowcaseBuildParityTest {
             val crowApk = result.apkFile
             if (!result.ok || crowApk == null) fail("crow-build failed: ${result.errorMessage}")
 
+            val activeKnown = buildList {
+                addAll(KNOWN)
+                // gradle/symbol-fonts.gradle.kts subsets variable TTFs only when gitignored
+                // crow-symbols/fonts/*.ttf have been downloaded locally (absent in clean CI).
+                val repoRoot = System.getProperty("crow.repo.root")?.let(::File)
+                if (repoRoot != null && File(repoRoot, "crow-symbols/fonts/rounded.ttf").isFile) {
+                    add(
+                        Known(
+                            "symbol-fonts",
+                            "Gradle subsets local gitignored crow-symbols/fonts/*.ttf when present; " +
+                                "crow-build does not yet run variable-font subsetting.",
+                        ) {
+                            it.kind == "file only in gradle" &&
+                                it.item.startsWith("assets/crow-symbols/") &&
+                                it.item.endsWith(".ttf")
+                        }
+                    )
+                }
+            }
             val differences = compare(Snapshot.of(gradleApk, sdk), Snapshot.of(crowApk, sdk))
-            val unexplained = differences.filter { d -> KNOWN.none { it.matches(d) } }
-            val stale = KNOWN.filter { k -> differences.none(k.matches) }
+            val unexplained = differences.filter { d -> activeKnown.none { it.matches(d) } }
+            val stale = activeKnown.filter { k -> differences.none(k.matches) }
             if (unexplained.isNotEmpty() || stale.isNotEmpty()) {
                 fail(
                     buildString {
