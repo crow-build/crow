@@ -2,6 +2,113 @@ public final class crow/store/AndroidSecretStoreKt {
 	public static final fun openSecretStore (Landroid/content/Context;)Lcrow/store/SecretStore;
 }
 
+public abstract interface class crow/store/AppendOnlyLog : java/lang/AutoCloseable {
+	public abstract fun append ([BJ)J
+	public static synthetic fun append$default (Lcrow/store/AppendOnlyLog;[BJILjava/lang/Object;)J
+	public abstract fun appendBatch (Ljava/util/List;J)Ljava/util/List;
+	public static synthetic fun appendBatch$default (Lcrow/store/AppendOnlyLog;Ljava/util/List;JILjava/lang/Object;)Ljava/util/List;
+	public abstract fun close ()V
+	public fun flush ()V
+	public abstract fun lastSequence ()J
+	public abstract fun readFrom (JI)Ljava/util/List;
+	public static synthetic fun readFrom$default (Lcrow/store/AppendOnlyLog;JIILjava/lang/Object;)Ljava/util/List;
+	public abstract fun restore (Ljava/util/List;J)V
+	public static synthetic fun restore$default (Lcrow/store/AppendOnlyLog;Ljava/util/List;JILjava/lang/Object;)V
+	public abstract fun truncateBefore (J)V
+}
+
+public final class crow/store/AppendOnlyLog$DefaultImpls {
+	public static synthetic fun append$default (Lcrow/store/AppendOnlyLog;[BJILjava/lang/Object;)J
+	public static synthetic fun appendBatch$default (Lcrow/store/AppendOnlyLog;Ljava/util/List;JILjava/lang/Object;)Ljava/util/List;
+	public static fun flush (Lcrow/store/AppendOnlyLog;)V
+	public static synthetic fun readFrom$default (Lcrow/store/AppendOnlyLog;JIILjava/lang/Object;)Ljava/util/List;
+	public static synthetic fun restore$default (Lcrow/store/AppendOnlyLog;Ljava/util/List;JILjava/lang/Object;)V
+}
+
+public final class crow/store/AppendOnlyLogKt {
+	public static final fun append (Lcrow/store/AppendOnlyLog;Ljava/lang/Object;Lcrow/store/StoreCodec;J)J
+	public static synthetic fun append$default (Lcrow/store/AppendOnlyLog;Ljava/lang/Object;Lcrow/store/StoreCodec;JILjava/lang/Object;)J
+	public static final fun appendBatch (Lcrow/store/AppendOnlyLog;Ljava/util/List;Lcrow/store/StoreCodec;J)Ljava/util/List;
+	public static synthetic fun appendBatch$default (Lcrow/store/AppendOnlyLog;Ljava/util/List;Lcrow/store/StoreCodec;JILjava/lang/Object;)Ljava/util/List;
+	public static final fun readDecodedFrom (Lcrow/store/AppendOnlyLog;Lcrow/store/StoreCodec;JI)Ljava/util/List;
+	public static synthetic fun readDecodedFrom$default (Lcrow/store/AppendOnlyLog;Lcrow/store/StoreCodec;JIILjava/lang/Object;)Ljava/util/List;
+}
+
+public final class crow/store/ArchiveEntryInfo {
+	public fun <init> (Lcrow/store/ArchiveEntryKind;Ljava/lang/String;ILjava/lang/String;)V
+	public final fun component1 ()Lcrow/store/ArchiveEntryKind;
+	public final fun component2 ()Ljava/lang/String;
+	public final fun component3 ()I
+	public final fun component4 ()Ljava/lang/String;
+	public final fun copy (Lcrow/store/ArchiveEntryKind;Ljava/lang/String;ILjava/lang/String;)Lcrow/store/ArchiveEntryInfo;
+	public static synthetic fun copy$default (Lcrow/store/ArchiveEntryInfo;Lcrow/store/ArchiveEntryKind;Ljava/lang/String;ILjava/lang/String;ILjava/lang/Object;)Lcrow/store/ArchiveEntryInfo;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getKind ()Lcrow/store/ArchiveEntryKind;
+	public final fun getName ()Ljava/lang/String;
+	public final fun getPayloadSizeBytes ()I
+	public final fun getSha256Hex ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class crow/store/ArchiveEntryKind : java/lang/Enum {
+	public static final field Blob Lcrow/store/ArchiveEntryKind;
+	public static final field Log Lcrow/store/ArchiveEntryKind;
+	public static final field Store Lcrow/store/ArchiveEntryKind;
+	public static fun getEntries ()Lkotlin/enums/EnumEntries;
+	public static fun valueOf (Ljava/lang/String;)Lcrow/store/ArchiveEntryKind;
+	public static fun values ()[Lcrow/store/ArchiveEntryKind;
+}
+
+public final class crow/store/ArchivedLog {
+	public fun <init> (JLjava/util/List;)V
+	public final fun component1 ()J
+	public final fun component2 ()Ljava/util/List;
+	public final fun copy (JLjava/util/List;)Lcrow/store/ArchivedLog;
+	public static synthetic fun copy$default (Lcrow/store/ArchivedLog;JLjava/util/List;ILjava/lang/Object;)Lcrow/store/ArchivedLog;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getEntries ()Ljava/util/List;
+	public final fun getLastSequence ()J
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class crow/store/DecodedLogEntry {
+	public fun <init> (JJLjava/lang/Object;)V
+	public final fun component1 ()J
+	public final fun component2 ()J
+	public final fun component3 ()Ljava/lang/Object;
+	public final fun copy (JJLjava/lang/Object;)Lcrow/store/DecodedLogEntry;
+	public static synthetic fun copy$default (Lcrow/store/DecodedLogEntry;JJLjava/lang/Object;ILjava/lang/Object;)Lcrow/store/DecodedLogEntry;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getSequence ()J
+	public final fun getTimestampMillis ()J
+	public final fun getValue ()Ljava/lang/Object;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class crow/store/FileAppendOnlyLog : crow/store/AppendOnlyLog {
+	public static final field Companion Lcrow/store/FileAppendOnlyLog$Companion;
+	public static final field DEFAULT_MAX_PAYLOAD_BYTES I
+	public fun <init> (Ljava/io/File;ZI)V
+	public synthetic fun <init> (Ljava/io/File;ZIILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public fun append ([BJ)J
+	public fun appendBatch (Ljava/util/List;J)Ljava/util/List;
+	public fun close ()V
+	public fun flush ()V
+	public final fun getRecoveredTruncatedBytes ()J
+	public fun lastSequence ()J
+	public fun readFrom (JI)Ljava/util/List;
+	public fun restore (Ljava/util/List;J)V
+	public fun truncateBefore (J)V
+}
+
+public final class crow/store/FileAppendOnlyLog$Companion {
+	public final fun verify (Ljava/io/File;I)Lcrow/store/LogVerificationResult;
+	public static synthetic fun verify$default (Lcrow/store/FileAppendOnlyLog$Companion;Ljava/io/File;IILjava/lang/Object;)Lcrow/store/LogVerificationResult;
+}
+
 public final class crow/store/FileStoreBackend : crow/store/StoreBackend {
 	public fun <init> (Ljava/io/File;ZI)V
 	public synthetic fun <init> (Ljava/io/File;ZIILkotlin/jvm/internal/DefaultConstructorMarker;)V
@@ -15,6 +122,18 @@ public final class crow/store/FileStoreBackend : crow/store/StoreBackend {
 public final class crow/store/FileStoreBackendKt {
 	public static final fun openFileStore (Ljava/io/File;ILjava/util/List;Z)Lcrow/store/ReactiveStore;
 	public static synthetic fun openFileStore$default (Ljava/io/File;ILjava/util/List;ZILjava/lang/Object;)Lcrow/store/ReactiveStore;
+}
+
+public final class crow/store/InMemoryAppendOnlyLog : crow/store/AppendOnlyLog {
+	public fun <init> ()V
+	public fun append ([BJ)J
+	public fun appendBatch (Ljava/util/List;J)Ljava/util/List;
+	public fun close ()V
+	public fun flush ()V
+	public fun lastSequence ()J
+	public fun readFrom (JI)Ljava/util/List;
+	public fun restore (Ljava/util/List;J)V
+	public fun truncateBefore (J)V
 }
 
 public final class crow/store/InMemorySecretStore : crow/store/SecretStore {
@@ -36,6 +155,39 @@ public final class crow/store/InMemoryStoreBackend : crow/store/StoreBackend {
 	public fun readAll ()Ljava/util/Map;
 	public final fun snapshot ()Ljava/util/Map;
 	public fun writeBatch (Ljava/util/Map;Ljava/util/Set;)V
+}
+
+public final class crow/store/LogEntry {
+	public fun <init> (JJ[B)V
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getPayload ()[B
+	public final fun getPayloadSize ()I
+	public final fun getSequence ()J
+	public final fun getTimestampMillis ()J
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class crow/store/LogVerificationResult {
+	public fun <init> (ZIJJJLjava/lang/String;)V
+	public synthetic fun <init> (ZIJJJLjava/lang/String;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()Z
+	public final fun component2 ()I
+	public final fun component3 ()J
+	public final fun component4 ()J
+	public final fun component5 ()J
+	public final fun component6 ()Ljava/lang/String;
+	public final fun copy (ZIJJJLjava/lang/String;)Lcrow/store/LogVerificationResult;
+	public static synthetic fun copy$default (Lcrow/store/LogVerificationResult;ZIJJJLjava/lang/String;ILjava/lang/Object;)Lcrow/store/LogVerificationResult;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getErrorMessage ()Ljava/lang/String;
+	public final fun getLastValidSequence ()J
+	public final fun getTotalBytes ()J
+	public final fun getValidBytes ()J
+	public final fun getValidEntryCount ()I
+	public fun hashCode ()I
+	public final fun isValid ()Z
+	public fun toString ()Ljava/lang/String;
 }
 
 public final class crow/store/PlatformStoreKt {
@@ -65,6 +217,74 @@ public abstract interface class crow/store/SecretStore {
 	public abstract fun has (Ljava/lang/String;)Lcrow/signals/Read;
 	public abstract fun put (Ljava/lang/String;Ljava/lang/String;)V
 	public abstract fun remove (Ljava/lang/String;)V
+}
+
+public final class crow/store/StoreArchive {
+	public static final field CURRENT_FORMAT_VERSION I
+	public static final field Companion Lcrow/store/StoreArchive$Companion;
+	public static final field DEFAULT_MAX_ARCHIVE_BYTES I
+	public final fun blobPaths ()Ljava/util/Set;
+	public final fun getArchiveSha256Hex ()Ljava/lang/String;
+	public final fun getManifest ()Lcrow/store/StoreArchiveManifest;
+	public final fun logNames ()Ljava/util/Set;
+	public final fun readBlob (Ljava/lang/String;)[B
+	public final fun readLogEntries (Ljava/lang/String;)Lcrow/store/ArchivedLog;
+	public final fun readStoreEntries (Ljava/lang/String;)Ljava/util/Map;
+	public final fun readText (Ljava/lang/String;)Ljava/lang/String;
+	public final fun restoreLog (Ljava/lang/String;Lcrow/store/AppendOnlyLog;)Z
+	public final fun restoreStore (Ljava/lang/String;Lcrow/store/ReactiveStore;)Z
+	public final fun storeNames ()Ljava/util/Set;
+}
+
+public final class crow/store/StoreArchive$Companion {
+	public final fun read (Ljava/io/InputStream;I)Lcrow/store/StoreArchive;
+	public static synthetic fun read$default (Lcrow/store/StoreArchive$Companion;Ljava/io/InputStream;IILjava/lang/Object;)Lcrow/store/StoreArchive;
+	public final fun readFromBytes ([BI)Lcrow/store/StoreArchive;
+	public static synthetic fun readFromBytes$default (Lcrow/store/StoreArchive$Companion;[BIILjava/lang/Object;)Lcrow/store/StoreArchive;
+	public final fun readFromFile (Ljava/io/File;I)Lcrow/store/StoreArchive;
+	public static synthetic fun readFromFile$default (Lcrow/store/StoreArchive$Companion;Ljava/io/File;IILjava/lang/Object;)Lcrow/store/StoreArchive;
+	public final fun write (Ljava/io/OutputStream;Ljava/lang/String;JLjava/util/Map;Lkotlin/jvm/functions/Function1;)Lcrow/store/StoreArchiveManifest;
+	public static synthetic fun write$default (Lcrow/store/StoreArchive$Companion;Ljava/io/OutputStream;Ljava/lang/String;JLjava/util/Map;Lkotlin/jvm/functions/Function1;ILjava/lang/Object;)Lcrow/store/StoreArchiveManifest;
+	public final fun writeToBytes (Ljava/lang/String;JLjava/util/Map;Lkotlin/jvm/functions/Function1;)[B
+	public static synthetic fun writeToBytes$default (Lcrow/store/StoreArchive$Companion;Ljava/lang/String;JLjava/util/Map;Lkotlin/jvm/functions/Function1;ILjava/lang/Object;)[B
+	public final fun writeToFile (Ljava/io/File;Ljava/lang/String;JLjava/util/Map;Lkotlin/jvm/functions/Function1;)Lcrow/store/StoreArchiveManifest;
+	public static synthetic fun writeToFile$default (Lcrow/store/StoreArchive$Companion;Ljava/io/File;Ljava/lang/String;JLjava/util/Map;Lkotlin/jvm/functions/Function1;ILjava/lang/Object;)Lcrow/store/StoreArchiveManifest;
+}
+
+public final class crow/store/StoreArchiveException : java/io/IOException {
+	public fun <init> (Ljava/lang/String;Ljava/lang/Throwable;)V
+	public synthetic fun <init> (Ljava/lang/String;Ljava/lang/Throwable;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+}
+
+public final class crow/store/StoreArchiveManifest {
+	public fun <init> (IJLjava/lang/String;Ljava/util/Map;Ljava/util/List;Ljava/util/List;)V
+	public synthetic fun <init> (IJLjava/lang/String;Ljava/util/Map;Ljava/util/List;Ljava/util/List;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()I
+	public final fun component2 ()J
+	public final fun component3 ()Ljava/lang/String;
+	public final fun component4 ()Ljava/util/Map;
+	public final fun component5 ()Ljava/util/List;
+	public final fun component6 ()Ljava/util/List;
+	public final fun copy (IJLjava/lang/String;Ljava/util/Map;Ljava/util/List;Ljava/util/List;)Lcrow/store/StoreArchiveManifest;
+	public static synthetic fun copy$default (Lcrow/store/StoreArchiveManifest;IJLjava/lang/String;Ljava/util/Map;Ljava/util/List;Ljava/util/List;ILjava/lang/Object;)Lcrow/store/StoreArchiveManifest;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getAppId ()Ljava/lang/String;
+	public final fun getCreatedAtMillis ()J
+	public final fun getEntries ()Ljava/util/List;
+	public final fun getExcludedSecretNames ()Ljava/util/List;
+	public final fun getFormatVersion ()I
+	public final fun getMetadata ()Ljava/util/Map;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class crow/store/StoreArchiveWriter {
+	public final fun addBlob (Ljava/lang/String;[B)V
+	public final fun addLog (Ljava/lang/String;Lcrow/store/AppendOnlyLog;)V
+	public final fun addStore (Ljava/lang/String;Lcrow/store/ReactiveStore;)V
+	public final fun addStoreEntries (Ljava/lang/String;Ljava/util/Map;)V
+	public final fun addText (Ljava/lang/String;Ljava/lang/String;)V
+	public final fun recordExcludedSecrets (Ljava/util/Collection;)V
 }
 
 public abstract interface class crow/store/StoreBackend : java/lang/AutoCloseable {
