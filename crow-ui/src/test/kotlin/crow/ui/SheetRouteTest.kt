@@ -10,6 +10,7 @@ import crow.router.Router
 import crow.router.RouterHost
 import crow.router.routeConfig
 import crow.runtime.NavTransition
+import crow.runtime.Once
 import crow.runtime.Ui
 import crow.runtime.invokeUi
 import crow.signals.Signal
@@ -155,7 +156,7 @@ class SheetRouteTest {
     }
 
     @Ui
-    private fun TestHost(router: Router, transition: NavTransition? = null) {
+    private fun TestHost(@Once router: Router, @Once transition: NavTransition? = null) {
         Box(Modifier.fillMaxSize()) {
             RouterHost(
                 router = router,
