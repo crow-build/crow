@@ -25,7 +25,7 @@ crow test --filter "leak"
 crow test --locked --json
 ```
 
-Because `crow-signals`, `crow-runtime`, `crow-query`, `crow-schema`, `crow-state`, and `crow-inject` are plain JVM libraries with zero `android.*` references, keeping state holders, repositories, and domain logic free of `android.*` imports lets your entire business logic test suite run under `crow test` (see [App structure](/docs/app/structure)).
+Because `crow-signals`, `crow-runtime`, `crow-runtime-test`, `crow-query`, `crow-schema`, `crow-state`, and `crow-inject` are plain JVM libraries with zero `android.*` references, keeping state holders, repositories, and domain logic free of `android.*` imports lets your entire business logic test suite run under `crow test` (see [App structure](/docs/app/structure)). `crow new` adds `"build.crow:crow-runtime-test": "bom"` to `testDependencies` automatically.
 
 ## Testing signals and asserting zero leaks
 
@@ -64,11 +64,12 @@ fun verifyCounterAndCleanup() {
 
 Swap real platform backends for in-memory fakes so tests never touch disk, network, or wall clocks:
 
-- **DI (`crow-inject`):** `createGraph<AppGraph>(TestProcessHost()) { replace<Api>(FakeApi()) }.use { graph -> ... }`
+- **Process & app host (`crow-runtime-test`):** `crow.runtime.TestProcessHost` (capabilities, foreground transitions, memory pressure, owner cleanup) and `crow.runtime.TestAppHost` (lifecycle, config signals, deep links, permissions, splash timeouts via `attachProcessHost` / `setSplashTimeoutScheduler`) run directly under `crow test` with zero Robolectric dependency.
+- **DI (`crow-inject` + `crow-runtime-test`):** `TestProcessHost().use { process -> createGraph<AppGraph>(process) { replace<Api>(FakeApi()) }.use { graph -> ... } }`
 - **Persistence (`crow-store`):** `ReactiveStore(InMemoryStoreBackend())` and `InMemorySecretStore()`
-- **Queries (`crow-query`):** a fresh `QueryClient(clock = fakeClock)` per test
+- **Queries (`crow-query`):** `QueryClient(clock = TestQueryClock())` with `clock.advanceBy(5.minutes)` for deterministic `staleTime`, `gcTime`, and retry timing
 - **State machines (`crow-state`):** `TestMachineClock()` with `clock.advanceBy(...)`
-- **Navigation flows (`crow-ui-test`):** `TestNavRuntime` drives `BackStack`, `PanelState`, `TabSet`, predictive back scrubbing, and simulated process death on the plain JVM without Robolectric.
+- **Navigation flows (`crow-runtime-test`):** `crow.runtime.TestNavRuntime` drives `BackStack`, `PanelState`, `TabSet`, predictive back scrubbing, and simulated process death on the plain JVM under `crow test` without Robolectric.
 
 ## Property tests for stateful algorithms
 

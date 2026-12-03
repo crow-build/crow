@@ -292,10 +292,10 @@ private fun TabsContent(
  *
  * ```
  * @TabsLayout("feed", "search", "profile")
- * @Ui fun MainTabs(tabs: TabsScope) {
+ * @Ui fun MainTabs(@Once tabs: TabsScope) {
  *     Column(Modifier.fillMaxSize()) {
  *         Box(Modifier.weight(1f)) { SelectedTab(tabs) }
- *         TabBar(tabs.tabs.map { it.item.title ?: it.name }, tabs.selected, tabs::select)
+ *         TabBar(tabs.tabs.map { it.title }, tabs.selected, tabs::select)
  *     }
  * }
  * ```

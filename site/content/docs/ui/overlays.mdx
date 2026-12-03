@@ -81,11 +81,12 @@ fun ConfirmDialog(
 Configure resting stops with [`SheetDetent`](/api/crow-ui/crow.ui/-sheet-detent/index.html): `SheetDetent.Medium`, `SheetDetent.Large`, `SheetDetent.Fraction(0.75f)`, or `SheetDetent.Height(320.dp)`. Drive the sheet with `state.show()`, `state.hide()`, `state.expand()`, and `state.collapse()`, and observe tracked `isVisible`, `current`, `openness`, and `expansion`.
 
 ```kotlin title="FilterSheet.kt"
+import crow.runtime.Once // hide
 import crow.runtime.Ui // hide
 import crow.ui.* // hide
 
 @Ui
-fun FilterSheet(state: SheetState, onApply: () -> Unit) {
+fun FilterSheet(@Once state: SheetState, @Once onApply: () -> Unit) {
     SheetBase(
         state = state,
         onDismissRequest = { state.hide() },

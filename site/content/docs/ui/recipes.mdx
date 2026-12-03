@@ -1,0 +1,394 @@
+---
+title: "UI recipes"
+description: "Copy-pasteable core Crow UI patterns for tabs, check rows, progress indicators, empty states, and a keyboard-aware composer."
+---
+
+Every recipe on this page uses only core Crow primitives (`crow-ui`, `crow-motion`, and `crow-style`) with no design-system dependency, so you can drop them straight into a custom UI or adapt them to your own tokens. Each section also points to the ready-made `crow-lens` and `crow-material3` equivalents.
+
+## 1. Tabs
+
+Pair [`SelectionGroupState`](/api/crow-ui/crow.ui/-selection-group-state/index.html) with [`SelectableItemBase`](/api/crow-ui/crow.ui/-selectable-item-base.html) (`role = Role.Tab`) inside a container marked with `Modifier.semanticsRole(Role.TabList)`. TalkBack announces the row as a single-selection tab bar with item positions (`1 of 3`), and `style { selected { … } }` animates selection colors in the draw phase without relayout.
+
+```kotlin title="FilterTabs.kt"
+import crow.runtime.Ui // hide
+import crow.style.style // hide
+import crow.ui.* // hide
+
+private enum class TaskFilter(val label: String) {
+    All("All"),
+    Active("Active"),
+    Done("Done"),
+}
+
+private val TabStyle = style {
+    shape(RoundedCornerShape(8.dp))
+    background(0x00000000)
+    contentColor(0xFF4B5563.toInt())
+    padding(horizontal = 12.dp, vertical = 8.dp)
+    selected {
+        background(0xFF111827.toInt())
+        contentColor(0xFFFFFFFF.toInt())
+    }
+}
+
+@Ui
+fun FilterTabs() {
+    val tabs = SelectionGroupState.single(initial = TaskFilter.All)
+
+    Column(
+        modifier = Modifier.fillMaxWidth().padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(0xFFF3F4F6.toInt(), RoundedCornerShape(10.dp))
+                .padding(4.dp)
+                .semanticsRole(Role.TabList),
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            for (tab in TaskFilter.entries) {
+                SelectableItemBase(
+                    item = tab,
+                    state = tabs,
+                    modifier = Modifier.weight(1f).minimumTouchTarget(),
+                    style = TabStyle,
+                    role = Role.Tab,
+                ) {
+                    Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                        Text(tab.label, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                    }
+                }
+            }
+        }
+
+        when {
+            tabs.selectedItem.value == TaskFilter.All -> Text("Showing all tasks")
+            tabs.selectedItem.value == TaskFilter.Active -> Text("Showing open tasks")
+            else -> Text("Showing completed tasks")
+        }
+    }
+}
+```
+
+<Callout type="info">
+Using a design system? `crow-lens` ships `Tabs` / `TabList` / `TabTrigger` / `TabContent` ([Lens](/docs/design-systems/lens)), and `crow-material3` ships `PrimaryTabRow` / `Tab` ([Material 3](/docs/design-systems/material3)).
+</Callout>
+
+## 2. Check rows
+
+Wrap the entire row in [`CheckboxBase`](/api/crow-ui/crow.ui/-checkbox-base.html) so the label, subtitle, and checkbox share a single merged TalkBack target and minimum touch target. Share an [`Interaction`](/api/crow-ui/crow.style/-interaction/index.html) with the visual indicator box so pressing anywhere on the row animates the box, and switch the title's `TextStyle(strikethrough = true)` reactively when `checked` flips.
+
+```kotlin title="CheckRow.kt"
+import crow.motion.Spring // hide
+import crow.motion.animateFloat // hide
+import crow.runtime.Once // hide
+import crow.runtime.Ui // hide
+import crow.style.Interaction // hide
+import crow.style.style // hide
+import crow.ui.* // hide
+
+private val CheckBoxStyle = style {
+    shape(RoundedCornerShape(6.dp))
+    background(0x00000000)
+    border(1.5.dp, 0xFF9CA3AF.toInt())
+    selected {
+        background(0xFF111827.toInt())
+        border(1.5.dp, 0xFF111827.toInt())
+    }
+}
+
+private val ActiveTitleStyle = TextStyle(fontSize = 15.sp, color = 0xFF111827.toInt())
+private val DoneTitleStyle =
+    ActiveTitleStyle.copy(color = 0xFF6B7280.toInt(), strikethrough = true)
+
+@Ui
+fun CheckRow(
+    title: String,
+    subtitle: String,
+    checked: Boolean,
+    @Once onCheckedChange: (Boolean) -> Unit,
+) {
+    val interaction = Interaction()
+    val checkProgress = animateFloat(Spring.Snappy) { if (checked) 1f else 0f }
+
+    CheckboxBase(
+        checked = checked,
+        onCheckedChange = onCheckedChange,
+        modifier = Modifier.fillMaxWidth().minimumTouchTarget().padding(horizontal = 16.dp, vertical = 10.dp),
+        interaction = interaction,
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(20.dp)
+                    .style(CheckBoxStyle, interaction)
+                    .drawBehind {
+                        val p = checkProgress.value
+                        if (p > 0.01f) {
+                            val stroke = 2f * density
+                            val x1 = width * 0.24f
+                            val y1 = height * 0.52f
+                            val x2 = width * 0.44f
+                            val y2 = height * 0.72f
+                            val x3 = width * 0.78f
+                            val y3 = height * 0.30f
+                            val first = (p * 2f).coerceIn(0f, 1f)
+                            drawLine(
+                                color = 0xFFFFFFFF.toInt(),
+                                startX = x1,
+                                startY = y1,
+                                endX = x1 + (x2 - x1) * first,
+                                endY = y1 + (y2 - y1) * first,
+                                strokeWidth = stroke,
+                                cap = StrokeCap.Round,
+                            )
+                            if (p > 0.5f) {
+                                val second = ((p - 0.5f) * 2f).coerceIn(0f, 1f)
+                                drawLine(
+                                    color = 0xFFFFFFFF.toInt(),
+                                    startX = x2,
+                                    startY = y2,
+                                    endX = x2 + (x3 - x2) * second,
+                                    endY = y2 + (y3 - y2) * second,
+                                    strokeWidth = stroke,
+                                    cap = StrokeCap.Round,
+                                )
+                            }
+                        }
+                    },
+            ) {}
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                Text(title, style = if (checked) DoneTitleStyle else ActiveTitleStyle)
+                Text(subtitle, fontSize = 13.sp, color = 0xFF6B7280.toInt())
+            }
+        }
+    }
+}
+```
+
+<Callout type="info">
+Using a design system? `crow-lens` ships `Checkbox(label = …)` ([Lens](/docs/design-systems/lens)), and `crow-material3` ships `Checkbox` ([Material 3](/docs/design-systems/material3)).
+</Callout>
+
+## 3. Progress bar
+
+Drive determinate progress in the hardware layer phase using [`Modifier.graphicsLayer`](/api/crow-ui/crow.ui/graphics-layer.html) (`scaleX` anchored to the reading start edge via `layoutDirection()`) so spring updates trigger zero relayout and zero display-list re-recording. Attach `Modifier.rangeSemantics` so TalkBack announces the live percentage.
+
+```kotlin title="LinearProgress.kt"
+import crow.motion.Spring // hide
+import crow.motion.animateFloat // hide
+import crow.runtime.LayoutDirection // hide
+import crow.runtime.Once // hide
+import crow.runtime.Ui // hide
+import crow.ui.* // hide
+
+@Ui
+fun LinearProgress(
+    progress: Float,
+    @Once modifier: Modifier = Modifier,
+    trackColor: Int = 0xFFE5E7EB.toInt(),
+    fillColor: Int = 0xFF2563EB.toInt(),
+) {
+    val dir = layoutDirection()
+    val animated = animateFloat(Spring.Calm) { progress.coerceIn(0f, 1f) }
+
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(6.dp)
+            .clip(CircleShape)
+            .background(trackColor, CircleShape)
+            .rangeSemantics(min = 0f, max = 1f) { animated.value },
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .graphicsLayer {
+                    transformOriginX = if (dir.value == LayoutDirection.Rtl) 1f else 0f
+                    scaleX = animated.value
+                }
+                .background(fillColor, CircleShape),
+        ) {}
+    }
+}
+```
+
+<Callout type="info">
+Using a design system? `crow-lens` ships `ProgressBar` and `ActivityIndicator` ([Lens](/docs/design-systems/lens)), and `crow-material3` ships `LinearProgressIndicator` and `CircularProgressIndicator` ([Material 3](/docs/design-systems/material3)).
+</Callout>
+
+## 4. Empty states
+
+[`LazyColumn`](/api/crow-ui/crow.ui/-lazy-column.html) includes an `empty { … }` slot that mounts only while the list has zero items. Inside a bounded `Column(Modifier.fillMaxSize())`, giving `LazyColumn` `Modifier.fillMaxSize()` fills the remaining space below a header (acting as an implicit `weight(1f)`), so the empty state centers cleanly in the viewport.
+
+```kotlin title="EmptyTaskList.kt"
+import crow.runtime.Once // hide
+import crow.runtime.Ui // hide
+import crow.style.style // hide
+import crow.ui.* // hide
+
+private val PrimaryActionStyle = style {
+    shape(RoundedCornerShape(10.dp))
+    background(0xFF111827.toInt())
+    contentColor(0xFFFFFFFF.toInt())
+    padding(horizontal = 16.dp, vertical = 10.dp)
+}
+
+@Ui
+fun EmptyTaskList(
+    tasks: List<String>,
+    @Once onAddTask: () -> Unit,
+) {
+    Column(Modifier.fillMaxSize().safeDrawingPadding()) {
+        Text(
+            "Tasks",
+            fontSize = 24.sp,
+            fontWeight = FontWeight.Bold,
+            modifier = Modifier.padding(16.dp),
+        )
+        LazyColumn(Modifier.fillMaxSize()) {
+            items(tasks, key = { it }) { task ->
+                Text(task, modifier = Modifier.fillMaxWidth().padding(16.dp))
+            }
+            empty {
+                Box(Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
+                    Column(
+                        modifier = Modifier.widthIn(max = 280.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Text("No tasks yet", fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
+                        Text(
+                            "Add your first item to keep track of what needs to get done today.",
+                            fontSize = 14.sp,
+                            color = 0xFF6B7280.toInt(),
+                            textAlign = TextAlign.Center,
+                        )
+                        Spacer(4.dp)
+                        ButtonBase(
+                            onClick = onAddTask,
+                            modifier = Modifier.minimumTouchTarget(),
+                            style = PrimaryActionStyle,
+                        ) {
+                            Text("New task", fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+```
+
+<Callout type="info">
+Using a design system? `crow-lens` ships `Empty(icon, title, description, actions)` ([Lens](/docs/design-systems/lens)).
+</Callout>
+
+## 5. Composer above the keyboard
+
+Combine a bounded `Column`, a `LazyColumn(Modifier.fillMaxSize(), reverseLayout = true)` (whose implicit `weight(1f)` keeps the trailing composer row at its measured height), `navigationBarsPadding().imePadding()` on the composer, [`TextState.clear()`](/api/crow-runtime/crow.runtime/-text-state/clear.html), and `focusController()` captured at mount to dismiss the keyboard on send.
+
+```kotlin title="MessageComposer.kt"
+import crow.runtime.Once // hide
+import crow.runtime.TextState // hide
+import crow.runtime.Ui // hide
+import crow.style.style // hide
+import crow.ui.* // hide
+
+private val SendButtonStyle = style {
+    shape(RoundedCornerShape(10.dp))
+    background(0xFF2563EB.toInt())
+    contentColor(0xFFFFFFFF.toInt())
+    padding(horizontal = 14.dp, vertical = 10.dp)
+    disabled {
+        background(0xFFD1D5DB.toInt())
+        contentColor(0xFF6B7280.toInt())
+    }
+}
+
+@Ui
+fun MessageComposer(
+    messages: List<String>,
+    @Once onSend: (String) -> Unit,
+) {
+    val draft = TextState()
+    val focus = focusController()
+
+    fun submit() {
+        val text = draft.text.trim()
+        if (text.isEmpty()) return
+        onSend(text)
+        draft.clear()
+        focus.clearFocus()
+    }
+
+    Column(Modifier.fillMaxSize().statusBarsPadding()) {
+        LazyColumn(
+            modifier = Modifier.fillMaxSize(),
+            reverseLayout = true,
+            contentPadding = PaddingValues(16.dp),
+        ) {
+            items(messages, key = { it }) { message ->
+                Box(
+                    modifier = Modifier
+                        .padding(vertical = 4.dp)
+                        .background(0xFFF3F4F6.toInt(), RoundedCornerShape(12.dp))
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                ) {
+                    Text(message, fontSize = 15.sp)
+                }
+            }
+        }
+
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(0xFFFFFFFF.toInt())
+                .navigationBarsPadding()
+                .imePadding()
+                .padding(horizontal = 12.dp, vertical = 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            TextField(
+                state = draft,
+                modifier = Modifier
+                    .weight(1f)
+                    .background(0xFFF3F4F6.toInt(), RoundedCornerShape(12.dp))
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                placeholder = { Text("Write a message…", color = 0xFF9CA3AF.toInt()) },
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
+                onImeAction = {
+                    submit()
+                    true
+                },
+            )
+            ButtonBase(
+                onClick = ::submit,
+                enabled = draft.text.isNotBlank(),
+                modifier = Modifier.minimumTouchTarget(),
+                style = SendButtonStyle,
+            ) {
+                Text("Send", fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+            }
+        }
+    }
+}
+```
+
+<Callout type="info">
+For a floating Liquid Glass composer paired with `Modifier.stickToBottom`, see `apps/raven` (`ConversationScreen.kt`) and [Window insets and the keyboard](/docs/ui/insets-and-keyboard).
+</Callout>
+
+## Next
+
+- Explore every unstyled behavior and `*Base` component in [Unstyled building blocks](/docs/design-systems/unstyled).
+- Dive into reactive state styling in [Styling](/docs/ui/styling).

@@ -1,11 +1,11 @@
 package crow.system
 
+import crow.runtime.TestProcessHost
 import crow.signals.SignalInspection
 import crow.signals.effect
 import crow.signals.flush
 import crow.signals.runWithOwner
 import crow.signals.signal
-import crow.ui.test.TestProcessHost
 import java.time.Instant
 import kotlin.test.Test
 import kotlin.test.assertEquals

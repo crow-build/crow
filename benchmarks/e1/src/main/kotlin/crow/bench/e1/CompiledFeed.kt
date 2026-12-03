@@ -6,6 +6,7 @@ import crow.signals.Signal
 import crow.signals.getValue
 import crow.signals.setValue
 import crow.signals.signal
+import crow.signals.untrack
 import crow.ui.Alignment
 import crow.ui.Box
 import crow.ui.Column
@@ -37,7 +38,7 @@ fun CompiledFeed(iteration: Int, rows: Int) {
             repeat(rows) { i ->
                 CompiledRow(
                     title = "Item $iteration-$i",
-                    initialCount = iteration * 100_000 + i,
+                    initialCount = untrack { iteration } * 100_000 + i,
                     avatar = Avatars[i % Avatars.size],
                 )
             }

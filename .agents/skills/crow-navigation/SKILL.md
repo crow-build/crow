@@ -36,7 +36,7 @@ Place lowercase route files in `src/main/kotlin/<namespace>/routes/` (files star
 
 | File / Folder | Generated URL | Generated `Routes` Type | Role |
 |---|---|---|---|
-| `_layout.kt` | — | Wraps app or tab stack | `@Layout @Ui fun(content)` or `@TabsLayout("a", "b") @Ui fun(tabs: TabsScope)` |
+| `_layout.kt` | — | Wraps app or tab stack | `@Layout @Ui fun(content)` or `@TabsLayout("a", "b") @Ui fun(@Once tabs: TabsScope)` |
 | `_group_main/` | *(omitted)* | *(omitted from namespace)* | Groups tabs/screens without affecting URL or class path |
 | `brews.kt` / `index.kt` | `/brews` / `/` | `Routes.Brews` / `Routes.Index` | Static page (`@Page @Ui fun ...`) |
 | `brew/_id.kt` | `/brew/{id}` | `Routes.Brew.Id(id: Int, ...)` | Path param (`id` = identity) + optional query params (live props!) |
@@ -63,7 +63,7 @@ Overlays share the host's overlay layer in strict tier order (higher tiers rende
 - **Only `open` is live on `Overlay`:** Every other `Overlay` parameter (`onDismissRequest`, `properties`, `placement`, `scrim`, `content`) is `@Once`. Read signals inside `content` or lambdas.
 - **Caching content during `Overlay` exit spring:** `Overlay` keeps content mounted as an inert exit ghost while `open == false`. Cache the last non-null payload (e.g., `lastVisible` signal) so exit animations don't flash blank.
 - **One live node per `AnchorRef`:** Attaching the same `AnchorRef` to two mounted nodes (e.g., across list items) throws `IllegalStateException`. Allocate one `AnchorRef()` per anchor item.
-- **`Presentation.Sheet` exit animation with `RouterHost`:** `router.dismiss()` pops immediately. Wrap `Presentation.Sheet` in `RouterHost(present = ...)` with a `SheetState`, hide via `sheet.hide()`, and call `router.dismiss()` once `sheet.isVisible` flips `false`.
+- **`Presentation.Sheet` with `RouterHost`:** Do not hand-wire `router.dismiss()` to close a single sheet (`router.dismiss()` closes every modal on `router.root`, and programmatic pops without `onRouteExit` snap instead of animating). Use `LensSheetPresenter(content = content)` (`crow.lens`), `ModalBottomSheetPresenter(content = content)` (`crow.material3`), or `val state = routeSheetState(); SheetBase(state, onDismissRequest = { state.hide() }) { content() }` (`crow.ui`) inside `RouterHost(present = ...)`.
 - **`@Layout` placement & `deepLink` default in `build.crow.routes`:** v1 `@Layout` is only allowed at root `routes/_layout.kt` or directly inside a tab folder. `deepLink` defaults to `false` (opt in via `routeConfig { deepLink = true; parent = { ... } }`).
 - **`TipCenter` defaults in tests:** `maxTipsPerSession = 1` and `quietWindowMs = 600L` by default — override these (or set `TipOverride.ShowAll` / `HideAll`) and pass a test `CoroutineDispatcher` to `TourController` in unit tests.
 

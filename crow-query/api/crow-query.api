@@ -102,3 +102,14 @@ public final class crow/query/QueryResource$DefaultImpls {
 	public static fun invoke (Lcrow/query/QueryResource;)Ljava/lang/Object;
 }
 
+public final class crow/query/TestQueryClock : crow/query/QueryClock {
+	public fun <init> ()V
+	public fun <init> (J)V
+	public synthetic fun <init> (JILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun advanceBy-LRDsOJo (J)V
+	public final fun advanceTo (J)V
+	public final fun getPendingCount ()I
+	public fun nowMillis ()J
+	public fun schedule (JLkotlin/jvm/functions/Function0;)Lcrow/signals/Disposable;
+}
+

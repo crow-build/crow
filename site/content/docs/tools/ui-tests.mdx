@@ -76,7 +76,7 @@ In a real Robolectric test class, put this inside `@Test fun tappingIncrements()
 
 - **Continuous animations and `settle()`:** `settle()` throws `AssertionError` if an indeterminate spinner, pulsing `SymbolEffect`, or continuous shader keeps scheduling frames. Step explicitly with `app.frames(20)` (or set `Motion.timeScale = 0f`) instead.
 - **Typing requires focus first:** `app.type("hello")` throws `IllegalStateException` unless a `TextFieldNode` is tapped and focused first.
-- **Warm activity recreation with `TestProcessHost`:** Pass the same `TestProcessHost()` into two sequential `headless(processHost = process)` calls to verify that process-scoped state survives activity recreation.
+- **Warm activity recreation with `TestProcessHost`:** `crow-ui-test` re-exports `crow-runtime-test` (`crow.runtime.TestProcessHost`, `TestAppHost`, `TestNavRuntime`). Pass the same `TestProcessHost()` into two sequential `headless(processHost = process)` calls to verify that process-scoped state survives activity recreation. For tests that do not need rendered UI, depend on `build.crow:crow-runtime-test` directly and run them with `crow test`.
 - **Assert zero subscriber leaks:** After popping a route, dismissing an overlay, or removing a list item, run `app.settle()` and assert `subscriberCount(signal) == 0`.
 - **Software Canvas limits:** `app.png(file)` uses Skia/Minikin software rendering, which draws real text layout, shapes, gradients, and clips accurately, but renders `Modifier.glass` and `ShaderBrush` fallbacks and omits HWUI elevation shadows. Verify glass, AGSL shaders, and GPU shadows on an Android emulator or device.
 

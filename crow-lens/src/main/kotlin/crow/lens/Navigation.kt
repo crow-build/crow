@@ -20,6 +20,7 @@ import crow.ui.ScaffoldBase
 import crow.ui.ScrollBehavior
 import crow.ui.ScrollEdge
 import crow.ui.SheetBase
+import crow.ui.SheetDetent
 import crow.ui.SheetState
 import crow.ui.Text
 import crow.ui.WindowInsetsType
@@ -38,6 +39,7 @@ import crow.ui.navigationBarsPadding
 import crow.ui.offset
 import crow.ui.onSizeChanged
 import crow.ui.padding
+import crow.ui.routeSheetState
 import crow.ui.scrollEdgeEffect
 import crow.ui.semantics
 import crow.ui.size
@@ -206,4 +208,28 @@ public fun Sheet(
             }
         }
     }
+}
+
+/**
+ * Presents a `Presentation.Sheet` route in `RouterHost` as a tactile Lens [Sheet], synced with the
+ * enclosing route entry via [routeSheetState].
+ *
+ * Dismissing by drag, scrim tap, Escape, or back finishes only this sheet entry; popping the route
+ * programmatically (`router.back()`, `router.dismiss()`, or a route guard) animates the sheet down
+ * before disposing the entry.
+ */
+@Ui
+public fun LensSheetPresenter(
+    @Once detents: List<SheetDetent> = listOf(SheetDetent.Medium, SheetDetent.Large),
+    @Once dismissible: Boolean = true,
+    @Once showGrabber: Boolean = true,
+    @Once content: @Ui () -> Unit,
+) {
+    val state = routeSheetState(detents, dismissible)
+    Sheet(
+        state = state,
+        onDismissRequest = { state.hide() },
+        showGrabber = showGrabber,
+        content = content,
+    )
 }

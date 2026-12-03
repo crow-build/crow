@@ -468,4 +468,30 @@ class ProjectScaffolderTest {
             work.deleteRecursively()
         }
     }
+
+    @Test
+    fun crowNewAddsCrowRuntimeTestToTestDependenciesInJsoncAndToml() {
+        val work = tempDir("runtime-test-dep")
+        try {
+            for (toml in listOf(false, true)) {
+                val res =
+                    ProjectScaffolder.scaffold(
+                        ProjectScaffolder.Request(
+                            name = if (toml) "app-toml" else "app-jsonc",
+                            cwd = work,
+                            toml = toml,
+                        ),
+                        TEST_CROW_VERSION,
+                    )
+                val manifest = ManifestLoader.load(res.projectDir).manifest
+                assertEquals(
+                    crow.codegen.manifest.DependencySpec.Bom(),
+                    manifest.testDependencies["build.crow:crow-runtime-test"],
+                    "Expected build.crow:crow-runtime-test in testDependencies (toml=$toml): ${manifest.testDependencies}",
+                )
+            }
+        } finally {
+            work.deleteRecursively()
+        }
+    }
 }

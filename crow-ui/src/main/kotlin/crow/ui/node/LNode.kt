@@ -930,7 +930,7 @@ public open class LNode(@JvmField public val kind: Int) : IntBindable {
     /** Returns the enabled drag gesture handler on this node for [horizontal], or null. */
     internal fun dragHandlerFor(horizontal: Boolean): DragHandler? {
         val h = if (horizontal) ext?.horizontalDrag else ext?.verticalDrag
-        return if (h != null && h.enabled) h else null
+        return if (h != null && h.isEnabled) h else null
     }
 
     /** Attaches a free 2D single-finger drag handler on this node (`Modifier.draggable2D`). */
@@ -3656,7 +3656,7 @@ public open class LNode(@JvmField public val kind: Int) : IntBindable {
         val chain = ext?.layoutChain
         if (chain == null) {
             check(!offsetsChildrenY || height >= 0 || maxHeight != INFINITE) {
-                "A VerticalScroll needs a bounded height: inside a Column give it weight(), or a size (it can't scroll if it grows to fit its content)"
+                "A VerticalScroll needs a bounded height: give it a fixed height, or fillMaxSize()/fillMaxHeight()/weight() inside a bounded parent (it can't scroll if it grows to fit its content)"
             }
             check(!offsetsChildrenX || width >= 0 || maxWidth != INFINITE) {
                 "A HorizontalScroll needs a bounded width: inside a Row give it weight(), or a size (it can't scroll if it grows to fit its content)"
@@ -3923,7 +3923,7 @@ public open class LNode(@JvmField public val kind: Int) : IntBindable {
         }
 
         check(!offsetsChildrenY || maxH != INFINITE) {
-            "A VerticalScroll needs a bounded height: inside a Column give it weight(), or a size (it can't scroll if it grows to fit its content)"
+            "A VerticalScroll needs a bounded height: give it a fixed height, or fillMaxSize()/fillMaxHeight()/weight() inside a bounded parent (it can't scroll if it grows to fit its content)"
         }
         check(!offsetsChildrenX || maxW != INFINITE) {
             "A HorizontalScroll needs a bounded width: inside a Row give it weight(), or a size (it can't scroll if it grows to fit its content)"
@@ -4228,9 +4228,57 @@ public open class LNode(@JvmField public val kind: Int) : IntBindable {
     }
 
     /**
-     * A column's children get unbounded height, except weighted ones (`Modifier.weight`), which
-     * share what the others leave of a bounded height: a child that fills its height takes its
-     * whole share (a `VerticalScroll` filling the rest of a screen), others at most their share.
+     * Whether this column currently has weighted or height-filling children (disabling the O(k)
+     * incremental linear relayout shortcut). Exposed internally for layout invariant tests.
+     */
+    internal val hasWeightedChildren: Boolean
+        get() = has(F_WEIGHTED_CHILDREN)
+
+    /**
+     * Whether this node fills its incoming height (via `Modifier.fillMaxHeight()` or
+     * `Modifier.fillMaxSize()`), walking any layout chain outer-to-inner so an outer fixed height,
+     * `requiredHeight`, finite `heightIn(max = …)`, unbounded `wrapContentHeight`, or vertical
+     * intrinsic size takes precedence over an inner fill.
+     */
+    private fun fillsMaxHeight(): Boolean {
+        val chain = ext?.layoutChain ?: return height == FILL
+        for (i in 0 until chain.size) {
+            when (val op = chain[i]) {
+                is LayoutOp.Size ->
+                    when {
+                        op.height == FILL -> return true
+                        op.height >= 0 -> return false
+                    }
+                is LayoutOp.RequiredSize ->
+                    if (op.height >= 0 || op.height == INFINITE) return false
+                is LayoutOp.SizeIn ->
+                    if (op.maxHeight != UNSPECIFIED && op.maxHeight != INFINITE) return false
+                is LayoutOp.WrapContent -> if (op.vertical && op.unbounded) return false
+                is LayoutOp.Intrinsic -> if (!op.horizontal) return false
+                else -> Unit // Pad / DynamicPad / DefaultMinSize / AspectRatio
+            }
+        }
+        return false
+    }
+
+    /**
+     * Effective pass-2 weight for [child] inside a [COLUMN] with incoming [maxHeight]: explicit
+     * `Modifier.weight` wins; otherwise, when [maxHeight] is bounded, an unweighted child that
+     * fills its height (`fillMaxHeight()` / `fillMaxSize()`) acts as `weight(1f)`.
+     */
+    private fun effectiveColumnWeight(child: LNode, maxHeight: Int): Float =
+        when {
+            maxHeight == INFINITE || child.isExcludedFromArrangement -> 0f
+            child.weight > 0f -> child.weight
+            child.fillsMaxHeight() -> 1f
+            else -> 0f
+        }
+
+    /**
+     * A column's children get unbounded height, except weighted ones (`Modifier.weight`) and, when
+     * the column's height is bounded, unweighted height-filling children (`fillMaxHeight()` /
+     * `fillMaxSize()`, treated as implicit `weight(1f)`), which share what the others leave of a
+     * bounded height: a child that fills its height takes its whole share, others at most theirs.
      */
     private fun measureColumn(list: ArrayList<LNode>?, maxWidth: Int, maxHeight: Int) {
         // Gaps (spacedBy) come out of the height first, so weighted children share what is left.
@@ -4246,8 +4294,9 @@ public open class LNode(@JvmField public val kind: Int) : IntBindable {
         var totalWeight = 0f
         if (list != null) {
             for (c in list) {
-                if (c.weight > 0f && maxHeight != INFINITE && !c.isExcludedFromArrangement) {
-                    totalWeight += c.weight
+                val cw = effectiveColumnWeight(c, maxHeight)
+                if (cw > 0f) {
+                    totalWeight += cw
                     continue
                 }
                 c.measure(maxWidth, INFINITE)
@@ -4259,8 +4308,9 @@ public open class LNode(@JvmField public val kind: Int) : IntBindable {
             if (totalWeight > 0f) {
                 val remaining = max(0, maxHeight - used)
                 for (c in list) {
-                    if (c.weight <= 0f || c.isExcludedFromArrangement) continue
-                    c.measure(maxWidth, (remaining * (c.weight / totalWeight)).toInt())
+                    val cw = effectiveColumnWeight(c, maxHeight)
+                    if (cw <= 0f) continue
+                    c.measure(maxWidth, (remaining * (cw / totalWeight)).toInt())
                     used += c.measuredHeight
                     w = max(w, c.measuredWidth)
                 }
@@ -4615,7 +4665,7 @@ public open class LNode(@JvmField public val kind: Int) : IntBindable {
                 } else {
                     if (max) c.maxIntrinsicHeight(crossMax) else c.minIntrinsicHeight(crossMax)
                 }
-            val w = c.weight
+            val w = if (horizontal) c.weight else effectiveColumnWeight(c, 0)
             if (w > 0f) {
                 totalWeight += w
                 val unit = (size / w).roundToInt()
@@ -4671,8 +4721,8 @@ public open class LNode(@JvmField public val kind: Int) : IntBindable {
 
     /**
      * Cross-axis intrinsic width for [COLUMN] given [maxHeight], matching [measureColumn]:
-     * unweighted children receive `INFINITE` height and weighted children (including `weight(fill =
-     * false)`) split the remaining height proportionally.
+     * unweighted non-filling children receive `INFINITE` height, while weighted children and
+     * unweighted height-filling children split the remaining height proportionally.
      */
     private fun intrinsicColumnWidth(list: ArrayList<LNode>, max: Boolean, maxHeight: Int): Int {
         if (maxHeight == INFINITE) return intrinsicMaxChildWidth(list, max, INFINITE)
@@ -4682,7 +4732,7 @@ public open class LNode(@JvmField public val kind: Int) : IntBindable {
             val c = list[i]
             if (c.isExcludedFromArrangement) continue
             visibleCount++
-            if (c.weight > 0f) totalWeight += c.weight
+            totalWeight += effectiveColumnWeight(c, maxHeight)
         }
         if (visibleCount == 0) return 0
         if (totalWeight <= 0f) return intrinsicMaxChildWidth(list, max, INFINITE)
@@ -4691,7 +4741,7 @@ public open class LNode(@JvmField public val kind: Int) : IntBindable {
         var best = 0
         for (i in 0 until list.size) {
             val c = list[i]
-            if (c.isExcludedFromArrangement || c.weight > 0f) continue
+            if (c.isExcludedFromArrangement || effectiveColumnWeight(c, maxHeight) > 0f) continue
             used += c.maxIntrinsicHeight(INFINITE)
             val w = if (max) c.maxIntrinsicWidth(INFINITE) else c.minIntrinsicWidth(INFINITE)
             if (w > best) best = w
@@ -4699,8 +4749,9 @@ public open class LNode(@JvmField public val kind: Int) : IntBindable {
         val remaining = max(0, maxHeight - used)
         for (i in 0 until list.size) {
             val c = list[i]
-            if (c.weight <= 0f || c.isExcludedFromArrangement) continue
-            val share = (remaining * (c.weight / totalWeight)).toInt()
+            val cw = effectiveColumnWeight(c, maxHeight)
+            if (cw <= 0f) continue
+            val share = (remaining * (cw / totalWeight)).toInt()
             val w = if (max) c.maxIntrinsicWidth(share) else c.minIntrinsicWidth(share)
             if (w > best) best = w
         }
@@ -5364,6 +5415,9 @@ public open class LNode(@JvmField public val kind: Int) : IntBindable {
         /** [LNode.role]: navigation link (`crow.ui.Link`); announced as a link by TalkBack. */
         public const val ROLE_LINK: Int = 9
 
+        /** [LNode.role]: container grouping [ROLE_TAB] items (tab bar / tab list). */
+        public const val ROLE_TAB_LIST: Int = 10
+
         /** [LNode.checked] value: node is not checkable. */
         public const val NOT_CHECKABLE: Int = -1
 
@@ -5615,11 +5669,19 @@ internal class DragHandler(
     /** `Modifier.draggable(startDragImmediately = true)`: the drag starts at the touch down. */
     val startImmediately: Boolean = false,
     /**
+     * Optional dynamic enablement predicate (e.g. `Pager`'s live `userScrollEnabled` prop),
+     * evaluated untracked on gesture hit-test.
+     */
+    val enabledProvider: (() -> Boolean)? = null,
+    /**
      * Mounting owner captured so drag callbacks resolve contexts such as `router()` or theme
      * locals.
      */
     val owner: crow.signals.Owner? = crow.signals.currentOwner(),
 ) {
+    val isEnabled: Boolean
+        get() = enabledProvider?.let { crow.signals.untrack(it) } ?: enabled
+
     inline fun <R> invoke(crossinline block: () -> R): R {
         val o = owner
         return if (o != null && !o.isDisposed) {

@@ -10,6 +10,7 @@ import org.jetbrains.kotlin.diagnostics.DiagnosticReporter
 import org.jetbrains.kotlin.diagnostics.KtDiagnosticFactoryToRendererMap
 import org.jetbrains.kotlin.diagnostics.KtDiagnosticsContainer
 import org.jetbrains.kotlin.diagnostics.error1
+import org.jetbrains.kotlin.diagnostics.error2
 import org.jetbrains.kotlin.diagnostics.rendering.BaseDiagnosticRendererFactory
 import org.jetbrains.kotlin.diagnostics.rendering.CommonRenderers
 import org.jetbrains.kotlin.diagnostics.reportOn
@@ -27,6 +28,7 @@ import org.jetbrains.kotlin.fir.declarations.FirAnonymousFunction
 import org.jetbrains.kotlin.fir.declarations.FirConstructor
 import org.jetbrains.kotlin.fir.declarations.FirFunction
 import org.jetbrains.kotlin.fir.declarations.FirProperty
+import org.jetbrains.kotlin.fir.declarations.FirValueParameter
 import org.jetbrains.kotlin.fir.declarations.InlineStatus
 import org.jetbrains.kotlin.fir.declarations.hasAnnotation
 import org.jetbrains.kotlin.fir.declarations.utils.fromPrimaryConstructor
@@ -44,6 +46,8 @@ import org.jetbrains.kotlin.fir.references.toResolvedCallableSymbol
 import org.jetbrains.kotlin.fir.resolve.fullyExpandedType
 import org.jetbrains.kotlin.fir.resolve.toRegularClassSymbol
 import org.jetbrains.kotlin.fir.symbols.SymbolInternals
+import org.jetbrains.kotlin.fir.symbols.impl.FirCallableSymbol
+import org.jetbrains.kotlin.fir.symbols.impl.FirFunctionSymbol
 import org.jetbrains.kotlin.fir.symbols.impl.FirPropertySymbol
 import org.jetbrains.kotlin.fir.symbols.impl.FirRegularClassSymbol
 import org.jetbrains.kotlin.fir.symbols.impl.FirValueParameterSymbol
@@ -94,6 +98,12 @@ object CrowErrors : KtDiagnosticsContainer() {
      */
     val CR1004_RETURN_IN_REACTIVE_BRANCH by error1<PsiElement, String>()
 
+    /**
+     * A bare reactive read passed directly to an `@Once` parameter (or `@Props`-carrier parameter
+     * such as `Modifier`) of a `@Ui` or `@Props` call: evaluated once at mount, so it would freeze.
+     */
+    val CR1005_REACTIVE_READ_IN_ONCE_ARG by error2<PsiElement, String, String>()
+
     override fun getRendererFactory(): BaseDiagnosticRendererFactory = CrowErrorMessages
 }
 
@@ -124,6 +134,15 @@ object CrowErrorMessages : BaseDiagnosticRendererFactory() {
                     "Crow rewrites a guard (''if (c) '{' ...; return '}''') into if/else, but not a return inside a loop " +
                     "or before more code in the same branch. Move the rest into ''else'', or compute what to show first " +
                     "(''val items by '{' ... '}''') and branch on that.",
+                CommonRenderers.STRING,
+            )
+            map.put(
+                CrowErrors.CR1005_REACTIVE_READ_IN_ONCE_ARG,
+                "[CR1005] ''{0}'' is reactive, but parameter ''{1}'' is @Once (read once at mount), so it would never update. " +
+                    "Put the dynamic value inside a live block (e.g. style '{' background '{' ... '}' '}' or Modifier.background(...)), " +
+                    "branch outside the component (if (...) A() else B()), or wrap in ''untrack '{' ... '}''' to read it once on purpose. " +
+                    "If ''{0}'' is a parameter of this function that never changes (a state or scope object), mark that parameter @Once.",
+                CommonRenderers.STRING,
                 CommonRenderers.STRING,
             )
         }
@@ -183,7 +202,7 @@ internal object CrowIds {
 /** Where an expression sits relative to the enclosing UI function. */
 private sealed interface Position {
     /** Runs once at mount, directly in a `@Ui` body (possibly through inline lambdas). */
-    data class UiBody(val inValInitializer: Boolean) : Position
+    data class UiBody(val inValInitializer: Boolean, val onceParam: String? = null) : Position
 
     /** Inside a non-inline lambda, a delegate, or not in UI code at all. */
     data object Elsewhere : Position
@@ -249,12 +268,46 @@ private fun CheckerContext.isUiLambda(anon: FirAnonymousFunction, indexInContain
     return false
 }
 
-private fun CheckerContext.position(): Position {
+private fun CheckerContext.isFunctionType(type: ConeKotlinType): Boolean {
+    val expanded = type.fullyExpandedType()
+    val cid = expanded.classId ?: return false
+    val pkg = cid.packageFqName
+    val name = cid.shortClassName.asString()
+    return (pkg == StandardClassIds.BASE_KOTLIN_PACKAGE && name.startsWith("Function")) ||
+        (pkg == FqName("kotlin.coroutines") && name.startsWith("SuspendFunction"))
+}
+
+/** Matches `UiScopeLowering.isPropCandidate` so FIR and IR agree on live vs `@Once` arguments. */
+private fun CheckerContext.isLivePropParam(
+    callee: FirCallableSymbol<*>,
+    param: FirValueParameter,
+): Boolean {
+    if (
+        !callee.hasAnnotation(CrowIds.Ui, session) && !callee.hasAnnotation(CrowIds.Props, session)
+    ) {
+        return false
+    }
+    if (callee is FirFunctionSymbol<*> && callee.isInline) return false
+    if (callee.hasAnnotation(CrowIds.Inject, session)) return false
+    if (param.isVararg) return false
+    if (param.hasAnnotation(CrowIds.Once, session)) return false
+    val type = param.returnTypeRef.coneType
+    if (isReactiveClass(type)) return false
+    if (isFunctionType(type)) return false
+    if (isPropsCarrier(type.toRegularClassSymbol(session))) return false
+    return true
+}
+
+private fun CheckerContext.position(leaf: FirExpression?, forRead: Boolean): Position {
     var inVal = false
+    var onceParam: String? = null
+    var argNode: FirExpression? = leaf
     for (i in containingElements.indices.reversed()) {
-        when (val element = containingElements[i]) {
+        val element = containingElements[i]
+        if (leaf != null && element === leaf) continue
+        when (element) {
             is FirAnonymousFunction -> {
-                if (isUiLambda(element, i)) return Position.UiBody(inVal)
+                if (isUiLambda(element, i)) return Position.UiBody(inVal, onceParam)
                 if (element.inlineStatus != InlineStatus.Inline) return Position.Elsewhere
             }
             is FirProperty -> {
@@ -280,16 +333,49 @@ private fun CheckerContext.position(): Position {
                 )
                     return Position.Elsewhere
                 if (callee?.callableId in CrowIds.getterIntrinsics) return Position.Elsewhere
-                // Arguments of a `@Props` call (`Modifier.background(if (liked) Red else Gray)`)
-                // are
-                // captured as getters, so reading state in them is live, even in a `val`.
-                if (callee != null && callee.hasAnnotation(CrowIds.Props, session))
-                    return Position.Elsewhere
+                if (
+                    callee != null &&
+                        (callee.hasAnnotation(CrowIds.Ui, session) ||
+                            callee.hasAnnotation(CrowIds.Props, session))
+                ) {
+                    val curArg = argNode
+                    val unwrappedArg = curArg?.let(::unwrapArgument)
+                    val param =
+                        if (curArg != null) {
+                            element.resolvedArgumentMapping
+                                ?.entries
+                                ?.firstOrNull { (k, _) ->
+                                    k === curArg || unwrapArgument(k) === unwrappedArg
+                                }
+                                ?.value
+                        } else {
+                            null
+                        }
+                    if (param != null) {
+                        val isOnceOrCarrier =
+                            param.hasAnnotation(CrowIds.Once, session) ||
+                                isPropsCarrier(
+                                    param.returnTypeRef.coneType.toRegularClassSymbol(session)
+                                )
+                        if (isOnceOrCarrier) {
+                            if (onceParam == null) onceParam = param.name.asString()
+                        } else if (isLivePropParam(callee, param)) {
+                            if (forRead || callee.hasAnnotation(CrowIds.Props, session)) {
+                                return Position.Elsewhere
+                            }
+                        }
+                    } else if (!forRead && callee.hasAnnotation(CrowIds.Props, session)) {
+                        return Position.Elsewhere
+                    }
+                }
+                argNode = element
             }
             is FirFunction -> {
-                return if (element.hasAnnotation(CrowIds.Ui, session)) Position.UiBody(inVal)
+                return if (element.hasAnnotation(CrowIds.Ui, session))
+                    Position.UiBody(inVal, onceParam)
                 else Position.Elsewhere
             }
+            is FirExpression -> argNode = element
             else -> Unit
         }
     }
@@ -391,17 +477,27 @@ private fun FirPropertySymbol.resolvedDelegate(): FirExpression? = fir.delegate
 object ReactiveReadInValChecker : FirPropertyAccessExpressionChecker(MppCheckerKind.Common) {
     context(context: CheckerContext, reporter: DiagnosticReporter)
     override fun check(expression: FirPropertyAccessExpression) {
-        val position = context.position()
-        if (position !is Position.UiBody || !position.inValInitializer) return
+        val position = context.position(leaf = expression, forRead = true)
+        if (position !is Position.UiBody) return
+        if (!position.inValInitializer && position.onceParam == null) return
         val source = context.reactiveSource(expression) ?: return
-        reporter.reportOn(expression.source, CrowErrors.CR1001_REACTIVE_READ_IN_VAL, source)
+        if (position.inValInitializer) {
+            reporter.reportOn(expression.source, CrowErrors.CR1001_REACTIVE_READ_IN_VAL, source)
+        } else if (position.onceParam != null) {
+            reporter.reportOn(
+                expression.source,
+                CrowErrors.CR1005_REACTIVE_READ_IN_ONCE_ARG,
+                source,
+                position.onceParam,
+            )
+        }
     }
 }
 
 object WriteInUiBodyChecker : FirVariableAssignmentChecker(MppCheckerKind.Common) {
     context(context: CheckerContext, reporter: DiagnosticReporter)
     override fun check(expression: FirVariableAssignment) {
-        if (context.position() !is Position.UiBody) return
+        if (context.position(leaf = null, forRead = false) !is Position.UiBody) return
         val target = expression.lValue as? FirPropertyAccessExpression ?: return
         val symbol =
             target.calleeReference.toResolvedCallableSymbol() as? FirPropertySymbol ?: return

@@ -266,13 +266,15 @@ pub struct ProgressEvent {
 }
 
 /// Streaming notification emitted by `crow-daemon` during a JSON-RPC request.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum RpcEvent {
     Progress(ProgressEvent),
     Stdout(String),
     Stderr(String),
     /// Verbose-only daemon log line (`daemon/log` or `verbose: true`).
     DaemonLog(String),
+    /// Structured dev-session NDJSON event (`live/event`, e.g. `rebuilding`/`restarted`/`error`).
+    LiveEvent(JsonValue),
 }
 
 /// Outcome of a JSON-RPC 2.0 request to `crow-daemon`.
@@ -310,6 +312,7 @@ where
         RpcEvent::Progress(p) => on_log(LogStream::Progress(p.percent), &p.message),
         RpcEvent::Stdout(line) => on_log(LogStream::Stdout, &line),
         RpcEvent::Stderr(line) | RpcEvent::DaemonLog(line) => on_log(LogStream::Stderr, &line),
+        RpcEvent::LiveEvent(_) => {}
     })
 }
 
@@ -496,6 +499,7 @@ pub fn parse_notification_event(method: &str, params: Option<&JsonValue>) -> Opt
                 sub_step,
             }))
         }
+        "live/event" => Some(RpcEvent::LiveEvent(params.clone())),
         _ => None,
     }
 }
@@ -520,6 +524,7 @@ where
             RpcEvent::Progress(p) => on_log(LogStream::Progress(p.percent), &p.message),
             RpcEvent::Stdout(line) => on_log(LogStream::Stdout, &line),
             RpcEvent::Stderr(line) | RpcEvent::DaemonLog(line) => on_log(LogStream::Stderr, &line),
+            RpcEvent::LiveEvent(_) => {}
         }
     }
 }
@@ -578,5 +583,15 @@ mod tests {
         let mut cursor = Cursor::new(raw);
         let err = read_frame(&mut cursor).unwrap_err();
         assert!(matches!(err, ProtocolError::PayloadTooLarge(_)));
+    }
+
+    #[test]
+    fn parses_live_event_notification_for_ndjson() {
+        let payload = json::parse(
+            r#"{"event":"restarted","trigger":"crow.jsonc","reason":"dependencies","durationMs":1200,"ok":true}"#,
+        )
+        .unwrap();
+        let parsed = parse_notification_event("live/event", Some(&payload));
+        assert_eq!(parsed, Some(RpcEvent::LiveEvent(payload)));
     }
 }

@@ -23,6 +23,7 @@ import crow.ui.fillMaxSize
 import crow.ui.fillMaxWidth
 import crow.ui.navigationBarsPadding
 import crow.ui.padding
+import crow.ui.routeSheetState
 import crow.ui.semantics
 import crow.ui.size
 import crow.ui.weight
@@ -231,4 +232,28 @@ public fun ModalBottomSheet(
             }
         }
     }
+}
+
+/**
+ * Presents a `Presentation.Sheet` route in `RouterHost` as a Material 3 [ModalBottomSheet], synced
+ * with the enclosing route entry via [routeSheetState].
+ *
+ * Dismissing by drag, scrim tap, Escape, or back finishes only this sheet entry; popping the route
+ * programmatically (`router.back()`, `router.dismiss()`, or a route guard) animates the sheet down
+ * before disposing the entry.
+ */
+@Ui
+public fun ModalBottomSheetPresenter(
+    @Once detents: List<SheetDetent> = listOf(SheetDetent.Medium, SheetDetent.Large),
+    @Once dismissible: Boolean = true,
+    @Once dragHandle: (@Ui () -> Unit)? = { BottomSheetDefaults.DragHandle() },
+    @Once content: @Ui () -> Unit,
+) {
+    val state = routeSheetState(detents, dismissible)
+    ModalBottomSheet(
+        onDismissRequest = { state.hide() },
+        sheetState = state,
+        dragHandle = dragHandle,
+        content = content,
+    )
 }

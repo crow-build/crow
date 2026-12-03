@@ -306,4 +306,121 @@ class DiagnosticsTest {
             result.messages,
         )
     }
+
+    private val oncePrelude =
+        """
+        import crow.runtime.*
+        import crow.signals.*
+
+        class FakeStyle
+        val StyleA = FakeStyle()
+        val StyleB = FakeStyle()
+
+        class FakeStyleBuilder {
+            fun background(block: () -> Int) {}
+        }
+        fun fakeStyle(block: FakeStyleBuilder.() -> Unit): FakeStyle = FakeStyle()
+
+        @Props
+        open class FakeModifier {
+            companion object : FakeModifier()
+        }
+        fun FakeModifier.padding(dp: Int): FakeModifier = this
+        fun FakeModifier.style(s: FakeStyle): FakeModifier = this
+        @Props fun FakeModifier.background(color: Int): FakeModifier = this
+        @Props fun FakeModifier.border(@Once width: Int, color: Int): FakeModifier = this
+
+        @Ui fun FakeBox(modifier: FakeModifier = FakeModifier, content: @Ui () -> Unit = {}) {}
+        @Ui fun FakeButton(@Once onClick: () -> Unit, @Once style: FakeStyle = StyleA) {}
+        @Ui fun FakeTextField(value: Signal<String>) {}
+        @Ui fun Leaf(text: String) {}
+        @Ui fun Measured(level: Int): Int = level
+        """
+            .trimIndent()
+
+    private fun onceCompile(code: String) =
+        TestCompiler.compile("diag-cr1005", mapOf("Prelude.kt" to oncePrelude, "App.kt" to code))
+
+    @Test
+    fun cr1005FlagsReactiveReadsInOnceAndPropsCarrierArguments() {
+        val result =
+            onceCompile(
+                """
+                import crow.runtime.*
+                import crow.signals.*
+
+                @Ui fun Screen(outerProp: FakeStyle) {
+                    var active by signal(false)
+                    val derivedStyle by { if (active) StyleA else StyleB }
+
+                    // 1. Conditional @Once style
+                    FakeButton(onClick = {}, style = if (active) StyleA else StyleB)
+                    // 2. Conditional @Props-carrier Modifier
+                    FakeBox(if (active) FakeModifier.padding(4) else FakeModifier.padding(8))
+                    // 3. Non-@Props Modifier.style inside @Props-carrier Modifier
+                    FakeBox(FakeModifier.style(if (active) StyleA else StyleB))
+                    // 4. @Props Modifier.border: @Once width MUST flag; live color MUST NOT flag
+                    FakeBox(FakeModifier.border(width = if (active) 2 else 1, color = if (active) 1 else 2))
+                    // 5. Derived passed directly to @Once style
+                    FakeButton(onClick = {}, style = derivedStyle)
+                    // 6. Reactive receiver of a @Props extension call inside Modifier
+                    FakeBox((if (active) FakeModifier.padding(4) else FakeModifier).background(1))
+                    // 7. Outer live prop forwarded to child @Once param
+                    FakeButton(onClick = {}, style = outerProp)
+                }
+                """
+                    .trimIndent()
+            )
+        val found =
+            Regex("""\[(CR\d{4})]""").findAll(result.messages).map { it.groupValues[1] }.toList()
+        assertEquals(
+            listOf("CR1005", "CR1005", "CR1005", "CR1005", "CR1005", "CR1005", "CR1005"),
+            found,
+            result.messages,
+        )
+        assertTrue("'style' is @Once" in result.messages, result.messages)
+        assertTrue("'modifier' is @Once" in result.messages, result.messages)
+        assertTrue("'width' is @Once" in result.messages, result.messages)
+        assertTrue("'derivedStyle' is reactive" in result.messages, result.messages)
+        assertTrue("'outerProp' is reactive" in result.messages, result.messages)
+    }
+
+    @Test
+    fun cr1005AllowsLivePropsNonInlineLambdasUntrackBranchingAndSignalObjects() {
+        val result =
+            onceCompile(
+                """
+                import crow.runtime.*
+                import crow.signals.*
+
+                @Ui fun CleanScreen() {
+                    var active by signal(false)
+                    val textSignal = signal("hi")
+
+                    // Live @Props argument
+                    FakeBox(FakeModifier.background(if (active) 1 else 2))
+                    // Non-inline style { } builder lambda
+                    FakeButton(onClick = {}, style = fakeStyle { background { if (active) 1 else 2 } })
+                    // Explicit untrack { }
+                    FakeButton(onClick = {}, style = untrack { if (active) StyleA else StyleB })
+                    // Branching outside the component
+                    if (active) FakeButton(onClick = {}, style = StyleA) else FakeButton(onClick = {}, style = StyleB)
+                    // Passing a Signal object itself
+                    FakeTextField(value = textSignal)
+                    // Reactive read inside @Ui trailing lambda
+                    FakeBox(FakeModifier.background(1)) { Leaf(if (active) "on" else "off") }
+                    // Reactive write inside non-inline onClick callback
+                    FakeButton(onClick = { active = !active }, style = StyleA)
+                    // Live argument of a value-returning @Ui call, even in a val
+                    val measured = Measured(if (active) 1 else 2)
+                    Leaf("${'$'}measured")
+                }
+                """
+                    .trimIndent()
+            )
+        val found =
+            Regex("""\[(CR\d{4})]""").findAll(result.messages).map { it.groupValues[1] }.toList()
+        assertEquals(emptyList(), found, result.messages)
+        assertTrue(result.ok, result.messages)
+    }
 }

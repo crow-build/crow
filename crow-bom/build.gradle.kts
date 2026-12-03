@@ -13,6 +13,7 @@ dependencies {
         api(project(":crow-signals"))
         api(project(":crow-compiler"))
         api(project(":crow-runtime"))
+        api(project(":crow-runtime-test"))
         api(project(":crow-router"))
         api(project(":crow-image"))
         api(project(":crow-query"))

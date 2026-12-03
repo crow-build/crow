@@ -48,8 +48,8 @@ public fun exponentialBackoff(attempt: Int): Duration {
 }
 
 /**
- * Time for a [QueryClient]: staleness, garbage collection and retry delays. Tests pass a clock they
- * advance by hand, so cache timing is deterministic.
+ * Time for a [QueryClient]: staleness, garbage collection and retry delays. Tests pass a
+ * [TestQueryClock] they advance by hand, so cache timing is deterministic.
  */
 public interface QueryClock {
     /** Monotonic milliseconds; only differences matter. */

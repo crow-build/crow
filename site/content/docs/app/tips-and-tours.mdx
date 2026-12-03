@@ -61,6 +61,7 @@ Render a tip either inline in your layout with `InlineTip`, or anchored to a but
 import crow.guide.InlineTip // hide
 import crow.guide.Tip // hide
 import crow.guide.TipBalloon // hide
+import crow.runtime.Once // hide
 import crow.runtime.Ui // hide
 import crow.ui.AnchorRef // hide
 import crow.ui.Modifier // hide
@@ -68,7 +69,7 @@ import crow.ui.PopupSide // hide
 import crow.ui.Text // hide
 import crow.ui.anchor // hide
 import crow.ui.clickable // hide
-@Ui fun ToolbarWithTips(tip: Tip) {
+@Ui fun ToolbarWithTips(@Once tip: Tip) {
     val pinAnchor = AnchorRef()
 
     InlineTip(tip) {

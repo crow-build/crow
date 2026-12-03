@@ -41,6 +41,7 @@ dependencies {
     implementation(project(":crow-ui"))
     implementation(libs.kotlinx.coroutines.core)
 
-    testImplementation(project(":crow-ui-test"))
+    testImplementation(project(":crow-runtime-test"))
+    testImplementation("org.robolectric:robolectric:4.18.1")
     testImplementation(kotlin("test-junit"))
 }

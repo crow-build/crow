@@ -548,6 +548,43 @@ class PagerTest {
             }
     }
 
+    @Test
+    fun userScrollEnabledUpdatesTouchDraggingReactively() {
+        val state = PagerState(initialPage = 0, pageCount = 3)
+        val allowScroll = signal(false)
+
+        headless(widthDp = 300, heightDp = 300, density = 1f) {
+                HorizontalPager(
+                    state = state,
+                    modifier = Modifier.fillMaxSize(),
+                    userScrollEnabled = allowScroll.value,
+                ) { page ->
+                    Box(Modifier.fillMaxSize()) { Text("Page $page") }
+                }
+            }
+            .use { app ->
+                app.settle()
+                // Initially disabled: dragging must not turn the page.
+                app.drag(fromXDp = 260f, fromYDp = 150f, toXDp = 40f, toYDp = 150f, steps = 10)
+                app.settle()
+                assertEquals(0, state.currentPage)
+
+                // Flip signal to true at runtime: dragging now turns to page 1.
+                allowScroll.value = true
+                app.settle()
+                app.drag(fromXDp = 260f, fromYDp = 150f, toXDp = 40f, toYDp = 150f, steps = 10)
+                app.settle()
+                assertEquals(1, state.currentPage)
+
+                // Flip signal back to false: dragging is blocked again.
+                allowScroll.value = false
+                app.settle()
+                app.drag(fromXDp = 260f, fromYDp = 150f, toXDp = 40f, toYDp = 150f, steps = 10)
+                app.settle()
+                assertEquals(1, state.currentPage)
+            }
+    }
+
     private fun a11yTexts(app: HeadlessApp): List<String> {
         val provider = checkNotNull(app.host.accessibilityNodeProvider)
         val getChildId =

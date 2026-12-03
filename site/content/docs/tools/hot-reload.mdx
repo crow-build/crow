@@ -25,7 +25,7 @@ crow dev -s emulator-5554 --port 19876
 
 1. Builds a debug APK with `crow-live-android` included and `CrowDevAgentStarter` wired automatically.
 2. Installs and launches the app on the target device and sets up `adb forward` on the loopback port.
-3. Watches your Kotlin source roots. On each save, `crow-daemon` runs an incremental K2 compile, diffs normalized bytecode via ASM, dexes only changed classes with in-process D8, and pushes the delta `classes.dex` over a keep-alive TCP connection to `CrowDevAgent` on the device.
+3. Watches your Kotlin source roots (30 ms settle) plus `crow.jsonc`, `crow.toml`, and `crow.lock` (250 ms settle). On a Kotlin save, `crow-daemon` runs an incremental K2 compile, diffs normalized bytecode via ASM, dexes only changed classes with in-process D8, and pushes the delta `classes.dex` over a keep-alive TCP connection to `CrowDevAgent` on the device. On a runtime-affecting manifest or lock change, `crow dev` automatically rebuilds, reinstalls, restarts the app, and re-forwards `adb` if `android.applicationId` changed.
 4. Keeps running until you press `Ctrl-C`.
 
 ## What preserves state vs what requires a restart
@@ -48,7 +48,7 @@ In debug builds with hot reload enabled (`android.hotReload: true`, the default 
 **Requires a fresh `crow run` / restart (or resets state):**
 
 - Changing a `signal(...)` type or narrowing its nullability resets that signal to its new initial value rather than throwing `ClassCastException` or `NullPointerException`.
-- Changing `crow.jsonc` dependencies, Android permissions, XML resources, `@CrowApp` / `@CrowApplication` signatures, or native libraries requires rebuilding and reinstalling the APK.
+- Changing `crow.jsonc` dependencies, Android permissions, `symbols.keep`, `routes.*`, `sourceRoots.main`, or `android.applicationId` triggers an automatic rebuild, reinstall, and restart inside `crow dev` (comments, `$schema`, `testDependencies`, release-only fields, and `crow.lock` `android-test` variants are ignored so running `crow test` never disturbs a live session). Changing XML resources, `@CrowApp` / `@CrowApplication` signatures, or native libraries still requires rebuilding and reinstalling the APK.
 - Inline, generic, or non-`Unit`-returning `@Ui` functions are not split into reload shells; editing them reloads their enclosing top-level `@Ui` caller.
 - Objects you build in a `@Ui` body (`val x = Foo()`) are built again on each reload. Keep state that should survive a reload in a `signal` or `saved`, or in a `StateHolder`, as in [Where state lives](/docs/app/structure).
 

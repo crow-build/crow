@@ -90,6 +90,7 @@ jobs:
           gradle \
             :crow-signals:test \
             :crow-runtime:test \
+            :crow-runtime-test:test \
             :crow-router:test \
             :crow-image:test \
             :crow-query:test \

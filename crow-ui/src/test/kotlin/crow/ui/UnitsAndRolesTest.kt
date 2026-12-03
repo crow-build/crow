@@ -27,6 +27,7 @@ class UnitsAndRolesTest {
                 LNode.ROLE_PROGRESS,
                 LNode.ROLE_SLIDER,
                 LNode.ROLE_LINK,
+                LNode.ROLE_TAB_LIST,
             ),
             listOf(
                 Role.None,
@@ -39,6 +40,7 @@ class UnitsAndRolesTest {
                 Role.ProgressIndicator,
                 Role.Slider,
                 Role.Link,
+                Role.TabList,
             ),
         )
     }

@@ -142,11 +142,12 @@ Crow supports shared-element flights across `NavHost` and `RouterHost` routes wi
 - **[`Modifier.sharedContainer(key, cornerRadius)`](/api/crow-ui/crow.ui/shared-container.html):** Pair with [`ContainerTransformNavTransition`](/api/crow-ui/crow.ui/-container-transform-nav-transition/index.html) to morph a card or tile into the full destination screen, interpolating its corner radii to the device's physical display corners while scaling content uniformly. On pop and predictive back, the source container is re-resolved live so list scrolls or rotations land back on the card's current bounds.
 
 ```kotlin title="SharedCardSnippet.kt"
+import crow.runtime.Once // hide
 import crow.runtime.Ui // hide
 import crow.ui.* // hide
 
 @Ui
-fun AlbumTile(id: String, title: String, onOpen: () -> Unit) {
+fun AlbumTile(@Once id: String, title: String, @Once onOpen: () -> Unit) {
     Column(
         modifier = Modifier
             .sharedContainer(key = "album-card-$id", cornerRadius = 16.dp)

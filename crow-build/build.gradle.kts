@@ -38,12 +38,24 @@ dependencies {
 }
 
 evaluationDependsOn(":crow-compiler")
+evaluationDependsOn(":crow-signals")
+evaluationDependsOn(":crow-runtime")
+evaluationDependsOn(":crow-runtime-test")
 
 val compilerJarTask = project(":crow-compiler").tasks.named<Jar>("jar")
+val signalsJarTask = project(":crow-signals").tasks.named<Jar>("jar")
+val runtimeJarTask = project(":crow-runtime").tasks.named<Jar>("jar")
+val runtimeTestJarTask = project(":crow-runtime-test").tasks.named<Jar>("jar")
 
 tasks.withType<Test>().configureEach {
-    dependsOn(compilerJarTask)
+    dependsOn(compilerJarTask, signalsJarTask, runtimeJarTask, runtimeTestJarTask)
     systemProperty("crow.plugin.jar", compilerJarTask.get().archiveFile.get().asFile.absolutePath)
+    systemProperty("crow.signals.jar", signalsJarTask.get().archiveFile.get().asFile.absolutePath)
+    systemProperty("crow.runtime.jar", runtimeJarTask.get().archiveFile.get().asFile.absolutePath)
+    systemProperty(
+        "crow.runtime.test.jar",
+        runtimeTestJarTask.get().archiveFile.get().asFile.absolutePath,
+    )
     systemProperty("crow.repo.root", rootProject.projectDir.absolutePath)
 }
 

@@ -1,0 +1,99 @@
+public final class crow/runtime/TestAppHost : crow/runtime/AppHost {
+	public fun <init> ()V
+	public fun <init> (ZFFLcrow/runtime/LayoutDirection;ZLjava/lang/String;Lcrow/runtime/ProcessHost;Lkotlin/jvm/functions/Function2;)V
+	public synthetic fun <init> (ZFFLcrow/runtime/LayoutDirection;ZLjava/lang/String;Lcrow/runtime/ProcessHost;Lkotlin/jvm/functions/Function2;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun attachProcessHost (Lcrow/runtime/ProcessHost;)V
+	public fun checkPermission (Ljava/lang/String;)Lcrow/runtime/PermissionStatus;
+	public final fun currentPipConfig ()Lcrow/runtime/PipConfig;
+	public final fun flushPendingPermissionPrompts ()V
+	public fun getConfig ()Lcrow/runtime/SystemConfig;
+	public final fun getDeferPermissionPrompts ()Z
+	public fun getLifecycle ()Lcrow/signals/Read;
+	public final fun getPendingPermissionPromptCount ()I
+	public fun getWindow ()Lcrow/runtime/WindowController;
+	public final fun getWindowState ()Lcrow/runtime/ResolvedWindowState;
+	public fun isInPictureInPicture ()Lcrow/signals/Read;
+	public fun onDeepLink (Lkotlin/jvm/functions/Function1;)Lkotlin/jvm/functions/Function0;
+	public fun onMemoryPressure (Lkotlin/jvm/functions/Function1;)Lkotlin/jvm/functions/Function0;
+	public final fun openDeepLink (Ljava/lang/String;)V
+	public fun requestPermission (Ljava/lang/String;Lkotlin/jvm/functions/Function1;)V
+	public fun requestPermissions (Ljava/util/List;Lkotlin/jvm/functions/Function1;)V
+	public final fun setDarkTheme (Z)V
+	public final fun setDeferPermissionPrompts (Z)V
+	public final fun setDensity (F)V
+	public final fun setDisplayCorners (Lcrow/runtime/DisplayCorners;)V
+	public final fun setFontScale (F)V
+	public final fun setInPictureInPicture (Z)V
+	public final fun setLayoutDirection (Lcrow/runtime/LayoutDirection;)V
+	public final fun setLifecycle (Lcrow/runtime/HostLifecycle;)V
+	public final fun setLocaleTag (Ljava/lang/String;)V
+	public final fun setPermission (Ljava/lang/String;Lcrow/runtime/PermissionStatus;Lcrow/runtime/PermissionStatus;)V
+	public static synthetic fun setPermission$default (Lcrow/runtime/TestAppHost;Ljava/lang/String;Lcrow/runtime/PermissionStatus;Lcrow/runtime/PermissionStatus;ILjava/lang/Object;)V
+	public final fun setReducedMotion (Z)V
+	public final fun setSplashTimeoutScheduler (Lkotlin/jvm/functions/Function2;)V
+	public final fun trimMemory (Lcrow/runtime/MemoryPressure;)V
+}
+
+public final class crow/runtime/TestNavRuntime : java/lang/AutoCloseable {
+	public fun <init> ()V
+	public fun <init> (Lcrow/runtime/DisplayCorners;)V
+	public synthetic fun <init> (Lcrow/runtime/DisplayCorners;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun back ()Z
+	public fun close ()V
+	public final fun flush ()V
+	public final fun getBackDispatcher ()Lcrow/runtime/BackDispatcher;
+	public final fun getDisplayCorners ()Lcrow/signals/Signal;
+	public final fun getSavedState ()Lcrow/runtime/SavedStateRegistry;
+	public final fun getStage ()Lcrow/runtime/TestNavRuntime$TestStage;
+	public final fun mount (Lkotlin/jvm/functions/Function1;)V
+	public final fun mountNavHost-WPi__2c (Lcrow/runtime/BackStack;IJLcrow/runtime/NavTransition;Lkotlin/jvm/functions/Function2;Lkotlin/jvm/functions/Function2;)V
+	public static synthetic fun mountNavHost-WPi__2c$default (Lcrow/runtime/TestNavRuntime;Lcrow/runtime/BackStack;IJLcrow/runtime/NavTransition;Lkotlin/jvm/functions/Function2;Lkotlin/jvm/functions/Function2;ILjava/lang/Object;)V
+	public final fun mountPanelsHost (Lcrow/runtime/PanelState;Lcrow/runtime/NavTransition;Lkotlin/jvm/functions/Function2;Lkotlin/jvm/functions/Function2;Lkotlin/jvm/functions/Function2;)V
+	public static synthetic fun mountPanelsHost$default (Lcrow/runtime/TestNavRuntime;Lcrow/runtime/PanelState;Lcrow/runtime/NavTransition;Lkotlin/jvm/functions/Function2;Lkotlin/jvm/functions/Function2;Lkotlin/jvm/functions/Function2;ILjava/lang/Object;)V
+	public final fun mountTabSetHost (Lcrow/runtime/TabSet;Lkotlin/jvm/functions/Function2;)V
+	public final fun scrubBack ([Lcrow/runtime/BackEvent;Z)Z
+	public static synthetic fun scrubBack$default (Lcrow/runtime/TestNavRuntime;[Lcrow/runtime/BackEvent;ZILjava/lang/Object;)Z
+	public final fun simulateProcessDeath (Lkotlin/jvm/functions/Function1;)V
+}
+
+public final class crow/runtime/TestNavRuntime$TestStage : crow/runtime/UiRegion, crow/runtime/UiScope {
+	public fun <init> ()V
+	public fun clear ()V
+	public final fun getChildren ()Ljava/util/List;
+	public final fun getLabel ()Ljava/lang/String;
+	public fun getScope ()Lcrow/runtime/UiScope;
+	public final fun isDormant ()Z
+	public final fun isInert ()Z
+	public final fun isRevealed ()Z
+	public fun moveChild (Lcrow/runtime/UiRegion;Lcrow/runtime/UiRegion;)V
+	public fun openChild (Lcrow/runtime/UiRegion;)Lcrow/runtime/UiRegion;
+	public fun openRegion ()Lcrow/runtime/UiRegion;
+	public fun removeChild (Lcrow/runtime/UiRegion;)V
+	public fun setDormant (Z)V
+	public fun setInert (Z)V
+	public final fun setLabel (Ljava/lang/String;)V
+	public fun setRevealed (Z)V
+	public final fun visibleLabels ()Ljava/util/List;
+}
+
+public final class crow/runtime/TestProcessHost : crow/runtime/ProcessHost, java/lang/AutoCloseable {
+	public fun <init> ()V
+	public fun <init> (ZZLjava/lang/String;ZLjava/lang/String;)V
+	public synthetic fun <init> (ZZLjava/lang/String;ZLjava/lang/String;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public fun close ()V
+	public fun get (Lcrow/runtime/ProcessKey;)Ljava/lang/Object;
+	public fun getDataDir ()Ljava/lang/String;
+	public fun getOrPut (Lcrow/runtime/ProcessKey;Lkotlin/jvm/functions/Function0;)Ljava/lang/Object;
+	public fun getOwner ()Lcrow/signals/Owner;
+	public fun getProcessName ()Ljava/lang/String;
+	public fun isDebug ()Z
+	public fun isForeground ()Lcrow/signals/Read;
+	public fun isMainProcess ()Z
+	public fun onMemoryPressure (Lkotlin/jvm/functions/Function1;)Lkotlin/jvm/functions/Function0;
+	public final fun put (Lcrow/runtime/ProcessKey;Ljava/lang/Object;)V
+	public final fun setDebug (Z)V
+	public final fun setForeground (Z)V
+	public final fun setMainProcess (Z)V
+	public final fun trimMemory (Lcrow/runtime/MemoryPressure;)V
+}
+
