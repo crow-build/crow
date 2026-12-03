@@ -24,6 +24,7 @@ dependencies {
         api(project(":crow-inject"))
         api(project(":crow-motion"))
         api(project(":crow-ui"))
+        api(project(":crow-agent"))
         api(project(":crow-agent-bridge"))
         api(project(":crow-ui-test"))
         api(project(":crow-build"))

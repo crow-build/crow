@@ -1,0 +1,618 @@
+package crow.agent
+
+import crow.schema.JsonParser
+import crow.schema.JsonValue
+import crow.schema.ParseResult
+import java.io.ByteArrayOutputStream
+import java.io.Closeable
+import java.io.DataOutputStream
+import java.io.File
+import java.io.RandomAccessFile
+import java.nio.ByteBuffer
+import java.util.zip.CRC32
+
+/**
+ * Append-only durable event recorded in an [AgentEventLog] (`RAVEN.md` §2).
+ *
+ * Every wake-up, message, model reply, tool call, approval pause/resume, tool result, and privacy
+ * receipt is persisted as an immutable event so runs survive process kills and replay
+ * deterministically with zero network calls.
+ */
+public sealed interface AgentEvent {
+    /** Epoch timestamp in milliseconds when the event was created. */
+    public val timestampMillis: Long
+
+    /** User or external message absorbed from the inbox. */
+    public data class UserMessage(
+        val id: String,
+        val text: String,
+        val provenance: Provenance,
+        override val timestampMillis: Long,
+    ) : AgentEvent
+
+    /** Completed assistant response from a model call. */
+    public data class AssistantMessage(
+        val runId: String,
+        val text: String,
+        val reasoning: String = "",
+        val toolCalls: List<ModelToolCall> = emptyList(),
+        override val timestampMillis: Long,
+    ) : AgentEvent
+
+    /** Recorded request to execute a specific tool call (written before execution starts). */
+    public data class ToolCallRequested(
+        val runId: String,
+        val callId: String,
+        val toolName: String,
+        val argumentsJson: String,
+        val tainted: Boolean,
+        override val timestampMillis: Long,
+    ) : AgentEvent
+
+    /** Deferred approval request pausing a run until the person answers (`RAVEN.md` §2). */
+    public data class ApprovalRequested(
+        val approvalId: String,
+        val runId: String,
+        val callId: String,
+        val toolName: String,
+        val argumentsJson: String,
+        val reason: String,
+        val tainted: Boolean,
+        override val timestampMillis: Long,
+    ) : AgentEvent
+
+    /** Person's approval or denial absorbed from the inbox. */
+    public data class ApprovalResolved(
+        val approvalId: String,
+        val callId: String,
+        val approved: Boolean,
+        val note: String? = null,
+        override val timestampMillis: Long,
+    ) : AgentEvent
+
+    /** Result of executing a tool call (or validation/denial error returned to the model). */
+    public data class ToolResult(
+        val runId: String,
+        val callId: String,
+        val toolName: String,
+        val output: String,
+        val isError: Boolean,
+        val provenance: Provenance,
+        override val timestampMillis: Long,
+    ) : AgentEvent
+
+    /** Privacy receipt recording exact redacted outbound model request data. */
+    public data class PrivacyReceiptRecorded(
+        val receipt: PrivacyReceipt,
+        override val timestampMillis: Long,
+    ) : AgentEvent
+
+    /** Marks the start of a wake-up run. */
+    public data class RunStarted(
+        val runId: String,
+        val inboxSeqs: List<Long>,
+        override val timestampMillis: Long,
+    ) : AgentEvent
+
+    /** Marks a run cleanly paused while awaiting [approvalId]. */
+    public data class RunPaused(
+        val runId: String,
+        val approvalId: String,
+        override val timestampMillis: Long,
+    ) : AgentEvent
+
+    /** Marks a run completed cleanly with [finalText]. */
+    public data class RunFinished(
+        val runId: String,
+        val finalText: String,
+        override val timestampMillis: Long,
+    ) : AgentEvent
+
+    /** Marks a run failed with [message]. */
+    public data class RunFailed(
+        val runId: String,
+        val message: String,
+        override val timestampMillis: Long,
+    ) : AgentEvent
+
+    /** System or timer note appended to the conversation timeline. */
+    public data class SystemNote(
+        val id: String,
+        val text: String,
+        val provenance: Provenance = Provenance.Trusted,
+        override val timestampMillis: Long,
+    ) : AgentEvent
+}
+
+/** One persisted [AgentEvent] tagged with its monotonically increasing sequence number [seq]. */
+public data class AgentEventEntry(
+    val seq: Long,
+    val event: AgentEvent,
+)
+
+/** Durable append-only log storing an agent's complete history (`RAVEN.md` §2). */
+public interface AgentEventLog : Closeable {
+    /** Appends [event] durably and returns its monotonically increasing sequence number (1-based). */
+    public fun append(event: AgentEvent): Long
+
+    /** Returns every entry with `seq > afterSeq` in sequence order. */
+    public fun readFrom(afterSeq: Long = 0L): List<AgentEventEntry>
+
+    /** Returns the highest appended sequence number, or `0L` if the log is empty. */
+    public fun lastSeq(): Long
+
+    override fun close() {}
+}
+
+/** Pure in-memory [AgentEventLog] for fast JVM tests. */
+public class InMemoryAgentEventLog : AgentEventLog {
+    private val lock = Any()
+    private val entries = ArrayList<AgentEventEntry>()
+    private var nextSeq = 1L
+
+    override fun append(event: AgentEvent): Long =
+        synchronized(lock) {
+            val seq = nextSeq++
+            entries += AgentEventEntry(seq, event)
+            seq
+        }
+
+    override fun readFrom(afterSeq: Long): List<AgentEventEntry> =
+        synchronized(lock) {
+            if (afterSeq <= 0L) entries.toList() else entries.filter { it.seq > afterSeq }
+        }
+
+    override fun lastSeq(): Long = synchronized(lock) { nextSeq - 1L }
+}
+
+/**
+ * Crash-safe CRC32-framed binary WAL [AgentEventLog] stored in a single file (`RAVEN.md` §2).
+ *
+ * Frame layout (big-endian):
+ * - Header (file start, 8 bytes): magic `"CALG"` (4 bytes) + format version `1` (4 bytes).
+ * - Each record: `seq: Long (8)` + `payloadLength: Int (4)` + `crc32: Int (4)` + `payload: ByteArray`.
+ *
+ * On open, any partial or CRC-mismatched trailing record left by a mid-write crash or power loss is
+ * cleanly truncated while preserving every previously committed record.
+ */
+public class FileAgentEventLog(
+    /** Backing WAL file (created automatically with parent directories if missing). */
+    public val file: File,
+    private val fsync: Boolean = true,
+) : AgentEventLog {
+    private val lock = Any()
+    private var raf: RandomAccessFile
+    private var cachedLastSeq: Long = 0L
+    private var closed: Boolean = false
+
+    init {
+        file.parentFile?.mkdirs()
+        raf = RandomAccessFile(file, "rw")
+        recoverOrInitLocked()
+    }
+
+    private fun recoverOrInitLocked() {
+        val len = raf.length()
+        if (len == 0L) {
+            val header = ByteBuffer.allocate(HEADER_SIZE)
+            header.put(MAGIC)
+            header.putInt(FORMAT_VERSION)
+            raf.seek(0L)
+            raf.write(header.array())
+            if (fsync) raf.channel.force(true)
+            cachedLastSeq = 0L
+            return
+        }
+        if (len < HEADER_SIZE) {
+            // Torn initial header: reset cleanly.
+            raf.setLength(0L)
+            recoverOrInitLocked()
+            return
+        }
+        raf.seek(0L)
+        val header = ByteArray(HEADER_SIZE)
+        raf.readFully(header)
+        val buf = ByteBuffer.wrap(header)
+        for (i in 0 until 4) {
+            if (buf.get() != MAGIC[i]) {
+                throw IllegalStateException("Corrupt agent log header in ${file.name}")
+            }
+        }
+        val version = buf.getInt()
+        if (version != FORMAT_VERSION) {
+            throw IllegalStateException("Unsupported agent log version $version in ${file.name}")
+        }
+
+        var validOffset = HEADER_SIZE.toLong()
+        var lastSeq = 0L
+        val recHeader = ByteArray(RECORD_HEADER_SIZE)
+        while (validOffset < len) {
+            if (len - validOffset < RECORD_HEADER_SIZE) break
+            raf.seek(validOffset)
+            raf.readFully(recHeader)
+            val rb = ByteBuffer.wrap(recHeader)
+            val seq = rb.getLong()
+            val payloadLen = rb.getInt()
+            val expectedCrc = rb.getInt()
+            if (seq <= lastSeq || payloadLen < 0 || payloadLen > MAX_RECORD_BYTES) break
+            if (len - validOffset - RECORD_HEADER_SIZE < payloadLen.toLong()) break
+            val payload = ByteArray(payloadLen)
+            raf.readFully(payload)
+            if (computeCrc32(seq, payload) != expectedCrc) break
+            lastSeq = seq
+            validOffset += RECORD_HEADER_SIZE + payloadLen
+        }
+
+        if (validOffset < len) {
+            // Truncate torn tail left by a process kill / crash.
+            raf.setLength(validOffset)
+            if (fsync) raf.channel.force(true)
+        }
+        raf.seek(validOffset)
+        cachedLastSeq = lastSeq
+    }
+
+    override fun append(event: AgentEvent): Long =
+        synchronized(lock) {
+            check(!closed) { "FileAgentEventLog is closed" }
+            val seq = cachedLastSeq + 1L
+            val payload = AgentJsonCodec.encodeEvent(event).toByteArray(Charsets.UTF_8)
+            require(payload.size <= MAX_RECORD_BYTES) {
+                "AgentEvent payload exceeds max record size (${payload.size} > $MAX_RECORD_BYTES)"
+            }
+            val crc = computeCrc32(seq, payload)
+            val frame = ByteBuffer.allocate(RECORD_HEADER_SIZE + payload.size)
+            frame.putLong(seq)
+            frame.putInt(payload.size)
+            frame.putInt(crc)
+            frame.put(payload)
+            raf.seek(raf.length())
+            raf.write(frame.array())
+            if (fsync) raf.channel.force(true)
+            cachedLastSeq = seq
+            seq
+        }
+
+    override fun readFrom(afterSeq: Long): List<AgentEventEntry> =
+        synchronized(lock) {
+            check(!closed) { "FileAgentEventLog is closed" }
+            val out = ArrayList<AgentEventEntry>()
+            val len = raf.length()
+            var offset = HEADER_SIZE.toLong()
+            val recHeader = ByteArray(RECORD_HEADER_SIZE)
+            while (offset + RECORD_HEADER_SIZE <= len) {
+                raf.seek(offset)
+                raf.readFully(recHeader)
+                val rb = ByteBuffer.wrap(recHeader)
+                val seq = rb.getLong()
+                val payloadLen = rb.getInt()
+                val expectedCrc = rb.getInt()
+                if (payloadLen < 0 || offset + RECORD_HEADER_SIZE + payloadLen > len) break
+                val payload = ByteArray(payloadLen)
+                raf.readFully(payload)
+                if (computeCrc32(seq, payload) != expectedCrc) break
+                if (seq > afterSeq) {
+                    val event = AgentJsonCodec.decodeEvent(payload.toString(Charsets.UTF_8))
+                    out += AgentEventEntry(seq, event)
+                }
+                offset += RECORD_HEADER_SIZE + payloadLen
+            }
+            out
+        }
+
+    override fun lastSeq(): Long = synchronized(lock) { cachedLastSeq }
+
+    override fun close() {
+        synchronized(lock) {
+            if (!closed) {
+                closed = true
+                raf.close()
+            }
+        }
+    }
+
+    internal companion object {
+        private val MAGIC = byteArrayOf('C'.code.toByte(), 'A'.code.toByte(), 'L'.code.toByte(), 'G'.code.toByte())
+        private const val FORMAT_VERSION = 1
+        private const val HEADER_SIZE = 8
+        private const val RECORD_HEADER_SIZE = 16
+        private const val MAX_RECORD_BYTES = 16 * 1024 * 1024
+
+        fun computeCrc32(seq: Long, payload: ByteArray): Int {
+            val crc = CRC32()
+            val seqBytes = ByteBuffer.allocate(8).putLong(seq).array()
+            crc.update(seqBytes)
+            crc.update(payload)
+            return crc.value.toInt()
+        }
+    }
+}
+
+/** Reflection-free JSON codec for [AgentEvent] and [InboxEvent] built on `crow-schema`'s [JsonParser]. */
+internal object AgentJsonCodec {
+    fun obj(vararg pairs: Pair<String, JsonValue>): JsonValue.Obj =
+        JsonValue.Obj(linkedMapOf(*pairs))
+
+    fun str(v: String): JsonValue.Str = JsonValue.Str(v)
+
+    fun strOrNull(v: String?): JsonValue = if (v == null) JsonValue.Null else JsonValue.Str(v)
+
+    fun num(v: Long): JsonValue.Number = JsonValue.Number(v.toString())
+
+    fun bool(v: Boolean): JsonValue.Bool = JsonValue.Bool(v)
+
+    fun arr(items: List<JsonValue>): JsonValue.Arr = JsonValue.Arr(items)
+
+    fun encodeToolCall(tc: ModelToolCall): JsonValue.Obj =
+        obj("id" to str(tc.id), "name" to str(tc.name), "argumentsJson" to str(tc.argumentsJson))
+
+    fun decodeToolCall(o: JsonValue.Obj): ModelToolCall =
+        ModelToolCall(
+            id = o.reqString("id"),
+            name = o.reqString("name"),
+            argumentsJson = o.reqString("argumentsJson"),
+        )
+
+    fun encodeReceipt(r: PrivacyReceipt): JsonValue.Obj =
+        obj(
+            "runId" to str(r.runId),
+            "provider" to str(r.provider),
+            "model" to str(r.model),
+            "destination" to str(r.destination),
+            "requestPayloadRedacted" to str(r.requestPayloadRedacted),
+            "substitutedSecrets" to arr(r.substitutedSecrets.map(::str)),
+            "timestampMillis" to num(r.timestampMillis),
+        )
+
+    fun decodeReceipt(o: JsonValue.Obj): PrivacyReceipt =
+        PrivacyReceipt(
+            runId = o.reqString("runId"),
+            provider = o.reqString("provider"),
+            model = o.reqString("model"),
+            destination = o.reqString("destination"),
+            requestPayloadRedacted = o.reqString("requestPayloadRedacted"),
+            substitutedSecrets = o.reqArray("substitutedSecrets").map { (it as JsonValue.Str).value },
+            timestampMillis = o.reqLong("timestampMillis"),
+        )
+
+    fun encodeEvent(event: AgentEvent): String {
+        val json =
+            when (event) {
+                is AgentEvent.UserMessage ->
+                    obj(
+                        "type" to str("user_message"),
+                        "id" to str(event.id),
+                        "text" to str(event.text),
+                        "provenance" to str(event.provenance.name),
+                        "ts" to num(event.timestampMillis),
+                    )
+                is AgentEvent.AssistantMessage ->
+                    obj(
+                        "type" to str("assistant_message"),
+                        "runId" to str(event.runId),
+                        "text" to str(event.text),
+                        "reasoning" to str(event.reasoning),
+                        "toolCalls" to arr(event.toolCalls.map(::encodeToolCall)),
+                        "ts" to num(event.timestampMillis),
+                    )
+                is AgentEvent.ToolCallRequested ->
+                    obj(
+                        "type" to str("tool_call_requested"),
+                        "runId" to str(event.runId),
+                        "callId" to str(event.callId),
+                        "toolName" to str(event.toolName),
+                        "argumentsJson" to str(event.argumentsJson),
+                        "tainted" to bool(event.tainted),
+                        "ts" to num(event.timestampMillis),
+                    )
+                is AgentEvent.ApprovalRequested ->
+                    obj(
+                        "type" to str("approval_requested"),
+                        "approvalId" to str(event.approvalId),
+                        "runId" to str(event.runId),
+                        "callId" to str(event.callId),
+                        "toolName" to str(event.toolName),
+                        "argumentsJson" to str(event.argumentsJson),
+                        "reason" to str(event.reason),
+                        "tainted" to bool(event.tainted),
+                        "ts" to num(event.timestampMillis),
+                    )
+                is AgentEvent.ApprovalResolved ->
+                    obj(
+                        "type" to str("approval_resolved"),
+                        "approvalId" to str(event.approvalId),
+                        "callId" to str(event.callId),
+                        "approved" to bool(event.approved),
+                        "note" to strOrNull(event.note),
+                        "ts" to num(event.timestampMillis),
+                    )
+                is AgentEvent.ToolResult ->
+                    obj(
+                        "type" to str("tool_result"),
+                        "runId" to str(event.runId),
+                        "callId" to str(event.callId),
+                        "toolName" to str(event.toolName),
+                        "output" to str(event.output),
+                        "isError" to bool(event.isError),
+                        "provenance" to str(event.provenance.name),
+                        "ts" to num(event.timestampMillis),
+                    )
+                is AgentEvent.PrivacyReceiptRecorded ->
+                    obj(
+                        "type" to str("privacy_receipt"),
+                        "receipt" to encodeReceipt(event.receipt),
+                        "ts" to num(event.timestampMillis),
+                    )
+                is AgentEvent.RunStarted ->
+                    obj(
+                        "type" to str("run_started"),
+                        "runId" to str(event.runId),
+                        "inboxSeqs" to arr(event.inboxSeqs.map(::num)),
+                        "ts" to num(event.timestampMillis),
+                    )
+                is AgentEvent.RunPaused ->
+                    obj(
+                        "type" to str("run_paused"),
+                        "runId" to str(event.runId),
+                        "approvalId" to str(event.approvalId),
+                        "ts" to num(event.timestampMillis),
+                    )
+                is AgentEvent.RunFinished ->
+                    obj(
+                        "type" to str("run_finished"),
+                        "runId" to str(event.runId),
+                        "finalText" to str(event.finalText),
+                        "ts" to num(event.timestampMillis),
+                    )
+                is AgentEvent.RunFailed ->
+                    obj(
+                        "type" to str("run_failed"),
+                        "runId" to str(event.runId),
+                        "message" to str(event.message),
+                        "ts" to num(event.timestampMillis),
+                    )
+                is AgentEvent.SystemNote ->
+                    obj(
+                        "type" to str("system_note"),
+                        "id" to str(event.id),
+                        "text" to str(event.text),
+                        "provenance" to str(event.provenance.name),
+                        "ts" to num(event.timestampMillis),
+                    )
+            }
+        return json.toJsonString()
+    }
+
+    fun decodeEvent(raw: String): AgentEvent {
+        val o = parseObject(raw)
+        val ts = o.reqLong("ts")
+        return when (val type = o.reqString("type")) {
+            "user_message" ->
+                AgentEvent.UserMessage(
+                    id = o.reqString("id"),
+                    text = o.reqString("text"),
+                    provenance = Provenance.valueOf(o.reqString("provenance")),
+                    timestampMillis = ts,
+                )
+            "assistant_message" ->
+                AgentEvent.AssistantMessage(
+                    runId = o.reqString("runId"),
+                    text = o.reqString("text"),
+                    reasoning = o.optString("reasoning") ?: "",
+                    toolCalls = o.reqArray("toolCalls").map { decodeToolCall(it as JsonValue.Obj) },
+                    timestampMillis = ts,
+                )
+            "tool_call_requested" ->
+                AgentEvent.ToolCallRequested(
+                    runId = o.reqString("runId"),
+                    callId = o.reqString("callId"),
+                    toolName = o.reqString("toolName"),
+                    argumentsJson = o.reqString("argumentsJson"),
+                    tainted = o.reqBool("tainted"),
+                    timestampMillis = ts,
+                )
+            "approval_requested" ->
+                AgentEvent.ApprovalRequested(
+                    approvalId = o.reqString("approvalId"),
+                    runId = o.reqString("runId"),
+                    callId = o.reqString("callId"),
+                    toolName = o.reqString("toolName"),
+                    argumentsJson = o.reqString("argumentsJson"),
+                    reason = o.reqString("reason"),
+                    tainted = o.reqBool("tainted"),
+                    timestampMillis = ts,
+                )
+            "approval_resolved" ->
+                AgentEvent.ApprovalResolved(
+                    approvalId = o.reqString("approvalId"),
+                    callId = o.reqString("callId"),
+                    approved = o.reqBool("approved"),
+                    note = o.optString("note"),
+                    timestampMillis = ts,
+                )
+            "tool_result" ->
+                AgentEvent.ToolResult(
+                    runId = o.reqString("runId"),
+                    callId = o.reqString("callId"),
+                    toolName = o.reqString("toolName"),
+                    output = o.reqString("output"),
+                    isError = o.reqBool("isError"),
+                    provenance = Provenance.valueOf(o.reqString("provenance")),
+                    timestampMillis = ts,
+                )
+            "privacy_receipt" ->
+                AgentEvent.PrivacyReceiptRecorded(
+                    receipt = decodeReceipt(o.reqObject("receipt")),
+                    timestampMillis = ts,
+                )
+            "run_started" ->
+                AgentEvent.RunStarted(
+                    runId = o.reqString("runId"),
+                    inboxSeqs = o.reqArray("inboxSeqs").map { (it as JsonValue.Number).asLongOrNull()!! },
+                    timestampMillis = ts,
+                )
+            "run_paused" ->
+                AgentEvent.RunPaused(
+                    runId = o.reqString("runId"),
+                    approvalId = o.reqString("approvalId"),
+                    timestampMillis = ts,
+                )
+            "run_finished" ->
+                AgentEvent.RunFinished(
+                    runId = o.reqString("runId"),
+                    finalText = o.reqString("finalText"),
+                    timestampMillis = ts,
+                )
+            "run_failed" ->
+                AgentEvent.RunFailed(
+                    runId = o.reqString("runId"),
+                    message = o.reqString("message"),
+                    timestampMillis = ts,
+                )
+            "system_note" ->
+                AgentEvent.SystemNote(
+                    id = o.reqString("id"),
+                    text = o.reqString("text"),
+                    provenance = Provenance.valueOf(o.reqString("provenance")),
+                    timestampMillis = ts,
+                )
+            else -> throw IllegalStateException("Unknown AgentEvent type: '$type'")
+        }
+    }
+
+    fun parseObject(raw: String): JsonValue.Obj {
+        val parsed = JsonParser.parse(raw)
+        if (parsed !is ParseResult.Success) {
+            throw IllegalStateException("Corrupt JSON record: ${parsed.formatErrors()}")
+        }
+        return parsed.value as? JsonValue.Obj
+            ?: throw IllegalStateException("Expected JSON object")
+    }
+
+    fun JsonValue.Obj.reqString(key: String): String =
+        (fields[key] as? JsonValue.Str)?.value
+            ?: throw IllegalStateException("Missing string field '$key'")
+
+    fun JsonValue.Obj.optString(key: String): String? =
+        when (val v = fields[key]) {
+            null, JsonValue.Null -> null
+            is JsonValue.Str -> v.value
+            else -> throw IllegalStateException("Field '$key' is not string/null")
+        }
+
+    fun JsonValue.Obj.reqLong(key: String): Long =
+        (fields[key] as? JsonValue.Number)?.asLongOrNull()
+            ?: throw IllegalStateException("Missing long field '$key'")
+
+    fun JsonValue.Obj.reqBool(key: String): Boolean =
+        (fields[key] as? JsonValue.Bool)?.value
+            ?: throw IllegalStateException("Missing bool field '$key'")
+
+    fun JsonValue.Obj.reqArray(key: String): List<JsonValue> =
+        (fields[key] as? JsonValue.Arr)?.elements
+            ?: throw IllegalStateException("Missing array field '$key'")
+
+    fun JsonValue.Obj.reqObject(key: String): JsonValue.Obj =
+        (fields[key] as? JsonValue.Obj)
+            ?: throw IllegalStateException("Missing object field '$key'")
+}
