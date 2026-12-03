@@ -3,9 +3,10 @@ name: crow-testing
 description: >-
   Write, run, and debug headless UI tests, visual PNG snapshots, accessibility checks,
   reactive leak assertions (subscriberCount), property tests, and Android emulator visual
-  checks for Crow apps and components: crow-ui-test (headless { }, HeadlessApp,
-  frame/frames/settle, tap/drag/fling/type/imeAction/key/back/resize, dump, png,
-  find/findAll, TestAppHost, TestProcessHost, TestNavRuntime), headlessRender Gradle task, Robolectric
+  checks for Crow apps and components: crow-runtime-test (pure-JVM TestProcessHost,
+  TestAppHost, TestNavRuntime for crow test), crow-query TestQueryClock, crow-ui-test
+  (headless { }, HeadlessApp, frame/frames/settle, tap/drag/fling/type/imeAction/key/back/resize,
+  dump, png, find/findAll), headlessRender Gradle task, Robolectric
   NATIVE graphics setup, and emulator-5554 verification. Use whenever writing tests for
   Crow UI, verifying zero reactive leaks, reproducing UI bugs, rendering headless
   screenshots, or checking screens on the emulator.
@@ -17,7 +18,9 @@ metadata:
 
 # Crow Headless UI Testing & Visual Verification
 
-Crow UI runs deterministically on the JVM via `:crow-ui-test` (real `CrowView`, real layout/input/focus/semantics, Skia/Minikin `NATIVE` PNG rendering) — no emulator needed for behavioral verification, plus clean emulator workflows for GPU/glass/real-device visual checks.
+Crow splits JVM testing cleanly into two artifacts:
+- **Pure-JVM unit tests (`:crow-runtime-test`, runs under `crow test` with zero Gradle/Robolectric):** `crow.runtime.TestProcessHost`, `crow.runtime.TestAppHost`, and `crow.runtime.TestNavRuntime` (`crow new` adds `"build.crow:crow-runtime-test": "bom"` to `testDependencies` automatically). Pair with `crow.query.TestQueryClock`, `crow.state.TestMachineClock`, and `crow.store.InMemoryStoreBackend`.
+- **Headless Android UI tests (`:crow-ui-test`, re-exports `:crow-runtime-test`, runs on Robolectric via Gradle):** real `CrowView`, real layout/input/focus/semantics, and Skia/Minikin `NATIVE` PNG rendering — no emulator needed for behavioral verification, plus clean emulator workflows for GPU/glass/real-device visual checks.
 
 ## Minimal Headless Test Template
 
@@ -67,6 +70,6 @@ class CounterScreenTest {
 ## Helper Scripts & References
 
 - **Headless render / test runner script:** [scripts/headless_render.sh](scripts/headless_render.sh)
-- **Zero-Gradle CLI & MCP testing:** Run `crow test [filter]` (plain-JVM `@Test` runner without Gradle; Robolectric `crow-ui-test` suites run via Gradle), `crow build --release --minify` (offline R8), or connect via `crow mcp` (`crow_build`, `crow_test`, `crow_diagnostics`, `crow_hot_reload`, `crow_snapshot`, `crow_act`, `crow_inspect_signals`, `crow_trace`, `crow_screenshot`).
+- **Zero-Gradle CLI & MCP testing:** Run `crow test [filter]` (plain-JVM `@Test` runner without Gradle; works with `build.crow:crow-runtime-test` for `TestProcessHost`/`TestAppHost`/`TestNavRuntime`; Robolectric `crow-ui-test` suites run via Gradle), `crow build --release --minify` (offline R8), or connect via `crow mcp` (`crow_build`, `crow_test`, `crow_diagnostics`, `crow_hot_reload`, `crow_snapshot`, `crow_act`, `crow_inspect_signals`, `crow_trace`, `crow_screenshot`).
 - **Complete `HeadlessApp`, `TestAppHost`, `TestProcessHost`, `TestNavRuntime`, saved-state & fake-DI testing API:** Read [references/headless-harness.md](references/headless-harness.md)
 - **Emulator visual checks, `subscriberCount` leak guards, and property testing patterns:** Read [references/emulator-and-leaks.md](references/emulator-and-leaks.md)
