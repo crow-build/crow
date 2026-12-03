@@ -1,17 +1,18 @@
 ---
 name: crow-core
 description: >-
-  Build reactive UI with Crow's K2-compiled zero-recomposition engine: @Ui components,
-  signals (signal, val by { }, effect, reaction, saved), CR1001/CR1002/CR1003/CR1004 compiler
-  diagnostics, layouts (Box, Row, Column, FlowRow, Layout, ScaffoldBase), Modifier chains,
-  LazyColumn/LazyRow/LazyVerticalGrid DSL (reverseLayout/scrollToEnd), HorizontalPager/VerticalPager,
-  AnnotatedText/SelectableText, TextField, windowInsets()/1:1 IME animations,
-  Image/imageResource, Canvas/drawBehind/AGSL ShaderBrush, Modifier.blur/contentShader/
-  animateBounds/transformable, crow-motion (Spring, Animatable, AnimatedVisibility,
-  AnimatedContent, graphicsLayer), @CrowApp/ProcessHost, hapticFeedback/NetworkMonitor,
-  and NativeView. Use whenever writing,
-  debugging, or migrating Crow UI screens, components, layouts, lists, animations,
-  shaders, or app entry points.
+  Build reactive UI with Crow's K2-compiled zero-recomposition engine: @Ui, signals
+  (signal, val by { }, effect, reaction, saved), CR1001-CR1004 diagnostics, layouts
+  (Box, Row, Column, FlowRow, Layout, ScaffoldBase), Modifier, LazyColumn/LazyRow/
+  LazyVerticalGrid (reverseLayout/scrollToEnd), HorizontalPager/VerticalPager,
+  AnnotatedText/SelectableText, TextField, windowInsets()/IME, Image/imageResource,
+  Canvas/drawBehind/AGSL ShaderBrush, blur/contentShader/animateBounds/transformable,
+  crow-motion (Spring, Animatable, AnimatedVisibility, AnimatedContent, graphicsLayer),
+  @CrowApp/ProcessHost, hapticFeedback/NetworkMonitor, NativeView, crow-media
+  (CrowPlayer, VideoSurface, MediaSession, TestCrowPlayer), and crow-system
+  (Notifications, WorkScheduler, Alarms, Foreground, Permissions, FakeNotifications/
+  FakeWork/FakeAlarms/FakePermissions). Use whenever writing or debugging Crow UI,
+  lists, animations, shaders, media playback, system services, or app entry points.
 license: Apache-2.0
 metadata:
   framework: crow
@@ -100,3 +101,5 @@ With `id("build.crow.app")`, no `Activity`, `Application`, or `AndroidManifest.x
 - **Layouts, modifiers, `LazyColumn`/`LazyListScope` DSL, `HorizontalPager`, `TextField`, `Image`, `ScaffoldBase`:** Read [references/layout-lists-pager.md](references/layout-lists-pager.md)
 - **Motion (`crow-motion`, `AnimatedVisibility`, `AnimatedContent`), `Canvas`/`DrawScope`, AGSL `ShaderBrush`:** Read [references/motion-graphics-shaders.md](references/motion-graphics-shaders.md)
 - **`@CrowApp`, `CrowApplication`, `ProcessHost`, `NativeView`, and Compose-to-Crow cheat sheet:** Read [references/app-host-and-native-views.md](references/app-host-and-native-views.md)
+- **`crow-media` (`CrowPlayer`, `CrowMediaRuntime`, Media3 `CrowMediaSessionService`, `VideoSurface`, `FullscreenVideoOverlay`, `SubtitleOverlay`, `VideoGestures`, `TestCrowPlayer`):** Read [references/media.md](references/media.md)
+- **`crow-system` (`Notifications`, `WorkScheduler`, `Alarms`, `Foreground`, `Permissions`, `TestSystemClock`, and fakes `FakeNotifications`/`FakeWork`/`FakeAlarms`/`FakeForeground`/`FakePermissions`):** Read [references/system.md](references/system.md)
