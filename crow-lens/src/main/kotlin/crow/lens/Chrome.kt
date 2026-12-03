@@ -43,6 +43,7 @@ import crow.ui.graphicsLayer
 import crow.ui.height
 import crow.ui.layoutDirection
 import crow.ui.minimumTouchTarget
+import crow.ui.navigationBarsPadding
 import crow.ui.node.LNode
 import crow.ui.offset
 import crow.ui.onSizeChanged
@@ -62,6 +63,11 @@ public class TabItem(public val label: String, public val icon: Symbol)
  * Floating tactile Liquid Glass tab bar: a capsule of [items] with a sliding selection pill and an
  * optional round floating [action] beside it (such as search or compose) that subtly merges inside
  * the shared [GlassGroup] when touched.
+ *
+ * It floats on its own: 16 dp from the sides and 10 dp above the navigation bar, so
+ * `LensScaffold(bottomBar = { TabBar(...) })` is right on an edge-to-edge phone with no padding
+ * from the app, and the scaffold's content padding ends above it. Turn [navigationBarInsets] off
+ * when something around the bar already keeps it clear of the navigation bar.
  */
 @Ui
 public fun TabBar(
@@ -70,6 +76,7 @@ public fun TabBar(
     @Once onSelect: (Int) -> Unit,
     @Once modifier: Modifier = Modifier,
     @Once action: (@Ui () -> Unit)? = null,
+    @Once navigationBarInsets: Boolean = true,
 ) {
     var width by signal(0)
     var dragging by signal(false)
@@ -100,7 +107,12 @@ public fun TabBar(
     }
     val tone = chromeTone()
     val actionTone = chromeTone()
-    Box(modifier.fillMaxWidth()) {
+    Box(
+        modifier
+            .fillMaxWidth()
+            .let { if (navigationBarInsets) it.navigationBarsPadding() else it }
+            .padding(horizontal = 16.dp, vertical = 10.dp)
+    ) {
         // Keep the action orb as a crisp separate circle (12 dp gap > 6 dp * 1.5 smooth-union
         // radius) at rest, subtly kissing only when pulled together under a finger.
         GlassGroup(

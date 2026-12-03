@@ -70,7 +70,7 @@ In a real Robolectric test class, put this inside `@Test fun tappingIncrements()
 | **Frame loop** | `frame(dtMillis = 16L)`, `frames(count)`, `settle(maxFrames = 600)`, `hasPendingWork()` |
 | **Finding & inspecting** | `find(text)`, `findOrNull(text, onScreenOnly = false)`, `findAll(predicate)`, `isOnScreen(bounds)`, `dump(includeAnchors = false)`, `png(file)` |
 | **Touch & keyboard input** | `tap(text)`, `tap(xDp, yDp)`, `drag(...)` *(0 release velocity)*, `fling(...)` *(triggers `OverScroller` momentum)*, `type(text)`, `imeAction(action)`, `key(keyCode, metaState)`, `back()` |
-| **Host & config events** | `resize(widthDp, heightDp)`, `setDarkTheme(Boolean)`, `setFontScale(Float)`, `setLayoutDirection(LayoutDirection)`, `setReducedMotion(Boolean)`, `setLifecycle(HostLifecycle)`, `trimMemory(MemoryPressure)`, `openDeepLink(uri)`, `setPermission(permission, status)` |
+| **Host & config events** | `resize(widthDp, heightDp)`, `windowInsets(statusBars, navigationBars, ime)` (in dp; a headless window has none until you set them), `setDarkTheme(Boolean)`, `setFontScale(Float)`, `setLayoutDirection(LayoutDirection)`, `setReducedMotion(Boolean)`, `setLifecycle(HostLifecycle)`, `trimMemory(MemoryPressure)`, `openDeepLink(uri)`, `setPermission(permission, status)` |
 
 ### Important rules and gotchas
 

@@ -48,7 +48,7 @@ class CounterScreenTest {
 ## Verification Checklist for Every UI Feature / Demo
 
 1. **Open every interactive surface in a headless test:** Tap what opens every sheet, dialog, menu, popover, tooltip, and modal route (overlays often crash only when opened, which isolated component tests miss).
-2. **Test adaptive layouts & host events:** Exercise `app.resize(widthDp, heightDp)`, `app.setDarkTheme(true)`, `app.setReducedMotion(true)`, `app.back()`, and `app.openDeepLink(...)` where applicable.
+2. **Test adaptive layouts & host events:** Exercise `app.resize(widthDp, heightDp)`, `app.windowInsets(statusBars = 24.dp, navigationBars = 48.dp, ime = 300.dp)` (a headless window has no insets until you set them), `app.setDarkTheme(true)`, `app.setReducedMotion(true)`, `app.back()`, and `app.openDeepLink(...)` where applicable.
 3. **Assert zero subscriber leaks on unmount/pop/row-removal:** Assert `subscriberCount(signal) == 0` after popping a screen, closing an overlay, or removing a `For` / `LazyColumn` item.
 4. **Render PNGs or inspect on emulator for visual changes:**
    - Headless demo render (no device): run [scripts/headless_render.sh](scripts/headless_render.sh) or `gradle :benchmarks:e1:headlessRender -Pscreen=gallery`.

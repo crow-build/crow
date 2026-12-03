@@ -91,6 +91,8 @@ fun LensAppShell() {
 }
 ```
 
+`TabBar` floats on its own: 16 dp from the sides and 10 dp above the navigation bar, so it needs no padding on an edge-to-edge phone, and `innerPadding` ends above it. If a parent already pads by the system bars, pass `navigationBarInsets = false`.
+
 ## Liquid Glass primitives (`Modifier.glass` and `GlassGroup`)
 
 Crow's core Liquid Glass renderer lives in `crow.ui` (`Modifier.glass`, `GlassGroup`, `GlassTone`, `Modifier.scrollEdgeEffect`) and requires no backdrop-capture source modifiers—the renderer automatically samples what is drawn underneath.

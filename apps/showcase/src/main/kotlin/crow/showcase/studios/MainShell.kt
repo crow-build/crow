@@ -66,7 +66,6 @@ import crow.ui.glass
 import crow.ui.graphicsLayer
 import crow.ui.hapticFeedback
 import crow.ui.height
-import crow.ui.navigationBarsPadding
 import crow.ui.padding
 import crow.ui.sharedContainer
 import crow.ui.size
@@ -117,12 +116,7 @@ internal fun MainShell(@Once onOpenStudio: (ShowcaseRoute) -> Unit) {
         }
 
         // Floating interactive Liquid Glass TabBar anchored cleanly at BottomCenter.
-        Box(
-            Modifier.align(Alignment.BottomCenter)
-                .fillMaxWidth()
-                .navigationBarsPadding()
-                .padding(horizontal = 16.dp, vertical = 10.dp)
-        ) {
+        Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth()) {
             TabBar(
                 items =
                     listOf(

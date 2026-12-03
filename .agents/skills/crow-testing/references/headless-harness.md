@@ -37,7 +37,7 @@ fun headless(
 
 | Category | Members on `HeadlessApp` |
 |---|---|
-| **Geometry & Host** | `widthDp`, `heightDp`, `widthPx`, `heightPx`, `density`, `host: CrowView`, `root: LNode`, `appHost: TestAppHost`, `windowState: ResolvedWindowState`, `resize(widthDp, heightDp)` |
+| **Geometry & Host** | `widthDp`, `heightDp`, `widthPx`, `heightPx`, `density`, `host: CrowView`, `root: LNode`, `appHost: TestAppHost`, `windowState: ResolvedWindowState`, `resize(widthDp, heightDp)`, `windowInsets(statusBars, navigationBars, ime)` (dp; none until set) |
 | **Frame Loop** | `hasPendingWork(): Boolean`, `frame(dtMillis: Long = 16L)`, `frames(count: Int)`, `settle(maxFrames: Int = 600): Int` |
 | **Inspection** | `dump(includeAnchors: Boolean = false): String`, `png(file: File): File`, `find(text: String): Bounds` (exact match first, then substring, across `TextNode.text`, `TextFieldNode.state.text`, `node.contentDescription`; skips hidden/dormant/inert), `findOrNull(text: String, onScreenOnly: Boolean = false): Bounds?`, `findAll(predicate: (LNode) -> Boolean): List<Bounds>`, `isOnScreen(bounds: Bounds): Boolean` |
 | **Input** | `tap(text: String)`, `tap(xDp: Float, yDp: Float)`, `drag(fromXDp, fromYDp, toXDp, toYDp, steps = 10, durationMs = 200L)` *(0 release velocity)*, `fling(fromXDp, fromYDp, toXDp, toYDp, steps = 5, durationMs = 60L)` *(triggers `OverScroller`)*, `type(text: String)` *(`\n`→ENTER, `\b`→DEL)*, `imeAction(action: Int? = null)`, `key(keyCode: Int, metaState: Int = 0)`, `back(): Boolean` |

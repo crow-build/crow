@@ -6,14 +6,17 @@ import android.content.Context
 import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.graphics.Canvas
+import android.graphics.Insets
 import android.graphics.Rect
 import android.graphics.drawable.Drawable
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.View.MeasureSpec
+import android.view.WindowInsets
 import android.view.inputmethod.EditorInfo
 import androidx.test.core.app.ApplicationProvider
 import crow.motion.Animatable
@@ -27,6 +30,7 @@ import crow.signals.Owner
 import crow.signals.Reactivity
 import crow.signals.Scheduler
 import crow.signals.flush
+import crow.ui.Dp
 import crow.ui.attachHeadlessSplash
 import crow.ui.node.CrowView
 import crow.ui.node.InternalUiTestApi
@@ -382,6 +386,40 @@ internal constructor(
         backingCanvas = Canvas(backingBitmap)
         laidOut = false
         drawn = false
+        frame(dtMillis = 0L)
+    }
+
+    /**
+     * Gives the window the insets a phone reports, then runs a frame: a status bar of [statusBars]
+     * at the top, a navigation bar of [navigationBars] at the bottom and, when [ime] is above zero,
+     * a keyboard that tall. A headless window has no insets until this is called, so it is how a
+     * test checks that edge-to-edge UI stays clear of the system bars (`navigationBarsPadding()`,
+     * `safeDrawingPadding()`, a scaffold's padding) and follows the keyboard. The insets go through
+     * the same path a device's do; call it again to change them.
+     *
+     * Needs Robolectric at API 30 or later (`sdk=34` in `robolectric.properties`).
+     */
+    public fun windowInsets(
+        statusBars: Dp = Dp(0f),
+        navigationBars: Dp = Dp(0f),
+        ime: Dp = Dp(0f),
+    ) {
+        checkNotClosed()
+        check(Build.VERSION.SDK_INT >= 30) {
+            "windowInsets needs Robolectric at API 30+ (running ${Build.VERSION.SDK_INT})"
+        }
+        fun px(dp: Dp): Int = (dp.value * density + 0.5f).toInt()
+        host.dispatchApplyWindowInsets(
+            WindowInsets.Builder()
+                .setInsets(WindowInsets.Type.statusBars(), Insets.of(0, px(statusBars), 0, 0))
+                .setInsets(
+                    WindowInsets.Type.navigationBars(),
+                    Insets.of(0, 0, 0, px(navigationBars)),
+                )
+                .setInsets(WindowInsets.Type.ime(), Insets.of(0, 0, 0, px(ime)))
+                .setVisible(WindowInsets.Type.ime(), ime.value > 0f)
+                .build()
+        )
         frame(dtMillis = 0L)
     }
 
