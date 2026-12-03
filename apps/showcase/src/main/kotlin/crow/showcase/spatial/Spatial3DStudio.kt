@@ -1,4 +1,4 @@
-package crow.showcase.studios
+package crow.showcase.spatial
 
 import crow.lens.Lens
 import crow.lens.LensGlass
@@ -7,8 +7,10 @@ import crow.runtime.BackStack
 import crow.runtime.DisplayCorners
 import crow.runtime.LocalBack
 import crow.runtime.NavHost
+import crow.runtime.NavTransition
 import crow.runtime.Once
 import crow.runtime.Ui
+import crow.showcase.chrome.FloatingPillShape
 import crow.signals.getValue
 import crow.signals.provideDelegate
 import crow.signals.signal
@@ -340,7 +342,7 @@ internal fun Spatial3DStudio() {
 
 @Ui
 private fun SpatialDeckStage(
-    @Once transition: crow.runtime.NavTransition,
+    @Once transition: NavTransition,
     @Once deckStack: BackStack<Int>,
     @Once localBack: BackDispatcher,
     depthCount: Int,

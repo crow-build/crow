@@ -1,10 +1,12 @@
-package crow.showcase.studios
+package crow.showcase.parallax
 
 import crow.lens.Lens
 import crow.lens.LensGlass
 import crow.lens.SegmentedControl
 import crow.runtime.Once
 import crow.runtime.Ui
+import crow.showcase.chrome.FloatingGlassBackPill
+import crow.signals.currentCoroutineScope
 import crow.signals.signal
 import crow.symbols.Symbols
 import crow.symbols.rounded.Refresh
@@ -50,6 +52,8 @@ import crow.ui.padding
 import crow.ui.size
 import crow.ui.statusBarsPadding
 import crow.ui.weight
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 private data class ScrollBeat(
     val number: String,
@@ -168,6 +172,7 @@ private fun IntegratedParallaxViewport(
     @Once onBack: () -> Unit,
 ) {
     val haptics = hapticFeedback()
+    val scope = currentCoroutineScope()
     val ptrState = PullToRefreshState()
     val refreshing = signal(false)
     val refreshCount = signal(0)
@@ -176,10 +181,15 @@ private fun IntegratedParallaxViewport(
         PullToRefreshBase(
             isRefreshing = refreshing.value,
             onRefresh = {
-                haptics.perform(HapticType.Success)
-                refreshing.value = true
-                refreshCount.value += 1
-                refreshing.value = false
+                if (!refreshing.peek()) {
+                    haptics.perform(HapticType.Success)
+                    refreshing.value = true
+                    scope.launch {
+                        delay(450L)
+                        refreshCount.value = refreshCount.peek() + 1
+                        refreshing.value = false
+                    }
+                }
             },
             modifier = Modifier.fillMaxSize(),
             state = ptrState,
@@ -423,8 +433,7 @@ private fun IntegratedParallaxViewport(
             }
 
             // Floating rounded Liquid Glass pills (Back + Title pill on left, % badge pill on
-            // right)
-            // Always floating — ZERO bar background behind them!
+            // right) — always floating, ZERO bar background behind them!
             Row(
                 Modifier.align(Alignment.TopStart)
                     .fillMaxWidth()

@@ -1,4 +1,4 @@
-package crow.showcase.studios
+package crow.showcase.gestures
 
 import crow.lens.Button
 import crow.lens.ButtonSize
@@ -10,6 +10,7 @@ import crow.runtime.For
 import crow.runtime.Once
 import crow.runtime.TextState
 import crow.runtime.Ui
+import crow.showcase.chrome.FloatingGlassBackPill
 import crow.signals.getValue
 import crow.signals.provideDelegate
 import crow.signals.signal
@@ -59,10 +60,13 @@ import crow.ui.imePadding
 import crow.ui.navigationBarsPadding
 import crow.ui.padding
 import crow.ui.reorderableItem
+import crow.ui.semantics
 import crow.ui.size
 import crow.ui.statusBarsPadding
 import crow.ui.transformable
 import crow.ui.weight
+
+private data class ChatMsg(val id: Long, val text: String)
 
 /**
  * Full-bleed **Tactile Gestures & 1:1 IME Chat Studio**: Reorderable deck · Swipe-to-Dismiss ·
@@ -120,13 +124,17 @@ internal fun GesturesChatStudio(@Once onBack: () -> Unit) {
         panY.value = (panY.peek() + delta.y).coerceIn(-300f, 300f)
     }
 
-    // Live reverseLayout Chat + AnnotatedText + 1:1 IME
+    // Live reverseLayout Chat + AnnotatedText + 1:1 IME (monotonic IDs avoid duplicate-key crashes)
+    var nextMsgId = 4L
     val messages =
         signal(
             listOf(
-                "Welcome to Crow Chat — try typing below to feel 1:1 IME keyboard motion!",
-                "Messages anchor to the bottom via LazyColumn(reverseLayout = true).",
-                "Tap links in AnnotatedText or long-press SelectableText.",
+                ChatMsg(
+                    1L,
+                    "Welcome to Crow Chat — try typing below to feel 1:1 IME keyboard motion!",
+                ),
+                ChatMsg(2L, "Messages anchor to the bottom via LazyColumn(reverseLayout = true)."),
+                ChatMsg(3L, "Tap links in AnnotatedText or long-press SelectableText."),
             )
         )
     val listState = LazyListState()
@@ -403,7 +411,7 @@ internal fun GesturesChatStudio(@Once onBack: () -> Unit) {
                                 state = listState,
                                 reverseLayout = true,
                             ) {
-                                items(messages.value.reversed(), key = { it }) { msg ->
+                                items(messages.value.reversed(), key = { it.id }) { msg ->
                                     val bShape = RoundedCornerShape(18.dp)
                                     Box(
                                         Modifier.fillMaxWidth()
@@ -412,7 +420,7 @@ internal fun GesturesChatStudio(@Once onBack: () -> Unit) {
                                             .border(1.dp, Lens.colors.border, bShape)
                                             .padding(horizontal = 14.dp, vertical = 10.dp)
                                     ) {
-                                        Text(msg, style = Lens.typography.subheadline)
+                                        Text(msg.text, style = Lens.typography.subheadline)
                                     }
                                 }
                             }
@@ -425,12 +433,20 @@ internal fun GesturesChatStudio(@Once onBack: () -> Unit) {
                                 val fieldShape = RoundedCornerShape(999.dp)
                                 TextField(
                                     state = composer,
+                                    placeholder = {
+                                        Text(
+                                            "Message Crow Chat...",
+                                            style = Lens.typography.subheadline,
+                                            color = Lens.colors.mutedForeground,
+                                        )
+                                    },
                                     modifier =
                                         Modifier.weight(1f)
                                             .height(46.dp)
                                             .background(Lens.colors.card, fieldShape)
                                             .border(1.dp, Lens.colors.border, fieldShape)
-                                            .padding(horizontal = 16.dp, vertical = 12.dp),
+                                            .padding(horizontal = 16.dp, vertical = 12.dp)
+                                            .semantics { contentDescription = "Message Crow Chat" },
                                 )
                                 Box(
                                     Modifier.size(46.dp)
@@ -442,9 +458,12 @@ internal fun GesturesChatStudio(@Once onBack: () -> Unit) {
                                             val txt = composer.text.trim()
                                             if (txt.isNotEmpty()) {
                                                 haptics.perform(HapticType.Light)
-                                                messages.value = messages.peek() + txt
+                                                messages.value =
+                                                    messages.peek() + ChatMsg(nextMsgId++, txt)
                                                 composer.edit { replace(0, length, "") }
-                                                listState.scrollToEnd(animate = true)
+                                                // With reverseLayout=true and reversed() items,
+                                                // index 0 is the newest message at visual bottom.
+                                                listState.animateScrollToItem(0)
                                             }
                                         },
                                     contentAlignment = Alignment.Center,

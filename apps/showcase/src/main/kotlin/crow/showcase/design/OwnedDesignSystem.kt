@@ -1,5 +1,6 @@
-package crow.showcase.owned
+package crow.showcase.design
 
+import crow.color.ColorContrast
 import crow.runtime.Once
 import crow.runtime.Ui
 import crow.style.Interaction
@@ -28,8 +29,8 @@ import crow.ui.size
 
 /**
  * A small design system of your own, built only on core's unstyled bases (`ButtonBase`,
- * `SwitchBase`) and `crow-style`, with no `crow-lens` or `crow-material3` imports: what any app can
- * build. Shown beside Lens and Material 3 on the Design tab.
+ * `SwitchBase`), `crow-style`, and `crow-color`, with no `crow-lens` or `crow-material3` imports:
+ * what any app can build. Shown beside Lens and Material 3 on the Design tab.
  */
 @Ui
 internal fun OwnedCard(
@@ -54,7 +55,6 @@ internal fun OwnedCard(
 internal fun OwnedButton(
     label: String,
     accent: Int,
-    dark: Boolean,
     @Once onClick: () -> Unit,
     @Once modifier: Modifier = Modifier,
 ) {
@@ -63,7 +63,7 @@ internal fun OwnedButton(
         shape(shape)
         padding(horizontal = 14.dp, vertical = 9.dp)
         background { accent }
-        contentColor { if (dark) 0xFFFAFAFA.toInt() else 0xFFFFFFFF.toInt() }
+        contentColor { ColorContrast.bestOnColor(accent) }
         textStyle(TextStyle(fontSizeSp = 13f, fontWeight = FontWeight.SemiBold))
         pressed { scale(0.96f) }
     }

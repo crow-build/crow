@@ -1,15 +1,23 @@
-package crow.showcase.studios
+package crow.showcase.explore
 
+import crow.inject.inject
 import crow.lens.Lens
 import crow.lens.LensGlass
 import crow.lens.TabBar
 import crow.lens.TabItem
 import crow.runtime.Once
+import crow.runtime.TabSet
 import crow.runtime.Ui
 import crow.runtime.onBack
 import crow.showcase.R
 import crow.showcase.ShowcaseRoute
-import crow.showcase.model.LocalShowcaseStore
+import crow.showcase.chrome.FloatingPillShape
+import crow.showcase.data.ShowcaseStore
+import crow.showcase.design.DesignStudio
+import crow.showcase.glass.GlassShaderStudio
+import crow.showcase.spatial.Spatial3DStudio
+import crow.signals.currentCoroutineScope
+import crow.signals.effect
 import crow.signals.getValue
 import crow.signals.provideDelegate
 import crow.signals.signal
@@ -49,6 +57,7 @@ import crow.ui.RoundedCornerShape
 import crow.ui.Row
 import crow.ui.ScrollCoordination
 import crow.ui.Spacer
+import crow.ui.TabSetHost
 import crow.ui.Text
 import crow.ui.TextStyle
 import crow.ui.VectorSymbol
@@ -71,6 +80,8 @@ import crow.ui.sharedContainer
 import crow.ui.size
 import crow.ui.splashTarget
 import crow.ui.statusBarsPadding
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 private data class ShowcaseTile(
     val id: String,
@@ -83,17 +94,26 @@ private data class ShowcaseTile(
 )
 
 /**
- * Root 4-tab showcase shell with a true **floating, interactive Liquid Glass [TabBar]** positioned
- * via `Modifier.align(Alignment.BottomCenter)`.
+ * Root 4-tab showcase shell with a floating, interactive Liquid Glass [TabBar] positioned via
+ * `Modifier.align(Alignment.BottomCenter)`.
  *
- * Pressing system Back on any non-Home tab (`3D Stack`, `Glass`, `Design`) returns smoothly to
- * `Explore` (tab `0`) instead of exiting the app.
+ * Uses [TabSet] + [TabSetHost] (`maxAlive = 4`) so tabs mount lazily on first visit and keep orb
+ * positions, OKLCH sliders, and 3D deck state alive across tab switches. Pressing system Back on
+ * any non-Home tab returns smoothly to `Explore` (tab `0`) instead of exiting the app.
  */
 @Ui
 internal fun MainShell(@Once onOpenStudio: (ShowcaseRoute) -> Unit) {
-    val store = LocalShowcaseStore.current
+    val store = inject<ShowcaseStore>()
     val haptics = hapticFeedback()
     val tab by { store.selectedTab.value }
+
+    val tabSet =
+        TabSet(
+            initial = listOf(0 to 0, 1 to 1, 2 to 2, 3 to 3),
+            activeKey = store.selectedTab.peek(),
+            maxAlive = 4,
+        )
+    effect({ store.selectedTab.value }) { idx, _ -> tabSet.activate(idx) }
 
     // Return to Explore tab on system Back instead of closing the app.
     onBack(enabled = { store.selectedTab.value != 0 }) {
@@ -102,15 +122,15 @@ internal fun MainShell(@Once onOpenStudio: (ShowcaseRoute) -> Unit) {
     }
 
     Box(Modifier.fillMaxSize().background(Lens.colors.background)) {
-        Box(Modifier.fillMaxSize()) {
-            when {
-                tab == 0 ->
+        TabSetHost(tabSet = tabSet, modifier = Modifier.fillMaxSize()) { tabIdx, _ ->
+            when (tabIdx) {
+                0 ->
                     ExploreGallery(
                         onSwitchTab = { store.selectedTab.value = it },
                         onOpenStudio = onOpenStudio,
                     )
-                tab == 1 -> Spatial3DStudio()
-                tab == 2 -> GlassShaderStudio()
+                1 -> Spatial3DStudio()
+                2 -> GlassShaderStudio()
                 else -> DesignStudio()
             }
         }
@@ -140,8 +160,9 @@ private fun ExploreGallery(
     @Once onSwitchTab: (Int) -> Unit,
     @Once onOpenStudio: (ShowcaseRoute) -> Unit,
 ) {
-    val store = LocalShowcaseStore.current
+    val store = inject<ShowcaseStore>()
     val haptics = hapticFeedback()
+    val scope = currentCoroutineScope()
     val topBehavior = Collapsible()
     val refreshState = PullToRefreshState()
     val refreshing = signal(false)
@@ -236,10 +257,15 @@ private fun ExploreGallery(
         PullToRefreshBase(
             isRefreshing = refreshing.value,
             onRefresh = {
-                haptics.perform(HapticType.Success)
-                refreshing.value = true
-                refreshCount.value += 1
-                refreshing.value = false
+                if (!refreshing.peek()) {
+                    haptics.perform(HapticType.Success)
+                    refreshing.value = true
+                    scope.launch {
+                        delay(450L)
+                        refreshCount.value = refreshCount.peek() + 1
+                        refreshing.value = false
+                    }
+                }
             },
             modifier = Modifier.fillMaxSize(),
             state = refreshState,

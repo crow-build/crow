@@ -1,30 +1,60 @@
 package crow.showcase
 
-import crow.showcase.model.DataSourceMode
-import crow.showcase.model.ShowcaseStore
-import crow.showcase.model.parseStudioDeepLink
+import crow.inject.createGraph
+import crow.runtime.TestProcessHost
+import crow.showcase.data.DataSourceMode
+import crow.showcase.data.MockWeatherRepository
+import crow.showcase.data.WeatherRepository
+import crow.showcase.data.parseOpenMeteoResponse
+import crow.showcase.data.parseStudioDeepLink
+import crow.signals.SignalInspection
+import crow.signals.subscriberCount
 import crow.ui.test.headless
 import java.io.File
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 
+@OptIn(SignalInspection::class)
 @RunWith(RobolectricTestRunner::class)
 class ShowcaseTest {
 
-    @Test
-    fun tabs3DStackGlassSkinsAndBackToExploreWorkInteractively() {
-        assertEquals("3d-stack", parseStudioDeepLink("crow://showcase/3d-stack"))
-        assertEquals("glass", parseStudioDeepLink("crow://showcase/glass"))
+    private fun testGraph(): ShowcaseGraph {
+        val process = TestProcessHost()
+        val graph =
+            createGraph<ShowcaseGraph>(process) {
+                replace<WeatherRepository>(MockWeatherRepository())
+            }
+        graph.store.dataSourceMode.value = DataSourceMode.LocalMock
+        return graph
+    }
 
-        ShowcaseStore(defaultDataMode = DataSourceMode.LocalMock).use { store ->
-            headless(widthDp = 411, heightDp = 891, density = 1f) {
-                    ShowcaseRoot(store = store)
-                }
+    @Test
+    fun pureParsersHandleDeepLinksAndOpenMeteoJson() {
+        assertEquals("3d-stack", parseStudioDeepLink("crow://showcase/3d-stack"))
+        assertEquals("glass", parseStudioDeepLink("crow://showcase/glass?foo=1"))
+        assertNull(parseStudioDeepLink("https://example.com"))
+
+        val reading =
+            parseOpenMeteoResponse(
+                200,
+                """{"current":{"temperature_2m":19.8,"wind_speed_10m":12.4}}""",
+            )
+        assertEquals("19.8°C", reading.temperatureC)
+        assertTrue("12.4" in reading.summary)
+    }
+
+    @Test
+    fun tabs3DStackGlassDesignOwnedButtonAndBackToExploreWorkInteractively() {
+        val graph = testGraph()
+        val store = graph.store
+        try {
+            headless(widthDp = 411, heightDp = 891, density = 1f) { ShowcaseRoot(graph = graph) }
                 .use { app ->
                     app.settle()
                     assertNotNull(app.findOrNull("Crow Showcase"))
@@ -43,8 +73,6 @@ class ShowcaseTest {
                     app.tap("Depth Zoom")
                     app.settle()
 
-                    // Pressing system Back on tab 1 returns to Explore (tab 0) instead of closing
-                    // app!
                     assertTrue(app.back(), "Back from 3D Stack tab should return to Explore")
                     app.settle()
                     assertEquals(0, store.selectedTab.peek())
@@ -62,13 +90,11 @@ class ShowcaseTest {
                     app.tap("Clear")
                     app.settle()
 
-                    // Back from Glass returns to Explore
                     assertTrue(app.back(), "Back from Glass tab should return to Explore")
                     app.settle()
                     assertEquals(0, store.selectedTab.peek())
 
-                    // 3. Switch to the Design & OKLCH Color tab, test accent recoloring + Material
-                    // 3
+                    // 3. Switch to Design tab: test accent recoloring, Material 3, AND OwnedButton live label
                     app.tap("Design")
                     app.settle()
                     assertEquals(3, store.selectedTab.peek())
@@ -79,18 +105,35 @@ class ShowcaseTest {
                     app.settle()
                     assertNotNull(app.findOrNull("crow-material3"))
 
-                    // Back from Design returns to Explore, then Back on Explore exits (returns
-                    // false)
+                    // Regression test for Bug #1: OwnedButton label must update reactively on tap
+                    app.tap("Your Own")
+                    app.settle()
+                    assertNotNull(app.findOrNull("Tap Action (0)"), app.dump())
+                    app.tap("Tap Action (0)")
+                    app.settle()
+                    assertNotNull(app.findOrNull("Tap Action (1)"), app.dump())
+
                     assertTrue(app.back(), "Back from Design tab should return to Explore")
                     app.settle()
                     assertEquals(0, store.selectedTab.peek())
                     assertFalse(app.back(), "Back on Explore root should yield to system exit")
                 }
+
+            // Reactive leak assertion: zero lingering subscribers on ShowcaseStore signals after close
+            assertEquals(0, subscriberCount(store.darkTheme))
+            assertEquals(0, subscriberCount(store.accentColor))
+            assertEquals(0, subscriberCount(store.selectedTab))
+            assertEquals(0, subscriberCount(store.dataSourceMode))
+            assertEquals(0, subscriberCount(store.walNote))
+            assertEquals(0, subscriberCount(store.walWrites))
+        } finally {
+            graph.queryClient.close()
+            graph.close()
         }
     }
 
     @Test
-    fun allDeepStudiosMountInteractAndNavigateBackCleanly() {
+    fun allDeepStudiosMountPopAndLeaveZeroReactiveLeaks() {
         val deepTargets =
             listOf(
                 "parallax" to "Parallax Header",
@@ -100,9 +143,11 @@ class ShowcaseTest {
                 "data" to "Live Data & Device",
             )
         for ((target, title) in deepTargets) {
-            ShowcaseStore(defaultDataMode = DataSourceMode.LocalMock).use { store ->
+            val graph = testGraph()
+            val store = graph.store
+            try {
                 headless(widthDp = 411, heightDp = 891, density = 1f) {
-                        ShowcaseRoot(store = store, initialTarget = target)
+                        ShowcaseRoot(graph = graph, initialTarget = target)
                     }
                     .use { app ->
                         app.settle()
@@ -114,15 +159,123 @@ class ShowcaseTest {
                         app.settle()
                         assertNotNull(app.findOrNull("Crow Showcase"))
                     }
+                assertEquals(0, subscriberCount(store.darkTheme), "Leak on darkTheme after $target")
+                assertEquals(0, subscriberCount(store.accentColor), "Leak on accentColor after $target")
+                assertEquals(0, subscriberCount(store.walNote), "Leak on walNote after $target")
+                assertEquals(
+                    0,
+                    subscriberCount(store.dataSourceMode),
+                    "Leak on dataSourceMode after $target",
+                )
+            } finally {
+                graph.queryClient.close()
+                graph.close()
             }
         }
     }
 
     @Test
-    fun overlaysTourStudioTriggersSheetDialogBalloonPopupAndTour() {
-        ShowcaseStore(defaultDataMode = DataSourceMode.LocalMock).use { store ->
+    fun gesturesChatStudioHandlesDuplicateMessageTextWithoutCrash() {
+        val graph = testGraph()
+        try {
             headless(widthDp = 411, heightDp = 891, density = 1f) {
-                    ShowcaseRoot(store = store, initialTarget = "overlays")
+                    ShowcaseRoot(graph = graph, initialTarget = "gestures")
+                }
+                .use { app ->
+                    app.settle()
+                    app.tap("Chat")
+                    app.settle()
+                    // Send identical text twice — must not crash with duplicate LazyColumn key!
+                    val composerBounds =
+                        app.findAll { it.contentDescription == "Message Crow Chat" }.single()
+                    app.tap(composerBounds.centerX, composerBounds.centerY)
+                    app.type("duplicate-hi")
+                    app.settle()
+                    app.tap("Send")
+                    app.settle()
+
+                    app.tap(composerBounds.centerX, composerBounds.centerY)
+                    app.type("duplicate-hi")
+                    app.settle()
+                    app.tap("Send")
+                    app.settle()
+
+                    val dump = app.dump()
+                    val occurrences = dump.split("duplicate-hi").size - 1
+                    assertTrue(occurrences >= 2, "Expected at least 2 duplicate messages:\n$dump")
+                }
+        } finally {
+            graph.queryClient.close()
+            graph.close()
+        }
+    }
+
+    @Test
+    fun dataDeviceStudioValidatesFormUsesCrowQueryAndRotatesScopeHost() {
+        val graph = testGraph()
+        val store = graph.store
+        try {
+            headless(widthDp = 411, heightDp = 891, density = 1f) {
+                    ShowcaseRoot(graph = graph, initialTarget = "data")
+                }
+                .use { app ->
+                    app.settle()
+                    // 1. Weather loads via crow-query + injected MockWeatherRepository
+                    assertNotNull(app.findOrNull("21.4°C"), app.dump())
+
+                    // 2. Form validation rejects 1-char handle and blocks WAL commit
+                    val initialWal = store.walNote.peek()
+                    val initialWrites = store.walWrites.peek()
+                    app.tap("crow")
+                    // Replace default "crow" (4 chars) with "a" (1 char)
+                    repeat(4) { app.key(android.view.KeyEvent.KEYCODE_DEL) }
+                    app.type("a")
+                    app.settle()
+                    app.tap("Commit WAL (#1)")
+                    app.settle()
+                    assertNotNull(app.findOrNull("Min 3 characters"), app.dump())
+                    assertEquals(initialWal, store.walNote.peek(), "Invalid handle must not commit to WAL")
+                    assertEquals(initialWrites, store.walWrites.peek())
+
+                    // Fix handle to valid >= 3 chars -> commits cleanly
+                    app.type("tlas")
+                    app.settle()
+                    app.tap("Commit WAL (#1)")
+                    app.settle()
+                    assertEquals("atlas #2", store.walNote.peek())
+                    assertEquals(initialWrites + 1, store.walWrites.peek())
+
+                    // 3. Keyed ScopeHost mounts, rotates key, and toggles cleanly
+                    assertNotNull(app.findOrNull("Active LiveScopedService #1 (key=1)"), app.dump())
+                    assertNotNull(app.findOrNull("created=1 · auto-closed=0"), app.dump())
+
+                    app.tap("Rotate Scope Key")
+                    app.settle()
+                    assertNotNull(app.findOrNull("Active LiveScopedService #2 (key=2)"), app.dump())
+                    assertNotNull(app.findOrNull("created=2 · auto-closed=1"), app.dump())
+
+                    app.tap("Toggle StudioScope")
+                    app.settle()
+                    assertNotNull(app.findOrNull("created=2 · auto-closed=2"), app.dump())
+                    assertNull(app.findOrNull("Active LiveScopedService #2 (key=2)"))
+
+                    app.tap("Toggle StudioScope")
+                    app.settle()
+                    assertNotNull(app.findOrNull("Active LiveScopedService #3 (key=2)"), app.dump())
+                    assertNotNull(app.findOrNull("created=3 · auto-closed=2"), app.dump())
+                }
+        } finally {
+            graph.queryClient.close()
+            graph.close()
+        }
+    }
+
+    @Test
+    fun overlaysTourStudioTriggersSheetDialogBalloonPopupAndTour() {
+        val graph = testGraph()
+        try {
+            headless(widthDp = 411, heightDp = 891, density = 1f) {
+                    ShowcaseRoot(graph = graph, initialTarget = "overlays")
                 }
                 .use { app ->
                     app.settle()
@@ -142,15 +295,17 @@ class ShowcaseTest {
                     app.settle()
                     assertNotNull(app.findOrNull("1. Multi-Detent Sheet"))
                 }
+        } finally {
+            graph.queryClient.close()
+            graph.close()
         }
     }
 
     @Test
     fun exploreCardOpensParallaxStudioWithContainerTransformAndCollapsesBack() {
-        ShowcaseStore(defaultDataMode = DataSourceMode.LocalMock).use { store ->
-            headless(widthDp = 411, heightDp = 891, density = 1f) {
-                    ShowcaseRoot(store = store)
-                }
+        val graph = testGraph()
+        try {
+            headless(widthDp = 411, heightDp = 891, density = 1f) { ShowcaseRoot(graph = graph) }
                 .use { app ->
                     app.settle()
                     assertNotNull(app.findOrNull("Parallax & Collapsible Bar"))
@@ -176,55 +331,38 @@ class ShowcaseTest {
                     app.settle()
                     assertNotNull(app.findOrNull("Parallax & Collapsible Bar"))
                 }
+        } finally {
+            graph.queryClient.close()
+            graph.close()
         }
     }
 
     @Test
-    fun rendersShowcaseSnapshots() {
+    fun rendersShowcaseSnapshotsInDarkAndLightModes() {
         val outDir = File("build/showcase-snapshots").apply { mkdirs() }
-        for ((name, target) in
+        for ((name, target, dark) in
             listOf(
-                "explore" to null,
-                "3d-stack" to "3d-stack",
-                "glass" to "glass",
-                "parallax" to "parallax",
+                Triple("explore", null, true),
+                Triple("explore-light", null, false),
+                Triple("3d-stack", "3d-stack", true),
+                Triple("glass", "glass", true),
+                Triple("parallax", "parallax", true),
             )) {
-            ShowcaseStore(defaultDataMode = DataSourceMode.LocalMock).use { store ->
-                headless(widthDp = 411, heightDp = 891, density = 2f) {
-                        ShowcaseRoot(store = store, initialTarget = target)
+            val graph = testGraph()
+            graph.store.darkTheme.value = dark
+            try {
+                headless(widthDp = 411, heightDp = 891, density = 2f, darkTheme = dark) {
+                        ShowcaseRoot(graph = graph, initialTarget = target)
                     }
                     .use { app ->
                         app.settle()
                         val f = app.png(File(outDir, "$name.png"))
                         assertTrue(f.isFile && f.length() > 1000L)
                     }
+            } finally {
+                graph.queryClient.close()
+                graph.close()
             }
-        }
-    }
-
-    @Test
-    fun dataDeviceStudioScopeHostCreatesAndClearsScopedService() {
-        ShowcaseStore(defaultDataMode = DataSourceMode.LocalMock).use { store ->
-            headless(widthDp = 411, heightDp = 891, density = 1f) {
-                    ShowcaseRoot(store = store, initialTarget = "data")
-                }
-                .use { app ->
-                    app.settle()
-                    assertNotNull(app.findOrNull("Active LiveScopedService #1"))
-                    assertNotNull(app.findOrNull("created=1 · auto-closed=0"))
-
-                    // Toggle ScopeHost off -> StateHolder.onCleared() runs and badge unmounts.
-                    app.tap("Toggle StudioScope")
-                    app.settle()
-                    assertNotNull(app.findOrNull("created=1 · auto-closed=1"))
-                    assertEquals(null, app.findOrNull("Active LiveScopedService #1"))
-
-                    // Toggle ScopeHost back on -> fresh LiveScopedService #2 is created.
-                    app.tap("Toggle StudioScope")
-                    app.settle()
-                    assertNotNull(app.findOrNull("Active LiveScopedService #2"))
-                    assertNotNull(app.findOrNull("created=2 · auto-closed=1"))
-                }
         }
     }
 }
