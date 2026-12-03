@@ -163,7 +163,7 @@ Follow three layout rules so glass shapes render cleanly:
 
 Every Lens component, generated from the source. Parameters after the required ones have defaults. The `@Once` marks are left out: see each component's [API page](/api/crow-lens/crow.lens/index.html) for which parameters are read once at mount.
 
-<!-- lens-signatures:start -->
+{/* lens-signatures:start */}
 ```kotlin no-compile
 fun Accordion(modifier: Modifier = Modifier, single: Boolean = false, content: @Ui () -> Unit)
 fun AccordionItem(title: String, modifier: Modifier = Modifier, state: DisclosureState = DisclosureState(), divider: Boolean = true, interaction: Interaction = Interaction(), content: @Ui () -> Unit)
@@ -222,7 +222,7 @@ fun TabContent(value: String, modifier: Modifier = Modifier, content: @Ui () -> 
 fun LensTheme(dark: Boolean = systemDarkTheme().value, accent: Int = LensColors.Blue, typography: LensTypography = LensTypography(), glass: LensGlassAppearance = LensGlassAppearance.Liquid, content: @Ui () -> Unit)
 fun Toaster(state: ToasterState, position: ToastPosition = ToastPosition.Bottom, modifier: Modifier = Modifier)
 ```
-<!-- lens-signatures:end -->
+{/* lens-signatures:end */}
 
 ## Next
 
