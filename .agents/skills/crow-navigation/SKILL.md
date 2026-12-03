@@ -36,7 +36,7 @@ Place lowercase route files in `src/main/kotlin/<namespace>/routes/` (files star
 
 | File / Folder | Generated URL | Generated `Routes` Type | Role |
 |---|---|---|---|
-| `_layout.kt` | — | Wraps app or tab stack | `@Layout @Ui fun(content)` or `@TabsLayout("a", "b") @Ui fun(tabs: TabsScope)` |
+| `_layout.kt` | — | Wraps app or tab stack | `@Layout @Ui fun(content)` or `@TabsLayout("a", "b") @Ui fun(@Once tabs: TabsScope)` |
 | `_group_main/` | *(omitted)* | *(omitted from namespace)* | Groups tabs/screens without affecting URL or class path |
 | `brews.kt` / `index.kt` | `/brews` / `/` | `Routes.Brews` / `Routes.Index` | Static page (`@Page @Ui fun ...`) |
 | `brew/_id.kt` | `/brew/{id}` | `Routes.Brew.Id(id: Int, ...)` | Path param (`id` = identity) + optional query params (live props!) |

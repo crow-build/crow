@@ -140,7 +140,8 @@ object CrowErrorMessages : BaseDiagnosticRendererFactory() {
                 CrowErrors.CR1005_REACTIVE_READ_IN_ONCE_ARG,
                 "[CR1005] ''{0}'' is reactive, but parameter ''{1}'' is @Once (read once at mount), so it would never update. " +
                     "Put the dynamic value inside a live block (e.g. style '{' background '{' ... '}' '}' or Modifier.background(...)), " +
-                    "branch outside the component (if (...) A() else B()), or wrap in ''untrack '{' ... '}''' to read it once on purpose.",
+                    "branch outside the component (if (...) A() else B()), or wrap in ''untrack '{' ... '}''' to read it once on purpose. " +
+                    "If ''{0}'' is a parameter of this function that never changes (a state or scope object), mark that parameter @Once.",
                 CommonRenderers.STRING,
                 CommonRenderers.STRING,
             )

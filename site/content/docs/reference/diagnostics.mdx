@@ -145,7 +145,7 @@ fun Messages(showAll: Boolean, messages: List<String>) {
 
 - **What triggers it:** Passing a bare reactive read (a local signal or derived value, `Read.value`, or a live `@Ui` parameter) directly to an `@Once` parameter — or a `@Props`-carrier parameter such as `Modifier` — of a `@Ui` or `@Props` call (outside live `@Props` arguments like `Modifier.background(...)`, non-inline lambdas like `style { background { ... } }`, `@Ui` lambdas, and `untrack { ... }`).
 - **Why it exists:** `@Once` parameters and `Modifier` chains are evaluated once when the component mounts, so a conditional `Style`, `Modifier`, `ButtonVariant`, or `Modifier.border(width = ...)` reading reactive state would silently freeze at its initial value.
-- **How to fix it:** Move the reactive value into a live block (`style { background { ... } }` or a live `@Props` modifier such as `Modifier.background(...)`), branch outside the component (`if (selected) SelectedButton() else IdleButton()`), or wrap an intentional mount-time snapshot in `untrack { ... }`.
+- **How to fix it:** Move the reactive value into a live block (`style { background { ... } }` or a live `@Props` modifier such as `Modifier.background(...)`), branch outside the component (`if (selected) SelectedButton() else IdleButton()`), or wrap an intentional mount-time snapshot in `untrack { ... }`. When the reactive value is a parameter of your own function that never changes, such as a state or scope object you forward (`@Ui fun MainTabs(@Once tabs: TabsScope) { SelectedTab(tabs) }`), mark that parameter `@Once`.
 
 ```kotlin expect-error=CR1005
 import crow.runtime.Ui // hide

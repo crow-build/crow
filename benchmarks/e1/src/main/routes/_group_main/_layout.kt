@@ -3,6 +3,7 @@ package crow.bench.e1.files
 import crow.router.SelectedTab
 import crow.router.TabsLayout
 import crow.router.TabsScope
+import crow.runtime.Once
 import crow.runtime.Ui
 import crow.ui.Arrangement
 import crow.ui.Box
@@ -24,7 +25,7 @@ private val TabLabel = TextStyle(fontSizeSp = 15f)
 /** Three tabs, each with its own history: switching keeps where each one was. */
 @TabsLayout("home", "search", "profile")
 @Ui
-fun MainTabs(tabs: TabsScope) {
+fun MainTabs(@Once tabs: TabsScope) {
     Column(Modifier.fillMaxSize()) {
         Box(Modifier.fillMaxWidth().weight(1f)) { SelectedTab(tabs) }
         Row(

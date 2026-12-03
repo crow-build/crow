@@ -528,7 +528,7 @@ private class Generator(private val packageName: String) {
             error(
                 path,
                 fn.line,
-                if (tabs != null) "${fn.name} takes the tabs (`tabs: TabsScope`)"
+                if (tabs != null) "${fn.name} takes the tabs (`@Once tabs: TabsScope`)"
                 else "${fn.name} takes its content (`content: @Ui () -> Unit`)",
             )
         layouts[folder] = Layout(path, fn.line, folder, "${file.packageName}.${fn.name}", tabs)

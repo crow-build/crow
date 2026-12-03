@@ -81,7 +81,7 @@ For Gradle projects without `crow.jsonc`, apply `id("build.crow.routes")` and ad
 
 | File or folder | Generated URL | Generated `Routes` type | Role |
 | --- | --- | --- | --- |
-| `_layout.kt` | — | Wraps root or tab stack | `@Layout @Ui fun(content)` or `@TabsLayout("a", "b") @Ui fun(tabs: TabsScope)` |
+| `_layout.kt` | — | Wraps root or tab stack | `@Layout @Ui fun(content)` or `@TabsLayout("a", "b") @Ui fun(@Once tabs: TabsScope)` |
 | `_group_main/` | *(omitted)* | *(omitted)* | Groups tabs or screens without changing URLs |
 | `index.kt` / `brews.kt` | `/` / `/brews` | `Routes.Index` / `Routes.Brews` | Static page (`@Page @Ui fun ...`) |
 | `brew/_id.kt` | `/brew/{id}` | `Routes.Brew.Id(id: Int, ...)` | Path parameter (`id`) plus optional query parameters |
