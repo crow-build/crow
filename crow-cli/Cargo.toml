@@ -1,6 +1,6 @@
 [package]
 name = "crow-cli"
-version = "0.1.1"
+version = "0.1.2"
 edition = "2021"
 description = "Thin native Rust CLI launcher for Crow Build and crow-daemon (zero external dependencies)."
 license = "Apache-2.0"

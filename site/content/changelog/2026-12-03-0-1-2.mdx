@@ -1,0 +1,34 @@
+---
+title: Crow 0.1.2
+description: Zero-Gradle Robolectric UI tests and @Preview PNGs, one-command Android setup, Gradle scaffolding, faster cold builds, untrusted JSON parsing, durable WAL/archives, the semantic Agent Bridge, and the pure-JVM crow-agent harness.
+date: 2026-12-03T00:00:00.000Z
+packages:
+  crow:
+    version: 0.1.2
+---
+
+Crow `0.1.2` brings headless Android UI testing and `@Preview` rendering to `crow test` / `crow preview`, adds one-command environment setup (`crow setup`, `crow doctor --fix`) and Gradle scaffolding (`crow new --gradle`), dramatically speeds up cold `crow build` / `crow dev` resolution, extends `crow-schema` and `crow-store` with untrusted JSON parsing and crash-safe WAL/archives, and introduces two new foundational modules: **`crow-agent-bridge`** (semantic UI automation over TalkBack semantics) and **`crow-agent`** (pure-JVM durable agent harness).
+
+### Agent Bridge (`crow-agent-bridge` & `crow-ui` semantics)
+
+- **Core semantics (`crow-ui`, `crow-motion`, `crow-material3`, `crow-lens`):** overlay `PaneKind` (`Dialog`, `Sheet`, `Popup`, `Menu`), `expand`/`collapse`/`dismiss` semantics actions, early inertness release on hiding sheets, `Role.Pager` / `Role.RangeSlider` / `Role.TabList`, atomic `RangeSliderBase` semantics, continuous vs discrete slider snapping, synchronous Lens `Tabs` callbacks, `changeOrigin()` (`Person` / `Agent` / `App`), and the three safety marks (`agentConfirm`, `agentSecret`, `agentHidden`) invisible to TalkBack.
+- **In-process bridge (`crow-agent-bridge`):** `installAgentBridge(AgentPolicy(allow, onStep))`, `snapshot`, `query`, and `act` with Unicode/Arabic/Persian/CJK/Thai tiered target resolution, strict ambiguity errors, 500-entry departed-ref tombstones, `@CrowMotionSpi` animation settling, whole-subtree secret redaction with zero side-channel oracles, person-first touch/back gating, and redacted audit records.
+- **Headless testing (`crow-ui-test`):** `HeadlessApp.agent()` (blocking `act` and handle-based `start` for suspending approval UIs) and `HeadlessApp.assertAgentReady()`.
+
+### Pure-JVM Durable Agent Harness (`crow-agent`)
+
+- **Event-sourced runtime:** CRC32-framed `FileAgentEventLog` and `FileAgentInbox` with torn-tail truncation recovery, deterministic zero-network `AgentReplay`, and exhaustive crash-chaos tests verifying exact idempotent resume with zero duplicate tool executions.
+- **Safety by construction:** `crow-schema` validated `AgentToolRegistry` with model-fixable error feedback, provenance/taint tracking (`Trusted` vs `Untrusted`) forcing approval on tainted side effects, turn-scoped deferred approvals surviving restarts, boundary-only `VaultPlaceholders` substitution with domain binding and secret scrubbing, `PrivacyReceipt` records, pure-JVM `OpenRouterProvider`, and SHA-256 verified `AgentArchive` export/import strictly excluding secrets.
+
+### CLI, Setup, Gradle & Build Performance
+
+- **One-command setup:** `install.sh` auto-PATH configuration, `crow setup` (managed JDK 21 + Android CLI SDK/emulator bootstrap), and `crow doctor --fix`.
+- **Zero-Gradle Robolectric & previews:** `crow test` runs both pure-JVM and forked Robolectric `crow-ui-test` suites without Gradle; `crow preview --out` (and `crow_preview` MCP) renders `@Preview` / `@PreviewGraph` PNGs.
+- **Gradle scaffolding:** `crow new --gradle` generates `crow.jsonc`-driven Gradle files (`build.crow.app` / `build.crow.routes`), and `crow upgrade project` aligns Gradle plugin versions alongside `crow.jsonc`.
+- **Faster cold builds (`crow-build`):** warm `crow.lock` fast path before BOM lookup, negative 404 caching, wave-parallel fetches, SHA-256 memoization, POM-only aggregator flattening, shared daemon resolution cache, and background D8/R8 prefetch.
+
+### Schema, Store & Showcase
+
+- **`crow-schema`:** RFC 8259 iterative `JsonParser` with depth/size bounds plus `Schema.safeParseJson`, `parseJson`, and `formatErrors()`.
+- **`crow-store`:** CRC32 binary-framed `FileAppendOnlyLog` / `InMemoryAppendOnlyLog` and SHA-256 verified `StoreArchive`.
+- **`apps/showcase`:** migrated to `APP-STRUCTURE.md` (`@CrowApplication`, `@AppGraph`, `@CrowApp`, feature packages) with full `checkBuildParity` coverage.
