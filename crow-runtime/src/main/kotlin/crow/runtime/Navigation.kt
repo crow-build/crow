@@ -723,6 +723,35 @@ public fun currentEntry(): NavEntry<*> = untrack {
         ?: throw IllegalStateException("currentEntry() must be called inside a NavHost destination")
 }
 
+private class RouteExitSlot {
+    var handler: ((done: () -> Unit) -> Unit)? = null
+}
+
+private val LocalRouteExit: crow.signals.Context<RouteExitSlot?> = contextOf(null)
+
+/**
+ * Claims the exit animation of the enclosing [NavHost] entry (for overlay-backed modal routes such
+ * as sheets and dialogs).
+ *
+ * When the entry leaves the stack, [NavHost] keeps it as an inert exit ghost — even if no
+ * [NavTransition] is configured — and invokes [exit] instead of running [NavTransition.animate] on
+ * its empty region. Call `done()` once the exit animation finishes so [NavHost] disposes the entry
+ * and removes its region; if `done()` is never called, the ghost stays alive until the enclosing
+ * [NavHost] is disposed.
+ *
+ * Call during mount inside a [NavHost] destination; calling outside one throws
+ * [IllegalStateException]. Unregisters automatically when the calling owner cleans up.
+ */
+public fun onRouteExit(exit: (done: () -> Unit) -> Unit) {
+    val slot =
+        untrack { LocalRouteExit.current }
+            ?: throw IllegalStateException(
+                "onRouteExit() must be called inside a NavHost destination"
+            )
+    slot.handler = exit
+    onCleanup { if (slot.handler === exit) slot.handler = null }
+}
+
 private val CurrentStack: crow.signals.Context<BackStack<*>?> = contextOf(null)
 
 /** The back stack of the enclosing [navHost]. */
@@ -834,7 +863,9 @@ public fun <R : Any> navHost(
                                                         depthSignal,
                                                         visibilitySignal,
                                                     )
-                                                mount(entry, r.scope)
+                                                LocalRouteExit(mountedEntry.exitSlot) {
+                                                    mount(entry, r.scope)
+                                                }
                                             }
                                         }
                                     }
@@ -888,7 +919,26 @@ public fun <R : Any> navHost(
             if (entry in entries) continue
             iterator.remove()
             coverAnimating.remove(entry)
-            if (changeTransition != null && entry === old) {
+            val customExit = m.exitSlot.handler
+            if (
+                customExit != null &&
+                    (entry === old || m.visibilitySignal.peek() != RouteVisibility.Hidden)
+            ) {
+                ghosts += m
+                m.region.setInert(true)
+                m.visibilitySignal.value = RouteVisibility.Visible
+                m.owner.setActive(false)
+                var finished = false
+                customExit {
+                    if (!finished) {
+                        finished = true
+                        if (ghosts.remove(m)) {
+                            m.dispose()
+                            region.removeChild(m.region)
+                        }
+                    }
+                }
+            } else if (changeTransition != null && entry === old) {
                 ghosts += m
                 m.region.setInert(true)
                 m.visibilitySignal.value = RouteVisibility.Visible
@@ -1375,6 +1425,7 @@ private class MountedEntry(
     val visibilitySignal: crow.signals.Signal<RouteVisibility>,
     var hasAnimatedDepth: Boolean = false,
     var lastDepth: Float = 0f,
+    val exitSlot: RouteExitSlot = RouteExitSlot(),
 )
 
 /**

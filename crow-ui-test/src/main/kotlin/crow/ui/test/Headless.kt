@@ -1023,6 +1023,7 @@ internal constructor(
             LNode.ROLE_PROGRESS -> "progress"
             LNode.ROLE_SLIDER -> "slider"
             LNode.ROLE_LINK -> "link"
+            LNode.ROLE_TAB_LIST -> "tab_list"
             else -> null
         }
 

@@ -309,6 +309,7 @@ public val Double.sp: Sp
  *   [Float.NaN] for default tracking.
  * @param brush Optional [Brush] (gradient or [ShaderBrush]) used to paint the glyphs; overrides
  *   [color] for the glyph fill when non-null.
+ * @param strikethrough Draws a strikethrough line through the text when `true`.
  */
 public data class TextStyle(
     val fontSizeSp: Float = 14f,
@@ -331,6 +332,8 @@ public data class TextStyle(
      * [color] is ignored for glyph fill.
      */
     val brush: Brush? = null,
+    /** Draws a strikethrough line through the text when `true`. */
+    val strikethrough: Boolean = false,
 )
 
 /**
@@ -345,6 +348,7 @@ public fun TextStyle(
     lineHeight: Sp = Sp.Unspecified,
     letterSpacing: Sp = Sp.Unspecified,
     brush: Brush? = null,
+    strikethrough: Boolean = false,
 ): TextStyle =
     TextStyle(
         fontSizeSp = if (fontSize.value.isNaN()) 14f else fontSize.value,
@@ -354,6 +358,7 @@ public fun TextStyle(
         lineHeightSp = lineHeight.value,
         letterSpacingSp = letterSpacing.value,
         brush = brush,
+        strikethrough = strikethrough,
     )
 
 /**

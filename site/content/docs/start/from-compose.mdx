@@ -25,8 +25,9 @@ In Crow, a `@Ui` function is a **constructor for a subtree**. It runs once when 
 | Stability annotations | `@Stable`, `@Immutable` | Not needed; mark invariant params `@Once` |
 | Conditional UI | `if (show) { ... }` (recomposed) | `if (show) { ... }` (compiler-lowered to `uiSwitch`) |
 | Dynamic small list | `items.forEach { ... }` | `For(items, key = { it.id }) { ... }` |
-| Scrollable list | `LazyColumn { items(list, key = ...) { ... } }` | `LazyColumn(Modifier.weight(1f)) { items(list, key = ...) { ... } }` |
+| Scrollable list | `LazyColumn { items(list, key = ...) { ... } }` | `LazyColumn(Modifier.fillMaxSize()) { items(list, key = ...) { ... } }` (or `Modifier.weight(1f)` inside a bounded `Column`) |
 | Process-scoped state | `ViewModel` + `SavedStateHandle` | `@CrowApplication` / `@AppGraph` + `StateHolder` + `saved()` |
+| Clear focus / dismiss keyboard | `LocalFocusManager.current.clearFocus()` | Capture `val focus = focusController()` at mount, then call `focus.clearFocus()` |
 
 ## Side-by-side examples
 
@@ -218,6 +219,7 @@ Compose apps often keep `Loading` / `Success` / `Error` sealed classes inside a 
 ## API details that stay familiar (and a few that differ)
 
 - **Layouts and modifiers:** `Box`, `Row`, `Column`, `FlowRow`, `Spacer`, `Modifier.padding`, `.fillMaxSize`, `.weight`, `.clip`, `.background`, `.clickable`, `.verticalScroll`, and `Arrangement.spacedBy` work like Compose (`Row` also defaults to `Alignment.Top`).
+- **`fillMaxSize()` / `fillMaxHeight()` inside a bounded `Column`:** Matches Compose for `Column(Modifier.fillMaxSize()) { Header(); LazyColumn(Modifier.fillMaxSize()) }` (fills the remaining height below the header) and inside an unbounded `Column` such as `VerticalScroll` (wraps content). Differs from Compose when siblings follow or share space: Crow treats an unweighted filling child in a bounded `Column` as an implicit `weight(1f)`, so a trailing `Footer()` after `LazyColumn(Modifier.fillMaxSize())` keeps its measured height instead of being squished to `0 px`, and mixing `fillMaxHeight()` with `weight(1f)` splits the remaining height proportionally instead of starving `weight(1f)` to `0 px`.
 - **Colors:** Crow represents colors as ARGB `Int` values (plus perceptual helpers in `crow-color`), rather than a `Color` wrapper value class.
 - **Custom `Layout`:** `measurePolicy` takes `(measurables, maxWidth: Int, maxHeight: Int)` (with `UnboundedSize` for unbounded axes) rather than a `Constraints` object ([Layout](/docs/ui/layout)).
 - **Scoped modifiers:** `Modifier.weight(...)` and `Modifier.align(...)` do not require `RowScope`, `ColumnScope`, or `BoxScope` receivers.

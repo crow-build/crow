@@ -87,12 +87,14 @@ fun TagCloud(tags: List<String>) {
 | Category | Modifiers |
 |---|---|
 | **Padding** | `padding(all)`, `padding(horizontal, vertical)`, `padding(start, top, end, bottom)`, `padding(PaddingValues)` |
-| **Sizing** | `fillMaxWidth(fraction)`, `fillMaxHeight(fraction)`, `fillMaxSize(fraction)`, `size(dp)`, `size(w, h)`, `width(dp)`, `height(dp)`, `widthIn(min, max)`, `heightIn(min, max)`, `sizeIn(...)`, `defaultMinSize(...)`, `requiredSize(...)`, `wrapContentSize(...)`, `aspectRatio(ratio)`, `weight(1f, fill = true)` |
+| **Sizing** | `fillMaxWidth()`, `fillMaxWidth(fraction)`, `fillMaxHeight()`, `fillMaxSize()`, `size(dp)`, `size(w, h)`, `width(dp)`, `height(dp)`, `widthIn(min, max)`, `heightIn(min, max)`, `sizeIn(...)`, `defaultMinSize(...)`, `requiredSize(...)`, `wrapContentSize(...)`, `aspectRatio(ratio)`, `weight(1f, fill = true)` |
 | **Live sizing** | `width { dp }`, `height { dp }`, `size({ w }, { h })` — re-measure only this node when read signals change |
 | **Intrinsic sizing** | `width(IntrinsicSize.Min \| Max)`, `height(IntrinsicSize.Min \| Max)` |
 | **Child alignment** | `align(Alignment)` in `Box`, `align(Alignment.Vertical)` in `Row`, `align(Alignment.Horizontal)` in `Column` |
 | **Surface & clip** | `background(color, shape)`, `background(brush, shape)`, `border(width, color, shape)`, `clip(shape)`, `shadow(elevation, shape)` |
 | **Position & size callbacks** | `onSizeChanged { w, h -> }`, `onPlaced { x, y, w, h -> }`, `onGloballyPositioned { rootX, rootY, w, h -> }` |
+
+Inside a bounded `Column`, an unweighted child with `Modifier.fillMaxSize()` or `Modifier.fillMaxHeight()` acts as an implicit `Modifier.weight(1f)`: fixed-height siblings (including a trailing footer) are measured first, and filling children share the remaining height. Inside an unbounded `Column` (for example inside a `VerticalScroll`), `fillMaxHeight()` has no finite bound and wraps its content. Columns without weighted or filling children stay on the O(k) incremental relayout fast path.
 
 ### Scrollable containers
 

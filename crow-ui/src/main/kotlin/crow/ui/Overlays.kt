@@ -658,7 +658,7 @@ internal class OverlayEntry(
 
     /** Whether it makes what is below inert now. */
     val isBlocking: Boolean
-        get() = isMounted && !closing && properties.modal && !effectivelyHidden
+        get() = isMounted && !closing && properties.modal && !effectivelyHidden && !siteInert
 
     /** Asked to close because the anchor is hidden; asked again only after it was visible again. */
     private var dismissRequested = false
@@ -698,7 +698,7 @@ internal class OverlayEntry(
         host.closing(this)
         if (!exitAnimated) {
             unmount() // nothing draws the exit: leave now rather than freeze until the spring
-                      // settles
+            // settles
             return
         }
         transition.animateTo(0f, Spring.Default) { finished -> if (finished && closing) unmount() }
@@ -1087,7 +1087,7 @@ internal class OverlayHost(val view: PlatformHost, val root: LNode, val env: UiE
     private fun escape(): Boolean {
         for (i in entries.indices.reversed()) {
             val e = entries[i]
-            if (!e.isMounted || e.closing || e.effectivelyHidden) continue
+            if (!e.isMounted || e.closing || e.effectivelyHidden || e.siteInert) continue
             if (e.properties.dismissOnEscape) {
                 e.requestDismiss()
                 return true
@@ -1102,7 +1102,7 @@ internal class OverlayHost(val view: PlatformHost, val root: LNode, val env: UiE
         var dismissed = false
         for (i in entries.indices.reversed()) {
             val e = entries[i]
-            if (!e.isMounted || e.closing || e.effectivelyHidden) continue
+            if (!e.isMounted || e.closing || e.effectivelyHidden || e.siteInert) continue
             if (e.contains(x, y)) break // the touch is inside this one: nothing below it closes
             // Overlays that take outside taps close on the tap itself (their catcher's click).
             if (e.properties.dismissOnOutsideTap && !e.properties.consumeOutsideTaps) {

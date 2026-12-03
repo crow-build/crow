@@ -77,7 +77,7 @@ internal constructor(
 
     override fun measureContent(maxWidth: Int, maxHeight: Int) {
         check(maxHeight != INFINITE) {
-            "A lazy grid needs a bounded height: give it a size, fillMaxSize() or weight()"
+            "A lazy grid needs a bounded height: give it a fixed height, or fillMaxSize()/fillMaxHeight()/weight() inside a bounded parent (not inside a VerticalScroll)"
         }
         // Nothing is mounted ahead (the first frame builds only what is visible); items already
         // mounted stay within half a viewport, so a change of direction doesn't rebuild them.

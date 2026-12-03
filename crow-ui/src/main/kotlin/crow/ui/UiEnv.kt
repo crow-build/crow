@@ -177,6 +177,7 @@ public class UiEnv(
                 align = key.textAlign.value,
                 lineHeightPx = lineHeightPx,
                 letterSpacingEm = letterSpacingEm,
+                strikethrough = key.strikethrough,
             )
         }
     }

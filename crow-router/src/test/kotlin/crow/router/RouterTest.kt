@@ -522,4 +522,42 @@ class RouterTest {
         assertFalse(Router(table).restore(listOf(99, "x", null)), "another format is ignored")
         dispose()
     }
+
+    @Test
+    fun tabSpecTitleUsesConfiguredTitleOrFallsBackToSegmentName() {
+        val configuredTab = TabSpec("feed", Feed)
+        val defaultTab = TabSpec("search", Search())
+        val configuredTable =
+            RouteTable(
+                pages =
+                    listOf(
+                        RouteSpec(
+                            id = "feed",
+                            pattern = "/feed",
+                            type = Feed::class,
+                            config = routeConfig { tab { title = "Home Feed" } },
+                            decode = { _, _, _ -> Feed },
+                            identity = { it },
+                            render = { _, _ -> },
+                        ),
+                        RouteSpec(
+                            id = "search",
+                            pattern = "/search",
+                            type = Search::class,
+                            decode = { _, _, _ -> Search() },
+                            identity = { it },
+                            render = { _, _ -> },
+                        ),
+                    ),
+                tabs = listOf(TabsSpec("main", listOf(configuredTab, defaultTab)) { _, _ -> }),
+                initial = Feed,
+            )
+        val specs = configuredTable.tabs.getValue("main").tabs
+        assertEquals("Home Feed", specs[0].title)
+        assertEquals("search", specs[1].title)
+        // Explicit empty string (icon-only tab) is preserved rather than replaced by segment name.
+        val iconOnly = TabSpec("inbox", Feed)
+        iconOnly.item = TabItem().apply { title = "" }
+        assertEquals("", iconOnly.title)
+    }
 }
