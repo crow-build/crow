@@ -8,10 +8,9 @@ import java.io.File
  * Generates a complete, valid Crow Android project for `crow new <name>` (`BUILD.md §2`,
  * `BUILD-PATHS.md §3`).
  *
- * A flat Crow Android project: `crow.jsonc` (or `crow.toml` with `toml = true`) and
- * `src/main/kotlin/...`. It writes no Gradle files and no test yet: the Gradle ship path needs
- * `build.crow.app` published, and `crow test` can't run Robolectric (`crow-ui-test`) tests yet;
- * both are on the roadmap, and a scaffold mode nobody can verify isn't shipped.
+ * A flat Crow Android project: `crow.jsonc` (or `crow.toml` with `toml = true`),
+ * `src/main/kotlin/...`, a plain-JVM logic test (`CounterTest.kt`), and a Robolectric headless UI
+ * test (`HomeScreenTest.kt`), all runnable directly with `crow test` and `crow preview --out`.
  */
 internal object ProjectScaffolder {
     private val VALID_NAME = Regex("""^[A-Za-z][A-Za-z0-9_-]*$""")
@@ -256,6 +255,10 @@ internal object ProjectScaffolder {
             "src/test/kotlin/$pkgPath/home/CounterTest.kt",
             renderCounterTest(request, packageName),
         )
+        write(
+            "src/test/kotlin/$pkgPath/home/HomeScreenTest.kt",
+            renderHomeScreenTest(request, packageName, classPrefix),
+        )
         if (request.routes) {
             write("src/main/kotlin/$pkgPath/routes/index.kt", renderIndexRoute(packageName))
         }
@@ -326,10 +329,11 @@ internal object ProjectScaffolder {
         appendLine("""  },""")
         appendLine()
         appendLine(
-            """  // For `crow test`: plain JVM tests of state and logic (src/test/kotlin)."""
+            """  // For `crow test`: plain JVM unit tests and headless Robolectric UI tests (src/test/kotlin)."""
         )
         appendLine("""  "testDependencies": {""")
         appendLine("""    "build.crow:crow-runtime-test": "bom",""")
+        appendLine("""    "build.crow:crow-ui-test": "bom",""")
         appendLine("""    "org.jetbrains.kotlin:kotlin-test-junit": "$KOTLIN_TEST_VERSION",""")
         appendLine("""  },""")
         appendLine("}")
@@ -383,6 +387,7 @@ internal object ProjectScaffolder {
         appendLine()
         appendLine("[testDependencies]")
         appendLine(""""build.crow:crow-runtime-test" = "bom"""")
+        appendLine(""""build.crow:crow-ui-test" = "bom"""")
         appendLine(""""org.jetbrains.kotlin:kotlin-test-junit" = "$KOTLIN_TEST_VERSION"""")
     }
 
@@ -729,6 +734,74 @@ internal object ProjectScaffolder {
         } else {
             appendLine("        assertEquals(1, Counter.next(0))")
             appendLine("        assertEquals(2, Counter.next(Counter.next(0)))")
+        }
+        appendLine("    }")
+        appendLine("}")
+    }
+
+    private fun renderHomeScreenTest(
+        req: Request,
+        packageName: String,
+        classPrefix: String,
+    ): String = buildString {
+        appendLine("package $packageName.home")
+        appendLine()
+        val imports =
+            sortedSetOf(
+                "crow.ui.test.headless",
+                "kotlin.test.Test",
+                "kotlin.test.assertNotNull",
+                "org.junit.runner.RunWith",
+                "org.robolectric.RobolectricTestRunner",
+            )
+        when (req.designSystem) {
+            DesignSystem.None -> Unit
+            DesignSystem.Material3 -> imports += "crow.material3.MaterialTheme"
+            DesignSystem.Lens -> imports += "crow.lens.LensTheme"
+        }
+        if (req.inject) {
+            imports += "$packageName.${classPrefix}Graph"
+            imports += "crow.inject.InjectHost"
+            imports += "crow.inject.createGraph"
+            imports += "crow.signals.onCleanup"
+        }
+        for (i in imports) appendLine("import $i")
+        appendLine()
+        appendLine(
+            "/** Run with `crow test`: renders the real Crow UI tree headlessly with no emulator. */"
+        )
+        appendLine("@RunWith(RobolectricTestRunner::class)")
+        appendLine("class HomeScreenTest {")
+        appendLine("    @Test")
+        appendLine("    fun tappingIncrementUpdatesCount() {")
+        val screenCall =
+            when (req.designSystem) {
+                DesignSystem.None -> "HomeScreen()"
+                DesignSystem.Material3 -> "MaterialTheme { HomeScreen() }"
+                DesignSystem.Lens -> "LensTheme { HomeScreen() }"
+            }
+        if (req.inject) {
+            appendLine("        headless {")
+            appendLine("            val graph = createGraph<${classPrefix}Graph>()")
+            appendLine("            onCleanup { graph.close() }")
+            appendLine("            InjectHost(graph) { $screenCall }")
+            appendLine("        }")
+            appendLine("            .use { app ->")
+            appendLine("                app.settle()")
+            appendLine("                assertNotNull(app.findOrNull(\"Count: 0\"))")
+            appendLine("                app.tap(\"Increment\")")
+            appendLine("                app.settle()")
+            appendLine("                assertNotNull(app.findOrNull(\"Count: 1\"))")
+            appendLine("            }")
+        } else {
+            appendLine("        headless { $screenCall }")
+            appendLine("            .use { app ->")
+            appendLine("                app.settle()")
+            appendLine("                assertNotNull(app.findOrNull(\"Count: 0\"))")
+            appendLine("                app.tap(\"Increment\")")
+            appendLine("                app.settle()")
+            appendLine("                assertNotNull(app.findOrNull(\"Count: 1\"))")
+            appendLine("            }")
         }
         appendLine("    }")
         appendLine("}")

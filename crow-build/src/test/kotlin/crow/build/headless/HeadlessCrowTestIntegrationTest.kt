@@ -4,6 +4,7 @@ import crow.build.android.AndroidSdkLocator
 import crow.build.android.TestRunner
 import crow.build.resolve.CrowLock
 import crow.build.resolve.MavenResolver
+import crow.build.templates.ProjectScaffolder
 import java.io.File
 import java.nio.file.Files
 import javax.imageio.ImageIO
@@ -336,6 +337,60 @@ class HeadlessCrowTestIntegrationTest {
                 mixedRunner.headlessWorkerSpawns,
                 "Filtering strictly to plain JVM tests must not spawn HeadlessWorker",
             )
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun crowNewScaffoldRunsBothUnitAndHeadlessUiTestsGreen() {
+        val sdkTools = runCatching { AndroidSdkLocator.locate(File(".")) }.getOrNull() ?: return
+        val root = Files.createTempDirectory("crow-new-ui-test-").toFile()
+        try {
+            val cases =
+                listOf(
+                    Triple("starter-core", ProjectScaffolder.DesignSystem.None, false),
+                    Triple("starter-m3-di", ProjectScaffolder.DesignSystem.Material3, true),
+                )
+            for ((name, ds, inject) in cases) {
+                val scaffolded =
+                    ProjectScaffolder.scaffold(
+                        ProjectScaffolder.Request(
+                            name = name,
+                            designSystem = ds,
+                            inject = inject,
+                            cwd = root,
+                        ),
+                        crowVersion = crowVersion,
+                    )
+                val manifestFile = File(scaffolded.projectDir, "crow.jsonc")
+                manifestFile.writeText(
+                    manifestFile
+                        .readText()
+                        .replace(
+                            "\"targets\": [\"android\"],",
+                            "\"targets\": [\"android\"],\n  \"repositories\": [\"$localRepoUrl\", \"mavenCentral\", \"google\"],",
+                        )
+                )
+                val res =
+                    TestRunner()
+                        .run(
+                            scaffolded.projectDir,
+                            TestRunner.Options(
+                                androidSdkDir = sdkTools.sdkDir,
+                                cacheDir = MavenResolver.defaultCacheDir(),
+                                crowCompilerPluginJar = compilerPluginJar,
+                            ),
+                        )
+                assertTrue(
+                    res.ok,
+                    "Expected crow test on scaffold '$name' to pass: ${res.errorMessage}\n${res.cases}\n${res.diagnostics}",
+                )
+                assertEquals(2, res.passed, "Expected CounterTest + HomeScreenTest to pass for $name: ${res.cases}")
+                assertEquals(0, res.failed)
+                assertTrue(res.cases.any { it.className.endsWith("CounterTest") && it.passed })
+                assertTrue(res.cases.any { it.className.endsWith("HomeScreenTest") && it.passed })
+            }
         } finally {
             root.deleteRecursively()
         }
