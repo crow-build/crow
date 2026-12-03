@@ -362,14 +362,14 @@ class JsonSchemaParseTest {
                 {
                   "version": 1,
                   "steps": [
-                    {"target": "Email", "action": {"type": "setText", "text": "a@b.com"}},
+                    {"target": "Email", "action": {"type": "setText", "text": "a@example.com"}},
                     {"target": "Submit", "action": {"type": "press"}}
                   ]
                 }
                 """.trimIndent()
             )
         assertEquals(1, ok.version)
-        assertEquals(StepAction.SetText("a@b.com", submit = false), ok.steps[0].action)
+        assertEquals(StepAction.SetText("a@example.com", submit = false), ok.steps[0].action)
         assertEquals(StepAction.Press(null), ok.steps[1].action)
 
         // Multiple model mistakes in one payload: wrong literal, unknown key, bad discriminator, type mismatch.
@@ -503,7 +503,7 @@ class JsonSchemaParseTest {
             accountSchema.safeParseJson(
                 """
                 {
-                  "email": "a@b.co",
+                  "email": "a@example.com",
                   "website": "https://crow.build",
                   "id": "550e8400-e29b-41d4-a716-446655440000",
                   "role": "admin",
@@ -521,7 +521,7 @@ class JsonSchemaParseTest {
             accountSchema.safeParseJson(
                 """
                 {
-                  "email": "a@b.co",
+                  "email": "a@example.com",
                   "website": "https://crow.build",
                   "id": "550e8400-e29b-41d4-a716-446655440000",
                   "role": "admin",

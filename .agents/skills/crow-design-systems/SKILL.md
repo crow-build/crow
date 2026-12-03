@@ -13,7 +13,7 @@ description: >-
 license: Apache-2.0
 metadata:
   framework: crow
-  version: "0.1.1"
+  version: "0.1.2"
 ---
 
 # Crow Design Systems, Styling, Icons, Color & Accessibility

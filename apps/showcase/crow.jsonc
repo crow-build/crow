@@ -3,7 +3,7 @@
   "name": "crow-showcase",
   "package": "crow.showcase",
   "crow": {
-    "version": "0.1.1",
+    "version": "0.1.2",
     "jvmTarget": 17,
     "routes": false
   },
