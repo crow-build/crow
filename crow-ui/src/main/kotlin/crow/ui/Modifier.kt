@@ -51,6 +51,10 @@ public val Int.dp: Dp
 public val Float.dp: Dp
     get() = Dp(this)
 
+/** Converts this [Double] to density-independent pixels ([Dp]), so `1.5.dp` needs no `f`. */
+public val Double.dp: Dp
+    get() = Dp(toFloat())
+
 /**
  * How content is aligned within available space (Compose's `Alignment`).
  *

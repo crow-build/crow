@@ -51,7 +51,7 @@ val PillStyle = style {
     background { MaterialTheme.colorScheme.primaryContainer }
     contentColor { MaterialTheme.colorScheme.onPrimaryContainer }
     textStyle(TextStyle(fontSizeSp = 14f, fontWeight = FontWeight.Medium)) // base block ONLY!
-    pressed { scale(0.96f); overlay { withAlpha(MaterialTheme.colorScheme.onPrimaryContainer, 0.12f) } }
+    pressed { scale(0.96f); overlay { MaterialTheme.colorScheme.onPrimaryContainer.withAlpha(0.12f) } }
     disabled { alpha(0.38f) }
 }
 

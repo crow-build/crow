@@ -24,7 +24,7 @@ fun buildAccentScale(brandArgb: Int): List<Int> {
 }
 ```
 
-Use [`withAlpha(color, alpha)`](/api/crow-color/crow.color/with-alpha.html) to adjust opacity (`0f..1f`), [`blendOklab`](/api/crow-color/crow.color/blend-oklab.html) for smooth premultiplied interpolation, [`blendOklch`](/api/crow-color/crow.color/blend-oklch.html) for hue-arc interpolation, and [`ColorRamp`](/api/crow-color/crow.color/-color-ramp/index.html) for multi-stop sampling.
+Use [`color.withAlpha(alpha)`](/api/crow-color/crow.color/with-alpha.html) to adjust an ARGB `Int`'s opacity (`0f..1f`), [`blendOklab`](/api/crow-color/crow.color/blend-oklab.html) for smooth premultiplied interpolation, [`blendOklch`](/api/crow-color/crow.color/blend-oklch.html) for hue-arc interpolation, and [`ColorRamp`](/api/crow-color/crow.color/-color-ramp/index.html) for multi-stop sampling.
 
 ## Checking and solving contrast with `ColorContrast`
 

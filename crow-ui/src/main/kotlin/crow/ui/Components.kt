@@ -285,6 +285,10 @@ public val Int.sp: Sp
 public val Float.sp: Sp
     get() = Sp(this)
 
+/** Converts this [Double] to scale-independent pixels ([Sp]), so `1.6.sp` needs no `f`. */
+public val Double.sp: Sp
+    get() = Sp(toFloat())
+
 /**
  * Visual styling for [Text] and [TextField] (RFC §10): font size, color, weight, alignment, line
  * height, letter spacing, and optional glyph-fill [brush].
@@ -989,7 +993,14 @@ public fun WithLayoutDirection(
     LocalExplicitLayoutDirection(direction) {
         invokeUi(
             content,
-            UiNodeScope(scope.parent, scope.env, scope.anchor, scope.region, scope.depth, direction),
+            UiNodeScope(
+                scope.parent,
+                scope.env,
+                scope.anchor,
+                scope.region,
+                scope.depth,
+                direction,
+            ),
         )
     }
 }

@@ -27,6 +27,28 @@ internal data class AdbDeviceInfo(
 }
 
 /**
+ * What to do about a failed `adb install` whose cause a person can fix in a step, or null. The
+ * output names the cause (`INSTALL_FAILED_UPDATE_INCOMPATIBLE`) but not the way out; the most
+ * common one in a first app is the same `applicationId` installed with another signing key.
+ */
+internal fun installFailureHint(output: String, applicationId: String): String? =
+    when {
+        "INSTALL_FAILED_UPDATE_INCOMPATIBLE" in output ->
+            "$applicationId is already installed with a different signing key (another " +
+                "machine's debug key, or a release build). Uninstall it with 'adb uninstall " +
+                "$applicationId' (this deletes its data), or give this app another " +
+                "android.applicationId in crow.jsonc."
+        "INSTALL_FAILED_VERSION_DOWNGRADE" in output ->
+            "The installed $applicationId has a higher version code. Raise " +
+                "android.versionCode in crow.jsonc, or uninstall it with 'adb uninstall " +
+                "$applicationId' (this deletes its data)."
+        "INSTALL_FAILED_OLDER_SDK" in output ->
+            "The device's Android version is older than android.minSdk in crow.jsonc."
+        "INSTALL_FAILED_INSUFFICIENT_STORAGE" in output -> "The device is out of storage."
+        else -> null
+    }
+
+/**
  * Installs and launches APKs on connected Android devices / emulators via `adb` (`BUILD.md §6`).
  */
 public class AdbRunner(private val adbBin: File) {

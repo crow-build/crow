@@ -34,8 +34,8 @@ Single `Lane.Immediate` `externalSignal(0)` per interactive node:
 
 | Component | Key Signature & Behavior |
 |---|---|
-| `ButtonBase` | `ButtonBase(onClick, modifier, style, enabled = true, interaction = Interaction()) { ... }` — `ROLE_BUTTON`, cascades `LocalContentColor` & `LocalTextStyle`, honors `LocalIndication` |
-| `ToggleBase` | `ToggleBase(checked, onCheckedChange, modifier, style, enabled, interaction, role = LNode.ROLE_SWITCH) { ... }` — `ROLE_TAB` sets `node.selected`; other roles set `node.checked` |
+| `ButtonBase` | `ButtonBase(onClick, modifier, style, enabled = true, interaction = Interaction()) { ... }` — `Role.Button`, cascades `LocalContentColor` & `LocalTextStyle`, honors `LocalIndication` |
+| `ToggleBase` | `ToggleBase(checked, onCheckedChange, modifier, style, enabled, interaction, role = Role.Switch) { ... }` — `Role.Tab` (tabs) sets `node.selected`; other roles set `node.checked` |
 | `SwitchBase` | `SwitchBase(checked, onCheckedChange, modifier, style, enabled, interaction) { ... }` |
 | `CheckboxBase` | `CheckboxBase(checked, onCheckedChange, modifier, style, enabled, interaction) { ... }` |
 | `RadioButtonBase` | `RadioButtonBase(selected, onClick, modifier, style, enabled, interaction) { ... }` |
@@ -53,7 +53,7 @@ Single `Lane.Immediate` `externalSignal(0)` per interactive node:
 val CustomGlow = object : Indication {
     override fun draw(scope: DrawScope, state: InteractionState) {
         if (state.isPressed) {
-            state.clipToShape(scope) { drawRect(color = withAlpha(state.contentColor, 0.14f)) }
+            state.clipToShape(scope) { drawRect(color = state.contentColor.withAlpha(0.14f)) }
         }
     }
 }
@@ -63,26 +63,26 @@ Modifier.indication(interaction, Indication.None)
 - `LocalIndication: Context<Indication?>` (default `null` in core; `MaterialTheme` sets `ripple()`).
 - `InteractionState` tracked fields: `isPressed`, `isHovered`, `isFocused`, `isFocusVisible`, `isDragged`, `isSelected`, `isDisabled`, `pressX`, `pressY`, `hasPressPosition`, `timeSeconds`, `pressStartTime`, `pressEndTime`, `pressCount` (catches sub-frame taps), `contentColor`, per-node scratch slot `var indicationData: Any?`, `requestFrame()`, `clipToShape(scope) { ... }`.
 
-## Accessibility / TalkBack Semantics (`crow.ui`, `crow.ui.node.LNode`)
+## Accessibility / TalkBack Semantics (`crow.ui`)
 
 ```kotlin
 Box(
     Modifier.semantics(mergeDescendants = true) {
         heading()
-        contentDescription { "Order total: ${total.value}" } // live tracked lambda
+        contentDescription { "Order total: ${total.value}" } // live; static: contentDescription = "Total"
         stateDescription { if (paid.value) "Paid" else "Pending" }
         hidden { collapsed.value } // live or static `hidden = true`: omits node + subtree from TalkBack while drawn
         liveRegion = LiveRegion.Polite // None | Polite | Assertive
-        role = LNode.ROLE_BUTTON
+        role = Role.Button
         onLongClick(label = "Copy total") { copyTotal() }
         action("Archive", available = { canArchive.value }) { archive(); true }
         // Also: expand(...), collapse(...), dismiss(...)
     },
 ) { ... }
 ```
-- **Shorthand:** `Modifier.contentDescription(liveText)`, `Modifier.semanticsRole(LNode.ROLE_PROGRESS)`.
+- **Shorthand:** `Modifier.contentDescription("Delete")` (a `String?`: static, or live when the expression reads signals), `Modifier.semanticsRole(Role.ProgressIndicator)`. Roles: `Role.Button`, `Checkbox`, `Switch`, `RadioButton`, `Tab`, `RadioGroup`, `ProgressIndicator`, `Slider`, `Link` (also for `ToggleBase(role = Role.Tab)`).
 - **Hide decorative subtrees / replace semantics:** `Modifier.clearAndSetSemantics {}` (clears outer semantics, hides descendants, ignores later semantics modifiers); `SemanticsScope.hidden = true` / `hidden { ... }` omits a node and its subtree from TalkBack (including live toggles such as collapsing app bar duplicate titles) without changing drawing or layout.
 - **Minimum touch target:** `Modifier.minimumTouchTarget(size = 48.dp)` expands hit testing and TalkBack bounds centered on small controls without altering layout or visual size; overlapping expanded targets resolve to the nearest real bounds.
-- **Adjustable & progress ranges:** `Modifier.rangeSemantics(min = 0f, max = 100f, step = 5f, onSetValue = { v -> ... }) { current.value }` (`onSetValue != null` → `ROLE_SLIDER`; `null` → `ROLE_PROGRESS`).
+- **Adjustable & progress ranges:** `Modifier.rangeSemantics(min = 0f, max = 100f, step = 5f, onSetValue = { v -> ... }) { current.value }` (`onSetValue != null` → `Role.Slider`; `null` → `Role.ProgressIndicator`).
 - **Roles (`LNode`):** `ROLE_NONE`, `ROLE_BUTTON`, `ROLE_CHECKBOX`, `ROLE_SWITCH`, `ROLE_RADIO`, `ROLE_TAB`, `ROLE_RADIO_GROUP`, `ROLE_PROGRESS`, `ROLE_SLIDER`, `ROLE_LINK`.
 - **Automatic merging:** Clickable nodes merge non-interactive descendant text/descriptions (so an icon-only `IconButton` inherits its child `Icon`'s `contentDescription`), while nested clickables remain separate TalkBack targets. Dormant, hidden, and inert overlay subtrees are automatically excluded.

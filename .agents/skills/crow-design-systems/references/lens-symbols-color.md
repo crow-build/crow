@@ -12,7 +12,7 @@ Packages: `crow.lens` (`:crow-lens`), `crow.ui` (glass & `Icon`), `crow.symbols.
   - API behavior: API 33+ = full AGSL SDF lens + refraction + blur; API 31–32 = blur + vibrancy + tint + rim; < API 31 or software/headless = `fallback` fill + rim.
 - `GlassGroup(modifier, style = GlassStyle.Regular, spacing = 16.dp) { ... }` and reactive `GlassGroup(style = { ... }, modifier, spacing = 16.dp) { ... }` — merges glass members closer than `spacing` in a single pass with spring morphing via `id`.
 - `GlassTone(initialLuminance = 0.5f)` — adaptive label luminance (`prefersDarkContent` switches dark > `0.6f`, light < `0.45f`); set `LocalSurfaceTone(0.1f) { ... }` to skip window sampling when surface luminance is known.
-- `Modifier.scrollEdgeEffect(edge = ScrollEdge.Top, blur = 10.dp) { tintColor }` (`Top` | `Bottom`).
+- `Modifier.scrollEdgeEffect(edge = ScrollEdge.Top, blur = 10.dp) { Lens.colors.groupedBackground }` (`Top` | `Bottom`); the trailing color lambda is required (the color content dissolves into, read live).
 
 ### Lens & Liquid Glass Design Rules (Mandatory)
 - **Always floating, never bar backgrounds:** Top chrome (back + title, actions) and bottom chrome (`TabBar`) float as discrete Liquid Glass elements over scrolling content. Never put a full-width solid or blurred background slab behind a top bar.
@@ -44,10 +44,73 @@ Note: `LensTheme` does **not** set `LocalIndication` (uses glass & spring feedba
 |---|---|
 | **Buttons** | `Button(variant = Default\|Secondary\|Destructive\|Outline\|Ghost\|Link\|Glass\|GlassProminent, size = Sm\|Md\|Lg\|IconSm\|Icon\|IconLg)` (round icon buttons: 36, 44, 52 dp). Shape rule: icon-only = circle; text (± icon) = rounded corners (12/18/22 dp), never semicircle ends; `ToolbarTitle`, `SegmentedControl` and `Badge` follow it too (bars like `TabBar` and fields like `SearchField` keep their capsules) |
 | **Chrome & Nav** | `LensScaffold`, `NavigationBar`, `TabBar(items: List<TabItem>, selected, onSelect, modifier, action, navigationBarInsets = true)` (`TabItem(label, icon: Symbol)`; floats itself 16 dp from the sides and 10 dp above the navigation bar, so don't pad it), `Tabs` / `TabList` / `TabTrigger` / `TabContent`, `Toolbar`, `ToolbarButton`, `ToolbarTitle`, `Sheet` |
-| **Content** | `Accordion` / `AccordionItem`, `Badge` (`Default\|Secondary\|Destructive\|Outline`), `Card`, `CardTitle`, `CardDescription`, `IconTile(symbol, tint)`, `ListGroup`, `ListRow`, `Skeleton`, `Empty(icon, title, description, actions = { … })` (shadcn's empty state; put the condition inside `actions`) |
+| **Content** | `Accordion` / `AccordionItem`, `Badge` (`Default\|Secondary\|Destructive\|Outline`), `Card`, `CardTitle`, `CardDescription`, `IconTile(icon, color)`, `ListGroup`, `ListRow`, `Skeleton`, `Empty(icon, title, description, actions = { … })` (shadcn's empty state; put the condition inside `actions`) |
 | **Controls & Gestures** | `Switch`, `SegmentedControl`, `Checkbox`, `RadioGroup`, `RadioItem`, `Slider`, `RangeSlider`, `Stepper`, `ProgressBar`, `ActivityIndicator`, `PullToRefreshBox`, `SwipeToDismissRow` |
 | **Fields** | `Input`, `TextArea`, `SearchField`, `ListTextField`, `OtpInput` *(all have `TextState` + `Signal<String>` overloads)* |
 | **Overlays & Toasts** | `AlertDialog`, `Menu`/`MenuItem`/`MenuDivider`, `Popover`, `Balloon`, `Toaster`/`ToasterState` (`toast`, `success`, `error`, `promise`, `dismiss`, `dismissAll`) |
+
+Exact signatures (generated from `crow-lens/src`; `validate_skills.py` fails when they drift, `--fix-lens-signatures` rewrites them). Every parameter after the required ones has a default; the `@Once` marks are left out.
+
+<!-- lens-signatures:start -->
+```kotlin
+fun Accordion(modifier: Modifier = Modifier, single: Boolean = false, content: @Ui () -> Unit)
+fun AccordionItem(title: String, modifier: Modifier = Modifier, state: DisclosureState = DisclosureState(), divider: Boolean = true, interaction: Interaction = Interaction(), content: @Ui () -> Unit)
+fun Button(onClick: () -> Unit, modifier: Modifier = Modifier, variant: ButtonVariant = ButtonVariant.Default, size: ButtonSize = ButtonSize.Md, enabled: Boolean = true, interaction: Interaction = Interaction(), content: @Ui () -> Unit)
+fun TabBar(items: List<TabItem>, selected: Int, onSelect: (Int) -> Unit, modifier: Modifier = Modifier, action: (@Ui () -> Unit)? = null, navigationBarInsets: Boolean = true)
+fun Toolbar(modifier: Modifier = Modifier, content: @Ui () -> Unit)
+fun ToolbarButton(onClick: () -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true, interaction: Interaction = Interaction(), content: @Ui () -> Unit)
+fun ToolbarTitle(text: String, modifier: Modifier = Modifier)
+fun ListGroup(modifier: Modifier = Modifier, header: String? = null, footer: String? = null, content: @Ui () -> Unit)
+fun ListRow(title: String, modifier: Modifier = Modifier, subtitle: String? = null, onClick: (() -> Unit)? = null, leading: (@Ui () -> Unit)? = null, trailing: (@Ui () -> Unit)? = null, divider: Boolean = true)
+fun IconTile(icon: Symbol, color: Int)
+fun Card(modifier: Modifier = Modifier, content: @Ui () -> Unit)
+fun CardTitle(text: String)
+fun CardDescription(text: String)
+fun Badge(text: String, variant: BadgeVariant = BadgeVariant.Default, modifier: Modifier = Modifier)
+fun Switch(checked: Boolean, onCheckedChange: (Boolean) -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true, tint: Int? = null, interaction: Interaction = Interaction())
+fun SegmentedControl(options: List<String>, selected: Int, onSelect: (Int) -> Unit, modifier: Modifier = Modifier)
+fun Slider(value: Float, onValueChange: (Float) -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true, valueRange: ClosedFloatingPointRange<Float> = 0f..1f, steps: Int = 0, onValueChangeFinished: (() -> Unit)? = null, interaction: Interaction = Interaction(), leading: (@Ui () -> Unit)? = null, trailing: (@Ui () -> Unit)? = null)
+fun RangeSlider(value: ClosedFloatingPointRange<Float>, onValueChange: (ClosedFloatingPointRange<Float>) -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true, valueRange: ClosedFloatingPointRange<Float> = 0f..1f, steps: Int = 0, onValueChangeFinished: (() -> Unit)? = null, startInteraction: Interaction = Interaction(), endInteraction: Interaction = Interaction(), leading: (@Ui () -> Unit)? = null, trailing: (@Ui () -> Unit)? = null, startContentDescription: String? = "Range start", endContentDescription: String? = "Range end")
+fun Stepper(value: Int, onValueChange: (Int) -> Unit, range: IntRange = 0..100, step: Int = 1, modifier: Modifier = Modifier, enabled: Boolean = true, interaction: Interaction = Interaction())
+fun ProgressBar(progress: () -> Float, modifier: Modifier = Modifier, color: Int = Unspecified, trackColor: Int = Unspecified)
+fun ProgressBar(modifier: Modifier = Modifier, color: Int = Unspecified, trackColor: Int = Unspecified)
+fun ActivityIndicator(modifier: Modifier = Modifier, size: Dp = 20.dp, color: Int = Unspecified)
+fun Checkbox(checked: Boolean, onCheckedChange: (Boolean) -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true, label: String? = null, interaction: Interaction = Interaction())
+fun RadioGroup(modifier: Modifier = Modifier, content: @Ui () -> Unit)
+fun RadioItem(selected: Boolean, onClick: () -> Unit, label: String? = null, modifier: Modifier = Modifier, enabled: Boolean = true, interaction: Interaction = Interaction())
+fun Empty(icon: Symbol, title: String, description: String, modifier: Modifier = Modifier, actions: @Ui () -> Unit = {})
+fun Input(state: TextState, modifier: Modifier = Modifier, placeholder: String? = null, enabled: Boolean = true, error: String? = null, leading: (@Ui () -> Unit)? = null, trailing: (@Ui () -> Unit)? = null, keyboardOptions: KeyboardOptions = KeyboardOptions(), onImeAction: ((ImeAction) -> Boolean)? = null, outputTransformation: OutputTransformation? = null, interaction: Interaction = Interaction())
+fun Input(value: Signal<String>, modifier: Modifier = Modifier, placeholder: String? = null, enabled: Boolean = true, error: String? = null, leading: (@Ui () -> Unit)? = null, trailing: (@Ui () -> Unit)? = null, keyboardOptions: KeyboardOptions = KeyboardOptions(), onImeAction: ((ImeAction) -> Boolean)? = null, outputTransformation: OutputTransformation? = null, interaction: Interaction = Interaction())
+fun TextArea(state: TextState, modifier: Modifier = Modifier, placeholder: String? = null, minLines: Int = 3, maxLines: Int = 6, enabled: Boolean = true, error: String? = null, keyboardOptions: KeyboardOptions = KeyboardOptions(), onImeAction: ((ImeAction) -> Boolean)? = null, interaction: Interaction = Interaction())
+fun TextArea(value: Signal<String>, modifier: Modifier = Modifier, placeholder: String? = null, minLines: Int = 3, maxLines: Int = 6, enabled: Boolean = true, error: String? = null, keyboardOptions: KeyboardOptions = KeyboardOptions(), onImeAction: ((ImeAction) -> Boolean)? = null, interaction: Interaction = Interaction())
+fun ListTextField(label: String, state: TextState, modifier: Modifier = Modifier, placeholder: String? = null, labelWidth: Dp = 96.dp, enabled: Boolean = true, trailing: (@Ui () -> Unit)? = null, divider: Boolean = true, keyboardOptions: KeyboardOptions = KeyboardOptions(), onImeAction: ((ImeAction) -> Boolean)? = null, outputTransformation: OutputTransformation? = null, interaction: Interaction = Interaction())
+fun ListTextField(label: String, value: Signal<String>, modifier: Modifier = Modifier, placeholder: String? = null, labelWidth: Dp = 96.dp, enabled: Boolean = true, trailing: (@Ui () -> Unit)? = null, divider: Boolean = true, keyboardOptions: KeyboardOptions = KeyboardOptions(), onImeAction: ((ImeAction) -> Boolean)? = null, outputTransformation: OutputTransformation? = null, interaction: Interaction = Interaction())
+fun SearchField(state: TextState, modifier: Modifier = Modifier, placeholder: String = "Search", enabled: Boolean = true, expandFrom: Any? = null, expanded: Signal<Boolean>? = null, cancelLabel: String = "Cancel", onCancel: (() -> Unit)? = null, keyboardOptions: KeyboardOptions = KeyboardOptions(imeAction = ImeAction.Search), onImeAction: ((ImeAction) -> Boolean)? = null, interaction: Interaction = Interaction())
+fun SearchField(value: Signal<String>, modifier: Modifier = Modifier, placeholder: String = "Search", enabled: Boolean = true, expandFrom: Any? = null, expanded: Signal<Boolean>? = null, cancelLabel: String = "Cancel", onCancel: (() -> Unit)? = null, keyboardOptions: KeyboardOptions = KeyboardOptions(imeAction = ImeAction.Search), onImeAction: ((ImeAction) -> Boolean)? = null, interaction: Interaction = Interaction())
+fun OtpInput(length: Int, value: Signal<String>, modifier: Modifier = Modifier, enabled: Boolean = true, error: String? = null, separatorAfter: Int = 0, separator: (@Ui () -> Unit)? = null, digitsOnly: Boolean = true, keyboardOptions: KeyboardOptions = KeyboardOptions(…), onImeAction: ((ImeAction) -> Boolean)? = null, onComplete: ((String) -> Unit)? = null, interaction: Interaction = Interaction())
+fun OtpInput(state: TextState, length: Int = 6, modifier: Modifier = Modifier, enabled: Boolean = true, error: String? = null, separatorAfter: Int = 0, separator: (@Ui () -> Unit)? = null, digitsOnly: Boolean = true, keyboardOptions: KeyboardOptions = KeyboardOptions(…), onImeAction: ((ImeAction) -> Boolean)? = null, onComplete: ((String) -> Unit)? = null, interaction: Interaction = Interaction())
+fun SwipeToDismissRow(state: SwipeToDismissState = SwipeToDismissState(), modifier: Modifier = Modifier, enableDismissFromStartToEnd: Boolean = true, enableDismissFromEndToStart: Boolean = true, dismissLabel: String = "Dismiss", onDismissed: ((SwipeToDismissValue) -> Unit)? = null, startBackground: (@Ui (SwipeToDismissState) -> Unit)? = null, endBackground: (@Ui (SwipeToDismissState) -> Unit)? = null, content: @Ui () -> Unit)
+fun PullToRefreshBox(isRefreshing: Boolean, onRefresh: () -> Unit, modifier: Modifier = Modifier, state: PullToRefreshState = PullToRefreshState(), threshold: Dp = 80.dp, content: @Ui () -> Unit)
+fun LensScaffold(modifier: Modifier = Modifier, topBar: @Ui () -> Unit = {}, bottomBar: @Ui () -> Unit = {}, content: @Ui (padding: PaddingValues) -> Unit)
+fun NavigationBar(title: String, modifier: Modifier = Modifier, largeTitle: Boolean = true, leading: (@Ui () -> Unit)? = null, trailing: (@Ui () -> Unit)? = null, scrollBehavior: ScrollBehavior = Collapsible())
+fun Sheet(state: SheetState, onDismissRequest: () -> Unit = { state.hide() }, showGrabber: Boolean = true, content: @Ui () -> Unit)
+fun Menu(open: Boolean, anchor: AnchorRef, onDismissRequest: () -> Unit, alignment: PopupAlignment = PopupAlignment.End, content: @Ui () -> Unit)
+fun MenuItem(text: String, onClick: () -> Unit, icon: Symbol? = null, destructive: Boolean = false, modifier: Modifier = Modifier, enabled: Boolean = true, interaction: Interaction = Interaction())
+fun MenuDivider()
+fun AlertDialog(open: Boolean, onDismissRequest: () -> Unit, title: String, message: String, confirm: String, onConfirm: () -> Unit, dismiss: String? = "Cancel", destructive: Boolean = false)
+fun Balloon(state: BalloonState, anchor: AnchorRef, side: PopupSide = PopupSide.Above, glass: Boolean = true, duration: kotlin.time.Duration? = null, content: @Ui () -> Unit)
+fun Popover(expanded: Boolean, onDismissRequest: () -> Unit, anchor: AnchorRef, modifier: Modifier = Modifier, side: PopupSide = PopupSide.Below, alignment: PopupAlignment = PopupAlignment.Center, gap: Dp = 4.dp, arrow: Boolean = true, content: @Ui () -> Unit)
+fun Skeleton(modifier: Modifier = Modifier, shape: Shape = RoundedCornerShape(LensRadius.sm), color: Int = Unspecified)
+fun Tabs(state: SelectionGroupState<String>, modifier: Modifier = Modifier, onValueChange: ((String) -> Unit)? = null, content: @Ui () -> Unit)
+fun Tabs(defaultValue: String, modifier: Modifier = Modifier, onValueChange: ((String) -> Unit)? = null, content: @Ui () -> Unit)
+fun TabList(modifier: Modifier = Modifier, glassIndicator: Boolean = true, content: @Ui () -> Unit)
+fun TabTrigger(value: String, modifier: Modifier = Modifier, enabled: Boolean = true, interaction: Interaction = Interaction(), content: @Ui () -> Unit)
+fun TabTrigger(value: String, label: String, modifier: Modifier = Modifier, enabled: Boolean = true, interaction: Interaction = Interaction())
+fun TabContent(value: String, modifier: Modifier = Modifier, content: @Ui () -> Unit)
+fun LensTheme(dark: Boolean = systemDarkTheme().value, accent: Int = LensColors.Blue, typography: LensTypography = LensTypography(), glass: LensGlassAppearance = LensGlassAppearance.Liquid, content: @Ui () -> Unit)
+fun Toaster(state: ToasterState, position: ToastPosition = ToastPosition.Bottom, modifier: Modifier = Modifier)
+```
+<!-- lens-signatures:end -->
 
 ---
 

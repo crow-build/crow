@@ -647,6 +647,7 @@ public final class crow/ui/ComponentsKt {
 	public static final fun getLocalContentColor ()Lcrow/signals/Context;
 	public static final fun getLocalTextSelectionColors ()Lcrow/signals/Context;
 	public static final fun getLocalTextStyle ()Lcrow/signals/Context;
+	public static final fun getSp (D)F
 	public static final fun getSp (F)F
 	public static final fun getSp (I)F
 	public static final fun layoutDirection (Lcrow/runtime/UiScope;)Lcrow/signals/Read;
@@ -1723,6 +1724,7 @@ public final class crow/ui/ModifierKt {
 	public static final fun fuseWrapContentWidth (Lcrow/ui/node/LNode;Lcrow/ui/UiEnv;Lcrow/ui/Alignment$Horizontal;Z)V
 	public static synthetic fun fuseWrapContentWidth$default (Lcrow/ui/node/LNode;Lcrow/ui/UiEnv;Lcrow/ui/Alignment$Horizontal;ZILjava/lang/Object;)V
 	public static final fun getCircleShape ()Lcrow/ui/Shape;
+	public static final fun getDp (D)F
 	public static final fun getDp (F)F
 	public static final fun getDp (I)F
 	public static final fun getRectangleShape ()Lcrow/ui/Shape;
@@ -2204,6 +2206,20 @@ public final class crow/ui/ResolvedPlacement {
 	public final fun getY ()I
 	public fun hashCode ()I
 	public fun toString ()Ljava/lang/String;
+}
+
+public final class crow/ui/Role {
+	public static final field Button I
+	public static final field Checkbox I
+	public static final field INSTANCE Lcrow/ui/Role;
+	public static final field Link I
+	public static final field None I
+	public static final field ProgressIndicator I
+	public static final field RadioButton I
+	public static final field RadioGroup I
+	public static final field Slider I
+	public static final field Switch I
+	public static final field Tab I
 }
 
 public final class crow/ui/ScaffoldKt {

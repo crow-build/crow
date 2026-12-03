@@ -13,7 +13,6 @@ import crow.style.Interaction
 import crow.style.Style
 import crow.style.contentColor
 import crow.style.style
-import crow.ui.node.LNode
 
 // --- Headless SwipeToDismiss / Swipe Actions ------------------------------------------------
 
@@ -257,7 +256,7 @@ public class SelectionGroupState<T>(
  * filter chips, or radio rows).
  *
  * Automatically binds [Interaction.SELECTED], [LocalContentColor], [LocalTextStyle],
- * [LocalIndication], and TalkBack selection semantics ([role], defaulting to [LNode.ROLE_TAB]).
+ * [LocalIndication], and TalkBack selection semantics ([role], defaulting to [Role.Tab]).
  */
 @Ui
 public fun <T> SelectableItemBase(
@@ -267,7 +266,7 @@ public fun <T> SelectableItemBase(
     @Once style: Style = Style.None,
     enabled: Boolean = true,
     @Once interaction: Interaction = Interaction(),
-    @Once role: Int = LNode.ROLE_TAB,
+    @Once role: Int = Role.Tab,
     @Once onSelect: ((T) -> Unit)? = null,
     content: @Ui () -> Unit,
 ) {
