@@ -474,6 +474,7 @@ public class ReactiveStore(
     private val raw = LinkedHashMap<String, String>()
     private val stateSignals = HashMap<String, BoundSignal<*>>()
     private val collections = HashMap<String, StoreCollection<*>>()
+    private val migrations: List<StoreMigration> = migrations.toList()
 
     private var txDepth: Int = 0
     private val stagedPuts = LinkedHashMap<String, String>()
@@ -592,6 +593,38 @@ public class ReactiveStore(
     }
 
     internal fun rawGet(key: String): String? = raw[key]
+
+    internal fun exportRawSnapshot(): Map<String, String> = LinkedHashMap(raw)
+
+    internal fun importRawSnapshot(snapshot: Map<String, String>) {
+        val candidate = LinkedHashMap(snapshot)
+        val importedVersion = candidate[VERSION_KEY]?.toIntOrNull() ?: 0
+        if (importedVersion > schemaVersion) {
+            throw StoreArchiveException(
+                "Cannot import store snapshot with schema v$importedVersion into v$schemaVersion store"
+            )
+        }
+        if (importedVersion < schemaVersion && candidate.isNotEmpty()) {
+            var current = importedVersion
+            while (current < schemaVersion) {
+                val step =
+                    migrations
+                        .filter { it.fromVersion == current && it.toVersion <= schemaVersion }
+                        .maxByOrNull { it.toVersion } ?: break
+                step.migrate(candidate)
+                current = step.toVersion
+            }
+        }
+        candidate[VERSION_KEY] = schemaVersion.toString()
+        val toRemove = raw.keys.filterNot { it in candidate }.toSet()
+        transaction {
+            for (bound in stateSignals.values) recordSignalUndo(bound)
+            for (col in collections.values) recordCollectionUndo(col)
+            stageRawBatch(candidate, toRemove)
+            for (bound in stateSignals.values) bound.reloadFromRaw()
+            for (col in collections.values) col.reloadFromRaw()
+        }
+    }
 
     internal fun recordCollectionUndo(col: StoreCollection<*>) {
         if (txDepth > 0) txUndoCollections += col

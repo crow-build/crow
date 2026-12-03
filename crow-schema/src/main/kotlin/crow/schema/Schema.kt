@@ -27,6 +27,20 @@ public data class ValidationIssue(
             }
         }
 
+    /**
+     * JSONPath-style formatted path starting with `$` (for example `"$.steps[1].args"`,
+     * `"$[0]"`, or `"$"` for root-level issues), useful for surfacing errors back to LLMs.
+     */
+    public val jsonPath: String
+        get() {
+            val p = pathString
+            return when {
+                p.isEmpty() -> "$"
+                p.startsWith("[") -> "$$p"
+                else -> "$.$p"
+            }
+        }
+
     /** Returns a copy with [segment] prepended to [path]. */
     public fun prependPath(segment: String): ValidationIssue = copy(path = listOf(segment) + path)
 }
@@ -67,6 +81,16 @@ public sealed interface ParseResult<out T> {
             is Success -> Success(transform(value))
             is Failure -> this
         }
+
+    /**
+     * Formats all validation issues as newline-separated `"<jsonPath>: <message>"` lines suitable
+     * for returning directly to an LLM or logging, or returns `null` when [isSuccess] is `true`.
+     */
+    public fun formatErrors(): String? =
+        when (this) {
+            is Success -> null
+            is Failure -> issues.joinToString("\n") { "${it.jsonPath}: ${it.message}" }
+        }
 }
 
 /** Exception thrown by [Schema.parse] when validation fails. */
@@ -96,6 +120,49 @@ public abstract class Schema<T> {
      */
     public fun parse(input: T): T = safeParse(input).getOrThrow()
 
+    /**
+     * Parses untrusted RFC 8259 [json] text and validates/decodes it against this schema.
+     *
+     * Never throws on malformed, adversarial, or schema-violating JSON input; every syntax error,
+     * depth violation, type mismatch, unknown key, and constraint failure is returned as
+     * [ParseResult.Failure] with actionable paths and messages.
+     *
+     * @throws IllegalStateException if an object schema in the tree does not declare
+     *   `construct { ... }`.
+     */
+    public fun safeParseJson(
+        json: String,
+        options: JsonParseOptions = JsonParseOptions(),
+    ): ParseResult<T> =
+        when (val parsed = JsonParser.parse(json, options)) {
+            is ParseResult.Failure -> parsed
+            is ParseResult.Success -> decodeJson(parsed.value, options)
+        }
+
+    /**
+     * Parses untrusted RFC 8259 [json] text and validates/decodes it against this schema, throwing
+     * [SchemaValidationException] on failure.
+     */
+    public fun parseJson(
+        json: String,
+        options: JsonParseOptions = JsonParseOptions(),
+    ): T = safeParseJson(json, options).getOrThrow()
+
+    /** Validates and decodes a pre-parsed [JsonValue] against this schema. */
+    public fun safeParseJson(
+        value: JsonValue,
+        options: JsonParseOptions = JsonParseOptions(),
+    ): ParseResult<T> = decodeJson(value, options)
+
+    /**
+     * Validates and decodes a pre-parsed [JsonValue] against this schema, throwing
+     * [SchemaValidationException] on failure.
+     */
+    public fun parseJson(
+        value: JsonValue,
+        options: JsonParseOptions = JsonParseOptions(),
+    ): T = safeParseJson(value, options).getOrThrow()
+
     /** Attaches human-readable documentation emitted as `"description"` in [toJsonSchema]. */
     public fun describe(description: String): Schema<T> = DescribedSchema(this, description)
 
@@ -107,6 +174,18 @@ public abstract class Schema<T> {
     ): Schema<T> = RefinedSchema(this, code, message, predicate)
 
     /**
+     * Returns a schema that applies [transform] to validated values (for example canonicalizing
+     * text or clamping derived structures).
+     */
+    public fun transform(transform: (T) -> T): Schema<T> = TransformSchema(this, transform)
+
+    /**
+     * Wraps this schema with a [defaultValue] used when an object field is omitted during JSON
+     * decoding.
+     */
+    public fun default(defaultValue: T): Schema<T> = DefaultSchema(this, defaultValue)
+
+    /**
      * Returns a schema accepting `null` (which passes through as `Success(null)`) or a valid [T].
      */
     public fun nullable(): Schema<T?> = NullableSchema(this)
@@ -114,10 +193,26 @@ public abstract class Schema<T> {
     /** Exports this schema as a JSON Schema Draft 2020-12 document string. */
     public fun toJsonSchema(): String {
         val body = renderJsonSchemaBody()
-        return """{"${'$'}schema":"https://json-schema.org/draft/2020-12/schema",$body}"""
+        return if (body.isEmpty()) {
+            """{"${'$'}schema":"https://json-schema.org/draft/2020-12/schema"}"""
+        } else {
+            """{"${'$'}schema":"https://json-schema.org/draft/2020-12/schema",$body}"""
+        }
     }
 
     internal abstract fun renderJsonSchemaBody(): String
+
+    internal abstract fun decodeJson(
+        value: JsonValue,
+        options: JsonParseOptions,
+        ignoredObjectKey: String? = null,
+    ): ParseResult<T>
+
+    internal open fun expectedTypeDescription(): String = "value"
+
+    internal open fun defaultValueOrNull(): DefaultValueBox<T>? = null
+
+    internal open fun acceptsNull(): Boolean = false
 
     /** Encodes a validated [value] into a `SavedCodec`-compatible payload (no reflection). */
     internal open fun encodeSavable(value: T): Any? = parse(value)
@@ -126,6 +221,8 @@ public abstract class Schema<T> {
     @Suppress("UNCHECKED_CAST") // Callers only restore payloads previously encoded by this schema.
     internal open fun decodeSavable(raw: Any?): T = parse(raw as T)
 }
+
+internal class DefaultValueBox<out T>(val value: T)
 
 /**
  * A schema that coerces an input of type [I] (such as a user-typed form `String`) into a validated
@@ -159,8 +256,23 @@ private class DescribedSchema<T>(
 ) : Schema<T>() {
     override fun safeParse(input: T): ParseResult<T> = inner.safeParse(input)
 
-    override fun renderJsonSchemaBody(): String =
-        "${inner.renderJsonSchemaBody()},\"description\":${jsonString(desc)}"
+    override fun renderJsonSchemaBody(): String {
+        val base = inner.renderJsonSchemaBody()
+        return if (base.isEmpty()) "\"description\":${jsonString(desc)}"
+        else "$base,\"description\":${jsonString(desc)}"
+    }
+
+    override fun decodeJson(
+        value: JsonValue,
+        options: JsonParseOptions,
+        ignoredObjectKey: String?,
+    ): ParseResult<T> = inner.decodeJson(value, options, ignoredObjectKey)
+
+    override fun expectedTypeDescription(): String = inner.expectedTypeDescription()
+
+    override fun defaultValueOrNull(): DefaultValueBox<T>? = inner.defaultValueOrNull()
+
+    override fun acceptsNull(): Boolean = inner.acceptsNull()
 
     override fun encodeSavable(value: T): Any? = inner.encodeSavable(value)
 
@@ -183,9 +295,82 @@ private class RefinedSchema<T>(
 
     override fun renderJsonSchemaBody(): String = inner.renderJsonSchemaBody()
 
+    override fun decodeJson(
+        value: JsonValue,
+        options: JsonParseOptions,
+        ignoredObjectKey: String?,
+    ): ParseResult<T> {
+        val res = inner.decodeJson(value, options, ignoredObjectKey)
+        if (res is ParseResult.Failure) return res
+        val v = (res as ParseResult.Success).value
+        return if (predicate(v)) res
+        else ParseResult.Failure(listOf(ValidationIssue(code = code, message = message)))
+    }
+
+    override fun expectedTypeDescription(): String = inner.expectedTypeDescription()
+
+    override fun defaultValueOrNull(): DefaultValueBox<T>? = inner.defaultValueOrNull()
+
+    override fun acceptsNull(): Boolean = inner.acceptsNull()
+
     override fun encodeSavable(value: T): Any? = inner.encodeSavable(parse(value))
 
     override fun decodeSavable(raw: Any?): T = parse(inner.decodeSavable(raw))
+}
+
+private class TransformSchema<T>(
+    private val inner: Schema<T>,
+    private val fn: (T) -> T,
+) : Schema<T>() {
+    override fun safeParse(input: T): ParseResult<T> = inner.safeParse(input).map(fn)
+
+    override fun renderJsonSchemaBody(): String = inner.renderJsonSchemaBody()
+
+    override fun decodeJson(
+        value: JsonValue,
+        options: JsonParseOptions,
+        ignoredObjectKey: String?,
+    ): ParseResult<T> = inner.decodeJson(value, options, ignoredObjectKey).map(fn)
+
+    override fun expectedTypeDescription(): String = inner.expectedTypeDescription()
+
+    override fun defaultValueOrNull(): DefaultValueBox<T>? = inner.defaultValueOrNull()
+
+    override fun acceptsNull(): Boolean = inner.acceptsNull()
+
+    override fun encodeSavable(value: T): Any? = inner.encodeSavable(parse(value))
+
+    override fun decodeSavable(raw: Any?): T = fn(inner.decodeSavable(raw))
+}
+
+private class DefaultSchema<T>(
+    private val inner: Schema<T>,
+    private val defaultValue: T,
+) : Schema<T>() {
+    override fun safeParse(input: T): ParseResult<T> = inner.safeParse(input)
+
+    override fun renderJsonSchemaBody(): String {
+        val base = inner.renderJsonSchemaBody()
+        val encodedDefault = encodeJsonDefault(defaultValue) ?: return base
+        return if (base.isEmpty()) "\"default\":$encodedDefault"
+        else "$base,\"default\":$encodedDefault"
+    }
+
+    override fun decodeJson(
+        value: JsonValue,
+        options: JsonParseOptions,
+        ignoredObjectKey: String?,
+    ): ParseResult<T> = inner.decodeJson(value, options, ignoredObjectKey)
+
+    override fun expectedTypeDescription(): String = inner.expectedTypeDescription()
+
+    override fun defaultValueOrNull(): DefaultValueBox<T> = DefaultValueBox(defaultValue)
+
+    override fun acceptsNull(): Boolean = inner.acceptsNull()
+
+    override fun encodeSavable(value: T): Any? = inner.encodeSavable(value)
+
+    override fun decodeSavable(raw: Any?): T = inner.decodeSavable(raw)
 }
 
 private class NullableSchema<T>(private val inner: Schema<T>) : Schema<T?>() {
@@ -196,6 +381,19 @@ private class NullableSchema<T>(private val inner: Schema<T>) : Schema<T?>() {
 
     override fun renderJsonSchemaBody(): String =
         """"anyOf":[{${inner.renderJsonSchemaBody()}},{"type":"null"}]"""
+
+    override fun decodeJson(
+        value: JsonValue,
+        options: JsonParseOptions,
+        ignoredObjectKey: String?,
+    ): ParseResult<T?> {
+        if (value is JsonValue.Null) return ParseResult.Success(null)
+        return inner.decodeJson(value, options, ignoredObjectKey)
+    }
+
+    override fun expectedTypeDescription(): String = "${inner.expectedTypeDescription()} or null"
+
+    override fun acceptsNull(): Boolean = true
 
     override fun encodeSavable(value: T?): Any? =
         if (value == null) null else inner.encodeSavable(value)
@@ -321,6 +519,28 @@ internal constructor(
         }
     }
 
+    override fun expectedTypeDescription(): String =
+        if (allowedValues != null) "string (one of: ${allowedValues.joinToString()})" else "string"
+
+    override fun decodeJson(
+        value: JsonValue,
+        options: JsonParseOptions,
+        ignoredObjectKey: String?,
+    ): ParseResult<String> {
+        if (value !is JsonValue.Str) {
+            return ParseResult.Failure(
+                listOf(
+                    ValidationIssue(
+                        code = "invalid_type",
+                        message =
+                            "Expected ${expectedTypeDescription()}, got ${describeJsonValue(value)}",
+                    )
+                )
+            )
+        }
+        return safeParse(value.value)
+    }
+
     private fun copyWith(
         transform: ((String) -> String)? = null,
         rule: StringRule? = null,
@@ -412,6 +632,54 @@ internal constructor(
         if (minimum != null) append(",\"minimum\":$minimum")
         if (maximum != null) append(",\"maximum\":$maximum")
     }
+
+    override fun expectedTypeDescription(): String =
+        when {
+            minimum != null && maximum != null -> "integer ($minimum..$maximum)"
+            minimum != null -> "integer (>= $minimum)"
+            maximum != null -> "integer (<= $maximum)"
+            else -> "integer"
+        }
+
+    override fun decodeJson(
+        value: JsonValue,
+        options: JsonParseOptions,
+        ignoredObjectKey: String?,
+    ): ParseResult<Int> {
+        if (value !is JsonValue.Number) {
+            return ParseResult.Failure(
+                listOf(
+                    ValidationIssue(
+                        code = "invalid_type",
+                        message = "Expected ${expectedTypeDescription()}, got ${describeJsonValue(value)}",
+                    )
+                )
+            )
+        }
+        if (!value.isExactInteger()) {
+            return ParseResult.Failure(
+                listOf(
+                    ValidationIssue(
+                        code = "invalid_type",
+                        message =
+                            "Expected integer (whole number), got ${describeJsonValue(value)}",
+                    )
+                )
+            )
+        }
+        val parsed =
+            value.asIntOrNull()
+                ?: return ParseResult.Failure(
+                    listOf(
+                        ValidationIssue(
+                            code = "out_of_range",
+                            message =
+                                "Expected 32-bit integer (${Int.MIN_VALUE}..${Int.MAX_VALUE}), got ${value.raw}",
+                        )
+                    )
+                )
+        return safeParse(parsed)
+    }
 }
 
 /** Fluent validation schema for [Long] values. */
@@ -457,6 +725,54 @@ internal constructor(
         append("\"type\":\"integer\"")
         if (minimum != null) append(",\"minimum\":$minimum")
         if (maximum != null) append(",\"maximum\":$maximum")
+    }
+
+    override fun expectedTypeDescription(): String =
+        when {
+            minimum != null && maximum != null -> "integer ($minimum..$maximum)"
+            minimum != null -> "integer (>= $minimum)"
+            maximum != null -> "integer (<= $maximum)"
+            else -> "integer"
+        }
+
+    override fun decodeJson(
+        value: JsonValue,
+        options: JsonParseOptions,
+        ignoredObjectKey: String?,
+    ): ParseResult<Long> {
+        if (value !is JsonValue.Number) {
+            return ParseResult.Failure(
+                listOf(
+                    ValidationIssue(
+                        code = "invalid_type",
+                        message = "Expected ${expectedTypeDescription()}, got ${describeJsonValue(value)}",
+                    )
+                )
+            )
+        }
+        if (!value.isExactInteger()) {
+            return ParseResult.Failure(
+                listOf(
+                    ValidationIssue(
+                        code = "invalid_type",
+                        message =
+                            "Expected integer (whole number), got ${describeJsonValue(value)}",
+                    )
+                )
+            )
+        }
+        val parsed =
+            value.asLongOrNull()
+                ?: return ParseResult.Failure(
+                    listOf(
+                        ValidationIssue(
+                            code = "out_of_range",
+                            message =
+                                "Expected 64-bit integer (${Long.MIN_VALUE}..${Long.MAX_VALUE}), got ${value.raw}",
+                        )
+                    )
+                )
+        return safeParse(parsed)
     }
 }
 
@@ -510,6 +826,42 @@ internal constructor(
         if (minimum != null) append(",\"minimum\":$minimum")
         if (maximum != null) append(",\"maximum\":$maximum")
     }
+
+    override fun expectedTypeDescription(): String =
+        when {
+            minimum != null && maximum != null -> "number ($minimum..$maximum)"
+            minimum != null -> "number (>= $minimum)"
+            maximum != null -> "number (<= $maximum)"
+            else -> "number"
+        }
+
+    override fun decodeJson(
+        value: JsonValue,
+        options: JsonParseOptions,
+        ignoredObjectKey: String?,
+    ): ParseResult<Double> {
+        if (value !is JsonValue.Number) {
+            return ParseResult.Failure(
+                listOf(
+                    ValidationIssue(
+                        code = "invalid_type",
+                        message = "Expected ${expectedTypeDescription()}, got ${describeJsonValue(value)}",
+                    )
+                )
+            )
+        }
+        val parsed =
+            value.asDoubleOrNull()
+                ?: return ParseResult.Failure(
+                    listOf(
+                        ValidationIssue(
+                            code = "invalid_number",
+                            message = "Expected finite number, got ${value.raw}",
+                        )
+                    )
+                )
+        return safeParse(parsed)
+    }
 }
 
 /** Validation schema for [Boolean] values, optionally requiring `true` (e.g. terms acceptance). */
@@ -529,6 +881,26 @@ public class BooleanSchema internal constructor(private val requireTrueMessage: 
     }
 
     override fun renderJsonSchemaBody(): String = "\"type\":\"boolean\""
+
+    override fun expectedTypeDescription(): String = "boolean"
+
+    override fun decodeJson(
+        value: JsonValue,
+        options: JsonParseOptions,
+        ignoredObjectKey: String?,
+    ): ParseResult<Boolean> {
+        if (value !is JsonValue.Bool) {
+            return ParseResult.Failure(
+                listOf(
+                    ValidationIssue(
+                        code = "invalid_type",
+                        message = "Expected boolean, got ${describeJsonValue(value)}",
+                    )
+                )
+            )
+        }
+        return safeParse(value.value)
+    }
 }
 
 /** Validation schema for enum values backed by [entries]. */
@@ -546,7 +918,8 @@ public class EnumSchema<E : Enum<E>> internal constructor(private val entries: L
                 listOf(
                     ValidationIssue(
                         code = "invalid_enum",
-                        message = "Expected one of: ${entries.joinToString { it.name }}",
+                        message =
+                            "Invalid value '$name'; expected one of: ${entries.joinToString { it.name }}",
                     )
                 )
             )
@@ -555,6 +928,28 @@ public class EnumSchema<E : Enum<E>> internal constructor(private val entries: L
 
     override fun renderJsonSchemaBody(): String =
         "\"type\":\"string\",\"enum\":[${entries.joinToString(",") { jsonString(it.name) }}]"
+
+    override fun expectedTypeDescription(): String =
+        "enum string (one of: ${entries.joinToString { it.name }})"
+
+    override fun decodeJson(
+        value: JsonValue,
+        options: JsonParseOptions,
+        ignoredObjectKey: String?,
+    ): ParseResult<E> {
+        if (value !is JsonValue.Str) {
+            return ParseResult.Failure(
+                listOf(
+                    ValidationIssue(
+                        code = "invalid_type",
+                        message =
+                            "Expected ${expectedTypeDescription()}, got ${describeJsonValue(value)}",
+                    )
+                )
+            )
+        }
+        return parseName(value.value)
+    }
 
     override fun encodeSavable(value: E): Any = parse(value).name
 
@@ -670,6 +1065,66 @@ internal constructor(
         if (uniqueKey != null) append(",\"uniqueItems\":true")
     }
 
+    override fun expectedTypeDescription(): String = "array of ${element.expectedTypeDescription()}"
+
+    override fun decodeJson(
+        value: JsonValue,
+        options: JsonParseOptions,
+        ignoredObjectKey: String?,
+    ): ParseResult<List<E>> {
+        if (value !is JsonValue.Arr) {
+            return ParseResult.Failure(
+                listOf(
+                    ValidationIssue(
+                        code = "invalid_type",
+                        message = "Expected array, got ${describeJsonValue(value)}",
+                    )
+                )
+            )
+        }
+        val issues = ArrayList<ValidationIssue>()
+        if (minItems != null && value.elements.size < minItems) {
+            issues +=
+                ValidationIssue(
+                    code = "too_small",
+                    message =
+                        "Must contain at least $minItems item(s) (got ${value.elements.size})",
+                )
+        }
+        if (maxItems != null && value.elements.size > maxItems) {
+            issues +=
+                ValidationIssue(
+                    code = "too_big",
+                    message = "Must contain at most $maxItems item(s) (got ${value.elements.size})",
+                )
+        }
+        val normalized = ArrayList<E>(value.elements.size)
+        val seenKeys = if (uniqueKey != null) HashSet<Any?>() else null
+        for ((idx, rawEl) in value.elements.withIndex()) {
+            when (val res = element.decodeJson(rawEl, options)) {
+                is ParseResult.Success -> {
+                    val v = res.value
+                    normalized += v
+                    if (
+                        seenKeys != null && uniqueKey != null && !seenKeys.add(uniqueKey.invoke(v))
+                    ) {
+                        issues +=
+                            ValidationIssue(
+                                path = listOf("[$idx]"),
+                                code = "duplicate",
+                                message = uniqueMessage,
+                            )
+                    }
+                }
+                is ParseResult.Failure -> {
+                    for (issue in res.issues) issues += issue.prependPath("[$idx]")
+                }
+            }
+        }
+        return if (issues.isEmpty()) ParseResult.Success(normalized)
+        else ParseResult.Failure(issues)
+    }
+
     override fun encodeSavable(value: List<E>): Any {
         val valid = parse(value)
         return valid.map { element.encodeSavable(it) }
@@ -771,6 +1226,67 @@ internal constructor(
         if (maxProps != null) append(",\"maxProperties\":$maxProps")
     }
 
+    override fun expectedTypeDescription(): String = "object"
+
+    override fun decodeJson(
+        value: JsonValue,
+        options: JsonParseOptions,
+        ignoredObjectKey: String?,
+    ): ParseResult<Map<String, V>> {
+        if (value !is JsonValue.Obj) {
+            return ParseResult.Failure(
+                listOf(
+                    ValidationIssue(
+                        code = "invalid_type",
+                        message = "Expected object, got ${describeJsonValue(value)}",
+                    )
+                )
+            )
+        }
+        val issues = ArrayList<ValidationIssue>()
+        if (minProps != null && value.fields.size < minProps) {
+            issues +=
+                ValidationIssue(
+                    code = "too_small",
+                    message =
+                        "Must contain at least $minProps property(ies) (got ${value.fields.size})",
+                )
+        }
+        if (maxProps != null && value.fields.size > maxProps) {
+            issues +=
+                ValidationIssue(
+                    code = "too_big",
+                    message =
+                        "Must contain at most $maxProps property(ies) (got ${value.fields.size})",
+                )
+        }
+        val decoded = LinkedHashMap<String, V>(value.fields.size)
+        for ((rawKey, rawVal) in value.fields) {
+            val keyRes = key.safeParse(rawKey)
+            if (keyRes is ParseResult.Failure) {
+                for (issue in keyRes.issues) issues += issue.prependPath(rawKey)
+            }
+            val valRes = this.value.decodeJson(rawVal, options)
+            if (valRes is ParseResult.Failure) {
+                for (issue in valRes.issues) issues += issue.prependPath(rawKey)
+            }
+            if (keyRes is ParseResult.Success && valRes is ParseResult.Success) {
+                val normalizedKey = keyRes.value
+                if (normalizedKey in decoded) {
+                    issues +=
+                        ValidationIssue(
+                            path = listOf(normalizedKey),
+                            code = "duplicate",
+                            message = "Duplicate key '$normalizedKey' after normalization",
+                        )
+                } else {
+                    decoded[normalizedKey] = valRes.value
+                }
+            }
+        }
+        return if (issues.isEmpty()) ParseResult.Success(decoded) else ParseResult.Failure(issues)
+    }
+
     override fun encodeSavable(value: Map<String, V>): Any {
         val valid = parse(value)
         val out = LinkedHashMap<String, Any?>(valid.size)
@@ -865,6 +1381,7 @@ public class ObjectSchemaBuilder<T> internal constructor() {
     private val fields = ArrayList<ObjectFieldSpec<T, *>>()
     private val refinements = ArrayList<ObjectRefinement<T>>()
     private var constructor: ((Map<String, Any?>) -> T)? = null
+    private var allowUnknown: Boolean = false
 
     /** Registers a field named [name] extracted by [getter] and validated by [schema]. */
     public fun <F> field(
@@ -874,6 +1391,14 @@ public class ObjectSchemaBuilder<T> internal constructor() {
         required: Boolean = true,
     ) {
         fields += ObjectFieldSpec(name, getter, schema, required)
+    }
+
+    /**
+     * Controls whether unrecognized JSON object keys are ignored during JSON decoding for this
+     * object schema (default `false`: strict rejection with a list of allowed fields).
+     */
+    public fun allowUnknownFields(allow: Boolean = true) {
+        allowUnknown = allow
     }
 
     /** Adds a cross-field refinement attached to [field] (or root if `null`). */
@@ -894,20 +1419,21 @@ public class ObjectSchemaBuilder<T> internal constructor() {
 
     /**
      * Registers a reflection-free [factory] that reconstructs [T] from decoded field values keyed
-     * by field name, enabling [Schema.toSaver] without a manual `encode`/`decode` pair.
+     * by field name, enabling [Schema.toSaver] and [Schema.safeParseJson] without reflection.
      */
     public fun construct(factory: (Map<String, Any?>) -> T) {
         constructor = factory
     }
 
     internal fun build(): Schema<T> =
-        ObjectSchema(fields.toList(), refinements.toList(), constructor)
+        ObjectSchema(fields.toList(), refinements.toList(), constructor, allowUnknown)
 }
 
 private class ObjectSchema<T>(
     private val fields: List<ObjectFieldSpec<T, *>>,
     private val refinements: List<ObjectRefinement<T>>,
     private val constructor: ((Map<String, Any?>) -> T)?,
+    private val allowUnknown: Boolean = false,
 ) : Schema<T>() {
     override fun safeParse(input: T): ParseResult<T> {
         val issues = ArrayList<ValidationIssue>()
@@ -942,12 +1468,114 @@ private class ObjectSchema<T>(
             }
         )
         append('}')
-        val req = fields.filter { it.required }
+        val req = fields.filter { it.required && it.schema.defaultValueOrNull() == null }
         if (req.isNotEmpty()) {
             append(",\"required\":[")
             append(req.joinToString(",") { jsonString(it.name) })
             append(']')
         }
+    }
+
+    override fun expectedTypeDescription(): String = "object"
+
+    override fun decodeJson(
+        value: JsonValue,
+        options: JsonParseOptions,
+        ignoredObjectKey: String?,
+    ): ParseResult<T> {
+        if (value !is JsonValue.Obj) {
+            return ParseResult.Failure(
+                listOf(
+                    ValidationIssue(
+                        code = "invalid_type",
+                        message = "Expected object, got ${describeJsonValue(value)}",
+                    )
+                )
+            )
+        }
+        val ctor =
+            constructor
+                ?: throw IllegalStateException(
+                    "ObjectSchema requires construct { ... } to decode JSON without reflection"
+                )
+        val issues = ArrayList<ValidationIssue>()
+
+        if (!options.allowUnknownFields && !allowUnknown) {
+            val known = HashSet<String>(fields.size + 1)
+            for (spec in fields) known.add(spec.name)
+            if (ignoredObjectKey != null) known.add(ignoredObjectKey)
+            for (key in value.fields.keys) {
+                if (key !in known) {
+                    val allowedMsg =
+                        if (fields.isEmpty()) "No fields are allowed on this object"
+                        else "Allowed fields: ${fields.joinToString { it.name }}"
+                    issues +=
+                        ValidationIssue(
+                            path = listOf(key),
+                            code = "unrecognized_key",
+                            message = "Unknown field '$key'. $allowedMsg",
+                        )
+                }
+            }
+        }
+
+        val decoded = LinkedHashMap<String, Any?>(fields.size)
+        for (spec in fields) {
+            decodeField(spec, value, options, decoded, issues)
+        }
+        if (issues.isNotEmpty()) return ParseResult.Failure(issues)
+
+        val instance = ctor(decoded)
+        for (ref in refinements) {
+            if (!ref.check(instance)) {
+                issues +=
+                    ValidationIssue(path = ref.fieldPath, code = ref.code, message = ref.message)
+            }
+        }
+        return if (issues.isEmpty()) ParseResult.Success(instance)
+        else ParseResult.Failure(issues)
+    }
+
+    private fun <F> decodeField(
+        spec: ObjectFieldSpec<T, F>,
+        obj: JsonValue.Obj,
+        options: JsonParseOptions,
+        decoded: MutableMap<String, Any?>,
+        issues: MutableList<ValidationIssue>,
+    ) {
+        val rawVal = obj.fields[spec.name]
+        if (rawVal != null) {
+            when (val res = spec.schema.decodeJson(rawVal, options)) {
+                is ParseResult.Success -> decoded[spec.name] = res.value
+                is ParseResult.Failure -> {
+                    for (issue in res.issues) issues += issue.prependPath(spec.name)
+                }
+            }
+            return
+        }
+        val defaultBox = spec.schema.defaultValueOrNull()
+        if (defaultBox != null) {
+            when (val res = spec.schema.safeParse(defaultBox.value)) {
+                is ParseResult.Success -> decoded[spec.name] = res.value
+                is ParseResult.Failure -> {
+                    for (issue in res.issues) issues += issue.prependPath(spec.name)
+                }
+            }
+            return
+        }
+        if (!spec.required) {
+            if (spec.schema.acceptsNull()) {
+                decoded[spec.name] = null
+            }
+            return
+        }
+        issues +=
+            ValidationIssue(
+                path = listOf(spec.name),
+                code = "required",
+                message =
+                    "Missing required field '${spec.name}' (expected ${spec.schema.expectedTypeDescription()})",
+            )
     }
 
     override fun encodeSavable(value: T): Any {
@@ -1014,6 +1642,55 @@ private class DiscriminatedUnionSchema<T, K>(
         append("\"oneOf\":[")
         append(branches.values.joinToString(",") { "{${it.renderJsonSchemaBody()}}" })
         append(']')
+    }
+
+    override fun expectedTypeDescription(): String =
+        "object with '$discriminatorName' in [${branches.keys.joinToString { formatUnionKey(it) }}]"
+
+    override fun decodeJson(
+        value: JsonValue,
+        options: JsonParseOptions,
+        ignoredObjectKey: String?,
+    ): ParseResult<T> {
+        if (value !is JsonValue.Obj) {
+            return ParseResult.Failure(
+                listOf(
+                    ValidationIssue(
+                        code = "invalid_type",
+                        message = "Expected ${expectedTypeDescription()}, got ${describeJsonValue(value)}",
+                    )
+                )
+            )
+        }
+        val discVal = value.fields[discriminatorName]
+        val allowed = branches.keys.joinToString { formatUnionKey(it) }
+        if (discVal == null || discVal is JsonValue.Null) {
+            return ParseResult.Failure(
+                listOf(
+                    ValidationIssue(
+                        path = listOf(discriminatorName),
+                        code = "required",
+                        message =
+                            "Missing required discriminator field '$discriminatorName'; expected one of: $allowed",
+                    )
+                )
+            )
+        }
+        val matched =
+            branches.entries.firstOrNull { (k, _) -> matchesUnionKey(k, discVal) }
+                ?: return ParseResult.Failure(
+                    listOf(
+                        ValidationIssue(
+                            path = listOf(discriminatorName),
+                            code = "invalid_union",
+                            message =
+                                "Unsupported $discriminatorName ${describeJsonValue(discVal)}; expected one of: $allowed",
+                        )
+                    )
+                )
+        @Suppress("UNCHECKED_CAST") // Branch schema produces a subtype of T.
+        val branch = matched.value as Schema<T>
+        return branch.decodeJson(value, options, ignoredObjectKey = discriminatorName)
     }
 
     override fun encodeSavable(value: T): Any {
@@ -1122,6 +1799,41 @@ public object Schemas {
         branches: Map<K, Schema<out T>>,
     ): Schema<T> = DiscriminatedUnionSchema(discriminatorName, discriminatorOf, branches)
 
+    /** Creates a [Schema] that matches only the exact [String] literal [value]. */
+    public fun literal(value: String): Schema<String> =
+        LiteralSchema(
+            expected = value,
+            jsonLiteral = jsonString(value),
+            matchJson = { (it as? JsonValue.Str)?.value == value },
+        )
+
+    /** Creates a [Schema] that matches only the exact [Int] literal [value]. */
+    public fun literal(value: Int): Schema<Int> =
+        LiteralSchema(
+            expected = value,
+            jsonLiteral = value.toString(),
+            matchJson = { (it as? JsonValue.Number)?.asIntOrNull() == value },
+        )
+
+    /** Creates a [Schema] that matches only the exact [Long] literal [value]. */
+    public fun literal(value: Long): Schema<Long> =
+        LiteralSchema(
+            expected = value,
+            jsonLiteral = value.toString(),
+            matchJson = { (it as? JsonValue.Number)?.asLongOrNull() == value },
+        )
+
+    /** Creates a [Schema] that matches only the exact [Boolean] literal [value]. */
+    public fun literal(value: Boolean): Schema<Boolean> =
+        LiteralSchema(
+            expected = value,
+            jsonLiteral = if (value) "true" else "false",
+            matchJson = { (it as? JsonValue.Bool)?.value == value },
+        )
+
+    /** Creates a [Schema] accepting any valid [JsonValue] without restricting its shape. */
+    public fun json(): Schema<JsonValue> = JsonValueSchema
+
     /** Coerces a trimmed numeric [String] into an [Int] validated by [schema]. */
     public fun coerceInt(
         schema: IntSchema = int(),
@@ -1157,18 +1869,107 @@ public object Schemas {
         )
 }
 
-private fun jsonString(value: String): String =
-    buildString(value.length + 2) {
-        append('"')
-        for (ch in value) {
-            when (ch) {
-                '"' -> append("\\\"")
-                '\\' -> append("\\\\")
-                '\n' -> append("\\n")
-                '\r' -> append("\\r")
-                '\t' -> append("\\t")
-                else -> append(ch)
-            }
+private class LiteralSchema<T>(
+    private val expected: T,
+    private val jsonLiteral: String,
+    private val matchJson: (JsonValue) -> Boolean,
+) : Schema<T>() {
+    override fun safeParse(input: T): ParseResult<T> =
+        if (input == expected) {
+            ParseResult.Success(input)
+        } else {
+            ParseResult.Failure(
+                listOf(
+                    ValidationIssue(
+                        code = "invalid_literal",
+                        message = "Expected exact value $jsonLiteral, got $input",
+                    )
+                )
+            )
         }
-        append('"')
+
+    override fun renderJsonSchemaBody(): String = "\"const\":$jsonLiteral"
+
+    override fun expectedTypeDescription(): String = "literal $jsonLiteral"
+
+    override fun decodeJson(
+        value: JsonValue,
+        options: JsonParseOptions,
+        ignoredObjectKey: String?,
+    ): ParseResult<T> =
+        if (matchJson(value)) {
+            ParseResult.Success(expected)
+        } else {
+            ParseResult.Failure(
+                listOf(
+                    ValidationIssue(
+                        code = "invalid_literal",
+                        message =
+                            "Expected exact value $jsonLiteral, got ${describeJsonValue(value)}",
+                    )
+                )
+            )
+        }
+}
+
+private object JsonValueSchema : Schema<JsonValue>() {
+    override fun safeParse(input: JsonValue): ParseResult<JsonValue> = ParseResult.Success(input)
+
+    override fun renderJsonSchemaBody(): String = ""
+
+    override fun expectedTypeDescription(): String = "any JSON value"
+
+    override fun decodeJson(
+        value: JsonValue,
+        options: JsonParseOptions,
+        ignoredObjectKey: String?,
+    ): ParseResult<JsonValue> = ParseResult.Success(value)
+
+    override fun encodeSavable(value: JsonValue): Any = value.toJsonString()
+
+    override fun decodeSavable(raw: Any?): JsonValue {
+        val text =
+            raw as? String
+                ?: throw SchemaValidationException(
+                    listOf(
+                        ValidationIssue(
+                            code = "invalid_type",
+                            message = "Expected JSON String payload",
+                        )
+                    )
+                )
+        return JsonParser.parse(text).getOrThrow()
     }
+}
+
+private fun formatUnionKey(key: Any?): String =
+    when (key) {
+        is String -> jsonString(key)
+        is Enum<*> -> jsonString(key.name)
+        else -> key.toString()
+    }
+
+private fun matchesUnionKey(key: Any?, value: JsonValue): Boolean =
+    when (key) {
+        is String -> value is JsonValue.Str && value.value == key
+        is Enum<*> -> value is JsonValue.Str && value.value == key.name
+        is Int -> value is JsonValue.Number && value.asIntOrNull() == key
+        is Long -> value is JsonValue.Number && value.asLongOrNull() == key
+        is Boolean -> value is JsonValue.Bool && value.value == key
+        else -> false
+    }
+
+private fun encodeJsonDefault(value: Any?): String? =
+    when (value) {
+        null -> "null"
+        is Boolean -> if (value) "true" else "false"
+        is Int -> value.toString()
+        is Long -> value.toString()
+        is Double -> if (value.isFinite()) value.toString() else null
+        is String -> jsonString(value)
+        is Enum<*> -> jsonString(value.name)
+        is JsonValue -> value.toJsonString()
+        else -> null
+    }
+
+private fun jsonString(value: String): String = escapeJsonString(value)
