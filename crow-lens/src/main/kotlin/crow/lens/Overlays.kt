@@ -78,13 +78,13 @@ public fun Menu(
 }
 
 /**
- * A row in a [Menu]: [text], an optional trailing [icon], red when [destructive], built on core's
- * headless [ButtonBase] for press/focus indication, disabled alpha (`0.38f`, dimming both regular
+ * A row in a [Menu]: [label], an optional trailing [icon], red when [destructive], built on core's
+ * unstyled [ButtonBase] for press/focus indication, disabled alpha (`0.38f`, dimming both regular
  * and destructive labels), and TalkBack disabled semantics.
  */
 @Ui
 public fun MenuItem(
-    text: String,
+    label: String,
     @Once onClick: () -> Unit,
     @Once icon: Symbol? = null,
     destructive: Boolean = false,
@@ -110,7 +110,7 @@ public fun MenuItem(
         interaction = interaction,
     ) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Text(text, style = Lens.typography.body, modifier = Modifier.weight(1f))
+            Text(label, style = Lens.typography.body, modifier = Modifier.weight(1f))
             if (icon != null) Icon(icon, size = 22.dp)
         }
     }

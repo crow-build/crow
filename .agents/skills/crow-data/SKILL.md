@@ -9,8 +9,10 @@ description: >-
   Schemas, FormState, FieldState, JSON Schema), crow-inject (@AppGraph, @Inject,
   @Scoped, @Provides, @ContributesBinding, @KeyedScope, @ScopeKey, @InScope,
   StateHolder, CrowGraph, InjectedNavHost, createGraph, InjectHost, ScopeHost,
-  Overrides, CR2001-CR2007), and saved/savedState/Saver. Use whenever
-  fetching network data, persisting local state, validating forms, or wiring DI
+  Overrides, CR2001-CR2007), crow-state (StateMachine statecharts, toMermaid,
+  parallelStateMachine, StateStore, UndoHistory, TimeTravelController, TestMachineClock),
+  and saved/savedState/Saver. Use whenever fetching network data, persisting local
+  state, modeling statecharts or undo/time-travel, validating forms, or wiring DI
   graphs in Crow.
 license: Apache-2.0
 metadata:
@@ -35,6 +37,7 @@ metadata:
 | Durable local documents, preferences, O(1) indexed queries | `ReactiveStore` (`openFileStore` / `InMemoryStoreBackend`), `StoreCollection`, `StoreIndex` | `crow.store` |
 | Type-safe validation, coercion, JSON Schema, reactive forms | `Schemas.*`, `FormState`, `FieldState` | `crow.schema` |
 | Compile-time DI & injected screens (App → Host → Screen / `@KeyedScope`) | `@AppGraph`, `@Inject`, `@Scoped`, `@Provides`, `@ContributesBinding`, `@KeyedScope`, `StateHolder`, `InjectHost`, `ScopeHost`, `Overrides`, `InjectedNavHost` | `crow.inject` |
+| Explicit statecharts, guarded transitions, undo/redo, time-travel | `stateMachine`, `parallelStateMachine`, `toMermaid()`, `StateStore`, `UndoHistory`, `TimeTravelController`, `TestMachineClock` | `crow.state` |
 
 ## Core Patterns at a Glance
 
@@ -110,3 +113,4 @@ val email = form.field("email", "", Schemas.string().trim().email("Enter a valid
 - **Async `resource`, `Loading`/`Errored`, `action`/`optimistic`/`until`, `savedState` & vault, and `crow-query`:** Read [references/async-and-query.md](references/async-and-query.md)
 - **`crow-store` (codecs, transactions, WAL/CRC32, indexes, migrations) and `crow-schema` (validators, forms, JSON Schema):** Read [references/store-and-schema.md](references/store-and-schema.md)
 - **`crow-inject` K2 compiler DI API (`@AppGraph`, `@Inject`, `@Scoped`, `@Provides`, `@ContributesBinding`, `@KeyedScope`, `@ScopeKey`, `@InScope`, `StateHolder`, `ScopeHost`, `Overrides`, `InjectedNavHost`, `CR2001`–`CR2007`):** Read [references/inject.md](references/inject.md)
+- **`crow-state` (hierarchical/parallel `StateMachine` statecharts, `toMermaid()`, `StateStore`, `UndoHistory`, `TimeTravelController`, `TestMachineClock`):** Read [references/state.md](references/state.md)

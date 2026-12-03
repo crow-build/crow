@@ -6,13 +6,17 @@ import crow.signals.setValue
 import crow.signals.signal
 import crow.style.Interaction
 import crow.ui.Column
+import crow.ui.Icon
 import crow.ui.Modifier
 import crow.ui.Text
 import crow.ui.dp
 import crow.ui.node.LNode
 import crow.ui.node.TextNode
 import crow.ui.padding
+import crow.ui.svgSymbol
 import crow.ui.test.headless
+import crow.ui.width
+import kotlin.math.abs
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
@@ -149,6 +153,66 @@ class ButtonsTest {
                 assertEquals(1, tonalClicks)
                 assertEquals(1, outlinedClicks)
                 assertEquals(1, textClicks)
+            }
+    }
+
+    @Test
+    fun allFourButtonsLayOutIconAndLabelInCenteredRowWith8dpGap() {
+        val saveSymbol =
+            svgSymbol("""<svg viewBox="0 0 24 24"><path d="M5 13l4 4L19 7"/></svg>""", "save")
+        val names = listOf("Filled", "Tonal", "Outlined", "TextBtn")
+
+        headless(widthDp = 360, heightDp = 320, density = 1f) {
+                MaterialTheme {
+                    Column(Modifier.padding(16.dp)) {
+                        Button(onClick = {}, modifier = Modifier.width(240.dp)) {
+                            Icon(saveSymbol, size = 18.dp, contentDescription = "Icon-Filled")
+                            Text("Filled")
+                        }
+                        FilledTonalButton(onClick = {}, modifier = Modifier.width(240.dp)) {
+                            Icon(saveSymbol, size = 18.dp, contentDescription = "Icon-Tonal")
+                            Text("Tonal")
+                        }
+                        OutlinedButton(onClick = {}, modifier = Modifier.width(240.dp)) {
+                            Icon(saveSymbol, size = 18.dp, contentDescription = "Icon-Outlined")
+                            Text("Outlined")
+                        }
+                        TextButton(onClick = {}, modifier = Modifier.width(240.dp)) {
+                            Icon(saveSymbol, size = 18.dp, contentDescription = "Icon-TextBtn")
+                            Text("TextBtn")
+                        }
+                    }
+                }
+            }
+            .use { app ->
+                app.settle()
+                val buttons = app.findAll { it.role == LNode.ROLE_BUTTON }
+                assertEquals(names.size, buttons.size)
+                names.forEachIndexed { idx, name ->
+                    val icon = app.find("Icon-$name")
+                    val label = app.find(name)
+                    val button = buttons[idx]
+
+                    val gap = label.left - icon.right
+                    assertTrue(
+                        icon.right < label.left,
+                        "$name: icon (${icon.left}..${icon.right}) overlaps label (${label.left}..${label.right})",
+                    )
+                    assertTrue(abs(gap - 8f) <= 1f, "$name: expected 8 dp gap, got $gap dp")
+                    assertTrue(
+                        abs(icon.centerY - label.centerY) <= 1f,
+                        "$name: icon (${icon.centerY}) and label (${label.centerY}) must be vertically centered",
+                    )
+                    assertTrue(
+                        abs(icon.centerY - button.centerY) <= 1f,
+                        "$name: content centerY (${icon.centerY}) must match button centerY (${button.centerY})",
+                    )
+                    val contentCenterX = (icon.left + label.right) / 2f
+                    assertTrue(
+                        abs(contentCenterX - button.centerX) <= 1f,
+                        "$name: content centerX ($contentCenterX) must match button centerX (${button.centerX})",
+                    )
+                }
             }
     }
 }

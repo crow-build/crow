@@ -44,8 +44,8 @@ fun headless(
 | **Host Events** | `setLifecycle(HostLifecycle)`, `trimMemory(MemoryPressure)`, `setDarkTheme(Boolean)`, `setFontScale(Float)`, `setReducedMotion(Boolean)`, `openDeepLink(uri: String)`, `setPermission(permission, status, onPromptResult = status)` *(each runs `frame(0L)`)* |
 
 - **`Bounds(left, top, right, bottom)`** (in dp): `width`, `height`, `centerX`, `centerY`.
-- **`TestAppHost`:** Also exposes `setDensity(Float)`, `setLayoutDirection(LayoutDirection)`, `setLocaleTag(String)`.
-- **RTL:** `headless(layoutDirection = LayoutDirection.Rtl) { }` mounts right-to-left; `app.setLayoutDirection(dir)` flips host and view together, live. `find()` bounds are layout bounds (no `graphicsLayer` translation): measure translated parts by pixels.
+- **`TestAppHost`:** Also exposes `setDensity(Float)`, `setLayoutDirection(crow.runtime.LayoutDirection)`, `setLocaleTag(String)`.
+- **RTL:** `import crow.runtime.LayoutDirection`; `headless(layoutDirection = LayoutDirection.Rtl) { }` mounts right-to-left; `app.setLayoutDirection(dir)` flips host and view together, live. `find()` bounds are layout bounds (no `graphicsLayer` translation): measure translated parts by pixels.
 - **`TestProcessHost : ProcessHost, AutoCloseable`:** `put(key, value)`, `setDebug(Boolean)`, `setMainProcess(Boolean)`, `setForeground(Boolean)`, `trimMemory(MemoryPressure)`, `close()`. Pass the same `TestProcessHost` to two sequential `headless(processHost = process)` sessions to verify warm Activity recreation preserves process-scoped state!
 - **`TestNavRuntime` (`package crow.runtime`, in `:crow-ui-test`):** Zero-UI pure-JVM navigation flow harness (no `@RunWith(RobolectricTestRunner::class)` needed). Drives `BackStack` (`mountNavHost`), `PanelState` (`mountPanelsHost`), `TabSet` (`mountTabSetHost`), `BackDispatcher` (`back()`, `scrubBack(...)`), `DisplayCorners`, and full `simulateProcessDeath { ... }` save/dispose/restore cycles via `TestNavRuntime().use { rt -> ... }`.
 

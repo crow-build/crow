@@ -6,8 +6,11 @@ import crow.runtime.Ui
 import crow.style.Interaction
 import crow.style.Style
 import crow.style.style
+import crow.ui.Alignment
+import crow.ui.Arrangement
 import crow.ui.ButtonBase
 import crow.ui.Modifier
+import crow.ui.Row
 import crow.ui.dp
 import crow.ui.minimumTouchTarget
 
@@ -81,9 +84,10 @@ public object ButtonDefaults {
 }
 
 /**
- * A Material 3 filled button (Compose's `Button`), built over headless [ButtonBase] with button
- * semantics, keyboard/focus handling, and the active [crow.ui.LocalIndication] ripple. Use for the
- * highest-emphasis primary action on a screen.
+ * A Material 3 filled button (Compose's `Button`), built over unstyled [ButtonBase] with button
+ * semantics, keyboard/focus handling, and the active [crow.ui.LocalIndication] ripple. Content is
+ * laid out in a centered horizontal row with an 8 dp gap per the Material 3 icon-and-label spec.
+ * Use for the highest-emphasis primary action on a screen.
  *
  * Customize appearance by combining with [ButtonDefaults.Filled] (`ButtonDefaults.Filled + style {
  * … }`).
@@ -105,7 +109,9 @@ public fun Button(
     @Once interaction: Interaction = Interaction(),
     content: @Ui () -> Unit,
 ) {
-    ButtonBase(onClick, modifier.minimumTouchTarget(), style, enabled, interaction) { content() }
+    ButtonBase(onClick, modifier.minimumTouchTarget(), style, enabled, interaction) {
+        ButtonContent(content)
+    }
 }
 
 /**
@@ -128,7 +134,9 @@ public fun FilledTonalButton(
     @Once interaction: Interaction = Interaction(),
     content: @Ui () -> Unit,
 ) {
-    ButtonBase(onClick, modifier.minimumTouchTarget(), style, enabled, interaction) { content() }
+    ButtonBase(onClick, modifier.minimumTouchTarget(), style, enabled, interaction) {
+        ButtonContent(content)
+    }
 }
 
 /**
@@ -151,7 +159,9 @@ public fun OutlinedButton(
     @Once interaction: Interaction = Interaction(),
     content: @Ui () -> Unit,
 ) {
-    ButtonBase(onClick, modifier.minimumTouchTarget(), style, enabled, interaction) { content() }
+    ButtonBase(onClick, modifier.minimumTouchTarget(), style, enabled, interaction) {
+        ButtonContent(content)
+    }
 }
 
 /**
@@ -174,5 +184,18 @@ public fun TextButton(
     @Once interaction: Interaction = Interaction(),
     content: @Ui () -> Unit,
 ) {
-    ButtonBase(onClick, modifier.minimumTouchTarget(), style, enabled, interaction) { content() }
+    ButtonBase(onClick, modifier.minimumTouchTarget(), style, enabled, interaction) {
+        ButtonContent(content)
+    }
+}
+
+/** A button's content: icon and label side by side, centered, 8 dp apart (Material 3's spec). */
+@Ui
+private fun ButtonContent(content: @Ui () -> Unit) {
+    Row(
+        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        content()
+    }
 }

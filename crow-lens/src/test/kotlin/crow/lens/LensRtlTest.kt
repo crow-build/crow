@@ -159,7 +159,7 @@ class LensRtlTest {
                 LensTheme {
                     Box(Modifier.fillMaxSize().padding(16.dp)) {
                         SegmentedControl(
-                            options = listOf("One", "Two", "Three"),
+                            items = listOf("One", "Two", "Three"),
                             selected = selected,
                             onSelect = { selected = it },
                             modifier = Modifier.fillMaxWidth(),
@@ -578,7 +578,7 @@ class LensRtlTest {
                             Modifier.fillMaxSize().background(Lens.colors.background).padding(16.dp)
                         ) {
                             SegmentedControl(
-                                options = listOf("Day", "Week", "Month"),
+                                items = listOf("Day", "Week", "Month"),
                                 selected = 0,
                                 onSelect = {},
                                 modifier = Modifier.fillMaxWidth(),

@@ -59,7 +59,7 @@ A file with an `@Ui` function is UI; everything else is state, data or logic.
 
 - Reads: `resource { }` or a `crow-query` query, under `Loading { }` / `Errored { }`. No hand-written `isLoading`/`error` signals.
 - Writes: `action { }` (`isPending`, `error`, rollback, cancelled with its owner).
-- Work that yields no value (stream, debounce, polling): `holderScope.launch { }` in a `StateHolder`; in `@Ui`, `val scope = currentCoroutineScope()` at mount, `scope.launch { }` in handlers. Never a hand-made `CoroutineScope`. Uncaught failures reach the nearest `Errored`.
+- Work that yields no value (stream, debounce, polling): `holderScope.launch { }` in a `StateHolder`; in `@Ui`, `val scope = currentCoroutineScope()` (`import crow.signals.currentCoroutineScope`) at mount, `scope.launch { }` in handlers. Never a hand-made `CoroutineScope`. Uncaught failures reach the nearest `Errored`.
 - Validated multi-field input: `crow-schema` `FormState`.
 
 ## 6. Logic, root, ownership

@@ -260,7 +260,7 @@ class LensAuditFixesTest {
                             Box(Modifier.size(40.dp).anchor(anchorRef))
                         }
                         Popover(
-                            expanded = open,
+                            open = open,
                             onDismissRequest = { open = false },
                             anchor = anchorRef,
                             arrow = false,

@@ -51,6 +51,13 @@ EXPECTED_ABI_SYMBOLS = [
     ("crow-store", "StoreCollection"),
     ("crow-store", "StoreIndex"),
     ("crow-store", "FileStoreBackend"),
+    ("crow-state", "StateMachine"),
+    ("crow-state", "ParallelStateMachine"),
+    ("crow-state", "StateStore"),
+    ("crow-state", "UndoHistory"),
+    ("crow-state", "TimeTravelController"),
+    ("crow-state", "TestMachineClock"),
+    ("crow-state", "toMermaid"),
     ("crow-schema", "FormState"),
     ("crow-schema", "FieldState"),
     ("crow-schema", "Schemas"),
@@ -72,6 +79,25 @@ EXPECTED_ABI_SYMBOLS = [
     ("crow-motion", "Animatable"),
     ("crow-motion", "Spring"),
     ("crow-image", "ImageEngine"),
+    ("crow-media", "CrowPlayer"),
+    ("crow-media", "CrowMediaRuntime"),
+    ("crow-media", "TestCrowPlayer"),
+    ("crow-media", "VideoSurface"),
+    ("crow-media", "FullscreenVideoOverlay"),
+    ("crow-media", "SubtitleOverlay"),
+    ("crow-media", "VideoGestures"),
+    ("crow-media", "PlayerControlsOverlay"),
+    ("crow-system", "Notifications"),
+    ("crow-system", "WorkScheduler"),
+    ("crow-system", "Alarms"),
+    ("crow-system", "Foreground"),
+    ("crow-system", "Permissions"),
+    ("crow-system", "FakeNotifications"),
+    ("crow-system", "FakeWork"),
+    ("crow-system", "FakeAlarms"),
+    ("crow-system", "FakeForeground"),
+    ("crow-system", "FakePermissions"),
+    ("crow-system", "TestSystemClock"),
     ("crow-color", "OklchColor"),
     ("crow-color", "ColorContrast"),
     ("crow-color", "ImagePaletteExtractor"),
@@ -160,6 +186,196 @@ def check_lens_signatures(errors: list[str], fix: bool) -> None:
                     "'python3 .agents/scripts/validate_skills.py --fix-lens-signatures'"
                 )
     print(f"  [OK] {expected.count(chr(10))} Lens component signatures checked against crow-lens/src")
+
+
+MODULE_SIGNATURE_SPECS: tuple[tuple[str, Path, Path, tuple[str, ...]], ...] = (
+    (
+        "state",
+        REPO_ROOT / "crow-state" / "src" / "main" / "kotlin" / "crow" / "state",
+        SKILLS_ROOT / "crow-data" / "references" / "state.md",
+        (
+            "StateMachine",
+            "StateBuilder",
+            "TransitionScope",
+            "ParallelStateMachine",
+            "ParallelStateMachineBuilder",
+            "StateStore",
+            "UndoHistory",
+            "TimeTravelController",
+            "MachineClock",
+            "TestMachineClock",
+        ),
+    ),
+    (
+        "media",
+        REPO_ROOT / "crow-media" / "src" / "main" / "kotlin" / "crow" / "media",
+        SKILLS_ROOT / "crow-core" / "references" / "media.md",
+        (
+            "CrowPlayer",
+            "CrowMediaRuntime",
+            "TestCrowPlayer",
+            "MediaItem",
+            "Chapter",
+            "SubtitleCue",
+            "TrackInfo",
+            "VideoSize",
+            "SubtitleStyle",
+            "PlayerControlsScope",
+            "VideoGestureState",
+        ),
+    ),
+    (
+        "system",
+        REPO_ROOT / "crow-system" / "src" / "main" / "kotlin" / "crow" / "system",
+        SKILLS_ROOT / "crow-core" / "references" / "system.md",
+        (
+            "Notifications",
+            "Notification",
+            "NotificationAction",
+            "ReplyInput",
+            "ActionEvent",
+            "WorkScheduler",
+            "Work",
+            "Constraints",
+            "Alarms",
+            "Alarm",
+            "Foreground",
+            "ForegroundHandle",
+            "ForegroundScope",
+            "Permissions",
+            "TestSystemClock",
+            "FakeNotifications",
+            "FakeWork",
+            "FakeAlarms",
+            "FakeForeground",
+            "FakePermissions",
+        ),
+    ),
+)
+
+
+def _strip_comments(text: str) -> str:
+    text = re.sub(r"/\*.*?\*/", "", text, flags=re.S)
+    return re.sub(r"//[^\n]*", "", text)
+
+
+def _clean_params(raw: str) -> str:
+    s = _strip_comments(raw)
+    s = re.sub(r"@Once\s+", "", s)
+    s = re.sub(r"\b(noinline|crossinline|public|private|internal)\s+", "", s)
+    return re.sub(r"\s+", " ", s).strip().rstrip(",")
+
+
+def _extract_balanced(src: str, start_idx: int) -> tuple[str, int]:
+    depth = 1
+    j = start_idx
+    while j < len(src) and depth:
+        c = src[j]
+        if c in "([{":
+            depth += 1
+        elif c in ")]}":
+            depth -= 1
+        j += 1
+    return src[start_idx : j - 1], j
+
+
+def _extract_return_type(src: str, after_paren: int) -> str:
+    m = re.match(r"\s*:\s*([^={\n]+)", src[after_paren:])
+    if not m:
+        return ""
+    ret = re.sub(r"\s+", " ", _strip_comments(m.group(1))).strip()
+    return f": {ret}" if ret else ""
+
+
+def module_signatures(src_dir: Path, classes: tuple[str, ...]) -> str:
+    """Public entry-point Kotlin signatures for a module, extracted deterministically from source."""
+    lines: list[str] = []
+    class_set = set(classes)
+    for f in sorted(src_dir.glob("*.kt")):
+        src = f.read_text(encoding="utf-8")
+        for m in re.finditer(
+            r"(?m)^public (?:(?:inline|suspend)\s+)*fun (<[^>]+>\s*)?([\w.]+)\(", src
+        ):
+            params, end = _extract_balanced(src, m.end())
+            ret = _extract_return_type(src, end)
+            gen = (m.group(1) or "").strip()
+            gstr = f"{gen} " if gen else ""
+            prefix = "suspend " if "suspend " in m.group(0) else ""
+            lines.append(f"{prefix}fun {gstr}{m.group(2)}({_clean_params(params)}){ret}")
+        for m in re.finditer(r"(?m)^public val (ProcessHost\.\w+)\s*:\s*([^\n=]+)", src):
+            lines.append(f"val {m.group(1)}: {m.group(2).strip()}")
+        for m in re.finditer(
+            r"(?m)^public (?:(data|abstract|sealed)\s+)?(class|interface) (\w+)(<[^>]+>)?", src
+        ):
+            kind = (m.group(1) + " " if m.group(1) else "") + m.group(2)
+            name = m.group(3)
+            gen = m.group(4) or ""
+            if name not in class_set:
+                continue
+            pos = m.end()
+            # Public primary constructor directly on the class header.
+            m_ctor = re.match(r"\s*\(", src[pos:])
+            if m_ctor:
+                params, end = _extract_balanced(src, pos + m_ctor.end())
+                lines.append(f"{kind} {name}{gen}({_clean_params(params)})")
+                pos = end
+            else:
+                lines.append(f"{kind} {name}{gen}")
+                # Skip a private/internal primary constructor so we still find the class body.
+                m_hidden = re.match(r"\s*(?:private|internal)\s+constructor\s*\(", src[pos:])
+                if m_hidden:
+                    _, pos = _extract_balanced(src, pos + m_hidden.end())
+            # Find the class body brace before the next top-level declaration.
+            next_brace = src.find("{", pos)
+            next_decl = re.search(
+                r"(?m)^(?:public|internal|private)\s+(?:data|abstract|sealed|open|enum|fun|val|var|class|interface|object|annotation)\b",
+                src[pos:],
+            )
+            if next_brace == -1 or (next_decl and next_brace > pos + next_decl.start()):
+                continue
+            body, _ = _extract_balanced(src, next_brace + 1)
+            for cm in re.finditer(r"(?m)^    public constructor\s*\(", body):
+                params, _ = _extract_balanced(body, cm.end())
+                lines.append(f"    constructor({_clean_params(params)})")
+            for fm in re.finditer(
+                r"(?m)^    public (?:(?:inline|suspend|operator)\s+)*fun (<[^>]+>\s*)?(\w+)\(",
+                body,
+            ):
+                params, end = _extract_balanced(body, fm.end())
+                ret = _extract_return_type(body, end)
+                fgen = (fm.group(1) or "").strip()
+                fgstr = f"{fgen} " if fgen else ""
+                fpref = "suspend " if "suspend " in fm.group(0) else ""
+                lines.append(f"    {fpref}fun {fgstr}{fm.group(2)}({_clean_params(params)}){ret}")
+    return "\n".join(lines) + "\n"
+
+
+def check_module_signatures(errors: list[str], fix: bool) -> None:
+    for tag, src_dir, doc_path, classes in MODULE_SIGNATURE_SPECS:
+        expected = module_signatures(src_dir, classes)
+        block_re = re.compile(
+            rf"(<!-- {tag}-signatures:start -->\n```kotlin[^\n]*\n)(.*?)(```\n<!-- {tag}-signatures:end -->)",
+            re.S,
+        )
+        text = doc_path.read_text(encoding="utf-8")
+        match = block_re.search(text)
+        rel = doc_path.relative_to(REPO_ROOT)
+        if match is None:
+            errors.append(f"{rel}: no <!-- {tag}-signatures:start/end --> block")
+        elif match.group(2) != expected:
+            if fix:
+                doc_path.write_text(
+                    text[: match.start(2)] + expected + text[match.end(2) :], encoding="utf-8"
+                )
+                print(f"  [FIXED] {tag} signatures in {rel}")
+            else:
+                errors.append(
+                    f"{rel}: {tag} signatures are out of date; run "
+                    "'python3 .agents/scripts/validate_skills.py --fix-signatures'"
+                )
+        print(
+            f"  [OK] {expected.count(chr(10))} crow-{tag} signatures checked against {src_dir.relative_to(REPO_ROOT)}"
+        )
 
 
 def parse_frontmatter(text: str) -> tuple[dict[str, str], str]:
@@ -411,7 +627,9 @@ def validate() -> int:
             errors.append(f"Compiler diagnostic {code} not found in crow-compiler/src")
     print("  [OK] Compiler diagnostics CR1001-CR1004 and CR2001-CR2007 verified in crow-compiler")
 
-    check_lens_signatures(errors, fix="--fix-lens-signatures" in sys.argv)
+    fix_sigs = "--fix-signatures" in sys.argv or "--fix-lens-signatures" in sys.argv
+    check_lens_signatures(errors, fix=fix_sigs)
+    check_module_signatures(errors, fix=fix_sigs)
 
     # Verify build.crow.app and build.crow.routes plugin IDs in build-logic/crow-gradle-plugin
     bl_gradle = (REPO_ROOT / "build-logic" / "crow-gradle-plugin" / "build.gradle.kts").read_text(encoding="utf-8")

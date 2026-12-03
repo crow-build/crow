@@ -234,7 +234,7 @@ class LensPerfGuardTest {
                 LensTheme {
                     Box(Modifier.fillMaxWidth().padding(16.dp)) {
                         SegmentedControl(
-                            options = listOf("Day", "Week", "Month"),
+                            items = listOf("Day", "Week", "Month"),
                             selected = selected,
                             onSelect = { selected = it },
                             modifier = Modifier.fillMaxWidth(),
@@ -567,7 +567,7 @@ class LensPerfGuardTest {
                             )
                             RadioItem(selected = checked.value, onClick = {}, label = "Radio")
                             SegmentedControl(
-                                options = listOf("A", "B"),
+                                items = listOf("A", "B"),
                                 selected = selected.value,
                                 onSelect = { selected.value = it },
                             )

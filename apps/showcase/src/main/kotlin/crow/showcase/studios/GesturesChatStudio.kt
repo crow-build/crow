@@ -144,7 +144,7 @@ internal fun GesturesChatStudio(@Once onBack: () -> Unit) {
         ) {
             Box(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp)) {
                 SegmentedControl(
-                    options = listOf("Reorder", "Swipe", "Pinch 3D", "Chat"),
+                    items = listOf("Reorder", "Swipe", "Pinch 3D", "Chat"),
                     selected = mode.value,
                     onSelect = {
                         haptics.perform(HapticType.Selection)

@@ -22,7 +22,6 @@ import crow.ui.FontWeight
 import crow.ui.Icon
 import crow.ui.Image
 import crow.ui.Modifier
-import crow.ui.Row
 import crow.ui.SystemBars
 import crow.ui.Text
 import crow.ui.TextOverflow
@@ -93,20 +92,15 @@ internal fun ImageViewer(
                     variant = ButtonVariant.Glass,
                     size = ButtonSize.Md,
                 ) {
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Icon(
-                            symbol = Symbols.Rounded.OpenInNew,
-                            size = 18.dp,
-                            contentDescription = null,
-                        )
-                        Text(
-                            "Open thread",
-                            style = Lens.typography.headline.copy(fontWeight = FontWeight.SemiBold),
-                        )
-                    }
+                    Icon(
+                        symbol = Symbols.Rounded.OpenInNew,
+                        size = 18.dp,
+                        contentDescription = null,
+                    )
+                    Text(
+                        "Open thread",
+                        style = Lens.typography.headline.copy(fontWeight = FontWeight.SemiBold),
+                    )
                 }
             }
         }

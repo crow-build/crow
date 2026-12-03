@@ -111,14 +111,14 @@ public fun Switch(
 }
 
 /**
- * Tactile segmented toggle group: [options] arranged in a neutral track with a crisp elevated
+ * Tactile segmented toggle group: [items] arranged in a neutral track with a crisp elevated
  * indicator that slides on tap and lifts into a clear refractive Liquid Glass lens when dragged
  * horizontally across segments. Its segments hold text, so it follows Lens's shape rule: rounded
  * corners ([SegmentedTrackShape]), never semicircle ends.
  */
 @Ui
 public fun SegmentedControl(
-    @Once options: List<String>,
+    @Once items: List<String>,
     selected: Int,
     @Once onSelect: (Int) -> Unit,
     @Once modifier: Modifier = Modifier,
@@ -129,7 +129,7 @@ public fun SegmentedControl(
     var rawIndex = 0f
     val density = displayDensity()
     val dir = layoutDirection()
-    val n = options.size.coerceAtLeast(1)
+    val n = items.size.coerceAtLeast(1)
     val maxIdx = (n - 1).toFloat()
     val at by
         animateFloat(LensMotion.snappy) {
@@ -193,7 +193,7 @@ public fun SegmentedControl(
                 )
         )
         Row(Modifier.fillMaxWidth().height(32.dp), verticalAlignment = Alignment.CenterVertically) {
-            for ((i, option) in options.withIndex()) {
+            for ((i, item) in items.withIndex()) {
                 ToggleBase(
                     checked = selected == i,
                     onCheckedChange = { onSelect(i) },
@@ -201,7 +201,7 @@ public fun SegmentedControl(
                     role = LNode.ROLE_TAB,
                 ) {
                     Text(
-                        option,
+                        item,
                         style =
                             Lens.typography.subheadline.copy(
                                 fontWeight = crow.ui.FontWeight.SemiBold

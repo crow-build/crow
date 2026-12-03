@@ -270,13 +270,8 @@ private fun InlineMessageNotice(
                     variant = ButtonVariant.Secondary,
                     size = ButtonSize.Sm,
                 ) {
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(4.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Icon(Symbols.Rounded.Refresh, size = 14.dp, contentDescription = null)
-                        Text("Retry")
-                    }
+                    Icon(Symbols.Rounded.Refresh, size = 14.dp, contentDescription = null)
+                    Text("Retry")
                 }
             }
             if (showSettingsAction) {
