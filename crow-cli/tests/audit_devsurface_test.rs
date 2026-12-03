@@ -307,6 +307,8 @@ fn ds29_doctor_parses_local_properties_whitespace_and_escaped_spaces() {
         allow_java_exec_fallback: false,
         scan_macos_jvm_dir: false,
         probe_devices: false,
+        sdk_dir_override: None,
+        compile_sdk_override: None,
     };
     let report = doctor::diagnose(&env);
     let sdk_check = report.checks.iter().find(|c| c.name == "Android SDK").unwrap();

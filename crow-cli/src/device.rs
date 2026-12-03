@@ -404,9 +404,8 @@ fn offer_emulator_boot_or_setup(
     ) {
         Ok(true) => {
             let home = env
-                .env_vars
                 .get("HOME")
-                .or_else(|| env.env_vars.get("USERPROFILE"))
+                .or_else(|| env.get("USERPROFILE"))
                 .map(PathBuf::from)
                 .unwrap_or_else(|| PathBuf::from("."));
             let target_sdk =

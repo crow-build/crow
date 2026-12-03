@@ -64,6 +64,10 @@ fn parses_setup_and_doctor_fix_flags_and_rejects_invalid_args() {
 
     let bad_api = parse_args(&["setup", "--api", "abc"]).unwrap_err();
     assert_eq!(bad_api.error.exit_code, 2);
+    for invalid in [".", "..", "36.", ".36", "36..1"] {
+        let err = parse_args(&["setup", "--api", invalid]).unwrap_err();
+        assert_eq!(err.error.exit_code, 2, "expected --api {invalid} to fail");
+    }
 
     for sh in ["bash", "zsh", "fish"] {
         let script = completions::script(sh).unwrap();
@@ -102,6 +106,15 @@ fn setup_json_dry_run_never_mutates_profile_or_daemon_lock() {
         panic!("expected valid JSON on stdout, got error {e}:\nstdout={stdout}")
     });
     assert_eq!(parsed.get("dryRun").and_then(JsonValue::as_bool), Some(true));
+    assert_eq!(
+        parsed.get("ok").and_then(JsonValue::as_bool),
+        Some(false),
+        "dry-run with missing packages must report ok=false: {stdout}"
+    );
+    assert!(
+        !output.status.success(),
+        "dry-run with missing packages must exit non-zero"
+    );
     let missing = parsed
         .get("missingSdkPackages")
         .and_then(JsonValue::as_array)
@@ -256,6 +269,76 @@ exit 0
     assert!(out2.status.success());
     let zshrc2 = fs::read_to_string(home.join(".zshrc")).unwrap();
     assert_eq!(zshrc, zshrc2, "second crow setup run must be idempotent");
+
+    // Pre-existing --sdk-dir with --api 35 must write ANDROID_HOME and verify API 35 cleanly.
+    let home35 = tmp.join("home35");
+    let sdk35 = tmp.join("sdk35");
+    fs::create_dir_all(&home35).unwrap();
+    fs::create_dir_all(&sdk35).unwrap(); // pre-existing empty directory!
+    let out35 = Command::new(env!("CARGO_BIN_EXE_crow"))
+        .args(["setup", "--sdk-dir"])
+        .arg(&sdk35)
+        .args(["--api", "35", "--yes", "--json"])
+        .env("HOME", &home35)
+        .env("CROW_HOME", &crow_home)
+        .env("SHELL", "/bin/zsh")
+        .env("PATH", "/usr/bin:/bin")
+        .env_remove("ANDROID_HOME")
+        .env_remove("ANDROID_SDK_ROOT")
+        .env("CROW_ANDROID_CLI_URL", format!("file://{}", fake_android.display()))
+        .env("CROW_JDK_URL", format!("file://{}", jdk_tar.display()))
+        .output()
+        .unwrap();
+    let stdout35 = String::from_utf8_lossy(&out35.stdout);
+    let stderr35 = String::from_utf8_lossy(&out35.stderr);
+    assert!(
+        out35.status.success(),
+        "crow setup --api 35 --sdk-dir <pre-existing> failed:\nstdout={stdout35}\nstderr={stderr35}"
+    );
+    let json35 = json::parse(&stdout35).unwrap();
+    assert_eq!(json35.get("ok").and_then(JsonValue::as_bool), Some(true));
+    assert_eq!(
+        json35.get("missingSdkPackages").and_then(JsonValue::as_array).map(|a| a.len()),
+        Some(0),
+        "post-install JSON must reflect installed packages: {stdout35}"
+    );
+    let zshrc35 = fs::read_to_string(home35.join(".zshrc")).unwrap();
+    assert!(
+        zshrc35.contains("ANDROID_HOME"),
+        "pre-existing --sdk-dir must still write ANDROID_HOME to profile: {zshrc35}"
+    );
+
+    let _ = fs::remove_dir_all(&tmp);
+}
+
+#[cfg(unix)]
+#[test]
+fn daemon_find_java_binary_for_discovers_managed_crow_home_jdk() {
+    let tmp = temp_dir("managed-jdk");
+    let crow_home = tmp.join("crow-home");
+    fs::create_dir_all(crow_home.join("jdk/bin")).unwrap();
+    fs::write(crow_home.join("jdk/release"), "JAVA_VERSION=\"21.0.13\"\n").unwrap();
+    fs::write(crow_home.join("jdk/bin/java"), "#!/bin/sh\nexit 0\n").unwrap();
+
+    // `find_java_binary_for` uses `crow_home` even when called directly; verify `resolve_java_in`
+    // via DoctorEnv and `find_java_binary_for` both resolve when JAVA_HOME is absent.
+    let found = crow_cli::daemon::find_java_binary_for(&crow_home);
+    assert!(found.is_some(), "expected a JDK 17+ to be found");
+    // Specifically verify DoctorEnv with empty env_vars resolves $CROW_HOME/jdk/bin/java.
+    let env = crow_cli::doctor::DoctorEnv {
+        project_dir: tmp.clone(),
+        crow_home: crow_home.clone(),
+        env_vars: std::collections::BTreeMap::new(),
+        allow_java_exec_fallback: false,
+        scan_macos_jvm_dir: false,
+        probe_devices: false,
+        sdk_dir_override: None,
+        compile_sdk_override: None,
+    };
+    assert_eq!(
+        crow_cli::doctor::find_java_binary_ge_17(&env),
+        Some(crow_home.join("jdk/bin/java"))
+    );
 
     let _ = fs::remove_dir_all(&tmp);
 }

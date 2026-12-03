@@ -116,6 +116,12 @@ pub struct DoctorEnv {
     pub scan_macos_jvm_dir: bool,
     /// Whether to run `adb devices` (off in unit tests, which must not spawn adb).
     pub probe_devices: bool,
+    /// Explicit Android SDK directory override (e.g. `crow setup --sdk-dir`).
+    /// When `Some`, disables fallback to `local.properties`, `ANDROID_HOME`, standard host
+    /// SDK directories, and host `PATH` lookup for `adb`.
+    pub sdk_dir_override: Option<PathBuf>,
+    /// Explicit Android `compileSdk` API level override (e.g. `crow setup --api`).
+    pub compile_sdk_override: Option<String>,
 }
 
 impl DoctorEnv {
@@ -128,10 +134,12 @@ impl DoctorEnv {
             allow_java_exec_fallback: true,
             scan_macos_jvm_dir: cfg!(target_os = "macos"),
             probe_devices: true,
+            sdk_dir_override: None,
+            compile_sdk_override: None,
         }
     }
 
-    fn get(&self, key: &str) -> Option<&str> {
+    pub(crate) fn get(&self, key: &str) -> Option<&str> {
         self.env_vars
             .get(key)
             .map(String::as_str)
@@ -156,7 +164,7 @@ pub fn diagnose(env: &DoctorEnv) -> DoctorReport {
     checks.push(check_aapt2(&build_tools_dirs));
     checks.push(check_d8_jar(&build_tools_dirs));
     checks.push(check_apksigner(&build_tools_dirs));
-    checks.push(check_android_jar(sdk_dir.as_deref(), &env.project_dir));
+    checks.push(check_android_jar(sdk_dir.as_deref(), env));
     let adb = check_adb(sdk_dir.as_deref(), env);
     let adb_path = adb.ok.then(|| PathBuf::from(&adb.detail));
     checks.push(adb);
@@ -261,7 +269,22 @@ fn resolve_java_in(
         }
     }
 
-    // 3. macOS zero-subprocess fast path: `/usr/bin/java` is a shim; inspect standard JVM bundles.
+    // 3. Crow-managed JDK installed by `crow setup` (`$CROW_HOME/jdk`).
+    let managed_jdk = env.crow_home.join("jdk");
+    if let Some(ver) = read_jdk_release_version(&managed_jdk) {
+        let major = parse_java_major(&ver);
+        let binary = managed_jdk.join("bin").join(java_exe);
+        if let Some(found) = consider(ResolvedJava {
+            binary,
+            version: ver,
+            major,
+            location: managed_jdk.display().to_string(),
+        }) {
+            return Some(found);
+        }
+    }
+
+    // 4. macOS zero-subprocess fast path: `/usr/bin/java` is a shim; inspect standard JVM bundles.
     if env.scan_macos_jvm_dir {
         if let Some((ver, home)) = scan_macos_jvms(macos_jvm_root) {
             let major = parse_java_major(&ver);
@@ -274,21 +297,6 @@ fn resolve_java_in(
             }) {
                 return Some(found);
             }
-        }
-    }
-
-    // 3b. Crow-managed JDK installed by `crow setup` (`$CROW_HOME/jdk`).
-    let managed_jdk = env.crow_home.join("jdk");
-    if let Some(ver) = read_jdk_release_version(&managed_jdk) {
-        let major = parse_java_major(&ver);
-        let binary = managed_jdk.join("bin").join(java_exe);
-        if let Some(found) = consider(ResolvedJava {
-            binary,
-            version: ver,
-            major,
-            location: managed_jdk.display().to_string(),
-        }) {
-            return Some(found);
         }
     }
 
@@ -413,6 +421,10 @@ pub fn parse_java_major(version: &str) -> u32 {
 }
 
 pub(crate) fn find_sdk_dir(env: &DoctorEnv) -> Option<PathBuf> {
+    if let Some(ref override_dir) = env.sdk_dir_override {
+        return override_dir.is_dir().then(|| override_dir.clone());
+    }
+
     // 1. `local.properties` `sdk.dir=...` in project directory.
     let local_props = env.project_dir.join("local.properties");
     if let Ok(content) = fs::read_to_string(&local_props) {
@@ -556,9 +568,24 @@ pub(crate) fn project_compile_sdk(project_dir: &Path) -> (String, bool) {
     ("36".into(), false)
 }
 
-fn check_android_jar(sdk_dir: Option<&Path>, project_dir: &Path) -> DoctorCheck {
-    let (sdk, from_project) = project_compile_sdk(project_dir);
-    let label = if from_project { "this project's compileSdk" } else { "new projects' compileSdk" };
+fn check_android_jar(sdk_dir: Option<&Path>, env: &DoctorEnv) -> DoctorCheck {
+    let (sdk, label) = match env
+        .compile_sdk_override
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        Some(api) => (api.to_string(), "requested --api"),
+        None => {
+            let (detected, from_project) = project_compile_sdk(&env.project_dir);
+            let lbl = if from_project {
+                "this project's compileSdk"
+            } else {
+                "new projects' compileSdk"
+            };
+            (detected, lbl)
+        }
+    };
     let jar = sdk_dir.map(|d| d.join("platforms").join(format!("android-{sdk}")).join("android.jar"));
     match jar {
         Some(j) if j.is_file() => DoctorCheck {
@@ -754,6 +781,9 @@ fn resolve_adb_binary(sdk_dir: Option<&Path>, env: &DoctorEnv) -> Option<PathBuf
         }
         None
     });
+    if env.sdk_dir_override.is_some() {
+        return from_sdk;
+    }
     from_sdk
         .or_else(|| find_on_path("adb", env))
         .or_else(|| find_on_path("adb.exe", env))
@@ -871,6 +901,8 @@ mod tests {
             allow_java_exec_fallback: false,
             scan_macos_jvm_dir: false,
             probe_devices: false,
+            sdk_dir_override: None,
+            compile_sdk_override: None,
         };
 
         let start = Instant::now();
@@ -958,6 +990,8 @@ mod tests {
             allow_java_exec_fallback: false,
             scan_macos_jvm_dir: true,
             probe_devices: false,
+            sdk_dir_override: None,
+            compile_sdk_override: None,
         };
 
         let found = find_java_binary_ge_17_in(&env, &jvm_root)
@@ -972,8 +1006,79 @@ mod tests {
             allow_java_exec_fallback: false,
             scan_macos_jvm_dir: false,
             probe_devices: false,
+            sdk_dir_override: None,
+            compile_sdk_override: None,
         };
         assert_eq!(find_java_binary_ge_17_in(&env_only_11, &jvm_root), None);
+
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn sdk_dir_and_compile_sdk_overrides_isolate_from_host_sdk_and_path_adb() {
+        let base = std::env::temp_dir().join(format!("crow-doctor-overrides-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+
+        let host_sdk = base.join("host-sdk");
+        let override_sdk = base.join("override-sdk");
+        let missing_override = base.join("missing-override-sdk");
+        let path_bin = base.join("path-bin");
+        let project_dir = base.join("proj");
+        fs::create_dir_all(host_sdk.join("platform-tools")).unwrap();
+        fs::create_dir_all(host_sdk.join("platforms/android-36")).unwrap();
+        fs::create_dir_all(&override_sdk).unwrap();
+        fs::create_dir_all(override_sdk.join("platforms/android-35")).unwrap();
+        fs::create_dir_all(&path_bin).unwrap();
+        fs::create_dir_all(&project_dir).unwrap();
+
+        fs::write(host_sdk.join("platform-tools/adb"), b"").unwrap();
+        fs::write(host_sdk.join("platforms/android-36/android.jar"), b"").unwrap();
+        fs::write(override_sdk.join("platforms/android-35/android.jar"), b"").unwrap();
+        fs::write(path_bin.join("adb"), b"").unwrap();
+        fs::write(
+            project_dir.join("local.properties"),
+            format!("sdk.dir={}\n", host_sdk.display()),
+        )
+        .unwrap();
+
+        let mut env_vars = BTreeMap::new();
+        env_vars.insert("ANDROID_HOME".into(), host_sdk.display().to_string());
+        env_vars.insert("PATH".into(), path_bin.display().to_string());
+
+        // Non-existent override must return None rather than leaking local.properties / ANDROID_HOME.
+        let env_missing = DoctorEnv {
+            project_dir: project_dir.clone(),
+            crow_home: base.join("crow"),
+            env_vars: env_vars.clone(),
+            allow_java_exec_fallback: false,
+            scan_macos_jvm_dir: false,
+            probe_devices: false,
+            sdk_dir_override: Some(missing_override),
+            compile_sdk_override: None,
+        };
+        assert_eq!(find_sdk_dir(&env_missing), None);
+        assert_eq!(find_adb_binary(&env_missing), None);
+
+        // Existing override with no platform-tools must NOT fall back to PATH adb, and
+        // compile_sdk_override must check API 35 instead of default 36.
+        let env_override = DoctorEnv {
+            project_dir,
+            crow_home: base.join("crow"),
+            env_vars,
+            allow_java_exec_fallback: false,
+            scan_macos_jvm_dir: false,
+            probe_devices: false,
+            sdk_dir_override: Some(override_sdk.clone()),
+            compile_sdk_override: Some("35".into()),
+        };
+        assert_eq!(find_sdk_dir(&env_override), Some(override_sdk));
+        assert_eq!(find_adb_binary(&env_override), None);
+        let report = diagnose(&env_override);
+        let jar = report.checks.iter().find(|c| c.name == "android.jar").unwrap();
+        assert!(jar.ok, "expected API 35 android.jar ok: {jar:?}");
+        assert!(jar.detail.contains("API 35"), "{}", jar.detail);
+        let adb = report.checks.iter().find(|c| c.name == "adb").unwrap();
+        assert!(!adb.ok, "expected PATH adb to be skipped under sdk_dir_override");
 
         let _ = fs::remove_dir_all(&base);
     }

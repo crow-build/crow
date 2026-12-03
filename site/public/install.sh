@@ -161,34 +161,24 @@ fi
 
 printf 'Installed crow v%s to %s\n' "$VERSION" "$INSTALL_ROOT"
 
+escape_posix_dq() {
+    printf '%s' "$1" | sed 's/\\/\\\\/g; s/"/\\"/g; s/\$/\\$/g; s/`/\\`/g'
+}
+
+escape_fish_dq() {
+    printf '%s' "$1" | sed 's/\\/\\\\/g; s/"/\\"/g; s/\$/\\$/g'
+}
+
 add_to_path_profile() {
     shell_name=$(basename "${SHELL:-sh}")
     case "$shell_name" in
-        zsh)
-            profile_file="${ZDOTDIR:-$HOME}/.zshrc"
-            path_line="export PATH=\"${BIN_DIR}:\$PATH\""
-            reload_cmd="source \"${profile_file}\""
-            ;;
-        bash)
-            if [ "$OS" = "darwin" ] && [ -f "${HOME}/.bash_profile" ]; then
-                profile_file="${HOME}/.bash_profile"
-            elif [ "$OS" = "darwin" ] && [ ! -f "${HOME}/.bashrc" ]; then
-                profile_file="${HOME}/.bash_profile"
-            else
-                profile_file="${HOME}/.bashrc"
-            fi
-            path_line="export PATH=\"${BIN_DIR}:\$PATH\""
-            reload_cmd="source \"${profile_file}\""
-            ;;
         fish)
-            profile_file="${XDG_CONFIG_HOME:-$HOME/.config}/fish/config.fish"
-            path_line="fish_add_path \"${BIN_DIR}\""
-            reload_cmd="source \"${profile_file}\""
+            escaped_bin=$(escape_fish_dq "$BIN_DIR")
+            path_line="fish_add_path \"${escaped_bin}\""
             ;;
         *)
-            profile_file="${HOME}/.profile"
-            path_line="export PATH=\"${BIN_DIR}:\$PATH\""
-            reload_cmd=". \"${profile_file}\""
+            escaped_bin=$(escape_posix_dq "$BIN_DIR")
+            path_line="export PATH=\"${escaped_bin}:\$PATH\""
             ;;
     esac
 
@@ -197,7 +187,61 @@ add_to_path_profile() {
         return 0
     fi
 
-    if [ -f "$profile_file" ] && grep -v '^[[:space:]]*#' "$profile_file" 2>/dev/null | grep -F -q -- "$BIN_DIR"; then
+    home_dir="${HOME:-}"
+    case "$shell_name" in
+        zsh)
+            base_dir="${ZDOTDIR:-$home_dir}"
+            if [ -z "$base_dir" ]; then
+                printf '\nAdd Crow to your PATH:\n  %s\n' "$path_line"
+                return 0
+            fi
+            profile_file="${base_dir}/.zshrc"
+            escaped_profile=$(escape_posix_dq "$profile_file")
+            reload_cmd="source \"${escaped_profile}\""
+            ;;
+        bash)
+            if [ -z "$home_dir" ]; then
+                printf '\nAdd Crow to your PATH:\n  %s\n' "$path_line"
+                return 0
+            fi
+            if [ "$OS" = "darwin" ] && [ -f "${home_dir}/.bash_profile" ]; then
+                profile_file="${home_dir}/.bash_profile"
+            elif [ "$OS" = "darwin" ] && [ ! -f "${home_dir}/.bashrc" ]; then
+                profile_file="${home_dir}/.bash_profile"
+            else
+                profile_file="${home_dir}/.bashrc"
+            fi
+            escaped_profile=$(escape_posix_dq "$profile_file")
+            reload_cmd="source \"${escaped_profile}\""
+            ;;
+        fish)
+            if [ -n "${XDG_CONFIG_HOME:-}" ]; then
+                config_base="$XDG_CONFIG_HOME"
+            elif [ -n "$home_dir" ]; then
+                config_base="${home_dir}/.config"
+            else
+                printf '\nAdd Crow to your PATH:\n  %s\n' "$path_line"
+                return 0
+            fi
+            profile_file="${config_base}/fish/config.fish"
+            escaped_profile=$(escape_fish_dq "$profile_file")
+            reload_cmd="source \"${escaped_profile}\""
+            ;;
+        *)
+            if [ -z "$home_dir" ]; then
+                printf '\nAdd Crow to your PATH:\n  %s\n' "$path_line"
+                return 0
+            fi
+            profile_file="${home_dir}/.profile"
+            escaped_profile=$(escape_posix_dq "$profile_file")
+            reload_cmd=". \"${escaped_profile}\""
+            ;;
+    esac
+
+    if [ -f "$profile_file" ] && {
+        grep -v '^[[:space:]]*#' "$profile_file" 2>/dev/null | grep -F -q -- "$BIN_DIR" ||
+        grep -v '^[[:space:]]*#' "$profile_file" 2>/dev/null | grep -F -q -- "$escaped_bin"
+    }; then
         printf '\nPATH already configured in %s.\n' "$profile_file"
         printf 'Start a new terminal or run: %s\n' "$reload_cmd"
         return 0
