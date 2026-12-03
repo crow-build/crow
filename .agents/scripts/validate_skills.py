@@ -134,7 +134,9 @@ LENS_SIGNATURE_FILES = (
     REPO_ROOT / "site" / "content" / "docs" / "design-systems" / "lens.mdx",
 )
 LENS_BLOCK_RE = re.compile(
-    r"(<!-- lens-signatures:start -->\n```kotlin[^\n]*\n)(.*?)(```\n<!-- lens-signatures:end -->)",
+    # Markdown takes an HTML comment; MDX only a JSX one.
+    r"((?:<!-- lens-signatures:start -->|\{/\* lens-signatures:start \*/\})\n```kotlin[^\n]*\n)(.*?)"
+    r"(```\n(?:<!-- lens-signatures:end -->|\{/\* lens-signatures:end \*/\}))",
     re.S,
 )
 
@@ -171,7 +173,7 @@ def check_lens_signatures(errors: list[str], fix: bool) -> None:
         match = LENS_BLOCK_RE.search(text)
         rel = path.relative_to(REPO_ROOT)
         if match is None:
-            errors.append(f"{rel}: no <!-- lens-signatures:start/end --> block")
+            errors.append(f"{rel}: no lens-signatures:start/end block")
         elif match.group(2) != expected:
             if fix:
                 path.write_text(
