@@ -26,6 +26,7 @@ Packages: `crow.signals` (`:crow-signals`, platform-free), `crow.runtime` (`:cro
 - `currentOwner(): Owner?`, `runWithOwner(owner) { ... }`.
 - `Owner`: `val active: Read<Boolean>`, `val isActive: Boolean`, `val isDisposed: Boolean`, `setActive(Boolean)`, `dispose()`.
 - `onCleanup { ... }` — runs when enclosing `Owner` disposes (LIFO).
+- `currentCoroutineScope(): CoroutineScope` (`import crow.signals.currentCoroutineScope`) — owner-bound coroutine scope captured at mount (never inside `onClick`); cancelled when the enclosing `Owner` disposes, and uncaught exceptions route to the nearest `Errored` boundary.
 - `onSettled { ... }` — deferred until enclosing `LoadingBoundary` reveals.
 - `catchErrors(onError = { ... }) { ... }` — reactive error trap.
 - `Context<T>`:
