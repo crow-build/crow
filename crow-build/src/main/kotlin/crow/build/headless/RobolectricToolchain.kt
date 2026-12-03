@@ -51,6 +51,9 @@ public object RobolectricToolchain {
     internal const val URL: String =
         "https://repo1.maven.org/maven2/org/robolectric/$ARTIFACT_NAME/$ARTIFACT_VERSION/$JAR_NAME"
 
+    private const val MAVEN_CENTRAL_PREFIX: String = "https://repo1.maven.org/maven2/"
+    private const val GOOGLE_MAVEN_CENTRAL_MIRROR_PREFIX: String =
+        "https://maven-central.storage-download.googleapis.com/maven2/"
     private const val ESTIMATED_TOTAL_RUNTIME_MB: Int = 307
     private const val PROGRESS_INTERVAL_MS: Long = 400L
 
@@ -202,31 +205,22 @@ public object RobolectricToolchain {
             )
         onProgress("Downloading Android 14 headless runtime ($ESTIMATED_TOTAL_RUNTIME_MB MB)…")
         try {
-            val req =
-                HttpRequest.newBuilder(URI.create(url))
-                    .GET()
-                    .timeout(Duration.ofSeconds(60))
-                    .header("User-Agent", "crow-build/0.1")
-                    .build()
-            val resp =
+            var activeUrl = url
+            var resp = sendDownloadRequest(activeUrl, targetJar)
+            if (resp.statusCode() == 429 && activeUrl.startsWith(MAVEN_CENTRAL_PREFIX)) {
                 try {
-                    httpClient.send(req, HttpResponse.BodyHandlers.ofInputStream())
-                } catch (e: InterruptedException) {
-                    Thread.currentThread().interrupt()
-                    throw BuildCancelledException()
-                } catch (e: Exception) {
-                    throw DependencyResolutionException(
-                        "Failed to download Android 14 headless runtime ($JAR_NAME) from $url: ${e.message}. " +
-                            "Check network connectivity or pre-populate ${targetJar.absolutePath}.",
-                        e,
-                    )
-                }
+                    resp.body().close()
+                } catch (_: Throwable) {}
+                activeUrl =
+                    GOOGLE_MAVEN_CENTRAL_MIRROR_PREFIX + activeUrl.removePrefix(MAVEN_CENTRAL_PREFIX)
+                resp = sendDownloadRequest(activeUrl, targetJar)
+            }
             if (resp.statusCode() != 200) {
                 try {
                     resp.body().close()
                 } catch (_: Throwable) {}
                 throw DependencyResolutionException(
-                    "HTTP ${resp.statusCode()} downloading Android 14 headless runtime ($JAR_NAME) from $url"
+                    "HTTP ${resp.statusCode()} downloading Android 14 headless runtime ($JAR_NAME) from $activeUrl"
                 )
             }
             val totalBytes = resp.headers().firstValueAsLong("content-length").orElse(-1L)
@@ -277,6 +271,30 @@ public object RobolectricToolchain {
                 } catch (_: Throwable) {}
             }
             throw t
+        }
+    }
+
+    private fun sendDownloadRequest(
+        url: String,
+        targetJar: File,
+    ): HttpResponse<java.io.InputStream> {
+        val req =
+            HttpRequest.newBuilder(URI.create(url))
+                .GET()
+                .timeout(Duration.ofSeconds(60))
+                .header("User-Agent", "crow-build/0.1")
+                .build()
+        return try {
+            httpClient.send(req, HttpResponse.BodyHandlers.ofInputStream())
+        } catch (e: InterruptedException) {
+            Thread.currentThread().interrupt()
+            throw BuildCancelledException()
+        } catch (e: Exception) {
+            throw DependencyResolutionException(
+                "Failed to download Android 14 headless runtime ($JAR_NAME) from $url: ${e.message}. " +
+                    "Check network connectivity or pre-populate ${targetJar.absolutePath}.",
+                e,
+            )
         }
     }
 

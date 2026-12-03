@@ -1398,50 +1398,104 @@ public class MavenResolver(
             }
         }
 
-        val bytes =
-            if (url.startsWith("file:")) {
-                val f = fileFromFileUrl(url)
-                if (!f.isFile) throw DependencyResolutionException("Artifact not found at $url")
-                f.readBytes()
-            } else {
-                val resp = httpGet(url, headerTimeout = Duration.ofSeconds(60))
-                if (resp.statusCode() != 200) {
-                    throw DependencyResolutionException(
-                        "HTTP ${resp.statusCode()} fetching artifact $url"
-                    )
-                }
-                resp.body()
+        if (url.startsWith("file:")) {
+            val f = fileFromFileUrl(url)
+            if (!f.isFile) throw DependencyResolutionException("Artifact not found at $url")
+            val sha256 = validateSha256(CrowLock.sha256Hex(f))
+            if (normalizedExpected != null && !sha256.equals(normalizedExpected, ignoreCase = true)) {
+                throw DependencyResolutionException(
+                    "Checksum mismatch for downloaded $url: expected $normalizedExpected, actual $sha256"
+                )
             }
+            val dest = File(cacheDir, "artifacts/$sha256/$safeFileName")
+            if (!dest.isFile) {
+                copyFileAtomically(f, dest)
+            }
+            verifiedCacheFiles[dest.canonicalPath] =
+                VerifiedFileStamp(dest.length(), dest.lastModified(), sha256)
+            return dest to sha256
+        }
 
-        val sha256 = validateSha256(CrowLock.sha256Hex(bytes))
-        if (normalizedExpected != null && !sha256.equals(normalizedExpected, ignoreCase = true)) {
-            throw DependencyResolutionException(
-                "Checksum mismatch for downloaded $url: expected $normalizedExpected, actual $sha256"
+        // Stream binary artifacts (e.g. 157 MB nativeruntime-dist-compat) to a temp file rather
+        // than buffering the entire payload in JVM heap.
+        val tmpDir = File(cacheDir, "tmp").apply { mkdirs() }
+        val tmp =
+            File(
+                tmpDir,
+                "$safeFileName.dl-${ProcessHandle.current().pid()}-${System.nanoTime()}",
             )
+        try {
+            val resp = httpGetToFile(url, tmp, headerTimeout = Duration.ofSeconds(60))
+            if (resp.statusCode() != 200) {
+                throw DependencyResolutionException(
+                    "HTTP ${resp.statusCode()} fetching artifact $url"
+                )
+            }
+            val sha256 = validateSha256(CrowLock.sha256Hex(tmp))
+            if (normalizedExpected != null && !sha256.equals(normalizedExpected, ignoreCase = true)) {
+                throw DependencyResolutionException(
+                    "Checksum mismatch for downloaded $url: expected $normalizedExpected, actual $sha256"
+                )
+            }
+            val dest = File(cacheDir, "artifacts/$sha256/$safeFileName")
+            if (!dest.isFile) {
+                moveFileAtomically(tmp, dest)
+            } else {
+                tmp.delete()
+            }
+            recordCachedUrlSha256(url, sha256)
+            verifiedCacheFiles[dest.canonicalPath] =
+                VerifiedFileStamp(dest.length(), dest.lastModified(), sha256)
+            return dest to sha256
+        } finally {
+            if (tmp.exists()) {
+                try {
+                    tmp.delete()
+                } catch (_: Throwable) {}
+            }
         }
-        val dest = File(cacheDir, "artifacts/$sha256/$safeFileName")
-        if (!dest.isFile) {
-            writeBytesAtomically(dest, bytes)
-        }
-        recordCachedUrlSha256(url, sha256)
-        verifiedCacheFiles[dest.canonicalPath] =
-            VerifiedFileStamp(dest.length(), dest.lastModified(), sha256)
-        return dest to sha256
     }
+
+    private fun mavenCentralMirrorUrlOrNull(url: String): String? =
+        if (url.startsWith(MAVEN_CENTRAL_PREFIX)) {
+            GOOGLE_MAVEN_CENTRAL_MIRROR_PREFIX + url.removePrefix(MAVEN_CENTRAL_PREFIX)
+        } else {
+            null
+        }
 
     /**
      * GETs [url] into memory, retrying transient failures after each of [retryDelays]. The last
      * attempt's response or failure is what the caller sees, so a 404 or a persistent stall still
      * fails the build with its own message.
      */
-    private fun httpGet(url: String, headerTimeout: Duration): HttpResponse<ByteArray> {
+    private fun httpGet(url: String, headerTimeout: Duration): HttpResponse<ByteArray> =
+        httpGetWithRetry(url, headerTimeout) { HttpResponse.BodySubscribers.ofByteArray() }
+
+    /** Streams [url] directly into [targetFile] with retry, stall detection, and mirror fallback. */
+    private fun httpGetToFile(
+        url: String,
+        targetFile: File,
+        headerTimeout: Duration,
+    ): HttpResponse<java.nio.file.Path> =
+        httpGetWithRetry(url, headerTimeout) {
+            targetFile.parentFile?.mkdirs()
+            HttpResponse.BodySubscribers.ofFile(targetFile.toPath())
+        }
+
+    private fun <T> httpGetWithRetry(
+        url: String,
+        headerTimeout: Duration,
+        subscriberFactory: () -> HttpResponse.BodySubscriber<T>,
+    ): HttpResponse<T> {
+        var activeUrl = url
+        var mirrorTried = false
         var retries = 0
         var rateLimited = 0
         while (true) {
             BuildCancellation.checkCancelled()
             val resp =
                 try {
-                    httpGetOnce(url, headerTimeout)
+                    httpGetOnce(activeUrl, headerTimeout, subscriberFactory)
                 } catch (e: StalledDownloadException) {
                     if (retries >= retryDelays.size) {
                         throw DependencyResolutionException(
@@ -1457,6 +1511,16 @@ public class MavenResolver(
                 }
             val status = resp?.statusCode()
             if (resp != null && status !in RETRYABLE_STATUSES) return resp
+            // Maven Central (Cloudflare) throttles large artifacts like nativeruntime-dist-compat
+            // with 24-hour HTTP 429s; switch immediately to Google's official Maven Central mirror.
+            if (status == 429 && !mirrorTried) {
+                val mirror = mavenCentralMirrorUrlOrNull(activeUrl)
+                if (mirror != null) {
+                    mirrorTried = true
+                    activeUrl = mirror
+                    continue
+                }
+            }
             val delay =
                 if (status == 429 && rateLimited < rateLimitDelays.size) {
                     val retryAfter =
@@ -1495,24 +1559,29 @@ public class MavenResolver(
     private class StalledDownloadException(message: String) : RuntimeException(message)
 
     /**
-     * One GET of [url] into memory. [headerTimeout] bounds the wait for the response headers; after
-     * that the body fails once it has gone [bodyStallTimeout] without new bytes.
+     * One GET of [url]. [headerTimeout] bounds the wait for the response headers; after that the
+     * body fails once it has gone [bodyStallTimeout] without new bytes.
      */
-    private fun httpGetOnce(url: String, headerTimeout: Duration): HttpResponse<ByteArray> {
+    private fun <T> httpGetOnce(
+        url: String,
+        headerTimeout: Duration,
+        subscriberFactory: () -> HttpResponse.BodySubscriber<T>,
+    ): HttpResponse<T> {
         BuildCancellation.checkCancelled()
         val req =
             HttpRequest.newBuilder(URI(url))
-                .timeout(headerTimeout)
                 .header("User-Agent", "crow-build/${CrowVersion.CURRENT}")
                 .GET()
                 .build()
         // NO_PROGRESS until the headers arrive: before that, headerTimeout is in charge.
+        val requestStartNanos = System.nanoTime()
+        val headerTimeoutNanos = headerTimeout.toNanos()
         val lastProgress = AtomicLong(NO_PROGRESS)
-        val bodyRef = AtomicReference<ProgressBody?>(null)
+        val bodyRef = AtomicReference<ProgressBody<T>?>(null)
         val future =
             httpClient.sendAsync(req) { _ ->
                 lastProgress.set(System.nanoTime())
-                ProgressBody(HttpResponse.BodySubscribers.ofByteArray(), lastProgress).also {
+                ProgressBody(subscriberFactory(), lastProgress).also {
                     bodyRef.set(it)
                 }
             }
@@ -1530,8 +1599,16 @@ public class MavenResolver(
                 try {
                     return future.get(pollMillis, TimeUnit.MILLISECONDS)
                 } catch (_: TimeoutException) {
+                    val now = System.nanoTime()
                     val since = lastProgress.get()
-                    if (since != NO_PROGRESS && System.nanoTime() - since > stallNanos) {
+                    if (since == NO_PROGRESS && now - requestStartNanos > headerTimeoutNanos) {
+                        bodyRef.get()?.cancel()
+                        future.cancel(true)
+                        throw java.net.http.HttpTimeoutException(
+                            "Timed out waiting for response headers from $url after ${headerTimeout.seconds} s"
+                        )
+                    }
+                    if (since != NO_PROGRESS && now - since > stallNanos) {
                         bodyRef.get()?.cancel()
                         future.cancel(true)
                         throw StalledDownloadException(
@@ -1570,19 +1647,20 @@ public class MavenResolver(
     }
 
     /**
-     * Forwards to [inner], stamping [lastProgress] on every chunk so [httpGet] can spot a stall.
+     * Forwards to [inner], stamping [lastProgress] on every chunk so [httpGetWithRetry] can spot a
+     * stall.
      */
-    private class ProgressBody(
-        private val inner: HttpResponse.BodySubscriber<ByteArray>,
+    private class ProgressBody<T>(
+        private val inner: HttpResponse.BodySubscriber<T>,
         private val lastProgress: AtomicLong,
-    ) : HttpResponse.BodySubscriber<ByteArray> {
+    ) : HttpResponse.BodySubscriber<T> {
         @Volatile private var subscription: Flow.Subscription? = null
 
         fun cancel() {
             subscription?.cancel()
         }
 
-        override fun getBody(): CompletionStage<ByteArray> = inner.body
+        override fun getBody(): CompletionStage<T> = inner.body
 
         override fun onSubscribe(subscription: Flow.Subscription) {
             this.subscription = subscription
@@ -1597,6 +1675,40 @@ public class MavenResolver(
         override fun onError(throwable: Throwable) = inner.onError(throwable)
 
         override fun onComplete() = inner.onComplete()
+    }
+
+    private fun copyFileAtomically(src: File, dest: File) {
+        val parent = dest.absoluteFile.parentFile
+        parent?.mkdirs()
+        val tmp =
+            File(
+                parent ?: File("."),
+                "${dest.name}.tmp-${ProcessHandle.current().pid()}-${System.nanoTime()}",
+            )
+        try {
+            Files.copy(src.toPath(), tmp.toPath(), StandardCopyOption.REPLACE_EXISTING)
+            moveFileAtomically(tmp, dest)
+        } finally {
+            if (tmp.exists()) {
+                try {
+                    tmp.delete()
+                } catch (_: Throwable) {}
+            }
+        }
+    }
+
+    private fun moveFileAtomically(src: File, dest: File) {
+        dest.absoluteFile.parentFile?.mkdirs()
+        try {
+            Files.move(
+                src.toPath(),
+                dest.toPath(),
+                StandardCopyOption.REPLACE_EXISTING,
+                StandardCopyOption.ATOMIC_MOVE,
+            )
+        } catch (_: AtomicMoveNotSupportedException) {
+            Files.move(src.toPath(), dest.toPath(), StandardCopyOption.REPLACE_EXISTING)
+        }
     }
 
     private fun writeBytesAtomically(dest: File, bytes: ByteArray) {
@@ -1686,6 +1798,11 @@ public class MavenResolver(
          * practice.
          */
         private const val NO_PROGRESS: Long = Long.MIN_VALUE
+
+        private const val MAVEN_CENTRAL_PREFIX: String = "https://repo1.maven.org/maven2/"
+
+        private const val GOOGLE_MAVEN_CENTRAL_MIRROR_PREFIX: String =
+            "https://maven-central.storage-download.googleapis.com/maven2/"
 
         /**
          * Responses worth another try: request timeout, rate limiting, and server-side failures.
