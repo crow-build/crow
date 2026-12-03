@@ -500,4 +500,134 @@ class ProjectScaffolderTest {
             work.deleteRecursively()
         }
     }
+
+    @Test
+    fun gradleFlagGeneratesMinimalGradleFilesWithCrowJsoncAsSingleSourceOfTruth() {
+        val work = tempDir("gradle-stable")
+        try {
+            // 1. Default (gradle=false) must NOT create any Gradle files.
+            val plain =
+                ProjectScaffolder.scaffold(
+                    ProjectScaffolder.Request(name = "no-gradle", cwd = work),
+                    "0.1.1",
+                )
+            assertFalse(File(plain.projectDir, "build.gradle.kts").exists())
+            assertFalse(File(plain.projectDir, "settings.gradle.kts").exists())
+            assertFalse(File(plain.projectDir, "gradle.properties").exists())
+            assertFalse(File(plain.projectDir, "src/test/resources/robolectric.properties").exists())
+
+            // 2. Stable --gradle (alone and combined with --routes --inject --design-system lens).
+            val res =
+                ProjectScaffolder.scaffold(
+                    ProjectScaffolder.Request(
+                        name = "gradle-app",
+                        designSystem = ProjectScaffolder.DesignSystem.Lens,
+                        routes = true,
+                        inject = true,
+                        gradle = true,
+                        cwd = work,
+                    ),
+                    crowVersion = "0.1.1",
+                    agpVersion = "9.5.3",
+                )
+            val buildGradle = File(res.projectDir, "build.gradle.kts").readText()
+            assertEquals(
+                """
+                plugins {
+                    id("com.android.application") version "9.5.3"
+                    id("build.crow.app") version "0.1.1"
+                }
+                """
+                    .trimIndent() + "\n",
+                buildGradle,
+            )
+            // build.crow.app applies build.crow.routes from crow.jsonc; duplicating it is a build error.
+            assertFalse("build.crow.routes" in buildGradle, buildGradle)
+
+            val settings = File(res.projectDir, "settings.gradle.kts").readText()
+            assertTrue("google()" in settings, settings)
+            assertTrue("mavenCentral()" in settings, settings)
+            assertTrue("gradlePluginPortal()" in settings, settings)
+            assertTrue("""rootProject.name = "gradle-app"""" in settings, settings)
+            assertFalse("maven.crow.build" in settings, "Stable release must not add rc repo:\n$settings")
+
+            val props = File(res.projectDir, "gradle.properties").readText()
+            assertTrue("org.gradle.jvmargs=" in props, props)
+            assertTrue("org.gradle.caching=true" in props, props)
+            assertTrue("org.gradle.configuration-cache=true" in props, props)
+
+            val robo = File(res.projectDir, "src/test/resources/robolectric.properties").readText()
+            assertEquals("sdk=34\ngraphicsMode=NATIVE\n", robo)
+
+            val gitignore = File(res.projectDir, ".gitignore").readText()
+            assertTrue(".gradle/" in gitignore, gitignore)
+            assertTrue("keystore.properties" in gitignore, gitignore)
+            assertTrue("*.jks" in gitignore, gitignore)
+
+            // crow.jsonc remains the single source of truth.
+            val manifest = ManifestLoader.load(res.projectDir).manifest
+            CrowManifestSchema.validateOrThrow(manifest)
+            assertTrue(manifest.routes.enabled)
+            assertEquals("0.1.1", manifest.crow.version)
+        } finally {
+            work.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun gradlePreReleaseAddsMavenCrowBuildToSettingsAndRpcForwardsGradleFlag() {
+        val work = tempDir("gradle-rc")
+        try {
+            val res =
+                ProjectScaffolder.scaffold(
+                    ProjectScaffolder.Request(
+                        name = "rc-gradle",
+                        gradle = true,
+                        toml = true,
+                        cwd = work,
+                    ),
+                    crowVersion = "0.2.0-rc.1",
+                    agpVersion = "9.5.3",
+                )
+            val buildGradle = File(res.projectDir, "build.gradle.kts").readText()
+            assertTrue("""id("build.crow.app") version "0.2.0-rc.1"""" in buildGradle, buildGradle)
+
+            val settings = File(res.projectDir, "settings.gradle.kts").readText()
+            val repoCount = Regex("""maven\("https://maven\.crow\.build"\)""").findAll(settings).count()
+            assertEquals(
+                2,
+                repoCount,
+                "RC settings.gradle.kts must list maven.crow.build in both pluginManagement and dependencyResolutionManagement:\n$settings",
+            )
+            assertTrue(File(res.projectDir, "crow.toml").isFile)
+
+            // Verify handleRpc forwards gradle = true and includes Gradle files in createdFiles.
+            val rpcReply =
+                ProjectScaffolder.handleRpc(
+                    ConfigNode.ObjectNode(
+                        linkedMapOf(
+                            "name" to ConfigNode.StringNode("rpc-gradle"),
+                            "gradle" to ConfigNode.BoolNode(true),
+                            "routes" to ConfigNode.BoolNode(true),
+                            "cwd" to ConfigNode.StringNode(work.absolutePath),
+                        )
+                    ),
+                    crowVersion = "0.2.0-rc.1",
+                )
+            assertEquals(true, (rpcReply.entries["ok"] as ConfigNode.BoolNode).value)
+            val created =
+                (rpcReply.entries["createdFiles"] as ConfigNode.ArrayNode).elements.map {
+                    (it as ConfigNode.StringNode).value
+                }
+            assertTrue(created.any { it.endsWith("/build.gradle.kts") }, created.toString())
+            assertTrue(created.any { it.endsWith("/settings.gradle.kts") }, created.toString())
+            assertTrue(created.any { it.endsWith("/gradle.properties") }, created.toString())
+            assertTrue(
+                created.any { it.endsWith("/src/test/resources/robolectric.properties") },
+                created.toString(),
+            )
+        } finally {
+            work.deleteRecursively()
+        }
+    }
 }

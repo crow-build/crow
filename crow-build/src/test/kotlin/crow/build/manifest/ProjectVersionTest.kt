@@ -181,4 +181,96 @@ class ProjectVersionTest {
             dir.deleteRecursively()
         }
     }
+
+    @Test
+    fun updateAlignsBuildGradlePluginVersionAndAddsRcRepoToSettingsGradle() {
+        val dir = Files.createTempDirectory("crow-version-gradle").toFile()
+        try {
+            File(dir, "crow.jsonc").writeText(jsonc)
+            val buildGradle =
+                File(dir, "build.gradle.kts").apply {
+                    writeText(
+                        """
+                        plugins {
+                            // id("build.crow.app") version "0.0.1"
+                            id("com.android.application") version "9.5.3"
+                            id("build.crow.app") version "0.1.0"
+                        }
+                        """
+                            .trimIndent() + "\n"
+                    )
+                }
+            val settingsGradle =
+                File(dir, "settings.gradle.kts").apply {
+                    writeText(
+                        """
+                        pluginManagement {
+                            repositories {
+                                google()
+                                mavenCentral()
+                                gradlePluginPortal()
+                            }
+                        }
+
+                        dependencyResolutionManagement {
+                            repositoriesMode = RepositoriesMode.FAIL_ON_PROJECT_REPOS
+                            repositories {
+                                google()
+                                mavenCentral()
+                            }
+                        }
+
+                        rootProject.name = "hello"
+                        """
+                            .trimIndent() + "\n"
+                    )
+                }
+
+            // 1. Upgrading to an RC updates crow.jsonc, build.gradle.kts, and adds maven.crow.build to settings.gradle.kts.
+            val rcStatus = ProjectVersion.status(dir, toolchainVersion = "0.2.0-rc.1", kotlinVersion = "2.5.0")
+            assertEquals(ProjectVersion.Relation.Older, rcStatus.relation)
+            assertTrue(
+                rcStatus.changes.any { it.key == "build.gradle.kts (build.crow.app)" && it.from == "0.1.0" && it.to == "0.2.0-rc.1" },
+                rcStatus.changes.toString(),
+            )
+            assertTrue(
+                rcStatus.changes.any { it.key == "settings.gradle.kts (repositories)" && it.to == repo },
+                rcStatus.changes.toString(),
+            )
+
+            val updated = ProjectVersion.update(dir, toolchainVersion = "0.2.0-rc.1", kotlinVersion = "2.5.0")
+            assertEquals(rcStatus.changes, updated.changes)
+
+            val buildAfterRc = buildGradle.readText()
+            assertTrue("""// id("build.crow.app") version "0.0.1"""" in buildAfterRc, "Comment must stay intact:\n$buildAfterRc")
+            assertTrue("""id("com.android.application") version "9.5.3"""" in buildAfterRc, buildAfterRc)
+            assertTrue("""id("build.crow.app") version "0.2.0-rc.1"""" in buildAfterRc, buildAfterRc)
+
+            val settingsAfterRc = settingsGradle.readText()
+            assertEquals(
+                2,
+                Regex("""maven\("https://maven\.crow\.build"\)""").findAll(settingsAfterRc).count(),
+                settingsAfterRc,
+            )
+
+            // 2. Upgrading to a newer RC bumps build.gradle.kts without duplicating maven.crow.build in settings.gradle.kts.
+            val rc2 = ProjectVersion.update(dir, toolchainVersion = "0.2.0-rc.2", kotlinVersion = "2.5.0")
+            assertTrue(
+                rc2.changes.none { it.key == "settings.gradle.kts (repositories)" },
+                "Must not duplicate maven.crow.build:\n${rc2.changes}",
+            )
+            assertTrue("""id("build.crow.app") version "0.2.0-rc.2"""" in buildGradle.readText())
+            assertEquals(
+                2,
+                Regex("""maven\("https://maven\.crow\.build"\)""").findAll(settingsGradle.readText()).count(),
+            )
+
+            // 3. Never downgrades build.gradle.kts when toolchain is older.
+            val downgrade = ProjectVersion.update(dir, toolchainVersion = "0.1.1", kotlinVersion = "2.5.0")
+            assertEquals(ProjectVersion.Relation.Newer, downgrade.relation)
+            assertTrue("""id("build.crow.app") version "0.2.0-rc.2"""" in buildGradle.readText())
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
 }

@@ -393,6 +393,7 @@ mod unix_mock_daemon_tests {
         let cases: Vec<(Vec<&str>, &str)> = vec![
             (vec!["new", "my-app", "--design-system", "lens", "--routes"], "build/new"),
             (vec!["new", "toml-app", "--toml"], "build/new"),
+            (vec!["new", "gradle-app", "--gradle"], "build/new"),
             (vec!["build"], "build/android"),
             (vec!["build", "--release", "--minify"], "build/android"),
             (vec!["test", "--filter", "Calc"], "build/test"),

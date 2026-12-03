@@ -63,20 +63,27 @@ internal object ProjectVersion {
                 else -> Relation.Newer
             }
         val changes =
-            if (relation == Relation.Older) {
-                align(loaded.file.readText(), loaded.format, toolchainVersion, kotlinVersion).second
-            } else {
-                emptyList()
+            when (relation) {
+                Relation.Newer -> emptyList()
+                Relation.Older ->
+                    align(loaded.file.readText(), loaded.format, toolchainVersion, kotlinVersion)
+                        .second + gradleChanges(projectDir, toolchainVersion)
+                Relation.Same -> gradleChanges(projectDir, toolchainVersion)
             }
-        return Status(loaded.file, projectVersion, toolchainVersion, relation, changes)
+        val effectiveRelation =
+            if (relation == Relation.Same && changes.isNotEmpty()) Relation.Older else relation
+        return Status(loaded.file, projectVersion, toolchainVersion, effectiveRelation, changes)
     }
 
     /**
      * Moves [projectDir]'s manifest to [toolchainVersion]: the `"crow"` version, any explicit
      * `"kotlin"` and `kotlin-test` versions (they must match the Kotlin compiler), and, for a
      * pre-release, Crow's own repository (pre-release libraries are published only there).
-     * Comments and layout are kept; the result is validated before it replaces the file. Returns
-     * the changes made (none when the manifest already matches). A project on a newer Crow is left
+     * When Gradle files (`build.gradle.kts`, `settings.gradle.kts`) are present, updates pinned
+     * `build.crow.app` / `build.crow.routes` plugin versions and (for a pre-release) adds Crow's
+     * repository to `settings.gradle.kts` as well.
+     * Comments and layout are kept; the manifest is validated before it replaces the file. Returns
+     * the changes made (none when the project already matches). A project on a newer Crow is left
      * alone and reported as [Relation.Newer].
      */
     fun update(
@@ -88,18 +95,37 @@ internal object ProjectVersion {
         // Never a downgrade: a project on a newer Crow needs a newer crow, not an older manifest.
         if (current.relation == Relation.Newer) return current
         val loaded = ManifestLoader.load(projectDir)
-        val (text, changes) =
+        val (text, manifestChanges) =
             align(loaded.file.readText(), loaded.format, toolchainVersion, kotlinVersion)
-        if (changes.isNotEmpty()) {
+        if (manifestChanges.isNotEmpty()) {
             ManifestLoader.parseString(text, loaded.format, loaded.file.name)
             CrowManifestEditor.writeTextAtomically(loaded.file, text)
+        }
+        val allChanges = ArrayList(manifestChanges)
+        val buildGradle = File(projectDir, "build.gradle.kts")
+        if (buildGradle.isFile) {
+            val (updatedBuild, buildChanges) =
+                alignGradleBuildScript(buildGradle.readText(), toolchainVersion)
+            if (buildChanges.isNotEmpty()) {
+                CrowManifestEditor.writeTextAtomically(buildGradle, updatedBuild)
+                allChanges += buildChanges
+            }
+        }
+        val settingsGradle = File(projectDir, "settings.gradle.kts")
+        if (settingsGradle.isFile) {
+            val (updatedSettings, settingsChanges) =
+                alignGradleSettings(settingsGradle.readText(), toolchainVersion)
+            if (settingsChanges.isNotEmpty()) {
+                CrowManifestEditor.writeTextAtomically(settingsGradle, updatedSettings)
+                allChanges += settingsChanges
+            }
         }
         return Status(
             loaded.file,
             loaded.manifest.crow.version,
             toolchainVersion,
-            if (changes.isEmpty()) Relation.Same else Relation.Older,
-            changes,
+            if (allChanges.isEmpty()) Relation.Same else Relation.Older,
+            allChanges,
         )
     }
 
@@ -313,6 +339,90 @@ internal object ProjectVersion {
             }
         }
         return applyEdits(src, edits) to changes
+    }
+
+    private val GRADLE_CROW_PLUGIN_VERSION =
+        Regex(
+            """(id\s*\(\s*"(build\.crow\.(?:app|routes))"\s*\)\s*(?:\.\s*version\s*\(|\s+version\s+))"([^"]*)""""
+        )
+
+    private fun gradleChanges(projectDir: File, crow: String): List<ManifestVersionChange> {
+        val out = ArrayList<ManifestVersionChange>()
+        val buildGradle = File(projectDir, "build.gradle.kts")
+        if (buildGradle.isFile) {
+            out += alignGradleBuildScript(buildGradle.readText(), crow).second
+        }
+        val settingsGradle = File(projectDir, "settings.gradle.kts")
+        if (settingsGradle.isFile) {
+            out += alignGradleSettings(settingsGradle.readText(), crow).second
+        }
+        return out
+    }
+
+    /**
+     * Updates pinned `id("build.crow.app") version "..."` / `id("build.crow.routes") version "..."`
+     * entries in `build.gradle.kts` forward to [crow], leaving comments, AGP versions, and any
+     * newer version untouched.
+     */
+    internal fun alignGradleBuildScript(
+        src: String,
+        crow: String,
+    ): Pair<String, List<ManifestVersionChange>> {
+        val edits = mutableListOf<Edit>()
+        val changes = mutableListOf<ManifestVersionChange>()
+        for (match in GRADLE_CROW_PLUGIN_VERSION.findAll(src)) {
+            val lineStart = src.lastIndexOf('\n', match.range.first).let { if (it < 0) 0 else it + 1 }
+            val prefixOnLine = src.substring(lineStart, match.range.first)
+            if ("//" in prefixOnLine) continue
+            val pluginId = match.groupValues[2]
+            val current = match.groupValues[3]
+            if (current == crow || MavenResolver.compareVersions(current, crow) >= 0) continue
+            val verGroup = match.groups[3] ?: continue
+            edits += Edit(verGroup.range.first, verGroup.range.last + 1, crow)
+            changes += ManifestVersionChange("build.gradle.kts ($pluginId)", current, crow)
+        }
+        return applyEdits(src, edits) to changes
+    }
+
+    /**
+     * For a pre-release [crow], adds `maven("https://maven.crow.build")` to `pluginManagement` and
+     * `dependencyResolutionManagement` `repositories { ... }` blocks in `settings.gradle.kts` when
+     * not already present.
+     */
+    internal fun alignGradleSettings(
+        src: String,
+        crow: String,
+    ): Pair<String, List<ManifestVersionChange>> {
+        val repo = ProjectScaffolder.PRE_RELEASE_REPOSITORY
+        if (!ProjectScaffolder.isPreRelease(crow)) {
+            return src to emptyList()
+        }
+        val edits = mutableListOf<Edit>()
+        for (sectionName in listOf("pluginManagement", "dependencyResolutionManagement")) {
+            val sectionRegex = Regex("""\b$sectionName\s*\{""")
+            val sectionMatch = sectionRegex.find(src) ?: continue
+            val sectionOpen = sectionMatch.range.last
+            val sectionClose = findMatchingDelim(src, sectionOpen, '{', '}') ?: continue
+            val reposRegex = Regex("""\brepositories\s*\{""")
+            val reposMatch = reposRegex.find(src, sectionOpen + 1) ?: continue
+            if (reposMatch.range.last >= sectionClose) continue
+            val reposOpen = reposMatch.range.last
+            val reposClose = findMatchingDelim(src, reposOpen, '{', '}') ?: continue
+            val reposBody = src.substring(reposOpen + 1, reposClose)
+            val alreadyConfigured =
+                reposBody.lineSequence().any { line ->
+                    val trimmed = line.trimStart()
+                    !trimmed.startsWith("//") && trimmed.contains(repo)
+                }
+            if (alreadyConfigured) continue
+            val lineStart = src.lastIndexOf('\n', reposMatch.range.first).let { if (it < 0) 0 else it + 1 }
+            val reposIndent = src.substring(lineStart, reposMatch.range.first).takeWhile { it == ' ' || it == '\t' }
+            val entryIndent = "$reposIndent    "
+            edits += Edit(reposOpen + 1, reposOpen + 1, "\n${entryIndent}maven(\"$repo\")")
+        }
+        if (edits.isEmpty()) return src to emptyList()
+        return applyEdits(src, edits) to
+            listOf(ManifestVersionChange("settings.gradle.kts (repositories)", "", repo))
     }
 
     private fun applyEdits(src: String, edits: List<Edit>): String {

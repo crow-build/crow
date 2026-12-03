@@ -349,6 +349,7 @@ where
             routes,
             inject,
             toml,
+            gradle,
             skills,
             dir,
             package,
@@ -360,6 +361,7 @@ where
                 routes,
                 inject,
                 toml,
+                gradle,
                 skills,
                 dir,
                 package,
@@ -962,6 +964,7 @@ where
         .bool_field("routes", resolved.routes)
         .bool_field("inject", resolved.inject)
         .bool_field("toml", resolved.toml)
+        .bool_field("gradle", resolved.gradle)
         .opt_str_field("dir", resolved.dir.as_deref())
         .opt_str_field("package", resolved.rpc_package.as_deref())
         .str_field("cwd", cwd.to_string_lossy())

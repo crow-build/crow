@@ -37,13 +37,15 @@ val crowVersionValue = version.toString()
 // The one Kotlin pin (gradle/libs.versions.toml): crow-compiler is built against it, and
 // generated code reads it as CrowVersion.KOTLIN.
 val kotlinVersionValue = libs.versions.kotlin.get()
+val agpVersionValue = libs.versions.agp.get()
 
 val generateCrowVersion =
     tasks.register("generateCrowVersion") {
         group = "build"
-        description = "Generates crow.codegen.CrowVersion from crow.version and the Kotlin pin."
+        description = "Generates crow.codegen.CrowVersion from crow.version and the Kotlin/AGP pins."
         inputs.property("crowVersion", crowVersionValue)
         inputs.property("kotlinVersion", kotlinVersionValue)
+        inputs.property("agpVersion", agpVersionValue)
         outputs.dir(generatedVersionDir)
         doLast {
             val outFile = generatedVersionDir.get().file("crow/codegen/CrowVersion.kt").asFile
@@ -62,6 +64,12 @@ val generateCrowVersion =
                  * Crow's K2 compiler plugin works only with this exact Kotlin compiler.
                  */
                 public const val KOTLIN: String = "$kotlinVersionValue"
+
+                /**
+                 * The Android Gradle Plugin version Crow targets, generated from
+                 * `gradle/libs.versions.toml`. Used by `crow new --gradle`.
+                 */
+                public const val AGP: String = "$agpVersionValue"
             }
             """
                     .trimIndent() + "\n"

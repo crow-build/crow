@@ -209,6 +209,11 @@ const NEW_FLAGS: &[FlagSpec] = &[
         "Skip installing Crow Agent Skills into the new project",
     ),
     FlagSpec::bool_flag("toml", None, "Generate crow.toml instead of crow.jsonc"),
+    FlagSpec::bool_flag(
+        "gradle",
+        None,
+        "Generate Gradle build files (build.gradle.kts, settings.gradle.kts, gradle.properties)",
+    ),
     FlagSpec::value_flag(
         "dir",
         None,
@@ -630,7 +635,7 @@ pub const COMMANDS: &[CommandSpec] = &[
         group: CommandGroup::CreateAndDevelop,
         usage_args: "[name]",
         summary: "Create a new Crow Android app",
-        about: "Creates a new Crow Android project with crow.jsonc (or crow.toml with --toml), a starter screen, unit test, and Crow Agent Skills. Prompts interactively for omitted choices when run in a terminal.",
+        about: "Creates a new Crow Android project with crow.jsonc (or crow.toml with --toml), a starter screen, unit and headless UI tests, and Crow Agent Skills. Pass --gradle to also generate Gradle files driven by crow.jsonc. Prompts interactively for omitted choices when run in a terminal.",
         accepts_json: true,
         case_insensitive_subcommand: false,
         subcommands: &[],
@@ -640,7 +645,7 @@ pub const COMMANDS: &[CommandSpec] = &[
         examples: &[
             "crow new",
             "crow new coffee-journal --yes",
-            "crow new coffee-journal --design-system lens --routes --inject",
+            "crow new coffee-journal --design-system lens --routes --inject --gradle",
         ],
     },
     CommandSpec {
