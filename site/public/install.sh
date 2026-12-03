@@ -162,6 +162,7 @@ fi
 printf 'Installed crow v%s to %s\n' "$VERSION" "$INSTALL_ROOT"
 
 escape_posix_dq() {
+    # shellcheck disable=SC2016
     printf '%s' "$1" | sed 's/\\/\\\\/g; s/"/\\"/g; s/\$/\\$/g; s/`/\\`/g'
 }
 
