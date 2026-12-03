@@ -726,6 +726,10 @@ public class CrowDaemonServer(private val config: CrowDaemonConfig = CrowDaemonC
                                         onProgress = ::emitProgress,
                                     )
                                 }
+                            writeProjectDaemonLog(
+                                resolveProjectLogName(projectDir),
+                                "build/android (${if (release) "release" else "debug"}): ${if (res.ok) "ok" else "failed"} (${res.durationMs} ms)",
+                            )
                             val finalApk: File? =
                                 if (res.ok && res.apkFile != null && outDest != null) {
                                     outDest.parentFile?.mkdirs()
@@ -813,6 +817,10 @@ public class CrowDaemonServer(private val config: CrowDaemonConfig = CrowDaemonC
                                         onProgress = ::emitProgress,
                                     )
                                 }
+                            writeProjectDaemonLog(
+                                resolveProjectLogName(projectDir),
+                                "build/test: ${if (res.ok) "ok" else "failed"} (${res.passed}/${res.passed + res.failed}, ${res.durationMs} ms)",
+                            )
                             val testOutput =
                                 if (res.ok) {
                                     "Tests passed: ${res.passed}/${res.passed + res.failed}" +
@@ -1789,6 +1797,7 @@ public class CrowDaemonServer(private val config: CrowDaemonConfig = CrowDaemonC
         )
         if (warmProblem != null) emitLog("crow dev: hot reload isn't ready: $warmProblem", true)
 
+        val devProjectName = resolveProjectLogName(projectDir)
         val stopped = java.util.concurrent.CountDownLatch(1)
         val stopFlag = AtomicBoolean(false)
         val watchThread =
@@ -1828,9 +1837,9 @@ public class CrowDaemonServer(private val config: CrowDaemonConfig = CrowDaemonC
                                     }
                                 val failed =
                                     restart?.first?.not() ?: (outcome.getOrNull()?.ok != true)
-                                // The terminal shows it; the daemon log keeps it for `crow daemon
-                                // logs`.
-                                System.err.println("crow dev: $line")
+                                // The terminal shows it; the daemon log keeps it tagged by project
+                                // for `crow daemon logs`.
+                                writeProjectDaemonLog(devProjectName, "crow dev: $line")
                                 runCatching { emitLog(line, failed) }
                             }
                         }
@@ -2519,7 +2528,30 @@ public class CrowDaemonServer(private val config: CrowDaemonConfig = CrowDaemonC
         )
     }
 
-    private companion object {
+    internal companion object {
+        /**
+         * Resolves the project name used to tag lines in `daemon.log`, preferring `name` from
+         * `crow.jsonc` / `crow.toml` and falling back to the directory basename.
+         */
+        internal fun resolveProjectLogName(projectDir: File): String =
+            runCatching { ManifestLoader.load(projectDir).manifest.name }
+                .getOrNull()
+                ?.takeIf { it.isNotBlank() }
+                ?: runCatching { projectDir.canonicalFile.name }
+                    .getOrNull()
+                    ?.takeIf { it.isNotBlank() }
+                ?: projectDir.name.ifBlank { "project" }
+
+        /** Prefixes every line of [message] with `"[<projectName>] "` for `crow daemon logs`. */
+        internal fun formatProjectLog(projectName: String, message: String): String {
+            val tag = "[$projectName] "
+            return message.lineSequence().joinToString("\n") { line -> "$tag$line" }
+        }
+
+        private fun writeProjectDaemonLog(projectName: String, message: String) {
+            System.err.println(formatProjectLog(projectName, message))
+        }
+
         /** How often a `crow dev` session checks its client is still there. */
         private const val DEV_HEARTBEAT_MS: Long = 1_000L
         /**

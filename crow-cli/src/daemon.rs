@@ -726,6 +726,32 @@ fn spawn_daemon_detached(crow_home: &Path) -> Result<Child, DaemonError> {
 /// Reads the trailing `max_lines` lines of `<crow_home>/daemon.log` without loading huge logs
 /// completely into memory.
 pub fn read_log_tail(log_path: &Path, max_lines: usize) -> String {
+    read_log_tail_for_project(log_path, max_lines, None)
+}
+
+/// Extracts a leading `[<project>] ` tag from a daemon log line, or `None` for global lines.
+pub fn parse_project_log_tag(line: &str) -> Option<&str> {
+    let rest = line.strip_prefix('[')?;
+    let close = rest.find("] ")?;
+    let tag = &rest[..close];
+    if !tag.is_empty()
+        && tag
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'.' | b'-'))
+    {
+        Some(tag)
+    } else {
+        None
+    }
+}
+
+/// Reads the trailing `max_lines` lines of `<crow_home>/daemon.log`, optionally keeping only
+/// lines tagged with `[<project_name>] ` plus global (untagged) lines.
+pub fn read_log_tail_for_project(
+    log_path: &Path,
+    max_lines: usize,
+    project_name: Option<&str>,
+) -> String {
     if max_lines == 0 {
         return String::new();
     }
@@ -750,7 +776,16 @@ pub fn read_log_tail(log_path: &Path, max_lines: usize) -> String {
     } else {
         text.as_ref()
     };
-    let lines: Vec<&str> = slice.lines().collect();
+    let lines: Vec<&str> = match project_name {
+        Some(target) => slice
+            .lines()
+            .filter(|line| match parse_project_log_tag(line) {
+                Some(tag) => tag == target,
+                None => true,
+            })
+            .collect(),
+        None => slice.lines().collect(),
+    };
     let start = lines.len().saturating_sub(max_lines);
     lines[start..].join("\n")
 }

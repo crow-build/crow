@@ -275,7 +275,7 @@ where
                 EXIT_FAILED
             }
         }
-        Command::Daemon(sub) => execute_daemon_command(sub, crow_home, caps, out, err),
+        Command::Daemon(sub) => execute_daemon_command(sub, crow_home, cwd, caps, out, err),
         Command::Skills(sub) => execute_skills_command(sub, crow_home, cwd, caps, out, err),
         Command::New {
             name,
@@ -571,6 +571,7 @@ where
 fn execute_daemon_command<Out, Err>(
     sub: DaemonCommand,
     crow_home: &Path,
+    cwd: &Path,
     caps: &TermCaps,
     out: &mut Out,
     err: &mut Err,
@@ -701,11 +702,20 @@ where
                     );
                 }
             }
-            execute_daemon_command(DaemonCommand::Start { json }, crow_home, caps, out, err)
+            execute_daemon_command(DaemonCommand::Start { json }, crow_home, cwd, caps, out, err)
         }
-        DaemonCommand::Logs { lines, json } => {
+        DaemonCommand::Logs {
+            lines,
+            project_dir,
+            json,
+        } => {
             let log_path = discovery::daemon_log_path(crow_home);
-            let tail = daemon::read_log_tail(&log_path, lines);
+            let filter_project = resolve_log_filter_project(cwd, project_dir.as_deref());
+            let tail = daemon::read_log_tail_for_project(
+                &log_path,
+                lines,
+                filter_project.as_deref(),
+            );
             if json {
                 let line_values: Vec<JsonValue> = if tail.is_empty() {
                     Vec::new()
@@ -715,6 +725,7 @@ where
                 let payload = JsonObjectBuilder::new()
                     .bool_field("ok", true)
                     .str_field("logPath", log_path.to_string_lossy())
+                    .opt_str_field("project", filter_project.as_deref())
                     .field("lines", JsonValue::Array(line_values))
                     .build();
                 let _ = writeln!(out, "{}", payload.to_json_string());
@@ -727,6 +738,37 @@ where
             EXIT_OK
         }
     }
+}
+
+/// Resolves the project name to filter `crow daemon logs` by:
+/// - With explicit `-C <dir>`: manifest `name` in `<dir>`, falling back to its directory basename.
+/// - Without `-C`: manifest `name` in the nearest ancestor directory containing `crow.jsonc` /
+///   `crow.toml`, or `None` (show all projects) when outside a Crow project.
+fn resolve_log_filter_project(cwd: &Path, explicit_dir: Option<&str>) -> Option<String> {
+    if let Some(raw) = explicit_dir {
+        let dir = resolve_path(cwd, Path::new(raw));
+        return project_version::read_project_name(&dir).or_else(|| {
+            let canon = fs::canonicalize(&dir).unwrap_or(dir);
+            canon
+                .file_name()
+                .and_then(|n| n.to_str())
+                .filter(|s| !s.is_empty())
+                .map(str::to_string)
+        });
+    }
+    let mut cursor = Some(cwd);
+    while let Some(dir) = cursor {
+        if dir.join("crow.jsonc").is_file() || dir.join("crow.toml").is_file() {
+            return project_version::read_project_name(dir).or_else(|| {
+                dir.file_name()
+                    .and_then(|n| n.to_str())
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_string)
+            });
+        }
+        cursor = dir.parent();
+    }
+    None
 }
 
 fn execute_skills_command<Out, Err>(

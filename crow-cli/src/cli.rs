@@ -61,7 +61,11 @@ pub enum DaemonCommand {
     Start { json: bool },
     Stop { json: bool },
     Restart { json: bool },
-    Logs { lines: usize, json: bool },
+    Logs {
+        lines: usize,
+        project_dir: Option<String>,
+        json: bool,
+    },
 }
 
 /// Subcommands under `crow skills`.
@@ -898,7 +902,11 @@ fn build_typed_command(
                         })?,
                         None => 50,
                     };
-                    DaemonCommand::Logs { lines, json }
+                    DaemonCommand::Logs {
+                        lines,
+                        project_dir: globals.project_dir.clone(),
+                        json,
+                    }
                 }
                 _ => unreachable!(),
             };
