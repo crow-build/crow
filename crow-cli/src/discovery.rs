@@ -122,8 +122,31 @@ pub(crate) fn ensure_owner_only_dir(dir: &Path) -> io::Result<()> {
                 format!("refusing to use symlinked CROW_HOME directory: {}", dir.display()),
             ));
         }
+        if meta.is_dir() {
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                let _ = fs::set_permissions(dir, fs::Permissions::from_mode(0o700));
+            }
+            return Ok(());
+        }
     }
-    fs::create_dir_all(dir)?;
+    match fs::create_dir_all(dir) {
+        Ok(()) => {}
+        Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {
+            let meta = fs::symlink_metadata(dir)?;
+            if meta.file_type().is_symlink() {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    format!("refusing to use symlinked CROW_HOME directory: {}", dir.display()),
+                ));
+            }
+            if !meta.is_dir() {
+                return Err(e);
+            }
+        }
+        Err(e) => return Err(e),
+    }
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
@@ -319,6 +342,19 @@ const LOCK_UN: i32 = 8;
 impl DaemonLock {
     /// Acquires the exclusive daemon startup lock, polling up to `timeout`.
     pub fn acquire(lock_path: &Path, timeout: Duration) -> io::Result<Self> {
+        Self::acquire_with_wait(lock_path, timeout, || {})
+    }
+
+    /// Acquires the exclusive daemon startup lock, invoking `on_wait` once if another process
+    /// currently holds the lock.
+    pub fn acquire_with_wait<F>(
+        lock_path: &Path,
+        timeout: Duration,
+        mut on_wait: F,
+    ) -> io::Result<Self>
+    where
+        F: FnMut(),
+    {
         if let Some(parent) = lock_path.parent() {
             ensure_owner_only_dir(parent)?;
         }
@@ -341,6 +377,7 @@ impl DaemonLock {
                 fn flock(fd: i32, operation: i32) -> i32;
             }
 
+            let deadline = Instant::now() + timeout;
             let mut opts = OpenOptions::new();
             opts.read(true)
                 .write(true)
@@ -351,10 +388,23 @@ impl DaemonLock {
             if nofollow != 0 {
                 opts.custom_flags(nofollow);
             }
-            let mut file = opts.open(lock_path)?;
+            let mut file = loop {
+                match opts.open(lock_path) {
+                    Ok(f) => break f,
+                    Err(e)
+                        if matches!(
+                            e.kind(),
+                            io::ErrorKind::AlreadyExists | io::ErrorKind::Interrupted
+                        ) && Instant::now() < deadline =>
+                    {
+                        thread::sleep(Duration::from_millis(10));
+                    }
+                    Err(e) => return Err(e),
+                }
+            };
             let _ = file.set_permissions(fs::Permissions::from_mode(0o600));
 
-            let deadline = Instant::now() + timeout;
+            let mut notified_wait = false;
             loop {
                 // SAFETY: `file` is a valid open descriptor for the duration of the call.
                 let rc = unsafe { flock(file.as_raw_fd(), LOCK_EX | LOCK_NB) };
@@ -365,8 +415,21 @@ impl DaemonLock {
                     return Ok(Self { file });
                 }
                 let err = io::Error::last_os_error();
+                if err.kind() == io::ErrorKind::Interrupted {
+                    if crate::term::is_interrupted() {
+                        return Err(io::Error::new(io::ErrorKind::Interrupted, "cancelled"));
+                    }
+                    continue;
+                }
                 if err.kind() != io::ErrorKind::WouldBlock {
                     return Err(err);
+                }
+                if crate::term::is_interrupted() {
+                    return Err(io::Error::new(io::ErrorKind::Interrupted, "cancelled"));
+                }
+                if !notified_wait {
+                    notified_wait = true;
+                    on_wait();
                 }
                 if Instant::now() >= deadline {
                     return Err(io::Error::new(
@@ -380,8 +443,13 @@ impl DaemonLock {
 
         #[cfg(not(unix))]
         {
-            acquire_atomic_lockfile(lock_path, timeout, Duration::from_secs(30))
-                .map(|path| Self { path })
+            acquire_atomic_lockfile_with_wait(
+                lock_path,
+                timeout,
+                Duration::from_secs(30),
+                on_wait,
+            )
+            .map(|path| Self { path })
         }
     }
 }
@@ -413,10 +481,24 @@ pub(crate) fn acquire_atomic_lockfile(
     timeout: Duration,
     stale_after: Duration,
 ) -> io::Result<PathBuf> {
+    acquire_atomic_lockfile_with_wait(lock_path, timeout, stale_after, || {})
+}
+
+#[allow(dead_code)]
+pub(crate) fn acquire_atomic_lockfile_with_wait<F>(
+    lock_path: &Path,
+    timeout: Duration,
+    stale_after: Duration,
+    mut on_wait: F,
+) -> io::Result<PathBuf>
+where
+    F: FnMut(),
+{
     if let Some(parent) = lock_path.parent() {
-        fs::create_dir_all(parent)?;
+        ensure_owner_only_dir(parent)?;
     }
     let deadline = Instant::now() + timeout;
+    let mut notified_wait = false;
     loop {
         match OpenOptions::new()
             .write(true)
@@ -432,6 +514,13 @@ pub(crate) fn acquire_atomic_lockfile(
                 if is_lockfile_stale(lock_path, stale_after) {
                     let _ = fs::remove_file(lock_path);
                     continue;
+                }
+                if crate::term::is_interrupted() {
+                    return Err(io::Error::new(io::ErrorKind::Interrupted, "cancelled"));
+                }
+                if !notified_wait {
+                    notified_wait = true;
+                    on_wait();
                 }
                 if Instant::now() >= deadline {
                     return Err(io::Error::new(

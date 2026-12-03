@@ -92,6 +92,65 @@ impl JsonValue {
         out
     }
 
+    /// Serializes this value into human-readable 2-space indented RFC 8259 JSON.
+    pub fn to_pretty_json_string(&self) -> String {
+        let mut out = String::new();
+        self.write_pretty_json(&mut out, 0);
+        out
+    }
+
+    fn write_pretty_json(&self, out: &mut String, indent: usize) {
+        match self {
+            JsonValue::Array(items) => {
+                if items.is_empty() {
+                    out.push_str("[]");
+                    return;
+                }
+                out.push_str("[\n");
+                let child_indent = indent + 2;
+                for (i, item) in items.iter().enumerate() {
+                    if i > 0 {
+                        out.push_str(",\n");
+                    }
+                    for _ in 0..child_indent {
+                        out.push(' ');
+                    }
+                    item.write_pretty_json(out, child_indent);
+                }
+                out.push('\n');
+                for _ in 0..indent {
+                    out.push(' ');
+                }
+                out.push(']');
+            }
+            JsonValue::Object(entries) => {
+                if entries.is_empty() {
+                    out.push_str("{}");
+                    return;
+                }
+                out.push_str("{\n");
+                let child_indent = indent + 2;
+                for (i, (k, v)) in entries.iter().enumerate() {
+                    if i > 0 {
+                        out.push_str(",\n");
+                    }
+                    for _ in 0..child_indent {
+                        out.push(' ');
+                    }
+                    write_escaped_string(k, out);
+                    out.push_str(": ");
+                    v.write_pretty_json(out, child_indent);
+                }
+                out.push('\n');
+                for _ in 0..indent {
+                    out.push(' ');
+                }
+                out.push('}');
+            }
+            _ => self.write_json(out),
+        }
+    }
+
     fn write_json(&self, out: &mut String) {
         match self {
             JsonValue::Null => out.push_str("null"),
