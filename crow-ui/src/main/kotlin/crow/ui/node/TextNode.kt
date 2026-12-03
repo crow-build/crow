@@ -504,7 +504,6 @@ public class TextNode constructor(text: CharSequence, style: TextNodeStyle) :
             Build.VERSION.SDK_INT >= 29 &&
                 !editable &&
                 !keepLayout &&
-                !style.strikethrough &&
                 text !is Spanned &&
                 text.indexOf('\n') < 0 &&
                 !containsRtlChars(text)
@@ -589,7 +588,6 @@ public class TextNode constructor(text: CharSequence, style: TextNodeStyle) :
             Build.VERSION.SDK_INT >= 29 &&
                 !editable &&
                 !keepLayout &&
-                !style.strikethrough &&
                 text !is Spanned &&
                 measured == null &&
                 text.isNotEmpty() &&
@@ -934,7 +932,6 @@ public class TextNode constructor(text: CharSequence, style: TextNodeStyle) :
             singleLine &&
                 !editable &&
                 !keepLayout &&
-                !style.strikethrough &&
                 text !is Spanned &&
                 Build.VERSION.SDK_INT >= 29
         ) {

@@ -384,6 +384,35 @@ class SheetRouteTest {
     }
 
     @Test
+    fun popWhileSheetIsStillRisingAnimatesDownBeforeDisposing() {
+        val tracked = signal(0)
+        val disposed = mutableListOf<String>()
+        val router = buildRouter(tracked = tracked, disposed = disposed)
+        headless(widthDp = 400, heightDp = 800, density = 1f) { TestHost(router) }
+            .use { app ->
+                app.settle()
+                router.push(SheetTestRoute.FirstSheet)
+                // Two frames: the sheet is on screen but still rising (no detent settled yet).
+                app.frame(dtMillis = 16L)
+                app.frame(dtMillis = 16L)
+                assertNotNull(textNode(app.root, "First Sheet"))
+
+                router.back()
+                app.frame(dtMillis = 16L)
+                assertNotNull(
+                    textNode(app.root, "First Sheet"),
+                    "a sheet popped mid-rise must slide back down, not vanish",
+                )
+                assertTrue("first" !in disposed, "the entry must outlive the exit animation")
+
+                app.settle()
+                assertNull(textNode(app.root, "First Sheet"))
+                assertEquals(listOf("first"), disposed)
+                assertEquals(0, subscriberCount(tracked))
+            }
+    }
+
+    @Test
     fun popBeforeFirstLayoutDisposesCleanlyWithNoLeakedGhost() {
         val tracked = signal(0)
         val disposed = mutableListOf<String>()
