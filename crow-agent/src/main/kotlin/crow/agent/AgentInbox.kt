@@ -1,0 +1,354 @@
+package crow.agent
+
+import crow.agent.AgentJsonCodec.bool
+import crow.agent.AgentJsonCodec.num
+import crow.agent.AgentJsonCodec.obj
+import crow.agent.AgentJsonCodec.optString
+import crow.agent.AgentJsonCodec.parseObject
+import crow.agent.AgentJsonCodec.reqBool
+import crow.agent.AgentJsonCodec.reqLong
+import crow.agent.AgentJsonCodec.reqString
+import crow.agent.AgentJsonCodec.str
+import crow.agent.AgentJsonCodec.strOrNull
+import java.io.Closeable
+import java.io.File
+import java.io.RandomAccessFile
+import java.nio.ByteBuffer
+
+/**
+ * Durable event delivered into an agent's [AgentInbox] (`RAVEN.md` §2).
+ *
+ * Multiple events that arrive together while an agent is asleep are drained and processed in one
+ * wake-up run.
+ */
+public sealed interface InboxEvent {
+    /** Epoch timestamp in milliseconds when the event was created. */
+    public val createdAtMillis: Long
+
+    /** Message sent by a person (or another trusted/untrusted sender). */
+    public data class UserMessage(
+        val id: String,
+        val text: String,
+        val provenance: Provenance = Provenance.Trusted,
+        override val createdAtMillis: Long,
+    ) : InboxEvent
+
+    /** Person's decision resuming a paused [AgentEvent.ApprovalRequested]. */
+    public data class ApprovalDecision(
+        val approvalId: String,
+        val approved: Boolean,
+        val note: String? = null,
+        override val createdAtMillis: Long,
+    ) : InboxEvent
+
+    /** Scheduled timer or follow-up reminder firing. */
+    public data class TimerFired(
+        val timerId: String,
+        val label: String,
+        val payload: String? = null,
+        override val createdAtMillis: Long,
+    ) : InboxEvent
+
+    /** External event (notification, webhook, other raven message), untrusted by default. */
+    public data class ExternalEvent(
+        val id: String,
+        val source: String,
+        val text: String,
+        val provenance: Provenance = Provenance.Untrusted,
+        override val createdAtMillis: Long,
+    ) : InboxEvent
+}
+
+/** One queued [InboxEvent] paired with its monotonically increasing inbox sequence number [seq]. */
+public data class InboxEntry(
+    val seq: Long,
+    val event: InboxEvent,
+)
+
+/** Durable queue of incoming events that wake an [AgentRunner] (`RAVEN.md` §2). */
+public interface AgentInbox : Closeable {
+    /** Persists [event] in the inbox and returns its 1-based sequence number. */
+    public fun enqueue(event: InboxEvent): Long
+
+    /** Returns all unacknowledged entries in FIFO sequence order. */
+    public fun pending(): List<InboxEntry>
+
+    /** Advances the durable acknowledgement cursor to at least [seq]. */
+    public fun acknowledgeUpTo(seq: Long)
+
+    /** Returns the highest acknowledged sequence number, or `0L` if none. */
+    public fun lastAckedSeq(): Long
+
+    override fun close() {}
+}
+
+/** Pure in-memory [AgentInbox] for fast JVM tests. */
+public class InMemoryAgentInbox : AgentInbox {
+    private val lock = Any()
+    private val entries = ArrayList<InboxEntry>()
+    private var nextSeq = 1L
+    private var ackedSeq = 0L
+
+    override fun enqueue(event: InboxEvent): Long =
+        synchronized(lock) {
+            val seq = nextSeq++
+            entries += InboxEntry(seq, event)
+            seq
+        }
+
+    override fun pending(): List<InboxEntry> =
+        synchronized(lock) { entries.filter { it.seq > ackedSeq } }
+
+    override fun acknowledgeUpTo(seq: Long) {
+        synchronized(lock) {
+            if (seq > ackedSeq) ackedSeq = seq
+        }
+    }
+
+    override fun lastAckedSeq(): Long = synchronized(lock) { ackedSeq }
+}
+
+/**
+ * Crash-safe file-backed [AgentInbox] stored inside [directory] (`inbox.wal` + atomic `inbox.ack`).
+ *
+ * Uses the same CRC32-framed WAL format and torn-tail truncation as [FileAgentEventLog], paired
+ * with an atomic temp-file + rename acknowledgement cursor so crashes never lose or corrupt queued
+ * inbox events.
+ */
+public class FileAgentInbox(
+    /** Directory storing `inbox.wal` and `inbox.ack`. */
+    public val directory: File,
+    private val fsync: Boolean = true,
+) : AgentInbox {
+    private val lock = Any()
+    private val walFile = File(directory, "inbox.wal")
+    private val ackFile = File(directory, "inbox.ack")
+    private var raf: RandomAccessFile
+    private var cachedLastSeq: Long = 0L
+    private var ackedSeq: Long = 0L
+    private var closed: Boolean = false
+
+    init {
+        directory.mkdirs()
+        raf = RandomAccessFile(walFile, "rw")
+        recoverOrInitLocked()
+        ackedSeq = readAckFileLocked()
+    }
+
+    private fun recoverOrInitLocked() {
+        val len = raf.length()
+        if (len == 0L) {
+            val header = ByteBuffer.allocate(HEADER_SIZE)
+            header.put(MAGIC)
+            header.putInt(FORMAT_VERSION)
+            raf.seek(0L)
+            raf.write(header.array())
+            if (fsync) raf.channel.force(true)
+            cachedLastSeq = 0L
+            return
+        }
+        if (len < HEADER_SIZE) {
+            raf.setLength(0L)
+            recoverOrInitLocked()
+            return
+        }
+        raf.seek(0L)
+        val header = ByteArray(HEADER_SIZE)
+        raf.readFully(header)
+        val buf = ByteBuffer.wrap(header)
+        for (i in 0 until 4) {
+            if (buf.get() != MAGIC[i]) {
+                throw IllegalStateException("Corrupt inbox WAL header in ${walFile.name}")
+            }
+        }
+        val version = buf.getInt()
+        if (version != FORMAT_VERSION) {
+            throw IllegalStateException("Unsupported inbox WAL version $version")
+        }
+        var validOffset = HEADER_SIZE.toLong()
+        var lastSeq = 0L
+        val recHeader = ByteArray(RECORD_HEADER_SIZE)
+        while (validOffset < len) {
+            if (len - validOffset < RECORD_HEADER_SIZE) break
+            raf.seek(validOffset)
+            raf.readFully(recHeader)
+            val rb = ByteBuffer.wrap(recHeader)
+            val seq = rb.getLong()
+            val payloadLen = rb.getInt()
+            val expectedCrc = rb.getInt()
+            if (seq <= lastSeq || payloadLen < 0 || payloadLen > MAX_RECORD_BYTES) break
+            if (len - validOffset - RECORD_HEADER_SIZE < payloadLen.toLong()) break
+            val payload = ByteArray(payloadLen)
+            raf.readFully(payload)
+            if (FileAgentEventLog.computeCrc32(seq, payload) != expectedCrc) break
+            lastSeq = seq
+            validOffset += RECORD_HEADER_SIZE + payloadLen
+        }
+        if (validOffset < len) {
+            raf.setLength(validOffset)
+            if (fsync) raf.channel.force(true)
+        }
+        raf.seek(validOffset)
+        cachedLastSeq = lastSeq
+    }
+
+    private fun readAckFileLocked(): Long {
+        if (!ackFile.isFile) return 0L
+        return ackFile.readText(Charsets.UTF_8).trim().toLongOrNull() ?: 0L
+    }
+
+    override fun enqueue(event: InboxEvent): Long =
+        synchronized(lock) {
+            check(!closed) { "FileAgentInbox is closed" }
+            val seq = cachedLastSeq + 1L
+            val payload = encodeInboxEvent(event).toByteArray(Charsets.UTF_8)
+            val crc = FileAgentEventLog.computeCrc32(seq, payload)
+            val frame = ByteBuffer.allocate(RECORD_HEADER_SIZE + payload.size)
+            frame.putLong(seq)
+            frame.putInt(payload.size)
+            frame.putInt(crc)
+            frame.put(payload)
+            raf.seek(raf.length())
+            raf.write(frame.array())
+            if (fsync) raf.channel.force(true)
+            cachedLastSeq = seq
+            seq
+        }
+
+    override fun pending(): List<InboxEntry> =
+        synchronized(lock) {
+            check(!closed) { "FileAgentInbox is closed" }
+            val out = ArrayList<InboxEntry>()
+            val len = raf.length()
+            var offset = HEADER_SIZE.toLong()
+            val recHeader = ByteArray(RECORD_HEADER_SIZE)
+            while (offset + RECORD_HEADER_SIZE <= len) {
+                raf.seek(offset)
+                raf.readFully(recHeader)
+                val rb = ByteBuffer.wrap(recHeader)
+                val seq = rb.getLong()
+                val payloadLen = rb.getInt()
+                val expectedCrc = rb.getInt()
+                if (payloadLen < 0 || offset + RECORD_HEADER_SIZE + payloadLen > len) break
+                val payload = ByteArray(payloadLen)
+                raf.readFully(payload)
+                if (FileAgentEventLog.computeCrc32(seq, payload) != expectedCrc) break
+                if (seq > ackedSeq) {
+                    out += InboxEntry(seq, decodeInboxEvent(payload.toString(Charsets.UTF_8)))
+                }
+                offset += RECORD_HEADER_SIZE + payloadLen
+            }
+            out
+        }
+
+    override fun acknowledgeUpTo(seq: Long) {
+        synchronized(lock) {
+            check(!closed) { "FileAgentInbox is closed" }
+            if (seq <= ackedSeq) return
+            val tmp = File(directory, "inbox.ack.tmp")
+            RandomAccessFile(tmp, "rw").use { out ->
+                out.setLength(0L)
+                out.write(seq.toString().toByteArray(Charsets.UTF_8))
+                if (fsync) out.channel.force(true)
+            }
+            if (!tmp.renameTo(ackFile)) {
+                tmp.copyTo(ackFile, overwrite = true)
+                tmp.delete()
+            }
+            ackedSeq = seq
+        }
+    }
+
+    override fun lastAckedSeq(): Long = synchronized(lock) { ackedSeq }
+
+    override fun close() {
+        synchronized(lock) {
+            if (!closed) {
+                closed = true
+                raf.close()
+            }
+        }
+    }
+
+    private companion object {
+        private val MAGIC = byteArrayOf('C'.code.toByte(), 'I'.code.toByte(), 'N'.code.toByte(), 'B'.code.toByte())
+        private const val FORMAT_VERSION = 1
+        private const val HEADER_SIZE = 8
+        private const val RECORD_HEADER_SIZE = 16
+        private const val MAX_RECORD_BYTES = 4 * 1024 * 1024
+
+        fun encodeInboxEvent(event: InboxEvent): String =
+            when (event) {
+                is InboxEvent.UserMessage ->
+                    obj(
+                        "type" to str("user_message"),
+                        "id" to str(event.id),
+                        "text" to str(event.text),
+                        "provenance" to str(event.provenance.name),
+                        "ts" to num(event.createdAtMillis),
+                    )
+                is InboxEvent.ApprovalDecision ->
+                    obj(
+                        "type" to str("approval_decision"),
+                        "approvalId" to str(event.approvalId),
+                        "approved" to bool(event.approved),
+                        "note" to strOrNull(event.note),
+                        "ts" to num(event.createdAtMillis),
+                    )
+                is InboxEvent.TimerFired ->
+                    obj(
+                        "type" to str("timer_fired"),
+                        "timerId" to str(event.timerId),
+                        "label" to str(event.label),
+                        "payload" to strOrNull(event.payload),
+                        "ts" to num(event.createdAtMillis),
+                    )
+                is InboxEvent.ExternalEvent ->
+                    obj(
+                        "type" to str("external_event"),
+                        "id" to str(event.id),
+                        "source" to str(event.source),
+                        "text" to str(event.text),
+                        "provenance" to str(event.provenance.name),
+                        "ts" to num(event.createdAtMillis),
+                    )
+            }.toJsonString()
+
+        fun decodeInboxEvent(raw: String): InboxEvent {
+            val o = parseObject(raw)
+            val ts = o.reqLong("ts")
+            return when (val type = o.reqString("type")) {
+                "user_message" ->
+                    InboxEvent.UserMessage(
+                        id = o.reqString("id"),
+                        text = o.reqString("text"),
+                        provenance = Provenance.valueOf(o.reqString("provenance")),
+                        createdAtMillis = ts,
+                    )
+                "approval_decision" ->
+                    InboxEvent.ApprovalDecision(
+                        approvalId = o.reqString("approvalId"),
+                        approved = o.reqBool("approved"),
+                        note = o.optString("note"),
+                        createdAtMillis = ts,
+                    )
+                "timer_fired" ->
+                    InboxEvent.TimerFired(
+                        timerId = o.reqString("timerId"),
+                        label = o.reqString("label"),
+                        payload = o.optString("payload"),
+                        createdAtMillis = ts,
+                    )
+                "external_event" ->
+                    InboxEvent.ExternalEvent(
+                        id = o.reqString("id"),
+                        source = o.reqString("source"),
+                        text = o.reqString("text"),
+                        provenance = Provenance.valueOf(o.reqString("provenance")),
+                        createdAtMillis = ts,
+                    )
+                else -> throw IllegalStateException("Unknown InboxEvent type: '$type'")
+            }
+        }
+    }
+}

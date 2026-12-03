@@ -34,6 +34,7 @@ val pureCoreModules =
         "crow-state",
         "crow-schema",
         "crow-inject",
+        "crow-agent",
     )
 
 val checkCorePurity =
@@ -190,6 +191,7 @@ val publishedModules =
         "crow-inject",
         "crow-motion",
         "crow-ui",
+        "crow-agent",
         "crow-agent-bridge",
         "crow-ui-test",
         "crow-build",
