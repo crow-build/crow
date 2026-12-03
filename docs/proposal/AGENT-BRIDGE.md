@@ -1,6 +1,6 @@
 # Agent bridge: agents operate Crow apps through their semantics
 
-Status: maintainer draft, revised 2026-12-03 after Gemini review rounds 1 and 2 (see "Changes after review"). Requested by the founder after the ui-sdk DJ console demo (an agent mixing two songs by driving the page's real controls through ui-sdk's `createAgent`).
+Status: maintainer draft, revised 2026-12-03 after Gemini review rounds 1–3 (see "Changes after review"). Requested by the founder after the ui-sdk DJ console demo (an agent mixing two songs by driving the page's real controls through ui-sdk's `createAgent`).
 
 ## Why
 
@@ -68,9 +68,10 @@ Three users want it:
 ```kotlin
 // crow-ui: the seam. The handle is ordinary API; everything that reads raw nodes or acts is
 // behind @CrowSemanticsSpi (RequiresOptIn, level ERROR), so app code can't reach it by accident
-// and it stays out of crow-ui's stable ABI promise.
+// and it stays out of crow-ui's stability promise. SemanticNode, SemanticAction and SemanticFrame
+// carry the same annotation. The ABI dump still lists them, as it does @InternalUiTestApi.
 public class SemanticWindow {
-    @CrowSemanticsSpi public fun root(): SemanticNode            // raw: includes hidden and secret nodes
+    @CrowSemanticsSpi public fun root(): SemanticNode            // raw: includes hidden, secret and inert nodes, flagged
     @CrowSemanticsSpi public fun perform(id: Int, action: SemanticAction): Boolean  // always as ChangeOrigin.Agent
     @CrowSemanticsSpi public fun watch(listener: (SemanticFrame) -> Unit): Disposable  // post-frame, §8
     @CrowSemanticsSpi public val inputBlocked: Boolean
@@ -206,6 +207,12 @@ The whole snapshot is tagged `"source": "screen"`.
 
 Unknown keys and bad argument types are rejected before any step runs. `allow` sees every changing step, resolved: the component, the action, its arguments and the inherited `confirm`. An app's policy typically says yes to unmarked steps on its own and asks the person only when `confirm` is set.
 
+**After a suspending `allow` says yes,** the screen may have changed while the person read the prompt, and the approval sheet itself may still be closing.
+- The bridge first settles what started during `allow`, by the same rules as §6, so the sheet's exit finishes.
+- It then checks the target again: still attached, enabled and not inert, with no pointer down.
+- If any check fails, the step fails and says what changed. The approval is spent; it doesn't carry over to a retry.
+- B0 also makes `SheetBase` release the screen under it as soon as it starts hiding, as `DialogBase` already does when it closes. A closing sheet then blocks nothing.
+
 **A person comes first.** A step fails while any pointer is down on the window or a back gesture is in progress.
 - `CrowView.dispatchTouchEvent` tracks this, so it also sees touches an embedded native view consumes, and drags and pinches that clear `pressed`.
 - The error names the target ("Someone is using Crossfader") only when the touch is on it. Otherwise it reads "Someone is touching the screen".
@@ -235,18 +242,21 @@ Each action has its own check, made once the step has settled.
 
 **What "settled" means.**
 - The step's handler ran, and the flush and layout it caused are done.
-- The finite animations started during that handler and flush have ended: a sheet expanding, a pager scrolling, an overlay opening.
-  - B0 adds an internal hook to `crow-motion`'s `Driver` and to `NodeAnimations`, so the bridge can count the animations a step starts. "Started by this step" is the filter; no node or pane link is needed.
+- The finite animations the step started have ended: a sheet expanding, a pager scrolling, an overlay opening.
+  - **The capture window** runs from the handler through its flush and through the layout passes that follow, with any flush they trigger. It closes on the first frame that has no pending layout and starts no new animation.
+  - The window has to span layout, because many springs start there. A sheet's first open only animates once `onSizeChanged` knows the anchors. `AnimatedContent` starts its enter slide at first measure, and `animateBounds` starts in `onPlaced`.
+  - **The hook.** B0 adds an opt-in SPI to `crow-motion` (`@CrowMotionSpi`). It reports every `Animatable.animateTo`, including a retarget of a running spring, which never reaches `Driver.add`. `NodeAnimations` reports the same way.
+  - **What the bridge tracks** is the set of animation instances touched in the window, until each one stops. Counting `Driver.add` calls would miss retargets. "Touched by this step" is the filter, so no node or pane link is needed.
   - Endless animations (a spinner, a looping phase, a blinking caret) run outside `Driver`, so they never count.
 - Nothing pending means settled at once. There is no fixed wait.
-- **The cap.** 3 s on a device, scaled by `Motion.timeScale`, or 600 virtual frames headless, the same as `HeadlessApp.settle()`. Gentle springs finish well inside it.
+- **The cap.** On a device: 3 s ÷ `Motion.timeScale`, at most 30 s. `timeScale` is `1 / animatorDurationScale`, so 10× slow animations get 30 s. A `timeScale` of 0 (animations off) means everything lands at once. Headless: 600 virtual frames, the same as `HeadlessApp.settle()`. Gentle springs finish well inside it.
 - **When the cap runs out,** the check runs anyway. If it fails, the error says the target was still animating.
 
 | Action | Passes when |
 |---|---|
 | `setChecked`, `select`, `expand`, `collapse`, `dismiss` | The state matches. |
 | `setNumber`, `setRange` | The value equals the clamped and snapped target, within `1e-4 × max(1, span)`. |
-| `setText` | The text equals the request, including when it already did, so the step is idempotent. If an input transformation reshaped it (digits only, a length cap), the step passes with the actual value and `transformed: true`. It fails only when the text is neither the request nor changed. On a secret field, the result is just "set" or "refused", never the value, and nothing in it depends on what the field held before. |
+| `setText` | The text equals the request, including when it already did, so the step is idempotent. If an input transformation reshaped it (digits only, a length cap), the step passes with the actual value and `transformed: true`. It fails only when the text is neither the request nor changed. On a secret field, the result is just "set" or "refused", never the value. "Refused" comes only from the edit being rejected: the field is disabled or read-only, or its input transformation reverted the edit. It is never computed by comparing the text with the request or with what the field held. |
 | `press`, `longPress`, `doublePress`, `perform`, `back` | The handler ran. The result lists what changed. The bridge can't know whether a side effect "took", and doesn't pretend to. |
 
 A failed check fails the step at once: "setChecked on Weekly digest (c7) didn't take: it is still off". The app refused it, or applies it later. Crow's idiom for async writes is optimistic state (`crow-query` `optimistic`), which flips at once. An app that applies a change later can say so to the model with an `expect` or `waitUntil` step.
@@ -266,7 +276,7 @@ Semantics properties, set with `Modifier.semantics { … }`:
 **What a secret hides.** Inside a secret node, the whole subtree is redacted: values, text children (an OTP's digit cells), `stateDescription`, and its share of `row` and `section` text. Redacted means it reads `"[redacted]"` in:
 - snapshots;
 - query results;
-- `subscribe` changes;
+- `subscribe` changes and an `act`'s `changes`, which are diffed over the redacted view, so a secret's value changing produces no entry at all;
 - read-back results;
 - error messages;
 - the audit record.
@@ -289,10 +299,15 @@ The DJ demo's hardest instruction was "when song A reaches 0:40, crossfade to B"
 ```
 
 - **A wait is a trigger.** `waitUntil` steps may only come first in an `act`. Mid-act waiting isn't needed, because each step already settles (§6). An `act` that starts with waits hasn't started yet: it doesn't hold the bridge's queue, so other acts run meanwhile.
-- **When the conditions hold,** the act joins the queue. If another act is running, it goes right after that one ends. On getting its turn it re-checks the conditions; if they no longer hold, it goes back to waiting. A condition flapping in and out can't livelock it: it keeps its place, and the timeout bounds the whole act.
+- **Several leading waits all have to hold at once.** Their targets resolve when `act` is called, and a target that doesn't resolve fails the act then.
+- **When the conditions hold,** the act joins the tail of the queue, so acts run in plain FIFO order. With an idle queue it runs on the next frame.
+- **When its turn comes,** it re-checks the conditions. If they no longer hold, it leaves the queue and goes back to watching. A dip while it was queued doesn't matter; only the re-check at its turn does.
+- **The deadline never resets,** so a flapping condition can't keep an act alive past its timeout.
 - **No polling.** The wait uses `SemanticWindow.watch`, a post-frame listener. It re-checks only the watched nodes, on frames where their semantics changed, so with an idle queue the next step lands within a frame. The listener exists only while something waits or subscribes.
 - **Operators:** `==`, `!=`, `<`, `<=`, `>`, `>=`, `contains`.
-- **Endings.** A wait ends with the policy timeout, when its `act` is cancelled, or at once if a watched node detaches. A node that goes inert under a modal (a menu or an approval sheet opening) keeps its state, so the wait keeps watching it.
+- **Endings.** A wait ends with the policy timeout, when its `act` is cancelled, or at once if a watched node detaches.
+- **Under a modal.** A node that goes inert under a modal (a person opens a menu) keeps its state, so the wait keeps watching it. The wait doesn't fire while a watched node is inert: the steps after it would only hit inert targets. It fires when the modal closes, if the conditions still hold.
+  - The seam flags inert nodes instead of omitting them, the way accessibility does, so the watcher can tell inert from detached.
 - **Approval happens when a step runs, never up front.** Up front, the target may not exist yet (a dialog's button), and the screen may change underneath what the person approved. The `AgentStepRequest` says the step followed a wait and what it waited for, so the app can word its prompt ("You asked: when Deck A reaches 40, set Crossfader to 1. Do it now?"). The person-first rule (§4) keeps a step from firing under a person's finger.
 
 There are no background plans in the bridge. A caller that wants a wait in the background launches the `act` in its own coroutine, with its own lifetime and cancellation: `crow-agent` for Raven, or a screen's `holderScope` for an app. Durable "at 9:00" work belongs in `crow-agent` with `crow-system` alarms.
@@ -333,7 +348,7 @@ There are no background plans in the bridge. A caller that wants a wait in the b
 
 | Slice | What |
 |---|---|
-| B0 | Core semantics, in `crow-ui`, M3 and Lens. Each fix is checked with TalkBack and has headless tests. **Window parts:** pane kinds on overlay entries (`OverlayProperties.paneKind`: dialog, sheet, popup, menu), set by `DialogBase`, `SheetBase` and `PopupBase`, with Lens `Menu` and M3 `DropdownMenu` setting `Menu`; dismiss, expand and collapse actions on the bases; `Role.TabList` on tab rows. **Components:** `expanded` and `hasPopup` on disclosures and menu triggers; field label and `error`; pager role, page count, page labels and select; atomic range semantics on `RangeSliderBase`; `rangeStep` 0 when continuous, and snapping in set-progress. **Behavior:** Lens `Tabs` fires synchronously. **New API:** `changeOrigin()` on every person path (§2); the three marks; `SemanticWindow` and its `@CrowSemanticsSpi` (tree, perform, watch, pointer and splash state); the animation-start hook in `crow-motion`. **Bug fix:** `crow_act` `type` stops echoing a secret. |
+| B0 | Core semantics, in `crow-ui`, M3 and Lens. Each fix is checked with TalkBack and has headless tests. **Window parts:** pane kinds on overlay entries (`OverlayProperties.paneKind`: dialog, sheet, popup, menu), set by `DialogBase`, `SheetBase` and `PopupBase`, with Lens `Menu` and M3 `DropdownMenu` setting `Menu`; dismiss, expand and collapse actions on the bases; `SheetBase` releases the screen under it as soon as it starts hiding; `Role.TabList` on tab rows. **Components:** `expanded` and `hasPopup` on disclosures and menu triggers; field label and `error`; pager role, page count, page labels and select; atomic range semantics on `RangeSliderBase`; `rangeStep` 0 when continuous, and snapping in set-progress. **Behavior:** Lens `Tabs` fires synchronously. **New API:** `changeOrigin()` on every person path (§2); the three marks; `SemanticWindow` and its `@CrowSemanticsSpi` (tree, perform, watch, pointer and splash state); the `@CrowMotionSpi` animation hook in `crow-motion`. **Bug fix:** `crow_act` `type` stops echoing a secret. |
 | B1 | `crow-agent-bridge`: `snapshot`, `query`, `act` (every §4 action but `waitUntil`), refs, resolution, policy, read-back, redaction, audit. `crow-ui-test`: `assertAgentReady`, `agent()`. Docs page, `crow-core` and `crow-testing` skills, ACKNOWLEDGMENTS. Tests: resolution and ambiguity in several scripts, refusal, secret oracles, idempotence, every behavior in `crow-ui`, M3 and Lens, and the snapshot budget. |
 | B2 | `tools` and `call` (needs `crow-schema` JSON parsing), `subscribe`, `activeStep`, `crow mcp` semantic mode. Demo: a mixer screen in `apps/showcase`, operated on a phone by a real model (an OpenRouter key from settings). It has stepped and continuous sliders, toggles, tabs, a scrolling preset list, an `agentSecret` API key field, an `agentConfirm` "Reset" with a Lens approval sheet, and a ring that follows `activeStep`. Recorded, with timing `.jsonl`. |
 | B3 | `waitUntil`, with the timed crossfade in the mixer demo. |
@@ -350,6 +365,12 @@ B0 and B1 don't depend on Raven. Raven's app wires B2's tools into `crow-agent` 
 5. **Kinds:** the §3 vocabulary, each kind backed by a real role or node type, frozen as `AgentKind`.
 
 ## Changes after review
+
+**Round 3.** Gemini found the six round-2 items resolved in part: three fully (the seam's opt-in, install lifetime, the test module) and three with holes left. All of the holes were confirmed in code and fixed:
+- **The settle window** now runs through layout, because sheets, `AnimatedContent` and `animateBounds` start springs there. The `crow-motion` SPI reports retargets, which skip `Driver.add`. The cap divides by `Motion.timeScale` instead of multiplying (§6).
+- **Two secret oracles** are closed: change lists diff the redacted view, and a secret `setText` refuses only on rejection (§6, §7).
+- **Waits** use plain FIFO with a re-check at their turn and a deadline that never resets. Several waits must hold at once. A wait holds off while its node is inert under a modal (§8).
+- **New: after `allow`,** the bridge settles and re-checks the target. `SheetBase` releases the screen when it starts hiding (§4).
 
 **Round 2.** Gemini conceded the holder gate, `FLAG_SECURE` and the `kind:` prefix. It held four points, and each held point had a code-backed failure:
 - **Single install vs hot reload, dev agent and tests.** Accepted: install is owner-scoped, and the dev agent and tests use the installed bridge or a private one (§2).
