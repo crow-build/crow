@@ -250,6 +250,46 @@ const RUN_FLAGS: &[FlagSpec] = &[
     ),
 ];
 
+const DOCTOR_FLAGS: &[FlagSpec] = &[FlagSpec::bool_flag(
+    "fix",
+    None,
+    "Download and install missing JDK / Android SDK tools automatically (same as 'crow setup')",
+)];
+
+const SETUP_FLAGS: &[FlagSpec] = &[
+    FlagSpec::value_flag(
+        "sdk-dir",
+        None,
+        "<dir>",
+        &[],
+        None,
+        "Android SDK directory (default: ~/Library/Android/sdk on macOS, ~/Android/Sdk on Linux)",
+    ),
+    FlagSpec::value_flag(
+        "api",
+        None,
+        "<level>",
+        &[],
+        None,
+        "Android API level to install (default: project compileSdk or 36)",
+    ),
+    FlagSpec::bool_flag(
+        "emulator",
+        None,
+        "Also install and create a default Android emulator AVD via Google's android CLI",
+    ),
+    FlagSpec::bool_flag(
+        "no-emulator",
+        None,
+        "Skip suggesting Android emulator setup",
+    ),
+    FlagSpec::bool_flag(
+        "no-path",
+        None,
+        "Do not modify shell profile files (PATH / ANDROID_HOME)",
+    ),
+];
+
 const UPGRADE_ARGS: &[ArgSpec] = &[ArgSpec {
     name: "version",
     required: false,
@@ -797,16 +837,35 @@ Non-Crow skills are never touched.",
     CommandSpec {
         name: "doctor",
         group: CommandGroup::Environment,
-        usage_args: "",
+        usage_args: "[--fix]",
         summary: "Check Java, the Android SDK, devices, and the daemon",
-        about: "Checks Java 17+, the Android SDK and build tools, the project's android.jar, adb and connected devices, and the build daemon, with the exact command to install anything missing.",
+        about: "Checks Java 17+, the Android SDK and build tools, the project's android.jar, adb and connected devices, and the build daemon. Pass --fix (or run 'crow setup') to download and install anything missing automatically.",
         accepts_json: true,
         case_insensitive_subcommand: false,
         subcommands: &[],
         args: &[],
-        flags: &[],
+        flags: DOCTOR_FLAGS,
         notes: "",
-        examples: &["crow doctor", "crow doctor --json"],
+        examples: &["crow doctor", "crow doctor --fix", "crow doctor --json"],
+    },
+    CommandSpec {
+        name: "setup",
+        group: CommandGroup::Environment,
+        usage_args: "",
+        summary: "Install missing JDK, Android SDK, emulator, and PATH entries",
+        about: "Guided environment installer: adds Crow and Android tools to your shell PATH, installs Eclipse Temurin JDK 21 into $CROW_HOME/jdk if Java 17+ is missing, installs Google's official 'android' CLI and required Android SDK packages (platform-tools, build-tools, android.jar) without Homebrew or Android Studio, and optionally creates a Pixel emulator AVD.",
+        accepts_json: true,
+        case_insensitive_subcommand: false,
+        subcommands: &[],
+        args: &[],
+        flags: SETUP_FLAGS,
+        notes: "With --json (without --yes), prints the setup plan without modifying disk. Pass --yes for non-interactive CI/scripted setup.",
+        examples: &[
+            "crow setup",
+            "crow setup --yes",
+            "crow setup --emulator",
+            "crow setup --json",
+        ],
     },
     CommandSpec {
         name: "upgrade",

@@ -57,9 +57,11 @@ ARCHIVE="$DIST_DIR/crow-v0.1.0-${PLATFORM}.tar.gz"
 test -f "$ARCHIVE"
 test -f "$DIST_DIR/SHA256SUMS.txt"
 
-# 1. Clean install + PATH hint when bin is not on PATH + bundled public skills
+# 1. Clean install auto-adds bin to shell profile (idempotent) + bundled public skills
+FAKE_HOME_1="$TMP_ROOT/home1"
+mkdir -p "$FAKE_HOME_1"
 HOME_1="$TMP_ROOT/h1"
-OUT_1=$(CROW_HOME="$HOME_1" CROW_VERSION="0.1.0" CROW_RELEASE_BASE_URL="file://$DIST_DIR" SHELL="/bin/zsh" \
+OUT_1=$(HOME="$FAKE_HOME_1" CROW_HOME="$HOME_1" CROW_VERSION="0.1.0" CROW_RELEASE_BASE_URL="file://$DIST_DIR" SHELL="/bin/zsh" \
     sh "$REPO_ROOT/site/public/install.sh")
 test -x "$HOME_1/bin/crow"
 test -f "$HOME_1/lib/crow-build-0.1.0.jar"
@@ -70,15 +72,40 @@ for skill in crow-app crow-core crow-data crow-design-systems crow-navigation cr
 done
 test ! -e "$HOME_1/skills/crow-contributing"
 test -x "$HOME_1/skills/crow-testing/scripts/headless_render.sh"
-printf '%s\n' "$OUT_1" | grep -q "Add Crow to your PATH"
-printf '%s\n' "$OUT_1" | grep -q "\.zshrc"
+test -f "$FAKE_HOME_1/.zshrc"
+grep -F -q "$HOME_1/bin" "$FAKE_HOME_1/.zshrc"
+printf '%s\n' "$OUT_1" | grep -q "Added .* to PATH in .*\.zshrc"
 
-# 2. Upgrade stops a running daemon, removes stale jars and stale skills, and suppresses PATH hint when bin is on PATH
+# Re-running without bin in PATH is idempotent (never duplicates the line)
+OUT_1B=$(HOME="$FAKE_HOME_1" CROW_HOME="$HOME_1" CROW_VERSION="0.1.0" CROW_RELEASE_BASE_URL="file://$DIST_DIR" SHELL="/bin/zsh" \
+    sh "$REPO_ROOT/site/public/install.sh")
+COUNT_1=$(grep -F -c "$HOME_1/bin" "$FAKE_HOME_1/.zshrc")
+test "$COUNT_1" -eq 1
+printf '%s\n' "$OUT_1B" | grep -q "PATH already configured"
+
+# CROW_NO_MODIFY_PATH=1 skips editing shell profile and prints the manual hint
+FAKE_HOME_NOMOD="$TMP_ROOT/home-nomod"
+mkdir -p "$FAKE_HOME_NOMOD"
+OUT_NOMOD=$(HOME="$FAKE_HOME_NOMOD" CROW_NO_MODIFY_PATH=1 CROW_HOME="$TMP_ROOT/h-nomod" CROW_VERSION="0.1.0" CROW_RELEASE_BASE_URL="file://$DIST_DIR" SHELL="/bin/zsh" \
+    sh "$REPO_ROOT/site/public/install.sh")
+test ! -e "$FAKE_HOME_NOMOD/.zshrc"
+printf '%s\n' "$OUT_NOMOD" | grep -q "Add Crow to your PATH"
+
+# Fish shell writes fish_add_path into config.fish
+FAKE_HOME_FISH="$TMP_ROOT/home-fish"
+mkdir -p "$FAKE_HOME_FISH"
+HOME="$FAKE_HOME_FISH" XDG_CONFIG_HOME="$FAKE_HOME_FISH/.config" CROW_HOME="$TMP_ROOT/h-fish" CROW_VERSION="0.1.0" CROW_RELEASE_BASE_URL="file://$DIST_DIR" SHELL="/usr/bin/fish" \
+    sh "$REPO_ROOT/site/public/install.sh" >/dev/null
+grep -F -q "fish_add_path \"$TMP_ROOT/h-fish/bin\"" "$FAKE_HOME_FISH/.config/fish/config.fish"
+
+# 2. Upgrade stops a running daemon, removes stale jars and stale skills, and suppresses PATH edits when bin is on PATH
 printf 'stale' > "$HOME_1/lib/crow-build-0.0.9.jar"
 mkdir -p "$HOME_1/skills/obsolete-skill"
 printf 'obsolete\n' > "$HOME_1/skills/obsolete-skill/SKILL.md"
 printf 'stale\n' > "$HOME_1/skills/crow-core/stale.md"
-OUT_2=$(PATH="$HOME_1/bin:$PATH" CROW_HOME="$HOME_1" CROW_VERSION="0.1.0" CROW_RELEASE_BASE_URL="file://$DIST_DIR" \
+FAKE_HOME_2="$TMP_ROOT/home2"
+mkdir -p "$FAKE_HOME_2"
+OUT_2=$(HOME="$FAKE_HOME_2" PATH="$HOME_1/bin:$PATH" CROW_HOME="$HOME_1" CROW_VERSION="0.1.0" CROW_RELEASE_BASE_URL="file://$DIST_DIR" SHELL="/bin/zsh" \
     sh "$REPO_ROOT/site/public/install.sh")
 test -f "$HOME_1/daemon-stopped.marker"
 test ! -e "$HOME_1/lib/crow-build-0.0.9.jar"
@@ -86,6 +113,7 @@ test -f "$HOME_1/lib/crow-build-0.1.0.jar"
 test ! -e "$HOME_1/skills/obsolete-skill"
 test ! -e "$HOME_1/skills/crow-core/stale.md"
 test -f "$HOME_1/skills/crow-core/SKILL.md"
+test ! -e "$FAKE_HOME_2/.zshrc"
 if printf '%s\n' "$OUT_2" | grep -q "Add Crow to your PATH"; then
     printf 'FAIL: PATH hint should be omitted when bin is already in PATH\n' >&2
     exit 1
@@ -111,7 +139,7 @@ test ! -e "$HOME_BAD/bin/crow"
 RC_DIST="$TMP_ROOT/rc-dist"
 "$REPO_ROOT/scripts/package-cli.sh" 0.1.0-rc.1 "$PLATFORM" "$FAKE_BIN" "$FAKE_LIB" "$RC_DIST"
 HOME_RC="$TMP_ROOT/h-rc"
-CROW_HOME="$HOME_RC" CROW_VERSION="0.1.0-rc.1" CROW_RELEASE_BASE_URL="file://$RC_DIST" \
+HOME="$TMP_ROOT/home-rc" CROW_NO_MODIFY_PATH=1 CROW_HOME="$HOME_RC" CROW_VERSION="0.1.0-rc.1" CROW_RELEASE_BASE_URL="file://$RC_DIST" \
     sh "$REPO_ROOT/site/public/install.sh" >/dev/null
 test -x "$HOME_RC/bin/crow"
 test -f "$HOME_RC/lib/crow-build-0.1.0.jar"

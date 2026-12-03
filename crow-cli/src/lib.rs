@@ -16,6 +16,7 @@ pub mod new_cmd;
 pub mod preview_output;
 pub mod progress;
 pub mod project_version;
+pub mod setup;
 pub mod sha256;
 pub mod prompt;
 pub mod protocol;
@@ -261,9 +262,26 @@ where
             let _ = write!(out, "{}", completions::script(&shell).unwrap_or_default());
             EXIT_OK
         }
-        Command::Doctor { project_dir, json } => {
+        Command::Doctor {
+            project_dir,
+            fix,
+            json,
+        } => {
             let resolved_project = resolve_path(cwd, &project_dir);
-            let env = DoctorEnv::from_system(resolved_project, crow_home.to_path_buf());
+            if fix {
+                let opts = setup::SetupOptions {
+                    project_dir: resolved_project,
+                    crow_home: crow_home.to_path_buf(),
+                    sdk_dir: None,
+                    api: None,
+                    emulator: None,
+                    modify_path: true,
+                    yes: caps.yes,
+                    json,
+                };
+                return setup::run_setup(&opts, caps, out, err);
+            }
+            let env = DoctorEnv::from_system(resolved_project.clone(), crow_home.to_path_buf());
             let report = doctor::diagnose(&env);
             if json {
                 let _ = writeln!(out, "{}", report.to_json().to_json_string());
@@ -272,9 +290,56 @@ where
             }
             if report.all_ok() {
                 EXIT_OK
+            } else if !json && caps.is_interactive() && setup::has_fixable_issues(&report) {
+                let _ = writeln!(err);
+                match prompt::prompt_confirm(
+                    "Download and install missing tools automatically now?",
+                    true,
+                    caps,
+                    err,
+                ) {
+                    Ok(true) => {
+                        let opts = setup::SetupOptions {
+                            project_dir: resolved_project,
+                            crow_home: crow_home.to_path_buf(),
+                            sdk_dir: None,
+                            api: None,
+                            emulator: None,
+                            modify_path: true,
+                            yes: false,
+                            json: false,
+                        };
+                        setup::run_setup(&opts, caps, out, err)
+                    }
+                    Ok(false) => EXIT_FAILED,
+                    Err(prompt::PromptError::Cancelled) => 130,
+                    Err(_) => EXIT_FAILED,
+                }
             } else {
                 EXIT_FAILED
             }
+        }
+        Command::Setup {
+            project_dir,
+            sdk_dir,
+            api,
+            emulator,
+            modify_path,
+            json,
+        } => {
+            let resolved_project = resolve_path(cwd, &project_dir);
+            let resolved_sdk = sdk_dir.map(|p| resolve_path(cwd, &p));
+            let opts = setup::SetupOptions {
+                project_dir: resolved_project,
+                crow_home: crow_home.to_path_buf(),
+                sdk_dir: resolved_sdk,
+                api,
+                emulator,
+                modify_path,
+                yes: caps.yes,
+                json,
+            };
+            setup::run_setup(&opts, caps, out, err)
         }
         Command::Daemon(sub) => execute_daemon_command(sub, crow_home, cwd, caps, out, err),
         Command::Skills(sub) => execute_skills_command(sub, crow_home, cwd, caps, out, err),

@@ -9,15 +9,14 @@ Crow supports two build paths from one [`crow.jsonc`](/docs/start/project-layout
 
 ## Prerequisites
 
-- **JDK 17 or newer** (JDK 21 is tested in CI).
-- **Android SDK** with platform tools (`adb`), build-tools (`aapt2`, `d8`, `apksigner`), and Android API 36 (`compileSdk 36`). Set `ANDROID_HOME` or `ANDROID_SDK_ROOT` if the SDK is not at the default location.
 - **macOS or Linux** (`arm64` or `x64`) for the `crow` CLI installer.
+- **JDK 17 or newer** (JDK 21 is tested in CI) and **Android SDK** (platform tools, build tools, Android API 36). You do not need Homebrew or Android Studio — `crow setup` (or `crow doctor --fix`) downloads and installs any missing JDK 21, Google's official `android` CLI, Android SDK packages, and an optional Pixel emulator automatically.
 
 <Tabs items={["crow CLI (recommended)", "Gradle"]}>
   <Tab value="crow CLI (recommended)">
     ### Install the CLI and daemon
 
-    Run the installer script on macOS or Linux. It downloads the release archive for your OS and architecture, verifies its SHA-256 checksum, and installs `bin/crow`, `lib/` (`crow-daemon`), and `skills/` into `~/.crow`.
+    Run the installer script on macOS or Linux. It downloads the release archive for your OS and architecture, verifies its SHA-256 checksum, installs `bin/crow`, `lib/` (`crow-daemon`), and `skills/` into `~/.crow`, and adds `~/.crow/bin` to your shell `PATH` automatically.
 
     ```bash
     curl -fsSL https://crow.build/install.sh | sh
@@ -30,21 +29,20 @@ Crow supports two build paths from one [`crow.jsonc`](/docs/start/project-layout
     | `CROW_HOME` | Install directory | `$HOME/.crow` |
     | `CROW_VERSION` | Pin a specific version (for example `0.1.1`) | Latest GitHub release |
     | `CROW_RELEASE_BASE_URL` | Mirror or offline archive URL (requires `CROW_VERSION`) | GitHub releases |
+    | `CROW_NO_MODIFY_PATH` | Set to `1` to skip editing your shell profile | `0` |
 
-    Add `~/.crow/bin` to your `PATH` if the installer prints a reminder:
+    Open a new terminal (or `source` the shell profile printed by the installer), then set up or verify your environment:
 
-    ```bash
-    export PATH="$HOME/.crow/bin:$PATH"
-    ```
+    ### Set up and verify your environment
 
-    ### Verify your environment
-
-    Run `crow doctor` to check your JDK, Android SDK tools, and daemon status:
+    Run `crow setup` to install any missing JDK 21 (into `~/.crow/jdk`), Google's official `android` CLI, Android SDK tools (`platform-tools`, `build-tools`, Android API 36), and an optional Pixel emulator — or run `crow doctor` to inspect your environment first:
 
     ```bash
-    crow --version
+    crow setup
     crow doctor
     ```
+
+    Pass `crow setup --yes` for non-interactive CI/scripted setup, `crow setup --emulator` to also create an emulator, or `crow doctor --fix` whenever `crow doctor` reports a missing tool.
 
     Example output:
 

@@ -228,7 +228,7 @@ crow skills <list|add|update> [options]
 
 ### `crow doctor`
 
-Native check of Java, Android SDK, `aapt2`, `d8.jar`, `apksigner`, `adb`, connected devices, daemon jars, the headless runtime cache (`~/.crow/cache/robolectric/sdk-34`), and `crow-daemon` status. Never spawns a JVM.
+Native check of Java, Android SDK, `aapt2`, `d8.jar`, `apksigner`, `adb`, connected devices, daemon jars, the headless runtime cache (`~/.crow/cache/robolectric/sdk-34`), and `crow-daemon` status. Never spawns a JVM. In an interactive terminal, offers to install any missing JDK or Android SDK tools automatically.
 
 ```text
 crow doctor [options]
@@ -236,8 +236,28 @@ crow doctor [options]
 
 | Option | Default | Description |
 | --- | --- | --- |
+| `--fix` | off | Download and install any missing JDK / Android SDK tools automatically (same as `crow setup`). |
 | `--project <dir>` | `.` | Project directory to inspect. |
+| `-y`, `--yes` | off | Accept defaults without prompting (with `--fix`). |
 | `--json` | off | Emit structured JSON report. |
+
+### `crow setup`
+
+Guided environment installer for macOS and Linux (no Homebrew or Android Studio required). Adds Crow and Android paths to your shell profile idempotently, downloads Eclipse Temurin JDK 21 into `$CROW_HOME/jdk` if Java 17+ is missing, installs Google's official `android` CLI and missing Android SDK packages (`platform-tools`, `build-tools`, `platforms/android-<compileSdk>`), and optionally creates a default Pixel emulator AVD.
+
+```text
+crow setup [options]
+```
+
+| Option | Default | Description |
+| --- | --- | --- |
+| `--sdk-dir <dir>` | `~/Library/Android/sdk` (macOS) / `~/Android/Sdk` (Linux) | Target Android SDK directory. |
+| `--api <level>` | project `compileSdk` or `36` | Android platform API level to install. |
+| `--emulator` | off | Also install and create a default Android emulator AVD via `android emulator create`. |
+| `--no-emulator` | off | Do not suggest emulator creation interactively. |
+| `--no-path` | off | Skip modifying shell profile files (`PATH` / `ANDROID_HOME`). |
+| `-y`, `--yes` | off | Run non-interactively without confirmation prompts. |
+| `--json` | off | Emit structured JSON (dry-run plan when `--yes` is not set). |
 
 ### `crow daemon`
 

@@ -109,6 +109,15 @@ pub enum Command {
     },
     Doctor {
         project_dir: PathBuf,
+        fix: bool,
+        json: bool,
+    },
+    Setup {
+        project_dir: PathBuf,
+        sdk_dir: Option<PathBuf>,
+        api: Option<String>,
+        emulator: Option<bool>,
+        modify_path: bool,
         json: bool,
     },
     Daemon(DaemonCommand),
@@ -421,6 +430,12 @@ fn long_flag_token(long: &'static str) -> &'static str {
         "x" => "--x",
         "y" => "--y",
         "lines" => "--lines",
+        "fix" => "--fix",
+        "sdk-dir" => "--sdk-dir",
+        "api" => "--api",
+        "emulator" => "--emulator",
+        "no-emulator" => "--no-emulator",
+        "no-path" => "--no-path",
         _ => long,
     }
 }
@@ -897,8 +912,52 @@ fn build_typed_command(
         }
         "doctor" => Ok(Command::Doctor {
             project_dir: PathBuf::from(project_or_dot()),
+            fix: m.bool_flags.remove("fix").unwrap_or(false),
             json,
         }),
+        "setup" => {
+            let emu_yes = m.bool_flags.remove("emulator").unwrap_or(false);
+            let emu_no = m.bool_flags.remove("no-emulator").unwrap_or(false);
+            if emu_yes && emu_no {
+                return Err(CliError::usage(
+                    "Cannot pass both --emulator and --no-emulator to 'crow setup'",
+                ));
+            }
+            let emulator = if emu_yes {
+                Some(true)
+            } else if emu_no {
+                Some(false)
+            } else {
+                None
+            };
+            let sdk_dir = m
+                .value_flags
+                .remove("sdk-dir")
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty())
+                .map(PathBuf::from);
+            let api = m
+                .value_flags
+                .remove("api")
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty());
+            if let Some(ref raw_api) = api {
+                if !raw_api.chars().all(|c| c.is_ascii_digit() || c == '.') {
+                    return Err(CliError::usage(format!(
+                        "Invalid --api value '{raw_api}' (expected an Android API level such as 36)"
+                    )));
+                }
+            }
+            let no_path = m.bool_flags.remove("no-path").unwrap_or(false);
+            Ok(Command::Setup {
+                project_dir: PathBuf::from(project_or_dot()),
+                sdk_dir,
+                api,
+                emulator,
+                modify_path: !no_path,
+                json,
+            })
+        }
         "daemon" => {
             let sub = m.subcommand.expect("daemon subcommand validated");
             let dc = match sub.name {
@@ -1253,6 +1312,7 @@ mod tests {
             before.command,
             Command::Doctor {
                 project_dir: PathBuf::from("/tmp/a"),
+                fix: false,
                 json: true,
             }
         );

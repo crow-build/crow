@@ -6,6 +6,7 @@
 #   CROW_HOME              Install directory (default: $HOME/.crow)
 #   CROW_VERSION           Pin a release version, e.g. 0.1.0 (default: latest GitHub Release)
 #   CROW_RELEASE_BASE_URL  Override archive base URL (mirrors / offline / local testing)
+#   CROW_NO_MODIFY_PATH    Set to 1 to skip adding $CROW_HOME/bin to your shell profile
 
 set -eu
 
@@ -160,28 +161,66 @@ fi
 
 printf 'Installed crow v%s to %s\n' "$VERSION" "$INSTALL_ROOT"
 
+add_to_path_profile() {
+    shell_name=$(basename "${SHELL:-sh}")
+    case "$shell_name" in
+        zsh)
+            profile_file="${ZDOTDIR:-$HOME}/.zshrc"
+            path_line="export PATH=\"${BIN_DIR}:\$PATH\""
+            reload_cmd="source ${profile_file}"
+            ;;
+        bash)
+            if [ "$OS" = "darwin" ] && [ -f "${HOME}/.bash_profile" ]; then
+                profile_file="${HOME}/.bash_profile"
+            elif [ "$OS" = "darwin" ] && [ ! -f "${HOME}/.bashrc" ]; then
+                profile_file="${HOME}/.bash_profile"
+            else
+                profile_file="${HOME}/.bashrc"
+            fi
+            path_line="export PATH=\"${BIN_DIR}:\$PATH\""
+            reload_cmd="source ${profile_file}"
+            ;;
+        fish)
+            profile_file="${XDG_CONFIG_HOME:-$HOME/.config}/fish/config.fish"
+            path_line="fish_add_path \"${BIN_DIR}\""
+            reload_cmd="source ${profile_file}"
+            ;;
+        *)
+            profile_file="${HOME}/.profile"
+            path_line="export PATH=\"${BIN_DIR}:\$PATH\""
+            reload_cmd=". ${profile_file}"
+            ;;
+    esac
+
+    if [ "${CROW_NO_MODIFY_PATH:-0}" = "1" ]; then
+        printf '\nAdd Crow to your PATH:\n  %s\n' "$path_line"
+        return 0
+    fi
+
+    if [ -f "$profile_file" ] && grep -F -q -- "$BIN_DIR" "$profile_file" 2>/dev/null; then
+        printf '\nPATH already configured in %s.\n' "$profile_file"
+        printf 'Start a new terminal or run: %s\n' "$reload_cmd"
+        return 0
+    fi
+
+    profile_dir=$(dirname "$profile_file")
+    if mkdir -p "$profile_dir" 2>/dev/null && {
+        printf '\n# Crow CLI\n%s\n' "$path_line" >> "$profile_file"
+    } 2>/dev/null; then
+        printf '\nAdded %s to PATH in %s.\n' "$BIN_DIR" "$profile_file"
+        printf 'Start a new terminal or run: %s\n' "$reload_cmd"
+    else
+        printf '\nCould not update %s automatically. Add Crow to your PATH:\n  %s\n' "$profile_file" "$path_line"
+    fi
+}
+
 case ":${PATH:-}:" in
     *":${BIN_DIR}:"*)
         ;;
     *)
-        SHELL_NAME=$(basename "${SHELL:-sh}")
-        printf '\nAdd Crow to your PATH:\n'
-        case "$SHELL_NAME" in
-            zsh)
-                printf "  echo 'export PATH=\"%s:\$PATH\"' >> ~/.zshrc && source ~/.zshrc\n" "$BIN_DIR"
-                ;;
-            bash)
-                printf "  echo 'export PATH=\"%s:\$PATH\"' >> ~/.bashrc && source ~/.bashrc\n" "$BIN_DIR"
-                ;;
-            fish)
-                printf '  fish_add_path %s\n' "$BIN_DIR"
-                ;;
-            *)
-                printf "  export PATH=\"%s:\$PATH\"\n" "$BIN_DIR"
-                ;;
-        esac
+        add_to_path_profile
         ;;
 esac
 
-printf '\nNext: run '\''crow doctor'\'' to check your JDK and Android SDK.\n'
+printf '\nNext: run '\''crow setup'\'' to install or verify the Android SDK, or '\''crow doctor'\'' to inspect your environment.\n'
 printf 'Tab completion: '\''crow completions --help'\'' shows how to install it for bash, zsh or fish.\n'

@@ -12,12 +12,13 @@
 //! - Unknown `--device <serial>` -> error listing connected serials (exit 1).
 
 use std::io::Write;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use crate::doctor::{self, DoctorEnv};
 use crate::error::CliError;
 use crate::prompt::{self, PromptError, SelectOption};
+use crate::setup;
 use crate::term::TermCaps;
 
 /// Connection state reported by `adb devices -l`.
@@ -159,7 +160,7 @@ pub fn list_devices(project_dir: &Path, crow_home: &Path) -> Result<Vec<AdbDevic
             "Could not find 'adb' in Android SDK platform-tools or PATH",
         )
         .with_help(
-            "Install Android SDK Platform-Tools via sdkmanager or run 'crow doctor' to inspect your setup.",
+            "Run 'crow setup' (or 'crow doctor --fix') to install Android SDK Platform-Tools automatically.",
         ));
     };
     let out = Command::new(&adb)
@@ -276,7 +277,7 @@ pub fn resolve_device_selection(
     if devices.is_empty() {
         return DeviceSelection::Error(
             CliError::new("no_device", "No Android devices or emulators connected").with_help(
-                "Start an emulator (e.g. 'emulator -avd <name>' or Android Studio Device Manager) or connect a phone via USB with USB debugging enabled, then check 'adb devices'.",
+                "Start an emulator ('android emulator start <name>' or 'emulator -avd <name>'), run 'crow setup --emulator' to create one, or connect a phone via USB with USB debugging enabled.",
             ),
         );
     }
@@ -335,6 +336,11 @@ pub fn preflight_device(
 ) -> Result<String, CliError> {
     check_manifest_present(project_dir)?;
     let devices = list_devices(project_dir, crow_home)?;
+    if requested.is_none() && devices.is_empty() && caps.is_interactive() {
+        if let Some(serial) = offer_emulator_boot_or_setup(project_dir, crow_home, caps, err)? {
+            return Ok(serial);
+        }
+    }
     match resolve_device_selection(requested, &devices, caps.is_interactive()) {
         DeviceSelection::Chosen(serial) => Ok(serial),
         DeviceSelection::Error(e) => Err(e),
@@ -346,6 +352,104 @@ pub fn preflight_device(
                 Err(e) => Err(CliError::new("prompt_error", e.to_string())),
             }
         }
+    }
+}
+
+fn offer_emulator_boot_or_setup(
+    project_dir: &Path,
+    crow_home: &Path,
+    caps: &TermCaps,
+    err: &mut dyn Write,
+) -> Result<Option<String>, CliError> {
+    let env = DoctorEnv::from_system(project_dir.to_path_buf(), crow_home.to_path_buf());
+    let sdk_dir = doctor::find_sdk_dir(&env);
+    let avds = setup::list_avds(sdk_dir.as_deref(), &env);
+    if !avds.is_empty() {
+        let mut options: Vec<SelectOption> = avds
+            .iter()
+            .map(|name| SelectOption::new(name, name).with_hint("Android emulator"))
+            .collect();
+        options.push(SelectOption::new("__cancel__", "Cancel"));
+        return match prompt::prompt_select(
+            "No Android device connected. Start an emulator?",
+            &options,
+            0,
+            caps,
+            err,
+        ) {
+            Ok(idx) if options[idx].value == "__cancel__" => Ok(None),
+            Ok(idx) => {
+                let chosen = options[idx].value.clone();
+                let serial = setup::start_emulator_and_wait(
+                    project_dir,
+                    crow_home,
+                    sdk_dir.as_deref(),
+                    &env,
+                    &chosen,
+                    err,
+                    caps.stderr_profile(),
+                )?;
+                Ok(Some(serial))
+            }
+            Err(PromptError::Cancelled) => Err(CliError::interrupted()),
+            Err(_) => Ok(None),
+        };
+    }
+
+    match prompt::prompt_confirm(
+        "No Android device or emulator found. Create and start a Pixel emulator now?",
+        false,
+        caps,
+        err,
+    ) {
+        Ok(true) => {
+            let home = env
+                .env_vars
+                .get("HOME")
+                .or_else(|| env.env_vars.get("USERPROFILE"))
+                .map(PathBuf::from)
+                .unwrap_or_else(|| PathBuf::from("."));
+            let target_sdk =
+                sdk_dir.unwrap_or_else(|| setup::default_sdk_dir(&home, cfg!(target_os = "macos")));
+            let android_cli = match setup::find_android_cli(Some(&target_sdk), &env) {
+                Some(p) => p,
+                None => {
+                    let url_override = env.env_vars.get("CROW_ANDROID_CLI_URL").map(String::as_str);
+                    setup::install_android_cli(
+                        &home.join(".local").join("bin"),
+                        url_override,
+                        err,
+                        caps.stderr_profile(),
+                    )?
+                }
+            };
+            let Some(avd_name) = setup::create_emulator(
+                &android_cli,
+                &target_sdk,
+                setup::DEFAULT_EMULATOR_PROFILE,
+                &env,
+                err,
+                caps.stderr_profile(),
+            )? else {
+                return Err(CliError::new(
+                    "emulator_create_failed",
+                    "Emulator was created but could not be listed; run 'android emulator list' to inspect",
+                ));
+            };
+            let serial = setup::start_emulator_and_wait(
+                project_dir,
+                crow_home,
+                Some(&target_sdk),
+                &env,
+                &avd_name,
+                err,
+                caps.stderr_profile(),
+            )?;
+            Ok(Some(serial))
+        }
+        Ok(false) => Ok(None),
+        Err(PromptError::Cancelled) => Err(CliError::interrupted()),
+        Err(_) => Ok(None),
     }
 }
 
