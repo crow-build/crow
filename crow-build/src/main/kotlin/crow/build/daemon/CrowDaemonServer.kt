@@ -23,6 +23,7 @@ import crow.build.manifest.ProjectVersion
 import crow.build.resolve.CrowLock
 import crow.build.resolve.MavenResolver
 import crow.build.resolve.ResolutionQuery
+import crow.build.resolve.ResolvedGraphCache
 import crow.codegen.CrowVersion
 import crow.codegen.manifest.ConfigNode
 import crow.codegen.manifest.CrowManifest
@@ -118,8 +119,10 @@ public class CrowDaemonServer(private val config: CrowDaemonConfig = CrowDaemonC
     private val autoJobSeq = AtomicLong(0L)
     private val projectLocks = ConcurrentHashMap<String, ReentrantLock>()
     private val k2Compiler = K2BuildCompiler()
-    private val androidPipeline = AndroidBuildPipeline(k2Compiler)
-    private val testRunner = TestRunner(k2Compiler)
+    private val resolvedGraphCache = ResolvedGraphCache()
+    private val androidPipeline =
+        AndroidBuildPipeline(k2Compiler).apply { graphCache = resolvedGraphCache }
+    private val testRunner = TestRunner(k2Compiler).apply { graphCache = resolvedGraphCache }
     private val hotReloadService = Tier2HotReloadService()
 
     @Volatile private var serverChannel: ServerSocketChannel? = null
@@ -1029,22 +1032,26 @@ public class CrowDaemonServer(private val config: CrowDaemonConfig = CrowDaemonC
                                                     t,
                                                 )
                                             }
-                                        // 2. crow.lock pins the app's runtime graph, so refresh it
-                                        // from
-                                        //    the whole graph. If that can't resolve right now
-                                        // (offline, a
-                                        //    repository down), the add stands and the next build
-                                        // updates
-                                        //    the lock. Test-only dependencies aren't locked.
-                                        if (!test) {
+                                        // 2. crow.lock pins both runtime and test graphs, so
+                                        //    refresh the affected variant from the whole graph. If
+                                        //    that can't resolve right now (offline, a repository
+                                        //    down), the add stands and the next build or test
+                                        //    updates the lock.
+                                        run {
                                             val lockFile = File(canonicalDir, CrowLock.FILENAME)
+                                            val query =
+                                                if (test) ResolutionQuery.AndroidTest
+                                                else ResolutionQuery.AndroidRuntime
+                                            val extra =
+                                                if (test) manifest.testDependencies else emptyMap()
                                             lockNote =
                                                 try {
                                                     resolver
                                                         .resolve(
                                                             projectDir = canonicalDir,
                                                             manifest = manifest,
-                                                            query = ResolutionQuery.AndroidRuntime,
+                                                            query = query,
+                                                            extraDependencies = extra,
                                                             existingLock =
                                                                 CrowLock.readOrNull(lockFile),
                                                         )
@@ -1054,7 +1061,7 @@ public class CrowDaemonServer(private val config: CrowDaemonConfig = CrowDaemonC
                                                 } catch (e: BuildCancelledException) {
                                                     throw e
                                                 } catch (e: Exception) {
-                                                    "${CrowLock.FILENAME} updates on the next build " +
+                                                    "${CrowLock.FILENAME} updates on the next ${if (test) "test" else "build"} " +
                                                         "(couldn't resolve the whole graph now: ${e.message})"
                                                 }
                                         }

@@ -3,6 +3,7 @@ package crow.build.android
 import crow.build.resolve.CrowLock
 import crow.build.resolve.MavenResolver
 import crow.build.resolve.ResolutionQuery
+import crow.build.resolve.ResolvedGraphCache
 import crow.codegen.app.AppSource
 import crow.codegen.app.findCrowAppPlanOrNull
 import crow.codegen.app.generateCrowActivityKotlin
@@ -58,6 +59,8 @@ public data class TestRunResult(
  * isolated [URLClassLoader] where real JVM libraries precede `android.jar` stubs.
  */
 public class TestRunner(private val k2Compiler: K2BuildCompiler = K2BuildCompiler()) {
+    internal var graphCache: ResolvedGraphCache = ResolvedGraphCache()
+
     /** Options controlling [TestRunner.run]. */
     public data class Options(
         public val filter: String? = null,
@@ -191,19 +194,68 @@ public class TestRunner(private val k2Compiler: K2BuildCompiler = K2BuildCompile
                 )
             }
 
+            val robolectricDep = findUnsupportedRobolectricDependency(manifest)
+            if (robolectricDep != null) {
+                return TestRunResult(
+                    ok = false,
+                    passed = 0,
+                    failed = 0,
+                    durationMs = (System.nanoTime() - startNs) / 1_000_000L,
+                    errorMessage =
+                        "`crow test` runs plain-JVM unit tests and does not support Robolectric ($robolectricDep in testDependencies).\n" +
+                            "Run headless UI tests with Gradle (`gradle testDebugUnitTest`), or remove $robolectricDep from testDependencies to run plain-JVM tests with `crow test`.",
+                )
+            }
+
             beginStep("resolve", "Resolving test dependencies", 15)
             val lockFile = File(canonicalDir, CrowLock.FILENAME)
-            val existingLock = CrowLock.readOrNull(lockFile)
-            val resolver = MavenResolver(cacheDir = options.cacheDir)
             val resolved =
-                resolver.resolve(
+                graphCache.get(
                     projectDir = canonicalDir,
                     manifest = manifest,
-                    query = ResolutionQuery.AndroidRuntime,
+                    query = ResolutionQuery.AndroidTest,
                     extraDependencies = manifest.testDependencies,
-                    existingLock = existingLock,
+                    cacheDir = options.cacheDir,
+                    lockFile = lockFile,
                     locked = options.locked,
                 )
+                    ?: run {
+                        val existingLock = CrowLock.readOrNull(lockFile)
+                        val resolver = MavenResolver(cacheDir = options.cacheDir)
+                        val fresh =
+                            resolver.resolve(
+                                projectDir = canonicalDir,
+                                manifest = manifest,
+                                query = ResolutionQuery.AndroidTest,
+                                extraDependencies = manifest.testDependencies,
+                                existingLock = existingLock,
+                                locked = options.locked,
+                                onProgress = { msg ->
+                                    onProgress(
+                                        BuildProgressEvent(
+                                            phase = "resolve",
+                                            message = msg,
+                                            percent = 20,
+                                            status = BuildProgressEvent.STATUS_RUNNING,
+                                        )
+                                    )
+                                },
+                            )
+                        if (!options.locked && fresh.lock != existingLock) {
+                            fresh.lock.writeTo(lockFile)
+                        }
+                        graphCache.put(
+                            projectDir = canonicalDir,
+                            manifest = manifest,
+                            query = ResolutionQuery.AndroidTest,
+                            extraDependencies = manifest.testDependencies,
+                            cacheDir = options.cacheDir,
+                            lockFile = lockFile,
+                            locked = options.locked,
+                            graph = fresh,
+                        )
+                        fresh
+                    }
             val resolvedJars = resolved.classpathJars
             val depCount = resolved.artifacts.size
             finishStep(
@@ -481,15 +533,14 @@ public class TestRunner(private val k2Compiler: K2BuildCompiler = K2BuildCompile
                                 primaryFailure = t
                             }
                             val durMs = (System.nanoTime() - caseStart) / 1_000_000L
-                            val failureLocation =
-                                primaryFailure?.let {
-                                    extractFailureLocation(
-                                        it,
-                                        tc.className,
-                                        canonicalDir,
-                                        allKnownSources,
-                                    )
-                                }
+                            val failureLocation = primaryFailure?.let {
+                                extractFailureLocation(
+                                    it,
+                                    tc.className,
+                                    canonicalDir,
+                                    allKnownSources,
+                                )
+                            }
                             results +=
                                 TestCaseResult(
                                     className = tc.className,
@@ -602,10 +653,7 @@ public class TestRunner(private val k2Compiler: K2BuildCompiler = K2BuildCompile
                 else -> null
             }
         val displayPath =
-            resolved
-                ?.relativeToOrNull(projectDir)
-                ?.path
-                ?.replace(File.separatorChar, '/')
+            resolved?.relativeToOrNull(projectDir)?.path?.replace(File.separatorChar, '/')
                 ?: resolved?.absolutePath
                 ?: fileName
         return "$displayPath:${frame.lineNumber}"
@@ -906,6 +954,19 @@ public class TestRunner(private val k2Compiler: K2BuildCompiler = K2BuildCompile
         if (File(raw).isAbsolute) File(raw) else File(base, raw)
 
     private companion object {
+        val UNSUPPORTED_ROBOLECTRIC_DEPS: Set<String> =
+            setOf("build.crow:crow-ui-test", "org.robolectric:robolectric")
+
+        fun findUnsupportedRobolectricDependency(manifest: CrowManifest): String? {
+            for (rawCoord in manifest.testDependencies.keys) {
+                val normalized = ManifestLoader.normalizeDependencyCoordinate(rawCoord)
+                if (normalized in UNSUPPORTED_ROBOLECTRIC_DEPS) {
+                    return normalized
+                }
+            }
+            return null
+        }
+
         val IGNORE_ANNOTATIONS: Set<String> =
             setOf(
                 "Lorg/junit/Ignore;",

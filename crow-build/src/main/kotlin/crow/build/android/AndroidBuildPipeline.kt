@@ -3,6 +3,7 @@ package crow.build.android
 import crow.build.resolve.CrowLock
 import crow.build.resolve.MavenResolver
 import crow.build.resolve.ResolutionQuery
+import crow.build.resolve.ResolvedGraphCache
 import crow.codegen.app.AppSource
 import crow.codegen.app.CrowBackupResources
 import crow.codegen.app.CrowManifestOptions
@@ -129,6 +130,8 @@ private val DEV_AGENT_DEPENDENCY: Map<String, DependencySpec> =
  * 8. Single-pass 4B / 16KB aligned APK assembly + `apksigner` signing
  */
 public class AndroidBuildPipeline(private val k2Compiler: K2BuildCompiler = K2BuildCompiler()) {
+    internal var graphCache: ResolvedGraphCache = ResolvedGraphCache()
+
     /** Builds an Android APK for [projectDir] with zero Gradle or AGP invocations. */
     public fun build(
         projectDir: File,
@@ -256,26 +259,71 @@ public class AndroidBuildPipeline(private val k2Compiler: K2BuildCompiler = K2Bu
             // 2. Resolve dependencies & lockfile
             beginStep("resolve", "Resolving dependencies", 20)
             val lockFile = File(canonicalDir, CrowLock.FILENAME)
-            val existingLock = CrowLock.readOrNull(lockFile)
-            val resolver = MavenResolver(cacheDir = options.cacheDir)
             val resolveManifest =
                 if (options.extraRepositories.isEmpty()) {
                     manifest
                 } else {
                     manifest.copy(repositories = options.extraRepositories + manifest.repositories)
                 }
+            val extraDeps = if (hotReloadBuild) DEV_AGENT_DEPENDENCY else emptyMap()
             val resolved =
-                resolver.resolve(
-                    projectDir = canonicalDir,
-                    manifest = resolveManifest,
-                    query = ResolutionQuery.AndroidRuntime,
-                    extraDependencies = if (hotReloadBuild) DEV_AGENT_DEPENDENCY else emptyMap(),
-                    existingLock = existingLock,
-                    locked = options.locked,
-                )
-            if (options.writeLockfile && !options.locked && options.extraRepositories.isEmpty()) {
-                resolved.lock.writeTo(lockFile)
-            }
+                (if (options.extraRepositories.isEmpty()) {
+                    graphCache.get(
+                        projectDir = canonicalDir,
+                        manifest = resolveManifest,
+                        query = ResolutionQuery.AndroidRuntime,
+                        extraDependencies = extraDeps,
+                        cacheDir = options.cacheDir,
+                        lockFile = lockFile,
+                        locked = options.locked,
+                    )
+                } else {
+                    null
+                })
+                    ?: run {
+                        val existingLock = CrowLock.readOrNull(lockFile)
+                        val resolver = MavenResolver(cacheDir = options.cacheDir)
+                        val fresh =
+                            resolver.resolve(
+                                projectDir = canonicalDir,
+                                manifest = resolveManifest,
+                                query = ResolutionQuery.AndroidRuntime,
+                                extraDependencies = extraDeps,
+                                existingLock = existingLock,
+                                locked = options.locked,
+                                onProgress = { msg ->
+                                    onProgress(
+                                        BuildProgressEvent(
+                                            phase = "resolve",
+                                            message = msg,
+                                            percent = 24,
+                                            status = BuildProgressEvent.STATUS_RUNNING,
+                                        )
+                                    )
+                                },
+                            )
+                        if (
+                            options.writeLockfile &&
+                                !options.locked &&
+                                options.extraRepositories.isEmpty() &&
+                                fresh.lock != existingLock
+                        ) {
+                            fresh.lock.writeTo(lockFile)
+                        }
+                        if (options.extraRepositories.isEmpty()) {
+                            graphCache.put(
+                                projectDir = canonicalDir,
+                                manifest = resolveManifest,
+                                query = ResolutionQuery.AndroidRuntime,
+                                extraDependencies = extraDeps,
+                                cacheDir = options.cacheDir,
+                                lockFile = lockFile,
+                                locked = options.locked,
+                                graph = fresh,
+                            )
+                        }
+                        fresh
+                    }
             val depCount = resolved.artifacts.size
             finishStep(
                 "Resolved $depCount ${plural(depCount, "dependency", "dependencies")}",
