@@ -32,7 +32,7 @@ crow test
 crow dev
 ```
 
-Libraries publish to Maven Central under group `build.crow`, version `0.1.1` (aligned via `build.crow:crow-bom:0.1.1`). See [Installation](https://crow.build/docs/installation) for Gradle setup and [Quickstart](https://crow.build/docs/quickstart) for your first screen.
+Libraries publish to Maven Central under group `build.crow`, version `0.1.1` (aligned via `build.crow:crow-bom:0.1.1`). See [Installation](https://crow.build/docs/start/installation) for Gradle setup and [Your first app](https://crow.build/docs/start/first-app) for your first screen.
 
 ## Quick verification (in-repo)
 
