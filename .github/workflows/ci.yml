@@ -361,10 +361,8 @@ jobs:
             adb exec-out screencap -p > build/emulator-screenshots/pokedex.png
 
             adb logcat -d -s AndroidRuntime:E > build/emulator-screenshots/crashes.log
-            if grep -q "FATAL EXCEPTION" build/emulator-screenshots/crashes.log; then
-              cat build/emulator-screenshots/crashes.log
-              exit 1
-            fi
+            # The runner executes each line on its own (sh -c), so a check must fit on one line.
+            if grep -q "FATAL EXCEPTION" build/emulator-screenshots/crashes.log; then cat build/emulator-screenshots/crashes.log; exit 1; fi
 
       - name: Upload emulator screenshots and logs
         if: always()
