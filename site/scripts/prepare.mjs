@@ -60,6 +60,9 @@ function writeBuildInfo() {
   const gradleProps = fs.readFileSync(path.join(REPO_ROOT, 'gradle.properties'), 'utf8');
   const baseVersion = /^crow\.version=(.+)$/m.exec(gradleProps)?.[1]?.trim();
   if (!baseVersion) throw new Error('gradle.properties has no crow.version');
+  const versionCatalog = fs.readFileSync(path.join(REPO_ROOT, 'gradle', 'libs.versions.toml'), 'utf8');
+  const kotlin = /^kotlin\s*=\s*"([^"]+)"/m.exec(versionCatalog)?.[1];
+  if (!kotlin) throw new Error('gradle/libs.versions.toml has no kotlin version');
   let commit = (process.env.GITHUB_SHA || '').trim();
   if (!commit) {
     try {
@@ -69,7 +72,7 @@ function writeBuildInfo() {
     }
   }
   const version = releaseVersion || (channel === 'production' ? baseVersion : 'main');
-  const info = { channel, version, commit: commit.slice(0, 7), commitFull: commit };
+  const info = { channel, version, kotlin, commit: commit.slice(0, 7), commitFull: commit };
   const outDir = path.join(SITE_DIR, 'src', 'generated');
   fs.mkdirSync(outDir, { recursive: true });
   fs.writeFileSync(path.join(outDir, 'build-info.json'), `${JSON.stringify(info, null, 2)}\n`, 'utf8');

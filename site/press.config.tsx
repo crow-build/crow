@@ -90,6 +90,10 @@ const channelPill = {
 }[channel];
 // A build with no release version (a push to main) shows its commit: main is past every version.
 const buildLabel = buildInfo.version === "main" && buildInfo.commit ? buildInfo.commit : buildInfo.version;
+/** The landing hero's eyebrow: what this site documents, and the Kotlin it needs. */
+export const HERO_BUILD_LINE = `${
+  buildInfo.version === "main" && buildInfo.commit ? `main @ ${buildInfo.commit}` : buildInfo.version
+} · Kotlin ${buildInfo.kotlin} · Android`;
 const buildTitle = buildInfo.commitFull
   ? `Crow ${buildInfo.version}, built from commit ${buildInfo.commitFull}`
   : undefined;
