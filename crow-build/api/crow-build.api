@@ -2,8 +2,8 @@ public final class crow/build/android/Aapt2Driver {
 	public fun <init> (Ljava/io/File;Ljava/io/File;)V
 	public final fun compileCachedAarRes (Lcrow/build/resolve/UnpackedAar;)Ljava/io/File;
 	public final fun compileResDir (Ljava/io/File;Ljava/io/File;)Ljava/io/File;
-	public final fun link (Ljava/io/File;Ljava/io/File;Ljava/util/List;Ljava/io/File;Ljava/io/File;IIILjava/lang/String;Ljava/util/List;Ljava/io/File;)Lcrow/build/android/Aapt2LinkResult;
-	public static synthetic fun link$default (Lcrow/build/android/Aapt2Driver;Ljava/io/File;Ljava/io/File;Ljava/util/List;Ljava/io/File;Ljava/io/File;IIILjava/lang/String;Ljava/util/List;Ljava/io/File;ILjava/lang/Object;)Lcrow/build/android/Aapt2LinkResult;
+	public final fun link (Ljava/io/File;Ljava/io/File;Ljava/util/List;Ljava/io/File;Ljava/io/File;IIILjava/lang/String;Ljava/util/List;Ljava/io/File;Ljava/util/List;)Lcrow/build/android/Aapt2LinkResult;
+	public static synthetic fun link$default (Lcrow/build/android/Aapt2Driver;Ljava/io/File;Ljava/io/File;Ljava/util/List;Ljava/io/File;Ljava/io/File;IIILjava/lang/String;Ljava/util/List;Ljava/io/File;Ljava/util/List;ILjava/lang/Object;)Lcrow/build/android/Aapt2LinkResult;
 }
 
 public final class crow/build/android/Aapt2LinkResult {
@@ -668,6 +668,50 @@ public final class crow/build/format/KtfmtToolchain {
 	public static final field VERSION Ljava/lang/String;
 	public final fun jar (Ljava/io/File;)Ljava/io/File;
 	public static synthetic fun jar$default (Lcrow/build/format/KtfmtToolchain;Ljava/io/File;ILjava/lang/Object;)Ljava/io/File;
+}
+
+public final class crow/build/headless/RobolectricToolchain {
+	public static final field ARTIFACT_GROUP Ljava/lang/String;
+	public static final field ARTIFACT_NAME Ljava/lang/String;
+	public static final field ARTIFACT_VERSION Ljava/lang/String;
+	public static final field DEFAULT_SDK I
+	public static final field INSTANCE Lcrow/build/headless/RobolectricToolchain;
+	public static final field JAR_NAME Ljava/lang/String;
+	public final fun ensureOfflineSdkDir (Ljava/io/File;ZLkotlin/jvm/functions/Function1;)Ljava/io/File;
+	public static synthetic fun ensureOfflineSdkDir$default (Lcrow/build/headless/RobolectricToolchain;Ljava/io/File;ZLkotlin/jvm/functions/Function1;ILjava/lang/Object;)Ljava/io/File;
+	public final fun sdkDir (Ljava/io/File;)Ljava/io/File;
+	public static synthetic fun sdkDir$default (Lcrow/build/headless/RobolectricToolchain;Ljava/io/File;ILjava/lang/Object;)Ljava/io/File;
+	public final fun validateProjectRobolectricProperties (Ljava/io/File;I)V
+	public static synthetic fun validateProjectRobolectricProperties$default (Lcrow/build/headless/RobolectricToolchain;Ljava/io/File;IILjava/lang/Object;)V
+}
+
+public final class crow/build/headless/TestResourcesBuilder {
+	public static final field INSTANCE Lcrow/build/headless/TestResourcesBuilder;
+	public final fun build (Ljava/io/File;Lcrow/codegen/manifest/CrowManifest;Lcrow/build/resolve/ResolvedGraph;Ljava/util/List;Ljava/io/File;Ljava/io/File;)Lcrow/build/headless/TestResourcesBundle;
+	public static synthetic fun build$default (Lcrow/build/headless/TestResourcesBuilder;Ljava/io/File;Lcrow/codegen/manifest/CrowManifest;Lcrow/build/resolve/ResolvedGraph;Ljava/util/List;Ljava/io/File;Ljava/io/File;ILjava/lang/Object;)Lcrow/build/headless/TestResourcesBundle;
+}
+
+public final class crow/build/headless/TestResourcesBundle {
+	public fun <init> (Ljava/io/File;Ljava/io/File;Ljava/io/File;Ljava/io/File;Ljava/io/File;Ljava/io/File;Z)V
+	public final fun component1 ()Ljava/io/File;
+	public final fun component2 ()Ljava/io/File;
+	public final fun component3 ()Ljava/io/File;
+	public final fun component4 ()Ljava/io/File;
+	public final fun component5 ()Ljava/io/File;
+	public final fun component6 ()Ljava/io/File;
+	public final fun component7 ()Z
+	public final fun copy (Ljava/io/File;Ljava/io/File;Ljava/io/File;Ljava/io/File;Ljava/io/File;Ljava/io/File;Z)Lcrow/build/headless/TestResourcesBundle;
+	public static synthetic fun copy$default (Lcrow/build/headless/TestResourcesBundle;Ljava/io/File;Ljava/io/File;Ljava/io/File;Ljava/io/File;Ljava/io/File;Ljava/io/File;ZILjava/lang/Object;)Lcrow/build/headless/TestResourcesBundle;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getCacheHit ()Z
+	public final fun getFallbackRobolectricConfigDir ()Ljava/io/File;
+	public final fun getMergedAssetsDir ()Ljava/io/File;
+	public final fun getMergedManifest ()Ljava/io/File;
+	public final fun getRClassesJar ()Ljava/io/File;
+	public final fun getResourceApk ()Ljava/io/File;
+	public final fun getTestConfigClasspathDir ()Ljava/io/File;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
 }
 
 public final class crow/build/live/Tier2HotReloadOptions {

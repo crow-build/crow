@@ -99,6 +99,7 @@ public class Aapt2Driver(
         versionName: String,
         extraPackages: List<String> = emptyList(),
         proguardRulesOut: File? = null,
+        assetsDirs: List<File> = emptyList(),
     ): Aapt2LinkResult {
         outputApk.parentFile?.mkdirs()
         rTxtOut.parentFile?.mkdirs()
@@ -133,6 +134,12 @@ public class Aapt2Driver(
                     if (pkg.isNotBlank()) {
                         add("--extra-packages")
                         add(pkg)
+                    }
+                }
+                for (assetsDir in assetsDirs) {
+                    if (assetsDir.isDirectory) {
+                        add("-A")
+                        add(assetsDir.absolutePath)
                     }
                 }
                 add("-o")
