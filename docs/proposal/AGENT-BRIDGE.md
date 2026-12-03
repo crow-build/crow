@@ -21,7 +21,7 @@ What's missing: a stable, named, semantic snapshot; actions by meaning ("set Vol
 
 ## Principles
 
-1. **Accessible means agent-ready.** The bridge reads the semantics tree TalkBack reads. There is no second registry and no annotation for ordinary components: a named, roled, actionable node is something an agent can find and use. Fixing accessibility fixes agents, and the agent-ready test (§8) is also an accessibility test. This is where Crow goes past ui-sdk, which has to register its own primitives with its bridge: in Crow, a custom component written with `Modifier.clickable`, `rangeSemantics` and `semantics { action(...) }` is operable with no extra code.
+1. **Accessible means agent-ready.** The bridge reads the semantics tree TalkBack reads. There is no second registry and no annotation for ordinary components: a named, roled, actionable node is something an agent can find and use. Fixing accessibility fixes agents, and the agent-ready test (§8) is also an accessibility test. On the web, a page mixes many sources of elements, so ui-sdk's bridge lists the components it knows. Crow has one renderer and one semantics tree, so a custom component written with `Modifier.clickable`, `rangeSemantics` and `semantics { action(...) }` is operable with no extra code.
 2. **Meaning, not pixels.** `setValue` on a slider calls the same `rangeSetValue` handler as TalkBack's set-progress, never a synthetic drag. Actions don't depend on size, position, animation or whether the node is on screen.
 3. **The app stays in charge.** Crow components are controlled: the caller owns the state, and a callback that doesn't apply a change refuses it. The bridge reads the state back after each step and reports a change that didn't take. Inside the callback, `changeOrigin()` says whether a person, an agent or the app made it. No new callback parameter, no API break.
 4. **A person decides what matters.** Three semantics marks, `agentConfirm("…")`, `agentSecret()` and `agentHidden()`, and one `allow` hook. Marked steps fail with "Needs a person" unless the app's `allow` asks and the person says yes.
@@ -128,7 +128,7 @@ With no `allow`, marked steps fail: `Needs a person: "Deletes the project and it
 
 TalkBack sees the marks as nothing: they don't change the accessibility node.
 
-## 7. Waiting and plans (beyond ui-sdk)
+## 7. Waiting and plans
 
 The DJ demo's hardest instruction was "when song A reaches 0:40, crossfade to B". With a model in the loop, that's a guess plus seconds of latency. Crow's state is signals, so the condition can run on the device:
 
