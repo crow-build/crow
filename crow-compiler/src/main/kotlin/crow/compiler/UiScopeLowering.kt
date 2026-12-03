@@ -2045,7 +2045,7 @@ class UiScopeLowering(private val context: IrPluginContext, scopeClass: IrClassS
          * `when (val s = subject) { c0(s) -> A(s); else -> B() }` in UI code with a reactive
          * subject → `uiWhen($ui, { subject }, { s -> if (c0(s)) 0 else 1 }, { i, read, scope ->
          * when (i) { 0 -> A(read.value); 1 -> B() } })`. The conditions read the subject from the
-         * selector's parameter; the branch bodies read it through the live [read], so a branch
+         * selector's parameter; the branch bodies read it through the live `read`, so a branch
          * updates in place while the subject stays in it.
          */
         private fun lowerUiWhenSubject(
