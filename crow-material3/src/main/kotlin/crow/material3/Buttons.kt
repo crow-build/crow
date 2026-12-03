@@ -110,12 +110,7 @@ public fun Button(
     content: @Ui () -> Unit,
 ) {
     ButtonBase(onClick, modifier.minimumTouchTarget(), style, enabled, interaction) {
-        Row(
-            horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            content()
-        }
+        ButtonContent(content)
     }
 }
 
@@ -140,12 +135,7 @@ public fun FilledTonalButton(
     content: @Ui () -> Unit,
 ) {
     ButtonBase(onClick, modifier.minimumTouchTarget(), style, enabled, interaction) {
-        Row(
-            horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            content()
-        }
+        ButtonContent(content)
     }
 }
 
@@ -170,12 +160,7 @@ public fun OutlinedButton(
     content: @Ui () -> Unit,
 ) {
     ButtonBase(onClick, modifier.minimumTouchTarget(), style, enabled, interaction) {
-        Row(
-            horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            content()
-        }
+        ButtonContent(content)
     }
 }
 
@@ -200,11 +185,17 @@ public fun TextButton(
     content: @Ui () -> Unit,
 ) {
     ButtonBase(onClick, modifier.minimumTouchTarget(), style, enabled, interaction) {
-        Row(
-            horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            content()
-        }
+        ButtonContent(content)
+    }
+}
+
+/** A button's content: icon and label side by side, centered, 8 dp apart (Material 3's spec). */
+@Ui
+private fun ButtonContent(content: @Ui () -> Unit) {
+    Row(
+        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        content()
     }
 }
