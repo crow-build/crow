@@ -86,7 +86,8 @@ class NavHoldTest {
                         if (entry.route == "slow") {
                             val details = resource { reply.await() }
                             val show = signal(true)
-                            if (show.value) HoldText("slow: " + crow.signals.untrack { details.value })
+                            if (show.value)
+                                HoldText("slow: " + crow.signals.untrack { details.value })
                         } else {
                             HoldText(entry.route)
                         }

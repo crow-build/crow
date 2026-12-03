@@ -132,13 +132,13 @@ internal class SourceWatcher(
                     ?.toPath()
                     ?.let { dir ->
                         runCatching {
-                                dir.register(
-                                    ws,
-                                    StandardWatchEventKinds.ENTRY_CREATE,
-                                    StandardWatchEventKinds.ENTRY_MODIFY,
-                                    StandardWatchEventKinds.ENTRY_DELETE,
-                                )
-                            }
+                            dir.register(
+                                ws,
+                                StandardWatchEventKinds.ENTRY_CREATE,
+                                StandardWatchEventKinds.ENTRY_MODIFY,
+                                StandardWatchEventKinds.ENTRY_DELETE,
+                            )
+                        }
                             .getOrNull()
                     }
             onReady()
@@ -180,14 +180,14 @@ internal class SourceWatcher(
                     }
                 val afterPollNs = System.nanoTime()
                 if (key != null) {
-                    val hitSource = collectKey(ws, key, sourceDirs, configKey, pendingSources, pendingConfig)
+                    val hitSource =
+                        collectKey(ws, key, sourceDirs, configKey, pendingSources, pendingConfig)
                     if (hitSource.first) sourceQuietSinceNs = afterPollNs
                     if (hitSource.second) configQuietSinceNs = afterPollNs
                 }
 
                 if (
-                    pendingConfig.isNotEmpty() &&
-                        afterPollNs - configQuietSinceNs >= configSettleNs
+                    pendingConfig.isNotEmpty() && afterPollNs - configQuietSinceNs >= configSettleNs
                 ) {
                     val batch = pendingConfig.map { canonicalOrAbsolute(it) }.distinct()
                     pendingConfig.clear()
@@ -292,8 +292,8 @@ internal class SourceWatcher(
             for (f in walkFilesNoFollow(root)) {
                 val attrs =
                     runCatching {
-                            Files.readAttributes(f.toPath(), BasicFileAttributes::class.java)
-                        }
+                        Files.readAttributes(f.toPath(), BasicFileAttributes::class.java)
+                    }
                         .getOrNull() ?: continue
                 out[f] = attrs.lastModifiedTime().to(TimeUnit.NANOSECONDS) to attrs.size()
             }
@@ -371,8 +371,9 @@ internal class SourceWatcher(
         if (existing.isNotEmpty()) onChange(existing)
     }
 
-    private fun canonicalOrAbsolute(file: File): File =
-        runCatching { file.canonicalFile }.getOrDefault(file.absoluteFile)
+    private fun canonicalOrAbsolute(file: File): File = runCatching {
+        file.canonicalFile
+    }.getOrDefault(file.absoluteFile)
 
     private fun sleep(ms: Long): Boolean =
         try {
@@ -390,12 +391,11 @@ internal class SourceWatcher(
          * Whether the JDK's `WatchService` here is its polling fallback (macOS) rather than native
          * events.
          */
-        fun jdkWatcherPolls(): Boolean =
-            runCatching {
-                    FileSystems.getDefault().newWatchService().use {
-                        it.javaClass.name.endsWith("PollingWatchService")
-                    }
-                }
-                .getOrDefault(true)
+        fun jdkWatcherPolls(): Boolean = runCatching {
+            FileSystems.getDefault().newWatchService().use {
+                it.javaClass.name.endsWith("PollingWatchService")
+            }
+        }
+            .getOrDefault(true)
     }
 }

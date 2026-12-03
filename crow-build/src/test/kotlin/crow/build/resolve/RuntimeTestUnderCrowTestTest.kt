@@ -11,10 +11,10 @@ import kotlin.test.assertTrue
 import kotlinx.coroutines.CoroutineScope
 
 /**
- * End-to-end `crow test` integration test (DX-TESTING-0.1.1.md §1.4) proving a plain-JVM test
- * using `crow.runtime.TestProcessHost`, `TestAppHost`, and `TestNavRuntime` resolves
- * `"build.crow:crow-runtime-test": "bom"` and executes cleanly under [TestRunner] without Gradle
- * or Robolectric.
+ * End-to-end `crow test` integration test (DX-TESTING-0.1.1.md §1.4) proving a plain-JVM test using
+ * `crow.runtime.TestProcessHost`, `TestAppHost`, and `TestNavRuntime` resolves
+ * `"build.crow:crow-runtime-test": "bom"` and executes cleanly under [TestRunner] without Gradle or
+ * Robolectric.
  */
 class RuntimeTestUnderCrowTestTest {
     @Test

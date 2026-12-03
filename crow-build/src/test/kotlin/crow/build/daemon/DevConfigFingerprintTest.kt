@@ -15,8 +15,8 @@ import kotlin.test.assertTrue
  * Unit tests for dev-APK runtime fingerprinting (`DX-TESTING-0.1.1.md §3.2 & §3.5`).
  *
  * Non-runtime edits (comments, `$schema`, `testDependencies`, `sourceRoots.test`, release-only
- * `android.proguardFiles` / `android.signing`, and `crow.lock` `"android-test"` variants) must
- * keep the fingerprint identical; runtime-affecting edits must change it and report concise reasons.
+ * `android.proguardFiles` / `android.signing`, and `crow.lock` `"android-test"` variants) must keep
+ * the fingerprint identical; runtime-affecting edits must change it and report concise reasons.
  */
 class DevConfigFingerprintTest {
     private fun parseManifest(jsonc: String) =
@@ -70,23 +70,28 @@ class DevConfigFingerprintTest {
         val withCommentsAndSchema =
             parseManifest(
                 "// top comment\n" +
-                    baseJson(extraTop = """"${'$'}schema": "https://crow.build/schemas/crow.v1.schema.json"""") +
+                    baseJson(
+                        extraTop =
+                            """"${'$'}schema": "https://crow.build/schemas/crow.v1.schema.json""""
+                    ) +
                     "\n/* trailing */"
             )
         assertEquals(baseFp, DevConfigFingerprint.devApkFingerprint(withCommentsAndSchema))
 
         val withTestDepChanged =
             parseManifest(
-                baseJson().replace(
-                    """"org.jetbrains.kotlin:kotlin-test-junit": "2.4.21"""",
-                    """"org.jetbrains.kotlin:kotlin-test-junit": "2.4.21", "build.crow:crow-runtime-test": "bom"""",
-                )
+                baseJson()
+                    .replace(
+                        """"org.jetbrains.kotlin:kotlin-test-junit": "2.4.21"""",
+                        """"org.jetbrains.kotlin:kotlin-test-junit": "2.4.21", "build.crow:crow-runtime-test": "bom"""",
+                    )
             )
         assertEquals(baseFp, DevConfigFingerprint.devApkFingerprint(withTestDepChanged))
 
         val withTestSourceRootChanged =
             parseManifest(
-                baseJson().replace(""""src/test/kotlin"""", """"src/test/kotlin", "src/jvmTest/kotlin"""")
+                baseJson()
+                    .replace(""""src/test/kotlin"""", """"src/test/kotlin", "src/jvmTest/kotlin"""")
             )
         assertEquals(baseFp, DevConfigFingerprint.devApkFingerprint(withTestSourceRootChanged))
 
@@ -113,24 +118,27 @@ class DevConfigFingerprintTest {
             listOf(
                 "dependencies" to
                     parseManifest(
-                        baseJson().replace(
-                            """"build.crow:crow-ui": "bom"""",
-                            """"build.crow:crow-ui": "bom", "build.crow:crow-lens": "bom"""",
-                        )
+                        baseJson()
+                            .replace(
+                                """"build.crow:crow-ui": "bom"""",
+                                """"build.crow:crow-ui": "bom", "build.crow:crow-lens": "bom"""",
+                            )
                     ),
                 "android.permissions" to
                     parseManifest(
-                        baseJson().replace(
-                            """"android.permission.INTERNET"""",
-                            """"android.permission.INTERNET", "android.permission.CAMERA"""",
-                        )
+                        baseJson()
+                            .replace(
+                                """"android.permission.INTERNET"""",
+                                """"android.permission.INTERNET", "android.permission.CAMERA"""",
+                            )
                     ),
                 "symbols.keep" to
                     parseManifest(
-                        baseJson().replace(
-                            """"rounded:home"""",
-                            """"rounded:home", "rounded:settings"""",
-                        )
+                        baseJson()
+                            .replace(
+                                """"rounded:home"""",
+                                """"rounded:home", "rounded:settings"""",
+                            )
                     ),
                 "routes.enabled" to
                     parseManifest(
@@ -138,17 +146,19 @@ class DevConfigFingerprintTest {
                     ),
                 "android.applicationId" to
                     parseManifest(
-                        baseJson().replace(
-                            """"applicationId": "com.example.demo"""",
-                            """"applicationId": "com.example.demo.dev"""",
-                        )
+                        baseJson()
+                            .replace(
+                                """"applicationId": "com.example.demo"""",
+                                """"applicationId": "com.example.demo.dev"""",
+                            )
                     ),
                 "sourceRoots.main" to
                     parseManifest(
-                        baseJson().replace(
-                            """"src/main/kotlin"""",
-                            """"src/main/kotlin", "src/extra/kotlin"""",
-                        )
+                        baseJson()
+                            .replace(
+                                """"src/main/kotlin"""",
+                                """"src/main/kotlin", "src/extra/kotlin"""",
+                            )
                     ),
             )
 
@@ -217,7 +227,9 @@ class DevConfigFingerprintTest {
             )
         assertEquals(
             DevConfigFingerprint.runtimeLockFingerprint(lockBase),
-            DevConfigFingerprint.runtimeLockFingerprint(lockWithTestArtifactAndDifferentManifestHash),
+            DevConfigFingerprint.runtimeLockFingerprint(
+                lockWithTestArtifactAndDifferentManifestHash
+            ),
             "android-test variants and manifestHash updates must not change runtime lock fingerprint",
         )
 

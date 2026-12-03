@@ -12,8 +12,8 @@ import java.security.MessageDigest
  *
  * Excludes non-dev-APK manifest fields (`$schema`, `testDependencies`, `sourceRoots.test`,
  * `android.proguardFiles`, `android.signing`) and `crow.lock`'s `"android-test"` variant so
- * comments, test-only edits, or running `crow test` in another terminal never disturb a live
- * `crow dev` session.
+ * comments, test-only edits, or running `crow test` in another terminal never disturb a live `crow
+ * dev` session.
  */
 internal object DevConfigFingerprint {
     private val EXPANDED_SECTIONS = setOf("android", "routes", "symbols", "sourceRoots")

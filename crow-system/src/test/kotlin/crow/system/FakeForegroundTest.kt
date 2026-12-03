@@ -1,9 +1,9 @@
 package crow.system
 
+import crow.runtime.TestProcessHost
 import crow.signals.effect
 import crow.signals.flush
 import crow.signals.runWithOwner
-import crow.runtime.TestProcessHost
 import java.time.Instant
 import kotlin.test.AfterTest
 import kotlin.test.Test

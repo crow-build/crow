@@ -47,14 +47,13 @@ public class TestProcessHost(
     override val isForeground: Read<Boolean>
         get() = foregroundSignal
 
-    override val owner: Owner =
-        detachedRoot {
-                // detachedRoot always runs inside the newly created root Owner.
-                currentOwner()!!
-            }
-            .also {
-                it.coroutineScope // created eagerly, as AndroidProcessHost does (OWNER-SCOPE.md §3)
-            }
+    override val owner: Owner = detachedRoot {
+        // detachedRoot always runs inside the newly created root Owner.
+        currentOwner()!!
+    }
+        .also {
+            it.coroutineScope // created eagerly, as AndroidProcessHost does (OWNER-SCOPE.md §3)
+        }
 
     /** Updates [isDebug] for subsequent process startup / feature checks. */
     public fun setDebug(debug: Boolean) {

@@ -109,7 +109,8 @@ class RuntimeTestHarnessTest {
             appHost.requestPermission("android.permission.CAMERA") {}
             assertEquals(1, delivered.size)
 
-            // Public setSplashTimeoutScheduler replaces the scheduler for SplashHold(timeout = ...).
+            // Public setSplashTimeoutScheduler replaces the scheduler for SplashHold(timeout =
+            // ...).
             var replacedDelay: Long? = null
             var replacedTrigger: (() -> Unit)? = null
             appHost.setSplashTimeoutScheduler { delayMillis, onTimeout ->

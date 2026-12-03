@@ -43,18 +43,17 @@ class SourceWatcherConfigTest {
                     configDir = dir,
                     configSettleMs = 250,
                 )
-            val thread =
-                Thread {
-                    watcher.run(
-                        stopped = { stop.get() },
-                        onReady = { ready.countDown() },
-                        onChange = { files -> sourceBatches += files },
-                        onConfigChange = { files ->
-                            configBatches += files
-                            firstConfigBatch.countDown()
-                        },
-                    )
-                }
+            val thread = Thread {
+                watcher.run(
+                    stopped = { stop.get() },
+                    onReady = { ready.countDown() },
+                    onChange = { files -> sourceBatches += files },
+                    onConfigChange = { files ->
+                        configBatches += files
+                        firstConfigBatch.countDown()
+                    },
+                )
+            }
             thread.start()
             try {
                 assertTrue(ready.await(5, TimeUnit.SECONDS), "Watcher must become ready")

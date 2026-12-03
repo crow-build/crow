@@ -1,6 +1,7 @@
 package crow.system
 
 import crow.runtime.PermissionStatus
+import crow.runtime.TestProcessHost
 import crow.runtime.reportPermissionResult
 import crow.signals.SignalInspection
 import crow.signals.effect
@@ -8,7 +9,6 @@ import crow.signals.flush
 import crow.signals.runWithOwner
 import crow.signals.signal
 import crow.signals.subscriberCount
-import crow.runtime.TestProcessHost
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith

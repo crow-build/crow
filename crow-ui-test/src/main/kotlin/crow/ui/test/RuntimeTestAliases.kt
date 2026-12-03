@@ -5,7 +5,8 @@ package crow.ui.test
  * `:crow-runtime-test` so plain-JVM tests can use it under `crow test` without Robolectric.
  */
 @Deprecated(
-    message = "Moved to crow.runtime.TestProcessHost in :crow-runtime-test; will be removed in 0.2.0.",
+    message =
+        "Moved to crow.runtime.TestProcessHost in :crow-runtime-test; will be removed in 0.2.0.",
     replaceWith = ReplaceWith("TestProcessHost", "crow.runtime.TestProcessHost"),
 )
 public typealias TestProcessHost = crow.runtime.TestProcessHost

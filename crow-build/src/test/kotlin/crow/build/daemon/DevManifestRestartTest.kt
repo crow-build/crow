@@ -61,7 +61,11 @@ class DevManifestRestartTest {
             .trimIndent()
     }
 
-    private fun awaitCondition(timeoutMs: Long = 10_000L, describe: () -> String, check: () -> Boolean) {
+    private fun awaitCondition(
+        timeoutMs: Long = 10_000L,
+        describe: () -> String,
+        check: () -> Boolean,
+    ) {
         val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeoutMs)
         while (!check()) {
             assertTrue(System.nanoTime() < deadline, "Timed out waiting: ${describe()}")
@@ -89,189 +93,208 @@ class DevManifestRestartTest {
             val liveEvents = CopyOnWriteArrayList<ConfigNode.ObjectNode>()
             val watching = CountDownLatch(1)
 
-            CrowDaemonServer(CrowDaemonConfig(crowHome = File(base, "home"), forceTcp = true)).use {
-                srv ->
-                srv.devConfigSettleMs = 100L
-                srv.devRunOnDeviceOverride = { dir, _, _, emitProgress ->
-                    val n = runCount.incrementAndGet()
-                    emitProgress(
-                        BuildProgressEvent(
-                            phase = "build",
-                            message = "Rebuilding #$n",
-                            percent = 50,
-                            status = BuildProgressEvent.STATUS_RUNNING,
+            CrowDaemonServer(CrowDaemonConfig(crowHome = File(base, "home"), forceTcp = true))
+                .use { srv ->
+                    srv.devConfigSettleMs = 100L
+                    srv.devRunOnDeviceOverride = { dir, _, _, emitProgress ->
+                        val n = runCount.incrementAndGet()
+                        emitProgress(
+                            BuildProgressEvent(
+                                phase = "build",
+                                message = "Rebuilding #$n",
+                                percent = 50,
+                                status = BuildProgressEvent.STATUS_RUNNING,
+                            )
                         )
-                    )
-                    // Simulate runOnDevice updating crow.lock with a brand-new runtime sha256 on
-                    // every build — must NEVER self-trigger a second rebuild!
-                    CrowLock(
-                            manifestHash = "sha256:build-$n",
-                            repositories = listOf("https://repo1.maven.org/maven2"),
-                            artifacts =
-                                mapOf(
-                                    "build.crow:crow-ui:0.1.0" to
-                                        LockedArtifact(
-                                            metadata = "pom",
-                                            variants =
-                                                mapOf(
-                                                    "android-runtime" to
-                                                        LockedVariant(
-                                                            url = "https://example.test/ui.aar",
-                                                            sha256 = "sha-build-$n",
-                                                            packaging = "aar",
-                                                        )
-                                                ),
-                                        )
-                                ),
+                        // Simulate runOnDevice updating crow.lock with a brand-new runtime sha256
+                        // on
+                        // every build — must NEVER self-trigger a second rebuild!
+                        CrowLock(
+                                manifestHash = "sha256:build-$n",
+                                repositories = listOf("https://repo1.maven.org/maven2"),
+                                artifacts =
+                                    mapOf(
+                                        "build.crow:crow-ui:0.1.0" to
+                                            LockedArtifact(
+                                                metadata = "pom",
+                                                variants =
+                                                    mapOf(
+                                                        "android-runtime" to
+                                                            LockedVariant(
+                                                                url = "https://example.test/ui.aar",
+                                                                sha256 = "sha-build-$n",
+                                                                packaging = "aar",
+                                                            )
+                                                    ),
+                                            )
+                                    ),
+                            )
+                            .writeTo(File(dir, CrowLock.FILENAME))
+                        ConfigNode.ObjectNode(
+                            linkedMapOf(
+                                "device" to ConfigNode.StringNode("emulator-5554"),
+                                "exitCode" to ConfigNode.IntNode(0L),
+                                "ok" to ConfigNode.BoolNode(true),
+                                "output" to ConfigNode.StringNode("installed"),
+                            )
                         )
-                        .writeTo(File(dir, CrowLock.FILENAME))
-                    ConfigNode.ObjectNode(
-                        linkedMapOf(
-                            "device" to ConfigNode.StringNode("emulator-5554"),
-                            "exitCode" to ConfigNode.IntNode(0L),
-                            "ok" to ConfigNode.BoolNode(true),
-                            "output" to ConfigNode.StringNode("installed"),
+                    }
+                    srv.devForwardToAgentOverride = { _, appId, _ ->
+                        forwardedAppIds += appId
+                        AdbCommandResult(ok = true, exitCode = 0, output = "ok")
+                    }
+                    srv.devWarmUpOverride = { _, _ -> true }
+                    srv.devReloadOverride = { _, options ->
+                        reloadedFiles += options.changedFiles.map { it.name }
+                        HotReloadOutcome(
+                            ok = true,
+                            skippedNoOp = false,
+                            incremental = true,
+                            compileMs = 2,
+                            diffMs = 1,
+                            dexMs = 1,
+                            pushMs = 1,
+                            applyMs = 0,
+                            totalMs = 5,
+                            changedClassCount = 1,
+                            dexBytes = 128,
+                            reloadedKeys = emptyList(),
                         )
-                    )
-                }
-                srv.devForwardToAgentOverride = { _, appId, _ ->
-                    forwardedAppIds += appId
-                    AdbCommandResult(ok = true, exitCode = 0, output = "ok")
-                }
-                srv.devWarmUpOverride = { _, _ -> true }
-                srv.devReloadOverride = { _, options ->
-                    reloadedFiles += options.changedFiles.map { it.name }
-                    HotReloadOutcome(
-                        ok = true,
-                        skippedNoOp = false,
-                        incremental = true,
-                        compileMs = 2,
-                        diffMs = 1,
-                        dexMs = 1,
-                        pushMs = 1,
-                        applyMs = 0,
-                        totalMs = 5,
-                        changedClassCount = 1,
-                        dexBytes = 128,
-                        reloadedKeys = emptyList(),
-                    )
-                }
+                    }
 
-                val info = srv.startAsync()
-                CrowDaemonClient.connect(info).use { dev ->
-                    val call = CompletableFuture.runAsync {
-                        runCatching {
-                            dev.callRpc(
-                                "live/dev",
-                                mapOf(
-                                    "projectDir" to ConfigNode.StringNode(project.absolutePath),
-                                    "port" to ConfigNode.IntNode(19921),
-                                ),
-                                streamId = 1,
-                            ) { method, params ->
-                                when (method) {
-                                    "live/log" -> {
-                                        val line =
-                                            (params.entries["line"] as? ConfigNode.StringNode)
+                    val info = srv.startAsync()
+                    CrowDaemonClient.connect(info).use { dev ->
+                        val call = CompletableFuture.runAsync {
+                            runCatching {
+                                dev.callRpc(
+                                    "live/dev",
+                                    mapOf(
+                                        "projectDir" to ConfigNode.StringNode(project.absolutePath),
+                                        "port" to ConfigNode.IntNode(19921),
+                                    ),
+                                    streamId = 1,
+                                ) { method, params ->
+                                    when (method) {
+                                        "live/log" -> {
+                                            val line =
+                                                (params.entries["line"] as? ConfigNode.StringNode)
+                                                    ?.value
+                                                    .orEmpty()
+                                            logLines += line
+                                            if (line.startsWith("Watching")) watching.countDown()
+                                        }
+                                        "live/event" -> liveEvents += params
+                                        "build/progress" -> {
+                                            (params.entries["phase"] as? ConfigNode.StringNode)
                                                 ?.value
-                                                .orEmpty()
-                                        logLines += line
-                                        if (line.startsWith("Watching")) watching.countDown()
-                                    }
-                                    "live/event" -> liveEvents += params
-                                    "build/progress" -> {
-                                        (params.entries["phase"] as? ConfigNode.StringNode)
-                                            ?.value
-                                            ?.let { progressPhases += it }
+                                                ?.let { progressPhases += it }
+                                        }
                                     }
                                 }
                             }
                         }
-                    }
 
-                    assertTrue(watching.await(15, TimeUnit.SECONDS), "Expected Watching: $logLines")
-                    assertEquals(1, runCount.get(), "Initial startup runs runOnDevice once")
-                    assertEquals(listOf("com.example.dev"), forwardedAppIds)
-
-                    // 1. Non-runtime edit (comment + testDependencies): NO rebuild!
-                    manifestFile.writeText(
-                        "// comment\n" +
-                            manifestText(
-                                testDeps =
-                                    """"org.jetbrains.kotlin:kotlin-test-junit": "2.4.21", "build.crow:crow-runtime-test": "bom""""
-                            )
-                    )
-                    Thread.sleep(450)
-                    assertEquals(1, runCount.get(), "Non-runtime edit must not rebuild: $logLines")
-
-                    // 2. Broken manifest: emits error event, stays alive, skips .kt reload while broken.
-                    manifestFile.writeText("{ broken jsonc")
-                    awaitCondition(describe = { "error event: $liveEvents / $logLines" }) {
-                        liveEvents.any {
-                            (it.entries["event"] as? ConfigNode.StringNode)?.value == "error"
-                        }
-                    }
-                    assertEquals(1, runCount.get(), "Broken manifest must not invoke runOnDevice")
-
-                    mainKt.writeText("fun main() = 2\n")
-                    awaitCondition(describe = { "skipped reload log: $logLines" }) {
-                        logLines.any { "skipped reload" in it && "crow.jsonc" in it }
-                    }
-                    assertTrue(
-                        reloadedFiles.isEmpty(),
-                        "Must not delta-reload while crow.jsonc is broken: $reloadedFiles",
-                    )
-
-                    // 3. Fix manifest with new applicationId + extra sourceRoot + permission:
-                    //    triggers ONE rebuild (despite runOnDevice rewriting crow.lock!),
-                    //    forwards progress, re-forwards adb with new applicationId, and refreshes roots.
-                    progressPhases.clear()
-                    manifestFile.writeText(
-                        manifestText(
-                            appId = "com.example.dev2",
-                            extraAndroid = """"permissions": ["android.permission.CAMERA"]""",
-                            mainRoots = listOf("src/main/kotlin", "src/extra/kotlin"),
+                        assertTrue(
+                            watching.await(15, TimeUnit.SECONDS),
+                            "Expected Watching: $logLines",
                         )
-                    )
-                    awaitCondition(describe = { "restarted event: $liveEvents / $logLines" }) {
-                        liveEvents.any {
-                            (it.entries["event"] as? ConfigNode.StringNode)?.value == "restarted"
+                        assertEquals(1, runCount.get(), "Initial startup runs runOnDevice once")
+                        assertEquals(listOf("com.example.dev"), forwardedAppIds)
+
+                        // 1. Non-runtime edit (comment + testDependencies): NO rebuild!
+                        manifestFile.writeText(
+                            "// comment\n" +
+                                manifestText(
+                                    testDeps =
+                                        """"org.jetbrains.kotlin:kotlin-test-junit": "2.4.21", "build.crow:crow-runtime-test": "bom""""
+                                )
+                        )
+                        Thread.sleep(450)
+                        assertEquals(
+                            1,
+                            runCount.get(),
+                            "Non-runtime edit must not rebuild: $logLines",
+                        )
+
+                        // 2. Broken manifest: emits error event, stays alive, skips .kt reload
+                        // while broken.
+                        manifestFile.writeText("{ broken jsonc")
+                        awaitCondition(describe = { "error event: $liveEvents / $logLines" }) {
+                            liveEvents.any {
+                                (it.entries["event"] as? ConfigNode.StringNode)?.value == "error"
+                            }
                         }
-                    }
-                    // Wait past settle window to confirm runOnDevice's crow.lock write did NOT self-trigger!
-                    Thread.sleep(450)
-                    assertEquals(
-                        2,
-                        runCount.get(),
-                        "Self-trigger guard must prevent second rebuild after runOnDevice writes crow.lock",
-                    )
-                    assertTrue(
-                        "build" in progressPhases,
-                        "Manifest rebuild must forward progress events: $progressPhases",
-                    )
-                    assertEquals(
-                        listOf("com.example.dev", "com.example.dev2"),
-                        forwardedAppIds,
-                        "Changing android.applicationId must re-run adb forward",
-                    )
-                    assertTrue(
-                        liveEvents.any {
-                            (it.entries["event"] as? ConfigNode.StringNode)?.value == "rebuilding"
-                        },
-                        "Expected rebuilding event: $liveEvents",
-                    )
-                    assertTrue(lockFile.isFile)
+                        assertEquals(
+                            1,
+                            runCount.get(),
+                            "Broken manifest must not invoke runOnDevice",
+                        )
 
-                    // 4. Editing a .kt file in the newly added sourceRoot triggers hot reload!
-                    extraKt.writeText("fun extra() = 2\n")
-                    awaitCondition(describe = { "Extra.kt reload: $reloadedFiles / $logLines" }) {
-                        "Extra.kt" in reloadedFiles
-                    }
+                        mainKt.writeText("fun main() = 2\n")
+                        awaitCondition(describe = { "skipped reload log: $logLines" }) {
+                            logLines.any { "skipped reload" in it && "crow.jsonc" in it }
+                        }
+                        assertTrue(
+                            reloadedFiles.isEmpty(),
+                            "Must not delta-reload while crow.jsonc is broken: $reloadedFiles",
+                        )
 
-                    dev.close()
-                    call.get(10, TimeUnit.SECONDS)
+                        // 3. Fix manifest with new applicationId + extra sourceRoot + permission:
+                        //    triggers ONE rebuild (despite runOnDevice rewriting crow.lock!),
+                        //    forwards progress, re-forwards adb with new applicationId, and
+                        // refreshes roots.
+                        progressPhases.clear()
+                        manifestFile.writeText(
+                            manifestText(
+                                appId = "com.example.dev2",
+                                extraAndroid = """"permissions": ["android.permission.CAMERA"]""",
+                                mainRoots = listOf("src/main/kotlin", "src/extra/kotlin"),
+                            )
+                        )
+                        awaitCondition(describe = { "restarted event: $liveEvents / $logLines" }) {
+                            liveEvents.any {
+                                (it.entries["event"] as? ConfigNode.StringNode)?.value ==
+                                    "restarted"
+                            }
+                        }
+                        // Wait past settle window to confirm runOnDevice's crow.lock write did NOT
+                        // self-trigger!
+                        Thread.sleep(450)
+                        assertEquals(
+                            2,
+                            runCount.get(),
+                            "Self-trigger guard must prevent second rebuild after runOnDevice writes crow.lock",
+                        )
+                        assertTrue(
+                            "build" in progressPhases,
+                            "Manifest rebuild must forward progress events: $progressPhases",
+                        )
+                        assertEquals(
+                            listOf("com.example.dev", "com.example.dev2"),
+                            forwardedAppIds,
+                            "Changing android.applicationId must re-run adb forward",
+                        )
+                        assertTrue(
+                            liveEvents.any {
+                                (it.entries["event"] as? ConfigNode.StringNode)?.value ==
+                                    "rebuilding"
+                            },
+                            "Expected rebuilding event: $liveEvents",
+                        )
+                        assertTrue(lockFile.isFile)
+
+                        // 4. Editing a .kt file in the newly added sourceRoot triggers hot reload!
+                        extraKt.writeText("fun extra() = 2\n")
+                        awaitCondition(
+                            describe = { "Extra.kt reload: $reloadedFiles / $logLines" }
+                        ) {
+                            "Extra.kt" in reloadedFiles
+                        }
+
+                        dev.close()
+                        call.get(10, TimeUnit.SECONDS)
+                    }
                 }
-            }
         } finally {
             base.deleteRecursively()
         }
@@ -291,109 +314,115 @@ class DevManifestRestartTest {
             val liveEvents = CopyOnWriteArrayList<ConfigNode.ObjectNode>()
             val watching = CountDownLatch(1)
 
-            CrowDaemonServer(CrowDaemonConfig(crowHome = File(base, "home"), forceTcp = true)).use {
-                srv ->
-                srv.devConfigSettleMs = 100L
-                srv.devRunOnDeviceOverride = { _, _, _, _ ->
-                    val n = runCount.incrementAndGet()
-                    if (n == 2) {
-                        ConfigNode.ObjectNode(
-                            linkedMapOf(
-                                "exitCode" to ConfigNode.IntNode(1L),
-                                "ok" to ConfigNode.BoolNode(false),
-                                "output" to ConfigNode.StringNode("compile error in Main.kt"),
+            CrowDaemonServer(CrowDaemonConfig(crowHome = File(base, "home"), forceTcp = true))
+                .use { srv ->
+                    srv.devConfigSettleMs = 100L
+                    srv.devRunOnDeviceOverride = { _, _, _, _ ->
+                        val n = runCount.incrementAndGet()
+                        if (n == 2) {
+                            ConfigNode.ObjectNode(
+                                linkedMapOf(
+                                    "exitCode" to ConfigNode.IntNode(1L),
+                                    "ok" to ConfigNode.BoolNode(false),
+                                    "output" to ConfigNode.StringNode("compile error in Main.kt"),
+                                )
                             )
-                        )
-                    } else {
-                        ConfigNode.ObjectNode(
-                            linkedMapOf(
-                                "device" to ConfigNode.StringNode("emulator-5554"),
-                                "exitCode" to ConfigNode.IntNode(0L),
-                                "ok" to ConfigNode.BoolNode(true),
-                                "output" to ConfigNode.StringNode("installed"),
+                        } else {
+                            ConfigNode.ObjectNode(
+                                linkedMapOf(
+                                    "device" to ConfigNode.StringNode("emulator-5554"),
+                                    "exitCode" to ConfigNode.IntNode(0L),
+                                    "ok" to ConfigNode.BoolNode(true),
+                                    "output" to ConfigNode.StringNode("installed"),
+                                )
                             )
+                        }
+                    }
+                    srv.devForwardToAgentOverride = { _, _, _ ->
+                        AdbCommandResult(ok = true, exitCode = 0, output = "ok")
+                    }
+                    srv.devWarmUpOverride = { _, _ -> true }
+                    srv.devReloadOverride = { _, _ ->
+                        reloadCount.incrementAndGet()
+                        HotReloadOutcome(
+                            ok = true,
+                            skippedNoOp = false,
+                            incremental = true,
+                            compileMs = 1,
+                            diffMs = 0,
+                            dexMs = 0,
+                            pushMs = 0,
+                            applyMs = 0,
+                            totalMs = 1,
+                            changedClassCount = 1,
+                            dexBytes = 64,
+                            reloadedKeys = emptyList(),
                         )
                     }
-                }
-                srv.devForwardToAgentOverride = { _, _, _ ->
-                    AdbCommandResult(ok = true, exitCode = 0, output = "ok")
-                }
-                srv.devWarmUpOverride = { _, _ -> true }
-                srv.devReloadOverride = { _, _ ->
-                    reloadCount.incrementAndGet()
-                    HotReloadOutcome(
-                        ok = true,
-                        skippedNoOp = false,
-                        incremental = true,
-                        compileMs = 1,
-                        diffMs = 0,
-                        dexMs = 0,
-                        pushMs = 0,
-                        applyMs = 0,
-                        totalMs = 1,
-                        changedClassCount = 1,
-                        dexBytes = 64,
-                        reloadedKeys = emptyList(),
-                    )
-                }
 
-                val info = srv.startAsync()
-                CrowDaemonClient.connect(info).use { dev ->
-                    val call = CompletableFuture.runAsync {
-                        runCatching {
-                            dev.callRpc(
-                                "live/dev",
-                                mapOf(
-                                    "projectDir" to ConfigNode.StringNode(project.absolutePath),
-                                    "port" to ConfigNode.IntNode(19922),
-                                ),
-                                streamId = 1,
-                            ) { method, params ->
-                                if (method == "live/log") {
-                                    val line =
-                                        (params.entries["line"] as? ConfigNode.StringNode)
-                                            ?.value
-                                            .orEmpty()
-                                    if (line.startsWith("Watching")) watching.countDown()
-                                } else if (method == "live/event") {
-                                    liveEvents += params
+                    val info = srv.startAsync()
+                    CrowDaemonClient.connect(info).use { dev ->
+                        val call = CompletableFuture.runAsync {
+                            runCatching {
+                                dev.callRpc(
+                                    "live/dev",
+                                    mapOf(
+                                        "projectDir" to ConfigNode.StringNode(project.absolutePath),
+                                        "port" to ConfigNode.IntNode(19922),
+                                    ),
+                                    streamId = 1,
+                                ) { method, params ->
+                                    if (method == "live/log") {
+                                        val line =
+                                            (params.entries["line"] as? ConfigNode.StringNode)
+                                                ?.value
+                                                .orEmpty()
+                                        if (line.startsWith("Watching")) watching.countDown()
+                                    } else if (method == "live/event") {
+                                        liveEvents += params
+                                    }
                                 }
                             }
                         }
-                    }
 
-                    assertTrue(watching.await(15, TimeUnit.SECONDS))
-                    assertEquals(1, runCount.get())
+                        assertTrue(watching.await(15, TimeUnit.SECONDS))
+                        assertEquals(1, runCount.get())
 
-                    // Trigger manifest rebuild that fails (run #2).
-                    manifestFile.writeText(
-                        manifestText(extraAndroid = """"permissions": ["android.permission.CAMERA"]""")
-                    )
-                    awaitCondition(describe = { "error event after failed build: $liveEvents" }) {
-                        liveEvents.any {
-                            (it.entries["event"] as? ConfigNode.StringNode)?.value == "error"
+                        // Trigger manifest rebuild that fails (run #2).
+                        manifestFile.writeText(
+                            manifestText(
+                                extraAndroid = """"permissions": ["android.permission.CAMERA"]"""
+                            )
+                        )
+                        awaitCondition(
+                            describe = { "error event after failed build: $liveEvents" }
+                        ) {
+                            liveEvents.any {
+                                (it.entries["event"] as? ConfigNode.StringNode)?.value == "error"
+                            }
                         }
-                    }
-                    assertEquals(2, runCount.get())
+                        assertEquals(2, runCount.get())
 
-                    // Saving Main.kt must retry the full restart (run #3), NOT attempt delta reload!
-                    mainKt.writeText("fun main() = 2\n")
-                    awaitCondition(describe = { "restarted event after retry: $liveEvents" }) {
-                        liveEvents.any {
-                            (it.entries["event"] as? ConfigNode.StringNode)?.value == "restarted"
+                        // Saving Main.kt must retry the full restart (run #3), NOT attempt delta
+                        // reload!
+                        mainKt.writeText("fun main() = 2\n")
+                        awaitCondition(describe = { "restarted event after retry: $liveEvents" }) {
+                            liveEvents.any {
+                                (it.entries["event"] as? ConfigNode.StringNode)?.value ==
+                                    "restarted"
+                            }
                         }
-                    }
-                    assertEquals(3, runCount.get())
-                    assertEquals(
-                        0,
-                        reloadCount.get(),
-                        "After failed manifest build, saving .kt must retry full restart instead of delta reload",
-                    )
+                        assertEquals(3, runCount.get())
+                        assertEquals(
+                            0,
+                            reloadCount.get(),
+                            "After failed manifest build, saving .kt must retry full restart instead of delta reload",
+                        )
 
-                    dev.close()
-                    call.get(10, TimeUnit.SECONDS)
+                        dev.close()
+                        call.get(10, TimeUnit.SECONDS)
+                    }
                 }
-            }
         } finally {
             base.deleteRecursively()
         }

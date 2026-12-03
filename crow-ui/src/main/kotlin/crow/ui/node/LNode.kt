@@ -5627,6 +5627,7 @@ internal class DragHandler(
 ) {
     val isEnabled: Boolean
         get() = enabledProvider?.let { crow.signals.untrack(it) } ?: enabled
+
     inline fun <R> invoke(crossinline block: () -> R): R {
         val o = owner
         return if (o != null && !o.isDisposed) {

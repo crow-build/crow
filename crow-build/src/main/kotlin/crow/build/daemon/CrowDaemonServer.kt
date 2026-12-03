@@ -141,7 +141,8 @@ public class CrowDaemonServer(private val config: CrowDaemonConfig = CrowDaemonC
         ((port: Int, applicationId: String, serial: String?) -> AdbCommandResult)? =
         null
 
-    internal var devWarmUpOverride: ((projectDir: File, options: Tier2HotReloadOptions) -> Boolean)? =
+    internal var devWarmUpOverride:
+        ((projectDir: File, options: Tier2HotReloadOptions) -> Boolean)? =
         null
 
     internal var devReloadOverride:
@@ -1775,13 +1776,12 @@ public class CrowDaemonServer(private val config: CrowDaemonConfig = CrowDaemonC
                 }
             val loc =
                 if (relFile != null) {
-                    val pos =
-                        buildString {
-                            if (d.line > 0) {
-                                append(":${d.line}")
-                                if (d.column > 0) append(":${d.column}")
-                            }
+                    val pos = buildString {
+                        if (d.line > 0) {
+                            append(":${d.line}")
+                            if (d.column > 0) append(":${d.column}")
                         }
+                    }
                     "\n  --> $relFile$pos"
                 } else {
                     ""
@@ -1861,7 +1861,8 @@ public class CrowDaemonServer(private val config: CrowDaemonConfig = CrowDaemonC
                 DevBaseline(
                     manifest = manifest,
                     devFingerprint = DevConfigFingerprint.devApkFingerprint(manifest),
-                    runtimeLockFingerprint = DevConfigFingerprint.runtimeLockFingerprint(initialLock),
+                    runtimeLockFingerprint =
+                        DevConfigFingerprint.runtimeLockFingerprint(initialLock),
                     applicationId = applicationId,
                     watchedRoots = effectiveRoots.toList(),
                     manifestFileName = loaded.file.name,
@@ -1935,9 +1936,7 @@ public class CrowDaemonServer(private val config: CrowDaemonConfig = CrowDaemonC
         fun handleConfigChange(changedFiles: List<File>) {
             val prev = baseline ?: return
             val triggerName =
-                changedFiles
-                    .firstOrNull { it.name == "crow.jsonc" || it.name == "crow.toml" }
-                    ?.name
+                changedFiles.firstOrNull { it.name == "crow.jsonc" || it.name == "crow.toml" }?.name
                     ?: changedFiles.firstOrNull()?.name
                     ?: prev.manifestFileName
 
@@ -1981,11 +1980,10 @@ public class CrowDaemonServer(private val config: CrowDaemonConfig = CrowDaemonC
 
             if (!manifestChanged && !lockChanged && !prev.pendingManifestRetry) {
                 if (prev.manifestBroken) {
-                    baseline = prev.copy(manifestBroken = false, manifestFileName = loaded.file.name)
+                    baseline =
+                        prev.copy(manifestBroken = false, manifestFileName = loaded.file.name)
                 }
-                emitDaemonLog(
-                    "${loaded.file.name}: no runtime changes, keeping running app"
-                )
+                emitDaemonLog("${loaded.file.name}: no runtime changes, keeping running app")
                 return
             }
 
@@ -2139,10 +2137,11 @@ public class CrowDaemonServer(private val config: CrowDaemonConfig = CrowDaemonC
                                         if (changedKt.isEmpty()) return@run
                                         val curBase = baseline
                                         if (curBase != null && curBase.manifestBroken) {
-                                            // Re-check manifest first; if still broken, skip reload.
-                                            val validNow =
-                                                runCatching { ManifestLoader.load(projectDir) }
-                                                    .isSuccess
+                                            // Re-check manifest first; if still broken, skip
+                                            // reload.
+                                            val validNow = runCatching {
+                                                ManifestLoader.load(projectDir)
+                                            }.isSuccess
                                             if (!validNow) {
                                                 val names = changedKt.joinToString { it.name }
                                                 val skipLine =
@@ -2178,38 +2177,36 @@ public class CrowDaemonServer(private val config: CrowDaemonConfig = CrowDaemonC
                                             }
                                         }
                                         val restartReason = outcome.getOrNull()?.restartReason
-                                        val restart =
-                                            restartReason?.let { reason ->
-                                                val res =
-                                                    restartForEdit(
-                                                        projectDir,
-                                                        resolvedDevice,
-                                                        reloadOptions,
-                                                        reason,
-                                                        emitProgress,
-                                                    )
-                                                // Snapshot post-build lock fingerprint so a
-                                                // .kt-triggered restart doesn't self-trigger
-                                                // config watching.
-                                                if (res.first) {
-                                                    baseline?.let { b ->
-                                                        val afterLock =
-                                                            runCatching {
-                                                                    CrowLock.readOrNull(lockFile)
-                                                                }
-                                                                .getOrNull()
-                                                        baseline =
-                                                            b.copy(
-                                                                runtimeLockFingerprint =
-                                                                    DevConfigFingerprint
-                                                                        .runtimeLockFingerprint(
-                                                                            afterLock
-                                                                        )
-                                                            )
+                                        val restart = restartReason?.let { reason ->
+                                            val res =
+                                                restartForEdit(
+                                                    projectDir,
+                                                    resolvedDevice,
+                                                    reloadOptions,
+                                                    reason,
+                                                    emitProgress,
+                                                )
+                                            // Snapshot post-build lock fingerprint so a
+                                            // .kt-triggered restart doesn't self-trigger
+                                            // config watching.
+                                            if (res.first) {
+                                                baseline?.let { b ->
+                                                    val afterLock = runCatching {
+                                                        CrowLock.readOrNull(lockFile)
                                                     }
+                                                        .getOrNull()
+                                                    baseline =
+                                                        b.copy(
+                                                            runtimeLockFingerprint =
+                                                                DevConfigFingerprint
+                                                                    .runtimeLockFingerprint(
+                                                                        afterLock
+                                                                    )
+                                                        )
                                                 }
-                                                res
                                             }
+                                            res
+                                        }
                                         val line =
                                             if (restart != null) {
                                                 "$names: ${restart.second}"

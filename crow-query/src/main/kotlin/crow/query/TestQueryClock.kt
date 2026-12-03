@@ -58,8 +58,8 @@ public class TestQueryClock(initialTimeMillis: Long = 0L) : QueryClock {
     }
 
     /**
-     * Advances virtual time to [millis], running due timers in `(at, seq)` order and flushing
-     * after each.
+     * Advances virtual time to [millis], running due timers in `(at, seq)` order and flushing after
+     * each.
      */
     public fun advanceTo(millis: Long) {
         require(millis >= now) { "Cannot move TestQueryClock backwards from $now ms to $millis ms" }
