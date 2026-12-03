@@ -155,8 +155,28 @@ import crow.ui.Text // hide
 }
 ```
 
+```kotlin
+import crow.lens.LensSheetPresenter // hide
+import crow.router.Presentation // hide
+import crow.router.Router // hide
+import crow.router.RouterHost // hide
+import crow.runtime.Once // hide
+import crow.runtime.Ui // hide
+@Ui fun SheetRoutedApp(@Once router: Router) {
+    RouterHost(
+        router = router,
+        present = { presentation, content ->
+            when (presentation) {
+                Presentation.Sheet -> LensSheetPresenter(content = content)
+                else -> content()
+            }
+        },
+    )
+}
+```
+
 <Callout type="info">
-For `Presentation.Sheet` with animated exit springs, wrap the sheet in `RouterHost(present = ...)` with a `SheetState`, hide via `sheet.hide()`, and call `router.dismiss()` once `sheet.isVisible` becomes `false` so the sheet animates out before popping. See [Overlays](/docs/ui/overlays).
+Use `LensSheetPresenter` (`crow.lens`) or `ModalBottomSheetPresenter` (`crow.material3`) for `Presentation.Sheet` routes—or build a custom presenter on `routeSheetState()` (`crow.ui`) + `SheetBase`. Both directions stay in sync: dragging, tapping the scrim, or pressing back pops only that sheet entry, while `router.back()`, `router.dismiss()`, and reactive guards animate the sheet down before disposing it. See [Overlays](/docs/ui/overlays).
 </Callout>
 
 ## Transitions, shared elements, and predictive back

@@ -125,4 +125,24 @@ class ProcessHostTest {
         process.close()
         assertTrue(closed)
     }
+
+    @Test
+    fun processHostReturnsInstalledHostUntrackedAndThrowsWhenAbsent() {
+        val error =
+            kotlin.test.assertFailsWith<IllegalStateException> {
+                processHost()
+            }
+        assertTrue(error.message.orEmpty().contains("ProcessHost"))
+
+        val process = FakeProcessHost()
+        try {
+            root {
+                LocalProcessHost(process) {
+                    assertSame(process, processHost())
+                }
+            }
+        } finally {
+            process.close()
+        }
+    }
 }

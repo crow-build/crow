@@ -423,11 +423,26 @@ public fun Modifier.padding(
 public fun Modifier.fillMaxWidth(): Modifier =
     SizeModifier(this, Float.NaN, Float.NaN, fillWidth = true, fillHeight = false)
 
-/** Sizes the node to fill the incoming maximum height (layout phase). */
+/**
+ * Sizes the node to fill the incoming maximum height (layout phase).
+ *
+ * Inside a bounded [Column], an unweighted child with `fillMaxHeight()` acts as an implicit
+ * `weight(1f)`: fixed-height siblings (including any placed after it, such as a footer) are
+ * measured first, and filling/weighted children split the remaining height. Inside an unbounded
+ * [Column] (for example inside a `VerticalScroll`), `fillMaxHeight()` has no finite bound and wraps
+ * its content.
+ */
 public fun Modifier.fillMaxHeight(): Modifier =
     SizeModifier(this, Float.NaN, Float.NaN, fillWidth = false, fillHeight = true)
 
-/** Sizes the node to fill both incoming maximum width and height (layout phase). */
+/**
+ * Sizes the node to fill both incoming maximum width and height (layout phase).
+ *
+ * Inside a bounded [Column], an unweighted child with `fillMaxSize()` acts as an implicit
+ * `weight(1f)` on the vertical axis: fixed-height siblings (including any placed after it, such as
+ * a footer) are measured first, and filling/weighted children split the remaining height. Inside an
+ * unbounded [Column] (for example inside a `VerticalScroll`), the vertical axis wraps its content.
+ */
 @IntrinsicModifier("fuseFillMaxSize")
 public fun Modifier.fillMaxSize(): Modifier =
     SizeModifier(this, Float.NaN, Float.NaN, fillWidth = true, fillHeight = true)

@@ -60,6 +60,7 @@ Crow keeps Jetpack Compose's authoring feel (`@Ui`, `Column`, `Modifier.padding(
 | `Text("Hi", fontSize = 16.sp, fontWeight = ...)` | Works identically! (`color` is ARGB `Int`, `style` is optional `TextStyle`) |
 | `Layout(measurePolicy = { m, c -> ... }) { }` (`Constraints`) | `Layout(modifier, measurePolicy = { measurables, maxW, maxH -> ... layout(w, h) { p.placeRelative(x, y) } }) { }` *(max-only `Int`s, `UnboundedSize`, `Modifier.layoutId`)* |
 | `remember { mutableStateOf(0) }` / `derivedStateOf` | `var x by signal(0)` / `val y by { x * 2 }` *(no `remember`, no `ColumnScope`/`RowScope`)* |
+| `LocalFocusManager.current.clearFocus()` | Capture `val focus = focusController()` at mount, then call `focus.clearFocus()` in handlers |
 
 ## Compiler Diagnostics Quick Fix Table
 

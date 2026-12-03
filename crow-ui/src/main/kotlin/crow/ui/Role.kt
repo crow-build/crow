@@ -39,4 +39,7 @@ public object Role {
 
     /** A navigation link, as [Link] is. */
     public const val Link: Int = LNode.ROLE_LINK
+
+    /** The container of [Tab]s, announced as a single-selection tab list collection. */
+    public const val TabList: Int = LNode.ROLE_TAB_LIST
 }

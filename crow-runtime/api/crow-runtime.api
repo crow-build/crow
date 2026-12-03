@@ -20,6 +20,7 @@ public final class crow/runtime/AppHost$DefaultImpls {
 public final class crow/runtime/AppHostKt {
 	public static final fun getLocalAppHost ()Lcrow/signals/Context;
 	public static final fun getLocalProcessHost ()Lcrow/signals/Context;
+	public static final fun processHost ()Lcrow/runtime/ProcessHost;
 }
 
 public final class crow/runtime/BackDispatcher {
@@ -429,6 +430,7 @@ public final class crow/runtime/NavigationKt {
 	public static final fun navHost-45ZY6uE (Lcrow/runtime/UiScope;Lcrow/runtime/BackStack;IJLcrow/runtime/NavTransition;Lkotlin/jvm/functions/Function2;Lkotlin/jvm/functions/Function2;)V
 	public static synthetic fun navHost-45ZY6uE$default (Lcrow/runtime/UiScope;Lcrow/runtime/BackStack;IJLcrow/runtime/NavTransition;Lkotlin/jvm/functions/Function2;Lkotlin/jvm/functions/Function2;ILjava/lang/Object;)V
 	public static final fun navigator ()Lcrow/runtime/BackStack;
+	public static final fun onRouteExit (Lkotlin/jvm/functions/Function1;)V
 	public static final fun retainedInEntry (Ljava/lang/Object;Lkotlin/jvm/functions/Function0;)Ljava/lang/AutoCloseable;
 	public static final fun routeVisibility ()Lcrow/signals/Read;
 }
@@ -899,6 +901,7 @@ public final class crow/runtime/TextState {
 	public synthetic fun <init> (Ljava/lang/String;JLkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public final fun addChangeListener (Lkotlin/jvm/functions/Function1;)Lkotlin/jvm/functions/Function0;
 	public final fun beginBatch ()V
+	public final fun clear ()V
 	public final fun commitText (Ljava/lang/CharSequence;I)V
 	public final fun deleteRange (II)V
 	public final fun deleteSurroundingText (II)V

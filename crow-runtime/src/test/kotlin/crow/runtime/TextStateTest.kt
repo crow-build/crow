@@ -666,4 +666,21 @@ class OutputTransformationTest {
         assertEquals("1994", state.text)
         assertEquals(TextRange(3, 3), state.selection)
     }
+
+    @Test
+    fun clearEmptiesTextResetsSelectionClearsCompositionAndSupportsUndo() {
+        val state = TextState("hello")
+        state.setComposingText(" world", 1)
+        assertEquals("hello world", state.text)
+        assertEquals(TextRange(5, 11), state.composition)
+
+        state.clear()
+        assertEquals("", state.text)
+        assertEquals(TextRange(0), state.selection)
+        assertNull(state.composition)
+        assertTrue(state.canUndo)
+
+        state.undo()
+        assertEquals("hello world", state.text)
+    }
 }

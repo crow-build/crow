@@ -29,6 +29,7 @@ import crow.ui.LocalContentColor
 import crow.ui.Modifier
 import crow.ui.RadioButtonBase
 import crow.ui.RangeSliderBase
+import crow.ui.Role
 import crow.ui.RoundedCornerShape
 import crow.ui.Row
 import crow.ui.Shape
@@ -53,7 +54,6 @@ import crow.ui.height
 import crow.ui.layoutDirection
 import crow.ui.loopingPhase
 import crow.ui.minimumTouchTarget
-import crow.ui.node.LNode
 import crow.ui.onSizeChanged
 import crow.ui.padding
 import crow.ui.rangeSemantics
@@ -606,7 +606,7 @@ public fun ProgressBar(
 /**
  * Indeterminate Lens progress bar: a 4 dp capsule track in [LensColors.fill] with a sweeping
  * [LensColors.accent] bar driven in the layer phase by a single `crow-motion`
- * [crow.motion.Animatable]. Exposes [LNode.ROLE_PROGRESS] without a `RangeInfo`.
+ * [crow.motion.Animatable]. Exposes [Role.ProgressIndicator] without a `RangeInfo`.
  */
 @Ui
 public fun ProgressBar(
@@ -632,7 +632,7 @@ public fun ProgressBar(
                     CapsuleShape,
                 )
                 .onSizeChanged { w, _ -> trackWidthPx = w.toFloat() }
-                .semantics { role = LNode.ROLE_PROGRESS }
+                .semantics { role = Role.ProgressIndicator }
         ) {
             Box(
                 Modifier.fillMaxSize()
@@ -675,7 +675,7 @@ public fun ActivityIndicator(
     Canvas(
         modifier
             .size(size)
-            .semantics { role = LNode.ROLE_PROGRESS }
+            .semantics { role = Role.ProgressIndicator }
             .graphicsLayer {
                 rotation = (floor(phase.value * 8f).toInt() % 8) * 45f
             }
@@ -721,8 +721,8 @@ private val LensCheckboxBoxStyle: Style = style {
 }
 
 /**
- * shadcn-styled checkbox over core's [CheckboxBase] (`ToggleBase` with [LNode.ROLE_CHECKBOX]): an
- * 18 dp rounded-4 dp box with a `border` outline that fills with [LensColors.primary] and draws an
+ * shadcn-styled checkbox over core's [CheckboxBase] (`ToggleBase` with [Role.Checkbox]): an 18 dp
+ * rounded-4 dp box with a `border` outline that fills with [LensColors.primary] and draws an
  * animated [LensColors.primaryForeground] checkmark when checked.
  *
  * When [label] is provided, the label sits beside the box inside the same clickable target and
@@ -839,7 +839,7 @@ private val LensRadioDotStyle: Style = style {
 
 /**
  * A vertical group of mutually exclusive [RadioItem]s, wrapping core's [crow.ui.RadioGroup]
- * ([LNode.ROLE_RADIO_GROUP]) with Lens spacing. Exclusivity is owned by the caller's state.
+ * ([Role.RadioGroup]) with Lens spacing. Exclusivity is owned by the caller's state.
  */
 @Ui
 public fun RadioGroup(
@@ -852,7 +852,7 @@ public fun RadioGroup(
 }
 
 /**
- * shadcn-styled radio item over core's [RadioButtonBase] (`ToggleBase` with [LNode.ROLE_RADIO]): an
+ * shadcn-styled radio item over core's [RadioButtonBase] (`ToggleBase` with [Role.RadioButton]): an
  * 18 dp circular ring (`border`, turning `primary` when [selected]) with an 8 dp `primary` inner
  * dot that springs in when [selected]. Place options inside [RadioGroup].
  */

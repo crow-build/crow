@@ -74,7 +74,7 @@ RouterHost(
     splash = { SplashScreen() },
     present = { presentation, content ->
         when (presentation) {
-            Presentation.Sheet -> SheetPresenter(onDismissed = { router.dismiss() }, content = content)
+            Presentation.Sheet -> LensSheetPresenter(content = content) // or ModalBottomSheetPresenter, or routeSheetState() + SheetBase
             else -> content()
         }
     },

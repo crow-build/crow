@@ -67,8 +67,8 @@ internal class NodeAccessibilityProvider(private val host: CrowView) : Accessibi
         var mergedDescription: String? = null,
         val boundsInHost: Rect = Rect(),
         var visibleToUser: Boolean = false,
-        val collectionRow: Int = -1,
-        val collectionColumn: Int = -1,
+        var collectionRow: Int = -1,
+        var collectionColumn: Int = -1,
     )
 
     // --- AccessibilityNodeProvider ----------------------------------------------------------
@@ -841,6 +841,17 @@ internal class NodeAccessibilityProvider(private val host: CrowView) : Accessibi
                             clip = childClip,
                         )
                     }
+                    if (node.role == LNode.ROLE_TAB_LIST) {
+                        val vertical = node.kind == LNode.COLUMN
+                        var index = 0
+                        for (childId in entry.children) {
+                            if (childId < 0) continue
+                            val tabEntry = entries[childId] ?: continue
+                            tabEntry.collectionRow = if (vertical) index else 0
+                            tabEntry.collectionColumn = if (vertical) 0 else index
+                            index++
+                        }
+                    }
                 }
             }
         }
@@ -1161,6 +1172,25 @@ internal class NodeAccessibilityProvider(private val host: CrowView) : Accessibi
             }
         }
 
+        // CollectionInfo for non-scrollable TabList containers (announced as a single-selection
+        // tab bar with tab counts and per-tab positions via CollectionItemInfo).
+        if (node.role == LNode.ROLE_TAB_LIST) {
+            val count = entry.children.count { it >= 0 }
+            if (count > 0) {
+                val vertical = node.kind == LNode.COLUMN
+                val rows = if (vertical) count else 1
+                val cols = if (vertical) 1 else count
+                @Suppress("DEPRECATION")
+                info.collectionInfo =
+                    AccessibilityNodeInfo.CollectionInfo.obtain(
+                        rows,
+                        cols,
+                        false,
+                        AccessibilityNodeInfo.CollectionInfo.SELECTION_MODE_SINGLE,
+                    )
+            }
+        }
+
         // Scroll containers and lazy lists/grids.
         if (isScrollableContainer(node)) {
             val forwardDir = node.logicalForwardScrollDirection()
@@ -1247,6 +1277,7 @@ internal class NodeAccessibilityProvider(private val host: CrowView) : Accessibi
             node.role == LNode.ROLE_SWITCH -> "android.widget.Switch"
             node.role == LNode.ROLE_RADIO -> "android.widget.RadioButton"
             node.role == LNode.ROLE_TAB || node.role == LNode.ROLE_LINK -> "android.view.View"
+            node.role == LNode.ROLE_TAB_LIST -> "android.widget.TabWidget"
             node.role == LNode.ROLE_RADIO_GROUP -> "android.widget.RadioGroup"
             node.role == LNode.ROLE_PROGRESS -> "android.widget.ProgressBar"
             node.role == LNode.ROLE_SLIDER -> "android.widget.SeekBar"
