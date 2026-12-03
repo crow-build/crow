@@ -277,7 +277,7 @@ internal fun DesignStudio() {
                 color = Lens.colors.foreground,
             )
             SegmentedControl(
-                options = listOf("Your Own", "crow-lens", "Material 3"),
+                items = listOf("Your Own", "crow-lens", "Material 3"),
                 selected = designSystemIdx.value,
                 onSelect = {
                     haptics.perform(HapticType.Selection)
@@ -481,7 +481,7 @@ internal fun DesignStudio() {
                         )
                     }
                     SegmentedControl(
-                        options = listOf("Bounce", "Wiggle", "Spin"),
+                        items = listOf("Bounce", "Wiggle", "Spin"),
                         selected = symEffectIdx.value,
                         onSelect = {
                             symEffectIdx.value = it
@@ -520,7 +520,7 @@ internal fun DesignStudio() {
         onDismissRequest = { lensMenuOpen.value = false },
     ) {
         MenuItem(
-            text = "Share Palette",
+            label = "Share Palette",
             onClick = {
                 lensMenuOpen.value = false
                 toasterState.toast("Palette shared")
@@ -529,7 +529,7 @@ internal fun DesignStudio() {
         )
         MenuDivider()
         MenuItem(
-            text = "Reset Default (Locked)",
+            label = "Reset Default (Locked)",
             onClick = {},
             icon = Symbols.Rounded.Delete,
             destructive = true,

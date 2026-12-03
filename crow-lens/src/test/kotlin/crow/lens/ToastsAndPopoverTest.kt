@@ -521,7 +521,7 @@ class ToastsAndPopoverTest {
                             }
                         }
                         Popover(
-                            expanded = expanded,
+                            open = expanded,
                             onDismissRequest = { expanded = false },
                             anchor = anchor,
                         ) {
@@ -594,7 +594,7 @@ class ToastsAndPopoverTest {
                             }
                         }
                         Popover(
-                            expanded = bottomExpanded,
+                            open = bottomExpanded,
                             onDismissRequest = { bottomExpanded = false },
                             anchor = bottomAnchor,
                             side = PopupSide.Below,
@@ -604,7 +604,7 @@ class ToastsAndPopoverTest {
                             }
                         }
                         Popover(
-                            expanded = topExpanded,
+                            open = topExpanded,
                             onDismissRequest = { topExpanded = false },
                             anchor = topAnchor,
                             side = PopupSide.Above,
@@ -658,7 +658,7 @@ class ToastsAndPopoverTest {
                             }
                         }
                         Popover(
-                            expanded = expanded,
+                            open = expanded,
                             onDismissRequest = { expanded = false },
                             anchor = anchor,
                             side = PopupSide.Below,
@@ -729,7 +729,7 @@ class ToastsAndPopoverTest {
                             )
                         }
                         Popover(
-                            expanded = rightExpanded,
+                            open = rightExpanded,
                             onDismissRequest = { rightExpanded = false },
                             anchor = rightAnchor,
                             side = PopupSide.Below,
@@ -740,7 +740,7 @@ class ToastsAndPopoverTest {
                             }
                         }
                         Popover(
-                            expanded = leftExpanded,
+                            open = leftExpanded,
                             onDismissRequest = { leftExpanded = false },
                             anchor = leftAnchor,
                             side = PopupSide.Below,
@@ -843,7 +843,7 @@ class ToastsAndPopoverTest {
                             }
                         }
                         Popover(
-                            expanded = bottomExpanded,
+                            open = bottomExpanded,
                             onDismissRequest = { bottomExpanded = false },
                             anchor = bottomAnchor,
                             side = PopupSide.Below,
@@ -854,7 +854,7 @@ class ToastsAndPopoverTest {
                             }
                         }
                         Popover(
-                            expanded = topExpanded,
+                            open = topExpanded,
                             onDismissRequest = { topExpanded = false },
                             anchor = topAnchor,
                             side = PopupSide.Above,
@@ -865,7 +865,7 @@ class ToastsAndPopoverTest {
                             }
                         }
                         Popover(
-                            expanded = plainExpanded,
+                            open = plainExpanded,
                             onDismissRequest = { plainExpanded = false },
                             anchor = plainAnchor,
                             arrow = false,

@@ -263,7 +263,7 @@ internal fun DataDeviceStudio(@Once onBack: () -> Unit) {
                 }
 
                 SegmentedControl(
-                    options = DataSourceMode.entries.map { it.label },
+                    items = DataSourceMode.entries.map { it.label },
                     selected = DataSourceMode.entries.indexOf(store.dataSourceMode.value),
                     onSelect = { store.dataSourceMode.value = DataSourceMode.entries[it] },
                 )

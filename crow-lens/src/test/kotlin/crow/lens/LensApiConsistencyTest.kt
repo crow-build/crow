@@ -88,7 +88,7 @@ class LensApiConsistencyTest {
                         Box(Modifier.size(40.dp).anchor(anchorRef))
                         Menu(open = open, anchor = anchorRef, onDismissRequest = { open = false }) {
                             MenuItem(
-                                text = label,
+                                label = label,
                                 onClick = { clicks++ },
                                 icon = Symbols.Rounded.Share,
                                 destructive = destructive,
@@ -97,7 +97,7 @@ class LensApiConsistencyTest {
                                 interaction = liveInteraction,
                             )
                             MenuItem(
-                                text = "Delete",
+                                label = "Delete",
                                 onClick = { disabledDestructiveClicks++ },
                                 icon = Symbols.Rounded.Delete,
                                 destructive = true,
