@@ -2,6 +2,8 @@
 
 Status: **design proposal** (2026-12-03, Lane C1). Review by maintainer; decisions by founder; implementation follows in separate lanes.
 
+**Maintainer review (2026-12-03):** line references and the spike results spot-checked against main 299e60a3; two corrections. (1) `Router.dismiss()` closing every modal is documented behavior ("the end of a modal flow", `Router.kt:234`); the bug is that the `crow-navigation` skill's sheet bridge uses it for one sheet. `routeSheetState` finishing only its own entry is the fix either way. (2) `focusController()` is already documented on the site (`ui/text-and-input.mdx:137,192`, `ui/insets-and-keyboard.mdx:107`); what's missing is the skills and the Compose map, so §4 is a skill and from-compose edit.
+
 Six UI developer-experience items raised by the first real 0.1.0 apps (`docs/ROADMAP.md` 0.1.1 bullets): sheet presentation in `RouterHost`, `fillMaxSize()`/`fillMaxHeight()` in a bounded `Column`, FIR check for reactive reads in `@Once` arguments, `clearFocus()`, `TabSpec`/`LocalProcessHost` nullability, and the docs site's Recipes page.
 
 ---
