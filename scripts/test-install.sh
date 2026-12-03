@@ -190,6 +190,7 @@ SPEC_CROW="$TMP_ROOT/crow \$special"
 HOME="$FAKE_HOME_SPEC" CROW_HOME="$SPEC_CROW" CROW_VERSION="0.1.0" CROW_RELEASE_BASE_URL="file://$DIST_DIR" SHELL="/bin/zsh" PATH="/usr/bin:/bin" \
     sh "$REPO_ROOT/site/public/install.sh" >/dev/null
 grep -F -q 'export PATH="' "$FAKE_HOME_SPEC/.zshrc"
+# shellcheck disable=SC2016
 grep -F -q '\$special/bin' "$FAKE_HOME_SPEC/.zshrc"
 OUT_SPEC2=$(HOME="$FAKE_HOME_SPEC" CROW_HOME="$SPEC_CROW" CROW_VERSION="0.1.0" CROW_RELEASE_BASE_URL="file://$DIST_DIR" SHELL="/bin/zsh" PATH="/usr/bin:/bin" \
     sh "$REPO_ROOT/site/public/install.sh")
