@@ -78,7 +78,8 @@ internal object ManifestDiagnostics {
         val keepNode = symbolsNode?.entries?.get("keep") as? ConfigNode.ArrayNode
         val filePath = runCatching {
             loaded.file.canonicalPath
-        }.getOrElse { loaded.file.absolutePath }
+        }
+            .getOrElse { loaded.file.absolutePath }
 
         return warnings.map { warning ->
             val span =
