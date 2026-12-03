@@ -630,10 +630,17 @@ fn collect_jar_classpath(dir: &Path) -> Option<String> {
 }
 
 /// Locates a JDK 17+ `java` executable using the same lookup as `crow doctor`
-/// (`JAVA_HOME`, `PATH` with `../release`, macOS `/Library/Java/JavaVirtualMachines`, then
-/// `java -version` fallback), skipping macOS's `/usr/bin/java` stub and older JDKs.
+/// (`JAVA_HOME`, `PATH` with `../release`, `$CROW_HOME/jdk`, macOS `/Library/Java/JavaVirtualMachines`,
+/// then `java -version` fallback), skipping macOS's `/usr/bin/java` stub and older JDKs.
 pub fn find_java_binary() -> Option<PathBuf> {
-    let env = crate::doctor::DoctorEnv::from_system(PathBuf::from("."), PathBuf::from("."));
+    let crow_home = discovery::resolve_crow_home();
+    find_java_binary_for(&crow_home)
+}
+
+/// Locates a JDK 17+ `java` executable for a specific `CROW_HOME`, including the
+/// Crow-managed JDK installed at `<crow_home>/jdk` by `crow setup`.
+pub fn find_java_binary_for(crow_home: &Path) -> Option<PathBuf> {
+    let env = crate::doctor::DoctorEnv::from_system(PathBuf::from("."), crow_home.to_path_buf());
     crate::doctor::find_java_binary_ge_17(&env)
 }
 
@@ -645,9 +652,9 @@ fn spawn_daemon_detached(crow_home: &Path) -> Result<Child, DaemonError> {
         ))
     })?;
 
-    let java = find_java_binary().ok_or_else(|| {
+    let java = find_java_binary_for(crow_home).ok_or_else(|| {
         DaemonError::JavaNotFound(
-            "Could not find 'java' in JAVA_HOME or PATH. Install JDK 17+ to run crow-daemon."
+            "Could not find JDK 17+ in JAVA_HOME, PATH, or $CROW_HOME/jdk. Run 'crow setup' or install JDK 17+ to run crow-daemon."
                 .into(),
         )
     })?;
@@ -798,9 +805,9 @@ pub fn run_mcp_stdio(
     host: &str,
     port: u16,
 ) -> Result<i32, DaemonError> {
-    let java = find_java_binary().ok_or_else(|| {
+    let java = find_java_binary_for(crow_home).ok_or_else(|| {
         DaemonError::JavaNotFound(
-            "Could not find 'java' in JAVA_HOME or PATH. Install JDK 17+ to run crow mcp.".into(),
+            "Could not find JDK 17+ in JAVA_HOME, PATH, or $CROW_HOME/jdk. Run 'crow setup' or install JDK 17+ to run crow mcp.".into(),
         )
     })?;
 
@@ -838,9 +845,9 @@ pub fn run_lsp_stdio(
     crow_home: &Path,
     project_dir: &str,
 ) -> Result<i32, DaemonError> {
-    let java = find_java_binary().ok_or_else(|| {
+    let java = find_java_binary_for(crow_home).ok_or_else(|| {
         DaemonError::JavaNotFound(
-            "Could not find 'java' in JAVA_HOME or PATH. Install JDK 17+ to run crow lsp.".into(),
+            "Could not find JDK 17+ in JAVA_HOME, PATH, or $CROW_HOME/jdk. Run 'crow setup' or install JDK 17+ to run crow lsp.".into(),
         )
     })?;
 

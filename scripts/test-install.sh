@@ -172,4 +172,29 @@ fi
 grep -q "skills/" "$TMP_ROOT/noskills.err"
 test ! -e "$HOME_NS/bin/crow"
 
+# 6. Unset HOME with CROW_NO_MODIFY_PATH=1 (and without it) must not crash under set -eu
+OUT_NOHOME=$(env -u HOME CROW_NO_MODIFY_PATH=1 CROW_HOME="$TMP_ROOT/h-nohome" CROW_VERSION="0.1.0" CROW_RELEASE_BASE_URL="file://$DIST_DIR" SHELL="/bin/zsh" PATH="/usr/bin:/bin" \
+    sh "$REPO_ROOT/site/public/install.sh")
+test -x "$TMP_ROOT/h-nohome/bin/crow"
+printf '%s\n' "$OUT_NOHOME" | grep -q "Add Crow to your PATH"
+
+OUT_NOHOME2=$(env -u HOME CROW_HOME="$TMP_ROOT/h-nohome2" CROW_VERSION="0.1.0" CROW_RELEASE_BASE_URL="file://$DIST_DIR" SHELL="/bin/zsh" PATH="/usr/bin:/bin" \
+    sh "$REPO_ROOT/site/public/install.sh")
+test -x "$TMP_ROOT/h-nohome2/bin/crow"
+printf '%s\n' "$OUT_NOHOME2" | grep -q "Add Crow to your PATH"
+
+# 7. Special characters in CROW_HOME are escaped in shell profile and idempotent
+FAKE_HOME_SPEC="$TMP_ROOT/home-spec"
+mkdir -p "$FAKE_HOME_SPEC"
+SPEC_CROW="$TMP_ROOT/crow \$special"
+HOME="$FAKE_HOME_SPEC" CROW_HOME="$SPEC_CROW" CROW_VERSION="0.1.0" CROW_RELEASE_BASE_URL="file://$DIST_DIR" SHELL="/bin/zsh" PATH="/usr/bin:/bin" \
+    sh "$REPO_ROOT/site/public/install.sh" >/dev/null
+grep -F -q 'export PATH="' "$FAKE_HOME_SPEC/.zshrc"
+grep -F -q '\$special/bin' "$FAKE_HOME_SPEC/.zshrc"
+OUT_SPEC2=$(HOME="$FAKE_HOME_SPEC" CROW_HOME="$SPEC_CROW" CROW_VERSION="0.1.0" CROW_RELEASE_BASE_URL="file://$DIST_DIR" SHELL="/bin/zsh" PATH="/usr/bin:/bin" \
+    sh "$REPO_ROOT/site/public/install.sh")
+printf '%s\n' "$OUT_SPEC2" | grep -q "PATH already configured"
+COUNT_SPEC=$(grep -F -c 'special/bin' "$FAKE_HOME_SPEC/.zshrc")
+test "$COUNT_SPEC" -eq 1
+
 printf 'All install.sh and package-cli.sh tests passed.\n'

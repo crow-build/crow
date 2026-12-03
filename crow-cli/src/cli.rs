@@ -942,7 +942,10 @@ fn build_typed_command(
                 .map(|s| s.trim().to_string())
                 .filter(|s| !s.is_empty());
             if let Some(ref raw_api) = api {
-                if !raw_api.chars().all(|c| c.is_ascii_digit() || c == '.') {
+                let valid = raw_api
+                    .split('.')
+                    .all(|p| !p.is_empty() && p.chars().all(|c| c.is_ascii_digit()));
+                if !valid {
                     return Err(CliError::usage(format!(
                         "Invalid --api value '{raw_api}' (expected an Android API level such as 36)"
                     )));

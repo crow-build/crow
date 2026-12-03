@@ -138,13 +138,11 @@ pub struct SetupOptions {
 pub struct SetupPlan {
     pub java_ok: bool,
     pub java_detail: String,
-    pub java_hint: Option<String>,
     pub jdk_install_dir: PathBuf,
     pub needs_jdk_install: bool,
     pub crow_bin_dir: PathBuf,
     pub crow_in_path: bool,
     pub sdk_dir: PathBuf,
-    pub sdk_exists: bool,
     pub compile_sdk: String,
     pub android_cli_path: Option<PathBuf>,
     pub sdkmanager_path: Option<PathBuf>,
@@ -180,8 +178,16 @@ impl SetupPlan {
 
     /// Encodes the plan as structured JSON for `--json`.
     pub fn to_json(&self, dry_run: bool, actions: &[String], doctor_report: Option<&DoctorReport>) -> JsonValue {
+        let report_ok = doctor_report
+            .map(DoctorReport::all_ok)
+            .unwrap_or(self.java_ok && !self.has_actions());
+        let ok = if dry_run {
+            report_ok && !self.has_actions()
+        } else {
+            report_ok
+        };
         let mut b = JsonObjectBuilder::new()
-            .bool_field("ok", doctor_report.map(DoctorReport::all_ok).unwrap_or(self.java_ok && !self.has_actions()))
+            .bool_field("ok", ok)
             .bool_field("dryRun", dry_run)
             .bool_field("javaOk", self.java_ok)
             .str_field("javaDetail", &self.java_detail)
@@ -301,7 +307,7 @@ pub fn build_tools_version_for_api(api: &str) -> String {
     format!("{major}.0.0")
 }
 
-/// Escapes characters special inside double-quoted POSIX / fish strings.
+/// Escapes characters special inside double-quoted POSIX strings.
 fn escape_double_quoted_sh(raw: &str) -> String {
     let mut out = String::with_capacity(raw.len());
     for c in raw.chars() {
@@ -314,6 +320,28 @@ fn escape_double_quoted_sh(raw: &str) -> String {
         }
     }
     out
+}
+
+/// Escapes characters special inside double-quoted Fish strings (`\`, `"`, `$`).
+fn escape_double_quoted_fish(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len());
+    for c in raw.chars() {
+        match c {
+            '\\' | '"' | '$' => {
+                out.push('\\');
+                out.push(c);
+            }
+            _ => out.push(c),
+        }
+    }
+    out
+}
+
+fn escape_for_shell(shell: ShellKind, raw: &str) -> String {
+    match shell {
+        ShellKind::Fish => escape_double_quoted_fish(raw),
+        ShellKind::Zsh | ShellKind::Bash | ShellKind::Sh => escape_double_quoted_sh(raw),
+    }
 }
 
 /// Checks whether `needle` appears on any non-comment line of `profile_content`.
@@ -333,7 +361,7 @@ pub fn plan_profile_lines(
 ) -> Vec<String> {
     let mut lines = Vec::new();
     if let Some(sdk) = android_home {
-        let sdk_str = escape_double_quoted_sh(&sdk.display().to_string());
+        let sdk_str = escape_for_shell(shell, &sdk.display().to_string());
         if !profile_contains_active_line(existing_profile, "ANDROID_HOME") {
             match shell {
                 ShellKind::Fish => lines.push(format!("set -gx ANDROID_HOME \"{sdk_str}\"")),
@@ -349,10 +377,12 @@ pub fn plan_profile_lines(
         if raw.is_empty() || !seen.insert(raw.clone()) {
             continue;
         }
-        if profile_contains_active_line(existing_profile, &raw) {
+        let escaped = escape_for_shell(shell, &raw);
+        if profile_contains_active_line(existing_profile, &raw)
+            || profile_contains_active_line(existing_profile, &escaped)
+        {
             continue;
         }
-        let escaped = escape_double_quoted_sh(&raw);
         match shell {
             ShellKind::Fish => lines.push(format!("fish_add_path \"{escaped}\"")),
             ShellKind::Zsh | ShellKind::Bash | ShellKind::Sh => {
@@ -420,7 +450,7 @@ pub fn find_android_cli(sdk_dir: Option<&Path>, env: &DoctorEnv) -> Option<PathB
             }
         }
     }
-    if let Some(home) = env.env_vars.get("HOME").or_else(|| env.env_vars.get("USERPROFILE")) {
+    if let Some(home) = env.get("HOME").or_else(|| env.get("USERPROFILE")) {
         let local_bin = PathBuf::from(home).join(".local").join("bin").join(bin_name);
         if local_bin.is_file() {
             return Some(local_bin);
@@ -569,13 +599,11 @@ pub fn list_avds(sdk_dir: Option<&Path>, env: &DoctorEnv) -> Vec<String> {
     }
     // Zero-subprocess fallback: scan ~/.android/avd/*.ini.
     let avd_dir = env
-        .env_vars
         .get("ANDROID_AVD_HOME")
         .map(PathBuf::from)
         .or_else(|| {
-            env.env_vars
-                .get("HOME")
-                .or_else(|| env.env_vars.get("USERPROFILE"))
+            env.get("HOME")
+                .or_else(|| env.get("USERPROFILE"))
                 .map(|h| PathBuf::from(h).join(".android").join("avd"))
         });
     let Some(dir) = avd_dir else {
@@ -607,9 +635,8 @@ pub fn plan_setup(opts: &SetupOptions, env: &DoctorEnv, is_macos: bool) -> Setup
         .unwrap_or(detected_api);
 
     let home = env
-        .env_vars
         .get("HOME")
-        .or_else(|| env.env_vars.get("USERPROFILE"))
+        .or_else(|| env.get("USERPROFILE"))
         .map(PathBuf::from)
         .unwrap_or_else(|| PathBuf::from("."));
 
@@ -683,9 +710,9 @@ pub fn plan_setup(opts: &SetupOptions, env: &DoctorEnv, is_macos: bool) -> Setup
     let path_env = env.env_vars.get("PATH").map(String::as_str);
     let crow_in_path = dir_is_in_path(path_env, &crow_bin_dir);
 
-    let shell = ShellKind::detect(env.env_vars.get("SHELL").map(String::as_str));
-    let zdotdir = env.env_vars.get("ZDOTDIR").map(PathBuf::from);
-    let xdg_config_home = env.env_vars.get("XDG_CONFIG_HOME").map(PathBuf::from);
+    let shell = ShellKind::detect(env.get("SHELL"));
+    let zdotdir = env.get("ZDOTDIR").map(PathBuf::from);
+    let xdg_config_home = env.get("XDG_CONFIG_HOME").map(PathBuf::from);
     let profile_path = if opts.modify_path {
         Some(shell.profile_path(&home, zdotdir.as_deref(), xdg_config_home.as_deref(), is_macos))
     } else {
@@ -731,13 +758,11 @@ pub fn plan_setup(opts: &SetupOptions, env: &DoctorEnv, is_macos: bool) -> Setup
     SetupPlan {
         java_ok: java_check.ok,
         java_detail: java_check.detail,
-        java_hint: java_check.hint,
         jdk_install_dir: opts.crow_home.join("jdk"),
         needs_jdk_install: !java_check.ok,
         crow_bin_dir,
         crow_in_path,
         sdk_dir,
-        sdk_exists,
         compile_sdk,
         android_cli_path,
         sdkmanager_path,
@@ -1300,24 +1325,34 @@ pub fn start_emulator_and_wait(
                 android_cli.display()
             )));
         }
-        let devices = device::list_devices(project_dir, crow_home)?;
-        if let Some(new_dev) = devices
-            .iter()
-            .find(|d| d.state == DeviceState::Online && !before_online.contains(&d.serial))
-            .or_else(|| {
-                devices
+        let poll_deadline = Instant::now() + Duration::from_secs(30);
+        while Instant::now() < poll_deadline {
+            if let Ok(devices) = device::list_devices(project_dir, crow_home) {
+                if let Some(new_dev) = devices
                     .iter()
-                    .find(|d| d.state == DeviceState::Online && d.serial.starts_with("emulator-"))
-            })
-        {
-            let _ = writeln!(
-                err,
-                "  {} Emulator ready ({})",
-                st.ok_glyph(),
-                new_dev.format_summary()
-            );
-            return Ok(new_dev.serial.clone());
+                    .find(|d| d.state == DeviceState::Online && !before_online.contains(&d.serial))
+                    .or_else(|| {
+                        devices.iter().find(|d| {
+                            d.state == DeviceState::Online && d.serial.starts_with("emulator-")
+                        })
+                    })
+                {
+                    let _ = writeln!(
+                        err,
+                        "  {} Emulator ready ({})",
+                        st.ok_glyph(),
+                        new_dev.format_summary()
+                    );
+                    return Ok(new_dev.serial.clone());
+                }
+            }
+            thread::sleep(Duration::from_secs(1));
         }
+        return Err(CliError::new(
+            "emulator_boot_timeout",
+            format!("Emulator '{avd_name}' started via android CLI but did not become online in adb within 30s"),
+        )
+        .with_help("Run 'adb devices' to check emulator state and retry."));
     }
 
     let Some(emu_bin) = find_emulator_bin(sdk_dir, env) else {
@@ -1340,7 +1375,7 @@ pub fn start_emulator_and_wait(
         "  {} Starting emulator '{avd_name}'...",
         st.dim("›")
     );
-    let _child = Command::new(&emu_bin)
+    let mut child = Command::new(&emu_bin)
         .args(["-avd", avd_name])
         .stdin(Stdio::null())
         .stdout(Stdio::null())
@@ -1355,6 +1390,16 @@ pub fn start_emulator_and_wait(
 
     let deadline = Instant::now() + Duration::from_secs(120);
     while Instant::now() < deadline {
+        if let Ok(Some(exit_status)) = child.try_wait() {
+            return Err(CliError::new(
+                "emulator_start_failed",
+                format!("Emulator process for '{avd_name}' exited early ({exit_status})"),
+            )
+            .with_help(format!(
+                "Run '{} -avd {avd_name}' directly to inspect emulator diagnostics.",
+                emu_bin.display()
+            )));
+        }
         if let Ok(devices) = device::list_devices(project_dir, crow_home) {
             if let Some(dev) = devices
                 .iter()
@@ -1402,12 +1447,14 @@ pub fn run_setup<Out: Write, Err: Write>(
     err: &mut Err,
 ) -> i32 {
     let mut env = DoctorEnv::from_system(opts.project_dir.clone(), opts.crow_home.clone());
+    env.sdk_dir_override = opts.sdk_dir.clone();
+    env.compile_sdk_override = opts
+        .api
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(ToOwned::to_owned);
     let mut plan = plan_setup(opts, &env, cfg!(target_os = "macos"));
-    if opts.sdk_dir.is_some() && plan.sdk_dir.is_dir() {
-        env.env_vars
-            .insert("ANDROID_HOME".into(), plan.sdk_dir.display().to_string());
-        env.env_vars.remove("ANDROID_SDK_ROOT");
-    }
     let st_out = Style::new(caps.stdout_profile());
     let st_err = Style::new(caps.stderr_profile());
 
@@ -1448,11 +1495,7 @@ pub fn run_setup<Out: Write, Err: Write>(
             "Environment setup needs confirmation in non-interactive mode",
         )
         .with_help("Re-run with 'crow setup --yes' (or 'crow doctor --fix --yes'), or run interactively in a terminal.");
-        if opts.json {
-            let _ = writeln!(out, "{}", err_obj.to_json_envelope().to_json_string());
-        } else {
-            let _ = writeln!(err, "{}", st_err.render_error(&err_obj));
-        }
+        let _ = writeln!(err, "{}", st_err.render_error(&err_obj));
         return err_obj.exit_code;
     }
 
@@ -1728,15 +1771,18 @@ pub fn run_setup<Out: Write, Err: Write>(
         }
     }
 
-    // Re-diagnose with the newly installed SDK root visible.
-    if plan.sdk_dir.is_dir() {
-        env.env_vars
-            .insert("ANDROID_HOME".into(), plan.sdk_dir.display().to_string());
-        env.env_vars.remove("ANDROID_SDK_ROOT");
+    // Re-diagnose with the target SDK root and requested API level visible.
+    if env.sdk_dir_override.is_none() && plan.sdk_dir.is_dir() {
+        env.sdk_dir_override = Some(plan.sdk_dir.clone());
+    }
+    if env.compile_sdk_override.is_none() {
+        env.compile_sdk_override = Some(plan.compile_sdk.clone());
     }
     let final_report = doctor::diagnose(&env);
     if opts.json {
-        let payload = plan.to_json(false, &actions, Some(&final_report));
+        let mut final_plan = plan_setup(opts, &env, cfg!(target_os = "macos"));
+        final_plan.install_emulator = false;
+        let payload = final_plan.to_json(false, &actions, Some(&final_report));
         let _ = writeln!(out, "{}", payload.to_json_string());
     } else {
         let _ = writeln!(out);
@@ -1922,6 +1968,8 @@ Pixel_10_Pro
             allow_java_exec_fallback: false,
             scan_macos_jvm_dir: false,
             probe_devices: false,
+            sdk_dir_override: None,
+            compile_sdk_override: None,
         };
         let opts = SetupOptions {
             project_dir: proj.clone(),
@@ -2033,6 +2081,8 @@ Pixel_10_Pro
             allow_java_exec_fallback: false,
             scan_macos_jvm_dir: false,
             probe_devices: false,
+            sdk_dir_override: None,
+            compile_sdk_override: None,
         };
         let java_bin = doctor::find_java_binary_ge_17_in(&env, &base.join("no-jvms")).unwrap();
         assert_eq!(java_bin, crow_home.join("jdk/bin/java"));
@@ -2072,6 +2122,8 @@ Pixel_10_Pro
             allow_java_exec_fallback: false,
             scan_macos_jvm_dir: false,
             probe_devices: false,
+            sdk_dir_override: None,
+            compile_sdk_override: None,
         };
         let opts = SetupOptions {
             project_dir: base.clone(),
@@ -2104,7 +2156,7 @@ Pixel_10_Pro
         let crow_bin = PathBuf::from("/home/u/.crow/bin");
         let sdk = PathBuf::from("/home/u/My $SDK");
         let commented = "# export ANDROID_HOME=\"/old\"\n# export PATH=\"/home/u/.crow/bin:$PATH\"\n";
-        let lines = plan_profile_lines(ShellKind::Zsh, commented, &[crow_bin], Some(&sdk));
+        let lines = plan_profile_lines(ShellKind::Zsh, commented, &[crow_bin.clone()], Some(&sdk));
         assert_eq!(
             lines,
             vec![
@@ -2112,6 +2164,54 @@ Pixel_10_Pro
                 "export PATH=\"/home/u/.crow/bin:$PATH\"",
             ]
         );
+
+        // Idempotency with special chars: re-running against the already-escaped line emits nothing.
+        let special_bin = PathBuf::from("/home/u/My $Crow/bin");
+        let first = plan_profile_lines(ShellKind::Zsh, "", &[special_bin.clone()], None);
+        assert_eq!(first, vec!["export PATH=\"/home/u/My \\$Crow/bin:$PATH\""]);
+        let second = plan_profile_lines(ShellKind::Zsh, &first.join("\n"), &[special_bin], None);
+        assert!(second.is_empty(), "special-char PATH must be idempotent: {second:?}");
+
+        // Fish double quotes must NOT backslash-escape backticks.
+        let fish_bin = PathBuf::from("/home/u/a`b$c/bin");
+        let fish_lines = plan_profile_lines(ShellKind::Fish, "", &[fish_bin], None);
+        assert_eq!(fish_lines, vec!["fish_add_path \"/home/u/a`b\\$c/bin\""]);
+    }
+
+    #[test]
+    fn empty_zdotdir_and_xdg_config_home_fall_back_to_home() {
+        let base = env::temp_dir().join(format!("crow-empty-env-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        let home = base.join("home");
+        fs::create_dir_all(&home).unwrap();
+        let mut vars = BTreeMap::new();
+        vars.insert("HOME".into(), home.display().to_string());
+        vars.insert("SHELL".into(), "/bin/zsh".into());
+        vars.insert("ZDOTDIR".into(), "   ".into());
+        vars.insert("XDG_CONFIG_HOME".into(), "".into());
+        let env = DoctorEnv {
+            project_dir: base.clone(),
+            crow_home: home.join(".crow"),
+            env_vars: vars,
+            allow_java_exec_fallback: false,
+            scan_macos_jvm_dir: false,
+            probe_devices: false,
+            sdk_dir_override: None,
+            compile_sdk_override: None,
+        };
+        let opts = SetupOptions {
+            project_dir: base.clone(),
+            crow_home: home.join(".crow"),
+            sdk_dir: None,
+            api: None,
+            emulator: None,
+            modify_path: true,
+            yes: false,
+            json: false,
+        };
+        let plan = plan_setup(&opts, &env, true);
+        assert_eq!(plan.profile_path, Some(home.join(".zshrc")));
+        let _ = fs::remove_dir_all(&base);
     }
 
     #[cfg(unix)]
@@ -2145,6 +2245,8 @@ Pixel_10_Pro
             allow_java_exec_fallback: false,
             scan_macos_jvm_dir: false,
             probe_devices: false,
+            sdk_dir_override: None,
+            compile_sdk_override: None,
         };
         let mut err = Vec::new();
         install_sdk_packages(
