@@ -424,6 +424,124 @@ class MavenResolverTest {
         }
     }
 
+    @Test
+    fun resolvesUnversionedDependencyConstrainedByPlatformModuleBom() {
+        val root = Files.createTempDirectory("crow-mod-bom-").toFile()
+        try {
+            val repo = File(root, "repo")
+            val cache = File(root, "cache")
+            val proj = File(root, "proj").apply { mkdirs() }
+
+            // Root library declares a platform BOM and an unversioned sibling dependency
+            // (matching org.robolectric:robolectric:4.18.1 -> bc-jdk18on-bom + bcprov-jdk18on).
+            writeRepoFile(
+                repo,
+                "com/example/host/1.0.0/host-1.0.0.module",
+                """
+                {
+                  "formatVersion": "1.1",
+                  "variants": [
+                    {
+                      "name": "runtimeElements",
+                      "attributes": {
+                        "org.gradle.category": "library",
+                        "org.gradle.usage": "java-runtime"
+                      },
+                      "dependencies": [
+                        {
+                          "group": "com.example",
+                          "module": "crypto-bom",
+                          "version": { "requires": "2.0.0" },
+                          "attributes": { "org.gradle.category": "platform" }
+                        },
+                        {
+                          "group": "com.example",
+                          "module": "crypto-impl"
+                        }
+                      ],
+                      "files": [
+                        { "name": "host-1.0.0.jar", "url": "host-1.0.0.jar" }
+                      ]
+                    }
+                  ]
+                }
+                """
+                    .trimIndent(),
+            )
+            createFakeJar(File(repo, "com/example/host/1.0.0/host-1.0.0.jar"), "host.txt")
+
+            writeRepoFile(
+                repo,
+                "com/example/crypto-bom/2.0.0/crypto-bom-2.0.0.module",
+                """
+                {
+                  "formatVersion": "1.1",
+                  "variants": [
+                    {
+                      "name": "runtimeElements",
+                      "attributes": {
+                        "org.gradle.category": "platform",
+                        "org.gradle.usage": "java-runtime"
+                      },
+                      "dependencyConstraints": [
+                        {
+                          "group": "com.example",
+                          "module": "crypto-impl",
+                          "version": { "requires": "1.86" }
+                        }
+                      ]
+                    }
+                  ]
+                }
+                """
+                    .trimIndent(),
+            )
+
+            writeRepoFile(
+                repo,
+                "com/example/crypto-impl/1.86/crypto-impl-1.86.pom",
+                """
+                <project>
+                  <groupId>com.example</groupId>
+                  <artifactId>crypto-impl</artifactId>
+                  <version>1.86</version>
+                </project>
+                """
+                    .trimIndent(),
+            )
+            createFakeJar(
+                File(repo, "com/example/crypto-impl/1.86/crypto-impl-1.86.jar"),
+                "crypto.txt",
+            )
+
+            val repoPath = repo.absolutePath.replace("\\", "/")
+            val manifest =
+                ManifestLoader.parseString(
+                    """
+                    {
+                      "name": "mod-bom-test",
+                      "package": "com.example.modbom",
+                      "repositories": ["$repoPath"],
+                      "dependencies": {
+                        "com.example:host": "1.0.0"
+                      }
+                    }
+                    """
+                        .trimIndent(),
+                    ManifestFormat.Jsonc,
+                )
+
+            val graph =
+                MavenResolver(cacheDir = cache)
+                    .resolve(proj, manifest, ResolutionQuery.AndroidTest)
+            val crypto = graph.artifacts.firstOrNull { it.ga == "com.example:crypto-impl" }
+            assertNotNull(crypto, "Unversioned dependency must resolve via sibling .module BOM")
+            assertEquals("1.86", crypto.version)
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
     private fun writeRepoFile(repo: File, rel: String, content: String) {
         val f = File(repo, rel)
         f.parentFile.mkdirs()

@@ -51,8 +51,28 @@ val signalsJarTask = project(":crow-signals").tasks.named<Jar>("jar")
 val runtimeJarTask = project(":crow-runtime").tasks.named<Jar>("jar")
 val runtimeTestJarTask = project(":crow-runtime-test").tasks.named<Jar>("jar")
 
+val headlessStageModules =
+    listOf(
+        "crow-bom",
+        "crow-signals",
+        "crow-runtime",
+        "crow-runtime-test",
+        "crow-router",
+        "crow-image",
+        "crow-motion",
+        "crow-store",
+        "crow-color",
+        "crow-inject",
+        "crow-ui",
+        "crow-ui-test",
+        "crow-symbols",
+        "crow-material3",
+        "crow-lens",
+    )
+
 tasks.withType<Test>().configureEach {
     dependsOn(compilerJarTask, signalsJarTask, runtimeJarTask, runtimeTestJarTask)
+    dependsOn(headlessStageModules.map { ":$it:publishAllPublicationsToLocalStagingRepository" })
     systemProperty("crow.plugin.jar", compilerJarTask.get().archiveFile.get().asFile.absolutePath)
     systemProperty("crow.signals.jar", signalsJarTask.get().archiveFile.get().asFile.absolutePath)
     systemProperty("crow.runtime.jar", runtimeJarTask.get().archiveFile.get().asFile.absolutePath)
@@ -60,6 +80,11 @@ tasks.withType<Test>().configureEach {
         "crow.runtime.test.jar",
         runtimeTestJarTask.get().archiveFile.get().asFile.absolutePath,
     )
+    systemProperty(
+        "crow.local.repo",
+        rootProject.layout.buildDirectory.dir("local-maven-repo").get().asFile.absolutePath,
+    )
+    systemProperty("crow.version", crowVersion)
     systemProperty("crow.repo.root", rootProject.projectDir.absolutePath)
 }
 

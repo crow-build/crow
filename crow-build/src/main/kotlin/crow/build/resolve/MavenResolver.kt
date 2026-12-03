@@ -187,6 +187,7 @@ public class MavenResolver(
         val attributes: Map<String, String>,
         val files: List<Pair<String, String>>, // name to relative url
         val dependencies: List<ModuleDep>,
+        val dependencyConstraints: Map<String, String> = emptyMap(),
         val availableAtUrl: String?,
         val availableAtGroup: String?,
         val availableAtModule: String?,
@@ -382,6 +383,7 @@ public class MavenResolver(
         val metadataByGav = HashMap<String, ParsedMetadata>()
         val queue = ArrayDeque<ModuleDep>()
         val visitedGav = HashSet<String>()
+        val pendingUnversioned = ArrayList<Pair<ModuleDep, Set<String>>>()
 
         fun enqueue(dep: ModuleDep, inheritedExcludes: Set<String>) {
             if (isExcluded(dep.group, dep.artifact, inheritedExcludes)) {
@@ -392,7 +394,12 @@ public class MavenResolver(
                 manifest.overrides[ga]
                     ?: dep.version?.takeIf { it.isNotBlank() }
                     ?: bomMap[ga]
-                    ?: return
+            if (ver == null) {
+                // Defer until sibling/transitive platform BOMs (e.g. Gradle Module Metadata
+                // dependencyConstraints like bc-jdk18on-bom -> bcprov-jdk18on) populate bomMap.
+                pendingUnversioned += dep to inheritedExcludes
+                return
+            }
             val pathExcludes =
                 HashSet<String>(inheritedExcludes.size + dep.excludes.size).apply {
                     addAll(inheritedExcludes)
@@ -446,7 +453,27 @@ public class MavenResolver(
                         .also { metadataByGav[gav] = it }
             resolvedMetaCount++
             if (meta.bomConstraints.isNotEmpty()) {
-                for ((k, v) in meta.bomConstraints) bomMap.putIfAbsent(k, v)
+                var addedConstraint = false
+                for ((k, v) in meta.bomConstraints) {
+                    if (bomMap.putIfAbsent(k, v) == null) {
+                        addedConstraint = true
+                    }
+                }
+                if (addedConstraint && pendingUnversioned.isNotEmpty()) {
+                    val ready = ArrayList<Pair<ModuleDep, Set<String>>>()
+                    val iter = pendingUnversioned.iterator()
+                    while (iter.hasNext()) {
+                        val item = iter.next()
+                        val pendingGa = "${item.first.group}:${item.first.artifact}"
+                        if (pendingGa in bomMap) {
+                            iter.remove()
+                            ready += item
+                        }
+                    }
+                    for ((pendingDep, pendingExcludes) in ready) {
+                        enqueue(pendingDep, pendingExcludes)
+                    }
+                }
             }
             val childExcludes = excludesByGa[ga].orEmpty()
             for (child in meta.dependencies) {
@@ -820,7 +847,7 @@ public class MavenResolver(
                     artifactUrl = artifactUrl,
                     artifactFileName = primaryFile?.first,
                     dependencies = best.dependencies,
-                    bomConstraints = emptyMap(),
+                    bomConstraints = best.dependencyConstraints,
                 )
             }
         }
@@ -895,6 +922,16 @@ public class MavenResolver(
                 }
                 deps += ModuleDep(g, m, v, excludes)
             }
+            val constraints = LinkedHashMap<String, String>()
+            val constraintsArr =
+                (obj.entries["dependencyConstraints"] as? ConfigNode.ArrayNode)?.elements.orEmpty()
+            for (cNode in constraintsArr) {
+                val cObj = cNode as? ConfigNode.ObjectNode ?: continue
+                val cg = (cObj.entries["group"] as? ConfigNode.StringNode)?.value ?: continue
+                val cm = (cObj.entries["module"] as? ConfigNode.StringNode)?.value ?: continue
+                val cv = extractModuleVersion(cObj.entries["version"]) ?: continue
+                constraints.putIfAbsent("$cg:$cm", cv)
+            }
             val avail = obj.entries["available-at"] as? ConfigNode.ObjectNode
             out +=
                 ParsedModuleVariant(
@@ -902,6 +939,7 @@ public class MavenResolver(
                     attributes = attrs,
                     files = files,
                     dependencies = deps,
+                    dependencyConstraints = constraints,
                     availableAtUrl = (avail?.entries?.get("url") as? ConfigNode.StringNode)?.value,
                     availableAtGroup =
                         (avail?.entries?.get("group") as? ConfigNode.StringNode)?.value,
@@ -1273,11 +1311,35 @@ public class MavenResolver(
         fileName: String,
         lockedSha256: String?,
     ): Pair<File, String>? {
-        if (lockedSha256 == null) return null
-        val sha = runCatching { validateSha256(lockedSha256) }.getOrNull() ?: return null
+        val candidateSha = lockedSha256 ?: readCachedUrlSha256(url) ?: return null
+        val sha = runCatching { validateSha256(candidateSha) }.getOrNull() ?: return null
         val cached = File(cacheDir, "artifacts/$sha/${validateCacheFileName(fileName)}")
         if (!cached.isFile) return null
         return if (isCachedArtifactVerified(cached, sha)) cached to sha else null
+    }
+
+    private fun isImmutableRemoteReleaseUrl(url: String): Boolean =
+        url.startsWith("https://", ignoreCase = true) && !url.contains("SNAPSHOT", ignoreCase = true)
+
+    private fun urlIndexFile(url: String): File {
+        val key = CrowLock.sha256Hex(url.encodeToByteArray())
+        return File(cacheDir, "url-index/$key.sha256")
+    }
+
+    private fun readCachedUrlSha256(url: String): String? {
+        if (!isImmutableRemoteReleaseUrl(url)) return null
+        val indexFile = urlIndexFile(url)
+        if (!indexFile.isFile) return null
+        return runCatching { indexFile.readText().trim().takeIf { it.length == 64 } }.getOrNull()
+    }
+
+    private fun recordCachedUrlSha256(url: String, sha256: String) {
+        if (!isImmutableRemoteReleaseUrl(url)) return
+        val indexFile = urlIndexFile(url)
+        if (indexFile.isFile) return
+        try {
+            writeBytesAtomically(indexFile, sha256.encodeToByteArray())
+        } catch (_: Throwable) {}
     }
 
     private fun isCachedArtifactVerified(cached: File, expectedSha: String): Boolean {
@@ -1361,6 +1423,7 @@ public class MavenResolver(
         if (!dest.isFile) {
             writeBytesAtomically(dest, bytes)
         }
+        recordCachedUrlSha256(url, sha256)
         verifiedCacheFiles[dest.canonicalPath] =
             VerifiedFileStamp(dest.length(), dest.lastModified(), sha256)
         return dest to sha256
