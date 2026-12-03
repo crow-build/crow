@@ -133,6 +133,18 @@
     {
       "prompt": "Review my Crow app architecture: UiState copy pattern, Gradle feature modules, graph created in App()",
       "expected": "crow-app"
+    },
+    {
+      "prompt": "Build a guarded hierarchical StateMachine with toMermaid() export, UndoHistory, and TimeTravelController tested on TestMachineClock",
+      "expected": "crow-data"
+    },
+    {
+      "prompt": "Play background audio and video with crow-media CrowPlayer, VideoSurface, MediaSession, and TestCrowPlayer",
+      "expected": "crow-core"
+    },
+    {
+      "prompt": "Schedule notifications, WorkScheduler background jobs, exact Alarms, and Permissions with FakeNotifications, FakeWork, FakeAlarms, and FakePermissions",
+      "expected": "crow-core"
     }
   ]
 }

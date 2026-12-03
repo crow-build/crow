@@ -149,7 +149,7 @@ internal fun ParallaxScrollStudio(@Once onBack: () -> Unit) {
                 .padding(horizontal = 20.dp, vertical = 14.dp)
         ) {
             SegmentedControl(
-                options = listOf("Collapsible", "FloatingCollapsible"),
+                items = listOf("Collapsible", "FloatingCollapsible"),
                 selected = barMode.value,
                 onSelect = { next ->
                     haptics.perform(HapticType.Selection)

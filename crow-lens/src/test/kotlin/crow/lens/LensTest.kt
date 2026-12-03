@@ -8,8 +8,14 @@ import crow.symbols.rounded.Home
 import crow.symbols.rounded.LibraryMusic
 import crow.symbols.rounded.Search
 import crow.ui.Column
+import crow.ui.Icon
+import crow.ui.Modifier
 import crow.ui.Text
+import crow.ui.dp
+import crow.ui.node.LNode
 import crow.ui.test.headless
+import crow.ui.width
+import kotlin.math.abs
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 import org.junit.Test
@@ -219,6 +225,64 @@ class LensTest {
                 app.drag(fromXDp = 60f, fromYDp = 67f, toXDp = 300f, toYDp = 67f, steps = 8)
                 app.settle()
                 assertEquals(2, tab, "dragging TabBar should select Search")
+            }
+    }
+
+    @Test
+    fun buttonLaysOutIconAndLabelInCenteredRowWithSizeScaledGap() {
+        val cases = listOf(ButtonSize.Sm to 6f, ButtonSize.Md to 8f, ButtonSize.Lg to 10f)
+        headless(widthDp = 360, heightDp = 300, density = 1f) {
+                LensTheme {
+                    Column {
+                        for ((size, _) in cases) {
+                            Button(
+                                onClick = {},
+                                modifier = Modifier.width(240.dp),
+                                size = size,
+                            ) {
+                                Icon(
+                                    Symbols.Rounded.Home,
+                                    size = 18.dp,
+                                    contentDescription = "Icon-${size.name}",
+                                )
+                                Text("Save-${size.name}")
+                            }
+                        }
+                    }
+                }
+            }
+            .use { app ->
+                app.settle()
+                val buttons = app.findAll { it.role == LNode.ROLE_BUTTON }
+                assertEquals(cases.size, buttons.size)
+                cases.forEachIndexed { idx, (size, expectedGap) ->
+                    val icon = app.find("Icon-${size.name}")
+                    val label = app.find("Save-${size.name}")
+                    val button = buttons[idx]
+
+                    val gap = label.left - icon.right
+                    assertTrue(
+                        icon.right < label.left,
+                        "${size.name}: icon (${icon.left}..${icon.right}) overlaps label (${label.left}..${label.right})",
+                    )
+                    assertTrue(
+                        abs(gap - expectedGap) <= 1f,
+                        "${size.name}: expected gap ~$expectedGap dp, got $gap dp",
+                    )
+                    assertTrue(
+                        abs(icon.centerY - label.centerY) <= 1f,
+                        "${size.name}: icon (${icon.centerY}) and label (${label.centerY}) must be vertically centered",
+                    )
+                    assertTrue(
+                        abs(icon.centerY - button.centerY) <= 1f,
+                        "${size.name}: content centerY (${icon.centerY}) must match button centerY (${button.centerY})",
+                    )
+                    val contentCenterX = (icon.left + label.right) / 2f
+                    assertTrue(
+                        abs(contentCenterX - button.centerX) <= 1f,
+                        "${size.name}: content centerX ($contentCenterX) must match button centerX (${button.centerX})",
+                    )
+                }
             }
     }
 }

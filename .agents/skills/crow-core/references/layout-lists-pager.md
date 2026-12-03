@@ -53,11 +53,17 @@ Modifiers follow **Compose order-dependent chain semantics** (e.g., `padding` be
 | **Input & Focus** | `clickable { }`, `combinedClickable(onClick = {}, onLongClick = {})`, `minimumTouchTarget(size = 48.dp)` *(expands hit area + TalkBack bounds centered without changing layout/draw; nearest real bounds wins on overlap)*, `draggable(...)`, `anchoredDraggable(...)`, `focusable(enabled, interaction)`, `focusRequester(req)`, `onFocusChanged { }`, `onKeyEvent { }`, `consumeTouches()` |
 | **Scroll & Coord** | `verticalScroll(state, enabled = true)`, `horizontalScroll(state, enabled = true)`, `nestedScroll(connection)`, `collapsible(...)`, `bringIntoViewRequester(req)`, `anchor(ref)`, `sharedElement(key)` |
 
-## Layout Direction / RTL (`crow.ui`)
+## Layout Direction / RTL (`crow.runtime.LayoutDirection` + `crow.ui`)
+
+```kotlin
+import crow.runtime.LayoutDirection // crow.runtime, NOT crow.ui
+import crow.ui.WithLayoutDirection
+import crow.ui.layoutDirection
+```
 
 - Direction comes from the host (locale, Force RTL) and flips live. Rows, `Alignment.Start`/`End`, `padding(start, end)`, `PaddingValues`, `RoundedCornerShape(topStart…)` and text `Start`/`End` alignment all mirror automatically.
-- **Override a subtree:** `WithLayoutDirection(LayoutDirection.Ltr) { PhoneNumber() }` (no wrapper node; nests; overlays opened inside inherit it). There is no `Modifier.layoutDirection`.
-- **Read it:** `val dir = layoutDirection()` (a `Read<LayoutDirection>`, live) at mount, then `dir.value` inside `offset { }`, `graphicsLayer { }`, drag callbacks. In draw code, `DrawScope.isRtl`.
+- **Override a subtree:** `WithLayoutDirection(LayoutDirection.Ltr) { PhoneNumber() }` (`crow.ui.WithLayoutDirection`, `crow.runtime.LayoutDirection`; no wrapper node; nests; overlays opened inside inherit it). There is no `Modifier.layoutDirection`.
+- **Read it:** `val dir = layoutDirection()` (`crow.ui.layoutDirection`, returns live `Read<LayoutDirection>`) at mount, then `dir.value` inside `offset { }`, `graphicsLayer { }`, drag callbacks. In draw code, `DrawScope.isRtl`.
 - **Offsets are physical** (`Modifier.offset`, style `offset`, drag deltas, `translationX`): pick the sign from `dir.value` for anything that moves toward start or end.
 - `LazyRow`, lazy grids, `HorizontalPager` and `horizontalScroll` content don't mirror yet (roadmap).
 

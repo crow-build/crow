@@ -76,7 +76,7 @@ class LensLeakTest {
                                 )
                                 // 3. SegmentedControl
                                 SegmentedControl(
-                                    options = listOf("A", "B"),
+                                    items = listOf("A", "B"),
                                     selected = selectedIdx.value,
                                     onSelect = { selectedIdx.value = it },
                                 )
@@ -147,7 +147,7 @@ class LensLeakTest {
                                 Toaster(toasterState)
                                 // 17. Popover
                                 Popover(
-                                    expanded = popoverOpen.value,
+                                    open = popoverOpen.value,
                                     onDismissRequest = { popoverOpen.value = false },
                                     anchor = anchorRef,
                                 ) {

@@ -55,10 +55,14 @@ Crossfade(targetState = mode, spring = Spring.Snappy) { currentMode -> ... }
 All draw lambdas run inside a reactive `reaction()` — reading a signal or `Animatable` re-records **only that single node's drawing**, with zero relayout and zero recomposition.
 
 ```kotlin
+import crow.ui.Fill
+import crow.ui.Stroke
+import crow.ui.StrokeCap
+
 // Dedicated canvas (must be sized):
 Canvas(Modifier.size(64.dp)) {
-    drawCircle(color = ringColor, radius = width / 2f - 4.dp.toPx(), style = DrawStyle.Stroke(4.dp.toPx(), cap = StrokeCap.Round))
-    drawArc(color = activeColor, startAngle = -90f, sweepAngle = 360f * progress.value, useCenter = false, style = DrawStyle.Stroke(4.dp.toPx(), cap = StrokeCap.Round))
+    drawCircle(color = ringColor, radius = width / 2f - 4.dp.toPx(), style = Stroke(4.dp.toPx(), cap = StrokeCap.Round))
+    drawArc(color = activeColor, startAngle = -90f, sweepAngle = 360f * progress.value, useCenter = false, style = Stroke(4.dp.toPx(), cap = StrokeCap.Round))
 }
 
 // Layered behind or wrapping node content:
@@ -69,7 +73,7 @@ Box(Modifier.drawWithContent {
 }) { ... }
 ```
 - `DrawScope` members: `canvas`, `width`, `height`, `density`, `centerX`, `centerY`, `Dp.toPx()`, `drawRect`, `strokeRect`, `drawRoundRect`, `drawCircle`, `drawOval`, `drawLine`, `drawArc`, `drawPath` (all overloaded for ARGB `Int` and `Brush`), `translate`, `rotate`, `scale`, `clipRect`.
-- `DrawStyle`: `DrawStyle.Fill`, `DrawStyle.Stroke(width, cap = StrokeCap.Butt|Round|Square, join = StrokeJoin.Miter|Round|Bevel)`.
+- `DrawStyle` (`crow.ui`): top-level `crow.ui.Fill` and `crow.ui.Stroke(width, cap = StrokeCap.Butt|Round|Square, join = StrokeJoin.Miter|Round|Bevel)` (top-level types, not nested under `DrawStyle`).
 - At most one `drawWithContent` per node.
 
 ## Brushes & AGSL `ShaderBrush` (`crow.ui`)

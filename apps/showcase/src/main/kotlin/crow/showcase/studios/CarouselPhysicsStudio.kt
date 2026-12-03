@@ -122,7 +122,7 @@ internal fun CarouselPhysicsStudio(@Once onBack: () -> Unit) {
                 // 1. 3D HorizontalPager Carousel
                 Box(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
                     SegmentedControl(
-                        options = listOf("3D Tilt", "Depth", "Scale", "Parallax"),
+                        items = listOf("3D Tilt", "Depth", "Scale", "Parallax"),
                         selected = pagerEffect.value,
                         onSelect = {
                             haptics.perform(HapticType.Selection)

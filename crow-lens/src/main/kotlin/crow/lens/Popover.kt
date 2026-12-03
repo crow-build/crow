@@ -58,7 +58,7 @@ internal val LocalPopoverGeometry: Context<Read<BalloonGeometry?>?> = contextOf(
  */
 @Ui
 public fun Popover(
-    expanded: Boolean,
+    open: Boolean,
     @Once onDismissRequest: () -> Unit,
     @Once anchor: AnchorRef,
     @Once modifier: Modifier = Modifier,
@@ -70,9 +70,9 @@ public fun Popover(
 ) {
     val shape = RoundedCornerShape(LensRadius.xxl)
     if (arrow) {
-        val balloonState = BalloonState(visible = untrack { expanded })
-        renderEffect({ expanded }) { open, _ ->
-            if (open) balloonState.show() else balloonState.dismiss()
+        val balloonState = BalloonState(visible = untrack { open })
+        renderEffect({ open }) { isOpen, _ ->
+            if (isOpen) balloonState.show() else balloonState.dismiss()
         }
         val colors = Lens.colors
         BalloonBase(
@@ -136,7 +136,7 @@ public fun Popover(
         }
     } else {
         PopupBase(
-            open = expanded,
+            open = open,
             anchor = anchor,
             onDismissRequest = onDismissRequest,
             side = side,
@@ -145,7 +145,7 @@ public fun Popover(
             transition = {
                 Modifier
             }, // Draws its own motion from the overlay's progress below, so no default transition
-               // stacks on it.
+            // stacks on it.
         ) {
             val overlay = LocalOverlay.current
             var panelWidth by signal(0)

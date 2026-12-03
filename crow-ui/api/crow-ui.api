@@ -529,6 +529,7 @@ public final class crow/ui/BalloonState {
 	public final fun dismiss ()V
 	public final fun isVisible ()Lcrow/signals/Read;
 	public final fun show ()V
+	public final fun toggle ()V
 }
 
 public final class crow/ui/BringIntoViewRequester {

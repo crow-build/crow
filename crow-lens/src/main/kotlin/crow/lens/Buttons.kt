@@ -5,12 +5,15 @@ import crow.runtime.Ui
 import crow.style.Interaction
 import crow.style.Style
 import crow.style.style
+import crow.ui.Alignment
+import crow.ui.Arrangement
 import crow.ui.ButtonBase
 import crow.ui.CircleShape
 import crow.ui.Dp
 import crow.ui.GlassStyle
 import crow.ui.Modifier
 import crow.ui.RoundedCornerShape
+import crow.ui.Row
 import crow.ui.Shape
 import crow.ui.dp
 import crow.ui.glass
@@ -48,18 +51,19 @@ public enum class ButtonSize(
     internal val padding: Dp,
     internal val round: Boolean = false,
     internal val corner: Dp = 0.dp,
+    internal val gap: Dp = 8.dp,
 ) {
-    Sm(32.dp, 12.dp, corner = LensRadius.md),
-    Md(44.dp, 20.dp, corner = 18.dp),
-    Lg(52.dp, 24.dp, corner = LensRadius.xl),
+    Sm(32.dp, 12.dp, corner = LensRadius.md, gap = 6.dp),
+    Md(44.dp, 20.dp, corner = 18.dp, gap = 8.dp),
+    Lg(52.dp, 24.dp, corner = LensRadius.xl, gap = 10.dp),
     /** A round icon button as tall as [Md]. */
-    Icon(44.dp, 0.dp, round = true),
+    Icon(44.dp, 0.dp, round = true, gap = 8.dp),
     /**
      * A compact round icon button for dense rows, such as a message's actions (48 dp touch target).
      */
-    IconSm(36.dp, 0.dp, round = true),
+    IconSm(36.dp, 0.dp, round = true, gap = 6.dp),
     /** A round icon button as tall as [Lg], for a screen's main floating action. */
-    IconLg(52.dp, 0.dp, round = true),
+    IconLg(52.dp, 0.dp, round = true, gap = 10.dp),
 }
 
 /** Circle for icon-only sizes, rounded corners for text. */
@@ -135,8 +139,9 @@ public object ButtonDefaults {
 /**
  * A Lens button combining shadcn variants ([ButtonVariant.Default], `Secondary`, `Outline`,
  * `Ghost`, `Link`, `Destructive`) with selective tactile Liquid Glass pills (`Glass`,
- * `GlassProminent`), built strictly on core's headless [ButtonBase] (semantics, focus, and disabled
- * state come from core).
+ * `GlassProminent`), built strictly on core's unstyled [ButtonBase] (semantics, focus, and disabled
+ * state come from core). Children are laid out in a centered horizontal row with a size-scaled gap
+ * (`6 dp` / `8 dp` / `10 dp`), so `Button { Icon(...); Text("Save") }` works directly.
  *
  * ```
  * Button(onClick = { save() }) { Text("Save") }
@@ -170,7 +175,12 @@ public fun Button(
             sized
         }
     ButtonBase(onClick, shaped, ButtonDefaults.style(variant, size), enabled, interaction) {
-        content()
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(size.gap, Alignment.CenterHorizontally),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            content()
+        }
     }
 }
 

@@ -129,7 +129,7 @@ fun LensToastsSection(@Once toaster: ToasterState, @Once onStatus: (String) -> U
     }
 
     Popover(
-        expanded = popoverOpen,
+        open = popoverOpen,
         onDismissRequest = { popoverOpen = false },
         anchor = popoverAnchor,
     ) {

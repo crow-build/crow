@@ -55,7 +55,7 @@ class LensOverlayMotionTest {
                         Box(Modifier.size(80.dp, 40.dp).anchor(anchor)) { Text("More") }
                     }
                     Menu(open = open, anchor = anchor, onDismissRequest = { open = false }) {
-                        MenuItem(text = "Share", onClick = {})
+                        MenuItem(label = "Share", onClick = {})
                     }
                 }
             }

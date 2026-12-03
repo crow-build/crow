@@ -178,7 +178,7 @@ internal fun SettingsScreen(
             ) {
                 Box(Modifier.fillMaxWidth().padding(16.dp)) {
                     SegmentedControl(
-                        options = ChatEffort.entries.map { it.label },
+                        items = ChatEffort.entries.map { it.label },
                         selected =
                             ChatEffort.entries.indexOf(settings.effort.value).coerceAtLeast(0),
                         onSelect = { idx ->
@@ -196,7 +196,7 @@ internal fun SettingsScreen(
                     verticalArrangement = Arrangement.spacedBy(14.dp),
                 ) {
                     SegmentedControl(
-                        options = ThemeMode.entries.map { it.label },
+                        items = ThemeMode.entries.map { it.label },
                         selected = ThemeMode.entries.indexOf(settings.theme.value).coerceAtLeast(0),
                         onSelect = { idx ->
                             ThemeMode.entries.getOrNull(idx)?.let { settings.theme.value = it }
@@ -222,7 +222,7 @@ internal fun SettingsScreen(
                     }
                     Text("Glass", style = Lens.typography.subheadline)
                     SegmentedControl(
-                        options = GlassLook.entries.map { it.name },
+                        items = GlassLook.entries.map { it.name },
                         selected = GlassLook.entries.indexOf(settings.glass.value).coerceAtLeast(0),
                         onSelect = { idx ->
                             GlassLook.entries.getOrNull(idx)?.let { settings.glass.value = it }
