@@ -24,6 +24,8 @@ The simplest way to keep content clear of system chrome is with the inset paddin
 | [`Modifier.imePadding()`](/api/crow-ui/crow.ui/ime-padding.html) | `Ime` | Chat composer bars and bottom action rows |
 | [`Modifier.windowInsetsPadding(type)`](/api/crow-ui/crow.ui/window-insets-padding.html) | Any [`WindowInsetsType`](/api/crow-ui/crow.ui/-window-insets-type/index.html) union | Custom combinations like `StatusBars or DisplayCutout` |
 
+**Each inset is padded once.** An inset padding leaves out what its ancestors and the earlier modifiers on its own node already pad by, side by side. `safeDrawingPadding()` already includes the keyboard, so a later `imePadding()` adds nothing; an `imePadding()` inside a `navigationBarsPadding()` adds only how much taller the keyboard is than the navigation bar. Siblings don't affect each other. Scaffold content padding (`innerPadding`) is a value you apply yourself, so it isn't part of this.
+
 Place inset padding **after** `.background(...)` when the background should bleed behind the system bar, and **before** `.background(...)` when the entire surface should sit inside the safe area.
 
 ```kotlin title="EdgeToEdgeHeader.kt"

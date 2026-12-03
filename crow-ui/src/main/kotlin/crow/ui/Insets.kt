@@ -194,18 +194,40 @@ internal class InsetsPaddingModifier(outer: Modifier, private val type: WindowIn
 /**
  * Pads [node] by the window's [type] insets at this point of the modifier order, and follows them
  * as they change (a layout-phase update of this node only).
+ *
+ * Each inset is padded once down a branch: what the node's ancestors and its earlier modifiers
+ * already pad by is left out, side by side (as Compose consumes insets). So
+ * `safeDrawingPadding().imePadding()` counts the keyboard once, and an `imePadding()` under a
+ * `navigationBarsPadding()` adds only how much taller the keyboard is than the navigation bar.
  */
 @PublishedApi
 internal fun applyInsetsPadding(node: LNode, env: UiEnv, type: WindowInsetsType) {
+    // Ancestors apply their modifiers before their children exist, so this is complete at mount.
+    var above = 0
+    var n: LNode? = node
+    while (n != null) {
+        above = above or n.paddedInsets
+        n = n.parent
+    }
+    node.paddedInsets = node.paddedInsets or type.mask
     val pad = node.addDynamicPadding()
     val insets = env.insets
+    val padded = WindowInsetsType(above)
+    fun sides(): Long =
+        if (above == 0) {
+            packSides(insets.left(type), insets.top(type), insets.right(type), insets.bottom(type))
+        } else {
+            packSides(
+                (insets.left(type) - insets.left(padded)).coerceAtLeast(0),
+                (insets.top(type) - insets.top(padded)).coerceAtLeast(0),
+                (insets.right(type) - insets.right(padded)).coerceAtLeast(0),
+                (insets.bottom(type) - insets.bottom(padded)).coerceAtLeast(0),
+            )
+        }
     // The current insets at mount, so the first layout is already right; then follow changes.
-    untrack {
-        pad.set(insets.left(type), insets.top(type), insets.right(type), insets.bottom(type))
-    }
-    renderEffect({
-        packSides(insets.left(type), insets.top(type), insets.right(type), insets.bottom(type))
-    }) { packed, _ ->
+    val initial = untrack { sides() }
+    pad.set(side(initial, 0), side(initial, 1), side(initial, 2), side(initial, 3))
+    renderEffect({ sides() }) { packed, _ ->
         pad.set(side(packed, 0), side(packed, 1), side(packed, 2), side(packed, 3))
     }
 }

@@ -352,8 +352,9 @@ class NodeLayoutTest {
             assertEquals(36, title.y)
             assertEquals(16, title.x)
 
-            // safeDrawingPadding (top 36, bottom 200) + imePadding (bottom 200) + height 50 = 486
-            assertEquals(36 + 200 + 200 + 50, imeBox.measuredHeight)
+            // safeDrawingPadding (top 36, bottom 200) + height 50; the imePadding after it adds
+            // nothing, since safe drawing already includes the keyboard (each inset padded once).
+            assertEquals(36 + 200 + 50, imeBox.measuredHeight)
             assertEquals(50, imeChild.measuredHeight)
             assertEquals(36, imeChild.y)
 
