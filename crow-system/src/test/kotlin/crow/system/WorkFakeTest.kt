@@ -5,7 +5,7 @@ import crow.signals.effect
 import crow.signals.flush
 import crow.signals.runWithOwner
 import crow.signals.subscriberCount
-import crow.ui.test.TestProcessHost
+import crow.runtime.TestProcessHost
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith

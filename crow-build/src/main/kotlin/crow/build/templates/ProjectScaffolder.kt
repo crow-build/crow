@@ -329,6 +329,7 @@ internal object ProjectScaffolder {
             """  // For `crow test`: plain JVM tests of state and logic (src/test/kotlin)."""
         )
         appendLine("""  "testDependencies": {""")
+        appendLine("""    "build.crow:crow-runtime-test": "bom",""")
         appendLine("""    "org.jetbrains.kotlin:kotlin-test-junit": "$KOTLIN_TEST_VERSION",""")
         appendLine("""  },""")
         appendLine("}")
@@ -381,6 +382,7 @@ internal object ProjectScaffolder {
         if (req.inject) appendLine(""""build.crow:crow-inject" = "bom"""")
         appendLine()
         appendLine("[testDependencies]")
+        appendLine(""""build.crow:crow-runtime-test" = "bom"""")
         appendLine(""""org.jetbrains.kotlin:kotlin-test-junit" = "$KOTLIN_TEST_VERSION"""")
     }
 

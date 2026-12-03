@@ -10,8 +10,8 @@ import crow.signals.signal
 import kotlin.time.Duration
 
 /**
- * Zero-UI, pure-JVM headless navigation flow testing harness (`:crow-ui-test`, NAVIGATION-MOTION.md
- * §6.5).
+ * Zero-UI, pure-JVM headless navigation flow testing harness (`:crow-runtime-test`,
+ * NAVIGATION-MOTION.md §6.5).
  *
  * Drives [BackStack], [PanelState], [TabSet], `Router`, [BackDispatcher] predictive-back
  * [BackEvent] sequences, [DisplayCorners], and full [simulateProcessDeath] save/dispose/restore

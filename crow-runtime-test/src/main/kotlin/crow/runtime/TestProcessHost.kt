@@ -1,8 +1,5 @@
-package crow.ui.test
+package crow.runtime
 
-import crow.runtime.MemoryPressure
-import crow.runtime.ProcessHost
-import crow.runtime.ProcessKey
 import crow.signals.Owner
 import crow.signals.Read
 import crow.signals.currentOwner
@@ -13,18 +10,19 @@ import crow.signals.onCleanup
 import crow.signals.runWithOwner
 
 /**
- * Deterministic, controllable [ProcessHost] for JVM headless tests (APP-PROCESS.md §7).
+ * Deterministic, controllable [ProcessHost] for pure-JVM and headless UI tests (APP-PROCESS.md §7).
  *
- * Pass an instance to [headless] (`headless(processHost = process) { ... }`) to test process-scoped
- * state survival across warm Activity recreation, app-wide foreground/background transitions,
- * process memory pressure, and fake capabilities installed via [put]. Always call [close] (or wrap
- * in `use { }`) when the test finishes so [owner] and any `AutoCloseable` capabilities are
- * disposed.
+ * Construct directly in plain-JVM unit tests (`TestProcessHost().use { process -> ... }`) or pass
+ * to `headless(processHost = process) { ... }` to test process-scoped state survival across warm
+ * Activity recreation, app-wide foreground/background transitions, process memory pressure, and
+ * fake capabilities installed via [put]. Always call [close] (or wrap in `use { }`) when the test
+ * finishes so [owner] and any `AutoCloseable` capabilities are disposed.
  *
  * @param isDebug Initial value of [ProcessHost.isDebug].
  * @param isMainProcess Initial value of [ProcessHost.isMainProcess].
  * @param processName Value of [ProcessHost.processName].
  * @param initialForeground Initial value of [ProcessHost.isForeground].
+ * @param dataDir Optional path returned by [ProcessHost.dataDir] for tests exercising persistence.
  */
 public class TestProcessHost(
     isDebug: Boolean = true,
@@ -49,13 +47,14 @@ public class TestProcessHost(
     override val isForeground: Read<Boolean>
         get() = foregroundSignal
 
-    override val owner: Owner = detachedRoot {
-        // detachedRoot always runs inside the newly created root Owner.
-        currentOwner()!!
-    }
-        .also {
-            it.coroutineScope // created eagerly, as AndroidProcessHost does (OWNER-SCOPE.md §3)
-        }
+    override val owner: Owner =
+        detachedRoot {
+                // detachedRoot always runs inside the newly created root Owner.
+                currentOwner()!!
+            }
+            .also {
+                it.coroutineScope // created eagerly, as AndroidProcessHost does (OWNER-SCOPE.md §3)
+            }
 
     /** Updates [isDebug] for subsequent process startup / feature checks. */
     public fun setDebug(debug: Boolean) {
@@ -80,16 +79,12 @@ public class TestProcessHost(
 
     /** Installs or replaces a test double under [key] before production code calls [getOrPut]. */
     public fun <T : Any> put(key: ProcessKey<T>, value: T) {
-        synchronized(lock) {
-            capabilities[key] = value
-        }
+        synchronized(lock) { capabilities[key] = value }
     }
 
     override fun onMemoryPressure(handler: (MemoryPressure) -> Unit): () -> Unit {
         synchronized(lock) { memoryListeners += handler }
-        val remove: () -> Unit = {
-            synchronized(lock) { memoryListeners.remove(handler) }
-        }
+        val remove: () -> Unit = { synchronized(lock) { memoryListeners.remove(handler) } }
         if (currentOwner() != null) onCleanup(remove)
         return remove
     }
@@ -112,9 +107,7 @@ public class TestProcessHost(
 
     @Suppress("UNCHECKED_CAST") // ProcessKey<T> binds the stored instance to T.
     override fun <T : Any> get(key: ProcessKey<T>): T? =
-        synchronized(lock) {
-            capabilities[key] as? T
-        }
+        synchronized(lock) { capabilities[key] as? T }
 
     /** Disposes [owner] (closing any `AutoCloseable` capabilities) and clears test state. */
     override fun close() {

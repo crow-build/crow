@@ -25,6 +25,7 @@ import crow.motion.Motion
 import crow.runtime.LayoutDirection
 import crow.runtime.LocalProcessHost
 import crow.runtime.ProcessHost
+import crow.runtime.TestAppHost
 import crow.runtime.Ui
 import crow.signals.Owner
 import crow.signals.Reactivity
@@ -309,7 +310,7 @@ internal constructor(
         resetShaderClock()
         resetAnimatableDriver()
 
-        appHost.attachSplashTimeoutScheduler { delayMillis, onTimeout ->
+        appHost.setSplashTimeoutScheduler { delayMillis, onTimeout ->
             val runnable =
                 object : Runnable {
                     override fun run() {

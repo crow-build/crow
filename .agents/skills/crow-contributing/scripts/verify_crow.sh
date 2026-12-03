@@ -60,7 +60,7 @@ case "$MODE" in
       exit 2
     fi
     case "$MODULE" in
-      crow-signals|crow-runtime|crow-image|crow-query|crow-state|crow-color|crow-schema|crow-motion|crow-inject|crow-router|crow-compiler|crow-live|crow-build)
+      crow-signals|crow-runtime|crow-runtime-test|crow-image|crow-query|crow-state|crow-color|crow-schema|crow-motion|crow-inject|crow-router|crow-compiler|crow-live|crow-build)
         TASK=":${MODULE}:test"
         ;;
       crow-store|crow-ui|crow-ui-test|crow-live-android|crow-guide|crow-media|crow-material3|crow-lens|crow-symbols)
@@ -84,6 +84,7 @@ case "$MODE" in
     gradle \
       :crow-signals:test \
       :crow-runtime:test \
+      :crow-runtime-test:test \
       :crow-router:test \
       :crow-image:test \
       :crow-query:test \

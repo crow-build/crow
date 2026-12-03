@@ -1,27 +1,15 @@
-package crow.ui.test
+package crow.runtime
 
-import crow.runtime.AppHost
-import crow.runtime.HostLifecycle
-import crow.runtime.LayoutDirection
-import crow.runtime.MemoryPressure
-import crow.runtime.PermissionStatus
-import crow.runtime.PipConfig
-import crow.runtime.ProcessHost
-import crow.runtime.ResolvedWindowState
-import crow.runtime.SystemConfig
-import crow.runtime.WindowController
-import crow.runtime.WindowStateModel
-import crow.runtime.reportPermissionResult
 import crow.signals.Read
 import crow.signals.currentOwner
 import crow.signals.externalSignal
 import crow.signals.onCleanup
 
 /**
- * Deterministic, controllable [AppHost] installed automatically by [headless] so JVM tests can
- * drive lifecycle transitions, memory pressure, live system configuration, deep links, runtime
- * permissions, and inspect resolved declarative window state with no Android device (APP-HOST.md
- * §7).
+ * Deterministic, controllable [AppHost] for pure-JVM and headless UI tests (installed automatically
+ * by `headless` in `:crow-ui-test`) so JVM tests can drive lifecycle transitions, memory pressure,
+ * live system configuration, deep links, runtime permissions, and inspect resolved declarative
+ * window state with no Android device (APP-HOST.md §7).
  *
  * @param initialDarkTheme Initial value for [SystemConfig.isDarkTheme].
  * @param initialFontScale Initial value for [SystemConfig.fontScale].
@@ -29,6 +17,10 @@ import crow.signals.onCleanup
  * @param initialLayoutDirection Initial value for [SystemConfig.layoutDirection].
  * @param initialReducedMotion Initial value for [SystemConfig.reducedMotion].
  * @param initialLocaleTag Initial value for [SystemConfig.localeTag].
+ * @param processHost Optional [ProcessHost] to receive forwarded permission prompt results via
+ *   [reportPermissionResult].
+ * @param splashTimeoutScheduler Optional timer scheduler driving `SplashHold(timeout = ...)`
+ *   timeouts (e.g. a virtual clock in plain-JVM tests).
  */
 public class TestAppHost(
     initialDarkTheme: Boolean = false,
@@ -37,6 +29,8 @@ public class TestAppHost(
     initialLayoutDirection: LayoutDirection = LayoutDirection.Ltr,
     initialReducedMotion: Boolean = false,
     initialLocaleTag: String = "en-US",
+    processHost: ProcessHost? = null,
+    splashTimeoutScheduler: ((delayMillis: Long, onTimeout: () -> Unit) -> () -> Unit)? = null,
 ) : AppHost {
     private val lifecycleSignal = externalSignal(HostLifecycle.Active)
     private val darkSignal = externalSignal(initialDarkTheme)
@@ -45,7 +39,7 @@ public class TestAppHost(
     private val layoutDirSignal = externalSignal(initialLayoutDirection)
     private val reducedMotionSignal = externalSignal(initialReducedMotion)
     private val localeSignal = externalSignal(initialLocaleTag)
-    private val displayCornersSignal = externalSignal(crow.runtime.DisplayCorners.Zero)
+    private val displayCornersSignal = externalSignal(DisplayCorners.Zero)
 
     private val deepLinkListeners = ArrayList<(String) -> Unit>()
     private val memoryListeners = ArrayList<(MemoryPressure) -> Unit>()
@@ -53,20 +47,23 @@ public class TestAppHost(
     private val permissions = LinkedHashMap<String, PermissionStatus>()
     private val permissionPromptResponses = LinkedHashMap<String, PermissionStatus>()
     private val pendingPermissionCallbacks = ArrayList<() -> Unit>()
-    private var attachedProcessHost: ProcessHost? = null
+    private var attachedProcessHost: ProcessHost? = processHost
     private var splashTimeoutScheduler: (delayMillis: Long, onTimeout: () -> Unit) -> () -> Unit =
-        { _, _ ->
-            {}
-        }
+        splashTimeoutScheduler ?: { _, _ -> {} }
 
-    internal fun attachProcessHost(host: ProcessHost?) {
+    /**
+     * Binds [host] so permission prompt results forward to [reportPermissionResult] on [host]. Pass
+     * `null` to detach.
+     */
+    public fun attachProcessHost(host: ProcessHost?) {
         attachedProcessHost = host
     }
 
-    internal fun attachSplashTimeoutScheduler(
+    /** Replaces the timer used by `SplashHold(timeout = ...)`, e.g. with a virtual clock. */
+    public fun setSplashTimeoutScheduler(
         scheduler: (delayMillis: Long, onTimeout: () -> Unit) -> () -> Unit
     ) {
-        splashTimeoutScheduler = scheduler
+        this.splashTimeoutScheduler = scheduler
     }
 
     /**
@@ -128,7 +125,7 @@ public class TestAppHost(
             override val localeTag: Read<String>
                 get() = localeSignal
 
-            override val displayCorners: Read<crow.runtime.DisplayCorners>
+            override val displayCorners: Read<DisplayCorners>
                 get() = displayCornersSignal
         }
 
@@ -188,7 +185,7 @@ public class TestAppHost(
     }
 
     /** Updates [SystemConfig.displayCorners] reactively. */
-    public fun setDisplayCorners(corners: crow.runtime.DisplayCorners) {
+    public fun setDisplayCorners(corners: DisplayCorners) {
         displayCornersSignal.value = corners
     }
 
