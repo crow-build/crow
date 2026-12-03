@@ -2,7 +2,7 @@
 name: crow-core
 description: >-
   Build reactive UI with Crow's K2-compiled zero-recomposition engine: @Ui, signals
-  (signal, val by { }, effect, reaction, saved), CR1001-CR1004 diagnostics, layouts
+  (signal, val by { }, effect, reaction, saved), CR1001-CR1005 diagnostics, layouts
   (Box, Row, Column, FlowRow, Layout, ScaffoldBase), Modifier, LazyColumn/LazyRow/
   LazyVerticalGrid (reverseLayout/scrollToEnd), HorizontalPager/VerticalPager,
   AnnotatedText/SelectableText, TextField, windowInsets()/IME, Image/imageResource,
@@ -70,6 +70,7 @@ Crow keeps Jetpack Compose's authoring feel (`@Ui`, `Column`, `Modifier.padding(
 | `CR1002` | Signal or `.value` written directly inside a `@Ui` body | Move the write into an `onClick`/event handler, `effect`, or `renderEffect`, or make it a `val x by { ... }` derived value |
 | `CR1003` | Class property or constructor param has a `@Ui` function type | Pass the `@Ui` lambda as a parameter to a `@Ui` function instead of storing it on a class |
 | `CR1004` | `return` in the middle of a reactive branch (e.g. inside a `for` loop) | Guards (`if (c) { ...; return }`) are fine and become if/else; otherwise move the rest into `else` or compute what to show first (`val x by { }`) |
+| `CR1005` | Reactive read passed directly to an `@Once` parameter (or `@Props`-carrier such as `Modifier`) of a `@Ui`/`@Props` call | Move the dynamic value into a live block (`style { background { ... } }` or `Modifier.background(...)`), branch outside the component (`if (...) A() else B()`), or wrap an intentional snapshot in `untrack { ... }` |
 
 ## Minimal App Entry Point (`build.crow.app`)
 

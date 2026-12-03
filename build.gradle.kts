@@ -30,6 +30,7 @@ val pureCoreModules =
     listOf(
         "crow-signals",
         "crow-runtime",
+        "crow-runtime-test",
         "crow-state",
         "crow-schema",
         "crow-inject",
@@ -177,6 +178,7 @@ val publishedModules =
         "crow-signals",
         "crow-compiler",
         "crow-runtime",
+        "crow-runtime-test",
         "crow-router",
         "crow-image",
         "crow-query",

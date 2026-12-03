@@ -43,6 +43,7 @@ kotlin {
 }
 
 dependencies {
+    api(project(":crow-runtime-test"))
     api(project(":crow-ui"))
     api("org.robolectric:robolectric:4.18.1")
     api("androidx.test:core:1.7.0")

@@ -1,6 +1,7 @@
-# Crow Headless Testing Harness (`crow-ui-test`) Reference
+# Crow Testing Harnesses (`crow-runtime-test` & `crow-ui-test`) Reference
 
-Package: `crow.ui.test` (module `:crow-ui-test`, exports `:crow-ui`, Robolectric, `androidx.test:core`).
+- **Pure-JVM harness (`:crow-runtime-test`, package `crow.runtime`):** `TestProcessHost`, `TestAppHost`, and `TestNavRuntime`. Zero Android/Robolectric dependency; runs directly under `crow test` (`"build.crow:crow-runtime-test": "bom"` in `testDependencies`).
+- **Headless UI harness (`:crow-ui-test`, package `crow.ui.test`):** `headless { }`, `HeadlessApp`, `Bounds`, `HeadlessSplash` (re-exports `:crow-runtime-test`, `:crow-ui`, Robolectric, `androidx.test:core`; deprecated `crow.ui.test.TestProcessHost`/`TestAppHost` aliases remain until `0.2.0`).
 
 ## Gradle & Robolectric Configuration
 
@@ -44,10 +45,10 @@ fun headless(
 | **Host Events** | `setLifecycle(HostLifecycle)`, `trimMemory(MemoryPressure)`, `setDarkTheme(Boolean)`, `setFontScale(Float)`, `setReducedMotion(Boolean)`, `openDeepLink(uri: String)`, `setPermission(permission, status, onPromptResult = status)` *(each runs `frame(0L)`)* |
 
 - **`Bounds(left, top, right, bottom)`** (in dp): `width`, `height`, `centerX`, `centerY`.
-- **`TestAppHost`:** Also exposes `setDensity(Float)`, `setLayoutDirection(crow.runtime.LayoutDirection)`, `setLocaleTag(String)`.
+- **`TestAppHost` (`package crow.runtime`, in `:crow-runtime-test`):** Also exposes `setDensity(Float)`, `setLayoutDirection(crow.runtime.LayoutDirection)`, `setLocaleTag(String)`, `attachProcessHost(ProcessHost?)`, and `setSplashTimeoutScheduler((Long, () -> Unit) -> () -> Unit)` (both also accepted as optional constructor parameters).
 - **RTL:** `import crow.runtime.LayoutDirection`; `headless(layoutDirection = LayoutDirection.Rtl) { }` mounts right-to-left; `app.setLayoutDirection(dir)` flips host and view together, live. `find()` bounds are layout bounds (no `graphicsLayer` translation): measure translated parts by pixels.
-- **`TestProcessHost : ProcessHost, AutoCloseable`:** `put(key, value)`, `setDebug(Boolean)`, `setMainProcess(Boolean)`, `setForeground(Boolean)`, `trimMemory(MemoryPressure)`, `close()`. Pass the same `TestProcessHost` to two sequential `headless(processHost = process)` sessions to verify warm Activity recreation preserves process-scoped state!
-- **`TestNavRuntime` (`package crow.runtime`, in `:crow-ui-test`):** Zero-UI pure-JVM navigation flow harness (no `@RunWith(RobolectricTestRunner::class)` needed). Drives `BackStack` (`mountNavHost`), `PanelState` (`mountPanelsHost`), `TabSet` (`mountTabSetHost`), `BackDispatcher` (`back()`, `scrubBack(...)`), `DisplayCorners`, and full `simulateProcessDeath { ... }` save/dispose/restore cycles via `TestNavRuntime().use { rt -> ... }`.
+- **`TestProcessHost : ProcessHost, AutoCloseable` (`package crow.runtime`, in `:crow-runtime-test`):** `put(key, value)`, `setDebug(Boolean)`, `setMainProcess(Boolean)`, `setForeground(Boolean)`, `trimMemory(MemoryPressure)`, `close()`. Works standalone in plain-JVM `crow test` suites (e.g. `createGraph<AppGraph>(TestProcessHost())`, `crow-system` fakes) or passed to two sequential `headless(processHost = process)` sessions to verify warm Activity recreation preserves process-scoped state!
+- **`TestNavRuntime` (`package crow.runtime`, in `:crow-runtime-test`):** Zero-UI pure-JVM navigation flow harness (runs directly under `crow test` without Robolectric). Drives `BackStack` (`mountNavHost`), `PanelState` (`mountPanelsHost`), `TabSet` (`mountTabSetHost`), `BackDispatcher` (`back()`, `scrubBack(...)`), `DisplayCorners`, and full `simulateProcessDeath { ... }` save/dispose/restore cycles via `TestNavRuntime().use { rt -> ... }`.
 
 ## Testing Process Death (`Bundle` Save & Restore)
 
@@ -72,7 +73,7 @@ For full `@CrowApp` Activity tests, use `Robolectric.buildActivity(MainActivity:
 
 - **DI fakes:** `createGraph<AppGraph> { replace<Api>(FakeApi()) }` (overrides `App`-scoped singletons cleanly).
 - **Store fakes:** `ReactiveStore(InMemoryStoreBackend())` (zero disk I/O, exposes `writeCount` and `snapshot()`).
-- **Query fakes:** Fresh `QueryClient()` per test (or fake `QueryClock` for deterministic `staleTime`/`gcTime`/retry tests).
+- **Query fakes:** `QueryClient(clock = TestQueryClock())` (`crow.query.TestQueryClock`, with `advanceBy(Duration)`, `advanceTo(Long)`, and `pendingCount`) for deterministic `staleTime`/`gcTime`/retry tests.
 - **Guide/Tour fakes:** `TipCenter(InMemoryTipStore(), quietWindowMs = 0L, maxTipsPerSession = 10)` and `TourController(..., dispatcher = Dispatchers.Unconfined)`.
 
 ## Software Canvas Limitations in Headless PNGs

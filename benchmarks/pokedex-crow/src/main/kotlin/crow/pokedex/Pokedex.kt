@@ -634,7 +634,8 @@ internal fun DetailsScreen(@Once route: Details, @Once model: DetailsModel) {
                 )
                 Text(
                     "#%03d".format(pokemon.id),
-                    style = TextStyle(fontSizeSp = 18f, color = White, fontWeight = FontWeight.Bold),
+                    style =
+                        TextStyle(fontSizeSp = 18f, color = White, fontWeight = FontWeight.Bold),
                 )
             }
             Box(
@@ -691,7 +692,7 @@ internal fun DetailsScreen(@Once route: Details, @Once model: DetailsModel) {
                     }
                 }
             ) {
-                DetailsInfo(model.details.value)
+                DetailsInfo(untrack { model.details.value })
             }
         }
     }

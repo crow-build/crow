@@ -144,4 +144,4 @@ NavHost(stack = stack, keepAlive = 2, hold = 150.milliseconds) { route ->
   ) { isExpanded = false }
   ```
   Automatically unregisters on owner cleanup and deactivates when the owner is dormant. Higher `BackLayer.order` always wins (`0L` base screen < `1L` modal route < overlay tiers).
-- **Headless navigation flow tests:** Use `crow.runtime.TestNavRuntime` from `:crow-ui-test` (`testImplementation(project(":crow-ui-test"))`) to drive `BackStack`, `PanelState`, `TabSet`, predictive `scrubBack(...)`, and `simulateProcessDeath { ... }` on the plain JVM without Robolectric.
+- **Headless navigation flow tests:** Use `crow.runtime.TestNavRuntime` from `:crow-runtime-test` (`"build.crow:crow-runtime-test": "bom"` in `testDependencies`, or `testImplementation(project(":crow-runtime-test"))`) to drive `BackStack`, `PanelState`, `TabSet`, predictive `scrubBack(...)`, and `simulateProcessDeath { ... }` on the plain JVM under `crow test` without Robolectric.

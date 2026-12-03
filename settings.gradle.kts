@@ -31,6 +31,8 @@ include(":crow-compiler")
 
 include(":crow-runtime")
 
+include(":crow-runtime-test")
+
 include(":crow-router")
 
 include(":crow-image")

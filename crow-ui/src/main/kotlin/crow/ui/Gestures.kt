@@ -197,6 +197,7 @@ internal class DraggableModifier(
     private val onDragStarted: ((startedPosition: Offset) -> Unit)?,
     private val onDragStopped: ((velocity: Float) -> Unit)?,
     private val startDragImmediately: Boolean = false,
+    private val enabledProvider: (() -> Boolean)? = null,
 ) : Modifier(outer) {
     override fun applySelf(node: LNode, env: UiEnv) {
         node.setDragHandler(
@@ -210,6 +211,7 @@ internal class DraggableModifier(
                     reverseDirection = reverseDirection,
                     interaction = interaction,
                     startImmediately = startDragImmediately,
+                    enabledProvider = enabledProvider,
                 ),
         )
     }
@@ -261,6 +263,25 @@ public fun Modifier.draggable(
         onDragStarted = onDragStarted,
         onDragStopped = onDragStopped,
         startDragImmediately = startDragImmediately,
+    )
+
+internal fun Modifier.draggableDynamic(
+    state: DraggableState,
+    orientation: Orientation,
+    enabled: () -> Boolean,
+    onDragStarted: ((startedPosition: Offset) -> Unit)? = null,
+    onDragStopped: ((velocity: Float) -> Unit)? = null,
+): Modifier =
+    DraggableModifier(
+        outer = this,
+        state = state,
+        orientation = orientation,
+        enabled = true,
+        reverseDirection = false,
+        interaction = null,
+        onDragStarted = onDragStarted,
+        onDragStopped = onDragStopped,
+        enabledProvider = enabled,
     )
 
 // --- 2D Single-Finger Draggable -------------------------------------------------------------

@@ -47,6 +47,7 @@ EXPECTED_ABI_SYMBOLS = [
     ("crow-runtime", "TextState"),
     ("crow-query", "QueryClient"),
     ("crow-query", "InfiniteQuery"),
+    ("crow-query", "TestQueryClock"),
     ("crow-store", "ReactiveStore"),
     ("crow-store", "StoreCollection"),
     ("crow-store", "StoreIndex"),
@@ -111,9 +112,10 @@ EXPECTED_ABI_SYMBOLS = [
     ("crow-ui", "BalloonBase"),
     ("crow-ui", "SpotlightScrim"),
     ("crow-ui", "ScaffoldBase"),
+    ("crow-runtime-test", "TestProcessHost"),
+    ("crow-runtime-test", "TestAppHost"),
+    ("crow-runtime-test", "TestNavRuntime"),
     ("crow-ui-test", "HeadlessApp"),
-    ("crow-ui-test", "TestProcessHost"),
-    ("crow-ui-test", "TestNavRuntime"),
     ("crow-material3", "NavigationSuiteScaffold"),
     ("crow-material3", "ColorScheme"),
     ("crow-lens", "LensTheme"),
@@ -617,15 +619,15 @@ def validate() -> int:
     else:
         print(f"  [OK] All {len(EXPECTED_ABI_SYMBOLS)} key API symbols verified against */api/*.api dumps")
 
-    # Verify CR1001-CR1004 and CR2001-CR2007 in crow-compiler
+    # Verify CR1001-CR1005 and CR2001-CR2007 in crow-compiler
     compiler_src = "\n".join(
         p.read_text(encoding="utf-8")
         for p in (REPO_ROOT / "crow-compiler" / "src").rglob("*.kt")
     )
-    for code in ("CR1001", "CR1002", "CR1003", "CR1004", "CR2001", "CR2002", "CR2003", "CR2004", "CR2005", "CR2006", "CR2007"):
+    for code in ("CR1001", "CR1002", "CR1003", "CR1004", "CR1005", "CR2001", "CR2002", "CR2003", "CR2004", "CR2005", "CR2006", "CR2007"):
         if code not in compiler_src:
             errors.append(f"Compiler diagnostic {code} not found in crow-compiler/src")
-    print("  [OK] Compiler diagnostics CR1001-CR1004 and CR2001-CR2007 verified in crow-compiler")
+    print("  [OK] Compiler diagnostics CR1001-CR1005 and CR2001-CR2007 verified in crow-compiler")
 
     fix_sigs = "--fix-signatures" in sys.argv or "--fix-lens-signatures" in sys.argv
     check_lens_signatures(errors, fix=fix_sigs)

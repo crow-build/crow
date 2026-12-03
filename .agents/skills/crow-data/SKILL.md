@@ -4,7 +4,7 @@ description: >-
   Manage async data, server caching, local reactive persistence, schema validation,
   reactive forms, saved state, and dependency injection in Crow: resource, Loading,
   Errored, action, optimistic, until, crow-query (query, infiniteQuery, QueryClient,
-  prefetch, invalidation), crow-store (ReactiveStore, StoreCodec, StoreCollection,
+  TestQueryClock, prefetch, invalidation), crow-store (ReactiveStore, StoreCodec, StoreCollection,
   StoreIndex, FileStoreBackend WAL/ACID, StoreMigration), crow-schema (Zod-style
   Schemas, FormState, FieldState, JSON Schema), crow-inject (@AppGraph, @Inject,
   @Scoped, @Provides, @ContributesBinding, @KeyedScope, @ScopeKey, @InScope,

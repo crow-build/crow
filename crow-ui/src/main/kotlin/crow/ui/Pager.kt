@@ -750,10 +750,10 @@ private fun PagerCore(
         modifier
             .clip(RectangleShape)
             .nestedScroll(nestedScrollConnection)
-            .draggable(
+            .draggableDynamic(
                 state = dragState,
                 orientation = orientation,
-                enabled = userScrollEnabled,
+                enabled = { userScrollEnabled },
                 onDragStarted = {
                     pagerDraggingOwn = true
                     state.onDragStart()

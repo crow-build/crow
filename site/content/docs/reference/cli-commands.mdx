@@ -85,7 +85,7 @@ crow run [options] [-- <extra-args...>]
 
 ### `crow dev`
 
-Build, install, and launch the app, then watch Kotlin sources and push state-preserving delta-DEX hot reloads until Ctrl-C.
+Build, install, and launch the app, then watch Kotlin sources and push state-preserving delta-DEX hot reloads until Ctrl-C. Runtime-affecting edits to `crow.jsonc`, `crow.toml`, or `crow.lock` (such as dependencies, Android permissions, `symbols.keep`, `routes.*`, `sourceRoots.main`, or `android.applicationId`) automatically trigger a rebuild, reinstall, and restart (re-forwarding `adb` and refreshing watched roots when needed) while ignoring comments, `$schema`, `testDependencies`, release-only fields, and `android-test` lock variants. Broken manifests or failed builds report errors without exiting `crow dev`.
 
 ```text
 crow dev [options]

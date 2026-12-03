@@ -59,6 +59,7 @@ public final class crow/compiler/fir/CrowErrors : org/jetbrains/kotlin/diagnosti
 	public final fun getCR1002_WRITE_IN_UI_BODY ()Lorg/jetbrains/kotlin/diagnostics/KtDiagnosticFactory1;
 	public final fun getCR1003_UI_LAMBDA_IN_FIELD ()Lorg/jetbrains/kotlin/diagnostics/KtDiagnosticFactory1;
 	public final fun getCR1004_RETURN_IN_REACTIVE_BRANCH ()Lorg/jetbrains/kotlin/diagnostics/KtDiagnosticFactory1;
+	public final fun getCR1005_REACTIVE_READ_IN_ONCE_ARG ()Lorg/jetbrains/kotlin/diagnostics/KtDiagnosticFactory2;
 	public fun getRendererFactory ()Lorg/jetbrains/kotlin/diagnostics/rendering/BaseDiagnosticRendererFactory;
 }
 

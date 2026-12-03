@@ -3,14 +3,14 @@ title: "The compiler and its diagnostics"
 description: "What crow-compiler lowers at K2 IR time and how compile-time diagnostics catch reactivity and DI mistakes early."
 ---
 
-By the end of this page, you will know what `crow-compiler` checks during K2 frontend analysis (FIR), what it lowers during K2 IR generation, and how to fix every reactivity diagnostic (`CR1001`–`CR1004`).
+By the end of this page, you will know what `crow-compiler` checks during K2 frontend analysis (FIR), what it lowers during K2 IR generation, and how to fix every reactivity diagnostic (`CR1001`–`CR1005`).
 
 Crow's K2 compiler plugin (`build.crow:crow-compiler`) runs automatically in `crow build` / `crow dev` / `crow test` and in Gradle projects configured with `build.crow.app`. It has two jobs:
 
-1. **Catch reactivity and dependency-injection mistakes at compile time** (`CR1001`–`CR1004` and `CR2001`–`CR2007`) instead of letting them freeze silently or crash at runtime.
+1. **Catch reactivity and dependency-injection mistakes at compile time** (`CR1001`–`CR1005` and `CR2001`–`CR2007`) instead of letting them freeze silently or crash at runtime.
 2. **Lower readable Kotlin into low-allocation reactive bytecode** without changing how you write `@Ui` code.
 
-## Compile-time reactivity diagnostics (`CR1001`–`CR1004`)
+## Compile-time reactivity diagnostics (`CR1001`–`CR1005`)
 
 Crow's frontend checkers (`CrowFirCheckers`) inspect `@Ui` functions and class declarations before bytecode is emitted.
 
@@ -129,6 +129,10 @@ fun TabFrame(@Once spec: TabSpec, content: @Ui () -> Unit) {
 ### `CR1004`
 
 **Cause:** A `return` sits in the middle of a branch whose condition is reactive, for example inside a `for` loop. Guard clauses are fine: `if (cond) { ...; return }` becomes `if`/`else` with the rest of the body in the other branch. A return from the middle of a branch can't be rewritten that way, because the branch's body is compiled into a lambda that mounts and unmounts on its own. See the [reference](/docs/reference/diagnostics#cr1004) for an example and the fix.
+
+### `CR1005`
+
+**Cause:** A bare reactive read is passed directly to an `@Once` parameter (or a `@Props`-carrier parameter such as `Modifier`) of a `@Ui` or `@Props` call — for example, `Button(style = if (selected) SelectedStyle else IdleStyle)` or `Box(if (selected) Modifier.padding(8.dp) else Modifier.padding(4.dp))`. Because `@Once` parameters are evaluated once at mount, the argument would silently freeze. Move the reactive value into a live block (`style { background { ... } }` or `Modifier.background(...)`), branch outside the component (`if (selected) A() else B()`), or wrap an intentional mount-time read in `untrack { ... }`. See the [reference](/docs/reference/diagnostics#cr1005) for an example and the fix.
 
 ## Dependency-injection diagnostics (`CR2001`–`CR2007`)
 

@@ -1188,6 +1188,7 @@ where
                             .str_field("message", line)
                             .build()
                     }
+                    RpcEvent::LiveEvent(payload) => payload,
                 };
                 let _ = writeln!(out, "{}", evt.to_json_string());
                 let _ = out.flush();
@@ -1211,6 +1212,7 @@ where
             RpcEvent::Stderr(line) => {
                 steps.write_stderr_line(&line);
             }
+            RpcEvent::LiveEvent(_) => {}
         }
     });
     steps.finish();

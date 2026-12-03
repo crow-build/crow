@@ -52,7 +52,7 @@ internal fun OwnedCard(
 
 @Ui
 internal fun OwnedButton(
-    @Once label: String,
+    label: String,
     accent: Int,
     dark: Boolean,
     @Once onClick: () -> Unit,

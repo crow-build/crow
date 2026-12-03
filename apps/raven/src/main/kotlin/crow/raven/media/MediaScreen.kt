@@ -98,7 +98,7 @@ internal fun MediaScreen(
  * glyph.
  */
 @Ui
-private fun MediaTile(item: MediaItem, @Once onClick: () -> Unit) {
+private fun MediaTile(@Once item: MediaItem, @Once onClick: () -> Unit) {
     Box(
         Modifier.fillMaxWidth()
             .aspectRatio(1f)

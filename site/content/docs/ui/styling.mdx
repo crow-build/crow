@@ -17,6 +17,7 @@ A [`Style`](/api/crow-ui/crow.style/-style/index.html) describes how a node look
   - **Content cascade:** `contentColor` and `textStyle` are read by unstyled components (`ButtonBase`, `ToggleBase`, …) and cascaded to children via `LocalContentColor` and `LocalTextStyle`. `textStyle(...)` is only allowed in the base block—calling it inside a state block throws `IllegalArgumentException`.
 
 ```kotlin title="ActionStyles.kt"
+import crow.runtime.Once // hide
 import crow.runtime.Ui // hide
 import crow.signals.Read // hide
 import crow.style.* // hide
@@ -44,7 +45,7 @@ val CompactSize = style {
 }
 
 @Ui
-fun SaveButton(palette: BrandPalette, onSave: () -> Unit) {
+fun SaveButton(@Once palette: BrandPalette, @Once onSave: () -> Unit) {
     ButtonBase(
         onClick = onSave,
         style = primaryButtonStyle(palette) + CompactSize,

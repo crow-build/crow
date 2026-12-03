@@ -930,7 +930,7 @@ public open class LNode(@JvmField public val kind: Int) : IntBindable {
     /** Returns the enabled drag gesture handler on this node for [horizontal], or null. */
     internal fun dragHandlerFor(horizontal: Boolean): DragHandler? {
         val h = if (horizontal) ext?.horizontalDrag else ext?.verticalDrag
-        return if (h != null && h.enabled) h else null
+        return if (h != null && h.isEnabled) h else null
     }
 
     /** Attaches a free 2D single-finger drag handler on this node (`Modifier.draggable2D`). */
@@ -5669,11 +5669,19 @@ internal class DragHandler(
     /** `Modifier.draggable(startDragImmediately = true)`: the drag starts at the touch down. */
     val startImmediately: Boolean = false,
     /**
+     * Optional dynamic enablement predicate (e.g. `Pager`'s live `userScrollEnabled` prop),
+     * evaluated untracked on gesture hit-test.
+     */
+    val enabledProvider: (() -> Boolean)? = null,
+    /**
      * Mounting owner captured so drag callbacks resolve contexts such as `router()` or theme
      * locals.
      */
     val owner: crow.signals.Owner? = crow.signals.currentOwner(),
 ) {
+    val isEnabled: Boolean
+        get() = enabledProvider?.let { crow.signals.untrack(it) } ?: enabled
+
     inline fun <R> invoke(crossinline block: () -> R): R {
         val o = owner
         return if (o != null && !o.isDisposed) {

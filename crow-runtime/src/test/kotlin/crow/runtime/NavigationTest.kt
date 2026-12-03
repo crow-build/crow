@@ -114,7 +114,7 @@ private class CounterBox {
 
 @Ui
 private fun App(
-    stack: BackStack<Dest>,
+    @Once stack: BackStack<Dest>,
     journal: Journal,
     counters: CounterBox,
     @Once keepAlive: Int,
