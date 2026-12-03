@@ -202,6 +202,9 @@ public class FileAgentInbox(
             check(!closed) { "FileAgentInbox is closed" }
             val seq = cachedLastSeq + 1L
             val payload = encodeInboxEvent(event).toByteArray(Charsets.UTF_8)
+            require(payload.size <= MAX_RECORD_BYTES) {
+                "InboxEvent payload exceeds max record size (${payload.size} > $MAX_RECORD_BYTES)"
+            }
             val crc = FileAgentEventLog.computeCrc32(seq, payload)
             val frame = ByteBuffer.allocate(RECORD_HEADER_SIZE + payload.size)
             frame.putLong(seq)

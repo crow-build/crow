@@ -18,6 +18,7 @@ public object AndroidTreeInspector {
         if (root == null) return "<empty>"
         val sb = StringBuilder()
         fun walk(node: LNode, depth: Int, inSecret: Boolean) {
+            if (node.isHiddenFromAgent()) return
             val secret = inSecret || node.isSecretField()
             repeat(depth) { sb.append("  ") }
             sb.append(kindName(node.kind))
@@ -64,6 +65,7 @@ public object AndroidTreeInspector {
         }
 
         fun subtreeMatches(node: LNode, inSecret: Boolean = false): Boolean {
+            if (node.isHiddenFromAgent()) return false
             val secret = inSecret || node.isSecretField()
             if (matchesSelf(node, secret)) return true
             for (i in 0 until node.childCount) {
@@ -76,6 +78,7 @@ public object AndroidTreeInspector {
         val sb = StringBuilder(512)
 
         fun writeNode(node: LNode, path: String, inSecret: Boolean) {
+            if (node.isHiddenFromAgent()) return
             val secret = inSecret || node.isSecretField()
             count++
             node.positionInRoot(pos)
@@ -112,6 +115,7 @@ public object AndroidTreeInspector {
             var emitted = 0
             for (i in 0 until node.childCount) {
                 val child = node.child(i)
+                if (child.isHiddenFromAgent()) continue
                 if (query != null && !subtreeMatches(child, secret)) continue
                 if (emitted > 0) sb.append(',')
                 writeNode(child, "$path/$i", secret)
@@ -120,6 +124,10 @@ public object AndroidTreeInspector {
             sb.append("]}")
         }
 
+        if (root.isHiddenFromAgent()) {
+            return if (query != null) "{\"root\":null,\"nodeCount\":0,\"filter\":${quoteJson(query)}}"
+            else "{\"root\":null,\"nodeCount\":0}"
+        }
         if (query != null && !subtreeMatches(root)) {
             return "{\"root\":null,\"nodeCount\":0,\"filter\":${quoteJson(query)}}"
         }
@@ -388,25 +396,30 @@ public object AndroidTreeInspector {
                     }
                     cur = cur.child(idx)
                 }
-                if (valid && !cur.isHidden && !cur.isDormant && !cur.isInert) return cur
+                if (valid && !cur.isHidden && !cur.isDormant && !cur.isInert && !cur.isHiddenFromAgent()) return cur
             }
         }
         if (textQuery != null) {
             val q = textQuery.lowercase()
-            fun findText(node: LNode): LNode? {
-                if (node.isHidden || node.isDormant || node.isInert) return null
-                if (node is TextNode && node.text.toString().lowercase().contains(q)) return node
-                if (node is TextFieldNode && (node.state?.text ?: "").lowercase().contains(q))
-                    return node
+            fun findText(node: LNode, inSecret: Boolean): LNode? {
+                if (node.isHidden || node.isDormant || node.isInert || node.isHiddenFromAgent()) return null
+                val secret = inSecret || node.isSecretField()
+                // Never match text or editable value inside password or agentSecret() subtrees
+                // so crow_act cannot brute-force secrets via substring queries.
+                if (!secret) {
+                    if (node is TextNode && node.text.toString().lowercase().contains(q)) return node
+                    if (node is TextFieldNode && (node.state?.text ?: "").lowercase().contains(q))
+                        return node
+                }
                 if (node.contentDescription?.lowercase()?.contains(q) == true) return node
                 for (i in 0 until node.childCount) {
-                    findText(node.child(i))?.let {
+                    findText(node.child(i), secret)?.let {
                         return it
                     }
                 }
                 return null
             }
-            return findText(root)
+            return findText(root, inSecret = false)
         }
         return null
     }
@@ -471,8 +484,13 @@ internal fun quoteJson(text: String): String =
     }
 
 /**
- * A password field, as TalkBack judges it: its text, and its display text, never leave the device.
+ * A password field or node inside an `agentSecret()` subtree: its text never leaves the device and
+ * can never be probed via substring filters or `crow_act` text resolution.
  */
-private fun LNode.isSecretField(): Boolean = this is TextFieldNode && isPassword
+@OptIn(crow.ui.CrowSemanticsSpi::class)
+private fun LNode.isSecretField(): Boolean = isInSecretSubtree()
+
+@OptIn(crow.ui.CrowSemanticsSpi::class)
+private fun LNode.isHiddenFromAgent(): Boolean = isInHiddenSubtree()
 
 private const val REDACTED = "[redacted]"

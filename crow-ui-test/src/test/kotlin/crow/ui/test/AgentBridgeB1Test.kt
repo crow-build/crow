@@ -634,4 +634,66 @@ class AgentBridgeB1Test {
             assertNull(p2.more)
         }
     }
+
+    @Test
+    fun selectOnConfirmMarkedItemEnforcesPolicyAndPreResolutionSetTextIsRedacted() {
+        var deletedTab = false
+        val audit = ArrayList<AgentStepRecord>()
+        var showSecret by signal(true)
+
+        headless {
+            installAgentBridge(AgentPolicy(onStep = { audit += it }))
+            Column(Modifier.fillMaxSize()) {
+                Row(
+                    Modifier.semantics {
+                        role = Role.TabList
+                        contentDescription = "DangerTabs"
+                    }
+                ) {
+                    Box(
+                        Modifier.clickable { }
+                            .semantics {
+                                role = Role.Tab
+                                selected = true
+                            }
+                    ) { Text("Safe") }
+                    Box(
+                        Modifier.clickable { deletedTab = true }
+                            .semantics {
+                                role = Role.Tab
+                                selected = false
+                                agentConfirm("Wipes all data")
+                            }
+                    ) { Text("Wipe") }
+                }
+                if (showSecret) {
+                    TextField(
+                        state = TextState(""),
+                        keyboardOptions = KeyboardOptions(type = KeyboardType.Password),
+                        modifier = Modifier.fillMaxWidth().height(40.dp).semantics { label = "Secret" },
+                    )
+                }
+            }
+        }.use { app ->
+            val agent = app.agent()
+            val secretRef = agent.snapshot().components.first { it.label == "Secret" }.ref
+
+            // Select on a tab marked agentConfirm MUST fail closed without allow (no bypass!)
+            val res = agent.act(AgentStep("DangerTabs", AgentAction.Select("Wipe")))
+            assertFalse(res.ok)
+            assertTrue(
+                res.error?.message?.contains("Needs a person: \"Wipes all data\"") == true,
+                "Expected confirm refusal, got: ${res.error?.message}",
+            )
+            assertFalse(deletedTab)
+
+            // Pre-resolution SetText failure (departed password ref) MUST redact SetText in audit!
+            showSecret = false
+            app.frame()
+            val failedSet = agent.act(AgentStep(secretRef, AgentAction.SetText("my-leaked-password")))
+            assertFalse(failedSet.ok)
+            val audited = audit.last().step.action as AgentAction.SetText
+            assertEquals(REDACTED_TEXT, audited.text)
+        }
+    }
 }

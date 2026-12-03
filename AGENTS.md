@@ -47,8 +47,8 @@ cd ../Crow-<task>
      :crow-signals:test :crow-runtime:test :crow-router:test :crow-image:test \
      :crow-query:test :crow-store:testReleaseUnitTest :crow-state:test :crow-color:test \
      :crow-schema:test :crow-inject:test :crow-motion:test :crow-compiler:test \
-     :crow-live:test :crow-build:test \
-     :crow-ui:testReleaseUnitTest :crow-ui-test:testReleaseUnitTest \
+     :crow-agent:test :crow-live:test :crow-build:test \
+     :crow-ui:testReleaseUnitTest :crow-agent-bridge:testReleaseUnitTest :crow-ui-test:testReleaseUnitTest \
      :crow-live-android:testReleaseUnitTest :crow-guide:testReleaseUnitTest \
      :crow-media:testReleaseUnitTest :crow-material3:testReleaseUnitTest \
      :crow-lens:testReleaseUnitTest :crow-symbols:testReleaseUnitTest :crow-system:testReleaseUnitTest \

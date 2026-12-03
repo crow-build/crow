@@ -743,15 +743,15 @@ private class BoundedInputStream(
     private val delegate: InputStream,
     private val limit: Int,
 ) : InputStream() {
-    private var readSoFar: Int = 0
+    private var readSoFar: Long = 0L
 
-    fun remaining(): Int = (limit - readSoFar).coerceAtLeast(0)
+    fun remaining(): Int = (limit.toLong() - readSoFar).coerceAtLeast(0L).toInt()
 
     override fun read(): Int {
         val b = delegate.read()
         if (b >= 0) {
             readSoFar++
-            if (readSoFar > limit) {
+            if (readSoFar > limit.toLong()) {
                 throw StoreArchiveException("Archive exceeds maximum permitted size of $limit bytes")
             }
         }
@@ -762,8 +762,8 @@ private class BoundedInputStream(
         if (len == 0) return 0
         val n = delegate.read(b, off, len)
         if (n > 0) {
-            readSoFar += n
-            if (readSoFar > limit) {
+            readSoFar += n.toLong()
+            if (readSoFar > limit.toLong()) {
                 throw StoreArchiveException("Archive exceeds maximum permitted size of $limit bytes")
             }
         }

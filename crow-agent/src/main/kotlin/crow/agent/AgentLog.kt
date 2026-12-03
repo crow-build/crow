@@ -371,7 +371,11 @@ internal object AgentJsonCodec {
             model = o.reqString("model"),
             destination = o.reqString("destination"),
             requestPayloadRedacted = o.reqString("requestPayloadRedacted"),
-            substitutedSecrets = o.reqArray("substitutedSecrets").map { (it as JsonValue.Str).value },
+            substitutedSecrets =
+                o.reqArray("substitutedSecrets").map { elem ->
+                    (elem as? JsonValue.Str)?.value
+                        ?: throw IllegalStateException("Expected string in substitutedSecrets")
+                },
             timestampMillis = o.reqLong("timestampMillis"),
         )
 
@@ -499,7 +503,13 @@ internal object AgentJsonCodec {
                     runId = o.reqString("runId"),
                     text = o.reqString("text"),
                     reasoning = o.optString("reasoning") ?: "",
-                    toolCalls = o.reqArray("toolCalls").map { decodeToolCall(it as JsonValue.Obj) },
+                    toolCalls =
+                        o.reqArray("toolCalls").map { elem ->
+                            val tcObj =
+                                elem as? JsonValue.Obj
+                                    ?: throw IllegalStateException("Expected object in toolCalls")
+                            decodeToolCall(tcObj)
+                        },
                     timestampMillis = ts,
                 )
             "tool_call_requested" ->
@@ -548,7 +558,11 @@ internal object AgentJsonCodec {
             "run_started" ->
                 AgentEvent.RunStarted(
                     runId = o.reqString("runId"),
-                    inboxSeqs = o.reqArray("inboxSeqs").map { (it as JsonValue.Number).asLongOrNull()!! },
+                    inboxSeqs =
+                        o.reqArray("inboxSeqs").map { elem ->
+                            (elem as? JsonValue.Number)?.asLongOrNull()
+                                ?: throw IllegalStateException("Expected long in inboxSeqs")
+                        },
                     timestampMillis = ts,
                 )
             "run_paused" ->

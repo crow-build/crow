@@ -101,9 +101,11 @@ jobs:
             :crow-inject:test \
             :crow-motion:test \
             :crow-compiler:test \
+            :crow-agent:test \
             :crow-live:test \
             :crow-build:test \
             :crow-ui:testReleaseUnitTest \
+            :crow-agent-bridge:testReleaseUnitTest \
             :crow-ui-test:testReleaseUnitTest \
             :crow-live-android:testReleaseUnitTest \
             :crow-guide:testReleaseUnitTest \

@@ -596,6 +596,20 @@ public open class LNode(@JvmField public val kind: Int) : IntBindable {
         return false
     }
 
+    /**
+     * `true` when this node or any ancestor is marked `agentHidden()`. Used by dev tools and the
+     * agent bridge to hide sensitive subtrees from agent inspection and text matching.
+     */
+    @crow.ui.CrowSemanticsSpi
+    public fun isInHiddenSubtree(): Boolean {
+        var cur: LNode? = this
+        while (cur != null) {
+            if (cur.isAgentHidden) return true
+            cur = cur.parent
+        }
+        return false
+    }
+
     internal var pagerCount: Int
         get() = ext?.pagerCount ?: -1
         set(value) {
