@@ -336,6 +336,7 @@ internal fun DesignStudio() {
                                 variant = ButtonVariant.GlassProminent,
                                 modifier = Modifier.fillMaxWidth(),
                             ) {
+                                Icon(Symbols.Rounded.Star, size = 18.dp, contentDescription = null)
                                 Text("Action (${demoClicks.value})")
                             }
                             Row(
@@ -427,6 +428,7 @@ internal fun DesignStudio() {
                                     demoClicks.value += 1
                                 }
                             ) {
+                                Icon(Symbols.Rounded.Star, size = 18.dp, contentDescription = null)
                                 Text("Material Action (${demoClicks.value})")
                             }
                         }
