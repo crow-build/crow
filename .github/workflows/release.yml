@@ -502,7 +502,7 @@ jobs:
                   prev = ""
               log_range = f"{prev}..HEAD" if prev else "-n 20"
               commits = subprocess.check_output(["git", "log", "--oneline", *log_range.split()], text=True).strip()
-              print(f"Pre-release `{version}` (install with `curl -fsSL https://preview.crow.build/install.sh | CROW_VERSION={version} sh`; libraries are on `https://maven.crow.build`, not Maven Central).\n")
+              print(f"Pre-release `{version}` (install with `curl -fsSL https://rc.crow.build/install.sh | CROW_VERSION={version} sh`; libraries are on `https://maven.crow.build`, not Maven Central).\n")
               if body:
                   print(f"### {base_ver} Changelog\n\n{body}\n")
               if commits:
@@ -722,7 +722,7 @@ jobs:
           VERSION: ${{ needs.verify.outputs.version }}
         run: |
           # shellcheck disable=SC2016 # The backticks are Markdown, not command substitution.
-          printf 'Pre-release `%s` (install with `curl -fsSL https://preview.crow.build/install.sh | CROW_VERSION=%s sh`; libraries are on `https://maven.crow.build`, not Maven Central).\n' \
+          printf 'Pre-release `%s` (install with `curl -fsSL https://rc.crow.build/install.sh | CROW_VERSION=%s sh`; libraries are on `https://maven.crow.build`, not Maven Central).\n' \
             "$VERSION" "$VERSION" > release-notes.md
           gh release create "${{ needs.verify.outputs.tag }}" release-assets/* \
             --draft \
@@ -759,7 +759,7 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: gh release edit "${{ needs.verify.outputs.tag }}" --draft=false --prerelease --latest=false
 
-      - name: Build and deploy preview.crow.build
+      - name: Build and deploy rc.crow.build
         run: gradle :dokkaGenerate
 
       - name: Setup Node
@@ -769,17 +769,18 @@ jobs:
           cache: npm
           cache-dependency-path: site/package-lock.json
 
-      - name: Deploy preview site
+      - name: Deploy rc site
         working-directory: site
         env:
-          SITE_URL: https://preview.crow.build
+          SITE_URL: https://rc.crow.build
           DOKKA_REQUIRED: '1'
+          CROW_SITE_VERSION: ${{ needs.verify.outputs.version }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
         run: |
           npm ci
           npm run build
-          npx wrangler deploy -c wrangler.jsonc --env preview
+          npx wrangler deploy -c wrangler.jsonc --env rc
 
   publish-stable:
     name: Publish Stable to Central, undraft latest release, deploy crow.build
@@ -845,6 +846,7 @@ jobs:
         env:
           SITE_URL: https://crow.build
           DOKKA_REQUIRED: '1'
+          CROW_SITE_VERSION: ${{ needs.verify.outputs.version }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
         run: |
@@ -917,13 +919,14 @@ jobs:
         working-directory: site
         env:
           DOKKA_REQUIRED: '1'
+          CROW_SITE_VERSION: ${{ needs.verify.outputs.version }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
         run: |
           npm ci
           if [[ "${{ needs.verify.outputs.resume_channel }}" == "rc" ]]; then
-            SITE_URL=https://preview.crow.build npm run build
-            npx wrangler deploy -c wrangler.jsonc --env preview
+            SITE_URL=https://rc.crow.build npm run build
+            npx wrangler deploy -c wrangler.jsonc --env rc
           else
             SITE_URL=https://crow.build npm run build
             npx wrangler deploy -c wrangler.jsonc --env production
