@@ -212,7 +212,7 @@ class LoadingRetryTest {
                 {
                     Loading(fallback = { Label("loading") }) {
                         Label("before")
-                        Eager(r.value)
+                        Eager(crow.signals.untrack { r.value })
                     }
                 },
                 ui,
@@ -241,7 +241,7 @@ class LoadingRetryTest {
                             loads++
                             data.await()
                         }
-                        Eager(r.value)
+                        Eager(crow.signals.untrack { r.value })
                     }
                 },
                 ui,

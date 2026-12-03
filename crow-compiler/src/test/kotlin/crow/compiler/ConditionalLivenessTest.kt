@@ -123,7 +123,7 @@ class ConditionalLivenessTest {
                                 Col {
                                     Col {
                                         repeat(rows) { i ->
-                                            Row(title = "Item ${'$'}iteration-${'$'}i", initialCount = iteration * 100_000 + i, avatar = Avatars[i % Avatars.size])
+                                            Row(title = "Item ${'$'}iteration-${'$'}i", initialCount = untrack { iteration } * 100_000 + i, avatar = Avatars[i % Avatars.size])
                                         }
                                     }
                                 }

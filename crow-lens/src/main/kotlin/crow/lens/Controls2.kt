@@ -433,7 +433,7 @@ public fun Stepper(
         description: String,
         delta: Int,
         halfEnabled: Boolean,
-        interaction: Interaction,
+        @Once interaction: Interaction,
     ) {
         var repeated = false
         var repeating = false

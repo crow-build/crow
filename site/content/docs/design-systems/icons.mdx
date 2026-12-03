@@ -36,7 +36,10 @@ fun FavoriteIconButton() {
             liked = !liked
             taps++
         },
-        modifier = Modifier.size(48.dp),
+        modifier =
+            Modifier.size(48.dp).semantics {
+                contentDescription = if (liked) "Remove from favorites" else "Add to favorites"
+            },
     ) {
         Icon(
             symbol = Symbols.Rounded.Favorite,
@@ -45,7 +48,7 @@ fun FavoriteIconButton() {
             style = if (liked) SymbolStyle.Filled else SymbolStyle.Regular,
             effect = SymbolEffect.Bounce,
             trigger = taps,
-            contentDescription = if (liked) "Remove from favorites" else "Add to favorites",
+            contentDescription = null,
         )
     }
 }

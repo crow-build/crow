@@ -174,7 +174,7 @@ internal fun DesignStudio() {
                             // The active ring uses Lens's adapted accent: a raw near-black preset
                             // (Zinc) is invisible on dark chips.
                             .border(
-                                if (active) 2.dp else 1.dp,
+                                1.5.dp,
                                 if (active) Lens.colors.accent else Lens.colors.border,
                                 shape,
                             )

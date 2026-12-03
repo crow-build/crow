@@ -351,11 +351,11 @@ private fun ApiKeyGroup(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text("Status", style = Lens.typography.subheadline)
-                Badge(
-                    text = if (store.hasKey.value) "Saved" else "Not set",
-                    variant =
-                        if (store.hasKey.value) BadgeVariant.Default else BadgeVariant.Secondary,
-                )
+                if (store.hasKey.value) {
+                    Badge(text = "Saved", variant = BadgeVariant.Default)
+                } else {
+                    Badge(text = "Not set", variant = BadgeVariant.Secondary)
+                }
             }
             Input(
                 state = input,

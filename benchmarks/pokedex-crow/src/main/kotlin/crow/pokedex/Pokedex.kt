@@ -691,7 +691,7 @@ internal fun DetailsScreen(@Once route: Details, @Once model: DetailsModel) {
                     }
                 }
             ) {
-                DetailsInfo(model.details.value)
+                DetailsInfo(untrack { model.details.value })
             }
         }
     }
