@@ -202,6 +202,7 @@ public class AndroidBuildPipeline(private val k2Compiler: K2BuildCompiler = K2Bu
             beginStep("manifest", "Loading manifest", 5)
             val loaded = ManifestLoader.load(canonicalDir)
             val manifest = loaded.manifest
+            val manifestWarnings = ManifestDiagnostics.symbolKeepWarnings(loaded)
             appId = manifest.resolvedApplicationId
             finishStep("Loaded ${loaded.file.name}", 8)
 
@@ -627,7 +628,7 @@ public class AndroidBuildPipeline(private val k2Compiler: K2BuildCompiler = K2Bu
                     applicationId = appId,
                     launchActivity = launchActivity,
                     durationMs = (System.nanoTime() - startNs) / 1_000_000L,
-                    diagnostics = compileOutcome.diagnostics,
+                    diagnostics = manifestWarnings + compileOutcome.diagnostics,
                     errorMessage = msg,
                 )
             }
@@ -758,7 +759,7 @@ public class AndroidBuildPipeline(private val k2Compiler: K2BuildCompiler = K2Bu
                 applicationId = appId,
                 launchActivity = launchActivity,
                 durationMs = totalMs,
-                diagnostics = compileOutcome.diagnostics,
+                diagnostics = manifestWarnings + compileOutcome.diagnostics,
                 mappingFile = mappingFile,
             )
         } catch (e: BuildCancelledException) {
@@ -791,7 +792,9 @@ public class AndroidBuildPipeline(private val k2Compiler: K2BuildCompiler = K2Bu
         val startNs = System.nanoTime()
         val canonicalDir = projectDir.canonicalFile
         return try {
-            val manifest = ManifestLoader.load(canonicalDir).manifest
+            val loaded = ManifestLoader.load(canonicalDir)
+            val manifest = loaded.manifest
+            val manifestWarnings = ManifestDiagnostics.symbolKeepWarnings(loaded)
             val buildRoot = File(canonicalDir, ".crow/build/diagnostics").apply { mkdirs() }
             val androidJar = runCatching {
                 AndroidSdkLocator.locate(
@@ -825,7 +828,7 @@ public class AndroidBuildPipeline(private val k2Compiler: K2BuildCompiler = K2Bu
                 return DiagnosticsResult(
                     ok = true,
                     durationMs = (System.nanoTime() - startNs) / 1_000_000L,
-                    diagnostics = emptyList(),
+                    diagnostics = manifestWarnings,
                 )
             }
 
@@ -915,7 +918,7 @@ public class AndroidBuildPipeline(private val k2Compiler: K2BuildCompiler = K2Bu
             DiagnosticsResult(
                 ok = outcome.ok,
                 durationMs = (System.nanoTime() - startNs) / 1_000_000L,
-                diagnostics = outcome.diagnostics,
+                diagnostics = manifestWarnings + outcome.diagnostics,
                 errorMessage =
                     if (outcome.ok) null
                     else "Compilation reported ${outcome.diagnostics.size} diagnostic(s)",
