@@ -1,5 +1,6 @@
 package crow.build.templates
 
+import crow.codegen.CrowVersion
 import crow.codegen.manifest.ConfigNode
 import crow.codegen.manifest.CrowToolchainConfig
 import java.io.File
@@ -93,6 +94,7 @@ internal object ProjectScaffolder {
         val routes: Boolean = false,
         val inject: Boolean = false,
         val toml: Boolean = false,
+        val gradle: Boolean = false,
         val dir: String? = null,
         val packageName: String? = null,
         val cwd: File = File("."),
@@ -130,6 +132,7 @@ internal object ProjectScaffolder {
         val routes = (params.entries["routes"] as? ConfigNode.BoolNode)?.value ?: false
         val inject = (params.entries["inject"] as? ConfigNode.BoolNode)?.value ?: false
         val toml = (params.entries["toml"] as? ConfigNode.BoolNode)?.value ?: false
+        val gradle = (params.entries["gradle"] as? ConfigNode.BoolNode)?.value ?: false
         val dir =
             (params.entries["dir"] as? ConfigNode.StringNode)?.value?.takeIf { it.isNotBlank() }
         val pkg =
@@ -148,6 +151,7 @@ internal object ProjectScaffolder {
                     routes = routes,
                     inject = inject,
                     toml = toml,
+                    gradle = gradle,
                     dir = dir,
                     packageName = pkg,
                     cwd = cwd,
@@ -181,7 +185,11 @@ internal object ProjectScaffolder {
      * Scaffolds a new Crow project according to [request] and returns the created directory and
      * files.
      */
-    fun scaffold(request: Request, crowVersion: String): Result {
+    fun scaffold(
+        request: Request,
+        crowVersion: String,
+        agpVersion: String = CrowVersion.AGP,
+    ): Result {
         require(VALID_NAME.matches(request.name)) {
             "Invalid project name '${request.name}'. Use letters, digits, '-' or '_', starting with a letter."
         }
@@ -262,7 +270,13 @@ internal object ProjectScaffolder {
         if (request.routes) {
             write("src/main/kotlin/$pkgPath/routes/index.kt", renderIndexRoute(packageName))
         }
-        write(".gitignore", renderGitIgnore())
+        if (request.gradle) {
+            write("build.gradle.kts", renderBuildGradleKts(crowVersion, agpVersion))
+            write("settings.gradle.kts", renderSettingsGradleKts(request.name, crowVersion))
+            write("gradle.properties", renderGradleProperties())
+            write("src/test/resources/robolectric.properties", renderRobolectricProperties())
+        }
+        write(".gitignore", renderGitIgnore(request.gradle))
 
         return Result(
             projectDir = targetDir,
@@ -822,11 +836,77 @@ internal object ProjectScaffolder {
         appendLine("}")
     }
 
-    private fun renderGitIgnore(): String = buildString {
+    /**
+     * Minimal Gradle build file (`BUILD-PATHS.md §3`): `build.crow.app` reads `crow.jsonc` (or
+     * `crow.toml`) as the single source of truth — including `routes.enabled`, dependencies,
+     * `crow-compiler`, and release R8/signing. `com.android.application` is declared alongside it
+     * because `build.crow.app` compiles against AGP without bundling its own copy.
+     */
+    private fun renderBuildGradleKts(crowVersion: String, agpVersion: String): String =
+        buildString {
+            appendLine("plugins {")
+            appendLine("""    id("com.android.application") version "$agpVersion"""")
+            appendLine("""    id("build.crow.app") version "$crowVersion"""")
+            appendLine("}")
+        }
+
+    /**
+     * Gradle settings pointing at Google Maven, Maven Central, and Gradle Plugin Portal (plus
+     * `https://maven.crow.build` first for pre-release Crow versions).
+     */
+    private fun renderSettingsGradleKts(name: String, crowVersion: String): String = buildString {
+        val preRelease = isPreRelease(crowVersion)
+        appendLine("pluginManagement {")
+        appendLine("    repositories {")
+        if (preRelease) {
+            appendLine(
+                "        // Pre-release Crow plugins and libraries come from Crow's own repository."
+            )
+            appendLine("""        maven("$PRE_RELEASE_REPOSITORY")""")
+        }
+        appendLine("        google()")
+        appendLine("        mavenCentral()")
+        appendLine("        gradlePluginPortal()")
+        appendLine("    }")
+        appendLine("}")
+        appendLine()
+        appendLine("dependencyResolutionManagement {")
+        appendLine("    repositoriesMode = RepositoriesMode.FAIL_ON_PROJECT_REPOS")
+        appendLine("    repositories {")
+        if (preRelease) {
+            appendLine("""        maven("$PRE_RELEASE_REPOSITORY")""")
+        }
+        appendLine("        google()")
+        appendLine("        mavenCentral()")
+        appendLine("    }")
+        appendLine("}")
+        appendLine()
+        appendLine("""rootProject.name = "$name"""")
+    }
+
+    private fun renderGradleProperties(): String = buildString {
+        appendLine("org.gradle.jvmargs=-Xmx2g -Dfile.encoding=UTF-8")
+        appendLine("org.gradle.caching=true")
+        appendLine("org.gradle.configuration-cache=true")
+        appendLine("kotlin.code.style=official")
+    }
+
+    private fun renderRobolectricProperties(): String = buildString {
+        appendLine("sdk=34")
+        appendLine("graphicsMode=NATIVE")
+    }
+
+    private fun renderGitIgnore(gradle: Boolean): String = buildString {
         appendLine(".crow/")
         appendLine(".idea/")
         appendLine("build/")
         appendLine("local.properties")
         appendLine("*.iml")
+        if (gradle) {
+            appendLine(".gradle/")
+            appendLine("keystore.properties")
+            appendLine("*.keystore")
+            appendLine("*.jks")
+        }
     }
 }

@@ -40,6 +40,7 @@ pub struct NewArgs {
     pub routes: Option<bool>,
     pub inject: Option<bool>,
     pub toml: bool,
+    pub gradle: bool,
     pub skills: Option<bool>,
     pub dir: Option<String>,
     pub package: Option<String>,
@@ -59,6 +60,7 @@ pub struct ResolvedNew {
     pub routes: bool,
     pub inject: bool,
     pub toml: bool,
+    pub gradle: bool,
     pub install_skills: bool,
     pub dir: Option<String>,
     /// True when at least one interactive wizard prompt was shown to the user.
@@ -265,6 +267,7 @@ pub fn resolve_non_interactive(args: &NewArgs, cwd: &Path) -> Result<ResolvedNew
         routes: args.routes.unwrap_or(false),
         inject: args.inject.unwrap_or(false),
         toml: args.toml,
+        gradle: args.gradle,
         install_skills: args.skills.unwrap_or(true),
         dir: args.dir.clone(),
         prompted: false,
@@ -507,6 +510,7 @@ fn run_wizard(
         routes,
         inject,
         toml: args.toml,
+        gradle: args.gradle,
         install_skills,
         dir: args.dir.clone(),
         prompted: true,
@@ -627,6 +631,9 @@ pub fn render_choices_summary(
             if resolved.toml {
                 r.push(("Manifest", "crow.toml".into()));
             }
+            if resolved.gradle {
+                r.push(("Gradle", "build.gradle.kts".into()));
+            }
             r
         };
         for (label, val) in rows {
@@ -644,6 +651,9 @@ pub fn render_choices_summary(
     }
     if resolved.toml {
         parts.push("crow.toml".into());
+    }
+    if resolved.gradle {
+        parts.push("gradle".into());
     }
     parts.push(if resolved.install_skills {
         "skills".into()
@@ -806,6 +816,15 @@ pub fn render_next_steps(
     skill_count: Option<usize>,
     profile: TermProfile,
 ) -> String {
+    render_next_steps_inner(display_dir, skill_count, false, profile)
+}
+
+fn render_next_steps_inner(
+    display_dir: &str,
+    skill_count: Option<usize>,
+    gradle: bool,
+    profile: TermProfile,
+) -> String {
     let st = Style::new(profile);
     let cap = max_cols(&st);
     let cd_target = format_cd_target(display_dir);
@@ -815,6 +834,16 @@ pub fn render_next_steps(
         st.truncate(&format!("  {}", st.accent("crow dev")), cap),
         st.truncate(&format!("  {}", st.accent("crow test")), cap),
     ];
+    if gradle {
+        lines.push(st.truncate(
+            &format!(
+                "  {}  {}",
+                st.accent("gradle assembleDebug"),
+                st.dim("(or open in Android Studio)")
+            ),
+            cap,
+        ));
+    }
     if let Some(count) = skill_count {
         let noun = if count == 1 { "skill" } else { "skills" };
         let note = format!(
@@ -833,8 +862,9 @@ pub fn render_new_complete(
     skill_count: Option<usize>,
     profile: TermProfile,
 ) -> String {
+    let gradle = rel_files.iter().any(|f| f == "build.gradle.kts");
     let tree = render_created_tree(project_name, rel_files, skill_count, profile);
-    let next = render_next_steps(display_dir, skill_count, profile);
+    let next = render_next_steps_inner(display_dir, skill_count, gradle, profile);
     format!("{tree}\n\n{next}")
 }
 

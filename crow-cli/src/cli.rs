@@ -128,6 +128,7 @@ pub enum Command {
         routes: Option<bool>,
         inject: Option<bool>,
         toml: bool,
+        gradle: bool,
         skills: Option<bool>,
         dir: Option<String>,
         package: Option<String>,
@@ -411,6 +412,7 @@ fn long_flag_token(long: &'static str) -> &'static str {
         "routes" => "--routes",
         "inject" => "--inject",
         "toml" => "--toml",
+        "gradle" => "--gradle",
         "no-skills" => "--no-skills",
         "dir" => "--dir",
         "package" => "--package",
@@ -1012,6 +1014,7 @@ fn build_typed_command(
                 routes,
                 inject,
                 toml: m.bool_flags.remove("toml").unwrap_or(false),
+                gradle: m.bool_flags.remove("gradle").unwrap_or(false),
                 skills,
                 dir: m.value_flags.remove("dir"),
                 package: m.value_flags.remove("package"),
@@ -1360,6 +1363,7 @@ mod tests {
                 routes: Some(true),
                 inject: Some(true),
                 toml: false,
+                gradle: false,
                 skills: None,
                 dir: None,
                 package: Some("com.example.coffee".into()),
@@ -1368,13 +1372,14 @@ mod tests {
         );
 
         assert_eq!(
-            cmd(&["new", "toml-demo", "--toml", "--no-skills"]),
+            cmd(&["new", "toml-demo", "--toml", "--gradle", "--no-skills"]),
             Command::New {
                 name: Some("toml-demo".into()),
                 design_system: None,
                 routes: None,
                 inject: None,
                 toml: true,
+                gradle: true,
                 skills: Some(false),
                 dir: None,
                 package: None,
@@ -1391,6 +1396,7 @@ mod tests {
                 routes: None,
                 inject: None,
                 toml: false,
+                gradle: false,
                 skills: None,
                 dir: None,
                 package: None,
@@ -1657,7 +1663,7 @@ mod tests {
         assert!(parse_args(&["new", "app", "--inject", "--no-inject"]).is_err());
         assert!(parse_args(&["new", "app", "--skills", "--no-skills"]).is_err());
         assert!(parse_args(&["new", "app", "--design-system", "cupertino"]).is_err());
-        assert!(parse_args(&["new", "app", "--gradle"]).is_err());
+        assert!(parse_args(&["new", "app", "--gradle=yes"]).is_err());
         assert!(parse_args(&["build", "--target", "ios"]).is_err());
         assert!(parse_args(&["daemon"]).is_err());
         assert!(parse_args(&["daemon", "bogus"]).is_err());

@@ -138,6 +138,7 @@ fn snapshot_wizard_screens_summary_tree_and_next_steps() {
         routes: true,
         inject: true,
         toml: true,
+        gradle: false,
         install_skills: true,
         dir: None,
         prompted: true,
@@ -428,6 +429,7 @@ fn table_non_interactive_flag_and_usage_error_matrix() {
             routes,
             inject,
             toml,
+            gradle,
             skills,
             dir,
             package,
@@ -442,6 +444,7 @@ fn table_non_interactive_flag_and_usage_error_matrix() {
             routes,
             inject,
             toml,
+            gradle,
             skills,
             dir,
             package,
@@ -488,6 +491,7 @@ fn scripted_wizard_handles_validation_partial_flags_keywords_and_esc() {
         routes: None,
         inject: None,
         toml: false,
+        gradle: false,
         skills: None,
         dir: None,
         package: None,
@@ -522,6 +526,7 @@ fn scripted_wizard_handles_validation_partial_flags_keywords_and_esc() {
         routes: Some(true),
         inject: None,
         toml: false,
+        gradle: false,
         skills: None,
         dir: None,
         package: None,
@@ -1205,4 +1210,205 @@ print("PTY_NEW_OK")
 
         let _ = fs::remove_dir_all(&base);
     }
+}
+
+#[test]
+fn crow_new_gradle_flag_summary_next_steps_help_completions_and_rpc() {
+    let base = temp_dir("gradle-flag");
+    let plain = TermProfile::plain(80);
+    let ascii = TermProfile::ascii(80);
+
+    // 1. CLI help and shell completions include --gradle.
+    let help = cli::render_help(Some("new"));
+    assert!(help.contains("--gradle"), "crow new --help must document --gradle:\n{help}");
+    for shell in crow_cli::completions::SHELLS {
+        let script = crow_cli::completions::script(shell).unwrap();
+        assert!(script.contains("gradle"), "{shell} completions must include --gradle");
+    }
+
+    // 2. Non-interactive resolution with --gradle alone and combined with --routes/--inject/--design-system/--toml/--no-skills.
+    let combos: &[(&[&str], bool, bool, bool, &str, bool)] = &[
+        (&["new", "gradle-only", "--gradle"], false, false, false, "none", true),
+        (&["new", "gradle-routes", "--gradle", "--routes"], true, false, false, "none", true),
+        (&["new", "gradle-full", "--gradle", "--routes", "--inject", "--design-system", "lens", "--toml", "--no-skills"], true, true, true, "lens", false),
+    ];
+    for &(argv, exp_routes, exp_inject, exp_toml, exp_ds, exp_skills) in combos {
+        let parsed = cli::parse_args(argv).unwrap_or_else(|e| panic!("parse {argv:?}: {e}"));
+        let cli::Command::New {
+            name,
+            design_system,
+            routes,
+            inject,
+            toml,
+            gradle,
+            skills,
+            dir,
+            package,
+            json,
+        } = parsed.command
+        else {
+            panic!("expected Command::New");
+        };
+        assert!(gradle, "expected gradle=true for {argv:?}");
+        let args = NewArgs {
+            name,
+            design_system,
+            routes,
+            inject,
+            toml,
+            gradle,
+            skills,
+            dir,
+            package,
+            json,
+        };
+        let resolved = new_cmd::resolve_non_interactive(&args, &base).unwrap();
+        assert!(resolved.gradle);
+        assert_eq!(resolved.routes, exp_routes);
+        assert_eq!(resolved.inject, exp_inject);
+        assert_eq!(resolved.toml, exp_toml);
+        assert_eq!(resolved.design_system, exp_ds);
+        assert_eq!(resolved.install_skills, exp_skills);
+    }
+
+    // 3. Interactive wizard preserves --gradle passed on the command line.
+    let partial_gradle = NewArgs {
+        name: Some("gradle-wiz".into()),
+        design_system: Some("material3".into()),
+        routes: Some(true),
+        inject: Some(true),
+        toml: false,
+        gradle: true,
+        skills: None,
+        dir: None,
+        package: Some("com.example.gradlewiz".into()),
+        json: false,
+    };
+    let mut input = ScriptedInput::from_bytes(b"\r");
+    let mut err_buf = Vec::new();
+    let wiz_res = new_cmd::resolve_with_input(&partial_gradle, &base, &mut input, &mut err_buf, plain).unwrap();
+    assert!(wiz_res.gradle);
+    assert!(wiz_res.prompted);
+    let wiz_summary = new_cmd::render_choices_summary(&wiz_res, "gradle-wiz", plain);
+    assert!(wiz_summary.contains("Gradle    build.gradle.kts"), "{wiz_summary}");
+
+    // 4. Compact summary and next steps reflect --gradle.
+    let compact_flags = ResolvedNew {
+        prompted: false,
+        ..wiz_res.clone()
+    };
+    let compact = new_cmd::render_choices_summary(&compact_flags, "gradle-wiz", plain);
+    assert!(compact.contains("gradle"), "{compact}");
+    let compact_ascii = new_cmd::render_choices_summary(&compact_flags, "gradle-wiz", ascii);
+    assert!(compact_ascii.contains("| gradle |"), "{compact_ascii}");
+
+    let gradle_files = vec![
+        "crow.jsonc".to_string(),
+        "build.gradle.kts".to_string(),
+        "settings.gradle.kts".to_string(),
+        "gradle.properties".to_string(),
+        "src/main/kotlin/com/example/gradlewiz/App.kt".to_string(),
+        "src/test/resources/robolectric.properties".to_string(),
+        ".gitignore".to_string(),
+    ];
+    let complete = new_cmd::render_new_complete("gradle-wiz", "gradle-wiz", &gradle_files, None, plain);
+    assert!(complete.contains("build.gradle.kts"), "{complete}");
+    assert!(complete.contains("settings.gradle.kts"), "{complete}");
+    assert!(complete.contains("gradle.properties"), "{complete}");
+    assert!(complete.contains("gradle assembleDebug"), "{complete}");
+
+    // 5. End-to-end RPC forwards gradle=true to build/new.
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    let token = "9".repeat(64);
+    let crow_home = base.join("home");
+    fs::create_dir_all(&crow_home).unwrap();
+    let daemon_doc = JsonObjectBuilder::new()
+        .int_field("protocolVersion", i64::from(PROTOCOL_VERSION))
+        .str_field("transport", "tcp")
+        .str_field("endpoint", addr.to_string())
+        .str_field("token", &token)
+        .int_field("pid", i64::from(std::process::id()))
+        .build();
+    fs::write(crow_home.join("daemon.json"), daemon_doc.to_json_string()).unwrap();
+
+    let ws = base.join("ws");
+    fs::create_dir_all(&ws).unwrap();
+    let ws_srv = ws.clone();
+    let server = thread::spawn(move || {
+        let (mut conn, _) = listener.accept().unwrap();
+        let _ = protocol::read_frame(&mut conn).unwrap();
+        protocol::write_frame(
+            &mut conn,
+            &Frame {
+                channel_kind: CHANNEL_HELLO,
+                stream_id: 0,
+                payload: PROTOCOL_VERSION.to_be_bytes().to_vec(),
+            },
+        )
+        .unwrap();
+        let req = protocol::read_frame(&mut conn).unwrap();
+        let parsed = json::parse(std::str::from_utf8(&req.payload).unwrap()).unwrap();
+        let id = parsed.get("id").and_then(JsonValue::as_i64).unwrap();
+        let params = parsed.get("params").unwrap();
+        assert_eq!(parsed.get("method").and_then(JsonValue::as_str), Some("build/new"));
+        assert_eq!(params.get("name").and_then(JsonValue::as_str), Some("my-gradle-app"));
+        assert_eq!(params.get("gradle").and_then(JsonValue::as_bool), Some(true));
+        assert_eq!(params.get("routes").and_then(JsonValue::as_bool), Some(true));
+        assert_eq!(params.get("inject").and_then(JsonValue::as_bool), Some(true));
+
+        let proj_dir = ws_srv.join("my-gradle-app");
+        let files = ["crow.jsonc", "build.gradle.kts", "settings.gradle.kts", "gradle.properties", ".gitignore"];
+        let mut abs = Vec::new();
+        for rel in files {
+            let p = proj_dir.join(rel);
+            fs::create_dir_all(p.parent().unwrap()).unwrap();
+            fs::write(&p, "// ok\n").unwrap();
+            abs.push(JsonValue::String(p.to_string_lossy().into_owned()));
+        }
+        let resp = JsonObjectBuilder::new()
+            .str_field("jsonrpc", "2.0")
+            .int_field("id", id)
+            .field(
+                "result",
+                JsonObjectBuilder::new()
+                    .bool_field("ok", true)
+                    .int_field("exitCode", 0)
+                    .str_field("projectDir", proj_dir.to_string_lossy())
+                    .str_field("package", "com.example.mygradleapp")
+                    .field("createdFiles", JsonValue::Array(abs))
+                    .build(),
+            )
+            .build();
+        protocol::write_frame(
+            &mut conn,
+            &Frame {
+                channel_kind: CHANNEL_RPC,
+                stream_id: 1,
+                payload: resp.to_json_string().into_bytes(),
+            },
+        )
+        .unwrap();
+    });
+
+    let parsed = cli::parse_args(&[
+        "new",
+        "my-gradle-app",
+        "--gradle",
+        "--routes",
+        "--inject",
+        "--no-skills",
+    ])
+    .unwrap();
+    let mut out = Vec::new();
+    let mut err = Vec::new();
+    let code = crow_cli::execute(parsed, &crow_home, &ws, &mut out, &mut err);
+    server.join().unwrap();
+    assert_eq!(code, EXIT_OK, "stderr={}", String::from_utf8_lossy(&err));
+    let stdout = String::from_utf8(out).unwrap();
+    assert!(stdout.contains("build.gradle.kts"), "{stdout}");
+    assert!(stdout.contains("settings.gradle.kts"), "{stdout}");
+    assert!(stdout.contains("gradle assembleDebug"), "{stdout}");
+
+    let _ = fs::remove_dir_all(&base);
 }

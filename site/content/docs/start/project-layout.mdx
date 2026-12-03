@@ -48,6 +48,7 @@ Running `crow new tasks` generates a flat Android project with no Gradle wrapper
 - `--design-system material3` or `--design-system lens` — adds `crow-material3` (`MaterialTheme`) or `crow-lens` (`LensTheme`) and builds the starter screen from its components. The default, `none`, uses only core `crow-ui` components, with a `ButtonBase` styled in place and colors that follow dark mode.
 - `--routes` — adds `build.crow:crow-router`, sets `"routes": { "enabled": true }` in `crow.jsonc`, and creates `src/main/kotlin/.../routes/index.kt` with `@Page`.
 - `--inject` — adds `build.crow:crow-inject`, defines an `@AppGraph` and `@CrowApplication fun createAppGraph()` in `App.kt`, wraps the root in `InjectHost`, and annotates `Counter` with `@Inject @Scoped(App::class)`.
+- `--gradle` — also generates `build.gradle.kts` (`com.android.application` + `build.crow.app`), `settings.gradle.kts`, `gradle.properties`, and `src/test/resources/robolectric.properties` driven by `crow.jsonc`, ready for Android Studio and Play Store `.aab` builds.
 - `--package com.example.myapp` — overrides the default `com.example.<name>` package.
 
 ## Growing past one feature
