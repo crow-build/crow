@@ -100,6 +100,21 @@ public enum class OverlayTier {
     ToastOrSnackbar,
 }
 
+/** Structural kind of an [Overlay] pane, used by accessibility services and agent bridges. */
+public enum class PaneKind {
+    /** Modal or non-modal dialog (`DialogBase`, `AlertDialog`). */
+    Dialog,
+
+    /** Draggable bottom or side sheet (`SheetBase`, `ModalBottomSheet`). */
+    Sheet,
+
+    /** Anchored popup or popover (`PopupBase`, `Popover`). */
+    Popup,
+
+    /** Anchored action menu (`Menu`, `DropdownMenu`). */
+    Menu,
+}
+
 /**
  * Behavioral configuration for an [Overlay] (visual appearance belongs to the content and scrim).
  *
@@ -120,6 +135,8 @@ public enum class OverlayTier {
  * @param cancelTouchesOnOpen Whether opening a modal overlay cancels active pointer streams below.
  * @param tier Strict stacking tier in the host window's overlay layer. Defaults to
  *   [OverlayTier.SheetOrDialog].
+ * @param paneKind Structural kind of this overlay pane (`Dialog`, `Sheet`, `Popup`, `Menu`), or
+ *   `null` for generic overlays.
  */
 public class OverlayProperties(
     public val modal: Boolean = true,
@@ -131,7 +148,24 @@ public class OverlayProperties(
     public val paneTitle: String? = null,
     public val cancelTouchesOnOpen: Boolean = modal,
     public val tier: OverlayTier = OverlayTier.SheetOrDialog,
-)
+    public val paneKind: PaneKind? = null,
+) {
+    internal fun withDefaultPaneKind(defaultKind: PaneKind): OverlayProperties =
+        if (paneKind != null) this
+        else
+            OverlayProperties(
+                modal = modal,
+                dismissOnBack = dismissOnBack,
+                dismissOnOutsideTap = dismissOnOutsideTap,
+                consumeOutsideTaps = consumeOutsideTaps,
+                dismissOnEscape = dismissOnEscape,
+                focusPolicy = focusPolicy,
+                paneTitle = paneTitle,
+                cancelTouchesOnOpen = cancelTouchesOnOpen,
+                tier = tier,
+                paneKind = defaultKind,
+            )
+}
 
 /** Preferred side of the anchor for an anchored [Overlay]; [Start] and [End] mirror in RTL. */
 public enum class PopupSide {
@@ -396,12 +430,13 @@ public fun Overlay(
 public fun DialogBase(
     open: Boolean,
     @Once onDismissRequest: () -> Unit,
-    @Once properties: OverlayProperties = OverlayProperties(),
+    @Once properties: OverlayProperties = OverlayProperties(paneKind = PaneKind.Dialog),
     @Once scrim: (@Ui () -> Unit)? = { DimScrim() },
     @Once transition: ((OverlayScope) -> Modifier)? = null,
     @Once content: @Ui () -> Unit,
 ) {
-    Overlay(open, onDismissRequest, properties, OverlayPlacement.Window, scrim) {
+    val resolvedProperties = properties.withDefaultPaneKind(PaneKind.Dialog)
+    Overlay(open, onDismissRequest, resolvedProperties, OverlayPlacement.Window, scrim) {
         val overlay = LocalOverlay.current
         // A neutral fade with the scrim, so the content doesn't sit opaque and then vanish;
         // design systems pass their own (scale, slide) through [transition].
@@ -440,16 +475,33 @@ public fun PopupBase(
     @Once alignment: PopupAlignment = PopupAlignment.Start,
     @Once gap: Dp = 0.dp,
     @Once
-    properties: OverlayProperties = OverlayProperties(modal = false, consumeOutsideTaps = true),
+    properties: OverlayProperties =
+        OverlayProperties(modal = false, consumeOutsideTaps = true, paneKind = PaneKind.Popup),
     @Once dismissWhenAnchorHidden: Boolean = true,
     @Once transition: ((OverlayScope) -> Modifier)? = null,
     @Once content: @Ui () -> Unit,
 ) {
     val density = displayDensity()
+    val resolvedProperties = properties.withDefaultPaneKind(PaneKind.Popup)
+    // Expose popup trigger semantics (`hasPopup` + live `expanded`) on the anchored trigger node
+    // so both TalkBack and agent bridges recognize popup/menu triggers automatically.
+    renderEffect({ anchor.isAttached to open }) { (attached, isOpen), _ ->
+        val anchorNode = anchor.node
+        if (attached && anchorNode != null) {
+            anchorNode.hasPopup = true
+            anchorNode.expanded = if (isOpen) LNode.EXPANDED else LNode.COLLAPSED
+        }
+    }
+    onCleanup {
+        anchor.node?.let { anchorNode ->
+            anchorNode.hasPopup = false
+            anchorNode.expanded = LNode.NOT_EXPANDABLE
+        }
+    }
     Overlay(
         open,
         onDismissRequest,
-        properties,
+        resolvedProperties,
         OverlayPlacement.Anchored(anchor, side, alignment, gap, dismissWhenAnchorHidden),
         scrim = null,
     ) {
@@ -613,6 +665,21 @@ internal class OverlayEntry(
     var closing = false
         private set
 
+    /**
+     * Releasing modality early while staying mounted for a custom exit animation (e.g. [SheetBase]
+     * sliding down after [SheetState.hide]): immediately makes this overlay non-blocking and inert
+     * so the screen beneath can be interacted with right away.
+     */
+    var releasing = false
+        private set
+
+    fun setReleasing(value: Boolean) {
+        if (releasing == value) return
+        releasing = value
+        if (!isMounted || closing) return
+        if (value) host.closing(this) else host.opened(this)
+    }
+
     /** Whether anything read [OverlayScope.progress], so the exit has something to animate. */
     var exitAnimated = false
 
@@ -633,11 +700,11 @@ internal class OverlayEntry(
 
     /** Whether this overlay is exposed as an accessibility pane. */
     val isPane: Boolean
-        get() = properties.modal || properties.paneTitle != null
+        get() = properties.modal || properties.paneTitle != null || properties.paneKind != null
 
     /** Whether this overlay is currently exposed as a live pane in the accessibility tree. */
     val isAccessiblePane: Boolean
-        get() = isMounted && isPane && !effectivelyHidden && !siteInert && !closing
+        get() = isMounted && isPane && !effectivelyHidden && !siteInert && !closing && !releasing
 
     /** The opener (its region) is hidden or dormant: so is this overlay. */
     var siteHidden = false
@@ -658,7 +725,8 @@ internal class OverlayEntry(
 
     /** Whether it makes what is below inert now. */
     val isBlocking: Boolean
-        get() = isMounted && !closing && properties.modal && !effectivelyHidden && !siteInert
+        get() =
+            isMounted && !closing && !releasing && properties.modal && !effectivelyHidden && !siteInert
 
     /** Asked to close because the anchor is hidden; asked again only after it was visible again. */
     private var dismissRequested = false
@@ -674,15 +742,16 @@ internal class OverlayEntry(
     }
 
     fun requestDismiss() {
-        if (!closing && isMounted) onDismissRequest()
+        if (!closing && !releasing && isMounted) onDismissRequest()
     }
 
     fun open() {
         val wasMounted = isMounted
         // Re-evaluating `open == true` while already mounted and not exiting is a no-op so an
         // un-memoized open expression never restarts transitions or re-triggers cancelTouches().
-        if (wasMounted && !closing) return
+        if (wasMounted && !closing && !releasing) return
         closing = false
+        releasing = false
         if (!wasMounted) mount()
         phase.value = OverlayPhase.Entering
         transition.animateTo(1f, Spring.Default) { finished ->
@@ -708,6 +777,7 @@ internal class OverlayEntry(
         val n =
             OverlayEntryNode().apply {
                 paneTitle = properties.paneTitle
+                paneKind = properties.paneKind
                 isModalPane = properties.modal
             }
         node = n
@@ -742,6 +812,21 @@ internal class OverlayEntry(
                     LocalOverlay(scope) {
                         LocalBackLayer(backLayer) {
                             registerBack()
+                            if (properties.dismissOnBack || properties.dismissOnOutsideTap) {
+                                n.addSemanticsActions(
+                                    listOf(
+                                        crow.ui.node.SemanticsAction(
+                                            id = 0x00100000,
+                                            label = null,
+                                            available = { !closing && !releasing && isMounted },
+                                            perform = {
+                                                requestDismiss()
+                                                true
+                                            },
+                                        )
+                                    )
+                                )
+                            }
                             mountContent(catcher, container)
                         }
                     }
@@ -756,7 +841,7 @@ internal class OverlayEntry(
         // A modal overlay that doesn't dismiss on back still takes it (a mandatory dialog must not
         // let back pop the screen behind it), and suppresses previews below.
         onBack(
-            enabled = { !closing },
+            enabled = { !closing && !releasing },
             preview = {
                 if (!properties.dismissOnBack) {
                     null
@@ -787,6 +872,7 @@ internal class OverlayEntry(
         node = null
         contentNode = null
         closing = false
+        releasing = false
         // The owner may already be disposed (it is a child of the opener's, disposed first).
         o?.dispose()
         host.remove(this, n)
@@ -1010,7 +1096,7 @@ internal class OverlayHost(val view: PlatformHost, val root: LNode, val env: UiE
     }
 
     private fun hasActiveChildOverlay(entry: OverlayEntry): Boolean = entries.any {
-        it.opener === entry && !it.closing && it.isMounted
+        it.opener === entry && !it.closing && !it.releasing && it.isMounted
     }
 
     /**
@@ -1052,7 +1138,7 @@ internal class OverlayHost(val view: PlatformHost, val root: LNode, val env: UiE
             val e = entries[i]
             val n = e.node ?: continue
             n.isDormant = e.effectivelyHidden
-            n.isInert = e.siteInert || e.closing
+            n.isInert = e.siteInert || e.closing || e.releasing
             n.isCoveredByOverlay = covered
             if (e.isBlocking) covered = true
         }
@@ -1087,7 +1173,8 @@ internal class OverlayHost(val view: PlatformHost, val root: LNode, val env: UiE
     private fun escape(): Boolean {
         for (i in entries.indices.reversed()) {
             val e = entries[i]
-            if (!e.isMounted || e.closing || e.effectivelyHidden || e.siteInert) continue
+            if (!e.isMounted || e.closing || e.releasing || e.effectivelyHidden || e.siteInert)
+                continue
             if (e.properties.dismissOnEscape) {
                 e.requestDismiss()
                 return true
@@ -1102,7 +1189,8 @@ internal class OverlayHost(val view: PlatformHost, val root: LNode, val env: UiE
         var dismissed = false
         for (i in entries.indices.reversed()) {
             val e = entries[i]
-            if (!e.isMounted || e.closing || e.effectivelyHidden || e.siteInert) continue
+            if (!e.isMounted || e.closing || e.releasing || e.effectivelyHidden || e.siteInert)
+                continue
             if (e.contains(x, y)) break // the touch is inside this one: nothing below it closes
             // Overlays that take outside taps close on the tap itself (their catcher's click).
             if (e.properties.dismissOnOutsideTap && !e.properties.consumeOutsideTaps) {

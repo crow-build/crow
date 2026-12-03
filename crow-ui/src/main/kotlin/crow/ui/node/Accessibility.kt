@@ -9,6 +9,8 @@ import android.view.accessibility.AccessibilityManager
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityNodeProvider
 import crow.signals.flush
+import crow.ui.ChangeOrigin
+import crow.ui.withChangeOrigin
 
 /**
  * Exposes Crow UI's [LNode] render tree to Android accessibility services (TalkBack, UI Automator,
@@ -29,10 +31,14 @@ internal class NodeAccessibilityProvider(private val host: CrowView) : Accessibi
     private val manager: AccessibilityManager? =
         host.context.getSystemService(Context.ACCESSIBILITY_SERVICE) as? AccessibilityManager
 
-    private val entries = HashMap<Int, SemanticEntry>()
-    private val rootChildren = ArrayList<Int>()
+    private val walkSnapshot = SemanticsTree.WalkSnapshot()
+    private val entries: HashMap<Int, SemanticsTree.WalkEntry>
+        get() = walkSnapshot.entries
+    private val rootChildren: ArrayList<Int>
+        get() = walkSnapshot.rootChildren
     /** Native child views stitched into the semantic tree, addressed by sentinel `-(index + 2)`. */
-    private val nativeViews = ArrayList<android.view.View>()
+    private val nativeViews: ArrayList<android.view.View>
+        get() = walkSnapshot.nativeViews
     private var snapshotDirty = true
 
     private var accessibilityFocusedId: Int = UNDEFINED_ID
@@ -57,19 +63,6 @@ internal class NodeAccessibilityProvider(private val host: CrowView) : Accessibi
     init {
         anyActive = true
     }
-
-    private class SemanticEntry(
-        val id: Int,
-        val node: LNode,
-        val parentId: Int,
-        val children: ArrayList<Int> = ArrayList(),
-        var mergedText: String? = null,
-        var mergedDescription: String? = null,
-        val boundsInHost: Rect = Rect(),
-        var visibleToUser: Boolean = false,
-        var collectionRow: Int = -1,
-        var collectionColumn: Int = -1,
-    )
 
     // --- AccessibilityNodeProvider ----------------------------------------------------------
 
@@ -153,13 +146,13 @@ internal class NodeAccessibilityProvider(private val host: CrowView) : Accessibi
             ACTION_DOUBLE_CLICK -> performDoubleClick(virtualViewId, node)
             AccessibilityNodeInfo.ACTION_FOCUS -> {
                 if (!node.focusable || !node.isEnabled || !node.canTakeFocus) return false
-                host.focus.requestFocus(node)
+                withChangeOrigin(ChangeOrigin.Person) { host.focus.requestFocus(node) }
                 flush()
                 true
             }
             AccessibilityNodeInfo.ACTION_CLEAR_FOCUS -> {
                 if (host.focus.focused !== node) return false
-                host.focus.clearFocus()
+                withChangeOrigin(ChangeOrigin.Person) { host.focus.clearFocus() }
                 flush()
                 true
             }
@@ -174,13 +167,14 @@ internal class NodeAccessibilityProvider(private val host: CrowView) : Accessibi
                 val r = node.rangeInfo ?: return false
                 if (
                     !node.isEnabled ||
+                        r.size < 3 ||
+                        r[2] <= r[1] ||
                         arguments == null ||
                         !arguments.containsKey(ARG_PROGRESS_VALUE)
                 )
                     return false
-                node.invokeHandler {
-                    set(arguments.getFloat(ARG_PROGRESS_VALUE).coerceIn(r[1], r[2]))
-                }
+                val snapped = node.clampAndSnapRangeValue(arguments.getFloat(ARG_PROGRESS_VALUE))
+                withChangeOrigin(ChangeOrigin.Person) { node.invokeHandler { set(snapped) } }
                 flush()
                 true
             }
@@ -198,20 +192,23 @@ internal class NodeAccessibilityProvider(private val host: CrowView) : Accessibi
             AccessibilityNodeInfo.ACTION_COPY ->
                 (node as? TextFieldNode)
                     ?.takeIf { !it.isPassword }
-                    ?.let { host.contextMenuAction(it, android.R.id.copy) } ?: false
+                    ?.let { host.contextMenuActionWithOrigin(it, android.R.id.copy, ChangeOrigin.Person) }
+                    ?: false
             AccessibilityNodeInfo.ACTION_CUT ->
                 (node as? TextFieldNode)
                     ?.takeIf { !it.isPassword && it.isEnabled }
-                    ?.let { host.contextMenuAction(it, android.R.id.cut) } ?: false
+                    ?.let { host.contextMenuActionWithOrigin(it, android.R.id.cut, ChangeOrigin.Person) }
+                    ?: false
             AccessibilityNodeInfo.ACTION_PASTE ->
                 (node as? TextFieldNode)
                     ?.takeIf { it.isEnabled }
-                    ?.let { host.contextMenuAction(it, android.R.id.paste) } ?: false
+                    ?.let { host.contextMenuActionWithOrigin(it, android.R.id.paste, ChangeOrigin.Person) }
+                    ?: false
             else -> {
                 val a = node.semanticsActions?.firstOrNull { it.id == action } ?: return false
                 if (!node.isEnabled || !a.isAvailable()) return false
                 var acted = false
-                node.invokeHandler { acted = a.perform() }
+                withChangeOrigin(ChangeOrigin.Person) { node.invokeHandler { acted = a.perform() } }
                 flush()
                 acted
             }
@@ -224,9 +221,9 @@ internal class NodeAccessibilityProvider(private val host: CrowView) : Accessibi
         val r = node.rangeInfo ?: return false
         if (!node.isEnabled || r[2] <= r[1]) return false
         val step = node.rangeStep.takeIf { it > 0f } ?: ((r[2] - r[1]) / 20f)
-        val next = (r[0] + direction * step).coerceIn(r[1], r[2])
+        val next = node.clampAndSnapRangeValue(r[0] + direction * step)
         if (next == r[0]) return false
-        node.invokeHandler { set(next) }
+        withChangeOrigin(ChangeOrigin.Person) { node.invokeHandler { set(next) } }
         flush()
         return true
     }
@@ -484,13 +481,13 @@ internal class NodeAccessibilityProvider(private val host: CrowView) : Accessibi
     private fun performClick(virtualViewId: Int, node: LNode): Boolean {
         if (!node.isEnabled) return false
         if (node is TextFieldNode) {
-            host.focus.requestFocus(node)
+            withChangeOrigin(ChangeOrigin.Person) { host.focus.requestFocus(node) }
             flush()
             sendEvent(virtualViewId, AccessibilityEvent.TYPE_VIEW_CLICKED, classNameFor(node))
             return true
         }
         val onClick = node.onClick ?: return false
-        node.invokeHandler(onClick)
+        withChangeOrigin(ChangeOrigin.Person) { node.invokeHandler(onClick) }
         flush()
         snapshotDirty = true
         sendEvent(virtualViewId, AccessibilityEvent.TYPE_VIEW_CLICKED, classNameFor(node))
@@ -502,7 +499,7 @@ internal class NodeAccessibilityProvider(private val host: CrowView) : Accessibi
         if (!node.isEnabled) return false
         val onLongClick = node.onLongClick
         if (onLongClick != null) {
-            node.invokeHandler(onLongClick)
+            withChangeOrigin(ChangeOrigin.Person) { node.invokeHandler(onLongClick) }
             flush()
             snapshotDirty = true
             sendEvent(virtualViewId, AccessibilityEvent.TYPE_VIEW_LONG_CLICKED, classNameFor(node))
@@ -510,7 +507,7 @@ internal class NodeAccessibilityProvider(private val host: CrowView) : Accessibi
             return true
         }
         if (node is TextFieldNode) {
-            host.focus.requestFocus(node)
+            withChangeOrigin(ChangeOrigin.Person) { host.focus.requestFocus(node) }
             flush()
             host.showTextMenu(node)
             sendEvent(virtualViewId, AccessibilityEvent.TYPE_VIEW_LONG_CLICKED, classNameFor(node))
@@ -522,7 +519,7 @@ internal class NodeAccessibilityProvider(private val host: CrowView) : Accessibi
     private fun performDoubleClick(virtualViewId: Int, node: LNode): Boolean {
         if (!node.isEnabled) return false
         val onDoubleClick = node.onDoubleClick ?: return false
-        node.invokeHandler(onDoubleClick)
+        withChangeOrigin(ChangeOrigin.Person) { node.invokeHandler(onDoubleClick) }
         flush()
         snapshotDirty = true
         sendEvent(virtualViewId, AccessibilityEvent.TYPE_VIEW_CLICKED, classNameFor(node))
@@ -542,8 +539,9 @@ internal class NodeAccessibilityProvider(private val host: CrowView) : Accessibi
                 node.measuredHeight - node.marginTop - node.marginBottom
             }
         val step = maxOf(1, (viewport * SCROLL_PAGE_FRACTION).toInt()) * direction
-        val moved = node.scrollBy(step)
+        val moved = withChangeOrigin(ChangeOrigin.Person) { node.scrollBy(step) }
         if (moved == 0) return false
+        flush()
         snapshotDirty = true
         onScrolled(node)
         scheduleContentChanged()
@@ -558,9 +556,11 @@ internal class NodeAccessibilityProvider(private val host: CrowView) : Accessibi
             arguments
                 ?.getCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE)
                 ?.toString() ?: ""
-        state.edit {
-            replace(0, length, replacement)
-            select(length)
+        withChangeOrigin(ChangeOrigin.Person) {
+            state.edit {
+                replace(0, length, replacement)
+                select(length)
+            }
         }
         flush()
         snapshotDirty = true
@@ -595,11 +595,13 @@ internal class NodeAccessibilityProvider(private val host: CrowView) : Accessibi
             arguments?.getInt(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_START_INT, -1) ?: -1
         val end =
             arguments?.getInt(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_END_INT, -1) ?: -1
-        if (start < 0 || end < 0) {
-            state.edit { select(length) }
-        } else {
-            val len = state.text.length
-            state.edit { select(start.coerceIn(0, len), end.coerceIn(0, len)) }
+        withChangeOrigin(ChangeOrigin.Person) {
+            if (start < 0 || end < 0) {
+                state.edit { select(length) }
+            } else {
+                val len = state.text.length
+                state.edit { select(start.coerceIn(0, len), end.coerceIn(0, len)) }
+            }
         }
         flush()
         if (isEnabled()) {
@@ -633,304 +635,22 @@ internal class NodeAccessibilityProvider(private val host: CrowView) : Accessibi
 
     private fun rebuildSnapshot() {
         snapshotDirty = false
-        entries.clear()
-        rootChildren.clear()
-        nativeViews.clear()
+        walkSnapshot.clear()
         if (host.splashBlocksInput) {
             accessibilityFocusedId = UNDEFINED_ID
             hoveredId = UNDEFINED_ID
             return
         }
         val root = host.root ?: return
-        val viewportW = if (host.width > 0) host.width else root.measuredWidth
-        val viewportH = if (host.height > 0) host.height else root.measuredHeight
-        val rootClip = Rect(0, 0, viewportW, viewportH)
-        collectSemantic(
-            root,
-            parentId = HOST_VIEW_ID,
-            originX = root.x,
-            originY = root.y,
-            clip = rootClip,
+        SemanticsTree.walk(
+            host = host,
+            root = root,
+            out = walkSnapshot,
+            includeInert = false,
+            stitchNativeViews = true,
+            scratchBox = semanticBoxScratch,
         )
     }
-
-    private fun collectSemantic(
-        node: LNode,
-        parentId: Int,
-        originX: Int,
-        originY: Int,
-        clip: Rect,
-        collectionRow: Int = -1,
-        collectionColumn: Int = -1,
-    ) {
-        // An overlay's outside-tap catcher and scrim are decorative: dismissal is back, as for
-        // platform dialogs.
-        if (
-            node.isHidden ||
-                node.isDormant ||
-                node.isInert ||
-                node.isUnplaced ||
-                node.isSemanticsHidden ||
-                node is OverlayCatcherNode
-        )
-            return
-
-        // Stitch embedded native child views into the semantic tree in exact visual order.
-        if (node is NativeViewNode) {
-            val view = node.view
-            if (view.parent === host && view.visibility == android.view.View.VISIBLE) {
-                val sentinel = -(nativeViews.size + 2)
-                nativeViews += view
-                node.syncAccessibilityParent(host, parentId)
-                if (parentId == HOST_VIEW_ID) {
-                    rootChildren += sentinel
-                } else {
-                    entries[parentId]?.children?.add(sentinel)
-                }
-            }
-            return
-        }
-
-        // The node's own box: with a layout chain (asymmetric or start/end padding, padding after a
-        // size) the margin fields are zero and the box is a chain stage, not the outer bounds.
-        val box = semanticBoxScratch
-        node.ownBox(box)
-        val boxLeft = originX + box[0]
-        val boxTop = originY + box[1]
-        val boxRight = originX + box[2]
-        val boxBottom = originY + box[3]
-
-        val clipped = Rect(boxLeft, boxTop, boxRight, boxBottom)
-        val visible = clipped.intersect(clip) && !clipped.isEmpty
-
-        // A clipping node bounds what its children can show and be touched in (hit testing prunes
-        // the
-        // same way), so their accessibility bounds — expanded touch targets included — stop at it
-        // too.
-        val childClip =
-            if (isScrollableContainer(node) || node.isClipped) {
-                if (visible) Rect(clipped) else Rect()
-            } else {
-                clip
-            }
-        val scrollOffsetX = node.childScrollOffsetX
-        val scrollOffsetY = if (node.offsetsChildrenY) node.scrollY else 0
-
-        if (!isSemanticNode(node)) {
-            if (node.clearSemantics) return
-            forEachVisualChild(node) { child ->
-                collectSemantic(
-                    child,
-                    parentId = parentId,
-                    originX = originX - scrollOffsetX + child.x + child.offsetX,
-                    originY = originY - scrollOffsetY + child.y + child.offsetY,
-                    clip = childClip,
-                    collectionRow = collectionRow,
-                    collectionColumn = collectionColumn,
-                )
-            }
-            return
-        }
-
-        val id = node.ensureAccessibilityId()
-        val entry =
-            SemanticEntry(
-                id = id,
-                node = node,
-                parentId = parentId,
-                visibleToUser = visible,
-                collectionRow = collectionRow,
-                collectionColumn = collectionColumn,
-            )
-        val minTarget = node.minTouchTargetPx
-        if (minTarget > 0) {
-            var expLeft = boxLeft
-            var expTop = boxTop
-            var expRight = boxRight
-            var expBottom = boxBottom
-            val w = expRight - expLeft
-            if (w < minTarget) {
-                val extra = minTarget - w
-                val leftPad = extra / 2
-                expLeft -= leftPad
-                expRight += extra - leftPad
-            }
-            val h = expBottom - expTop
-            if (h < minTarget) {
-                val extra = minTarget - h
-                val topPad = extra / 2
-                expTop -= topPad
-                expBottom += extra - topPad
-            }
-            if (visible) {
-                entry.boundsInHost.set(expLeft, expTop, expRight, expBottom)
-                entry.boundsInHost.intersect(clip)
-            } else {
-                entry.boundsInHost.set(expLeft, expTop, expRight, expBottom)
-            }
-        } else if (visible) {
-            entry.boundsInHost.set(clipped)
-        } else {
-            entry.boundsInHost.set(boxLeft, boxTop, boxRight, boxBottom)
-        }
-        entries[id] = entry
-        if (parentId == HOST_VIEW_ID) {
-            rootChildren += id
-        } else {
-            entries[parentId]?.children?.add(id)
-        }
-
-        // TextFieldNode owns its internal TextNode; clearAndSetSemantics stops merging and hides
-        // descendants.
-        if (node is TextFieldNode || node.clearSemantics) return
-
-        if (mergesDescendants(node)) {
-            val texts = ArrayList<String>(2)
-            val descriptions = ArrayList<String>(1)
-            if (node is TextNode && node.text.isNotEmpty()) texts += node.text.toString()
-            mergeChildren(
-                node,
-                ownerId = id,
-                originX = originX - scrollOffsetX,
-                originY = originY - scrollOffsetY,
-                clip = childClip,
-                texts = texts,
-                descriptions = descriptions,
-            )
-            if (texts.isNotEmpty()) entry.mergedText = texts.joinToString(", ")
-            if (descriptions.isNotEmpty()) entry.mergedDescription = descriptions.joinToString(", ")
-        } else {
-            when (node) {
-                is LazyListNode -> {
-                    for (p in node.layout.placed) {
-                        val child = node.nodes[p.key] ?: continue
-                        val row = if (node.horizontal) 0 else p.index
-                        val col = if (node.horizontal) p.index else 0
-                        collectSemantic(
-                            child,
-                            parentId = id,
-                            originX = originX - scrollOffsetX + child.x + child.offsetX,
-                            originY = originY - scrollOffsetY + child.y + child.offsetY,
-                            clip = childClip,
-                            collectionRow = row,
-                            collectionColumn = col,
-                        )
-                    }
-                }
-                is LazyGridNode -> {
-                    for (p in node.layout.placed) {
-                        val child = node.nodes[p.key] ?: continue
-                        collectSemantic(
-                            child,
-                            parentId = id,
-                            originX = originX - scrollOffsetX + child.x + child.offsetX,
-                            originY = originY - scrollOffsetY + child.y + child.offsetY,
-                            clip = childClip,
-                            collectionRow = p.line,
-                            collectionColumn = p.column,
-                        )
-                    }
-                }
-                else -> {
-                    forEachVisualChild(node) { child ->
-                        collectSemantic(
-                            child,
-                            parentId = id,
-                            originX = originX - scrollOffsetX + child.x + child.offsetX,
-                            originY = originY - scrollOffsetY + child.y + child.offsetY,
-                            clip = childClip,
-                        )
-                    }
-                    if (node.role == LNode.ROLE_TAB_LIST) {
-                        val vertical = node.kind == LNode.COLUMN
-                        var index = 0
-                        for (childId in entry.children) {
-                            if (childId < 0) continue
-                            val tabEntry = entries[childId] ?: continue
-                            tabEntry.collectionRow = if (vertical) index else 0
-                            tabEntry.collectionColumn = if (vertical) 0 else index
-                            index++
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    /**
-     * Merges non-interactive text and content descriptions into [ownerId] while keeping any nested
-     * interactive or standalone semantic descendants as separate child virtual views.
-     */
-    private fun mergeChildren(
-        parent: LNode,
-        ownerId: Int,
-        originX: Int,
-        originY: Int,
-        clip: Rect,
-        texts: ArrayList<String>,
-        descriptions: ArrayList<String>,
-    ) {
-        forEachVisualChild(parent) { child ->
-            if (
-                child.isHidden ||
-                    child.isDormant ||
-                    child.isInert ||
-                    child.isUnplaced ||
-                    child.isSemanticsHidden
-            )
-                return@forEachVisualChild
-            val childOriginX = originX + child.x + child.offsetX
-            val childOriginY = originY + child.y + child.offsetY
-            if (isStandaloneSemantic(child)) {
-                collectSemantic(
-                    child,
-                    parentId = ownerId,
-                    originX = childOriginX,
-                    originY = childOriginY,
-                    clip = clip,
-                )
-                return@forEachVisualChild
-            }
-            if (child.clearSemantics) {
-                child.contentDescription?.let { descriptions += it }
-                return@forEachVisualChild
-            }
-            if (child is TextNode && child.text.isNotEmpty()) {
-                texts += child.text.toString()
-            } else if (child.contentDescription != null) {
-                child.contentDescription?.let { descriptions += it }
-            }
-            val sx = child.childScrollOffsetX
-            val sy = if (child.offsetsChildrenY) child.scrollY else 0
-            mergeChildren(
-                child,
-                ownerId,
-                childOriginX - sx,
-                childOriginY - sy,
-                clip,
-                texts,
-                descriptions,
-            )
-        }
-    }
-
-    /**
-     * Iterates children in visual order (placed order for lazy containers, child order otherwise).
-     */
-    private inline fun forEachVisualChild(node: LNode, action: (LNode) -> Unit) =
-        SemanticsTree.forEachVisualChild(node, action)
-
-    private fun isSemanticNode(node: LNode): Boolean =
-        SemanticsTree.isSemanticNode(node, isPlatformStandalone = node is NativeViewNode)
-
-    /**
-     * Interactive, scrollable, or explicitly-roled nodes that stay distinct even inside a
-     * clickable.
-     */
-    private fun isStandaloneSemantic(node: LNode): Boolean =
-        SemanticsTree.isStandaloneSemantic(node, isPlatformStandalone = node is NativeViewNode)
-
-    private fun mergesDescendants(node: LNode): Boolean = SemanticsTree.mergesDescendants(node)
 
     private fun isScrollableContainer(node: LNode): Boolean =
         SemanticsTree.isScrollableContainer(node)
@@ -955,7 +675,7 @@ internal class NodeAccessibilityProvider(private val host: CrowView) : Accessibi
         return info
     }
 
-    private fun populateNodeInfo(entry: SemanticEntry): AccessibilityNodeInfo {
+    private fun populateNodeInfo(entry: SemanticsTree.WalkEntry): AccessibilityNodeInfo {
         val node = entry.node
         val info = obtainNodeInfo()
         info.packageName = host.context.packageName
@@ -992,6 +712,9 @@ internal class NodeAccessibilityProvider(private val host: CrowView) : Accessibi
         if (node.role == LNode.ROLE_LINK) {
             info.extras.putCharSequence(ROLE_DESCRIPTION_KEY, "Link")
         }
+        if (node.role == LNode.ROLE_RANGE_SLIDER) {
+            info.extras.putCharSequence(ROLE_DESCRIPTION_KEY, "Range slider")
+        }
 
         // Bounds in parent (host) and screen coordinates.
         @Suppress("DEPRECATION") info.setBoundsInParent(entry.boundsInHost)
@@ -1004,15 +727,31 @@ internal class NodeAccessibilityProvider(private val host: CrowView) : Accessibi
         val enabled = node.isEnabled
         info.isEnabled = enabled
 
-        // Text, content description, state description, heading, live region.
+        // Text, content description, state description, heading, live region, popup, error.
         entryText(entry)?.let { info.text = it }
         entryContentDescription(entry)?.let { info.contentDescription = it }
-        node.stateDescription?.let { stateDesc ->
+        val effectiveStateDesc =
+            node.stateDescription
+                ?: when {
+                    node.expanded == LNode.EXPANDED -> "Expanded"
+                    node.expanded == LNode.COLLAPSED -> "Collapsed"
+                    node.role == LNode.ROLE_PAGER && node.pagerCount > 0 ->
+                        "Page ${node.pagerCurrentPage + 1} of ${node.pagerCount}"
+                    else -> null
+                }
+        effectiveStateDesc?.let { stateDesc ->
             if (android.os.Build.VERSION.SDK_INT >= 30) {
                 info.stateDescription = stateDesc
             } else {
                 info.extras.putCharSequence(STATE_DESCRIPTION_KEY, stateDesc)
             }
+        }
+        if (node.hasPopup) {
+            info.setCanOpenPopup(true)
+        }
+        SemanticsTree.resolveFieldError(node)?.let { err ->
+            info.isContentInvalid = true
+            if (err.isNotEmpty()) info.error = err
         }
         if (android.os.Build.VERSION.SDK_INT >= 28 && node.isHeading) {
             info.isHeading = true
@@ -1191,6 +930,17 @@ internal class NodeAccessibilityProvider(private val host: CrowView) : Accessibi
             }
         }
 
+        if (node.role == LNode.ROLE_PAGER && node.pagerCount > 0) {
+            @Suppress("DEPRECATION")
+            info.collectionInfo =
+                AccessibilityNodeInfo.CollectionInfo.obtain(
+                    1,
+                    node.pagerCount,
+                    false,
+                    AccessibilityNodeInfo.CollectionInfo.SELECTION_MODE_SINGLE,
+                )
+        }
+
         // Scroll containers and lazy lists/grids.
         if (isScrollableContainer(node)) {
             val forwardDir = node.logicalForwardScrollDirection()
@@ -1237,7 +987,7 @@ internal class NodeAccessibilityProvider(private val host: CrowView) : Accessibi
         return info
     }
 
-    private fun entryText(entry: SemanticEntry): CharSequence? {
+    private fun entryText(entry: SemanticsTree.WalkEntry): CharSequence? {
         val node = entry.node
         return when {
             node is TextFieldNode ->
@@ -1249,20 +999,12 @@ internal class NodeAccessibilityProvider(private val host: CrowView) : Accessibi
         }
     }
 
-    private fun collectPlainText(root: LNode): String? {
-        val parts = ArrayList<String>(1)
-        fun walk(n: LNode) {
-            if (n is TextNode && n.text.isNotEmpty()) parts += n.text.toString()
-            val list = n.children ?: return
-            for (i in 0 until list.size) walk(list[i])
-        }
-        walk(root)
-        return if (parts.isEmpty()) null else parts.joinToString(", ")
-    }
+    private fun collectPlainText(root: LNode): String? = SemanticsTree.collectPlainText(root)
 
-    private fun entryContentDescription(entry: SemanticEntry): String? {
+    private fun entryContentDescription(entry: SemanticsTree.WalkEntry): String? {
         val node = entry.node
         if (node.contentDescription != null) return node.contentDescription
+        SemanticsTree.resolveFieldLabel(node)?.let { return it }
         // Only fall back to merged child image descriptions when there is no text, so TalkBack
         // doesn't suppress a button's text label in favor of an accompanying icon's description.
         if (entry.mergedText == null) return entry.mergedDescription
@@ -1279,6 +1021,8 @@ internal class NodeAccessibilityProvider(private val host: CrowView) : Accessibi
             node.role == LNode.ROLE_TAB || node.role == LNode.ROLE_LINK -> "android.view.View"
             node.role == LNode.ROLE_TAB_LIST -> "android.widget.TabWidget"
             node.role == LNode.ROLE_RADIO_GROUP -> "android.widget.RadioGroup"
+            node.role == LNode.ROLE_PAGER -> "androidx.viewpager.widget.ViewPager"
+            node.role == LNode.ROLE_RANGE_SLIDER -> "android.widget.SeekBar"
             node.role == LNode.ROLE_PROGRESS -> "android.widget.ProgressBar"
             node.role == LNode.ROLE_SLIDER -> "android.widget.SeekBar"
             node is LazyGridNode -> "android.widget.GridView"

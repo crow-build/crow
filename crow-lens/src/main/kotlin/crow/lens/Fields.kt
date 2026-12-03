@@ -173,7 +173,7 @@ public fun Input(
                     LensFieldInput(
                         state = state,
                         enabled = enabled,
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier.fillMaxWidth().semantics { error { error } },
                         textColor = textColor,
                         textStyle = Lens.typography.body,
                         placeholder = placeholder,
@@ -320,7 +320,7 @@ public fun TextArea(
                     LensFieldInput(
                         state = state,
                         enabled = enabled,
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier.fillMaxWidth().semantics { error { error } },
                         textColor = textColor,
                         textStyle = bodyStyle,
                         placeholder = placeholder,
@@ -410,7 +410,7 @@ public fun ListTextField(
                 LensFieldInput(
                     state = state,
                     enabled = enabled,
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier.fillMaxWidth().semantics { this.label = label },
                     textColor = textColor,
                     textStyle = Lens.typography.body,
                     placeholder = placeholder,
@@ -850,7 +850,10 @@ public fun OtpInput(
                 modifier =
                     Modifier.fillMaxWidth()
                         .height(OtpTotalHeight)
-                        .contentDescription("One-time passcode")
+                        .semantics {
+                            contentDescription = "One-time passcode"
+                            error { error }
+                        }
                         .graphicsLayer { alpha = 0f },
                 style = Lens.typography.title3,
                 keyboardOptions = keyboardOptions,

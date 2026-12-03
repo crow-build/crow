@@ -32,10 +32,10 @@ import crow.ui.graphicsLayer
 import crow.ui.height
 import crow.ui.layoutDirection
 import crow.ui.minimumTouchTarget
-import crow.ui.node.LNode
 import crow.ui.offset
 import crow.ui.onSizeChanged
 import crow.ui.padding
+import crow.ui.semanticsRole
 import crow.ui.shadow
 import crow.ui.size
 import crow.ui.weight
@@ -192,13 +192,16 @@ public fun SegmentedControl(
                     SegmentedPillShape,
                 )
         )
-        Row(Modifier.fillMaxWidth().height(32.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(
+            Modifier.fillMaxWidth().height(32.dp).semanticsRole(crow.ui.Role.TabList),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
             for ((i, item) in items.withIndex()) {
                 ToggleBase(
                     checked = selected == i,
                     onCheckedChange = { onSelect(i) },
                     modifier = Modifier.weight(1f).height(32.dp).minimumTouchTarget(),
-                    role = LNode.ROLE_TAB,
+                    role = crow.ui.Role.Tab,
                 ) {
                     Text(
                         item,

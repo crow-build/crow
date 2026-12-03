@@ -25,6 +25,7 @@ import crow.ui.LocalTextStyle
 import crow.ui.Modifier
 import crow.ui.OverlayProperties
 import crow.ui.PaddingValues
+import crow.ui.PaneKind
 import crow.ui.PopupAlignment
 import crow.ui.PopupBase
 import crow.ui.PopupSide
@@ -230,6 +231,7 @@ public fun DropdownMenu(
             modal = true,
             consumeOutsideTaps = true,
             paneTitle = MenuDefaults.PaneTitle,
+            paneKind = PaneKind.Menu,
         ),
     @Once content: @Ui () -> Unit,
 ) {

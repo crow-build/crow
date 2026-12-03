@@ -17,6 +17,7 @@ import crow.ui.LocalOverlay
 import crow.ui.LocalTextStyle
 import crow.ui.Modifier
 import crow.ui.OverlayProperties
+import crow.ui.PaneKind
 import crow.ui.Row
 import crow.ui.Shape
 import crow.ui.Unspecified
@@ -111,7 +112,9 @@ public fun BasicAlertDialog(
     open: Boolean = true,
     @Once onDismissRequest: () -> Unit,
     @Once modifier: Modifier = Modifier,
-    @Once properties: OverlayProperties = OverlayProperties(paneTitle = "Dialog"),
+    @Once
+    properties: OverlayProperties =
+        OverlayProperties(paneTitle = "Dialog", paneKind = PaneKind.Dialog),
     scrimColor: Int = Unspecified,
     @Once content: @Ui () -> Unit,
 ) {
@@ -216,7 +219,9 @@ public fun AlertDialog(
     titleContentColor: Int = Unspecified,
     textContentColor: Int = Unspecified,
     @Once tonalElevation: Dp = AlertDialogDefaults.TonalElevation,
-    @Once properties: OverlayProperties = OverlayProperties(paneTitle = "Dialog"),
+    @Once
+    properties: OverlayProperties =
+        OverlayProperties(paneTitle = "Dialog", paneKind = PaneKind.Dialog),
 ) {
     val scheme = MaterialTheme.colorScheme
     val typography = MaterialTheme.typography

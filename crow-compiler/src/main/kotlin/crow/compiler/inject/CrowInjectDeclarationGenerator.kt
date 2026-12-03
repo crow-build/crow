@@ -97,7 +97,7 @@ internal class CrowInjectSupertypeGenerator(session: FirSession) :
     override fun needTransformSupertypes(declaration: FirClassLikeDeclaration): Boolean =
         declaration is FirRegularClass &&
             declaration.classKind == ClassKind.INTERFACE &&
-            declaration.hasAnnotation(InjectIds.AppGraph, session)
+            session.predicateBasedProvider.matches(CrowInjectPredicates.APP_GRAPH, declaration)
 
     override fun computeAdditionalSupertypes(
         classLikeDeclaration: FirClassLikeDeclaration,

@@ -23,6 +23,7 @@ import crow.style.LocalMotionScheme
 import crow.style.Style
 import crow.style.style
 import crow.ui.Alignment
+import crow.ui.AnchorRef
 import crow.ui.Box
 import crow.ui.Column
 import crow.ui.Dp
@@ -40,6 +41,7 @@ import crow.ui.Stroke
 import crow.ui.TextField as CoreTextField
 import crow.ui.TextStyle
 import crow.ui.Unspecified
+import crow.ui.anchor
 import crow.ui.clip
 import crow.ui.displayDensity
 import crow.ui.dp
@@ -50,6 +52,7 @@ import crow.ui.height
 import crow.ui.layoutDirection
 import crow.ui.onSizeChanged
 import crow.ui.padding
+import crow.ui.semantics
 import crow.ui.size
 import crow.ui.weight
 
@@ -443,6 +446,14 @@ public fun TextField(
 
     val textTopPad = if (hasLabel) 27.dp else 16.dp
     val textBottomPad = if (hasLabel) 8.dp else 16.dp
+    val labelAnchor = if (label != null) AnchorRef() else null
+    val supportingAnchor = if (supportingText != null) AnchorRef() else null
+    val fieldSemantics =
+        Modifier.semantics {
+            if (labelAnchor != null) labelFrom(labelAnchor)
+            if (supportingAnchor != null) errorFrom(supportingAnchor) { isError }
+            else error { if (isError) "" else null }
+        }
 
     Column(modifier.fillMaxWidth()) {
         Column(Modifier.fillMaxWidth().style(containerStyle, interaction)) {
@@ -489,7 +500,8 @@ public fun TextField(
                                 enabled = enabled,
                                 modifier =
                                     Modifier.fillMaxWidth()
-                                        .padding(top = textTopPad, bottom = textBottomPad),
+                                        .padding(top = textTopPad, bottom = textBottomPad)
+                                        .then(fieldSemantics),
                                 textStyle = inputTextStyle,
                                 placeholderColor = secondaryColor,
                                 placeholderStyle = bodyLarge,
@@ -524,7 +536,8 @@ public fun TextField(
 
                     if (label != null) {
                         Box(
-                            Modifier.onSizeChanged { w, h ->
+                            Modifier.let { if (labelAnchor != null) it.anchor(labelAnchor) else it }
+                                .onSizeChanged { w, h ->
                                     labelWidthPx = w.toFloat()
                                     labelHeightPx = h.toFloat()
                                 }
@@ -575,7 +588,11 @@ public fun TextField(
         }
 
         if (supportingText != null) {
-            Box(Modifier.fillMaxWidth().padding(start = 16.dp, top = 4.dp, end = 16.dp)) {
+            Box(
+                Modifier.fillMaxWidth()
+                    .padding(start = 16.dp, top = 4.dp, end = 16.dp)
+                    .let { if (supportingAnchor != null) it.anchor(supportingAnchor) else it }
+            ) {
                 LocalContentColor(errorOrSecondaryColor) {
                     LocalTextStyle(MaterialTheme.typography.bodySmall) { supportingText() }
                 }
@@ -796,6 +813,14 @@ public fun OutlinedTextField(
     val outlinePath = DrawPath()
     var cachedStrokeWidth = -1f
     var cachedStroke = Stroke(1f)
+    val labelAnchor = if (label != null) AnchorRef() else null
+    val supportingAnchor = if (supportingText != null) AnchorRef() else null
+    val fieldSemantics =
+        Modifier.semantics {
+            if (labelAnchor != null) labelFrom(labelAnchor)
+            if (supportingAnchor != null) errorFrom(supportingAnchor) { isError }
+            else error { if (isError) "" else null }
+        }
 
     val outlineOuterModifier =
         if (hasLabel) {
@@ -880,7 +905,8 @@ public fun OutlinedTextField(
                                     enabled = enabled,
                                     modifier =
                                         Modifier.fillMaxWidth()
-                                            .padding(top = 16.dp, bottom = 16.dp),
+                                            .padding(top = 16.dp, bottom = 16.dp)
+                                            .then(fieldSemantics),
                                     textStyle = inputTextStyle,
                                     placeholderColor = secondaryColor,
                                     placeholderStyle = bodyLarge,
@@ -920,7 +946,8 @@ public fun OutlinedTextField(
 
             if (label != null) {
                 Box(
-                    Modifier.onSizeChanged { w, h ->
+                    Modifier.let { if (labelAnchor != null) it.anchor(labelAnchor) else it }
+                        .onSizeChanged { w, h ->
                             labelWidthPx = w.toFloat()
                             labelHeightPx = h.toFloat()
                         }
@@ -957,7 +984,11 @@ public fun OutlinedTextField(
         }
 
         if (supportingText != null) {
-            Box(Modifier.fillMaxWidth().padding(start = 16.dp, top = 4.dp, end = 16.dp)) {
+            Box(
+                Modifier.fillMaxWidth()
+                    .padding(start = 16.dp, top = 4.dp, end = 16.dp)
+                    .let { if (supportingAnchor != null) it.anchor(supportingAnchor) else it }
+            ) {
                 LocalContentColor(errorOrSecondaryColor) {
                     LocalTextStyle(MaterialTheme.typography.bodySmall) { supportingText() }
                 }

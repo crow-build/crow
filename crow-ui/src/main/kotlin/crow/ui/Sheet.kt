@@ -137,6 +137,7 @@ public class SheetState(
     public fun show(detent: SheetDetent = detents.minByOrNull { it.order() } ?: detents.first()) {
         require(detent in detents) { "$detent isn't one of this sheet's detents" }
         hideRequested = false
+        hiding = false
         if (drag.anchors.hasAnchorFor(detent)) drag.animateTo(detent) else pending = detent
     }
 
@@ -144,6 +145,7 @@ public class SheetState(
     public fun hide() {
         pending = null
         hideRequested = true
+        hiding = true
         if (drag.anchors.hasAnchorFor(SheetDetent.Hidden)) drag.animateTo(SheetDetent.Hidden)
     }
 
@@ -151,6 +153,17 @@ public class SheetState(
      * Set by [hide], so a sheet that ends up hidden by a drag (not by code) asks to be dismissed.
      */
     internal var hideRequested: Boolean = false
+
+    /**
+     * Reactive flag set as soon as [hide] begins and cleared on [show] or once fully hidden, so
+     * [SheetBase] releases inertness of the screen beneath immediately instead of waiting for the
+     * slide-out spring to finish.
+     */
+    internal var hiding: Boolean by signal(false)
+        private set
+
+    internal val isHiding: Boolean
+        get() = hiding || (drag.targetValue == SheetDetent.Hidden && drag.isAnimationRunning)
 
     /** Moves to the highest detent. */
     public fun expand(): Unit = show(detents.maxByOrNull { it.order() } ?: detents.last())
@@ -321,12 +334,14 @@ public fun SheetBase(
         OverlayProperties(
             dismissOnOutsideTap = state.dismissible,
             dismissOnBack = state.dismissible,
+            paneKind = PaneKind.Sheet,
         ),
     @Once scrim: (@Ui () -> Unit)? = { SheetScrim(state) },
     @Once content: @Ui () -> Unit,
 ) {
     val density = displayDensity()
     val insets = windowInsets()
+    val resolvedProperties = properties.withDefaultPaneKind(PaneKind.Sheet)
     // Dragged or flung away (not hidden by code): the caller hears it, as from a tap outside.
     renderEffect({ state.drag.settledValue }) { v, prev ->
         if (
@@ -337,8 +352,68 @@ public fun SheetBase(
         )
             onDismissRequest()
     }
-    Overlay(state.isVisible, onDismissRequest, properties, OverlayPlacement.Window, scrim) {
+    Overlay(state.isVisible, onDismissRequest, resolvedProperties, OverlayPlacement.Window, scrim) {
         val overlay = LocalOverlay.current
+        if (overlay != null) {
+            // Release inertness of the screen beneath as soon as the sheet starts hiding.
+            renderEffect({ state.isHiding }) { hidingNow, _ ->
+                overlay.entry.setReleasing(hidingNow)
+            }
+            overlay.entry.node?.let { entryNode ->
+                entryNode.addSemanticsActions(
+                    buildList {
+                        add(
+                            crow.ui.node.SemanticsAction(
+                                id = 0x00040000,
+                                label = null,
+                                available = { state.canExpand },
+                                perform = {
+                                    state.expand()
+                                    true
+                                },
+                            )
+                        )
+                        add(
+                            crow.ui.node.SemanticsAction(
+                                id = 0x00080000,
+                                label = null,
+                                available = { state.isExpanded && state.detents.size > 1 },
+                                perform = {
+                                    state.collapse()
+                                    true
+                                },
+                            )
+                        )
+                        if (
+                            state.dismissible &&
+                                !resolvedProperties.dismissOnBack &&
+                                !resolvedProperties.dismissOnOutsideTap
+                        ) {
+                            add(
+                                crow.ui.node.SemanticsAction(
+                                    id = 0x00100000,
+                                    label = null,
+                                    available = { state.dismissible && !state.isHiding },
+                                    perform = {
+                                        onDismissRequest()
+                                        true
+                                    },
+                                )
+                            )
+                        }
+                    }
+                )
+                renderEffect({ state.isExpanded to state.canExpand }) { (exp, _), prev ->
+                    entryNode.expanded =
+                        if (state.detents.size > 1) {
+                            if (exp) crow.ui.node.LNode.EXPANDED else crow.ui.node.LNode.COLLAPSED
+                        } else {
+                            crow.ui.node.LNode.NOT_EXPANDABLE
+                        }
+                    if (prev != null) entryNode.notifyAccessibilityChange()
+                }
+            }
+        }
         var windowHeight by signal(0)
         Box(
             Modifier.fillMaxSize().onSizeChanged { _, h ->

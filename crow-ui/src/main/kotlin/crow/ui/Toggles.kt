@@ -246,6 +246,64 @@ internal class RangeModifier(
     }
 }
 
+/**
+ * Exposes a two-endpoint numeric range (`start..endInclusive`) within `[min, max]` (such as
+ * [RangeSliderBase]) to accessibility services and agent bridges, allowing atomic updates where
+ * [onSetRange] fires once with the final range rather than moving one thumb at a time.
+ *
+ * [current] is tracked in a semantics-phase render effect; [min], [max], [step], and [onSetRange]
+ * are read once at mount. Sets [Role.RangeSlider] if no role is already assigned.
+ */
+public fun Modifier.rangeSliderSemantics(
+    min: Float = 0f,
+    max: Float = 1f,
+    step: Float = 0f,
+    onSetRange: ((ClosedFloatingPointRange<Float>) -> Unit)? = null,
+    current: () -> ClosedFloatingPointRange<Float>,
+): Modifier = RangeSliderModifier(this, min, max, step, onSetRange, current)
+
+internal class RangeSliderModifier(
+    outer: Modifier,
+    private val min: Float,
+    private val max: Float,
+    private val step: Float,
+    private val onSetRange: ((ClosedFloatingPointRange<Float>) -> Unit)?,
+    private val current: () -> ClosedFloatingPointRange<Float>,
+) : Modifier(outer) {
+    override fun applySelf(node: LNode, env: UiEnv) {
+        if (node.role == LNode.ROLE_NONE) node.role = LNode.ROLE_RANGE_SLIDER
+        if (onSetRange != null) {
+            node.setRangeBoundsAdjust(step) { start, end -> onSetRange(start..end) }
+        }
+        val bounds =
+            FloatArray(4).also {
+                it[2] = min
+                it[3] = max
+            }
+        var prevStart = Float.NaN
+        var prevEnd = Float.NaN
+        var version = 0
+        renderEffect({
+            val r = current()
+            val s = r.start.coerceIn(min, max)
+            val e = r.endInclusive.coerceIn(s, max)
+            if (s != prevStart || e != prevEnd) {
+                prevStart = s
+                prevEnd = e
+                bounds[0] = s
+                bounds[1] = e
+                version++
+            }
+            version
+        }) { v, prev ->
+            if (prev == null || v != prev) {
+                if (node.rangeBoundsInfo !== bounds) node.rangeBoundsInfo = bounds
+                else node.notifyAccessibilityChange()
+            }
+        }
+    }
+}
+
 internal class DynamicRangeModifier(
     outer: Modifier,
     private val range: () -> ClosedFloatingPointRange<Float>,

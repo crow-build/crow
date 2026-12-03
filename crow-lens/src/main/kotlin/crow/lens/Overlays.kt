@@ -20,7 +20,9 @@ import crow.ui.Icon
 import crow.ui.LocalContentColor
 import crow.ui.Modifier
 import crow.ui.OverlayPhase
+import crow.ui.OverlayProperties
 import crow.ui.OverlayScope
+import crow.ui.PaneKind
 import crow.ui.PopupAlignment
 import crow.ui.PopupBase
 import crow.ui.PopupSide
@@ -62,6 +64,13 @@ public fun Menu(
         onDismissRequest,
         alignment = alignment,
         gap = 8.dp,
+        properties =
+            OverlayProperties(
+                modal = false,
+                consumeOutsideTaps = true,
+                paneTitle = "Menu",
+                paneKind = PaneKind.Menu,
+            ),
         transition = { overlay -> menuTransition(overlay) },
     ) {
         // Inset from screen edges and clamped to comfortable tactile menu widths.
@@ -143,7 +152,16 @@ public fun AlertDialog(
     @Once dismiss: String? = "Cancel",
     @Once destructive: Boolean = false,
 ) {
-    DialogBase(open, onDismissRequest, transition = { overlay -> alertTransition(overlay) }) {
+    DialogBase(
+        open,
+        onDismissRequest,
+        properties =
+            OverlayProperties(
+                paneTitle = crow.signals.untrack { title }.ifBlank { "Dialog" },
+                paneKind = PaneKind.Dialog,
+            ),
+        transition = { overlay -> alertTransition(overlay) },
+    ) {
         Column(
             Modifier.width(300.dp)
                 .glass({ panelGlass() }, RoundedCornerShape(30.dp))

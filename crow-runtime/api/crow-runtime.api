@@ -30,6 +30,7 @@ public final class crow/runtime/BackDispatcher {
 	public final fun dispatch ()Z
 	public final fun gestureProgress (Lcrow/runtime/BackEvent;)V
 	public final fun getHasHandler ()Z
+	public final fun isGestureInProgress ()Z
 	public final fun startGesture (Lcrow/runtime/BackEvent;)Z
 	public static synthetic fun startGesture$default (Lcrow/runtime/BackDispatcher;Lcrow/runtime/BackEvent;ILjava/lang/Object;)Z
 }
@@ -853,6 +854,7 @@ public final class crow/runtime/TabSetKt {
 public final class crow/runtime/TextChange {
 	public final fun getFromIme ()Z
 	public final fun getNeedsRestart ()Z
+	public final fun getReverted ()Z
 	public final fun getRewroteComposition ()Z
 	public final fun getTextChanged ()Z
 }

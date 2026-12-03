@@ -21,6 +21,9 @@ public final class crow/motion/AnimatableKt {
 	public static synthetic fun animateFloat$default (Lcrow/motion/Spring;FLkotlin/jvm/functions/Function0;ILjava/lang/Object;)Lcrow/signals/Read;
 }
 
+public abstract interface annotation class crow/motion/CrowMotionSpi : java/lang/annotation/Annotation {
+}
+
 public abstract interface class crow/motion/FrameClock {
 	public abstract fun requestFrame (Lkotlin/jvm/functions/Function1;)V
 }
@@ -31,6 +34,17 @@ public final class crow/motion/Motion {
 	public final fun getTimeScale ()F
 	public final fun setClock (Lcrow/motion/FrameClock;)V
 	public final fun setTimeScale (F)V
+}
+
+public abstract interface class crow/motion/MotionObserver {
+	public abstract fun onMotionEvent (Ljava/lang/Object;Z)V
+}
+
+public final class crow/motion/MotionSpi {
+	public static final field INSTANCE Lcrow/motion/MotionSpi;
+	public final fun getHasObservers ()Z
+	public final fun observe (Lcrow/motion/MotionObserver;)Lkotlin/jvm/functions/Function0;
+	public final fun report (Ljava/lang/Object;Z)V
 }
 
 public final class crow/motion/Spring {

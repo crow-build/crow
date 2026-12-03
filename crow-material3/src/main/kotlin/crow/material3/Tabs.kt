@@ -26,6 +26,7 @@ import crow.ui.FontWeight
 import crow.ui.HorizontalScroll
 import crow.ui.Modifier
 import crow.ui.RectangleShape
+import crow.ui.Role
 import crow.ui.RoundedCornerShape
 import crow.ui.Row
 import crow.ui.ScrollState
@@ -40,10 +41,10 @@ import crow.ui.fillMaxWidth
 import crow.ui.graphicsLayer
 import crow.ui.height
 import crow.ui.layoutDirection
-import crow.ui.node.LNode
 import crow.ui.onPlaced
 import crow.ui.onSizeChanged
 import crow.ui.padding
+import crow.ui.semanticsRole
 import crow.ui.size
 import crow.ui.weight
 import crow.ui.widthIn
@@ -513,7 +514,7 @@ public fun ScrollableTabRow(
             state = scrollState,
         ) {
             Box(Modifier.onSizeChanged { w, _ -> contentWidthPx = w }) {
-                Row(Modifier.padding(horizontal = edgePadding)) {
+                Row(Modifier.padding(horizontal = edgePadding).semanticsRole(Role.TabList)) {
                     LocalTabRowState(state) {
                         tabs()
                     }
@@ -650,7 +651,7 @@ private fun FixedTabRow(
                 rowHeightPx = h
             }
         ) {
-            Row(Modifier.fillMaxWidth()) {
+            Row(Modifier.fillMaxWidth().semanticsRole(Role.TabList)) {
                 LocalTabRowState(state) {
                     tabs()
                 }
@@ -741,7 +742,7 @@ public fun Tab(
         style = resolvedStyle,
         enabled = enabled,
         interaction = interaction,
-        role = LNode.ROLE_TAB,
+        role = Role.Tab,
     ) {
         when {
             hasIcon && hasText -> {

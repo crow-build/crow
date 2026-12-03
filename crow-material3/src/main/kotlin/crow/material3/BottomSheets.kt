@@ -9,6 +9,7 @@ import crow.ui.Column
 import crow.ui.Dp
 import crow.ui.Modifier
 import crow.ui.OverlayProperties
+import crow.ui.PaneKind
 import crow.ui.RoundedCornerShape
 import crow.ui.Shape
 import crow.ui.SheetBase
@@ -175,6 +176,7 @@ public fun ModalBottomSheet(
             dismissOnOutsideTap = sheetState.dismissible,
             dismissOnBack = sheetState.dismissible,
             paneTitle = "Bottom sheet",
+            paneKind = PaneKind.Sheet,
         )
     SheetBase(
         state = sheetState,

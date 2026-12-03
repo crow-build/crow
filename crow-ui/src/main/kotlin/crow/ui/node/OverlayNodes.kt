@@ -22,6 +22,9 @@ internal class OverlayEntryNode : LNode(BOX) {
     /** Accessibility pane title from `OverlayProperties.paneTitle`, or null. */
     var paneTitle: String? = null
 
+    /** Structural pane kind (`Dialog`, `Sheet`, `Popup`, `Menu`), or null for generic overlays. */
+    var paneKind: crow.ui.PaneKind? = null
+
     /** Whether this overlay is a modal pane (exposed as a pane container even without a title). */
     var isModalPane: Boolean = false
 
