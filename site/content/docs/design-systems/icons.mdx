@@ -87,7 +87,7 @@ Full variable fonts are large, so Crow subsets them at build time by scanning yo
 
 ### Configuring subsetting
 
-- **In `crow.jsonc`:** Enable subsetting under `"symbols"`:
+- **In `crow.jsonc`:** Enable subsetting under `"symbols"` (unrecognized entries in `symbols.keep` emit a build warning naming the entry and suggesting the closest real Material Symbol names):
   ```jsonc title="crow.jsonc"
   {
     "symbols": {

@@ -5,7 +5,7 @@ description: "Create, build, install, run, and test Crow apps without Gradle usi
 
 Create a new Crow app, add dependencies, build debug or release APKs, install and launch on a phone, and run plain-JVM tests from the terminal without Gradle.
 
-The `crow` binary is a thin native Rust executable. Lightweight checks (`crow doctor`, `crow daemon`, `crow skills`, `crow help`, `crow version`) execute directly in Rust without starting a JVM. Build, test, formatting, and live-reload commands connect over a local socket to `crow-daemon`, a persistent background JVM that keeps the Kotlin K2 compiler, `crow-compiler`, and D8/R8 warm between invocations.
+The `crow` binary is a thin native Rust executable. Lightweight checks (`crow doctor`, `crow daemon`, `crow schema`, `crow skills`, `crow help`, `crow version`) execute directly in Rust without starting a JVM or touching the daemon lock. Build, test, formatting, and live-reload commands connect over a local socket to `crow-daemon`, a persistent background JVM that keeps the Kotlin K2 compiler, `crow-compiler`, resolved classpaths, and D8/R8 warm between invocations.
 
 ## Create a project with `crow new`
 
@@ -43,7 +43,7 @@ crow add crow-store
 crow add org.jetbrains.kotlinx:kotlinx-coroutines-test:1.10.2 --test
 ```
 
-The first build resolves dependencies from the repositories in `crow.jsonc` and writes `crow.lock`. Pass `--locked` to `crow build` or `crow test` in CI to require `crow.lock` to match `crow.jsonc` with no network resolution.
+The first `crow build` or `crow test` resolves dependencies (and `testDependencies`) from the repositories in `crow.jsonc` and writes `crow.lock`, then keeps resolved classpaths warm in `crow-daemon`. Pass `--locked` to `crow build` or `crow test` in CI to require `crow.lock` to match `crow.jsonc` with no network resolution.
 
 ## Build, install, and run without Gradle
 
@@ -70,7 +70,7 @@ Under the hood, `crow build` runs Crow's Gradle-free Android pipeline inside `cr
 
 ## How `crow-daemon` stays fast
 
-The first command that needs the JVM auto-spawns `crow-daemon`, records its PID and socket in `~/.crow/daemon.json` (or `$CROW_HOME/daemon.json`), and keeps the K2 compiler and D8 warmed across builds. Manage it with `crow daemon status|start|stop|restart|logs`.
+The first command that needs the JVM auto-spawns `crow-daemon`, records its PID and socket in `~/.crow/daemon.json` (or `$CROW_HOME/daemon.json`), and keeps the K2 compiler, resolved classpaths, and D8 warmed across builds. Concurrent `crow` commands wait cleanly for daemon startup instead of racing on the lock. Manage it with `crow daemon status|start|stop|restart|logs` (`crow daemon logs` filters to the current project or `-C <dir>` plus global lines).
 
 ## Next
 

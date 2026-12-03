@@ -6,7 +6,7 @@ description: "Test real Crow UI trees headlessly on the JVM with deterministic f
 Test real Crow UI trees, layouts, focus, gestures, overlays, theme switches, and PNG snapshots deterministically on the JVM with `crow-ui-test` — no emulator required for behavioral checks.
 
 <Callout type="info">
-**The test runner split:** `crow test` runs plain-JVM `@Test` suites without Gradle (see [Unit tests](/docs/tools/unit-tests)). Headless UI tests with `crow-ui-test` run on Robolectric with Android resources and execute via **Gradle** (`gradle testDebugUnitTest` or `gradle testReleaseUnitTest`).
+**The test runner split:** `crow test` runs plain-JVM `@Test` suites without Gradle (see [Unit tests](/docs/tools/unit-tests)). Headless UI tests with `crow-ui-test` run on Robolectric with Android resources and execute via **Gradle** (`gradle testDebugUnitTest` or `gradle testReleaseUnitTest`). Running `crow test` on a project with `build.crow:crow-ui-test` in `testDependencies` fails fast and points to Gradle.
 </Callout>
 
 ## Gradle and Robolectric setup
