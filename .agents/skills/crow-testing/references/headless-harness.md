@@ -1,9 +1,13 @@
 # Crow Testing Harnesses (`crow-runtime-test` & `crow-ui-test`) Reference
 
-- **Pure-JVM harness (`:crow-runtime-test`, package `crow.runtime`):** `TestProcessHost`, `TestAppHost`, and `TestNavRuntime`. Zero Android/Robolectric dependency; runs directly under `crow test` (`"build.crow:crow-runtime-test": "bom"` in `testDependencies`).
-- **Headless UI harness (`:crow-ui-test`, package `crow.ui.test`):** `headless { }`, `HeadlessApp`, `Bounds`, `HeadlessSplash` (re-exports `:crow-runtime-test`, `:crow-ui`, Robolectric, `androidx.test:core`; deprecated `crow.ui.test.TestProcessHost`/`TestAppHost` aliases remain until `0.2.0`).
+- **Pure-JVM harness (`:crow-runtime-test`, package `crow.runtime`):** `TestProcessHost`, `TestAppHost`, and `TestNavRuntime`. Zero Android/Robolectric dependency; runs in-process under `crow test` (`"build.crow:crow-runtime-test": "bom"` in `testDependencies`).
+- **Headless UI harness (`:crow-ui-test`, package `crow.ui.test`):** `headless { }`, `HeadlessApp`, `Bounds`, `HeadlessSplash` (re-exports `:crow-runtime-test`, `:crow-ui`, Robolectric, `androidx.test:core`; deprecated `crow.ui.test.TestProcessHost`/`TestAppHost` aliases remain until `0.2.0`). Runs directly under `crow test` via a forked Robolectric Android 14 worker (no Gradle required) or under Gradle (`testDebugUnitTest`).
 
-## Gradle & Robolectric Configuration
+## CLI (`crow test` / `crow preview`) & Gradle Configuration
+
+In a `crow.jsonc` project, add `"build.crow:crow-ui-test": "bom"` under `testDependencies` (included by default in `crow new`) and run `crow test` or `crow preview --out build/previews`. `crow test` and `crow preview` automatically provide a fallback `robolectric.properties` (`sdk=34`, `graphicsMode=NATIVE`), merge app + AAR `assets/` (including `crow-symbols`), and cache the SHA-256-verified Android 14 Robolectric SDK once under `~/.crow/cache/robolectric/sdk-34/`.
+
+For Gradle modules:
 
 ```kotlin
 // Module build.gradle.kts:
@@ -32,6 +36,10 @@ fun headless(
     density: Float = 2.625f,
     fontScale: Float = 1f,
     processHost: ProcessHost? = null,
+    layoutDirection: LayoutDirection = LayoutDirection.Ltr,
+    reducedMotion: Boolean = false,
+    splash: HeadlessSplash? = null,
+    darkTheme: Boolean = false,
     content: @Ui () -> Unit,
 ): HeadlessApp
 ```

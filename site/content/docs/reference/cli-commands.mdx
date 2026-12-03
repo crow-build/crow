@@ -3,7 +3,7 @@ title: "CLI commands"
 description: "Exact command, flag, and subcommand reference for the crow CLI."
 ---
 
-Look up every command, subcommand, flag, alias, and environment variable accepted by the `crow` CLI (`crow-cli`). Commands are either handled natively in Rust (`doctor`, `daemon`, `schema`, `skills`, `help`, `version`) or routed over JSON-RPC to the persistent `crow-daemon` JVM (`new`, `build`, `run`, `add`, `dev`, `inspect`, `test`, `format`, `mcp`, `lsp`).
+Look up every command, subcommand, flag, alias, and environment variable accepted by the `crow` CLI (`crow-cli`). Commands are either handled natively in Rust (`doctor`, `daemon`, `schema`, `skills`, `completions`, `upgrade`, `help`, `version`) or routed over JSON-RPC to the persistent `crow-daemon` JVM (`new`, `build`, `run`, `add`, `dev`, `inspect`, `test`, `preview`, `format`, `mcp`, `lsp`).
 
 For workflow guides, see [The crow CLI](/docs/tools/cli), [Hot reload](/docs/tools/hot-reload), [Inspecting and debugging](/docs/tools/inspecting-and-debugging), and [AI agents](/docs/tools/ai-agents).
 
@@ -118,7 +118,7 @@ crow add <group:artifact[:version]> [options]
 
 ### `crow test`
 
-Compile and run plain-JVM `@Test` suites without Gradle. `crow test` locks `testDependencies` (along with its own test runner libraries) in `crow.lock` and keeps the resolved test classpath warm in `crow-daemon`. Headless Android UI tests (`crow-ui-test` on Robolectric) run with Gradle; if `build.crow:crow-ui-test` or `org.robolectric:robolectric` is in `testDependencies`, `crow test` fails fast with a message pointing to `gradle testDebugUnitTest`. See [Unit tests](/docs/tools/unit-tests) and [UI tests](/docs/tools/ui-tests).
+Compile and run both plain-JVM `@Test` suites and Robolectric headless UI tests (`build.crow:crow-ui-test`) without Gradle. Plain-JVM tests execute in-process in milliseconds (never spawning the headless worker when no `@RunWith` tests are matched). `@RunWith(RobolectricTestRunner::class)` test classes execute in an isolated forked worker JVM with offline Android 14 (SDK 34) resources and Skia/Minikin `NATIVE` graphics (cached once under `~/.crow/cache/robolectric/sdk-34/`). `crow test` locks `testDependencies` in `crow.lock` and keeps resolved classpaths warm in `crow-daemon`. See [Unit tests](/docs/tools/unit-tests) and [UI tests](/docs/tools/ui-tests).
 
 ```text
 crow test [filter] [options]
@@ -128,9 +128,27 @@ crow test [filter] [options]
 | --- | --- | --- |
 | `[filter]` | none | Optional positional case-insensitive class or method filter. |
 | `--filter`, `-f <q>` | none | Case-insensitive test class or method filter. |
-| `--locked` | off | Require `crow.lock` to match the manifest without network updates. |
+| `--locked` | off | Require `crow.lock` and cached headless runtime to match without network updates. |
 | `--project <dir>` | `.` | Project directory. |
 | `--json` | off | Emit structured JSON test report. |
+
+### `crow preview`
+
+Compile main sources, scan `@Preview` (including repeatable `@Preview`) and `@PreviewGraph` declarations, and render every matched preview sequentially in one warm Robolectric sandbox inside the forked headless worker. Writes deterministic `<FunctionName>__<slug>.png` files (omitting `__<slug>` for a single unnamed `@Preview`), optional `<FunctionName>__<slug>.tree.txt` dumps, and a machine-readable `previews.json` index into `--out <dir>`. See [UI tests](/docs/tools/ui-tests).
+
+```text
+crow preview --out <dir> [options]
+```
+
+| Option | Default | Description |
+| --- | --- | --- |
+| `--out`, `-o <dir>` | *(required)* | Output directory for rendered PNGs, optional `.tree.txt` dumps, and `previews.json`. |
+| `--filter`, `-f <pattern>` | none | Case-insensitive substring filter over `ClassName.functionName` or `@Preview(name = ...)`. |
+| `--density <float>` | `2.625` | Display density in px/dp (must be positive). |
+| `--dump` | off | Also write `<slug>.tree.txt` layout/semantics dumps next to each PNG. |
+| `--locked` | off | Require `crow.lock` and cached headless runtime without network updates. |
+| `--project <dir>` | `.` | Project directory. |
+| `--json` | off | Emit the `previews.json` envelope (`ok`, `durationMs`, `outDir`, `previews[]`) on stdout. |
 
 ### `crow format`
 
@@ -210,7 +228,7 @@ crow skills <list|add|update> [options]
 
 ### `crow doctor`
 
-Native check of Java, Android SDK, `aapt2`, `d8.jar`, `apksigner`, `adb`, connected devices, and `crow-daemon` status. Never spawns a JVM.
+Native check of Java, Android SDK, `aapt2`, `d8.jar`, `apksigner`, `adb`, connected devices, daemon jars, the headless runtime cache (`~/.crow/cache/robolectric/sdk-34`), and `crow-daemon` status. Never spawns a JVM.
 
 ```text
 crow doctor [options]

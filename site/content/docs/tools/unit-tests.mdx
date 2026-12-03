@@ -6,7 +6,7 @@ description: "Write and run fast plain-JVM unit tests for signals, state machine
 Write plain-JVM unit tests for signals, derived values, state holders, schemas, state machines, and repositories, assert zero reactive leaks with `subscriberCount`, and run them in milliseconds with `crow test`.
 
 <Callout type="info">
-**The test runner split:** `crow test` compiles and runs **plain-JVM `@Test` suites** without Gradle. Headless Android UI tests (`crow-ui-test` on Robolectric) require Android resources and run with **Gradle** (`gradle testDebugUnitTest` or `testReleaseUnitTest`). If `build.crow:crow-ui-test` or `org.robolectric:robolectric` is listed in `testDependencies`, `crow test` fails fast with a message pointing to Gradle. See [UI tests](/docs/tools/ui-tests).
+**Plain-JVM fast path + headless UI tests:** `crow test` runs plain-JVM `@Test` suites **in-process** in milliseconds without Gradle or Robolectric — if a project (or `--filter`) selects only plain-JVM tests, the headless worker never spawns and nothing extra is downloaded. Classes annotated with `@RunWith(RobolectricTestRunner::class)` (`build.crow:crow-ui-test`) automatically run in an isolated forked Android 14 headless worker. See [UI tests](/docs/tools/ui-tests).
 </Callout>
 
 ## Running tests with `crow test`
@@ -25,7 +25,7 @@ crow test --filter "leak"
 crow test --locked --json
 ```
 
-Because `crow-signals`, `crow-runtime`, `crow-runtime-test`, `crow-query`, `crow-schema`, `crow-state`, and `crow-inject` are plain JVM libraries with zero `android.*` references, keeping state holders, repositories, and domain logic free of `android.*` imports lets your entire business logic test suite run under `crow test` (see [App structure](/docs/app/structure)). `crow new` adds `"build.crow:crow-runtime-test": "bom"` to `testDependencies` automatically.
+Because `crow-signals`, `crow-runtime`, `crow-runtime-test`, `crow-query`, `crow-schema`, `crow-state`, and `crow-inject` are plain JVM libraries with zero `android.*` references, keeping state holders, repositories, and domain logic free of `android.*` imports lets your entire business logic test suite run in-process under `crow test` (see [App structure](/docs/app/structure)). `crow new` adds `"build.crow:crow-runtime-test": "bom"` and `"build.crow:crow-ui-test": "bom"` to `testDependencies` automatically.
 
 ## Testing signals and asserting zero leaks
 
