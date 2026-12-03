@@ -11,17 +11,14 @@ import kotlin.test.assertTrue
 class SymbolKeepCheckerTest {
 
     @Test
-    fun validSnakeCasePascalCaseAndStylePrefixedEntriesProduceNoWarnings() {
+    fun styledSnakeCaseAndPascalCaseEntriesProduceNoWarnings() {
         val warnings =
             SymbolKeepChecker.check(
                 listOf(
-                    "home",
-                    "music_note",
-                    "10k",
-                    "Home",
-                    "MusicNote",
-                    "_10k",
                     "rounded:home",
+                    "rounded:music_note",
+                    "rounded:Home",
+                    "sharp:_10k",
                     "outlined:MusicNote",
                     "sharp:10k",
                     "ROUNDED:star",
@@ -31,14 +28,22 @@ class SymbolKeepCheckerTest {
     }
 
     @Test
+    fun bareRealNameWarnsBecauseTheSubsetterNeedsAStyle() {
+        val w = SymbolKeepChecker.check(listOf("home")).single()
+        assertEquals(listOf("rounded:home", "outlined:home", "sharp:home"), w.suggestions)
+        assertTrue("'home' has no style" in w.message, w.message)
+    }
+
+    @Test
     fun autoAwesomeWarnsNamingEntryAndClosestRealMaterialSymbols() {
-        val warnings = SymbolKeepChecker.check(listOf("auto_awesome"))
+        val warnings = SymbolKeepChecker.check(listOf("rounded:auto_awesome"))
         assertEquals(1, warnings.size)
         val w = warnings.single()
         assertEquals(0, w.index)
-        assertEquals("auto_awesome", w.entry)
+        assertEquals("rounded:auto_awesome", w.entry)
         assertTrue(
-            "auto_awesome_mosaic" in w.suggestions && "auto_awesome_motion" in w.suggestions,
+            "rounded:auto_awesome_mosaic" in w.suggestions &&
+                "rounded:auto_awesome_motion" in w.suggestions,
             "Expected auto_awesome_mosaic and auto_awesome_motion in suggestions, got: ${w.suggestions}",
         )
         assertTrue("auto_awesome" in w.message, "Message must name entry: ${w.message}")
@@ -59,8 +64,8 @@ class SymbolKeepCheckerTest {
         val fav = warnings[0]
         assertEquals("favroite", fav.entry)
         assertTrue(
-            "favorite" in fav.suggestions,
-            "Expected 'favorite' for 'favroite', got: ${fav.suggestions}",
+            "rounded:favorite" in fav.suggestions,
+            "Expected 'rounded:favorite' for 'favroite', got: ${fav.suggestions}",
         )
 
         val setings = warnings[1]

@@ -20,8 +20,9 @@ public data class SymbolKeepWarning(
 )
 
 /**
- * Validates `symbols.keep` entries against the exact Material Symbols catalog bundled by
- * `crow-symbols` and suggests the closest real names for typos or missing glyphs.
+ * Validates `symbols.keep` entries (`"<style>:<name>"`, the only form the font subsetter reads)
+ * against the exact Material Symbols catalog bundled by `crow-symbols` and suggests the closest
+ * real names for typos, missing glyphs, or a missing style.
  *
  * Both `crow-build` and the Gradle plugin call [check] during builds so unknown entries surface as
  * actionable warnings instead of being silently dropped during font subsetting.
@@ -59,7 +60,7 @@ public object SymbolKeepChecker {
      * Returns up to [maxSuggestions] closest real Material Symbol names for [input] (either bare
      * `"<name>"` or style-prefixed `"<style>:<name>"`).
      */
-    public fun suggest(input: String, maxSuggestions: Int = 3): List<String> {
+    internal fun suggest(input: String, maxSuggestions: Int = 3): List<String> {
         if (maxSuggestions <= 0) return emptyList()
         val trimmed = input.trim()
         if (trimmed.isEmpty()) return emptyList()
@@ -93,7 +94,7 @@ public object SymbolKeepChecker {
      * Optimal string alignment (restricted Damerau–Levenshtein) edit distance where substitutions,
      * insertions, deletions, and adjacent character transpositions each cost `1`.
      */
-    public fun damerauLevenshtein(a: String, b: String): Int {
+    internal fun damerauLevenshtein(a: String, b: String): Int {
         if (a == b) return 0
         val m = a.length
         val n = b.length
@@ -126,7 +127,7 @@ public object SymbolKeepChecker {
                 index = index,
                 entry = raw,
                 message =
-                    "Empty entry in symbols.keep; provide a Material Symbol name (e.g. 'home' or 'rounded:home').",
+                    "Empty entry in symbols.keep; write '<style>:<name>' (e.g. 'rounded:home').",
                 suggestions = emptyList(),
             )
         }
@@ -159,8 +160,20 @@ public object SymbolKeepChecker {
             )
         }
 
-        if (resolveCanonicalName(trimmed) != null) return null
-        val suggestions = suggestNames(trimmed, maxSuggestions)
+        // The font subsetter reads keep entries as "<style>:<name>" and drops anything else, so a
+        // bare name, even a real one, keeps nothing.
+        val bareName = resolveCanonicalName(trimmed)
+        if (bareName != null) {
+            val suggestions = VALID_STYLES.map { "$it:$bareName" }
+            return SymbolKeepWarning(
+                index = index,
+                entry = raw,
+                message =
+                    "symbols.keep entry '$raw' has no style, so it keeps nothing. Write ${formatQuotedList(suggestions)}.",
+                suggestions = suggestions,
+            )
+        }
+        val suggestions = suggestNames(trimmed, maxSuggestions).map { "rounded:$it" }
         return SymbolKeepWarning(
             index = index,
             entry = raw,

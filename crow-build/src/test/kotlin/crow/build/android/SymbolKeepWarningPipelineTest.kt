@@ -26,7 +26,7 @@ class SymbolKeepWarningPipelineTest {
                           "package": "com.example.symdemo",
                           "repositories": ["${emptyRepo.absolutePath.replace("\\", "/")}"],
                           "symbols": {
-                            "keep": ["home", "auto_awesome", "rounded:setings"]
+                            "keep": ["rounded:home", "rounded:auto_awesome", "rounded:setings"]
                           }
                         }
                         """
