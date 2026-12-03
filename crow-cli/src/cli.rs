@@ -174,6 +174,15 @@ pub enum Command {
         project_dir: String,
         json: bool,
     },
+    Preview {
+        out_dir: String,
+        filter: Option<String>,
+        density: Option<f64>,
+        dump: bool,
+        locked: bool,
+        project_dir: String,
+        json: bool,
+    },
     Format {
         paths: Vec<String>,
         check: bool,
@@ -404,6 +413,8 @@ fn long_flag_token(long: &'static str) -> &'static str {
         "locked" => "--locked",
         "out" => "--out",
         "filter" => "--filter",
+        "density" => "--density",
+        "dump" => "--dump",
         "check" => "--check",
         "host" => "--host",
         "duration" => "--duration",
@@ -1034,6 +1045,38 @@ fn build_typed_command(
             let filter = flag_filter.or(positional_filter);
             Ok(Command::Test {
                 filter,
+                locked: m.bool_flags.remove("locked").unwrap_or(false),
+                project_dir: project_or_dot(),
+                json,
+            })
+        }
+        "preview" => {
+            let out_dir = m
+                .value_flags
+                .remove("out")
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty())
+                .ok_or_else(|| {
+                    CliError::usage("Missing required --out <dir> for 'crow preview'")
+                        .with_help("Pass an output directory, e.g. 'crow preview --out build/previews'.")
+                })?;
+            let density = match m.value_flags.remove("density") {
+                Some(raw) => {
+                    let v = parse_finite_f64(&raw, "--density")?;
+                    if v <= 0.0 {
+                        return Err(CliError::usage(format!(
+                            "Invalid --density '{raw}' (must be positive)"
+                        )));
+                    }
+                    Some(v)
+                }
+                None => None,
+            };
+            Ok(Command::Preview {
+                out_dir,
+                filter: m.value_flags.remove("filter"),
+                density,
+                dump: m.bool_flags.remove("dump").unwrap_or(false),
                 locked: m.bool_flags.remove("locked").unwrap_or(false),
                 project_dir: project_or_dot(),
                 json,

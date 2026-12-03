@@ -49,12 +49,13 @@ In Claude Code, you can also install Crow's plugin directly from GitHub:
 
 ## Model Context Protocol (`crow mcp`)
 
-`crow mcp` starts Crow's stdio JSON-RPC 2.0 MCP server (`crow-build`), exposing nine tools so an agent can verify code and drive a live Android app:
+`crow mcp` starts Crow's stdio JSON-RPC 2.0 MCP server (`crow-build`), exposing ten tools so an agent can verify code, render previews, and drive a live Android app:
 
 | Tool | Purpose |
 | --- | --- |
 | `crow_build` | Build a debug or release (`minify`) APK without Gradle (`locked` supported). |
-| `crow_test` | Compile and run plain-JVM `@Test` suites with optional substring `filter`. |
+| `crow_test` | Compile and run plain-JVM and Robolectric headless UI `@Test` suites with optional substring `filter`. |
+| `crow_preview` | Render `@Preview` / `@PreviewGraph` functions headlessly to PNGs and `previews.json` (`outDir`, `filter`, `density`, `dump`). |
 | `crow_diagnostics` | Fast K2 + `crow-compiler` (`CR1001`–`CR2007`) typecheck without packaging an APK. |
 | `crow_hot_reload` | Single-file incremental K2 + ASM diff + D8 delta-DEX hot reload pushed to `CrowDevAgent`. |
 | `crow_snapshot` | Dump the live `LNode` layout and semantics tree from a running app (`filter` supported). |

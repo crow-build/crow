@@ -121,9 +121,19 @@ public fun headless(
     layoutDirection: LayoutDirection = LayoutDirection.Ltr,
     reducedMotion: Boolean = false,
     splash: HeadlessSplash? = null,
+    darkTheme: Boolean = false,
     content: @Ui () -> Unit,
 ): HeadlessApp {
-    val app = HeadlessApp(widthDp, heightDp, density, fontScale, layoutDirection, reducedMotion)
+    val app =
+        HeadlessApp(
+            widthDp = widthDp,
+            heightDp = heightDp,
+            density = density,
+            fontScale = fontScale,
+            initialLayoutDirection = layoutDirection,
+            initialReducedMotion = reducedMotion,
+            initialDarkTheme = darkTheme,
+        )
     app.appHost.attachProcessHost(processHost)
     val owner =
         app.host.setContent(savedInstanceState = null, appHost = app.appHost) {
@@ -159,6 +169,7 @@ internal constructor(
     fontScale: Float,
     initialLayoutDirection: LayoutDirection = LayoutDirection.Ltr,
     initialReducedMotion: Boolean = false,
+    initialDarkTheme: Boolean = false,
 ) : AutoCloseable {
     /** Viewport width in density-independent pixels (updated by [resize]). */
     public var widthDp: Int = widthDp
@@ -194,6 +205,7 @@ internal constructor(
      */
     public val appHost: TestAppHost =
         TestAppHost(
+            initialDarkTheme = initialDarkTheme,
             initialFontScale = fontScale,
             initialDensity = density,
             initialLayoutDirection = initialLayoutDirection,
@@ -234,10 +246,20 @@ internal constructor(
         frame(dtMillis = 0L)
     }
 
-    /** Updates [crow.runtime.SystemConfig.isDarkTheme] and runs a frame. */
+    /**
+     * Updates [crow.runtime.SystemConfig.isDarkTheme] and [crow.ui.systemDarkTheme] in lockstep
+     * and runs a frame.
+     */
     public fun setDarkTheme(dark: Boolean) {
         checkNotClosed()
         appHost.setDarkTheme(dark)
+        val updated =
+            Configuration(host.resources.configuration).apply {
+                uiMode =
+                    (uiMode and Configuration.UI_MODE_NIGHT_MASK.inv()) or
+                        if (dark) Configuration.UI_MODE_NIGHT_YES else Configuration.UI_MODE_NIGHT_NO
+            }
+        host.dispatchConfigurationChanged(updated)
         frame(dtMillis = 0L)
     }
 
@@ -335,12 +357,23 @@ internal constructor(
         baseContext.applicationInfo.flags =
             baseContext.applicationInfo.flags or
                 android.content.pm.ApplicationInfo.FLAG_SUPPORTS_RTL
+        val nightModeBits =
+            if (initialDarkTheme) {
+                Configuration.UI_MODE_NIGHT_YES
+            } else {
+                Configuration.UI_MODE_NIGHT_NO
+            }
         val config =
             Configuration(baseContext.resources.configuration).apply {
                 this.fontScale = fontScale
                 this.densityDpi = (density * 160f + 0.5f).toInt()
+                this.uiMode =
+                    (this.uiMode and Configuration.UI_MODE_NIGHT_MASK.inv()) or nightModeBits
             }
         val themedContext = baseContext.createConfigurationContext(config)
+        themedContext.resources.configuration.uiMode =
+            (themedContext.resources.configuration.uiMode and
+                Configuration.UI_MODE_NIGHT_MASK.inv()) or nightModeBits
         themedContext.resources.displayMetrics.apply {
             this.density = this@HeadlessApp.density
             @Suppress("DEPRECATION")

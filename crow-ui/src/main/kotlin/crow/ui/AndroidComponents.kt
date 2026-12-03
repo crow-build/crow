@@ -66,6 +66,14 @@ public fun CrowView.setContent(
     uiEnv = env
     val resolvedHost = appHost ?: crow.ui.node.EmbeddedAppHost(env)
     env.appHost = resolvedHost
+    // Seed systemDark from the supplied AppHost (e.g. headless(darkTheme = true)) or the host
+    // view's own configuration so systemDarkTheme() matches frame 0 even when the view uses a
+    // configuration context whose uiMode differs from applicationContext.
+    env.systemDark.value =
+        appHost?.config?.isDarkTheme?.peek()
+            ?: (resources.configuration.uiMode and
+                android.content.res.Configuration.UI_MODE_NIGHT_MASK ==
+                android.content.res.Configuration.UI_MODE_NIGHT_YES)
     // Seed the host layout direction before mounting content so both layoutDirection() and
     // effectiveRtl() observe the true host direction on frame 0.
     val initialDirection =

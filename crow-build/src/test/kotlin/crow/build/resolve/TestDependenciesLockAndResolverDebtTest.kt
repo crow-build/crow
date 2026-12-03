@@ -29,7 +29,7 @@ import kotlin.test.assertTrue
  * - BOM lookup is skipped on the lock fast path and in `--locked` mode.
  * - Negative 404 cache prevents repeated HTTP 404 round-trips for absent `.module` metadata while
  *   never poisoning failed resolutions.
- * - `crow-ui-test` / Robolectric in `testDependencies` fails fast with a clear, actionable message
+ * - Plain-JVM tests never spawn `HeadlessWorker` even when `testDependencies` is configured
  *   instead of hanging in resolution.
  * - Slow dependency resolution emits intermediate progress events.
  */
@@ -359,66 +359,51 @@ class TestDependenciesLockAndResolverDebtTest {
     }
 
     @Test
-    fun crowUiTestInTestDependenciesFailsFastWithClearMessageInsteadOfHanging() =
-        withTempDir { root ->
-            val requests = AtomicInteger()
-            // Repository that would stall if contacted; fast-fail must never touch it.
-            withHttpRepo(
-                File(root, "empty-repo").apply { mkdirs() },
-                onRequest = { requests.incrementAndGet() },
-            ) { url ->
-                for (depLine in
-                    listOf(
-                        """"build.crow:crow-ui-test": "bom"""",
-                        """"crow-ui-test": "bom"""",
-                        """"org.robolectric:robolectric": "4.14.1"""",
-                    )) {
-                    val proj = File(root, "app-${depLine.hashCode()}").apply { mkdirs() }
-                    File(proj, "crow.jsonc")
-                        .writeText(
-                            """
-                        {
-                          "name": "uitest-app",
-                          "package": "com.example.uitest",
-                          "crow": "0.1.0",
-                          "repositories": ["$url"],
-                          "testDependencies": {
-                            $depLine
-                          }
-                        }
-                        """
-                                .trimIndent()
-                        )
-                    File(proj, "src/test/kotlin/com/example/uitest/SampleTest.kt").apply {
-                        parentFile.mkdirs()
-                        writeText(
-                            "package com.example.uitest\nimport kotlin.test.Test\nclass SampleTest { @Test fun ok() {} }\n"
-                        )
+    fun plainJvmTestsNeverSpawnHeadlessWorker() = withTempDir { root ->
+        val repo = File(root, "repo")
+        publishPomJar(repo, "com.example", "helper", "1.0.0")
+        withHttpRepo(repo) { url ->
+            val proj = File(root, "app").apply { mkdirs() }
+            File(proj, "crow.jsonc")
+                .writeText(
+                    """
+                    {
+                      "name": "plain-app",
+                      "package": "com.example.plain",
+                      "crow": "0.1.0",
+                      "repositories": ["$url"],
+                      "testDependencies": {
+                        "com.example:helper": "1.0.0"
+                      }
                     }
-
-                    val res =
-                        TestRunner()
-                            .run(
-                                proj,
-                                TestRunner.Options(
-                                    cacheDir = File(root, "cache"),
-                                    crowCompilerPluginJar = null,
-                                ),
-                            )
-                    assertFalse(res.ok, "Expected fast failure for $depLine")
-                    val msg = res.errorMessage.orEmpty()
-                    assertTrue(
-                        "Robolectric" in msg && "Gradle" in msg,
-                        "Error message must explain Robolectric + Gradle for $depLine, got: $msg",
-                    )
-                }
-                assertEquals(
-                    0,
-                    requests.get(),
-                    "Fast-fail on Robolectric/crow-ui-test must never hit Maven repositories",
+                    """
+                        .trimIndent()
+                )
+            File(proj, "src/test/kotlin/com/example/plain/SampleTest.kt").apply {
+                parentFile.mkdirs()
+                writeText(
+                    "package com.example.plain\nimport kotlin.test.Test\nclass SampleTest { @Test fun ok() {} }\n"
                 )
             }
+
+            val runner = TestRunner()
+            val res =
+                runner.run(
+                    proj,
+                    TestRunner.Options(
+                        cacheDir = File(root, "cache"),
+                        crowCompilerPluginJar = null,
+                    ),
+                )
+            assertTrue(res.ok, "Expected plain JVM test to pass: ${res.errorMessage}")
+            assertEquals(1, res.passed)
+            assertEquals(
+                0,
+                runner.headlessWorkerSpawns,
+                "Plain-JVM tests must never spawn HeadlessWorker",
+            )
         }
+    }
 
     @Test
     fun slowResolutionEmitsProgressUpdates() = withTempDir { root ->

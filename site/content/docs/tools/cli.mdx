@@ -3,7 +3,7 @@ title: "The crow CLI"
 description: "Create, build, install, run, and test Crow apps without Gradle using the crow CLI and crow-daemon."
 ---
 
-Create a new Crow app, add dependencies, build debug or release APKs, install and launch on a phone, and run plain-JVM tests from the terminal without Gradle.
+Create a new Crow app, add dependencies, build debug or release APKs, install and launch on a phone, run unit and headless UI tests, and render `@Preview` PNGs from the terminal without Gradle.
 
 The `crow` binary is a thin native Rust executable. Lightweight checks (`crow doctor`, `crow daemon`, `crow schema`, `crow skills`, `crow help`, `crow version`) execute directly in Rust without starting a JVM or touching the daemon lock. Build, test, formatting, and live-reload commands connect over a local socket to `crow-daemon`, a persistent background JVM that keeps the Kotlin K2 compiler, `crow-compiler`, resolved classpaths, and D8/R8 warm between invocations.
 
@@ -20,7 +20,8 @@ By default, `crow new` creates:
 - `crow.jsonc` — single manifest for both `crow build` and Gradle (`--toml` generates `crow.toml` instead).
 - `src/main/kotlin/<pkg>/App.kt` — `@CrowApp` entry point (with `@CrowApplication` and `@AppGraph` when `--inject` is set).
 - `src/main/kotlin/<pkg>/home/HomeScreen.kt` and `Counter.kt` — initial feature package with state.
-- `src/test/kotlin/<pkg>/home/CounterTest.kt` — a working plain-JVM unit test runnable with `crow test`.
+- `src/test/kotlin/<pkg>/home/CounterTest.kt` — a plain-JVM unit test runnable with `crow test`.
+- `src/test/kotlin/<pkg>/home/HomeScreenTest.kt` — a headless Robolectric UI test (`crow-ui-test`) runnable with `crow test`.
 - `.agents/skills/` and `.claude/skills/` — the six public Crow Agent Skills (pass `--no-skills` to skip).
 
 Common flags:
@@ -64,9 +65,10 @@ Under the hood, `crow build` runs Crow's Gradle-free Android pipeline inside `cr
 
 ## Run tests and format code
 
-- `crow test [filter]` compiles main and test sources and executes plain-JVM `@Test` suites (`kotlin.test.Test`, JUnit 4, JUnit 5) in-process. Headless UI tests (`crow-ui-test` on Robolectric) run with Gradle — see [Unit tests](/docs/tools/unit-tests) and [UI tests](/docs/tools/ui-tests).
+- `crow test [filter]` compiles main and test sources and executes plain-JVM `@Test` suites (`kotlin.test.Test`, JUnit 4, JUnit 5) in-process and `@RunWith(RobolectricTestRunner::class)` UI tests (`crow-ui-test`) in an isolated forked headless worker — see [Unit tests](/docs/tools/unit-tests) and [UI tests](/docs/tools/ui-tests).
+- `crow preview --out <dir>` scans `@Preview` and `@PreviewGraph` functions and renders deterministic PNG snapshots (plus optional `.tree.txt` dumps with `--dump`) and `previews.json` without Gradle or an emulator.
 - `crow format` formats Kotlin sources with `ktfmt` (kotlinlang style); pass `--check` in CI to fail without modifying files.
-- Add `--json` before or after any supported command (`crow --json build`, `crow test --json`) for machine-readable output.
+- Add `--json` before or after any supported command (`crow --json build`, `crow test --json`, `crow preview --out build/previews --json`) for machine-readable output.
 
 ## How `crow-daemon` stays fast
 

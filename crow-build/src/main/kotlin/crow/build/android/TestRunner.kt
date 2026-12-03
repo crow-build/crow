@@ -1,5 +1,10 @@
 package crow.build.android
 
+import crow.build.headless.HeadlessWorker
+import crow.build.headless.RobolectricToolchain
+import crow.build.headless.TestResourcesBuilder
+import crow.build.headless.TestResourcesBundle
+import crow.build.headless.WorkerTestClass
 import crow.build.resolve.CrowLock
 import crow.build.resolve.MavenResolver
 import crow.build.resolve.ResolutionQuery
@@ -60,6 +65,8 @@ public data class TestRunResult(
  */
 public class TestRunner(private val k2Compiler: K2BuildCompiler = K2BuildCompiler()) {
     internal var graphCache: ResolvedGraphCache = ResolvedGraphCache()
+    internal var headlessWorkerSpawns: Int = 0
+        private set
 
     /** Options controlling [TestRunner.run]. */
     public data class Options(
@@ -93,6 +100,7 @@ public class TestRunner(private val k2Compiler: K2BuildCompiler = K2BuildCompile
         val superInternalName: String?,
         val isAbstractOrInterface: Boolean,
         val classIgnored: Boolean,
+        val runWithRunner: String?,
         val methods: List<MethodMeta>,
     )
 
@@ -101,6 +109,7 @@ public class TestRunner(private val k2Compiler: K2BuildCompiler = K2BuildCompile
         val testMethods: List<MethodMeta>,
         val beforeMethods: List<HookRef>,
         val afterMethods: List<HookRef>,
+        val runWithRunner: String?,
     )
 
     /** Compiles and runs all matching `@Test` methods in [projectDir]. */
@@ -194,19 +203,6 @@ public class TestRunner(private val k2Compiler: K2BuildCompiler = K2BuildCompile
                 )
             }
 
-            val robolectricDep = findUnsupportedRobolectricDependency(manifest)
-            if (robolectricDep != null) {
-                return TestRunResult(
-                    ok = false,
-                    passed = 0,
-                    failed = 0,
-                    durationMs = (System.nanoTime() - startNs) / 1_000_000L,
-                    errorMessage =
-                        "`crow test` runs plain-JVM unit tests and does not support Robolectric ($robolectricDep in testDependencies).\n" +
-                            "Run headless UI tests with Gradle (`gradle testDebugUnitTest`), or remove $robolectricDep from testDependencies to run plain-JVM tests with `crow test`.",
-                )
-            }
-
             beginStep("resolve", "Resolving test dependencies", 15)
             val lockFile = File(canonicalDir, CrowLock.FILENAME)
             val resolved =
@@ -274,26 +270,54 @@ public class TestRunner(private val k2Compiler: K2BuildCompiler = K2BuildCompile
 
             val hostTestLibs = hostTestLibraries()
 
+            var testResourcesBundle: TestResourcesBundle? = null
             val cachedRJar =
                 listOf(
                         File(canonicalDir, ".crow/build/android/debug/r-classes.jar"),
                         File(canonicalDir, ".crow/build/android/release/r-classes.jar"),
                     )
                     .firstOrNull { it.isFile }
+                    ?: run {
+                        // On a fresh checkout with Android resources (before `crow build`), link
+                        // test resources once so `R.*` compiles cleanly.
+                        val hasAppRes =
+                            File(canonicalDir, "src/main/res").isDirectory ||
+                                File(canonicalDir, "src/res").isDirectory
+                        if (hasAppRes && androidJar != null && androidJar.isFile) {
+                            val built =
+                                TestResourcesBuilder.build(
+                                    projectDir = canonicalDir,
+                                    manifest = manifest,
+                                    resolved = resolved,
+                                    mainSources = mainSources,
+                                    androidSdkDir = options.androidSdkDir,
+                                    cacheDir = options.cacheDir,
+                                )
+                            testResourcesBundle = built
+                            built.rClassesJar
+                        } else {
+                            null
+                        }
+                    }
 
             // Order real JVM libraries BEFORE android.jar so real org.json / junit / Robolectric
             // classes are never shadowed by android.jar RuntimeException("Stub!") stubs.
-            val orderedRuntimeLibs =
+            val orderedRuntimeLibsWithoutAndroidJar =
                 K2BuildCompiler.ensureKotlinStdlibOnClasspath(
                     buildList {
                         if (cachedRJar != null) add(cachedRJar)
                         addAll(resolvedJars)
                         addAll(options.extraClasspath)
                         addAll(hostTestLibs)
-                        if (androidJar != null && androidJar.isFile) add(androidJar)
                     }
                         .distinctBy { it.canonicalPath }
                 )
+            val orderedRuntimeLibs =
+                buildList {
+                    addAll(orderedRuntimeLibsWithoutAndroidJar)
+                    if (androidJar != null && androidJar.isFile) add(androidJar)
+                }
+                    .distinctBy { it.canonicalPath }
 
             // Lightweight codegen for main sources (Routes + @CrowApp).
             val genDir =
@@ -426,12 +450,9 @@ public class TestRunner(private val k2Compiler: K2BuildCompiler = K2BuildCompile
             }
 
             val allKnownSources = testSources + mainSources
-            beginStep(
-                "execute",
-                "Running $discoveredTestCount ${plural(discoveredTestCount, "test", "tests")}",
-                80,
-                count = discoveredTestCount,
-            )
+            val plainClasses = discovered.filter { it.runWithRunner == null }
+            val workerClasses = discovered.filter { it.runWithRunner != null }
+
             val resourceDirs =
                 listOf(
                         File(canonicalDir, "src/test/resources"),
@@ -439,126 +460,245 @@ public class TestRunner(private val k2Compiler: K2BuildCompiler = K2BuildCompile
                     )
                     .filter { it.isDirectory }
 
-            val urls = buildList {
-                add(testClassesDir.toURI().toURL())
-                if (mainClassesDir.isDirectory) add(mainClassesDir.toURI().toURL())
-                for (rd in resourceDirs) add(rd.toURI().toURL())
-                for (cp in orderedRuntimeLibs) {
-                    if (cp.exists()) add(cp.toURI().toURL())
-                }
-            }
-                .toTypedArray()
-
             val results = ArrayList<TestCaseResult>()
-            URLClassLoader(urls, ClassLoader.getPlatformClassLoader()).use { loader ->
-                val prevCtx = Thread.currentThread().contextClassLoader
-                Thread.currentThread().contextClassLoader = loader
-                try {
-                    for (tc in discovered) {
-                        val clazz = loader.loadClass(tc.className)
-                        if (Modifier.isAbstract(clazz.modifiers) || clazz.isInterface) continue
-                        for (meta in tc.testMethods) {
-                            BuildCancellation.checkCancelled()
-                            if (meta.isIgnored) {
+            var workerFatalError: String? = null
+
+            if (plainClasses.isNotEmpty()) {
+                val plainCount = plainClasses.sumOf { it.testMethods.size }
+                beginStep(
+                    "execute",
+                    "Running $plainCount ${plural(plainCount, "test", "tests")}",
+                    80,
+                    count = plainCount,
+                )
+                val urls = buildList {
+                    add(testClassesDir.toURI().toURL())
+                    if (mainClassesDir.isDirectory) add(mainClassesDir.toURI().toURL())
+                    for (rd in resourceDirs) add(rd.toURI().toURL())
+                    for (cp in orderedRuntimeLibs) {
+                        if (cp.exists()) add(cp.toURI().toURL())
+                    }
+                }
+                    .toTypedArray()
+
+                URLClassLoader(urls, ClassLoader.getPlatformClassLoader()).use { loader ->
+                    val prevCtx = Thread.currentThread().contextClassLoader
+                    Thread.currentThread().contextClassLoader = loader
+                    try {
+                        for (tc in plainClasses) {
+                            val clazz = loader.loadClass(tc.className)
+                            if (Modifier.isAbstract(clazz.modifiers) || clazz.isInterface) continue
+                            for (meta in tc.testMethods) {
+                                BuildCancellation.checkCancelled()
+                                if (meta.isIgnored) {
+                                    results +=
+                                        TestCaseResult(
+                                            className = tc.className,
+                                            methodName = meta.name,
+                                            passed = true,
+                                            durationMs = 0L,
+                                            skipped = true,
+                                        )
+                                    continue
+                                }
+                                val caseStart = System.nanoTime()
+                                val expectedClass =
+                                    meta.expectedExceptionInternalName?.let {
+                                        loader.loadClass(it.replace('/', '.'))
+                                    }
+                                var primaryFailure: Throwable? = null
+                                try {
+                                    val ctor =
+                                        clazz.getDeclaredConstructor().apply { isAccessible = true }
+                                    val instance = ctor.newInstance()
+                                    try {
+                                        // @Before failures must ALWAYS fail the test — never satisfy
+                                        // @Test(expected = ...).
+                                        for (bm in tc.beforeMethods) {
+                                            resolveHookMethod(loader, clazz, bm).invoke(instance)
+                                        }
+                                        try {
+                                            findNoArgMethod(clazz, meta.name).invoke(instance)
+                                            if (expectedClass != null) {
+                                                primaryFailure =
+                                                    AssertionError(
+                                                        "Expected exception ${expectedClass.name} was not thrown"
+                                                    )
+                                            }
+                                        } catch (e: InvocationTargetException) {
+                                            val cause = e.targetException ?: e
+                                            if (
+                                                expectedClass == null ||
+                                                    !expectedClass.isInstance(cause)
+                                            ) {
+                                                primaryFailure = cause
+                                            }
+                                        } catch (t: Throwable) {
+                                            primaryFailure = t
+                                        }
+                                    } catch (e: InvocationTargetException) {
+                                        primaryFailure = e.targetException ?: e
+                                    } catch (t: Throwable) {
+                                        primaryFailure = t
+                                    } finally {
+                                        for (am in tc.afterMethods) {
+                                            try {
+                                                resolveHookMethod(loader, clazz, am).invoke(instance)
+                                            } catch (e: InvocationTargetException) {
+                                                val cause = e.targetException ?: e
+                                                if (primaryFailure == null) {
+                                                    primaryFailure = cause
+                                                } else {
+                                                    primaryFailure.addSuppressed(cause)
+                                                }
+                                            } catch (t: Throwable) {
+                                                if (primaryFailure == null) {
+                                                    primaryFailure = t
+                                                } else {
+                                                    primaryFailure.addSuppressed(t)
+                                                }
+                                            }
+                                        }
+                                    }
+                                } catch (t: Throwable) {
+                                    primaryFailure = t
+                                }
+                                val durMs = (System.nanoTime() - caseStart) / 1_000_000L
+                                val failureLocation = primaryFailure?.let {
+                                    extractFailureLocation(
+                                        it,
+                                        tc.className,
+                                        canonicalDir,
+                                        allKnownSources,
+                                    )
+                                }
                                 results +=
                                     TestCaseResult(
                                         className = tc.className,
                                         methodName = meta.name,
-                                        passed = true,
-                                        durationMs = 0L,
-                                        skipped = true,
+                                        passed = primaryFailure == null,
+                                        durationMs = durMs,
+                                        failureMessage =
+                                            primaryFailure?.let {
+                                                "${it::class.java.name}: ${it.message.orEmpty()}"
+                                            },
+                                        stackTrace = primaryFailure?.stackTraceToString(),
+                                        skipped = false,
+                                        failureLocation = failureLocation,
                                     )
-                                continue
                             }
-                            val caseStart = System.nanoTime()
-                            val expectedClass =
-                                meta.expectedExceptionInternalName?.let {
-                                    loader.loadClass(it.replace('/', '.'))
-                                }
-                            var primaryFailure: Throwable? = null
-                            try {
-                                val ctor =
-                                    clazz.getDeclaredConstructor().apply { isAccessible = true }
-                                val instance = ctor.newInstance()
-                                try {
-                                    // @Before failures must ALWAYS fail the test — never satisfy
-                                    // @Test(expected = ...).
-                                    for (bm in tc.beforeMethods) {
-                                        resolveHookMethod(loader, clazz, bm).invoke(instance)
-                                    }
-                                    try {
-                                        findNoArgMethod(clazz, meta.name).invoke(instance)
-                                        if (expectedClass != null) {
-                                            primaryFailure =
-                                                AssertionError(
-                                                    "Expected exception ${expectedClass.name} was not thrown"
-                                                )
-                                        }
-                                    } catch (e: InvocationTargetException) {
-                                        val cause = e.targetException ?: e
-                                        if (
-                                            expectedClass == null ||
-                                                !expectedClass.isInstance(cause)
-                                        ) {
-                                            primaryFailure = cause
-                                        }
-                                    } catch (t: Throwable) {
-                                        primaryFailure = t
-                                    }
-                                } catch (e: InvocationTargetException) {
-                                    primaryFailure = e.targetException ?: e
-                                } catch (t: Throwable) {
-                                    primaryFailure = t
-                                } finally {
-                                    for (am in tc.afterMethods) {
-                                        try {
-                                            resolveHookMethod(loader, clazz, am).invoke(instance)
-                                        } catch (e: InvocationTargetException) {
-                                            val cause = e.targetException ?: e
-                                            if (primaryFailure == null) {
-                                                primaryFailure = cause
-                                            } else {
-                                                primaryFailure.addSuppressed(cause)
-                                            }
-                                        } catch (t: Throwable) {
-                                            if (primaryFailure == null) {
-                                                primaryFailure = t
-                                            } else {
-                                                primaryFailure.addSuppressed(t)
-                                            }
-                                        }
-                                    }
-                                }
-                            } catch (t: Throwable) {
-                                primaryFailure = t
-                            }
-                            val durMs = (System.nanoTime() - caseStart) / 1_000_000L
-                            val failureLocation = primaryFailure?.let {
-                                extractFailureLocation(
-                                    it,
-                                    tc.className,
-                                    canonicalDir,
-                                    allKnownSources,
-                                )
-                            }
-                            results +=
-                                TestCaseResult(
-                                    className = tc.className,
-                                    methodName = meta.name,
-                                    passed = primaryFailure == null,
-                                    durationMs = durMs,
-                                    failureMessage =
-                                        primaryFailure?.let {
-                                            "${it::class.java.name}: ${it.message.orEmpty()}"
-                                        },
-                                    stackTrace = primaryFailure?.stackTraceToString(),
-                                    skipped = false,
-                                    failureLocation = failureLocation,
-                                )
                         }
+                    } finally {
+                        Thread.currentThread().contextClassLoader = prevCtx
                     }
-                } finally {
-                    Thread.currentThread().contextClassLoader = prevCtx
+                }
+                if (workerClasses.isNotEmpty()) {
+                    val plainFailed = results.count { !it.passed && !it.skipped }
+                    finishStep(
+                        "Ran $plainCount plain JVM ${plural(plainCount, "test", "tests")}",
+                        percent = 84,
+                        count = plainCount,
+                        status =
+                            if (plainFailed == 0) BuildProgressEvent.STATUS_DONE
+                            else BuildProgressEvent.STATUS_FAILED,
+                    )
+                }
+            }
+
+            if (workerClasses.isNotEmpty()) {
+                RobolectricToolchain.validateProjectRobolectricProperties(canonicalDir)
+
+                val sdkAlreadyCached =
+                    File(
+                            RobolectricToolchain.sdkDir(options.cacheDir),
+                            RobolectricToolchain.JAR_NAME,
+                        )
+                        .isFile
+                beginStep(
+                    "headless-runtime",
+                    if (sdkAlreadyCached) {
+                        "Checking Android 14 headless runtime"
+                    } else {
+                        "Downloading Android 14 headless runtime (307 MB)…"
+                    },
+                    86,
+                    subStep = sdkAlreadyCached,
+                )
+                val offlineSdkDir =
+                    RobolectricToolchain.ensureOfflineSdkDir(
+                        cacheDir = options.cacheDir,
+                        locked = options.locked,
+                        onProgress = { msg ->
+                            onProgress(
+                                BuildProgressEvent(
+                                    phase = "headless-runtime",
+                                    message = msg,
+                                    percent = 87,
+                                    status = BuildProgressEvent.STATUS_RUNNING,
+                                    subStep = sdkAlreadyCached,
+                                )
+                            )
+                        },
+                    )
+                finishStep("Android 14 headless runtime ready", percent = 88)
+
+                beginStep("headless-resources", "Preparing Android test resources", 90, subStep = true)
+                val bundle =
+                    testResourcesBundle
+                        ?: TestResourcesBuilder.build(
+                            projectDir = canonicalDir,
+                            manifest = manifest,
+                            resolved = resolved,
+                            mainSources = mainSources,
+                            androidSdkDir = options.androidSdkDir,
+                            cacheDir = options.cacheDir,
+                        )
+                finishStep(
+                    if (bundle.cacheHit) "Reused cached Android test resources"
+                    else "Linked Android test resources",
+                    percent = 92,
+                )
+
+                val workerCount = workerClasses.sumOf { it.testMethods.size }
+                beginStep(
+                    "execute-headless",
+                    "Running $workerCount headless UI ${plural(workerCount, "test", "tests")}",
+                    94,
+                    count = workerCount,
+                )
+                val workerClasspath =
+                    buildList {
+                        add(testClassesDir)
+                        if (mainClassesDir.isDirectory) add(mainClassesDir)
+                        // Project src/test/resources precedes fallback robolectric.properties so
+                        // project overrides always win.
+                        addAll(resourceDirs)
+                        add(bundle.testConfigClasspathDir)
+                        add(bundle.fallbackRobolectricConfigDir)
+                        add(bundle.rClassesJar)
+                        addAll(orderedRuntimeLibsWithoutAndroidJar)
+                        if (androidJar != null && androidJar.isFile) add(androidJar)
+                    }
+                        .distinctBy { it.canonicalPath }
+
+                headlessWorkerSpawns += 1
+                val workerOutcome =
+                    HeadlessWorker.runTests(
+                        projectDir = canonicalDir,
+                        classpath = workerClasspath,
+                        offlineSdkDir = offlineSdkDir,
+                        tests =
+                            workerClasses.map { tc ->
+                                WorkerTestClass(
+                                    className = tc.className,
+                                    methods = tc.testMethods.map { it.name },
+                                )
+                            },
+                        knownSources = allKnownSources,
+                    )
+                results += workerOutcome.cases
+                if (!workerOutcome.ok && workerOutcome.cases.none { !it.passed && !it.skipped }) {
+                    workerFatalError = workerOutcome.errorMessage ?: "Headless test worker failed"
                 }
             }
 
@@ -567,31 +707,33 @@ public class TestRunner(private val k2Compiler: K2BuildCompiler = K2BuildCompile
             val failed = results.count { !it.passed && !it.skipped }
             val ranCount = passed + failed
             val totalMs = (System.nanoTime() - startNs) / 1_000_000L
+            val allOk = failed == 0 && workerFatalError == null
             finishStep(
                 "Ran $ranCount ${plural(ranCount, "test", "tests")}",
                 percent = 100,
                 count = ranCount,
                 status =
-                    if (failed == 0) BuildProgressEvent.STATUS_DONE
+                    if (allOk) BuildProgressEvent.STATUS_DONE
                     else BuildProgressEvent.STATUS_FAILED,
             )
             val failureSummary =
-                if (failed == 0) {
-                    null
-                } else {
-                    buildString {
-                        append("$failed of ${passed + failed} test(s) failed:")
-                        for (c in results) {
-                            if (!c.passed && !c.skipped) {
-                                append(
-                                    "\n  - ${c.className}.${c.methodName}: ${c.failureMessage ?: "failed"}"
-                                )
+                when {
+                    workerFatalError != null -> workerFatalError
+                    failed == 0 -> null
+                    else ->
+                        buildString {
+                            append("$failed of ${passed + failed} test(s) failed:")
+                            for (c in results) {
+                                if (!c.passed && !c.skipped) {
+                                    append(
+                                        "\n  - ${c.className}.${c.methodName}: ${c.failureMessage ?: "failed"}"
+                                    )
+                                }
                             }
                         }
-                    }
                 }
             TestRunResult(
-                ok = failed == 0,
+                ok = allOk,
                 passed = passed,
                 failed = failed,
                 skipped = skipped,
@@ -698,6 +840,7 @@ public class TestRunner(private val k2Compiler: K2BuildCompiler = K2BuildCompile
                 var superInternalName: String? = null
                 var isAbstractOrInterface = false
                 var classIgnored = false
+                var runWithRunner: String? = null
                 val methods = ArrayList<MethodMeta>()
 
                 val reader = ClassReader(classFile.readBytes())
@@ -722,6 +865,15 @@ public class TestRunner(private val k2Compiler: K2BuildCompiler = K2BuildCompile
                             visible: Boolean,
                         ): AnnotationVisitor? {
                             if (desc in IGNORE_ANNOTATIONS) classIgnored = true
+                            if (desc == RUN_WITH_ANNOTATION) {
+                                return object : AnnotationVisitor(Opcodes.ASM9) {
+                                    override fun visit(name: String?, value: Any?) {
+                                        if (name == "value" && value is Type) {
+                                            runWithRunner = value.className
+                                        }
+                                    }
+                                }
+                            }
                             return null
                         }
 
@@ -799,6 +951,7 @@ public class TestRunner(private val k2Compiler: K2BuildCompiler = K2BuildCompile
                             superInternalName = superInternalName,
                             isAbstractOrInterface = isAbstractOrInterface,
                             classIgnored = classIgnored,
+                            runWithRunner = runWithRunner,
                             methods = methods,
                         )
                 }
@@ -821,6 +974,7 @@ public class TestRunner(private val k2Compiler: K2BuildCompiler = K2BuildCompile
             val effectiveBefore = LinkedHashMap<String, HookRef>()
             val effectiveAfter = LinkedHashMap<String, HookRef>()
             val anyClassIgnored = hierarchy.any { it.classIgnored }
+            val effectiveRunWith = hierarchy.lastOrNull { it.runWithRunner != null }?.runWithRunner
 
             for (cls in hierarchy) {
                 for (m in cls.methods) {
@@ -863,6 +1017,7 @@ public class TestRunner(private val k2Compiler: K2BuildCompiler = K2BuildCompile
                         testMethods = matching.sortedBy { it.name },
                         beforeMethods = effectiveBefore.values.toList(),
                         afterMethods = effectiveAfter.values.toList().reversed(),
+                        runWithRunner = effectiveRunWith,
                     )
             }
         }
@@ -954,18 +1109,7 @@ public class TestRunner(private val k2Compiler: K2BuildCompiler = K2BuildCompile
         if (File(raw).isAbsolute) File(raw) else File(base, raw)
 
     private companion object {
-        val UNSUPPORTED_ROBOLECTRIC_DEPS: Set<String> =
-            setOf("build.crow:crow-ui-test", "org.robolectric:robolectric")
-
-        fun findUnsupportedRobolectricDependency(manifest: CrowManifest): String? {
-            for (rawCoord in manifest.testDependencies.keys) {
-                val normalized = ManifestLoader.normalizeDependencyCoordinate(rawCoord)
-                if (normalized in UNSUPPORTED_ROBOLECTRIC_DEPS) {
-                    return normalized
-                }
-            }
-            return null
-        }
+        const val RUN_WITH_ANNOTATION: String = "Lorg/junit/runner/RunWith;"
 
         val IGNORE_ANNOTATIONS: Set<String> =
             setOf(

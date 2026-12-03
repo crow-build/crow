@@ -127,6 +127,7 @@ class ProjectScaffolderTest {
                     "src/main/kotlin/com/example/hello/home/Counter.kt",
                     "src/main/kotlin/com/example/hello/home/HomeScreen.kt",
                     "src/test/kotlin/com/example/hello/home/CounterTest.kt",
+                    "src/test/kotlin/com/example/hello/home/HomeScreenTest.kt",
                 ),
                 src.walkTopDown().filter { it.isFile }.map(::rel).sorted().toList(),
             )
@@ -488,6 +489,11 @@ class ProjectScaffolderTest {
                     crow.codegen.manifest.DependencySpec.Bom(),
                     manifest.testDependencies["build.crow:crow-runtime-test"],
                     "Expected build.crow:crow-runtime-test in testDependencies (toml=$toml): ${manifest.testDependencies}",
+                )
+                assertEquals(
+                    crow.codegen.manifest.DependencySpec.Bom(),
+                    manifest.testDependencies["build.crow:crow-ui-test"],
+                    "Expected build.crow:crow-ui-test in testDependencies (toml=$toml): ${manifest.testDependencies}",
                 )
             }
         } finally {

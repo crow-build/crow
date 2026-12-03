@@ -536,6 +536,7 @@ class MilestoneBBuildAndMcpTest {
                 setOf(
                     "crow_build",
                     "crow_test",
+                    "crow_preview",
                     "crow_diagnostics",
                     "crow_hot_reload",
                     "crow_snapshot",

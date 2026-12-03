@@ -73,8 +73,8 @@ public final class crow/ui/test/HeadlessApp : java/lang/AutoCloseable {
 }
 
 public final class crow/ui/test/HeadlessKt {
-	public static final fun headless (IIFFLcrow/runtime/ProcessHost;Lcrow/runtime/LayoutDirection;ZLcrow/ui/test/HeadlessSplash;Lkotlin/jvm/functions/Function1;)Lcrow/ui/test/HeadlessApp;
-	public static synthetic fun headless$default (IIFFLcrow/runtime/ProcessHost;Lcrow/runtime/LayoutDirection;ZLcrow/ui/test/HeadlessSplash;Lkotlin/jvm/functions/Function1;ILjava/lang/Object;)Lcrow/ui/test/HeadlessApp;
+	public static final fun headless (IIFFLcrow/runtime/ProcessHost;Lcrow/runtime/LayoutDirection;ZLcrow/ui/test/HeadlessSplash;ZLkotlin/jvm/functions/Function1;)Lcrow/ui/test/HeadlessApp;
+	public static synthetic fun headless$default (IIFFLcrow/runtime/ProcessHost;Lcrow/runtime/LayoutDirection;ZLcrow/ui/test/HeadlessSplash;ZLkotlin/jvm/functions/Function1;ILjava/lang/Object;)Lcrow/ui/test/HeadlessApp;
 }
 
 public final class crow/ui/test/HeadlessSplash {

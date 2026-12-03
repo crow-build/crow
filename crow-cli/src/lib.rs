@@ -13,6 +13,7 @@ pub mod error;
 pub mod human;
 pub mod json;
 pub mod new_cmd;
+pub mod preview_output;
 pub mod progress;
 pub mod project_version;
 pub mod sha256;
@@ -454,6 +455,32 @@ where
                 .bool_field("json", json)
                 .build();
             route_to_daemon("build/test", params, json, false, crow_home, cwd, caps, out, err)
+        }
+        Command::Preview {
+            out_dir,
+            filter,
+            density,
+            dump,
+            locked,
+            project_dir,
+            json,
+        } => {
+            let resolved_project = resolve_path_str(cwd, &project_dir);
+            if let Some(code) = check_project_version(&resolved_project, crow_home, caps, err) {
+                return code;
+            }
+            let mut b = JsonObjectBuilder::new()
+                .str_field("projectDir", resolved_project)
+                .str_field("cwd", cwd.to_string_lossy())
+                .str_field("outDir", out_dir)
+                .opt_str_field("filter", filter.as_deref())
+                .bool_field("dump", dump)
+                .bool_field("locked", locked)
+                .bool_field("json", json);
+            if let Some(d) = density {
+                b = b.field("density", JsonValue::Float(d));
+            }
+            route_to_daemon("build/preview", b.build(), json, false, crow_home, cwd, caps, out, err)
         }
         Command::Format {
             paths,
@@ -1388,10 +1415,10 @@ where
             } else if exit_code == 0 {
                 render_successful_rpc_result(method, &result, output.as_deref(), cwd, caps, out, err);
             } else {
-                let stopped = if method == "build/test" {
-                    Some("test compilation failed")
-                } else {
-                    Some("the build stopped")
+                let stopped = match method {
+                    "build/test" => Some("test compilation failed"),
+                    "build/preview" => Some("preview rendering failed"),
+                    _ => Some("the build stopped"),
                 };
                 render_failed_rpc_result(&result, output.as_deref(), exit_code, stopped, cwd, caps, out, err);
             }
@@ -1478,6 +1505,18 @@ fn render_successful_rpc_result<Out: Write, Err: Write>(
         }
     }
 
+    if method == "build/preview" {
+        if let Some(report) = preview_output::PreviewReport::from_json(result) {
+            let rendered = preview_output::render_preview_report(
+                &report,
+                caps.quiet,
+                caps.stdout_profile(),
+            );
+            let _ = write_line(out, &rendered);
+            return;
+        }
+    }
+
     if let Some(text) = output {
         if !text.is_empty() {
             let _ = write_line(out, text);
@@ -1516,6 +1555,18 @@ fn render_failed_rpc_result<Out: Write, Err: Write>(
     if let Some(report) = test_output::TestReport::from_json(result) {
         if !report.cases.is_empty() {
             let rendered = test_output::render_test_report(
+                &report,
+                caps.quiet,
+                caps.stdout_profile(),
+            );
+            let _ = write_line(out, &rendered);
+            return;
+        }
+    }
+
+    if let Some(report) = preview_output::PreviewReport::from_json(result) {
+        if !report.previews.is_empty() {
+            let rendered = preview_output::render_preview_report(
                 &report,
                 caps.quiet,
                 caps.stdout_profile(),

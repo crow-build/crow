@@ -16,6 +16,7 @@ import crow.build.android.TestRunner
 import crow.build.android.installFailureHint
 import crow.build.android.plural
 import crow.build.format.KotlinFormatter
+import crow.build.headless.PreviewRunner
 import crow.build.live.LoopbackHostValidator
 import crow.build.live.Tier2HotReloadOptions
 import crow.build.live.Tier2HotReloadService
@@ -125,6 +126,7 @@ public class CrowDaemonServer(private val config: CrowDaemonConfig = CrowDaemonC
     private val androidPipeline =
         AndroidBuildPipeline(k2Compiler).apply { graphCache = resolvedGraphCache }
     private val testRunner = TestRunner(k2Compiler).apply { graphCache = resolvedGraphCache }
+    private val previewRunner = PreviewRunner(k2Compiler).apply { graphCache = resolvedGraphCache }
     private val hotReloadService = Tier2HotReloadService()
 
     /** Internal test seams for `live/dev` session tests (null in production). */
@@ -918,6 +920,89 @@ public class CrowDaemonServer(private val config: CrowDaemonConfig = CrowDaemonC
                                     )
                             }
                             ConfigNode.ObjectNode(testEntries)
+                        }
+                        "build/preview" -> {
+                            val projectDir = File(strParam(params, "projectDir") ?: ".")
+                            val cwd = strParam(params, "cwd")?.let(::File) ?: projectDir
+                            val rawOutDir =
+                                strParam(params, "outDir")?.trim()?.takeIf { it.isNotEmpty() }
+                                    ?: throw InvalidParamsException(
+                                        "Missing required 'outDir' parameter for 'build/preview'"
+                                    )
+                            val outDir = resolvePath(cwd, rawOutDir).normalize()
+                            if (outDir.isFile) {
+                                throw InvalidParamsException(
+                                    "Output path '--out' is a regular file, expected a directory: ${outDir.absolutePath}"
+                                )
+                            }
+                            val filter = strParam(params, "filter")
+                            val density =
+                                doubleParam(params, "density")?.toFloat()
+                                    ?: PreviewRunner.DEFAULT_DENSITY
+                            if (!density.isFinite() || density <= 0f) {
+                                throw InvalidParamsException(
+                                    "Invalid 'density' parameter '$density' (expected a positive number)"
+                                )
+                            }
+                            val dumpTree = boolParam(params, "dump") ?: false
+                            val locked = boolParam(params, "locked") ?: false
+                            val sdkDir = strParam(params, "androidSdkDir")?.let(::File)
+                            emitDaemonLog(
+                                "daemon pid=${ProcessHandle.current().pid()} build/preview project=${projectDir.absolutePath} outDir=${outDir.absolutePath}" +
+                                    (filter?.let { " filter=$it" }.orEmpty())
+                            )
+                            val res =
+                                withProjectLock(projectDir) {
+                                    previewRunner.run(
+                                        projectDir = projectDir,
+                                        options =
+                                            PreviewRunner.Options(
+                                                outDir = outDir,
+                                                filter = filter,
+                                                density = density,
+                                                dumpTree = dumpTree,
+                                                locked = locked,
+                                                androidSdkDir = sdkDir,
+                                                cacheDir = File(config.crowHome, "cache"),
+                                            ),
+                                        onProgress = ::emitProgress,
+                                    )
+                                }
+                            writeProjectDaemonLog(
+                                resolveProjectLogName(projectDir),
+                                "build/preview: ${if (res.ok) "ok" else "failed"} (${res.previews.size} preview(s), ${res.durationMs} ms)",
+                            )
+                            val previewOutput =
+                                if (res.ok) {
+                                    "Rendered ${res.previews.size} ${plural(res.previews.size, "preview", "previews")} to ${res.outDir} (${res.durationMs} ms)"
+                                } else {
+                                    res.errorMessage ?: "Preview rendering failed"
+                                }
+                            val base = res.toJsonNode().entries
+                            val previewEntries =
+                                linkedMapOf<String, ConfigNode>().apply {
+                                    putAll(base)
+                                    put("diagnostics", diagnosticsArrayNode(res.diagnostics))
+                                    put("exitCode", ConfigNode.IntNode(if (res.ok) 0L else 1L))
+                                    put("output", ConfigNode.StringNode(previewOutput))
+                                }
+                            if (!res.ok) {
+                                val err =
+                                    DaemonErrorEnvelope.classifyBuildFailure(
+                                        previewOutput,
+                                        res.diagnostics.isNotEmpty(),
+                                        fallbackKind = "preview_failed",
+                                        diagnostics = res.diagnostics,
+                                    )
+                                previewEntries["error"] =
+                                    DaemonErrorEnvelope.errorNode(
+                                        err.kind,
+                                        err.message,
+                                        err.help,
+                                        err.docs,
+                                    )
+                            }
+                            ConfigNode.ObjectNode(previewEntries)
                         }
                         "build/diagnostics" -> {
                             val projectDir = File(strParam(params, "projectDir") ?: ".")
