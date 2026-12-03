@@ -7,6 +7,7 @@ import crow.build.android.R8Toolchain
 import crow.build.resolve.CrowLock
 import crow.build.resolve.MavenResolver
 import crow.build.resolve.ResolutionQuery
+import crow.build.resolve.ResolvedGraphCache
 import crow.codegen.manifest.CrowManifest
 import crow.codegen.manifest.ManifestLoader
 import crow.live.AndroidHotReloadClient
@@ -84,6 +85,8 @@ public class Tier2HotReloadService : AutoCloseable {
             runCatching { reloader.close() }
         }
     }
+
+    internal var graphCache: ResolvedGraphCache = ResolvedGraphCache()
 
     private val sessions = ConcurrentHashMap<SessionKey, ProjectSession>()
     private val sessionCreationLocks = ConcurrentHashMap<SessionKey, Any>()
@@ -381,16 +384,43 @@ public class Tier2HotReloadService : AutoCloseable {
         val excludedSourceDirs = HashSet<String>()
 
         if (manifest != null) {
-            val existingLock = CrowLock.readOrNull(File(canonicalDir, CrowLock.FILENAME))
-            val resolver = MavenResolver(cacheDir = options.cacheDir)
+            val lockFile = File(canonicalDir, CrowLock.FILENAME)
             val graph =
-                resolver.resolve(
+                graphCache.get(
                     projectDir = canonicalDir,
                     manifest = manifest,
                     query = ResolutionQuery.AndroidRuntime,
-                    existingLock = existingLock,
+                    extraDependencies = emptyMap(),
+                    cacheDir = options.cacheDir,
+                    lockFile = lockFile,
                     locked = false,
                 )
+                    ?: run {
+                        val existingLock = CrowLock.readOrNull(lockFile)
+                        val resolver = MavenResolver(cacheDir = options.cacheDir)
+                        val fresh =
+                            resolver.resolve(
+                                projectDir = canonicalDir,
+                                manifest = manifest,
+                                query = ResolutionQuery.AndroidRuntime,
+                                existingLock = existingLock,
+                                locked = false,
+                            )
+                        if (fresh.lock != existingLock) {
+                            runCatching { fresh.lock.writeTo(lockFile) }
+                        }
+                        graphCache.put(
+                            projectDir = canonicalDir,
+                            manifest = manifest,
+                            query = ResolutionQuery.AndroidRuntime,
+                            extraDependencies = emptyMap(),
+                            cacheDir = options.cacheDir,
+                            lockFile = lockFile,
+                            locked = false,
+                            graph = fresh,
+                        )
+                        fresh
+                    }
             resolvedJars.addAll(graph.classpathJars)
             val (roots, excluded) = discoverSourceRoots(canonicalDir, manifest)
             sourceRoots.addAll(roots)

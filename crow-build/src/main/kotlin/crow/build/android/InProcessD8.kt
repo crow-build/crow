@@ -1,6 +1,6 @@
 package crow.build.android
 
-import crow.build.resolve.CrowLock
+import crow.build.resolve.MavenResolver
 import java.io.File
 import java.lang.reflect.Proxy
 import java.net.URLClassLoader
@@ -47,6 +47,25 @@ public class InProcessD8(
         outputDir: File,
         minSdk: Int = 26,
         release: Boolean = false,
+    ): D8Outcome =
+        dexAndMerge(
+            appClassDirsOrJars = appClassDirsOrJars,
+            libraryJars = libraryJars,
+            androidJar = androidJar,
+            outputDir = outputDir,
+            minSdk = minSdk,
+            release = release,
+            onProgress = {},
+        )
+
+    internal fun dexAndMerge(
+        appClassDirsOrJars: List<File>,
+        libraryJars: List<File>,
+        androidJar: File,
+        outputDir: File,
+        minSdk: Int = 26,
+        release: Boolean = false,
+        onProgress: (String) -> Unit,
     ): D8Outcome {
         val startNs = System.nanoTime()
         if (outputDir.exists()) outputDir.deleteRecursively()
@@ -63,20 +82,29 @@ public class InProcessD8(
             "No .class or .jar inputs provided to InProcessD8"
         }
 
+        // 1. Pre-dex each library JAR once into the global SHA-256 DEX cache (intermediate mode).
+        val libCacheDir = libraryDexCacheDir(cacheDir, d8Jar, minSdk, release)
+        val libWithCache =
+            validLibs.map { lib ->
+                BuildCancellation.checkCancelled()
+                val sha = MavenResolver.cachedSha256Hex(lib)
+                Triple(lib, sha, File(libCacheDir, "$sha.dex.zip"))
+            }
+        val toPreDexTotal = libWithCache.count { (_, _, zip) -> !zip.isFile || zip.length() <= 0L }
         var cachedLibs = 0
         var freshLibs = 0
         val preDexedArchives = ArrayList<File>(validLibs.size)
 
-        // 1. Pre-dex each library JAR once into the global SHA-256 DEX cache (intermediate mode).
-        val libCacheDir = libraryDexCacheDir(cacheDir, d8Jar, minSdk, release)
-        for (lib in validLibs) {
-            val sha = CrowLock.sha256Hex(lib)
-            val cachedDexZip = File(libCacheDir, "$sha.dex.zip")
+        for ((lib, sha, cachedDexZip) in libWithCache) {
+            BuildCancellation.checkCancelled()
             if (cachedDexZip.isFile && cachedDexZip.length() > 0L) {
                 cachedLibs++
                 preDexedArchives += cachedDexZip
             } else {
                 freshLibs++
+                if (toPreDexTotal > 1) {
+                    onProgress("Pre-dexing dependencies ($freshLibs/$toPreDexTotal: ${lib.name})")
+                }
                 val tmpZip =
                     File(
                         libCacheDir,

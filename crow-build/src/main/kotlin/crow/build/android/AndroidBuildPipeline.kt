@@ -32,6 +32,12 @@ import crow.codegen.routes.generateRoutes
 import crow.live.CompileDiagnostic
 import java.io.ByteArrayInputStream
 import java.io.File
+import java.util.concurrent.Callable
+import java.util.concurrent.ExecutionException
+import java.util.concurrent.Future
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.TimeoutException
+import java.util.concurrent.atomic.AtomicReference
 import javax.xml.parsers.DocumentBuilderFactory
 import org.w3c.dom.Element
 
@@ -147,6 +153,9 @@ public class AndroidBuildPipeline(private val k2Compiler: K2BuildCompiler = K2Bu
         var currentPhaseSubStep = false
         var currentPhaseStartNs = startNs
         var currentPhaseOpen = false
+        var r8PrefetchFuture: Future<File>? = null
+        val r8FallbackMessage = AtomicReference<String?>(null)
+        val r8DownloadProgress = AtomicReference<String?>(null)
 
         fun beginStep(
             phase: String,
@@ -331,6 +340,25 @@ public class AndroidBuildPipeline(private val k2Compiler: K2BuildCompiler = K2Bu
                 percent = 28,
                 count = depCount,
             )
+
+            // Prefetch the pinned R8/D8 jar in the background while codegen, aapt2, and K2
+            // compile run on CPU so a fresh CROW_HOME overlaps the ~20 MB download with local work.
+            if (!R8Toolchain.isCached(options.cacheDir)) {
+                val parentJob = BuildCancellation.currentJob()
+                r8PrefetchFuture =
+                    MavenResolver.fetchExecutor.submit(
+                        Callable {
+                            BuildCancellation.withInheritedJob(parentJob) {
+                                R8Toolchain.jar(
+                                    cacheDir = options.cacheDir,
+                                    fallback = sdkTools.d8Jar,
+                                    onFallback = { r8FallbackMessage.set(it) },
+                                    onProgress = { r8DownloadProgress.set(it) },
+                                )
+                            }
+                        }
+                    )
+            }
 
             // 3. Prepare codegen output directory
             val generatedKt = ArrayList<File>()
@@ -647,17 +675,80 @@ public class AndroidBuildPipeline(private val k2Compiler: K2BuildCompiler = K2Bu
                 )
             var mappingFile: File? = null
             val r8Jar =
-                R8Toolchain.jar(options.cacheDir, sdkTools.d8Jar) {
-                    onProgress(
-                        BuildProgressEvent(
-                            phase = "dex-toolchain",
-                            message = it,
-                            percent = 80,
-                            status = BuildProgressEvent.STATUS_RUNNING,
-                            subStep = true,
+                r8PrefetchFuture?.let { future ->
+                    r8PrefetchFuture = null
+                    if (future.isDone) {
+                        awaitR8Prefetch(future)
+                    } else {
+                        beginStep(
+                            "dex-toolchain",
+                            r8DownloadProgress.get() ?: "Downloading D8/R8 ${R8Toolchain.VERSION}…",
+                            80,
                         )
-                    )
+                        var lastShown = r8DownloadProgress.get()
+                        var resolvedJar: File? = null
+                        while (resolvedJar == null) {
+                            BuildCancellation.checkCancelled()
+                            try {
+                                resolvedJar = future.get(250L, TimeUnit.MILLISECONDS)
+                            } catch (_: TimeoutException) {
+                                val msg = r8DownloadProgress.get()
+                                if (msg != null && msg != lastShown) {
+                                    lastShown = msg
+                                    onProgress(
+                                        BuildProgressEvent(
+                                            phase = "dex-toolchain",
+                                            message = msg,
+                                            percent = 81,
+                                            status = BuildProgressEvent.STATUS_RUNNING,
+                                        )
+                                    )
+                                }
+                            } catch (e: ExecutionException) {
+                                throw (e.cause ?: e)
+                            }
+                        }
+                        finishStep("Prepared D8/R8 ${R8Toolchain.VERSION}", percent = 82)
+                        resolvedJar
+                    }.also {
+                        r8FallbackMessage.get()?.let { msg ->
+                            onProgress(
+                                BuildProgressEvent(
+                                    phase = "dex-toolchain",
+                                    message = msg,
+                                    percent = 82,
+                                    status = BuildProgressEvent.STATUS_RUNNING,
+                                    subStep = true,
+                                )
+                            )
+                        }
+                    }
                 }
+                    ?: R8Toolchain.jar(
+                        cacheDir = options.cacheDir,
+                        fallback = sdkTools.d8Jar,
+                        onFallback = {
+                            onProgress(
+                                BuildProgressEvent(
+                                    phase = "dex-toolchain",
+                                    message = it,
+                                    percent = 80,
+                                    status = BuildProgressEvent.STATUS_RUNNING,
+                                    subStep = true,
+                                )
+                            )
+                        },
+                        onProgress = { msg ->
+                            onProgress(
+                                BuildProgressEvent(
+                                    phase = "dex-toolchain",
+                                    message = msg,
+                                    percent = 81,
+                                    status = BuildProgressEvent.STATUS_RUNNING,
+                                )
+                            )
+                        },
+                    )
             val dexFiles: List<File> =
                 if (useR8) {
                     beginStep("r8", "Shrinking and dexing with R8", 84)
@@ -700,6 +791,16 @@ public class AndroidBuildPipeline(private val k2Compiler: K2BuildCompiler = K2Bu
                             outputDir = dexDir,
                             minSdk = manifest.android.minSdk,
                             release = options.release,
+                            onProgress = { msg ->
+                                onProgress(
+                                    BuildProgressEvent(
+                                        phase = "dex",
+                                        message = msg,
+                                        percent = 86,
+                                        status = BuildProgressEvent.STATUS_RUNNING,
+                                    )
+                                )
+                            },
                         )
                     finishStep(
                         "Dexed ${d8Outcome.dexFiles.size} dex ${plural(d8Outcome.dexFiles.size, "file", "files")}",
@@ -778,8 +879,17 @@ public class AndroidBuildPipeline(private val k2Compiler: K2BuildCompiler = K2Bu
                 diagnostics = ManifestDiagnostics.fromThrowable(t, canonicalDir),
                 errorMessage = t.message ?: t::class.simpleName,
             )
+        } finally {
+            r8PrefetchFuture?.cancel(true)
         }
     }
+
+    private fun awaitR8Prefetch(future: Future<File>): File =
+        try {
+            future.get()
+        } catch (e: ExecutionException) {
+            throw (e.cause ?: e)
+        }
 
     /**
      * Runs a fast Kotlin K2 + `:crow-compiler` (`CR1001`–`CR2007`) diagnostic check on [projectDir]
@@ -806,8 +916,6 @@ public class AndroidBuildPipeline(private val k2Compiler: K2BuildCompiler = K2Bu
                 .getOrNull()
 
             val lockFile = File(canonicalDir, CrowLock.FILENAME)
-            val existingLock = CrowLock.readOrNull(lockFile)
-            val resolver = MavenResolver(cacheDir = options.cacheDir)
             val resolveManifest =
                 if (options.extraRepositories.isEmpty()) {
                     manifest
@@ -815,13 +923,44 @@ public class AndroidBuildPipeline(private val k2Compiler: K2BuildCompiler = K2Bu
                     manifest.copy(repositories = options.extraRepositories + manifest.repositories)
                 }
             val resolved =
-                resolver.resolve(
-                    projectDir = canonicalDir,
-                    manifest = resolveManifest,
-                    query = ResolutionQuery.AndroidRuntime,
-                    existingLock = existingLock,
-                    locked = options.locked,
-                )
+                (if (options.extraRepositories.isEmpty()) {
+                    graphCache.get(
+                        projectDir = canonicalDir,
+                        manifest = resolveManifest,
+                        query = ResolutionQuery.AndroidRuntime,
+                        extraDependencies = emptyMap(),
+                        cacheDir = options.cacheDir,
+                        lockFile = lockFile,
+                        locked = options.locked,
+                    )
+                } else {
+                    null
+                })
+                    ?: run {
+                        val existingLock = CrowLock.readOrNull(lockFile)
+                        val resolver = MavenResolver(cacheDir = options.cacheDir)
+                        val fresh =
+                            resolver.resolve(
+                                projectDir = canonicalDir,
+                                manifest = resolveManifest,
+                                query = ResolutionQuery.AndroidRuntime,
+                                existingLock = existingLock,
+                                locked = options.locked,
+                            )
+                        if (options.extraRepositories.isEmpty()) {
+                            graphCache.put(
+                                projectDir = canonicalDir,
+                                manifest = resolveManifest,
+                                query = ResolutionQuery.AndroidRuntime,
+                                extraDependencies = emptyMap(),
+                                cacheDir = options.cacheDir,
+                                lockFile = lockFile,
+                                locked = options.locked,
+                                graph = fresh,
+                            )
+                        }
+                        fresh
+                    }
 
             val sources = discoverAndroidKotlinSources(canonicalDir, manifest)
             if (sources.isEmpty()) {

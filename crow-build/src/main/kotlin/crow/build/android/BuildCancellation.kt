@@ -118,6 +118,22 @@ internal object BuildCancellation {
         }
     }
 
+    /**
+     * Associates [job] with the current worker thread for the duration of [block] without finishing
+     * [job] on exit, so parallel worker tasks inherit cancellation and register hooks on the parent
+     * job.
+     */
+    inline fun <T> withInheritedJob(job: ActiveBuildJob?, block: () -> T): T {
+        if (job == null) return block()
+        val prev = current.get()
+        current.set(job)
+        return try {
+            block()
+        } finally {
+            current.set(prev)
+        }
+    }
+
     fun destroyProcessTree(proc: Process) {
         runCatching {
             proc.toHandle().descendants().forEach { child -> runCatching { child.destroyForcibly() } }
