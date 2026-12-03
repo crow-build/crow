@@ -239,16 +239,15 @@ class DevManifestRestartTest {
                             "Must not delta-reload while crow.jsonc is broken: $reloadedFiles",
                         )
 
-                        // 3. Fix manifest with new applicationId + extra sourceRoot + permission:
+                        // 3. Fix manifest with new applicationId + permission (keeping
+                        //    sourceRoots unchanged so the same SourceWatcher stays alive):
                         //    triggers ONE rebuild (despite runOnDevice rewriting crow.lock!),
-                        //    forwards progress, re-forwards adb with new applicationId, and
-                        // refreshes roots.
+                        //    forwards progress, and re-forwards adb with new applicationId.
                         progressPhases.clear()
                         manifestFile.writeText(
                             manifestText(
                                 appId = "com.example.dev2",
                                 extraAndroid = """"permissions": ["android.permission.CAMERA"]""",
-                                mainRoots = listOf("src/main/kotlin", "src/extra/kotlin"),
                             )
                         )
                         awaitCondition(describe = { "restarted event: $liveEvents / $logLines" }) {
@@ -258,7 +257,7 @@ class DevManifestRestartTest {
                             }
                         }
                         // Wait past settle window to confirm runOnDevice's crow.lock write did NOT
-                        // self-trigger!
+                        // self-trigger on the still-running watcher!
                         Thread.sleep(450)
                         assertEquals(
                             2,
@@ -283,7 +282,23 @@ class DevManifestRestartTest {
                         )
                         assertTrue(lockFile.isFile)
 
-                        // 4. Editing a .kt file in the newly added sourceRoot triggers hot reload!
+                        // 4. Adding a new sourceRoots.main directory restarts the app and begins
+                        //    watching .kt files in the newly added directory!
+                        manifestFile.writeText(
+                            manifestText(
+                                appId = "com.example.dev2",
+                                extraAndroid = """"permissions": ["android.permission.CAMERA"]""",
+                                mainRoots = listOf("src/main/kotlin", "src/extra/kotlin"),
+                            )
+                        )
+                        awaitCondition(describe = { "second restarted event: $liveEvents" }) {
+                            liveEvents.count {
+                                (it.entries["event"] as? ConfigNode.StringNode)?.value ==
+                                    "restarted"
+                            } >= 2
+                        }
+                        assertEquals(3, runCount.get())
+                        Thread.sleep(150)
                         extraKt.writeText("fun extra() = 2\n")
                         awaitCondition(
                             describe = { "Extra.kt reload: $reloadedFiles / $logLines" }

@@ -98,9 +98,6 @@ internal class SourceWatcher(
                 if (batch.isNotEmpty()) {
                     onConfigChange(batch)
                     if (stopped()) return
-                    // Re-scan sources after a config callback so edits made while rebuilding
-                    // coalesce cleanly on the next tick.
-                    seenSources = scanSources()
                 }
             }
 
@@ -373,7 +370,8 @@ internal class SourceWatcher(
 
     private fun canonicalOrAbsolute(file: File): File = runCatching {
         file.canonicalFile
-    }.getOrDefault(file.absoluteFile)
+    }
+        .getOrDefault(file.absoluteFile)
 
     private fun sleep(ms: Long): Boolean =
         try {
