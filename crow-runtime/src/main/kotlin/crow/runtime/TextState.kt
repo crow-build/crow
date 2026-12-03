@@ -259,6 +259,12 @@ internal constructor(
      * rewritten, or an edit that didn't come from the IME replaced its composition.
      */
     public val needsRestart: Boolean = rewroteComposition,
+    /**
+     * Whether [TextState.maxLength] or an [InputTransformation] reverted this edit (via
+     * [TextEditScope.revertAllChanges]), allowing callers to detect rejection without comparing
+     * field values.
+     */
+    public val reverted: Boolean = false,
 )
 
 /**
@@ -607,7 +613,7 @@ public class TextState(
         publish(
             clamp(scope.selection, after.length),
             composition,
-            TextChange(textChanged, fromIme, rewrote, restart),
+            TextChange(textChanged, fromIme, rewrote, restart, reverted = scope.reverted),
         )
     }
 
@@ -734,6 +740,7 @@ public class TextState(
                 fromIme = false,
                 rewroteComposition = false,
                 needsRestart = restart,
+                reverted = scope.reverted,
             ),
         )
     }
@@ -817,6 +824,10 @@ internal constructor(
     public var composition: TextRange? = composition
         internal set
 
+    /** True when [revert] was invoked and not superseded by a subsequent [replace]. */
+    internal var reverted: Boolean = false
+        private set
+
     /** Current length of the working text buffer in UTF-16 code units. */
     override val length: Int
         get() = text.length
@@ -844,6 +855,7 @@ internal constructor(
      * text.
      */
     public fun replace(start: Int, end: Int, replacement: CharSequence) {
+        reverted = false
         val a = start.coerceIn(0, length)
         val b = end.coerceIn(a, length)
         text.deleteRange(a, b)
@@ -896,6 +908,7 @@ internal constructor(
         text.append(before)
         selection = beforeSelection
         composition = null
+        reverted = true
     }
 
     internal fun deleteKeepingComposition(start: Int, end: Int) {

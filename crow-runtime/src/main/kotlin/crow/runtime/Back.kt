@@ -92,6 +92,10 @@ public class BackDispatcher {
     private var gestureHandler: Handler? = null
     private var gesturePreview: BackPreview? = null
 
+    /** `true` while a predictive back or interactive edge-swipe gesture is currently active. */
+    public val isGestureInProgress: Boolean
+        get() = gestureHandler != null
+
     /**
      * `true` if at least one active, enabled handler would consume a back press right now.
      *

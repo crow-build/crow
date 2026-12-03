@@ -295,7 +295,9 @@ public object AndroidTreeInspector {
                     field.state
                         ?: return """{"ok":false,"action":"type","error":"TextFieldNode has no bound TextState"}"""
                 state.setText(if (append) state.text + value else value)
-                """{"ok":true,"action":"type","text":${quoteJson(state.text)}}"""
+                @OptIn(crow.ui.CrowSemanticsSpi::class)
+                val reported = if (field.isInSecretSubtree()) "[redacted]" else state.text
+                """{"ok":true,"action":"type","text":${quoteJson(reported)}}"""
             }
             "scroll",
             "drag" -> {

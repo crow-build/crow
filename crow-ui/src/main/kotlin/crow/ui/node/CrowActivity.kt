@@ -375,7 +375,11 @@ public abstract class CrowActivity : Activity() {
 
     @Deprecated("Forwarding back to Crow on APIs without OnBackInvokedCallback")
     override fun onBackPressed() {
-        if (::hostView.isInitialized && hostView.handleBack()) return
+        if (
+            ::hostView.isInitialized &&
+                hostView.dispatchBackWithOrigin(crow.ui.ChangeOrigin.Person)
+        )
+            return
         @Suppress("DEPRECATION") super.onBackPressed()
     }
 

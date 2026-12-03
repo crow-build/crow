@@ -576,6 +576,19 @@ public final class crow/ui/CardDeckKt {
 	public static synthetic fun CardDeck$default (Lcrow/ui/DeckState;Lcrow/ui/Modifier;IFFFFLcrow/ui/SettlePolicy;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function3;Lcrow/runtime/UiScope;ILjava/lang/Object;)V
 }
 
+public final class crow/ui/ChangeOrigin : java/lang/Enum {
+	public static final field Agent Lcrow/ui/ChangeOrigin;
+	public static final field App Lcrow/ui/ChangeOrigin;
+	public static final field Person Lcrow/ui/ChangeOrigin;
+	public static fun getEntries ()Lkotlin/enums/EnumEntries;
+	public static fun valueOf (Ljava/lang/String;)Lcrow/ui/ChangeOrigin;
+	public static fun values ()[Lcrow/ui/ChangeOrigin;
+}
+
+public final class crow/ui/ChangeOriginKt {
+	public static final fun changeOrigin ()Lcrow/ui/ChangeOrigin;
+}
+
 public final class crow/ui/ClipInsetsScope {
 	public final fun getBottom ()F
 	public final fun getLeft ()F
@@ -697,6 +710,9 @@ public final class crow/ui/ContentTransform {
 	public final fun getSizeTransform ()Lcrow/ui/SizeTransform;
 	public final fun getTargetContentEnter ()Lcrow/ui/EnterTransition;
 	public final fun getTargetContentZIndex ()F
+}
+
+public abstract interface annotation class crow/ui/CrowSemanticsSpi : java/lang/annotation/Annotation {
 }
 
 public final class crow/ui/CustomModifierKt {
@@ -1937,8 +1953,8 @@ public final class crow/ui/OverlayPlacement$Window : crow/ui/OverlayPlacement {
 
 public final class crow/ui/OverlayProperties {
 	public fun <init> ()V
-	public fun <init> (ZZZZZLcrow/ui/FocusPolicy;Ljava/lang/String;ZLcrow/ui/OverlayTier;)V
-	public synthetic fun <init> (ZZZZZLcrow/ui/FocusPolicy;Ljava/lang/String;ZLcrow/ui/OverlayTier;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public fun <init> (ZZZZZLcrow/ui/FocusPolicy;Ljava/lang/String;ZLcrow/ui/OverlayTier;Lcrow/ui/PaneKind;)V
+	public synthetic fun <init> (ZZZZZLcrow/ui/FocusPolicy;Ljava/lang/String;ZLcrow/ui/OverlayTier;Lcrow/ui/PaneKind;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public final fun getCancelTouchesOnOpen ()Z
 	public final fun getConsumeOutsideTaps ()Z
 	public final fun getDismissOnBack ()Z
@@ -1946,6 +1962,7 @@ public final class crow/ui/OverlayProperties {
 	public final fun getDismissOnOutsideTap ()Z
 	public final fun getFocusPolicy ()Lcrow/ui/FocusPolicy;
 	public final fun getModal ()Z
+	public final fun getPaneKind ()Lcrow/ui/PaneKind;
 	public final fun getPaneTitle ()Ljava/lang/String;
 	public final fun getTier ()Lcrow/ui/OverlayTier;
 }
@@ -2013,10 +2030,10 @@ public final class crow/ui/PagerDefaults {
 }
 
 public final class crow/ui/PagerKt {
-	public static final fun HorizontalPager-sRNRu_A (Lcrow/ui/PagerState;Lcrow/ui/Modifier;Lcrow/ui/PaddingValues;FIZLcrow/motion/Spring;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function4;Lcrow/signals/BooleanProp;Lcrow/runtime/UiScope;)V
-	public static synthetic fun HorizontalPager-sRNRu_A$default (Lcrow/ui/PagerState;Lcrow/ui/Modifier;Lcrow/ui/PaddingValues;FIZLcrow/motion/Spring;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function4;Lcrow/signals/BooleanProp;Lcrow/runtime/UiScope;ILjava/lang/Object;)V
-	public static final fun VerticalPager-sRNRu_A (Lcrow/ui/PagerState;Lcrow/ui/Modifier;Lcrow/ui/PaddingValues;FIZLcrow/motion/Spring;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function4;Lcrow/signals/BooleanProp;Lcrow/runtime/UiScope;)V
-	public static synthetic fun VerticalPager-sRNRu_A$default (Lcrow/ui/PagerState;Lcrow/ui/Modifier;Lcrow/ui/PaddingValues;FIZLcrow/motion/Spring;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function4;Lcrow/signals/BooleanProp;Lcrow/runtime/UiScope;ILjava/lang/Object;)V
+	public static final fun HorizontalPager-qn-rh-A (Lcrow/ui/PagerState;Lcrow/ui/Modifier;Lcrow/ui/PaddingValues;FIZLcrow/motion/Spring;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function4;Lcrow/signals/BooleanProp;Lcrow/runtime/UiScope;)V
+	public static synthetic fun HorizontalPager-qn-rh-A$default (Lcrow/ui/PagerState;Lcrow/ui/Modifier;Lcrow/ui/PaddingValues;FIZLcrow/motion/Spring;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function4;Lcrow/signals/BooleanProp;Lcrow/runtime/UiScope;ILjava/lang/Object;)V
+	public static final fun VerticalPager-qn-rh-A (Lcrow/ui/PagerState;Lcrow/ui/Modifier;Lcrow/ui/PaddingValues;FIZLcrow/motion/Spring;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function4;Lcrow/signals/BooleanProp;Lcrow/runtime/UiScope;)V
+	public static synthetic fun VerticalPager-qn-rh-A$default (Lcrow/ui/PagerState;Lcrow/ui/Modifier;Lcrow/ui/PaddingValues;FIZLcrow/motion/Spring;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function4;Lcrow/signals/BooleanProp;Lcrow/runtime/UiScope;ILjava/lang/Object;)V
 }
 
 public final class crow/ui/PagerPageScope {
@@ -2060,6 +2077,16 @@ public final class crow/ui/PagerState {
 	public final fun offsetForPage (I)F
 	public final fun scrollToPage (IF)V
 	public static synthetic fun scrollToPage$default (Lcrow/ui/PagerState;IFILjava/lang/Object;)V
+}
+
+public final class crow/ui/PaneKind : java/lang/Enum {
+	public static final field Dialog Lcrow/ui/PaneKind;
+	public static final field Menu Lcrow/ui/PaneKind;
+	public static final field Popup Lcrow/ui/PaneKind;
+	public static final field Sheet Lcrow/ui/PaneKind;
+	public static fun getEntries ()Lkotlin/enums/EnumEntries;
+	public static fun valueOf (Ljava/lang/String;)Lcrow/ui/PaneKind;
+	public static fun values ()[Lcrow/ui/PaneKind;
 }
 
 public final class crow/ui/PanelsKt {
@@ -2215,9 +2242,11 @@ public final class crow/ui/Role {
 	public static final field INSTANCE Lcrow/ui/Role;
 	public static final field Link I
 	public static final field None I
+	public static final field Pager I
 	public static final field ProgressIndicator I
 	public static final field RadioButton I
 	public static final field RadioGroup I
+	public static final field RangeSlider I
 	public static final field Slider I
 	public static final field Switch I
 	public static final field Tab I
@@ -2352,6 +2381,275 @@ public final class crow/ui/SelectionGroupState$Companion {
 	public static synthetic fun single$default (Lcrow/ui/SelectionGroupState$Companion;Ljava/lang/Object;ZILjava/lang/Object;)Lcrow/ui/SelectionGroupState;
 }
 
+public abstract interface class crow/ui/SemanticAction {
+}
+
+public final class crow/ui/SemanticAction$Back : crow/ui/SemanticAction {
+	public static final field INSTANCE Lcrow/ui/SemanticAction$Back;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class crow/ui/SemanticAction$Click : crow/ui/SemanticAction {
+	public static final field INSTANCE Lcrow/ui/SemanticAction$Click;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class crow/ui/SemanticAction$Collapse : crow/ui/SemanticAction {
+	public static final field INSTANCE Lcrow/ui/SemanticAction$Collapse;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class crow/ui/SemanticAction$Custom : crow/ui/SemanticAction {
+	public fun <init> (Ljava/lang/String;)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun copy (Ljava/lang/String;)Lcrow/ui/SemanticAction$Custom;
+	public static synthetic fun copy$default (Lcrow/ui/SemanticAction$Custom;Ljava/lang/String;ILjava/lang/Object;)Lcrow/ui/SemanticAction$Custom;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getLabel ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class crow/ui/SemanticAction$Dismiss : crow/ui/SemanticAction {
+	public static final field INSTANCE Lcrow/ui/SemanticAction$Dismiss;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class crow/ui/SemanticAction$DoubleClick : crow/ui/SemanticAction {
+	public static final field INSTANCE Lcrow/ui/SemanticAction$DoubleClick;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class crow/ui/SemanticAction$Expand : crow/ui/SemanticAction {
+	public static final field INSTANCE Lcrow/ui/SemanticAction$Expand;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class crow/ui/SemanticAction$LongClick : crow/ui/SemanticAction {
+	public static final field INSTANCE Lcrow/ui/SemanticAction$LongClick;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class crow/ui/SemanticAction$ScrollBackward : crow/ui/SemanticAction {
+	public static final field INSTANCE Lcrow/ui/SemanticAction$ScrollBackward;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class crow/ui/SemanticAction$ScrollBy : crow/ui/SemanticAction {
+	public fun <init> (I)V
+	public final fun component1 ()I
+	public final fun copy (I)Lcrow/ui/SemanticAction$ScrollBy;
+	public static synthetic fun copy$default (Lcrow/ui/SemanticAction$ScrollBy;IILjava/lang/Object;)Lcrow/ui/SemanticAction$ScrollBy;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getDeltaPx ()I
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class crow/ui/SemanticAction$ScrollForward : crow/ui/SemanticAction {
+	public static final field INSTANCE Lcrow/ui/SemanticAction$ScrollForward;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class crow/ui/SemanticAction$SelectPage : crow/ui/SemanticAction {
+	public fun <init> (I)V
+	public final fun component1 ()I
+	public final fun copy (I)Lcrow/ui/SemanticAction$SelectPage;
+	public static synthetic fun copy$default (Lcrow/ui/SemanticAction$SelectPage;IILjava/lang/Object;)Lcrow/ui/SemanticAction$SelectPage;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getPage ()I
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class crow/ui/SemanticAction$SetProgress : crow/ui/SemanticAction {
+	public fun <init> (F)V
+	public final fun component1 ()F
+	public final fun copy (F)Lcrow/ui/SemanticAction$SetProgress;
+	public static synthetic fun copy$default (Lcrow/ui/SemanticAction$SetProgress;FILjava/lang/Object;)Lcrow/ui/SemanticAction$SetProgress;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getValue ()F
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class crow/ui/SemanticAction$SetRange : crow/ui/SemanticAction {
+	public fun <init> (FF)V
+	public final fun component1 ()F
+	public final fun component2 ()F
+	public final fun copy (FF)Lcrow/ui/SemanticAction$SetRange;
+	public static synthetic fun copy$default (Lcrow/ui/SemanticAction$SetRange;FFILjava/lang/Object;)Lcrow/ui/SemanticAction$SetRange;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getEnd ()F
+	public final fun getStart ()F
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class crow/ui/SemanticAction$SetText : crow/ui/SemanticAction {
+	public fun <init> (Ljava/lang/String;Z)V
+	public synthetic fun <init> (Ljava/lang/String;ZILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun component2 ()Z
+	public final fun copy (Ljava/lang/String;Z)Lcrow/ui/SemanticAction$SetText;
+	public static synthetic fun copy$default (Lcrow/ui/SemanticAction$SetText;Ljava/lang/String;ZILjava/lang/Object;)Lcrow/ui/SemanticAction$SetText;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getSubmit ()Z
+	public final fun getText ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class crow/ui/SemanticActionInfo {
+	public fun <init> (ILjava/lang/String;Z)V
+	public final fun component1 ()I
+	public final fun component2 ()Ljava/lang/String;
+	public final fun component3 ()Z
+	public final fun copy (ILjava/lang/String;Z)Lcrow/ui/SemanticActionInfo;
+	public static synthetic fun copy$default (Lcrow/ui/SemanticActionInfo;ILjava/lang/String;ZILjava/lang/Object;)Lcrow/ui/SemanticActionInfo;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getId ()I
+	public final fun getLabel ()Ljava/lang/String;
+	public fun hashCode ()I
+	public final fun isCustom ()Z
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class crow/ui/SemanticFrame {
+	public fun <init> (JJZ)V
+	public final fun component1 ()J
+	public final fun component2 ()J
+	public final fun component3 ()Z
+	public final fun copy (JJZ)Lcrow/ui/SemanticFrame;
+	public static synthetic fun copy$default (Lcrow/ui/SemanticFrame;JJZILjava/lang/Object;)Lcrow/ui/SemanticFrame;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getFrameNanos ()J
+	public final fun getLayoutPending ()Z
+	public final fun getSemanticsVersion ()J
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class crow/ui/SemanticNode {
+	public fun <init> (IILjava/util/List;Lcrow/ui/SemanticNodeKind;ILcrow/ui/PaneKind;Ljava/lang/String;ZLjava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;ZZZZZZZZZLjava/lang/Boolean;ZLjava/lang/Boolean;ZZIIIIZZZLjava/lang/String;Ljava/lang/Float;Ljava/lang/Float;Ljava/lang/Float;Ljava/lang/Float;ZLjava/lang/Float;Ljava/lang/Float;Ljava/lang/Float;Ljava/lang/Float;Ljava/lang/Float;ZIILjava/lang/Integer;Ljava/lang/Integer;Ljava/lang/Integer;ZZZZLjava/lang/Integer;Ljava/lang/Integer;Ljava/util/List;ZLjava/util/List;)V
+	public final fun getActions ()Ljava/util/List;
+	public final fun getAgentConfirmReason ()Ljava/lang/String;
+	public final fun getBoundsBottom ()I
+	public final fun getBoundsLeft ()I
+	public final fun getBoundsRight ()I
+	public final fun getBoundsTop ()I
+	public final fun getCanScrollBackward ()Z
+	public final fun getCanScrollForward ()Z
+	public final fun getCanSelectPage ()Z
+	public final fun getChecked ()Ljava/lang/Boolean;
+	public final fun getChildren ()Ljava/util/List;
+	public final fun getCollectionColumn ()I
+	public final fun getCollectionCount ()Ljava/lang/Integer;
+	public final fun getCollectionRow ()I
+	public final fun getContentDescription ()Ljava/lang/String;
+	public final fun getError ()Ljava/lang/String;
+	public final fun getExpanded ()Ljava/lang/Boolean;
+	public final fun getFieldLabel ()Ljava/lang/String;
+	public final fun getHasPopup ()Z
+	public final fun getHintText ()Ljava/lang/String;
+	public final fun getId ()I
+	public final fun getNativeViewClass ()Ljava/lang/String;
+	public final fun getNodeKind ()Lcrow/ui/SemanticNodeKind;
+	public final fun getPagerCount ()Ljava/lang/Integer;
+	public final fun getPagerCurrentPage ()Ljava/lang/Integer;
+	public final fun getPagerLabels ()Ljava/util/List;
+	public final fun getPaneKind ()Lcrow/ui/PaneKind;
+	public final fun getPaneTitle ()Ljava/lang/String;
+	public final fun getParentId ()I
+	public final fun getRangeBoundsEnd ()Ljava/lang/Float;
+	public final fun getRangeBoundsMax ()Ljava/lang/Float;
+	public final fun getRangeBoundsMin ()Ljava/lang/Float;
+	public final fun getRangeBoundsStart ()Ljava/lang/Float;
+	public final fun getRangeBoundsStep ()Ljava/lang/Float;
+	public final fun getRangeMax ()Ljava/lang/Float;
+	public final fun getRangeMin ()Ljava/lang/Float;
+	public final fun getRangeStep ()Ljava/lang/Float;
+	public final fun getRangeValue ()Ljava/lang/Float;
+	public final fun getRole ()I
+	public final fun getScrollsHorizontally ()Z
+	public final fun getSelected ()Z
+	public final fun getStateDescription ()Ljava/lang/String;
+	public final fun getText ()Ljava/lang/String;
+	public final fun getVisibleFirstIndex ()Ljava/lang/Integer;
+	public final fun getVisibleLastIndex ()Ljava/lang/Integer;
+	public final fun isAgentHidden ()Z
+	public final fun isAgentSecret ()Z
+	public final fun isClickable ()Z
+	public final fun isDoubleClickable ()Z
+	public final fun isEnabled ()Z
+	public final fun isFocusable ()Z
+	public final fun isFocused ()Z
+	public final fun isHeading ()Z
+	public final fun isInert ()Z
+	public final fun isLongClickable ()Z
+	public final fun isModalPane ()Z
+	public final fun isPassword ()Z
+	public final fun isRangeAdjustable ()Z
+	public final fun isRangeBoundsAdjustable ()Z
+	public final fun isReadOnly ()Z
+	public final fun isScrollable ()Z
+	public final fun isVisibleToUser ()Z
+}
+
+public final class crow/ui/SemanticNodeKind : java/lang/Enum {
+	public static final field Container Lcrow/ui/SemanticNodeKind;
+	public static final field Image Lcrow/ui/SemanticNodeKind;
+	public static final field LazyGrid Lcrow/ui/SemanticNodeKind;
+	public static final field LazyList Lcrow/ui/SemanticNodeKind;
+	public static final field NativeView Lcrow/ui/SemanticNodeKind;
+	public static final field OverlayEntry Lcrow/ui/SemanticNodeKind;
+	public static final field Root Lcrow/ui/SemanticNodeKind;
+	public static final field ScrollContainer Lcrow/ui/SemanticNodeKind;
+	public static final field Text Lcrow/ui/SemanticNodeKind;
+	public static final field TextField Lcrow/ui/SemanticNodeKind;
+	public static fun getEntries ()Lkotlin/enums/EnumEntries;
+	public static fun valueOf (Ljava/lang/String;)Lcrow/ui/SemanticNodeKind;
+	public static fun values ()[Lcrow/ui/SemanticNodeKind;
+}
+
+public final class crow/ui/SemanticWindow {
+	public final fun getActivePointers ()I
+	public final fun getAttachedAgentBridge ()Ljava/lang/Object;
+	public final fun getInputBlocked ()Z
+	public final fun getLastSetTextReverted ()Z
+	public final fun isBackGestureInProgress ()Z
+	public final fun isLayoutPending ()Z
+	public final fun isNodeTouched (I)Z
+	public final fun isWindowActive ()Z
+	public final fun perform (ILcrow/ui/SemanticAction;)Z
+	public final fun requestFrame (Lkotlin/jvm/functions/Function0;)V
+	public final fun root ()Lcrow/ui/SemanticNode;
+	public final fun setAttachedAgentBridge (Ljava/lang/Object;)V
+	public final fun watch (Lkotlin/jvm/functions/Function1;)Lcrow/signals/Disposable;
+}
+
+public final class crow/ui/SemanticWindowKt {
+	public static final fun semanticWindow (Lcrow/runtime/UiScope;)Lcrow/ui/SemanticWindow;
+}
+
 public final class crow/ui/SemanticsKt {
 	public static final fun clearAndSetSemantics (Lcrow/ui/Modifier;Lkotlin/jvm/functions/Function1;)Lcrow/ui/Modifier;
 	public static final fun contentDescription (Lcrow/ui/Modifier;Ljava/lang/String;Lcrow/signals/Prop;)Lcrow/ui/Modifier;
@@ -2362,29 +2660,47 @@ public final class crow/ui/SemanticsKt {
 public final class crow/ui/SemanticsScope {
 	public final fun action (Ljava/lang/String;Lkotlin/jvm/functions/Function0;Lkotlin/jvm/functions/Function0;)V
 	public static synthetic fun action$default (Lcrow/ui/SemanticsScope;Ljava/lang/String;Lkotlin/jvm/functions/Function0;Lkotlin/jvm/functions/Function0;ILjava/lang/Object;)V
+	public final fun agentConfirm (Ljava/lang/String;)V
+	public final fun agentHidden ()V
+	public final fun agentSecret ()V
 	public final fun checked (Lkotlin/jvm/functions/Function0;)V
 	public final fun collapse (Ljava/lang/String;Lkotlin/jvm/functions/Function0;Lkotlin/jvm/functions/Function0;)V
 	public static synthetic fun collapse$default (Lcrow/ui/SemanticsScope;Ljava/lang/String;Lkotlin/jvm/functions/Function0;Lkotlin/jvm/functions/Function0;ILjava/lang/Object;)V
 	public final fun contentDescription (Lkotlin/jvm/functions/Function0;)V
 	public final fun dismiss (Ljava/lang/String;Lkotlin/jvm/functions/Function0;Lkotlin/jvm/functions/Function0;)V
 	public static synthetic fun dismiss$default (Lcrow/ui/SemanticsScope;Ljava/lang/String;Lkotlin/jvm/functions/Function0;Lkotlin/jvm/functions/Function0;ILjava/lang/Object;)V
+	public final fun error (Lkotlin/jvm/functions/Function0;)V
+	public final fun errorFrom (Lcrow/ui/AnchorRef;Lkotlin/jvm/functions/Function0;)V
+	public static synthetic fun errorFrom$default (Lcrow/ui/SemanticsScope;Lcrow/ui/AnchorRef;Lkotlin/jvm/functions/Function0;ILjava/lang/Object;)V
 	public final fun expand (Ljava/lang/String;Lkotlin/jvm/functions/Function0;Lkotlin/jvm/functions/Function0;)V
 	public static synthetic fun expand$default (Lcrow/ui/SemanticsScope;Ljava/lang/String;Lkotlin/jvm/functions/Function0;Lkotlin/jvm/functions/Function0;ILjava/lang/Object;)V
+	public final fun expanded (Lkotlin/jvm/functions/Function0;)V
 	public final fun getChecked ()Ljava/lang/Boolean;
 	public final fun getContentDescription ()Ljava/lang/String;
+	public final fun getError ()Ljava/lang/String;
+	public final fun getExpanded ()Ljava/lang/Boolean;
+	public final fun getHasPopup ()Z
 	public final fun getHidden ()Z
+	public final fun getLabel ()Ljava/lang/String;
 	public final fun getLiveRegion ()Lcrow/ui/LiveRegion;
 	public final fun getRole ()I
 	public final fun getSelected ()Z
 	public final fun getStateDescription ()Ljava/lang/String;
+	public final fun hasPopup (Lkotlin/jvm/functions/Function0;)V
 	public final fun heading ()V
 	public final fun hidden (Lkotlin/jvm/functions/Function0;)V
+	public final fun label (Lkotlin/jvm/functions/Function0;)V
+	public final fun labelFrom (Lcrow/ui/AnchorRef;)V
 	public final fun onLongClick (Ljava/lang/String;Lkotlin/jvm/functions/Function0;)V
 	public static synthetic fun onLongClick$default (Lcrow/ui/SemanticsScope;Ljava/lang/String;Lkotlin/jvm/functions/Function0;ILjava/lang/Object;)V
 	public final fun selected (Lkotlin/jvm/functions/Function0;)V
 	public final fun setChecked (Ljava/lang/Boolean;)V
 	public final fun setContentDescription (Ljava/lang/String;)V
+	public final fun setError (Ljava/lang/String;)V
+	public final fun setExpanded (Ljava/lang/Boolean;)V
+	public final fun setHasPopup (Z)V
 	public final fun setHidden (Z)V
+	public final fun setLabel (Ljava/lang/String;)V
 	public final fun setLiveRegion (Lcrow/ui/LiveRegion;)V
 	public final fun setRole (I)V
 	public final fun setSelected (Z)V
@@ -3022,6 +3338,8 @@ public final class crow/ui/TogglesKt {
 	public static final fun rangeSemantics (Lcrow/ui/Modifier;Lkotlin/jvm/functions/Function0;FLkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function0;)Lcrow/ui/Modifier;
 	public static synthetic fun rangeSemantics$default (Lcrow/ui/Modifier;FFFLkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function0;ILjava/lang/Object;)Lcrow/ui/Modifier;
 	public static synthetic fun rangeSemantics$default (Lcrow/ui/Modifier;Lkotlin/jvm/functions/Function0;FLkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function0;ILjava/lang/Object;)Lcrow/ui/Modifier;
+	public static final fun rangeSliderSemantics (Lcrow/ui/Modifier;FFFLkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function0;)Lcrow/ui/Modifier;
+	public static synthetic fun rangeSliderSemantics$default (Lcrow/ui/Modifier;FFFLkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function0;ILjava/lang/Object;)Lcrow/ui/Modifier;
 	public static final fun semanticsRole (Lcrow/ui/Modifier;I)Lcrow/ui/Modifier;
 }
 
@@ -3437,9 +3755,11 @@ public class crow/ui/node/LNode : crow/signals/IntBindable {
 	public static final field ROLE_CHECKBOX I
 	public static final field ROLE_LINK I
 	public static final field ROLE_NONE I
+	public static final field ROLE_PAGER I
 	public static final field ROLE_PROGRESS I
 	public static final field ROLE_RADIO I
 	public static final field ROLE_RADIO_GROUP I
+	public static final field ROLE_RANGE_SLIDER I
 	public static final field ROLE_SLIDER I
 	public static final field ROLE_SWITCH I
 	public static final field ROLE_TAB I
@@ -3523,6 +3843,7 @@ public class crow/ui/node/LNode : crow/signals/IntBindable {
 	public final fun isDormant ()Z
 	public final fun isEnabled ()Z
 	public final fun isHidden ()Z
+	public final fun isInSecretSubtree ()Z
 	public final fun isInert ()Z
 	public final fun isUnplaced ()Z
 	public final fun layerProperties ()[F

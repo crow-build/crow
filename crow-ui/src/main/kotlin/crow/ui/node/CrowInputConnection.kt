@@ -11,6 +11,8 @@ import android.view.inputmethod.ExtractedTextRequest
 import android.view.inputmethod.InputConnection
 import android.view.inputmethod.InputContentInfo
 import crow.runtime.TextState
+import crow.ui.ChangeOrigin
+import crow.ui.withChangeOrigin
 
 /**
  * The IME's view of a focused [TextFieldNode] (RFC §10). Implements [InputConnection] directly (no
@@ -27,7 +29,7 @@ internal class CrowInputConnection(
 
     private inline fun edit(block: () -> Unit): Boolean {
         if (closed) return false
-        block()
+        withChangeOrigin(ChangeOrigin.Person) { block() }
         return true
     }
 
@@ -41,7 +43,7 @@ internal class CrowInputConnection(
     override fun endBatchEdit(): Boolean {
         if (closed || batchDepth == 0) return false
         batchDepth--
-        state.endBatch()
+        withChangeOrigin(ChangeOrigin.Person) { state.endBatch() }
         return batchDepth > 0
     }
 
@@ -109,12 +111,12 @@ internal class CrowInputConnection(
 
     override fun performEditorAction(editorAction: Int): Boolean {
         if (closed) return false
-        host.imeAction(field, editorAction)
+        host.imeActionWithOrigin(field, editorAction, ChangeOrigin.Person)
         return true
     }
 
     override fun performContextMenuAction(id: Int): Boolean =
-        !closed && host.contextMenuAction(field, id)
+        !closed && host.contextMenuActionWithOrigin(field, id, ChangeOrigin.Person)
 
     override fun sendKeyEvent(event: KeyEvent): Boolean {
         if (closed) return false
@@ -140,7 +142,7 @@ internal class CrowInputConnection(
     override fun closeConnection() {
         if (closed) return
         while (batchDepth > 0) endBatchEdit()
-        state.finishComposingText()
+        withChangeOrigin(ChangeOrigin.Person) { state.finishComposingText() }
         closed = true
     }
 

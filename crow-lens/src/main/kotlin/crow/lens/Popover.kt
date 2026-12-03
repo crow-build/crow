@@ -23,6 +23,7 @@ import crow.ui.LocalContentColor
 import crow.ui.LocalOverlay
 import crow.ui.Modifier
 import crow.ui.OverlayProperties
+import crow.ui.PaneKind
 import crow.ui.PopupAlignment
 import crow.ui.PopupBase
 import crow.ui.PopupSide
@@ -89,6 +90,7 @@ public fun Popover(
                     modal = false,
                     consumeOutsideTaps = true,
                     tier = crow.ui.OverlayTier.BalloonOrTooltip,
+                    paneKind = PaneKind.Popup,
                 ),
             surface = { scope ->
                 Modifier.balloonGlass(

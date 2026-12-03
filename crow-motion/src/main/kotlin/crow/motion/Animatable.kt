@@ -137,6 +137,7 @@ public class Animatable(initial: Float, private val threshold: Float = 0.001f) :
             running.value = true
             Driver.add(this)
         }
+        reportMotion(running = true)
     }
 
     /**
@@ -153,6 +154,7 @@ public class Animatable(initial: Float, private val threshold: Float = 0.001f) :
         if (running.peek()) {
             running.value = false
             Driver.remove(this)
+            reportMotion(running = false)
         }
         previous?.invoke(false)
     }
@@ -181,10 +183,16 @@ public class Animatable(initial: Float, private val threshold: Float = 0.001f) :
         if (running.peek()) {
             running.value = false
             Driver.remove(this)
+            reportMotion(running = false)
         }
         val end = onEnd
         onEnd = null
         end?.invoke(true)
+    }
+
+    @OptIn(CrowMotionSpi::class)
+    private fun reportMotion(running: Boolean) {
+        if (MotionSpi.hasObservers) MotionSpi.report(this, running)
     }
 }
 

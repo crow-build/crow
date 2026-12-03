@@ -1,6 +1,8 @@
 package crow.ui.node
 
+import crow.motion.CrowMotionSpi
 import crow.motion.Motion
+import crow.motion.MotionSpi
 import crow.motion.Spring
 import crow.motion.SpringMotion
 import kotlin.math.cbrt
@@ -198,13 +200,26 @@ internal object NodeAnimations {
     private var requestedOn: crow.motion.FrameClock? = null
     private val onFrame: (Long) -> Unit = ::tick
 
+    @OptIn(CrowMotionSpi::class)
+    private fun reportMotion(animator: NodeAnimator, running: Boolean) {
+        if (MotionSpi.hasObservers) MotionSpi.report(animator, running)
+    }
+
     fun add(animator: NodeAnimator) {
         active += animator
+        val clock = Motion.clock
+        if (clock == null || Motion.timeScale <= 0f) {
+            finishAll()
+            return
+        }
+        reportMotion(animator, running = true)
         request()
     }
 
     fun remove(animator: NodeAnimator) {
-        active.remove(animator)
+        if (active.remove(animator)) {
+            reportMotion(animator, running = false)
+        }
     }
 
     private fun request() {
@@ -226,7 +241,11 @@ internal object NodeAnimations {
         scratch.addAll(active)
         for (i in 0 until scratch.size) {
             val animator = scratch[i]
-            if (!animator.tick(frameNanos)) active.remove(animator)
+            if (!animator.tick(frameNanos)) {
+                if (active.remove(animator)) {
+                    reportMotion(animator, running = false)
+                }
+            }
         }
         scratch.clear()
         request()
@@ -237,7 +256,11 @@ internal object NodeAnimations {
         scratch.clear()
         scratch.addAll(active)
         active.clear()
-        for (i in 0 until scratch.size) scratch[i].finish()
+        for (i in 0 until scratch.size) {
+            val animator = scratch[i]
+            animator.finish()
+            reportMotion(animator, running = false)
+        }
         scratch.clear()
     }
 

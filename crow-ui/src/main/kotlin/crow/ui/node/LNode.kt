@@ -445,6 +445,190 @@ public open class LNode(@JvmField public val kind: Int) : IntBindable {
         get() = ext?.rangeStep ?: 0f
 
     /**
+     * Clamps [raw] to this node's [rangeInfo] bounds and, when [rangeStep] > 0, snaps to the
+     * nearest discrete stop so `ACTION_SET_PROGRESS` and agent `setNumber` always land on valid
+     * values even for custom `Modifier.rangeSemantics` controls.
+     */
+    internal fun clampAndSnapRangeValue(raw: Float): Float {
+        val r = ext?.rangeInfo ?: return raw
+        if (r.size < 3) return raw
+        val min = r[1]
+        val max = r[2]
+        if (max <= min) return min
+        val clamped = if (raw.isNaN()) min else raw.coerceIn(min, max)
+        val step = ext?.rangeStep ?: 0f
+        if (step <= 0f) return clamped
+        val index = kotlin.math.round((clamped - min) / step)
+        val snapped = (min + index * step).coerceIn(min, max)
+        return if (kotlin.math.abs(snapped - max) <= step * 1e-4f) max else snapped
+    }
+
+    /**
+     * Two-endpoint range info (`[currentStart, currentEnd, min, max]`) for [ROLE_RANGE_SLIDER].
+     */
+    internal var rangeBoundsInfo: FloatArray?
+        get() = ext?.rangeBoundsInfo
+        set(value) {
+            if (value == null && ext == null) return
+            val prev = ext?.rangeBoundsInfo
+            if (prev === value || (prev != null && value != null && prev.contentEquals(value)))
+                return
+            ext().rangeBoundsInfo = value
+            notifyAccessibilityChange()
+        }
+
+    internal fun setRangeBoundsAdjust(step: Float, onSetRange: ((Float, Float) -> Unit)?) {
+        if (onSetRange == null && ext == null) return
+        val e = ext()
+        if (onSetRange != null && e.handlerOwner == null)
+            e.handlerOwner = crow.signals.currentOwner()
+        e.rangeBoundsStep = step
+        e.rangeSetBounds = onSetRange
+    }
+
+    internal val rangeBoundsStep: Float
+        get() = ext?.rangeBoundsStep ?: 0f
+
+    internal val rangeSetBounds: ((Float, Float) -> Unit)?
+        get() = ext?.rangeSetBounds
+
+    /** Expanded state for disclosures and popup triggers ([NOT_EXPANDABLE], [COLLAPSED], [EXPANDED]). */
+    internal var expanded: Int
+        get() = ext?.expanded ?: NOT_EXPANDABLE
+        set(value) {
+            if (value == expanded) return
+            ext().expanded = value
+            notifyAccessibilityChange()
+        }
+
+    /** Whether activating this node opens a popup or menu (`AccessibilityNodeInfo.canOpenPopup`). */
+    internal var hasPopup: Boolean
+        get() = ext?.hasPopup ?: false
+        set(value) {
+            if (value == hasPopup) return
+            ext().hasPopup = value
+            notifyAccessibilityChange()
+        }
+
+    /** Explicit field label attached via `SemanticsScope.label` (separate from placeholder). */
+    internal var fieldLabel: String?
+        get() = ext?.fieldLabel
+        set(value) {
+            if (value == fieldLabel) return
+            ext().fieldLabel = value
+            notifyAccessibilityChange()
+        }
+
+    /** Explicit field validation error attached via `SemanticsScope.error`. */
+    internal var errorMessage: String?
+        get() = ext?.errorMessage
+        set(value) {
+            if (value == errorMessage) return
+            ext().errorMessage = value
+            notifyAccessibilityChange()
+        }
+
+    /** Anchor whose plain text serves as this field's label (`SemanticsScope.labelFrom`). */
+    internal var labelAnchor: crow.ui.AnchorRef?
+        get() = ext?.labelAnchor
+        set(value) {
+            if (value === labelAnchor) return
+            ext().labelAnchor = value
+            notifyAccessibilityChange()
+        }
+
+    /** Anchor whose plain text serves as this field's error message when [errorAnchorActive]. */
+    internal var errorAnchor: crow.ui.AnchorRef?
+        get() = ext?.errorAnchor
+        set(value) {
+            if (value === errorAnchor) return
+            ext().errorAnchor = value
+            notifyAccessibilityChange()
+        }
+
+    internal var errorAnchorActive: Boolean
+        get() = ext?.errorAnchorActive ?: false
+        set(value) {
+            if (value == errorAnchorActive) return
+            ext().errorAnchorActive = value
+            notifyAccessibilityChange()
+        }
+
+    /** Agent-only confirmation sentence (`SemanticsScope.agentConfirm`); never exposed to TalkBack. */
+    internal var agentConfirmReason: String?
+        get() = ext?.agentConfirmReason
+        set(value) {
+            if (value == agentConfirmReason) return
+            ext().agentConfirmReason = value
+            notifyAccessibilityChange()
+        }
+
+    /** Agent-only secret mark (`SemanticsScope.agentSecret`); never exposed to TalkBack. */
+    internal var isAgentSecret: Boolean
+        get() = ext?.agentSecret ?: false
+        set(value) {
+            if (value == isAgentSecret) return
+            ext().agentSecret = value
+            notifyAccessibilityChange()
+        }
+
+    /** Agent-only hidden mark (`SemanticsScope.agentHidden`); never exposed to TalkBack. */
+    internal var isAgentHidden: Boolean
+        get() = ext?.agentHidden ?: false
+        set(value) {
+            if (value == isAgentHidden) return
+            ext().agentHidden = value
+            notifyAccessibilityChange()
+        }
+
+    /**
+     * `true` when this node or any ancestor is marked `agentSecret()`, or this node is a password
+     * [TextFieldNode]. Used by dev tools and the agent bridge to redact secret subtrees.
+     */
+    @crow.ui.CrowSemanticsSpi
+    public fun isInSecretSubtree(): Boolean {
+        var cur: LNode? = this
+        while (cur != null) {
+            if (cur.isAgentSecret) return true
+            if (cur is TextFieldNode && cur.isPassword) return true
+            cur = cur.parent
+        }
+        return false
+    }
+
+    internal var pagerCount: Int
+        get() = ext?.pagerCount ?: -1
+        set(value) {
+            if (value == pagerCount) return
+            ext().pagerCount = value
+            notifyAccessibilityChange()
+        }
+
+    internal var pagerCurrentPage: Int
+        get() = ext?.pagerCurrentPage ?: 0
+        set(value) {
+            if (value == pagerCurrentPage) return
+            ext().pagerCurrentPage = value
+            notifyAccessibilityChange()
+        }
+
+    internal var pagerLabelProvider: ((Int) -> String)?
+        get() = ext?.pagerLabelProvider
+        set(value) {
+            if (value == null && ext == null) return
+            ext().pagerLabelProvider = value
+        }
+
+    internal var pagerSelectPage: ((Int) -> Boolean)?
+        get() = ext?.pagerSelectPage
+        set(value) {
+            if (value == null && ext == null) return
+            val e = ext()
+            if (value != null && e.handlerOwner == null) e.handlerOwner = crow.signals.currentOwner()
+            e.pagerSelectPage = value
+        }
+
+    /**
      * Actions offered to accessibility services beyond click and long click
      * (`SemanticsScope.action`).
      */
@@ -5418,6 +5602,12 @@ public open class LNode(@JvmField public val kind: Int) : IntBindable {
         /** [LNode.role]: container grouping [ROLE_TAB] items (tab bar / tab list). */
         public const val ROLE_TAB_LIST: Int = 10
 
+        /** [LNode.role]: swipeable page container (`HorizontalPager`, `VerticalPager`). */
+        public const val ROLE_PAGER: Int = 11
+
+        /** [LNode.role]: two-thumb range slider (`RangeSliderBase`). */
+        public const val ROLE_RANGE_SLIDER: Int = 12
+
         /** [LNode.checked] value: node is not checkable. */
         public const val NOT_CHECKABLE: Int = -1
 
@@ -5426,6 +5616,15 @@ public open class LNode(@JvmField public val kind: Int) : IntBindable {
 
         /** [LNode.checked] value: checkable node is currently checked/on. */
         public const val CHECKED: Int = 1
+
+        /** [LNode.expanded] value: node is not expandable. */
+        internal const val NOT_EXPANDABLE: Int = -1
+
+        /** [LNode.expanded] value: expandable node is collapsed. */
+        internal const val COLLAPSED: Int = 0
+
+        /** [LNode.expanded] value: expandable node is expanded. */
+        internal const val EXPANDED: Int = 1
 
         /** Children per recorded chunk in long columns. */
         internal const val CHUNK_SIZE: Int = 32
@@ -5851,6 +6050,23 @@ internal class NodeExt {
     var rangeInfo: FloatArray? = null
     var rangeStep: Float = 0f
     var rangeSetValue: ((Float) -> Unit)? = null
+    var rangeBoundsInfo: FloatArray? = null
+    var rangeBoundsStep: Float = 0f
+    var rangeSetBounds: ((Float, Float) -> Unit)? = null
+    var expanded: Int = LNode.NOT_EXPANDABLE
+    var hasPopup: Boolean = false
+    var fieldLabel: String? = null
+    var errorMessage: String? = null
+    var labelAnchor: crow.ui.AnchorRef? = null
+    var errorAnchor: crow.ui.AnchorRef? = null
+    var errorAnchorActive: Boolean = false
+    var agentConfirmReason: String? = null
+    var agentSecret: Boolean = false
+    var agentHidden: Boolean = false
+    var pagerCount: Int = -1
+    var pagerCurrentPage: Int = 0
+    var pagerLabelProvider: ((Int) -> String)? = null
+    var pagerSelectPage: ((Int) -> Boolean)? = null
     var semanticsActions: ArrayList<SemanticsAction>? = null
 
     /** Custom drawing (see LNode.setDraw) and the scopes it reuses. */

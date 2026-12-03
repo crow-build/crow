@@ -49,7 +49,7 @@ internal fun snapSliderValue(
 
 /**
  * Value delta for one discrete step when [steps] > 0, or 1/20 of [valueRange] for a continuous
- * slider.
+ * slider (used for keyboard arrows and TalkBack swipe increments).
  */
 internal fun sliderStepIncrement(
     valueRange: ClosedFloatingPointRange<Float>,
@@ -58,6 +58,19 @@ internal fun sliderStepIncrement(
     val span = valueRange.endInclusive - valueRange.start
     if (span <= 0f) return 0f
     return if (steps > 0) span / (steps + 1) else span / 20f
+}
+
+/**
+ * Semantic step size reported in `rangeSemantics`: the exact discrete interval when [steps] > 0, or
+ * `0f` for a continuous slider so consumers know arbitrary values are valid without snapping.
+ */
+internal fun sliderSemanticStep(
+    valueRange: ClosedFloatingPointRange<Float>,
+    steps: Int,
+): Float {
+    if (steps <= 0) return 0f
+    val span = valueRange.endInclusive - valueRange.start
+    return if (span <= 0f) 0f else span / (steps + 1)
 }
 
 /**
@@ -175,6 +188,7 @@ public fun SliderBase(
         }
     }
     val increment = sliderStepIncrement(valueRange, steps)
+    val semanticStep = sliderSemanticStep(valueRange, steps)
 
     Box(
         modifier
@@ -248,7 +262,7 @@ public fun SliderBase(
             .rangeSemantics(
                 min = valueRange.start,
                 max = valueRange.endInclusive,
-                step = increment,
+                step = semanticStep,
                 onSetValue = ::setFromOutside,
             ) {
                 value.coerceIn(valueRange.start, valueRange.endInclusive)
@@ -373,6 +387,7 @@ public fun RangeSliderBase(
     val startFraction: () -> Float = { sliderFraction(value.start, valueRange) }
     val endFraction: () -> Float = { sliderFraction(value.endInclusive, valueRange) }
     val increment = sliderStepIncrement(valueRange, steps)
+    val semanticStep = sliderSemanticStep(valueRange, steps)
 
     fun currentClamped(): Pair<Float, Float> {
         val cur = untrack { value }
@@ -391,6 +406,16 @@ public fun RangeSliderBase(
             onValueChange(clampedStart..clampedEnd)
             if (finished) onValueChangeFinished?.invoke()
         }
+    }
+
+    fun setRangeFromOutside(target: ClosedFloatingPointRange<Float>) {
+        if (startInteraction.has(Interaction.DISABLED) || endInteraction.has(Interaction.DISABLED))
+            return
+        if (target.start > target.endInclusive) return
+        val snappedStart = snapSliderValue(target.start, valueRange, steps)
+        val snappedEnd = snapSliderValue(target.endInclusive, valueRange, steps)
+        if (snappedStart > snappedEnd) return
+        emitRange(snappedStart, snappedEnd, finished = true)
     }
 
     fun moveStartFromOutside(target: Float) {
@@ -574,7 +599,18 @@ public fun RangeSliderBase(
                         onValueChangeFinished?.invoke()
                     }
                 },
-            ),
+            )
+            .rangeSliderSemantics(
+                min = valueRange.start,
+                max = valueRange.endInclusive,
+                step = semanticStep,
+                onSetRange = ::setRangeFromOutside,
+            ) {
+                val cur = value
+                val s = cur.start.coerceIn(valueRange.start, valueRange.endInclusive)
+                val e = cur.endInclusive.coerceIn(s, valueRange.endInclusive)
+                s..e
+            },
         contentAlignment = Alignment.CenterStart,
     ) {
         track(startFraction, endFraction)
@@ -622,7 +658,7 @@ public fun RangeSliderBase(
                             value.endInclusive.coerceIn(valueRange.start, valueRange.endInclusive)
                         valueRange.start..end
                     },
-                    step = increment,
+                    step = semanticStep,
                     onSetValue = ::moveStartFromOutside,
                 ) {
                     val cur = value
@@ -676,7 +712,7 @@ public fun RangeSliderBase(
                         val start = value.start.coerceIn(valueRange.start, valueRange.endInclusive)
                         start..valueRange.endInclusive
                     },
-                    step = increment,
+                    step = semanticStep,
                     onSetValue = ::moveEndFromOutside,
                 ) {
                     val cur = value

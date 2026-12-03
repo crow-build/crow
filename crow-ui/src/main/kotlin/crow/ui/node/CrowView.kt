@@ -11,6 +11,9 @@ import android.view.WindowInsets
 import crow.signals.Reactivity
 import crow.signals.Scheduler
 import crow.signals.flush
+import crow.ui.ChangeOrigin
+import crow.ui.SemanticWindow
+import crow.ui.withChangeOrigin
 
 /**
  * Android [ViewGroup] hosting a Crow UI render tree (RFC §8.1, §8.5, §8.6, §8.8, §10).
@@ -267,12 +270,24 @@ public open class CrowView(context: Context) : ViewGroup(context) {
     /**
      * Dispatches a system back press to the mounted UI's active back handler (RFC §16).
      *
+     * Sets no [ChangeOrigin] of its own (stays [ChangeOrigin.App] when called directly by app
+     * code). Platform back callbacks use [dispatchBackWithOrigin] with [ChangeOrigin.Person]; the
+     * semantic seam uses [ChangeOrigin.Agent].
+     *
      * Returns `true` if the UI consumed the event, or `false` to let the enclosing `Activity` or
      * system handle it. Main-thread only.
      */
-    public fun handleBack(): Boolean {
+    public fun handleBack(): Boolean = dispatchBackWithOrigin(ChangeOrigin.App)
+
+    internal fun dispatchBackWithOrigin(origin: ChangeOrigin): Boolean {
         if (splashBlocksInput) return true
-        return backHandler?.invoke() == true
+        val back = backDispatcher
+        if (back != null) {
+            val handled = withChangeOrigin(origin) { back.dispatch() }
+            flush()
+            return handled
+        }
+        return withChangeOrigin(origin) { backHandler?.invoke() == true }
     }
 
     internal var backHandler: (() -> Boolean)? = null
@@ -346,6 +361,7 @@ public open class CrowView(context: Context) : ViewGroup(context) {
 
     override fun onWindowFocusChanged(hasWindowFocus: Boolean) {
         super.onWindowFocusChanged(hasWindowFocus)
+        if (!hasWindowFocus) activePointerCount = 0
         glassRegistry?.windowStateChanged()
     }
 
@@ -391,6 +407,7 @@ public open class CrowView(context: Context) : ViewGroup(context) {
         splashBlockedGesture = false
         splashController?.finishExit()
         accessibilityProvider?.onDetached()
+        activePointerCount = 0
         if (android.os.Build.VERSION.SDK_INT >= 33) unregisterBackCallback()
         super.onDetachedFromWindow()
     }
@@ -402,7 +419,10 @@ public open class CrowView(context: Context) : ViewGroup(context) {
         if (wantsBack && backCallback == null) {
             val callback =
                 if (android.os.Build.VERSION.SDK_INT >= 34) predictiveBackCallback()
-                else android.window.OnBackInvokedCallback { handleBack() }
+                else
+                    android.window.OnBackInvokedCallback {
+                        dispatchBackWithOrigin(ChangeOrigin.Person)
+                    }
             dispatcher.registerOnBackInvokedCallback(
                 android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT,
                 callback,
@@ -462,7 +482,10 @@ public open class CrowView(context: Context) : ViewGroup(context) {
                         startX = startX,
                         startY = startY,
                     )
-                gestureActive = backDispatcher?.startGesture(initial) == true
+                gestureActive =
+                    withChangeOrigin(ChangeOrigin.Person) {
+                        backDispatcher?.startGesture(initial) == true
+                    }
                 flush()
             }
 
@@ -495,14 +518,14 @@ public open class CrowView(context: Context) : ViewGroup(context) {
                         velocityX = velX,
                         velocityY = velY,
                     )
-                backDispatcher?.gestureProgress(event)
+                withChangeOrigin(ChangeOrigin.Person) { backDispatcher?.gestureProgress(event) }
                 flush()
             }
 
             override fun onBackCancelled() {
                 if (!gestureActive) return
                 gestureActive = false
-                backDispatcher?.cancelGesture()
+                withChangeOrigin(ChangeOrigin.Person) { backDispatcher?.cancelGesture() }
                 flush()
             }
 
@@ -513,11 +536,10 @@ public open class CrowView(context: Context) : ViewGroup(context) {
                 }
                 if (gestureActive) {
                     gestureActive = false
-                    backDispatcher?.commitGesture()
+                    withChangeOrigin(ChangeOrigin.Person) { backDispatcher?.commitGesture() }
                     flush()
                 } else {
-                    handleBack() // a button, or a gesture that started before anything consumed
-                                 // back
+                    dispatchBackWithOrigin(ChangeOrigin.Person)
                 }
             }
         }
@@ -788,6 +810,7 @@ public open class CrowView(context: Context) : ViewGroup(context) {
         node.measure(w, h)
         node.place()
         accessibilityProvider?.onTreeUpdated()
+        semanticWindowInstance?.onSemanticsOrLayoutUpdated()
         val measuredW =
             if (wMode == MeasureSpec.EXACTLY) wSize
             else resolveSize(node.measuredWidth, widthMeasureSpec)
@@ -924,6 +947,7 @@ public open class CrowView(context: Context) : ViewGroup(context) {
             }
         }
         splashController?.draw(canvas)
+        semanticWindowInstance?.onPostDrawFrame()
     }
 
     // --- Input: clicks, drags and flings ----------------------------------------------------
@@ -1030,7 +1054,7 @@ public open class CrowView(context: Context) : ViewGroup(context) {
             handler2D.interaction?.set(crow.style.Interaction.DRAGGED, true)
             handler2D.onDragStarted?.let { started ->
                 val at = localOffset(target2D, ex, ey)
-                handler2D.invoke { started(at) }
+                withChangeOrigin(ChangeOrigin.Person) { handler2D.invoke { started(at) } }
             }
             flush()
             return
@@ -1060,7 +1084,7 @@ public open class CrowView(context: Context) : ViewGroup(context) {
             handler.interaction?.set(crow.style.Interaction.DRAGGED, true)
             handler.onDragStarted?.let { started ->
                 val at = localOffset(target, ex, ey)
-                handler.invoke { started(at) }
+                withChangeOrigin(ChangeOrigin.Person) { handler.invoke { started(at) } }
             }
             flush()
             return
@@ -1090,8 +1114,10 @@ public open class CrowView(context: Context) : ViewGroup(context) {
             val drag = seek.dragHandlerFor(tapDragHorizontal)
             if (drag != null && withinTapSlop(ex, ey)) {
                 val at = localOffset(seek, ex, ey)
-                drag.onDragStarted?.let { started -> drag.invoke { started(at) } }
-                drag.onDragStopped?.let { stopped -> drag.invoke { stopped(0f) } }
+                withChangeOrigin(ChangeOrigin.Person) {
+                    drag.onDragStarted?.let { started -> drag.invoke { started(at) } }
+                    drag.onDragStopped?.let { stopped -> drag.invoke { stopped(0f) } }
+                }
                 flush()
             }
             return
@@ -1111,7 +1137,9 @@ public open class CrowView(context: Context) : ViewGroup(context) {
             if (target.onDoubleClick != null) {
                 if (doubleTapCandidate === target) {
                     doubleTapCandidate = null
-                    target.onDoubleClick?.let { target.invokeHandler(it) }
+                    target.onDoubleClick?.let {
+                        withChangeOrigin(ChangeOrigin.Person) { target.invokeHandler(it) }
+                    }
                     flush()
                 } else {
                     pendingDoubleTapTarget = target
@@ -1121,7 +1149,9 @@ public open class CrowView(context: Context) : ViewGroup(context) {
                 }
             } else {
                 // Handlers act on what the user saw (RFC §5.4), then flush synchronously.
-                target.onClick?.let { target.invokeHandler(it) }
+                target.onClick?.let {
+                    withChangeOrigin(ChangeOrigin.Person) { target.invokeHandler(it) }
+                }
                 flush() // input handlers flush synchronously (RFC §5.5)
             }
         } else if (target == null && !handedOverWithoutDrag && focus.focused is TextFieldNode) {
@@ -1145,7 +1175,7 @@ public open class CrowView(context: Context) : ViewGroup(context) {
         pressed = null // long press owns the gesture; ACTION_UP must not also fire onClick
         val boxPos = nodeBoxOffset(target, downX, downY)
         target.setLastPointerLocal(boxPos.x, boxPos.y)
-        target.invokeHandler(handler)
+        withChangeOrigin(ChangeOrigin.Person) { target.invokeHandler(handler) }
         flush()
     }
 
@@ -1153,7 +1183,9 @@ public open class CrowView(context: Context) : ViewGroup(context) {
         val target = pendingDoubleTapTarget ?: return@Runnable
         pendingDoubleTapTarget = null
         if (target.isEnabled && isAttachedToRoot(target)) {
-            target.onClick?.let { target.invokeHandler(it) }
+            target.onClick?.let {
+                withChangeOrigin(ChangeOrigin.Person) { target.invokeHandler(it) }
+            }
             flush()
         }
     }
@@ -1164,7 +1196,9 @@ public open class CrowView(context: Context) : ViewGroup(context) {
             activeDrag2DHandler = null
             drag2D.interaction?.set(crow.style.Interaction.DRAGGED, false)
             drag2D.onDragStopped?.let { stopped ->
-                drag2D.invoke { stopped(crow.ui.Velocity.Zero) }
+                withChangeOrigin(ChangeOrigin.Person) {
+                    drag2D.invoke { stopped(crow.ui.Velocity.Zero) }
+                }
             }
             flush()
         }
@@ -1174,7 +1208,9 @@ public open class CrowView(context: Context) : ViewGroup(context) {
         customDragDelegatedToNested = false
         activeDragHandler = null
         drag.interaction?.set(crow.style.Interaction.DRAGGED, false)
-        drag.onDragStopped?.let { stopped -> drag.invoke { stopped(0f) } }
+        drag.onDragStopped?.let { stopped ->
+            withChangeOrigin(ChangeOrigin.Person) { drag.invoke { stopped(0f) } }
+        }
         if (delegated && dragTarget != null) {
             endGestureWithoutFling(dragTarget, 0f)
         }
@@ -1276,8 +1312,64 @@ public open class CrowView(context: Context) : ViewGroup(context) {
 
     private var splashBlockedGesture = false
 
+    /** Number of touch pointers currently down on this window (tracked across native views too). */
+    internal var activePointerCount: Int = 0
+        private set
+
+    private var lastTouchX: Float = Float.NaN
+    private var lastTouchY: Float = Float.NaN
+
+    internal fun isNodeCurrentlyTouched(target: LNode): Boolean {
+        if (activePointerCount <= 0) return false
+        fun matchesOrDescendant(candidate: LNode?): Boolean {
+            var cur = candidate
+            while (cur != null) {
+                if (cur === target) return true
+                cur = cur.parent
+            }
+            return false
+        }
+        if (
+            matchesOrDescendant(pressed) ||
+                matchesOrDescendant(scrollTarget) ||
+                matchesOrDescendant(downField) ||
+                matchesOrDescendant(transformTarget) ||
+                matchesOrDescendant(longPressTarget)
+        )
+            return true
+        val rootNode = root ?: return false
+        if (!lastTouchX.isNaN() && !lastTouchY.isNaN()) {
+            val hit = rootNode.hitTest(lastTouchX.toInt(), lastTouchY.toInt())
+            if (matchesOrDescendant(hit)) return true
+        }
+        return false
+    }
+
     override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
         val action = ev.actionMasked
+        when (action) {
+            MotionEvent.ACTION_DOWN -> {
+                activePointerCount = ev.pointerCount
+                lastTouchX = ev.x
+                lastTouchY = ev.y
+            }
+            MotionEvent.ACTION_POINTER_DOWN -> {
+                activePointerCount = ev.pointerCount
+            }
+            MotionEvent.ACTION_MOVE -> {
+                if (ev.pointerCount > 0) {
+                    lastTouchX = ev.x
+                    lastTouchY = ev.y
+                }
+            }
+            MotionEvent.ACTION_POINTER_UP -> {
+                activePointerCount = (ev.pointerCount - 1).coerceAtLeast(0)
+            }
+            MotionEvent.ACTION_UP,
+            MotionEvent.ACTION_CANCEL -> {
+                activePointerCount = 0
+            }
+        }
         if (splashBlocksInput) {
             if (action == MotionEvent.ACTION_DOWN) splashBlockedGesture = true
             else if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL)
@@ -1316,7 +1408,7 @@ public open class CrowView(context: Context) : ViewGroup(context) {
                 flingTarget = null
                 val x = ex.toInt()
                 val y = ey.toInt()
-                touchDownListener?.invoke(x, y)
+                withChangeOrigin(ChangeOrigin.Person) { touchDownListener?.invoke(x, y) }
                 if (touchDownHooks.isNotEmpty()) for (hook in touchDownHooks.toTypedArray()) hook()
                 val glassTook = glassTouches?.touchDown(node, x, y) == true
                 horizontalScrollTarget =
@@ -1366,7 +1458,9 @@ public open class CrowView(context: Context) : ViewGroup(context) {
                     ) {
                         doubleTapCandidate = prevPending
                     } else if (prevPending.isEnabled && isAttachedToRoot(prevPending)) {
-                        prevPending.onClick?.let { prevPending.invokeHandler(it) }
+                        prevPending.onClick?.let {
+                            withChangeOrigin(ChangeOrigin.Person) { prevPending.invokeHandler(it) }
+                        }
                         flush()
                     }
                 }
@@ -1642,8 +1736,10 @@ public open class CrowView(context: Context) : ViewGroup(context) {
                                     panChange.y != 0f ||
                                     rotationChange != 0f
                             ) {
-                                handler.invoke {
-                                    handler.onTransform(zoomChange, panChange, rotationChange)
+                                withChangeOrigin(ChangeOrigin.Person) {
+                                    handler.invoke {
+                                        handler.onTransform(zoomChange, panChange, rotationChange)
+                                    }
                                 }
                                 flush()
                             }
@@ -1661,11 +1757,13 @@ public open class CrowView(context: Context) : ViewGroup(context) {
                     val pos = IntArray(2)
                     handleField.positionInRoot(pos)
                     draggingHandle =
-                        handleField.dragSelectionHandle(
-                            draggingHandle,
-                            ex.toInt() - pos[0],
-                            ey.toInt() - pos[1],
-                        )
+                        withChangeOrigin(ChangeOrigin.Person) {
+                            handleField.dragSelectionHandle(
+                                draggingHandle,
+                                ex.toInt() - pos[0],
+                                ey.toInt() - pos[1],
+                            )
+                        }
                     flush()
                     invalidate()
                     return true
@@ -1703,7 +1801,9 @@ public open class CrowView(context: Context) : ViewGroup(context) {
                             tapDrag = null
                             handler2D.onDragStarted?.let { started ->
                                 val at = localOffset(target2D, ex, ey)
-                                handler2D.invoke { started(at) }
+                                withChangeOrigin(ChangeOrigin.Person) {
+                                    handler2D.invoke { started(at) }
+                                }
                             }
                             flush()
                         } else {
@@ -1736,7 +1836,9 @@ public open class CrowView(context: Context) : ViewGroup(context) {
                                     tapDrag = null
                                     dragHandler.onDragStarted?.let { started ->
                                         val at = localOffset(target, ex, ey)
-                                        dragHandler.invoke { started(at) }
+                                        withChangeOrigin(ChangeOrigin.Person) {
+                                            dragHandler.invoke { started(at) }
+                                        }
                                     }
                                     flush()
                                 }
@@ -1768,7 +1870,9 @@ public open class CrowView(context: Context) : ViewGroup(context) {
                         lastDrag2DX = ex
                         lastDrag2DY = ey
                         if (dx2 != 0f || dy2 != 0f) {
-                            drag2D.invoke { drag2D.onDelta(crow.ui.Offset(dx2, dy2)) }
+                            withChangeOrigin(ChangeOrigin.Person) {
+                                drag2D.invoke { drag2D.onDelta(crow.ui.Offset(dx2, dy2)) }
+                            }
                             flush()
                         }
                     } else {
@@ -1856,7 +1960,9 @@ public open class CrowView(context: Context) : ViewGroup(context) {
                             drag.interaction?.set(crow.style.Interaction.DRAGGED, false)
                             activeDragHandler = null
                             drag.onDragStopped?.let { stopped ->
-                                drag.invoke { stopped(directedVel) }
+                                withChangeOrigin(ChangeOrigin.Person) {
+                                    drag.invoke { stopped(directedVel) }
+                                }
                             }
                             if (delegated && dragTarget != null) {
                                 endGestureWithoutFling(dragTarget, rawVel)
@@ -2414,7 +2520,8 @@ public open class CrowView(context: Context) : ViewGroup(context) {
         val postAvailCompose: Float
         if (forDrag != 0f) {
             val directed = if (drag.reverseDirection) -forDrag else forDrag
-            val consumedDirected = drag.invoke { drag.onDelta(directed) }
+            val consumedDirected =
+                withChangeOrigin(ChangeOrigin.Person) { drag.invoke { drag.onDelta(directed) } }
             dragConsumedCompose = if (drag.reverseDirection) -consumedDirected else consumedDirected
             postAvailCompose = forDrag - dragConsumedCompose
         } else {
@@ -2554,8 +2661,15 @@ public open class CrowView(context: Context) : ViewGroup(context) {
         return super.dispatchHoverEvent(event)
     }
 
+    internal var semanticWindowInstance: SemanticWindow? = null
+        private set
+
+    internal fun semanticWindow(): SemanticWindow =
+        semanticWindowInstance ?: SemanticWindow(this).also { semanticWindowInstance = it }
+
     internal fun notifyAccessibilityContentChanged() {
         accessibilityProvider?.onTreeUpdated()
+        semanticWindowInstance?.onSemanticsOrLayoutUpdated()
     }
 
     // --- Focus, text input and the IME (RFC §10) --------------------------------------------
@@ -2612,22 +2726,24 @@ public open class CrowView(context: Context) : ViewGroup(context) {
     private val longPress = Runnable {
         val field = downField ?: return@Runnable
         longPressFired = true
-        focus.requestFocus(field)
-        val state = field.state ?: return@Runnable
-        val text = state.text
-        val at = field.offsetAt(fieldPoint[0], fieldPoint[1]).coerceIn(0, text.length)
-        // Select the word under the finger (or keep the caret on blank/empty text), then offer the
-        // menu.
-        if (text.isNotEmpty()) {
-            val words = android.icu.text.BreakIterator.getWordInstance()
-            words.setText(text)
-            val end = if (at >= text.length) text.length else words.following(at)
-            val start = if (end > 0) words.preceding(end).coerceAtLeast(0) else 0
-            if (end > start && text.substring(start, end).isNotBlank())
-                state.edit { select(start, end) }
-            else state.edit { select(at) }
-        } else {
-            state.edit { select(0) }
+        withChangeOrigin(ChangeOrigin.Person) {
+            focus.requestFocus(field)
+            val state = field.state ?: return@withChangeOrigin
+            val text = state.text
+            val at = field.offsetAt(fieldPoint[0], fieldPoint[1]).coerceIn(0, text.length)
+            // Select the word under the finger (or keep the caret on blank/empty text), then offer
+            // the menu.
+            if (text.isNotEmpty()) {
+                val words = android.icu.text.BreakIterator.getWordInstance()
+                words.setText(text)
+                val end = if (at >= text.length) text.length else words.following(at)
+                val start = if (end > 0) words.preceding(end).coerceAtLeast(0) else 0
+                if (end > start && text.substring(start, end).isNotBlank())
+                    state.edit { select(start, end) }
+                else state.edit { select(at) }
+            } else {
+                state.edit { select(0) }
+            }
         }
         flush()
         showTextMenu(field)
@@ -2635,10 +2751,12 @@ public open class CrowView(context: Context) : ViewGroup(context) {
 
     private fun tapField(field: TextFieldNode, x: Int, y: Int) {
         actionMode?.finish()
-        focus.requestFocus(field)
-        val state = field.state ?: return
-        val at = field.offsetAt(x, y)
-        state.edit { select(at) }
+        withChangeOrigin(ChangeOrigin.Person) {
+            focus.requestFocus(field)
+            val state = field.state ?: return@withChangeOrigin
+            val at = field.offsetAt(x, y)
+            state.edit { select(at) }
+        }
         flush()
     }
 
@@ -2717,13 +2835,19 @@ public open class CrowView(context: Context) : ViewGroup(context) {
     }
 
     internal fun imeAction(field: TextFieldNode, action: Int) {
-        if (field.onImeAction?.let { cb -> field.invokeHandler { cb(action) } } != true) {
-            when (action) {
-                android.view.inputmethod.EditorInfo.IME_ACTION_NEXT ->
-                    if (!focus.moveFocus(forward = true)) focus.clearFocus()
-                android.view.inputmethod.EditorInfo.IME_ACTION_PREVIOUS ->
-                    focus.moveFocus(forward = false)
-                else -> focus.clearFocus() // Done, Go, Search, Send
+        imeActionWithOrigin(field, action, ChangeOrigin.Person)
+    }
+
+    internal fun imeActionWithOrigin(field: TextFieldNode, action: Int, origin: ChangeOrigin) {
+        withChangeOrigin(origin) {
+            if (field.onImeAction?.let { cb -> field.invokeHandler { cb(action) } } != true) {
+                when (action) {
+                    android.view.inputmethod.EditorInfo.IME_ACTION_NEXT ->
+                        if (!focus.moveFocus(forward = true)) focus.clearFocus()
+                    android.view.inputmethod.EditorInfo.IME_ACTION_PREVIOUS ->
+                        focus.moveFocus(forward = false)
+                    else -> focus.clearFocus() // Done, Go, Search, Send
+                }
             }
         }
         flush()
@@ -2764,13 +2888,19 @@ public open class CrowView(context: Context) : ViewGroup(context) {
     }
 
     override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
-        if (keyCode == KeyEvent.KEYCODE_ESCAPE && escapeHandler?.invoke() == true) {
+        if (
+            keyCode == KeyEvent.KEYCODE_ESCAPE &&
+                withChangeOrigin(ChangeOrigin.Person) { escapeHandler?.invoke() == true }
+        ) {
             flush() // input handlers flush synchronously (RFC §5.5)
             return true
         }
         val focused = focus.focused
         if (focused is TextFieldNode && editKey(focused, event)) return true
-        if (focused != null && focused.dispatchKeyEvent(event)) {
+        if (
+            focused != null &&
+                withChangeOrigin(ChangeOrigin.Person) { focused.dispatchKeyEvent(event) }
+        ) {
             flush()
             return true
         }
@@ -2818,12 +2948,17 @@ public open class CrowView(context: Context) : ViewGroup(context) {
             keyPressed = null
             pressedByKey.notifyPressed(false)
             if (pressedByKey === focused && pressedByKey.isEnabled && !event.isCanceled) {
-                pressedByKey.onClick?.let { pressedByKey.invokeHandler(it) }
+                pressedByKey.onClick?.let {
+                    withChangeOrigin(ChangeOrigin.Person) { pressedByKey.invokeHandler(it) }
+                }
             }
             flush()
             return true
         }
-        if (focused != null && focused.dispatchKeyEvent(event)) {
+        if (
+            focused != null &&
+                withChangeOrigin(ChangeOrigin.Person) { focused.dispatchKeyEvent(event) }
+        ) {
             flush()
             return true
         }
@@ -2838,32 +2973,39 @@ public open class CrowView(context: Context) : ViewGroup(context) {
         val handled =
             when {
                 event.isCtrlPressed && event.keyCode == KeyEvent.KEYCODE_A -> {
-                    state.edit { select(0, length) }
+                    withChangeOrigin(ChangeOrigin.Person) { state.edit { select(0, length) } }
                     true
                 }
                 event.isCtrlPressed && event.keyCode == KeyEvent.KEYCODE_C ->
-                    contextMenuAction(field, android.R.id.copy)
+                    contextMenuActionWithOrigin(field, android.R.id.copy, ChangeOrigin.Person)
                 event.isCtrlPressed && event.keyCode == KeyEvent.KEYCODE_X ->
-                    contextMenuAction(field, android.R.id.cut)
+                    contextMenuActionWithOrigin(field, android.R.id.cut, ChangeOrigin.Person)
                 event.isCtrlPressed && event.keyCode == KeyEvent.KEYCODE_V ->
-                    contextMenuAction(field, android.R.id.paste)
+                    contextMenuActionWithOrigin(field, android.R.id.paste, ChangeOrigin.Person)
                 event.isCtrlPressed && event.keyCode == KeyEvent.KEYCODE_Z -> {
-                    if (event.isShiftPressed) state.redo() else state.undo()
+                    withChangeOrigin(ChangeOrigin.Person) {
+                        if (event.isShiftPressed) state.redo() else state.undo()
+                    }
                     true
                 }
                 event.isCtrlPressed && event.keyCode == KeyEvent.KEYCODE_Y -> {
-                    state.redo()
+                    withChangeOrigin(ChangeOrigin.Person) { state.redo() }
                     true
                 }
                 event.keyCode == KeyEvent.KEYCODE_DEL -> {
-                    if (!sel.collapsed) state.deleteRange(sel.min, sel.max)
-                    else if (sel.min > 0) state.deleteRange(graphemeBefore(text, sel.min), sel.min)
+                    withChangeOrigin(ChangeOrigin.Person) {
+                        if (!sel.collapsed) state.deleteRange(sel.min, sel.max)
+                        else if (sel.min > 0)
+                            state.deleteRange(graphemeBefore(text, sel.min), sel.min)
+                    }
                     true
                 }
                 event.keyCode == KeyEvent.KEYCODE_FORWARD_DEL -> {
-                    if (!sel.collapsed) state.deleteRange(sel.min, sel.max)
-                    else if (sel.max < text.length)
-                        state.deleteRange(sel.max, graphemeAfter(text, sel.max))
+                    withChangeOrigin(ChangeOrigin.Person) {
+                        if (!sel.collapsed) state.deleteRange(sel.min, sel.max)
+                        else if (sel.max < text.length)
+                            state.deleteRange(sel.max, graphemeAfter(text, sel.max))
+                    }
                     true
                 }
                 event.keyCode == KeyEvent.KEYCODE_DPAD_LEFT ||
@@ -2871,34 +3013,51 @@ public open class CrowView(context: Context) : ViewGroup(context) {
                     val forward = event.keyCode == KeyEvent.KEYCODE_DPAD_RIGHT
                     val moved =
                         if (forward) graphemeAfter(text, sel.end) else graphemeBefore(text, sel.end)
-                    state.edit {
-                        if (event.isShiftPressed) select(sel.start, moved)
-                        else select(if (sel.collapsed) moved else if (forward) sel.max else sel.min)
+                    withChangeOrigin(ChangeOrigin.Person) {
+                        state.edit {
+                            if (event.isShiftPressed) select(sel.start, moved)
+                            else
+                                select(
+                                    if (sel.collapsed) moved
+                                    else if (forward) sel.max else sel.min
+                                )
+                        }
                     }
                     true
                 }
                 event.keyCode == KeyEvent.KEYCODE_MOVE_HOME -> {
-                    state.edit { select(if (event.isShiftPressed) sel.start else 0, 0) }
+                    withChangeOrigin(ChangeOrigin.Person) {
+                        state.edit { select(if (event.isShiftPressed) sel.start else 0, 0) }
+                    }
                     true
                 }
                 event.keyCode == KeyEvent.KEYCODE_MOVE_END -> {
-                    state.edit { select(if (event.isShiftPressed) sel.start else length, length) }
+                    withChangeOrigin(ChangeOrigin.Person) {
+                        state.edit { select(if (event.isShiftPressed) sel.start else length, length) }
+                    }
                     true
                 }
                 event.keyCode == KeyEvent.KEYCODE_TAB ->
-                    focus.moveFocus(forward = !event.isShiftPressed)
+                    withChangeOrigin(ChangeOrigin.Person) {
+                        focus.moveFocus(forward = !event.isShiftPressed)
+                    }
                 event.keyCode == KeyEvent.KEYCODE_ENTER ||
                     event.keyCode == KeyEvent.KEYCODE_NUMPAD_ENTER -> {
-                    if (field.singleLine)
-                        imeAction(
+                    if (field.singleLine) {
+                        imeActionWithOrigin(
                             field,
                             field.imeOptions and android.view.inputmethod.EditorInfo.IME_MASK_ACTION,
+                            ChangeOrigin.Person,
                         )
-                    else state.commitText("\n", 1)
+                    } else {
+                        withChangeOrigin(ChangeOrigin.Person) { state.commitText("\n", 1) }
+                    }
                     true
                 }
                 event.unicodeChar != 0 && !event.isCtrlPressed -> {
-                    state.commitText(String(Character.toChars(event.unicodeChar)), 1)
+                    withChangeOrigin(ChangeOrigin.Person) {
+                        state.commitText(String(Character.toChars(event.unicodeChar)), 1)
+                    }
                     true
                 }
                 else -> false
@@ -2908,14 +3067,22 @@ public open class CrowView(context: Context) : ViewGroup(context) {
     }
 
     /** Clipboard and selection commands from the menu, the IME or shortcuts. */
-    internal fun contextMenuAction(field: TextFieldNode, id: Int): Boolean {
+    internal fun contextMenuAction(field: TextFieldNode, id: Int): Boolean =
+        contextMenuActionWithOrigin(field, id, ChangeOrigin.Person)
+
+    internal fun contextMenuActionWithOrigin(
+        field: TextFieldNode,
+        id: Int,
+        origin: ChangeOrigin,
+    ): Boolean {
         val state = field.state ?: return false
         val clipboard =
             context.getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
         val sel = state.selection
         val selected = state.text.substring(sel.min, sel.max)
         when (id) {
-            android.R.id.selectAll -> state.edit { select(0, length) }
+            android.R.id.selectAll ->
+                withChangeOrigin(origin) { state.edit { select(0, length) } }
             android.R.id.copy -> {
                 if (field.isPassword) return false
                 if (selected.isNotEmpty())
@@ -2925,7 +3092,7 @@ public open class CrowView(context: Context) : ViewGroup(context) {
                 if (field.isPassword) return false
                 if (selected.isNotEmpty()) {
                     clipboard.setPrimaryClip(android.content.ClipData.newPlainText(null, selected))
-                    state.edit { delete(sel.min, sel.max) }
+                    withChangeOrigin(origin) { state.edit { delete(sel.min, sel.max) } }
                 }
             }
             android.R.id.paste -> {
@@ -2935,9 +3102,11 @@ public open class CrowView(context: Context) : ViewGroup(context) {
                         ?.getItemAt(0)
                         ?.coerceToText(context)
                         ?.toString() ?: return true
-                state.edit {
-                    replace(sel.min, sel.max, clip)
-                    select(sel.min + clip.length)
+                withChangeOrigin(origin) {
+                    state.edit {
+                        replace(sel.min, sel.max, clip)
+                        select(sel.min + clip.length)
+                    }
                 }
             }
             else -> return false

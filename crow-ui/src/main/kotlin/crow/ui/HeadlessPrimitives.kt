@@ -356,6 +356,7 @@ public fun DisclosureBase(
                         .style(triggerStyle, interaction)
                         .clickable { state.toggle() }
                         .semantics {
+                            expanded { state.isExpanded }
                             stateDescription { if (state.isExpanded) "Expanded" else "Collapsed" }
                             expand(available = { !state.isExpanded }) {
                                 state.expand()

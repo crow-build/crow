@@ -22,6 +22,7 @@ import crow.ui.Column
 import crow.ui.FontWeight
 import crow.ui.Modifier
 import crow.ui.Offset
+import crow.ui.Role
 import crow.ui.RoundedCornerShape
 import crow.ui.Row
 import crow.ui.SelectableItemBase
@@ -38,15 +39,18 @@ import crow.ui.graphicsLayer
 import crow.ui.height
 import crow.ui.layoutDirection
 import crow.ui.minimumTouchTarget
-import crow.ui.node.LNode
 import crow.ui.offset
 import crow.ui.onPlaced
 import crow.ui.onSizeChanged
 import crow.ui.padding
+import crow.ui.semanticsRole
 import crow.ui.weight
 import crow.ui.width
 
-internal class TabsContext(val state: SelectionGroupState<String>)
+internal class TabsContext(
+    val state: SelectionGroupState<String>,
+    val onValueChange: ((String) -> Unit)? = null,
+)
 
 internal class TabListTracker {
     private val boundsSignal =
@@ -87,16 +91,7 @@ public fun Tabs(
     @Once onValueChange: ((String) -> Unit)? = null,
     content: @Ui () -> Unit,
 ) {
-    if (onValueChange != null) {
-        var initialized = false
-        renderEffect({ state.selectedItem.value }) { selected, prev ->
-            if (initialized && selected != null && selected != prev) {
-                onValueChange(selected)
-            }
-            initialized = true
-        }
-    }
-    LocalTabsContext(TabsContext(state)) {
+    LocalTabsContext(TabsContext(state, onValueChange)) {
         Column(modifier.fillMaxWidth()) {
             content()
         }
@@ -196,7 +191,10 @@ public fun TabList(
 
         LocalTabListTracker(tracker) {
             Row(
-                Modifier.fillMaxWidth().height(34.dp).onSizeChanged { w, _ -> rowWidthPx = w },
+                Modifier.fillMaxWidth()
+                    .height(34.dp)
+                    .semanticsRole(Role.TabList)
+                    .onSizeChanged { w, _ -> rowWidthPx = w },
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 content()
@@ -250,7 +248,8 @@ public fun TabTrigger(
         style = triggerStyle,
         enabled = enabled,
         interaction = interaction,
-        role = LNode.ROLE_TAB,
+        role = Role.Tab,
+        onSelect = tabs.onValueChange,
         content = content,
     )
 }

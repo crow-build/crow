@@ -42,4 +42,10 @@ public object Role {
 
     /** The container of [Tab]s, announced as a single-selection tab list collection. */
     public const val TabList: Int = LNode.ROLE_TAB_LIST
+
+    /** A swipeable page container (`HorizontalPager`, `VerticalPager`). */
+    public const val Pager: Int = LNode.ROLE_PAGER
+
+    /** A two-thumb range slider (`RangeSliderBase`) with an atomic start..end value. */
+    public const val RangeSlider: Int = LNode.ROLE_RANGE_SLIDER
 }

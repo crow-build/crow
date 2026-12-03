@@ -224,6 +224,175 @@ public class SemanticsScope internal constructor() {
     internal var longClickAction: (() -> Unit)? = null
         private set
 
+    private var _expanded: Boolean? = null
+    internal var hasExpanded: Boolean = false
+        private set
+
+    internal var expandedProvider: (() -> Boolean?)? = null
+        private set
+
+    /**
+     * Static accessibility expanded state for disclosures, accordions, and popup triggers: `true`
+     * when expanded, `false` when collapsed, or `null` when not expandable.
+     */
+    public var expanded: Boolean?
+        get() = _expanded
+        set(value) {
+            _expanded = value
+            hasExpanded = true
+            expandedProvider = null
+        }
+
+    /**
+     * Live accessibility expanded state: [value] is tracked and re-evaluated whenever signals it
+     * reads change.
+     */
+    public fun expanded(value: () -> Boolean?) {
+        expandedProvider = value
+        hasExpanded = true
+    }
+
+    private var _hasPopup: Boolean = false
+    internal var hasPopupSet: Boolean = false
+        private set
+
+    internal var hasPopupProvider: (() -> Boolean)? = null
+        private set
+
+    /**
+     * Static flag indicating that activating this node opens a popup, menu, or popover
+     * (`AccessibilityNodeInfo.canOpenPopup`).
+     */
+    public var hasPopup: Boolean
+        get() = _hasPopup
+        set(value) {
+            _hasPopup = value
+            hasPopupSet = true
+            hasPopupProvider = null
+        }
+
+    /** Live flag indicating whether activating this node opens a popup or menu. */
+    public fun hasPopup(value: () -> Boolean) {
+        hasPopupProvider = value
+        hasPopupSet = true
+    }
+
+    private var _label: String? = null
+    internal var hasLabel: Boolean = false
+        private set
+
+    internal var labelProvider: (() -> String?)? = null
+        private set
+
+    internal var labelAnchor: AnchorRef? = null
+        private set
+
+    /**
+     * Static field label attached to this control (for example a text field's label, distinct from
+     * placeholder hint text).
+     */
+    public var label: String?
+        get() = _label
+        set(value) {
+            _label = value
+            hasLabel = true
+            labelProvider = null
+        }
+
+    /** Live field label tracked in a render effect. */
+    public fun label(value: () -> String?) {
+        labelProvider = value
+        hasLabel = true
+    }
+
+    /**
+     * Associates [anchor]'s visible text as this control's field label (analogous to Android's
+     * `labeledBy`), so design systems can link a sibling label slot to its `TextField`.
+     */
+    public fun labelFrom(anchor: AnchorRef) {
+        labelAnchor = anchor
+    }
+
+    private var _error: String? = null
+    internal var hasError: Boolean = false
+        private set
+
+    internal var errorProvider: (() -> String?)? = null
+        private set
+
+    internal var errorAnchor: AnchorRef? = null
+        private set
+
+    internal var errorAnchorActive: (() -> Boolean)? = null
+        private set
+
+    /**
+     * Static validation error message attached to this field, exposed to TalkBack via
+     * `AccessibilityNodeInfo.error` and `isContentInvalid`.
+     */
+    public var error: String?
+        get() = _error
+        set(value) {
+            _error = value
+            hasError = true
+            errorProvider = null
+        }
+
+    /** Live validation error message tracked in a render effect. */
+    public fun error(value: () -> String?) {
+        errorProvider = value
+        hasError = true
+    }
+
+    /**
+     * Associates [anchor]'s visible text as this field's validation error message whenever
+     * [active] returns `true` (used by design systems whose supporting/error caption is a slot).
+     */
+    public fun errorFrom(anchor: AnchorRef, active: () -> Boolean = { true }) {
+        errorAnchor = anchor
+        errorAnchorActive = active
+    }
+
+    internal var agentConfirmReason: String? = null
+        private set
+
+    internal var hasAgentConfirm: Boolean = false
+        private set
+
+    /**
+     * Marks this node and its subtree as requiring human confirmation before an agent may operate
+     * it. [reason] should be an app-authored sentence explaining the consequence (never screen
+     * data). Never exposed to TalkBack.
+     */
+    public fun agentConfirm(reason: String) {
+        require(reason.isNotBlank()) { "agentConfirm reason must not be blank" }
+        agentConfirmReason = reason
+        hasAgentConfirm = true
+    }
+
+    internal var isAgentSecretSet: Boolean = false
+        private set
+
+    /**
+     * Marks this node and its entire subtree as secret: an agent may fill a secret field, never
+     * read its value, text children, or state. Password fields are secret automatically. Never
+     * exposed to TalkBack.
+     */
+    public fun agentSecret() {
+        isAgentSecretSet = true
+    }
+
+    internal var isAgentHiddenSet: Boolean = false
+        private set
+
+    /**
+     * Hides this node and its subtree completely from agents (snapshots, queries, actions, and
+     * change subscriptions) while keeping it visible to TalkBack and users.
+     */
+    public fun agentHidden() {
+        isAgentHiddenSet = true
+    }
+
     /**
      * Registers a long-click accessibility action (`ACTION_LONG_CLICK`) with an optional spoken
      * [label] (e.g. `"Show options"` → TalkBack announces "Double-tap and hold to Show options").
@@ -330,6 +499,57 @@ public class SemanticsScope internal constructor() {
             node.onLongClick = longClickAction
             node.longClickLabel = longClickLabel
         }
+        if (hasExpanded) {
+            val provider = expandedProvider
+            if (provider != null) {
+                renderEffect(provider) { e, _ -> node.expanded = expandedToLNode(e) }
+            } else {
+                node.expanded = expandedToLNode(_expanded)
+            }
+        }
+        if (hasPopupSet) {
+            val provider = hasPopupProvider
+            if (provider != null) {
+                renderEffect(provider) { p, _ -> node.hasPopup = p }
+            } else {
+                node.hasPopup = _hasPopup
+            }
+        }
+        if (hasLabel) {
+            val provider = labelProvider
+            if (provider != null) {
+                renderEffect(provider) { l, _ -> node.fieldLabel = l }
+            } else {
+                node.fieldLabel = _label
+            }
+        }
+        labelAnchor?.let { node.labelAnchor = it }
+        if (hasError) {
+            val provider = errorProvider
+            if (provider != null) {
+                renderEffect(provider) { err, _ -> node.errorMessage = err }
+            } else {
+                node.errorMessage = _error
+            }
+        }
+        errorAnchor?.let { anchor ->
+            node.errorAnchor = anchor
+            val active = errorAnchorActive
+            if (active != null) {
+                renderEffect(active) { isErr, _ -> node.errorAnchorActive = isErr }
+            } else {
+                node.errorAnchorActive = true
+            }
+        }
+        if (hasAgentConfirm) {
+            node.agentConfirmReason = agentConfirmReason
+        }
+        if (isAgentSecretSet) {
+            node.isAgentSecret = true
+        }
+        if (isAgentHiddenSet) {
+            node.isAgentHidden = true
+        }
         if (actions.isNotEmpty()) {
             node.addSemanticsActions(actions)
             for (a in actions) {
@@ -346,6 +566,13 @@ public class SemanticsScope internal constructor() {
             true -> LNode.CHECKED
             false -> LNode.UNCHECKED
             null -> LNode.NOT_CHECKABLE
+        }
+
+    private fun expandedToLNode(value: Boolean?): Int =
+        when (value) {
+            true -> LNode.EXPANDED
+            false -> LNode.COLLAPSED
+            null -> LNode.NOT_EXPANDABLE
         }
 }
 
@@ -377,7 +604,15 @@ internal class ClearAndSetSemanticsModifier(
         node.role = LNode.ROLE_NONE
         node.checked = LNode.NOT_CHECKABLE
         node.selected = false
+        node.expanded = LNode.NOT_EXPANDABLE
+        node.hasPopup = false
+        node.fieldLabel = null
+        node.errorMessage = null
+        node.labelAnchor = null
+        node.errorAnchor = null
+        node.errorAnchorActive = false
         node.rangeInfo = null
+        node.rangeBoundsInfo = null
         node.onLongClick = null
         node.longClickLabel = null
         SemanticsScope().apply(block).applyTo(node)

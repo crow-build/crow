@@ -573,6 +573,7 @@ public fun HorizontalPager(
     userScrollEnabled: Boolean = true,
     @Once snapSpring: Spring = PagerDefaults.SnapSpring,
     @Once key: ((page: Int) -> Any)? = null,
+    @Once pageLabels: ((page: Int) -> String)? = null,
     pageContent: @Ui PagerPageScope.(page: Int) -> Unit,
 ) {
     PagerCore(
@@ -585,6 +586,7 @@ public fun HorizontalPager(
         userScrollEnabled = userScrollEnabled,
         snapSpring = snapSpring,
         key = key,
+        pageLabels = pageLabels,
         pageContent = pageContent,
     )
 }
@@ -605,6 +607,7 @@ public fun VerticalPager(
     userScrollEnabled: Boolean = true,
     @Once snapSpring: Spring = PagerDefaults.SnapSpring,
     @Once key: ((page: Int) -> Any)? = null,
+    @Once pageLabels: ((page: Int) -> String)? = null,
     pageContent: @Ui PagerPageScope.(page: Int) -> Unit,
 ) {
     PagerCore(
@@ -617,6 +620,7 @@ public fun VerticalPager(
         userScrollEnabled = userScrollEnabled,
         snapSpring = snapSpring,
         key = key,
+        pageLabels = pageLabels,
         pageContent = pageContent,
     )
 }
@@ -632,6 +636,7 @@ private fun PagerCore(
     userScrollEnabled: Boolean,
     @Once snapSpring: Spring,
     @Once key: ((page: Int) -> Any)?,
+    @Once pageLabels: ((page: Int) -> String)?,
     pageContent: @Ui PagerPageScope.(page: Int) -> Unit,
 ) {
     val density = displayDensity()
@@ -796,6 +801,7 @@ private fun PagerCore(
                 }
             }
             .semantics {
+                role = Role.Pager
                 action("Next page", available = { state.canScrollForward }) {
                     state.animateScrollToPage(state.currentPage + 1, spring = snapSpring)
                     true
@@ -805,6 +811,15 @@ private fun PagerCore(
                     true
                 }
             }
+            .then(
+                PagerSemanticsModifier(
+                    outer = Modifier,
+                    state = state,
+                    userScrollEnabled = { userScrollEnabled },
+                    snapSpring = snapSpring,
+                    pageLabels = pageLabels,
+                )
+            )
     ) {
         // Inner padded slot establishes the exact page size while allowing adjacent pages to peek
         // into the outer clipped viewport's contentPadding region.
@@ -842,6 +857,31 @@ private fun PagerCore(
                     pageScope.pageContent(page)
                 }
             }
+        }
+    }
+}
+
+private class PagerSemanticsModifier(
+    outer: Modifier,
+    private val state: PagerState,
+    private val userScrollEnabled: () -> Boolean,
+    private val snapSpring: Spring,
+    private val pageLabels: ((page: Int) -> String)?,
+) : Modifier(outer) {
+    override fun applySelf(node: crow.ui.node.LNode, env: UiEnv) {
+        node.pagerLabelProvider = pageLabels
+        node.pagerSelectPage = { page ->
+            val count = untrack { state.pageCount }
+            if (!untrack { userScrollEnabled() } || page !in 0 until count) {
+                false
+            } else {
+                state.animateScrollToPage(page, spring = snapSpring)
+                true
+            }
+        }
+        renderEffect({ state.pageCount to state.currentPage }) { (count, cur), _ ->
+            node.pagerCount = count
+            node.pagerCurrentPage = cur
         }
     }
 }
