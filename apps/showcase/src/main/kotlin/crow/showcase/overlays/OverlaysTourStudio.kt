@@ -1,4 +1,4 @@
-package crow.showcase.studios
+package crow.showcase.overlays
 
 import crow.guide.InMemoryTipStore
 import crow.guide.TipCenter
@@ -16,6 +16,7 @@ import crow.lens.LensGlass
 import crow.lens.Switch
 import crow.runtime.Once
 import crow.runtime.Ui
+import crow.showcase.chrome.FloatingGlassBackPill
 import crow.signals.onCleanup
 import crow.signals.signal
 import crow.ui.Alignment
@@ -57,7 +58,6 @@ import crow.ui.padding
 import crow.ui.size
 import crow.ui.statusBarsPadding
 import crow.ui.weight
-import kotlinx.coroutines.Dispatchers
 
 /** Full-bleed **Sheets, Glass Dialogs, Anchored Balloons & Morphing Spotlight Tour Studio**. */
 @Ui
@@ -96,7 +96,6 @@ internal fun OverlaysTourStudio(@Once onBack: () -> Unit) {
         TourController(
             tour = spotlightTour,
             tipCenter = tipCenter,
-            dispatcher = Dispatchers.Unconfined,
             onFinish = { statusText.value = "Spotlight tour finished!" },
             onSkip = { statusText.value = "Spotlight tour dismissed" },
         )
@@ -181,8 +180,7 @@ internal fun OverlaysTourStudio(@Once onBack: () -> Unit) {
                         Button(
                             onClick = {
                                 haptics.perform(HapticType.Selection)
-                                if (balloonState.isVisible.peek()) balloonState.dismiss()
-                                else balloonState.show()
+                                balloonState.toggle()
                             },
                             variant = ButtonVariant.Secondary,
                             modifier = Modifier.fillMaxWidth(),
@@ -318,9 +316,13 @@ internal fun OverlaysTourStudio(@Once onBack: () -> Unit) {
             },
         ) {
             val dShape = RoundedCornerShape(26.dp)
+            val lensColors = Lens.colors
             Column(
                 Modifier.size(310.dp, 190.dp)
-                    .glass(if (Lens.colors.dark) LensGlass.PanelDark else LensGlass.Panel, dShape)
+                    .glass(
+                        style = { if (lensColors.dark) LensGlass.PanelDark else LensGlass.Panel },
+                        shape = dShape,
+                    )
                     .border(1.dp, Lens.colors.border, dShape)
                     .padding(20.dp),
                 verticalArrangement = Arrangement.SpaceBetween,

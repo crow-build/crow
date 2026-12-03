@@ -1,21 +1,24 @@
 package crow.showcase
 
+import crow.inject.InjectHost
+import crow.lens.Lens
 import crow.lens.LensTheme
-import crow.runtime.BackStack
+import crow.query.LocalQueryClient
+import crow.runtime.CrowApp
 import crow.runtime.LocalAppHost
 import crow.runtime.NavHost
 import crow.runtime.Once
+import crow.runtime.Saver
 import crow.runtime.Ui
-import crow.showcase.model.LocalShowcaseStore
-import crow.showcase.model.ShowcaseStore
-import crow.showcase.model.parseStudioDeepLink
-import crow.showcase.studios.CarouselPhysicsStudio
-import crow.showcase.studios.DataDeviceStudio
-import crow.showcase.studios.GesturesChatStudio
-import crow.showcase.studios.MainShell
-import crow.showcase.studios.OverlaysTourStudio
-import crow.showcase.studios.ParallaxScrollStudio
-import crow.signals.onCleanup
+import crow.runtime.savedBackStack
+import crow.showcase.carousel.CarouselPhysicsStudio
+import crow.showcase.data.parseStudioDeepLink
+import crow.showcase.datadevice.DataDeviceStudio
+import crow.showcase.explore.MainShell
+import crow.showcase.gestures.GesturesChatStudio
+import crow.showcase.overlays.OverlaysTourStudio
+import crow.showcase.parallax.ParallaxScrollStudio
+import crow.signals.untrack
 import crow.ui.Box
 import crow.ui.ContainerTransformNavTransition
 import crow.ui.CupertinoSlideTransition
@@ -28,26 +31,60 @@ import crow.ui.dp
 import crow.ui.fillMaxSize
 import crow.ui.interactiveNavGesture
 
-internal sealed interface ShowcaseRoute {
-    data object Main : ShowcaseRoute
+/** Top-level navigation destinations in Crow Showcase. */
+public sealed interface ShowcaseRoute {
+    public data object Main : ShowcaseRoute
 
-    data object ParallaxScroll : ShowcaseRoute
+    public data object ParallaxScroll : ShowcaseRoute
 
-    data object CarouselPhysics : ShowcaseRoute
+    public data object CarouselPhysics : ShowcaseRoute
 
-    data object GesturesChat : ShowcaseRoute
+    public data object GesturesChat : ShowcaseRoute
 
-    data object OverlaysTour : ShowcaseRoute
+    public data object OverlaysTour : ShowcaseRoute
 
-    data object DataDevice : ShowcaseRoute
+    public data object DataDevice : ShowcaseRoute
 }
 
+private val ShowcaseRouteSaver: Saver<ShowcaseRoute> =
+    Saver(
+        save = { route ->
+            when (route) {
+                ShowcaseRoute.Main -> "main"
+                ShowcaseRoute.ParallaxScroll -> "parallax"
+                ShowcaseRoute.CarouselPhysics -> "carousel"
+                ShowcaseRoute.GesturesChat -> "gestures"
+                ShowcaseRoute.OverlaysTour -> "overlays"
+                ShowcaseRoute.DataDevice -> "data"
+            }
+        },
+        restore = { raw ->
+            when (raw as? String) {
+                "parallax" -> ShowcaseRoute.ParallaxScroll
+                "carousel" -> ShowcaseRoute.CarouselPhysics
+                "gestures" -> ShowcaseRoute.GesturesChat
+                "overlays" -> ShowcaseRoute.OverlaysTour
+                "data" -> ShowcaseRoute.DataDevice
+                else -> ShowcaseRoute.Main
+            }
+        },
+    )
+
+/** Generated zero-boilerplate Android entry point for **Crow Showcase** (`crow.showcase`). */
+@CrowApp(label = "Crow Showcase")
 @Ui
-internal fun ShowcaseRoot(
-    @Once store: ShowcaseStore = ShowcaseStore(),
+public fun ShowcaseApp(@Once graph: ShowcaseGraph) {
+    ShowcaseRoot(graph = graph)
+}
+
+/** Showcase root UI wired to [graph] — shared between Android runtime, previews, and tests. */
+@Ui
+public fun ShowcaseRoot(
+    @Once graph: ShowcaseGraph,
     @Once initialTarget: String? = null,
 ) {
-    val stack = BackStack<ShowcaseRoute>(ShowcaseRoute.Main)
+    val store = graph.store
+    val stack = savedBackStack("showcase_nav", ShowcaseRoute.Main, ShowcaseRouteSaver)
 
     fun openTarget(target: String) {
         when (target) {
@@ -96,58 +133,61 @@ internal fun ShowcaseRoot(
     }
 
     val appHost = LocalAppHost.current
-    if (appHost != null) {
-        val unsubscribe = appHost.onDeepLink { uri ->
-            val target = parseStudioDeepLink(uri)
-            if (target != null) openTarget(target)
-        }
-        onCleanup { unsubscribe() }
+    appHost?.onDeepLink { uri ->
+        val target = parseStudioDeepLink(uri)
+        if (target != null) openTarget(target)
     }
 
     // Keep system bar icons legible automatically when flipping Dark <-> Light theme.
     SystemBars(darkIcons = !store.darkTheme.value)
 
-    LocalShowcaseStore(store) {
-        LensTheme(
-            dark = store.darkTheme.value,
-            accent = store.accentColor.value,
-        ) {
-            // Generous 64 dp start-edge zone so Cupertino swipe-back starts cleanly inside
-            // Android's
-            // OS system-back edge while leaving centered sliders & pagers free.
-            val navTransition =
-                CupertinoSlideTransition(
-                    gesture =
-                        NavGesture.Drag(
-                            orientation = Orientation.Horizontal,
-                            zone = GestureZone.Edge(64.dp),
-                            cooperateWithScroll = true,
-                        )
-                )
-            // Explore's Parallax & Collapsible Bar card opens its studio via uniform-scale
-            // container transform morphing smoothly from the card's 26 dp rounded shape.
-            val parallaxContainerTransform =
-                ContainerTransformNavTransition(
-                    sharedKey = "studio-parallax",
-                    containerColor = 0xFF09090B.toInt(),
-                )
-            Box(Modifier.fillMaxSize().interactiveNavGesture(navTransition)) {
-                NavHost(
-                    stack = stack,
-                    transition = navTransition,
-                    transitionFor = { _, to ->
-                        if (to == ShowcaseRoute.ParallaxScroll) parallaxContainerTransform else null
-                    },
-                ) { route ->
-                    when (route) {
-                        ShowcaseRoute.Main -> MainShell(onOpenStudio = { dest -> stack.push(dest) })
-                        ShowcaseRoute.ParallaxScroll ->
-                            ParallaxScrollStudio(onBack = { stack.pop() })
-                        ShowcaseRoute.CarouselPhysics ->
-                            CarouselPhysicsStudio(onBack = { stack.pop() })
-                        ShowcaseRoute.GesturesChat -> GesturesChatStudio(onBack = { stack.pop() })
-                        ShowcaseRoute.OverlaysTour -> OverlaysTourStudio(onBack = { stack.pop() })
-                        ShowcaseRoute.DataDevice -> DataDeviceStudio(onBack = { stack.pop() })
+    InjectHost(graph) {
+        LocalQueryClient(graph.queryClient) {
+            LensTheme(
+                dark = store.darkTheme.value,
+                accent = store.accentColor.value,
+            ) {
+                val lensColors = Lens.colors
+                // Generous 64 dp start-edge zone so Cupertino swipe-back starts cleanly inside
+                // Android's OS system-back edge while leaving centered sliders & pagers free.
+                val navTransition =
+                    CupertinoSlideTransition(
+                        gesture =
+                            NavGesture.Drag(
+                                orientation = Orientation.Horizontal,
+                                zone = GestureZone.Edge(64.dp),
+                                cooperateWithScroll = true,
+                            )
+                    )
+                Box(Modifier.fillMaxSize().interactiveNavGesture(navTransition)) {
+                    NavHost(
+                        stack = stack,
+                        transition = navTransition,
+                        transitionFor = { _, to ->
+                            if (to == ShowcaseRoute.ParallaxScroll) {
+                                // Theme-driven container color avoids a black flash in Light mode.
+                                ContainerTransformNavTransition(
+                                    sharedKey = "studio-parallax",
+                                    containerColor = untrack { lensColors.background },
+                                )
+                            } else {
+                                null
+                            }
+                        },
+                    ) { route ->
+                        when (route) {
+                            ShowcaseRoute.Main ->
+                                MainShell(onOpenStudio = { dest -> stack.push(dest) })
+                            ShowcaseRoute.ParallaxScroll ->
+                                ParallaxScrollStudio(onBack = { stack.pop() })
+                            ShowcaseRoute.CarouselPhysics ->
+                                CarouselPhysicsStudio(onBack = { stack.pop() })
+                            ShowcaseRoute.GesturesChat ->
+                                GesturesChatStudio(onBack = { stack.pop() })
+                            ShowcaseRoute.OverlaysTour ->
+                                OverlaysTourStudio(onBack = { stack.pop() })
+                            ShowcaseRoute.DataDevice -> DataDeviceStudio(onBack = { stack.pop() })
+                        }
                     }
                 }
             }

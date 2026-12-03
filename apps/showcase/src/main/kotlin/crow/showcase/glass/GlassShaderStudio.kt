@@ -1,8 +1,9 @@
-package crow.showcase.studios
+package crow.showcase.glass
 
 import crow.lens.Lens
 import crow.lens.LensGlass
 import crow.runtime.Ui
+import crow.showcase.chrome.FloatingPillShape
 import crow.signals.getValue
 import crow.signals.provideDelegate
 import crow.signals.signal

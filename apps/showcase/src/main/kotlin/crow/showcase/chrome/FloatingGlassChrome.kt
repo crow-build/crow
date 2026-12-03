@@ -1,4 +1,4 @@
-package crow.showcase.studios
+package crow.showcase.chrome
 
 import crow.lens.Lens
 import crow.lens.LensGlass

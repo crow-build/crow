@@ -52,13 +52,6 @@ class ShowcaseBuildParityTest {
                     it.kind == "class only in gradle" && FRAMEWORK_STUB.containsMatchIn(it.item)
                 },
                 Known(
-                    "default-method-copies",
-                    "crow-build's dexing copies ExecutorService.close() into implementing Guava classes; " +
-                        "AGP's doesn't, with the same R8. Same debt as api-stubs.",
-                ) {
-                    it.kind == "methods differ" && it.item.endsWith("crow-only=[close()V]")
-                },
-                Known(
                     "r-classes",
                     "crow-build emits the app's own R classes and assigns library R fields in <clinit> " +
                         "(RClassEmitter); AGP compiles them as constants. Same values at run time.",

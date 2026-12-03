@@ -1,15 +1,6 @@
-package crow.showcase.studios
+package crow.showcase.datadevice
 
-import crow.inject.App
-import crow.inject.AppGraph
-import crow.inject.Inject
-import crow.inject.InjectHost
-import crow.inject.KeyedScope
 import crow.inject.ScopeHost
-import crow.inject.ScopeKey
-import crow.inject.Scoped
-import crow.inject.StateHolder
-import crow.inject.createGraph
 import crow.inject.inject
 import crow.lens.Badge
 import crow.lens.BadgeVariant
@@ -22,13 +13,24 @@ import crow.lens.Lens
 import crow.lens.LensGlass
 import crow.lens.SegmentedControl
 import crow.lens.Switch
+import crow.runtime.Errored
+import crow.runtime.Loading
 import crow.runtime.Once
+import crow.runtime.TextState
 import crow.runtime.Ui
 import crow.runtime.rememberPermissionState
 import crow.schema.FormState
 import crow.schema.Schemas
-import crow.showcase.model.DataSourceMode
-import crow.showcase.model.LocalShowcaseStore
+import crow.showcase.chrome.FloatingGlassBackPill
+import crow.showcase.data.DataSourceMode
+import crow.showcase.data.LiveScopedService
+import crow.showcase.data.ShowcaseStore
+import crow.showcase.data.StudioScope
+import crow.showcase.data.StudioScopeCounters
+import crow.showcase.data.WeatherQuery
+import crow.showcase.data.WeatherQueryKey
+import crow.showcase.data.WeatherRepository
+import crow.signals.effect
 import crow.signals.onCleanup
 import crow.signals.signal
 import crow.state.StateMachine
@@ -71,9 +73,6 @@ import crow.ui.semantics
 import crow.ui.size
 import crow.ui.statusBarsPadding
 import crow.ui.weight
-import java.net.HttpURLConnection
-import java.net.URL
-import kotlin.concurrent.thread
 
 private sealed interface SyncState {
     data object Idle : SyncState
@@ -91,84 +90,24 @@ private sealed interface SyncEvent {
     data object Reset : SyncEvent
 }
 
-/** Reactive lifecycle counters injected into [DataStudioGraph] to observe [LiveScopedService]. */
-class StudioScopeCounters {
-    val created = signal(0)
-    val closed = signal(0)
-}
-
-/** Keyed scope for the live DI demo in [DataDeviceStudio]. */
-@KeyedScope(parent = App::class) object StudioScope
-
-/** Supplies the scope key for [StudioScope]. */
-@ScopeKey(StudioScope::class) fun studioScopeKey(): Int = 0
-
-/** Scoped state holder created when [ScopeHost] mounts and cleared automatically on unmount. */
-@Inject
-@Scoped(StudioScope::class)
-class LiveScopedService(private val counters: StudioScopeCounters) : StateHolder() {
-    val id: Int = (counters.created.peek() + 1).also { counters.created.value = it }
-
-    override fun onCleared() {
-        counters.closed.value = counters.closed.peek() + 1
-    }
-}
-
-/** Compiler-generated DI graph powering the live `crow-inject` scope demo in [DataDeviceStudio]. */
-@AppGraph(inputs = [StudioScopeCounters::class]) interface DataStudioGraph
-
-/** Full-bleed **Live Weather (crow-query), WAL Store, State/Form, DI Scope & Haptics Studio**. */
+/**
+ * Full-bleed **Live Weather (`crow-query`), WAL Store, State/Form, DI Scope & Haptics Studio**.
+ *
+ * Uses the root `@AppGraph` via `inject<>()` (never `createGraph` inside `@Ui`), runs weather
+ * fetches through [WeatherQuery] under [Loading]/[Errored] boundaries, validates edits through
+ * `FormState.submit`, and demonstrates `ScopeHost(StudioScope::class)` with a live rotatable key.
+ */
 @Ui
 internal fun DataDeviceStudio(@Once onBack: () -> Unit) {
-    val store = LocalShowcaseStore.current
+    val store = inject<ShowcaseStore>()
+    val weatherRepo = inject<WeatherRepository>()
+    val scopeCounters = inject<StudioScopeCounters>()
     val haptics = hapticFeedback()
     val online = isNetworkConnected()
     val cameraPerm = rememberPermissionState("android.permission.CAMERA")
 
-    // Live Open-Meteo Weather (dual-mode: Live HTTPS or Offline Mock)
-    val tempDisplay = signal("21.4°C")
-    val weatherNote = signal("Tap refresh to fetch Open-Meteo HTTPS")
-    val fetching = signal(false)
-
-    fun fetchWeather() {
-        val mode = store.dataSourceMode.peek()
-        haptics.perform(HapticType.Light)
-        if (mode == DataSourceMode.LocalMock) {
-            tempDisplay.value = "21.4°C"
-            weatherNote.value = "Offline Mock · San Francisco · Instant 0 ms"
-            return
-        }
-        fetching.value = true
-        weatherNote.value = "Fetching api.open-meteo.com..."
-        thread(isDaemon = true, name = "crow-weather") {
-            val res = runCatching {
-                val conn =
-                    URL(
-                            "https://api.open-meteo.com/v1/forecast?latitude=37.77&longitude=-122.42&current=temperature_2m,wind_speed_10m"
-                        )
-                        .openConnection() as HttpURLConnection
-                conn.connectTimeout = 4500
-                conn.readTimeout = 4500
-                try {
-                    val code = conn.responseCode
-                    val body = conn.inputStream.bufferedReader().readText()
-                    val t =
-                        Regex("\"temperature_2m\":([0-9.-]+)").find(body)?.groupValues?.get(1)
-                            ?: "?"
-                    val w =
-                        Regex("\"wind_speed_10m\":([0-9.-]+)").find(body)?.groupValues?.get(1)
-                            ?: "?"
-                    "${t}°C" to "Live HTTP $code · SF · Wind ${w} km/h"
-                } finally {
-                    conn.disconnect()
-                }
-            }
-                .getOrElse { "--°C" to "Offline (${it.javaClass.simpleName})" }
-            tempDisplay.value = res.first
-            weatherNote.value = res.second
-            fetching.value = false
-        }
-    }
+    // Live Open-Meteo Weather via crow-query (cache + dedupe + cancellation on unmount)
+    val weather = WeatherQuery { WeatherQueryKey(weatherRepo, store.dataSourceMode.value) }
 
     // UndoHistory + StateMachine + FormState + WAL
     val counter = signal(1)
@@ -185,16 +124,18 @@ internal fun DataDeviceStudio(@Once onBack: () -> Unit) {
         }
     val form = FormState()
     val handleField = form.field("handle", "crow", Schemas.string().min(3, "Min 3 characters"))
+    val handleText = TextState(handleField.value.peek())
+    effect({ handleText.text }) { next, prev ->
+        if (prev != null && next != handleField.value.peek()) {
+            handleField.setValue(next)
+        }
+    }
 
-    // Scoped DI service (compiler-generated @AppGraph + @KeyedScope + StateHolder)
     val scopeOpen = signal(true)
-    val scopeCounters = StudioScopeCounters()
-    val graph = createGraph<DataStudioGraph>(scopeCounters)
 
     onCleanup {
         fsm.dispose()
         form.dispose()
-        graph.close()
     }
 
     Box(Modifier.fillMaxSize().background(Lens.colors.background)) {
@@ -206,7 +147,7 @@ internal fun DataDeviceStudio(@Once onBack: () -> Unit) {
                     .padding(top = 68.dp, start = 16.dp, end = 16.dp, bottom = 24.dp),
                 verticalArrangement = Arrangement.spacedBy(16.dp),
             ) {
-                // 1. Live Weather Card
+                // 1. Live Weather Card powered by crow-query
                 val wShape = RoundedCornerShape(24.dp)
                 Column(
                     Modifier.fillMaxWidth()
@@ -239,7 +180,10 @@ internal fun DataDeviceStudio(@Once onBack: () -> Unit) {
                         Box(
                             Modifier.size(38.dp)
                                 .glass(style = { LensGlass.Control }, shape = CircleShape)
-                                .clickable { fetchWeather() },
+                                .clickable {
+                                    haptics.perform(HapticType.Light)
+                                    weather.reload()
+                                },
                             contentAlignment = Alignment.Center,
                         ) {
                             Icon(
@@ -250,16 +194,57 @@ internal fun DataDeviceStudio(@Once onBack: () -> Unit) {
                             )
                         }
                     }
-                    Text(
-                        tempDisplay.value,
-                        style = TextStyle(fontSizeSp = 44f, fontWeight = FontWeight.Bold),
-                        color = 0xFFFFFFFF.toInt(),
-                    )
-                    Text(
-                        if (fetching.value) "Loading..." else weatherNote.value,
-                        style = Lens.typography.caption1,
-                        color = 0xE6FFFFFF.toInt(),
-                    )
+                    Errored(
+                        fallback = { err, retry ->
+                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Text(
+                                    "--°C",
+                                    style = TextStyle(fontSizeSp = 44f, fontWeight = FontWeight.Bold),
+                                    color = 0xFFFFFFFF.toInt(),
+                                )
+                                Text(
+                                    "Offline (${err.javaClass.simpleName})",
+                                    style = Lens.typography.caption1,
+                                    color = 0xE6FFFFFF.toInt(),
+                                )
+                                Button(
+                                    onClick = { retry() },
+                                    variant = ButtonVariant.Secondary,
+                                    size = ButtonSize.Sm,
+                                ) {
+                                    Text("Retry")
+                                }
+                            }
+                        }
+                    ) {
+                        Loading(
+                            fallback = {
+                                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    Text(
+                                        "…",
+                                        style = TextStyle(fontSizeSp = 44f, fontWeight = FontWeight.Bold),
+                                        color = 0xFFFFFFFF.toInt(),
+                                    )
+                                    Text(
+                                        "Fetching weather via crow-query...",
+                                        style = Lens.typography.caption1,
+                                        color = 0xE6FFFFFF.toInt(),
+                                    )
+                                }
+                            }
+                        ) {
+                            Text(
+                                weather.value.temperatureC,
+                                style = TextStyle(fontSizeSp = 44f, fontWeight = FontWeight.Bold),
+                                color = 0xFFFFFFFF.toInt(),
+                            )
+                            Text(
+                                if (weather.isFetching) "Refreshing..." else weather.value.summary,
+                                style = Lens.typography.caption1,
+                                color = 0xE6FFFFFF.toInt(),
+                            )
+                        }
+                    }
                 }
 
                 SegmentedControl(
@@ -288,31 +273,31 @@ internal fun DataDeviceStudio(@Once onBack: () -> Unit) {
                             color = Lens.colors.accent,
                         )
                         Input(
-                            value = handleField.value,
+                            state = handleText,
                             placeholder = "Handle (min 3 chars)",
+                            error = handleField.error.value,
                             modifier = Modifier.fillMaxWidth(),
                         )
-                        if (handleField.error.value != null) {
-                            Text(
-                                handleField.error.value.orEmpty(),
-                                style = Lens.typography.caption2,
-                                color = Lens.colors.red,
-                            )
-                        }
                         Row(
                             Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
                             Button(
                                 onClick = {
-                                    haptics.perform(HapticType.Success)
-                                    undo.record("Inc")
-                                    counter.value = counter.peek() + 1
-                                    store.saveWalNote(
-                                        "${handleField.value.peek()} #${counter.peek()}"
-                                    )
-                                    fsm.send(SyncEvent.Begin)
-                                    fsm.send(SyncEvent.Finish)
+                                    val submitted =
+                                        form.submit {
+                                            haptics.perform(HapticType.Success)
+                                            undo.record("Inc")
+                                            counter.value = counter.peek() + 1
+                                            store.saveWalNote(
+                                                "${handleField.value.peek()} #${counter.peek()}"
+                                            )
+                                            fsm.send(SyncEvent.Begin)
+                                            fsm.send(SyncEvent.Finish)
+                                        }
+                                    if (!submitted) {
+                                        haptics.perform(HapticType.Error)
+                                    }
                                 },
                                 size = ButtonSize.Sm,
                                 modifier = Modifier.weight(1f),
@@ -339,7 +324,7 @@ internal fun DataDeviceStudio(@Once onBack: () -> Unit) {
                     }
                 }
 
-                // 3. Tactile Haptics Pad + Permissions + DI Scope
+                // 3. Tactile Haptics Pad + Permissions + Keyed DI Scope under Root @AppGraph
                 Card(Modifier.fillMaxWidth()) {
                     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                         Row(
@@ -392,39 +377,51 @@ internal fun DataDeviceStudio(@Once onBack: () -> Unit) {
                             }
                         }
 
-                        InjectHost(graph) {
-                            Row(
-                                Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Column(Modifier.weight(1f)) {
-                                    Text(
-                                        "crow-inject ScopeHost",
-                                        style = Lens.typography.subheadline,
-                                    )
-                                    Text(
-                                        "created=${scopeCounters.created.value} · auto-closed=${scopeCounters.closed.value}",
-                                        style = Lens.typography.caption1,
-                                        color = Lens.colors.mutedForeground,
-                                    )
-                                }
-                                Switch(
-                                    checked = scopeOpen.value,
-                                    onCheckedChange = { scopeOpen.value = it },
-                                    modifier =
-                                        Modifier.semantics {
-                                            contentDescription = "Toggle StudioScope"
-                                        },
+                        Row(
+                            Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Column(Modifier.weight(1f)) {
+                                Text(
+                                    "crow-inject ScopeHost (key=${scopeCounters.scopeKey.value})",
+                                    style = Lens.typography.subheadline,
+                                )
+                                Text(
+                                    "created=${scopeCounters.created.value} · auto-closed=${scopeCounters.closed.value}",
+                                    style = Lens.typography.caption1,
+                                    color = Lens.colors.mutedForeground,
                                 )
                             }
+                            Switch(
+                                checked = scopeOpen.value,
+                                onCheckedChange = { scopeOpen.value = it },
+                                modifier =
+                                    Modifier.semantics {
+                                        contentDescription = "Toggle StudioScope"
+                                    },
+                            )
+                        }
+                        Row(
+                            Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
                             if (scopeOpen.value) {
                                 ScopeHost(StudioScope::class) {
                                     val svc = inject<LiveScopedService>()
                                     Badge(
-                                        "Active LiveScopedService #${svc.id}",
+                                        "Active LiveScopedService #${svc.id} (key=${svc.key})",
                                         variant = BadgeVariant.Secondary,
                                     )
                                 }
+                            }
+                            Button(
+                                onClick = { scopeCounters.rotateKey() },
+                                variant = ButtonVariant.Outline,
+                                size = ButtonSize.Sm,
+                                enabled = scopeOpen.value,
+                            ) {
+                                Text("Rotate Scope Key")
                             }
                         }
                     }

@@ -1,4 +1,4 @@
-package crow.showcase.studios
+package crow.showcase.carousel
 
 import crow.lens.Badge
 import crow.lens.BadgeVariant
@@ -12,7 +12,9 @@ import crow.motion.Animatable
 import crow.motion.Spring
 import crow.runtime.Once
 import crow.runtime.Ui
+import crow.showcase.chrome.FloatingGlassBackPill
 import crow.signals.getValue
+import crow.signals.onCleanup
 import crow.signals.provideDelegate
 import crow.signals.signal
 import crow.ui.Alignment
@@ -100,6 +102,10 @@ internal fun CarouselPhysicsStudio(@Once onBack: () -> Unit) {
     val springBounce = signal(0.35f)
     val puckX = Animatable(0f)
     val puckY = Animatable(0f)
+    onCleanup {
+        puckX.snapTo(puckX.target)
+        puckY.snapTo(puckY.target)
+    }
     val puckDrag = Draggable2DState { delta ->
         puckX.snapTo((puckX.peek() + delta.x).coerceIn(-280f, 280f))
         puckY.snapTo((puckY.peek() + delta.y).coerceIn(-120f, 120f))

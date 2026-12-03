@@ -1,9 +1,10 @@
-package crow.showcase.studios
+package crow.showcase.design
 
 import crow.color.ColorContrast
 import crow.color.DynamicPalette
 import crow.color.OklchColor
 import crow.color.PaletteStyle
+import crow.inject.inject
 import crow.lens.Badge
 import crow.lens.BadgeVariant
 import crow.lens.Button
@@ -25,11 +26,8 @@ import crow.material3.darkColorScheme
 import crow.material3.lightColorScheme
 import crow.runtime.Once
 import crow.runtime.Ui
-import crow.showcase.model.AccentPresets
-import crow.showcase.model.LocalShowcaseStore
-import crow.showcase.owned.OwnedButton
-import crow.showcase.owned.OwnedCard
-import crow.showcase.owned.OwnedSwitchRow
+import crow.showcase.data.AccentPresets
+import crow.showcase.data.ShowcaseStore
 import crow.signals.getValue
 import crow.signals.onCleanup
 import crow.signals.provideDelegate
@@ -78,7 +76,7 @@ import crow.ui.weight
 /** Full-bleed **OKLCH Color, Material Symbols & Design Systems Studio** (Tab 4: `Design`). */
 @Ui
 internal fun DesignStudio() {
-    val store = LocalShowcaseStore.current
+    val store = inject<ShowcaseStore>()
     val haptics = hapticFeedback()
 
     val hueDeg = signal(255f)
@@ -298,7 +296,6 @@ internal fun DesignStudio() {
                         OwnedButton(
                             label = "Tap Action (${demoClicks.value})",
                             accent = store.accentColor.value,
-                            dark = store.darkTheme.value,
                             onClick = {
                                 haptics.perform(HapticType.Light)
                                 demoClicks.value += 1
