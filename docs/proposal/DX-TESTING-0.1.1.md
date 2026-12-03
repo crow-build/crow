@@ -2,6 +2,8 @@
 
 Status: **design proposal for review** (2026-12-03, Lane C2) · Driven by: 16-module showcase app feedback (`docs/agents/handoffs/feedback-showcase-app.md`) and `docs/ROADMAP.md` 0.1.1 DX batch · Targets: `:crow-runtime-test` (new), `:crow-query`, `:crow-ui-test`, `:crow-build`, `crow-cli/`
 
+**Maintainer review (2026-12-03):** the crow-ui-test inventory (3 of 4 files Android-free), the `.kt`-only `SourceWatcher` and the internal `FakeClock` spot-checked against main 299e60a3; no corrections. The spike timings are from one macOS arm64 machine and are not committed as benchmarks.
+
 Three independent DX proposals that make testing, visual verification, and manifest edits work end-to-end under the zero-Gradle `crow` CLI without sacrificing `checkCorePurity` or `crow-daemon` stability.
 
 ---
