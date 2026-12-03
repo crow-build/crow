@@ -100,4 +100,61 @@ class SourceWatcherConfigTest {
             dir.deleteRecursively()
         }
     }
+
+    @Test
+    fun sourceEditsWaitForAPendingConfigBatchSoTheRebuildComesFirst() {
+        for (polling in listOf(true, false)) {
+            val dir = Files.createTempDirectory("crow-watcher-order-").toFile()
+            try {
+                val srcDir = File(dir, "src/main/kotlin").apply { mkdirs() }
+                val mainKt = File(srcDir, "Main.kt").apply { writeText("fun main() = Unit\n") }
+                val manifestFile =
+                    File(dir, "crow.jsonc").apply { writeText("""{"name":"demo"}""") }
+                val order = Collections.synchronizedList(ArrayList<String>())
+                val ready = CountDownLatch(1)
+                val bothSeen = CountDownLatch(2)
+                val stop = AtomicBoolean(false)
+                val watcher =
+                    SourceWatcher(
+                        roots = listOf(srcDir),
+                        scanIntervalMs = 25,
+                        settleMs = 30,
+                        usePolling = polling,
+                        configDir = dir,
+                        configSettleMs = 300,
+                    )
+                val thread = Thread {
+                    watcher.run(
+                        stopped = { stop.get() },
+                        onReady = { ready.countDown() },
+                        onChange = {
+                            order += "source"
+                            bothSeen.countDown()
+                        },
+                        onConfigChange = {
+                            order += "config"
+                            bothSeen.countDown()
+                        },
+                    )
+                }
+                thread.start()
+                try {
+                    assertTrue(ready.await(5, TimeUnit.SECONDS), "Watcher must become ready")
+                    // A `crow add` style edit: the manifest and a source file change together. The
+                    // source batch settles first on its own (30 ms vs 300 ms), but must wait, so
+                    // the restart's fresh install is what the hot reload then patches.
+                    manifestFile.writeText("""{"name":"demo","version":"2"}""")
+                    mainKt.writeText("fun main() = println()\n")
+                    assertTrue(bothSeen.await(10, TimeUnit.SECONDS), "polling=$polling: $order")
+                    assertEquals(listOf("config", "source"), order.toList(), "polling=$polling")
+                } finally {
+                    stop.set(true)
+                    thread.interrupt()
+                    thread.join(3_000)
+                }
+            } finally {
+                dir.deleteRecursively()
+            }
+        }
+    }
 }

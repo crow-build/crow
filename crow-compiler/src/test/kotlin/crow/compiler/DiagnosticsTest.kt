@@ -334,6 +334,7 @@ class DiagnosticsTest {
         @Ui fun FakeButton(@Once onClick: () -> Unit, @Once style: FakeStyle = StyleA) {}
         @Ui fun FakeTextField(value: Signal<String>) {}
         @Ui fun Leaf(text: String) {}
+        @Ui fun Measured(level: Int): Int = level
         """
             .trimIndent()
 
@@ -410,6 +411,9 @@ class DiagnosticsTest {
                     FakeBox(FakeModifier.background(1)) { Leaf(if (active) "on" else "off") }
                     // Reactive write inside non-inline onClick callback
                     FakeButton(onClick = { active = !active }, style = StyleA)
+                    // Live argument of a value-returning @Ui call, even in a val
+                    val measured = Measured(if (active) 1 else 2)
+                    Leaf("${'$'}measured")
                 }
                 """
                     .trimIndent()

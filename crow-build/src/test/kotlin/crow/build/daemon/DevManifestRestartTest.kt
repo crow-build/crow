@@ -306,6 +306,40 @@ class DevManifestRestartTest {
                             "Extra.kt" in reloadedFiles
                         }
 
+                        // 5. A crow.lock change alone (a git pull, `crow update`) restarts the app:
+                        //    the runtime classpath changed even though crow.jsonc did not.
+                        CrowLock(
+                                manifestHash = "sha256:pulled",
+                                repositories = listOf("https://repo1.maven.org/maven2"),
+                                artifacts =
+                                    mapOf(
+                                        "build.crow:crow-ui:0.1.1" to
+                                            LockedArtifact(
+                                                metadata = "pom",
+                                                variants =
+                                                    mapOf(
+                                                        "android-runtime" to
+                                                            LockedVariant(
+                                                                url =
+                                                                    "https://example.test/ui-0.1.1.aar",
+                                                                sha256 = "sha-pulled",
+                                                                packaging = "aar",
+                                                            )
+                                                    ),
+                                            )
+                                    ),
+                            )
+                            .writeTo(lockFile)
+                        awaitCondition(describe = { "lock-only restart: $liveEvents" }) {
+                            liveEvents.any {
+                                (it.entries["event"] as? ConfigNode.StringNode)?.value ==
+                                    "restarted" &&
+                                    (it.entries["trigger"] as? ConfigNode.StringNode)?.value ==
+                                        CrowLock.FILENAME
+                            }
+                        }
+                        assertEquals(4, runCount.get())
+
                         dev.close()
                         call.get(10, TimeUnit.SECONDS)
                     }
