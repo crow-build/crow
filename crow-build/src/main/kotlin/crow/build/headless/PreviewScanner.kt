@@ -298,14 +298,19 @@ public object PreviewScanner {
             } else {
                 val pkgShort = classes.associateWith { lastPackageSegment(it) }
                 val pkgCounts = pkgShort.values.groupingBy { it }.eachCount()
+                val pkgSimpleCounts =
+                    classes
+                        .groupingBy { pkgShort[it].orEmpty() to it.substringAfterLast('.') }
+                        .eachCount()
                 for (cls in classes) {
                     val pkg = pkgShort[cls].orEmpty()
                     val simpleCls = cls.substringAfterLast('.')
                     val prefix =
                         when {
                             pkg.isNotEmpty() && (pkgCounts[pkg] ?: 0) == 1 -> "$pkg."
-                            pkg.isNotEmpty() -> "$pkg.$simpleCls."
-                            else -> "$simpleCls."
+                            pkg.isNotEmpty() && (pkgSimpleCounts[pkg to simpleCls] ?: 0) == 1 ->
+                                "$pkg.$simpleCls."
+                            else -> "$cls."
                         }
                     baseNamesByClassAndFn[cls to fnName] = "$prefix$fnName"
                 }

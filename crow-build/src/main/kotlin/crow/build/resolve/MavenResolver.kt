@@ -23,6 +23,7 @@ import java.nio.ByteBuffer
 import java.nio.file.AtomicMoveNotSupportedException
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
+import java.nio.file.StandardOpenOption
 import java.time.Duration
 import java.util.concurrent.CompletionStage
 import java.util.concurrent.ConcurrentHashMap
@@ -1336,7 +1337,10 @@ public class MavenResolver(
     private fun recordCachedUrlSha256(url: String, sha256: String) {
         if (!isImmutableRemoteReleaseUrl(url)) return
         val indexFile = urlIndexFile(url)
-        if (indexFile.isFile) return
+        if (indexFile.isFile) {
+            val existing = runCatching { indexFile.readText().trim() }.getOrNull()
+            if (existing.equals(sha256, ignoreCase = true)) return
+        }
         try {
             writeBytesAtomically(indexFile, sha256.encodeToByteArray())
         } catch (_: Throwable) {}
@@ -1456,9 +1460,12 @@ public class MavenResolver(
         }
     }
 
+    internal var mavenCentralPrefixForTest: String = MAVEN_CENTRAL_PREFIX
+    internal var googleMirrorPrefixForTest: String = GOOGLE_MAVEN_CENTRAL_MIRROR_PREFIX
+
     private fun mavenCentralMirrorUrlOrNull(url: String): String? =
-        if (url.startsWith(MAVEN_CENTRAL_PREFIX)) {
-            GOOGLE_MAVEN_CENTRAL_MIRROR_PREFIX + url.removePrefix(MAVEN_CENTRAL_PREFIX)
+        if (url.startsWith(mavenCentralPrefixForTest)) {
+            googleMirrorPrefixForTest + url.removePrefix(mavenCentralPrefixForTest)
         } else {
             null
         }
@@ -1479,7 +1486,15 @@ public class MavenResolver(
     ): HttpResponse<java.nio.file.Path> =
         httpGetWithRetry(url, headerTimeout) {
             targetFile.parentFile?.mkdirs()
-            HttpResponse.BodySubscribers.ofFile(targetFile.toPath())
+            // Unlink any partial or error body written by an earlier attempt and truncate explicitly
+            // because BodySubscribers.ofFile(Path) defaults to CREATE + WRITE without TRUNCATE_EXISTING.
+            Files.deleteIfExists(targetFile.toPath())
+            HttpResponse.BodySubscribers.ofFile(
+                targetFile.toPath(),
+                StandardOpenOption.CREATE,
+                StandardOpenOption.WRITE,
+                StandardOpenOption.TRUNCATE_EXISTING,
+            )
         }
 
     private fun <T> httpGetWithRetry(
@@ -1510,7 +1525,12 @@ public class MavenResolver(
                     null
                 }
             val status = resp?.statusCode()
-            if (resp != null && status !in RETRYABLE_STATUSES) return resp
+            if (activeUrl != url && (status == 404 || status == 403)) {
+                // Mirror may not have synced a newly published release yet; revert to the primary URL.
+                activeUrl = url
+            } else if (resp != null && status !in RETRYABLE_STATUSES) {
+                return resp
+            }
             // Maven Central (Cloudflare) throttles large artifacts like nativeruntime-dist-compat
             // with 24-hour HTTP 429s; switch immediately to Google's official Maven Central mirror.
             if (status == 429 && !mirrorTried) {

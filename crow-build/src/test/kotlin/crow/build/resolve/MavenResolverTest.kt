@@ -1,17 +1,23 @@
 package crow.build.resolve
 
+import com.sun.net.httpserver.HttpServer
 import crow.codegen.manifest.DependencySpec
 import crow.codegen.manifest.ManifestFormat
 import crow.codegen.manifest.ManifestLoader
 import java.io.File
 import java.io.FileOutputStream
+import java.net.InetSocketAddress
 import java.nio.file.Files
+import java.time.Duration
+import java.util.concurrent.atomic.AtomicInteger
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
 import kotlin.test.Test
+import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertNotNull
+import kotlin.test.assertTrue
 
 class MavenResolverTest {
     @Test
@@ -538,6 +544,181 @@ class MavenResolverTest {
             assertNotNull(crypto, "Unversioned dependency must resolve via sibling .module BOM")
             assertEquals("1.86", crypto.version)
         } finally {
+            root.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun retryingStreamedArtifactDownloadTruncatesPriorLargerErrorBody() {
+        val root = Files.createTempDirectory("crow-retry-trunc-").toFile()
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        try {
+            val cache = File(root, "cache")
+            val proj = File(root, "proj").apply { mkdirs() }
+            val jarFile = File(root, "source.jar").also { createFakeJar(it, "ok.txt") }
+            val jarBytes = jarFile.readBytes()
+            val expectedSha = CrowLock.sha256Hex(jarBytes)
+            val pomBytes =
+                """
+                <project>
+                  <groupId>com.example</groupId>
+                  <artifactId>tiny</artifactId>
+                  <version>1.0.0</version>
+                </project>
+                """
+                    .trimIndent()
+                    .encodeToByteArray()
+
+            val jarAttempts = AtomicInteger(0)
+            server.createContext("/repo/") { ex ->
+                val path = ex.requestURI.path
+                when {
+                    path.endsWith(".pom") -> {
+                        ex.sendResponseHeaders(200, pomBytes.size.toLong())
+                        ex.responseBody.use { it.write(pomBytes) }
+                    }
+                    path.endsWith(".jar") -> {
+                        if (jarAttempts.incrementAndGet() == 1) {
+                            // Larger than jarBytes: without truncation, trailing bytes would corrupt the file.
+                            val bigErr = "503 Service Unavailable ".repeat(200).encodeToByteArray()
+                            assertTrue(bigErr.size > jarBytes.size)
+                            ex.sendResponseHeaders(503, bigErr.size.toLong())
+                            ex.responseBody.use { it.write(bigErr) }
+                        } else {
+                            ex.sendResponseHeaders(200, jarBytes.size.toLong())
+                            ex.responseBody.use { it.write(jarBytes) }
+                        }
+                    }
+                    else -> {
+                        ex.sendResponseHeaders(404, -1)
+                        ex.close()
+                    }
+                }
+            }
+            server.start()
+
+            val baseUrl = "http://127.0.0.1:${server.address.port}/repo"
+            val manifest =
+                ManifestLoader.parseString(
+                    """
+                    {
+                      "name": "retry-trunc-test",
+                      "package": "com.example.retrytrunc",
+                      "repositories": ["$baseUrl"],
+                      "dependencies": {
+                        "com.example:tiny": "1.0.0"
+                      }
+                    }
+                    """
+                        .trimIndent(),
+                    ManifestFormat.Jsonc,
+                )
+
+            val resolver =
+                MavenResolver(cacheDir = cache).apply {
+                    retryDelays = listOf(Duration.ofMillis(10))
+                    rateLimitDelays = listOf(Duration.ofMillis(10))
+                }
+            val graph = resolver.resolve(proj, manifest, ResolutionQuery.AndroidTest)
+            val art = graph.artifacts.single { it.ga == "com.example:tiny" }
+            assertEquals(2, jarAttempts.get(), "Expected one 503 followed by 200 retry")
+            assertEquals(expectedSha, art.sha256)
+            assertContentEquals(jarBytes, art.localFile.readBytes())
+        } finally {
+            server.stop(0)
+            root.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun mirror404AfterPrimary429FallsBackToPrimaryRepository() {
+        val root = Files.createTempDirectory("crow-mirror-404-").toFile()
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        try {
+            val cache = File(root, "cache")
+            val proj = File(root, "proj").apply { mkdirs() }
+            val jarFile = File(root, "fresh.jar").also { createFakeJar(it, "fresh.txt") }
+            val jarBytes = jarFile.readBytes()
+            val expectedSha = CrowLock.sha256Hex(jarBytes)
+            val pomBytes =
+                """
+                <project>
+                  <groupId>com.example</groupId>
+                  <artifactId>fresh</artifactId>
+                  <version>1.0.0</version>
+                </project>
+                """
+                    .trimIndent()
+                    .encodeToByteArray()
+
+            val primaryJarHits = AtomicInteger(0)
+            val mirrorJarHits = AtomicInteger(0)
+            server.createContext("/primary/") { ex ->
+                val path = ex.requestURI.path
+                when {
+                    path.endsWith(".pom") -> {
+                        ex.sendResponseHeaders(200, pomBytes.size.toLong())
+                        ex.responseBody.use { it.write(pomBytes) }
+                    }
+                    path.endsWith(".jar") -> {
+                        if (primaryJarHits.incrementAndGet() == 1) {
+                            val rateBody = "429 Too Many Requests ".repeat(150).encodeToByteArray()
+                            ex.sendResponseHeaders(429, rateBody.size.toLong())
+                            ex.responseBody.use { it.write(rateBody) }
+                        } else {
+                            ex.sendResponseHeaders(200, jarBytes.size.toLong())
+                            ex.responseBody.use { it.write(jarBytes) }
+                        }
+                    }
+                    else -> {
+                        ex.sendResponseHeaders(404, -1)
+                        ex.close()
+                    }
+                }
+            }
+            server.createContext("/mirror/") { ex ->
+                if (ex.requestURI.path.endsWith(".jar")) {
+                    mirrorJarHits.incrementAndGet()
+                }
+                val notFound = "Not Found".encodeToByteArray()
+                ex.sendResponseHeaders(404, notFound.size.toLong())
+                ex.responseBody.use { it.write(notFound) }
+            }
+            server.start()
+
+            val primaryPrefix = "http://127.0.0.1:${server.address.port}/primary/"
+            val mirrorPrefix = "http://127.0.0.1:${server.address.port}/mirror/"
+            val manifest =
+                ManifestLoader.parseString(
+                    """
+                    {
+                      "name": "mirror-404-test",
+                      "package": "com.example.mirror404",
+                      "repositories": ["${primaryPrefix.removeSuffix("/")}"],
+                      "dependencies": {
+                        "com.example:fresh": "1.0.0"
+                      }
+                    }
+                    """
+                        .trimIndent(),
+                    ManifestFormat.Jsonc,
+                )
+
+            val resolver =
+                MavenResolver(cacheDir = cache).apply {
+                    retryDelays = listOf(Duration.ofMillis(10))
+                    rateLimitDelays = listOf(Duration.ofMillis(10))
+                    mavenCentralPrefixForTest = primaryPrefix
+                    googleMirrorPrefixForTest = mirrorPrefix
+                }
+            val graph = resolver.resolve(proj, manifest, ResolutionQuery.AndroidTest)
+            val art = graph.artifacts.single { it.ga == "com.example:fresh" }
+            assertEquals(1, mirrorJarHits.get(), "Expected one mirror attempt after primary 429")
+            assertEquals(2, primaryJarHits.get(), "Expected fallback to primary after mirror 404")
+            assertEquals(expectedSha, art.sha256)
+            assertContentEquals(jarBytes, art.localFile.readBytes())
+        } finally {
+            server.stop(0)
             root.deleteRecursively()
         }
     }

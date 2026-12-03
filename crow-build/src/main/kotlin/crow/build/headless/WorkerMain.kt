@@ -646,7 +646,13 @@ public class PreviewWorkerSuite {
                     Class.forName("androidx.test.core.app.ApplicationProvider", true, loader)
                 providerClass.getMethod("getApplicationContext").invoke(null)
             } catch (_: Throwable) {
-                null
+                try {
+                    val envClass =
+                        Class.forName("org.robolectric.RuntimeEnvironment", true, loader)
+                    envClass.getMethod("getApplication").invoke(null)
+                } catch (_: Throwable) {
+                    null
+                }
             }
         val inputs: Array<Any> =
             if (appContext != null) arrayOf(processHost, appContext) else arrayOf(processHost)

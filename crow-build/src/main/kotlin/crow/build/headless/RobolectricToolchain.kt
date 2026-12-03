@@ -2,6 +2,7 @@ package crow.build.headless
 
 import crow.build.android.BuildCancellation
 import crow.build.android.BuildCancelledException
+import crow.codegen.CrowVersion
 import crow.build.resolve.CrowLock
 import crow.build.resolve.DependencyResolutionException
 import crow.build.resolve.MavenResolver
@@ -258,7 +259,7 @@ public object RobolectricToolchain {
             val actualSha = digest.digest().joinToString("") { "%02x".format(it) }
             if (!actualSha.equals(expectedSha256, ignoreCase = true)) {
                 throw DependencyResolutionException(
-                    "Checksum mismatch for downloaded $JAR_NAME from $url: expected $expectedSha256, actual $actualSha"
+                    "Checksum mismatch for downloaded $JAR_NAME from $activeUrl: expected $expectedSha256, actual $actualSha"
                 )
             }
             moveAtomically(tmp, targetJar)
@@ -282,7 +283,7 @@ public object RobolectricToolchain {
             HttpRequest.newBuilder(URI.create(url))
                 .GET()
                 .timeout(Duration.ofSeconds(60))
-                .header("User-Agent", "crow-build/0.1")
+                .header("User-Agent", "crow-build/${CrowVersion.CURRENT}")
                 .build()
         return try {
             httpClient.send(req, HttpResponse.BodyHandlers.ofInputStream())

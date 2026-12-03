@@ -37,7 +37,7 @@ import java.util.Base64
  * First-class Model Context Protocol (MCP) stdio server (`crow mcp`, `ROADMAP.md` Phase 2).
  *
  * Speaks standard JSON-RPC 2.0 over newline-delimited stdin/stdout with zero external dependencies
- * and exposes 9 native Crow engineering tools to coding agents (Antigravity, Cursor, Claude Code,
+ * and exposes 10 native Crow engineering tools to coding agents (Antigravity, Cursor, Claude Code,
  * Codex):
  * - `crow_build`: zero-Gradle Android APK build (debug or release + R8 `--minify`)
  * - `crow_test`: zero-Gradle JVM & headless Robolectric test runner with optional filter

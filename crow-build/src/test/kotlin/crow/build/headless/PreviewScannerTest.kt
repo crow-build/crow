@@ -63,6 +63,16 @@ class PreviewScannerTest {
             listOf("home.CardAKt.CardPreview", "home.CardBKt.CardPreview"),
             PreviewScanner.assignOutputStems(samePackageCollision).map { it.second },
         )
+
+        val sameLastSegmentAndClassCollision =
+            listOf(
+                preview("com.alpha.ui.AppKt", "CardPreview", ""),
+                preview("com.beta.ui.AppKt", "CardPreview", ""),
+            )
+        assertEquals(
+            listOf("com.alpha.ui.AppKt.CardPreview", "com.beta.ui.AppKt.CardPreview"),
+            PreviewScanner.assignOutputStems(sameLastSegmentAndClassCollision).map { it.second },
+        )
     }
 
     @Test

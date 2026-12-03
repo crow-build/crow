@@ -206,7 +206,7 @@ public object HeadlessWorker {
                 )
             }
         val finalError =
-            if (!ok && errorMessage.isNullOrBlank()) {
+            if (!ok && errorMessage.isNullOrBlank() && items.none { !it.ok }) {
                 formatWorkerCrash("Headless preview worker", exec.exitCode, exec.output)
             } else {
                 errorMessage

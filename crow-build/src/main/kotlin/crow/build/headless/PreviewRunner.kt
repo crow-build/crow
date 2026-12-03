@@ -385,7 +385,13 @@ public class PreviewRunner(private val k2Compiler: K2BuildCompiler = K2BuildComp
                     errorMessage = formatCompileError(scan.diagnostics),
                 )
             }
+            val allWithStems = PreviewScanner.assignOutputStems(scan.previews)
             val matched = PreviewScanner.filter(scan.previews, options.filter)
+            val matchedSet =
+                java.util.IdentityHashMap<DiscoveredPreview, Boolean>().apply {
+                    for (p in matched) put(p, true)
+                }
+            val withStems = allWithStems.filter { (p, _) -> p in matchedSet }
             finishStep(
                 "Found ${matched.size} ${plural(matched.size, "preview", "previews")}",
                 percent = 72,
@@ -443,7 +449,6 @@ public class PreviewRunner(private val k2Compiler: K2BuildCompiler = K2BuildComp
             finishStep("Android 14 headless runtime ready", percent = 82)
 
             resolvedOutDir.mkdirs()
-            val withStems = PreviewScanner.assignOutputStems(matched)
             val workerTargets =
                 withStems.map { (preview, stem) ->
                     WorkerPreviewTarget(
