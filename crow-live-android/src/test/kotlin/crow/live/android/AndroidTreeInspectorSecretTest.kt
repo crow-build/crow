@@ -75,5 +75,24 @@ class AndroidTreeInspectorSecretTest {
             )
         assertTrue(plainRes.getBoolean("ok"))
         assertEquals("Hello world", plainRes.getString("text"))
+
+        // Substring oracle check: crow_act MUST NOT match password or masked field text!
+        val probePass =
+            JSONObject(
+                AndroidTreeInspector.performActionJson(
+                    root,
+                    """{"action":"tap","text":"top-secret"}""",
+                )
+            )
+        assertFalse("crow_act must not match password field text", probePass.getBoolean("ok"))
+
+        val probeMasked =
+            JSONObject(
+                AndroidTreeInspector.performActionJson(
+                    root,
+                    """{"action":"tap","text":"sk-secret"}""",
+                )
+            )
+        assertFalse("crow_act must not match masked field text", probeMasked.getBoolean("ok"))
     }
 }

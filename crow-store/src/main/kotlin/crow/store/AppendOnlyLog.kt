@@ -483,9 +483,14 @@ public class FileAppendOnlyLog(
         channel.force(true)
         channel.close()
         raf.close()
-        writeFreshFileAtomically(file, baseSeq = newBase, records = entries)
-        raf = RandomAccessFile(file, "rw")
-        channel = raf.channel
+        try {
+            writeFreshFileAtomically(file, baseSeq = newBase, records = entries)
+        } finally {
+            // Reopen the backing file (whether the old file remained intact or the atomic swap
+            // succeeded) so the log never stays closed with `closed == false`.
+            raf = RandomAccessFile(file, "rw")
+            channel = raf.channel
+        }
         baseSequence = newBase
         lastSeq = newLastSeq
         index.clear()

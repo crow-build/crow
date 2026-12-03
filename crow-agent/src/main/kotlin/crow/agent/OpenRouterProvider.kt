@@ -10,6 +10,7 @@ import java.net.HttpURLConnection
 import java.net.URI
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
@@ -53,6 +54,16 @@ public class OpenRouterProvider(
             }
             val requestBody = buildRequestJson(request, stream = true)
             var connection: HttpURLConnection? = null
+            val cancelHook =
+                currentCoroutineContext()[Job]?.invokeOnCompletion { cause ->
+                    if (cause != null) {
+                        try {
+                            connection?.disconnect()
+                        } catch (_: Throwable) {
+                            // Best-effort socket interrupt on cancellation.
+                        }
+                    }
+                }
             try {
                 connection =
                     (URI(endpoint).toURL().openConnection() as HttpURLConnection).apply {
@@ -94,11 +105,14 @@ public class OpenRouterProvider(
                 connection?.disconnect()
                 throw ce
             } catch (mpe: ModelProviderException) {
-                throw mpe
+                val safeMsg = VaultPlaceholders.redactSecrets(mpe.message ?: "Provider error", listOf(apiKey))
+                if (safeMsg == mpe.message) throw mpe
+                throw ModelProviderException(safeMsg, httpStatus = mpe.httpStatus, cause = mpe.cause)
             } catch (io: IOException) {
                 val safe = VaultPlaceholders.redactSecrets(io.message ?: "Network error", listOf(apiKey))
                 throw ModelProviderException("OpenRouter network error: $safe", cause = io)
             } finally {
+                cancelHook?.dispose()
                 connection?.disconnect()
             }
         }

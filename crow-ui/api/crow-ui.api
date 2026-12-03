@@ -3843,6 +3843,7 @@ public class crow/ui/node/LNode : crow/signals/IntBindable {
 	public final fun isDormant ()Z
 	public final fun isEnabled ()Z
 	public final fun isHidden ()Z
+	public final fun isInHiddenSubtree ()Z
 	public final fun isInSecretSubtree ()Z
 	public final fun isInert ()Z
 	public final fun isUnplaced ()Z

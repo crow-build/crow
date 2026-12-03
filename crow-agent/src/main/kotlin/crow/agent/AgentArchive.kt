@@ -72,8 +72,11 @@ public object AgentArchive {
                 .toList()
 
         for (file in collected) {
-            val rel =
-                rootPath.relativize(file.canonicalFile.toPath()).toString().replace('\\', '/')
+            val canonicalFile = file.canonicalFile.toPath()
+            require(canonicalFile.startsWith(rootPath)) {
+                "Refusing to export symlink outside sourceDir: '${file.path}'"
+            }
+            val rel = rootPath.relativize(canonicalFile).toString().replace('\\', '/')
             if (isExcluded(rel, excludeRelativePaths)) continue
             val bytes = file.readBytes()
             if (forbiddenSecretValues.isNotEmpty()) {
@@ -158,6 +161,7 @@ public object AgentArchive {
             require(entryCount == manifest.files.size) {
                 "Archive entry count ($entryCount) does not match manifest (${manifest.files.size})"
             }
+            var totalBytes = 0L
             repeat(entryCount) {
                 val pathLen = input.readInt()
                 require(pathLen in 1..4096) { "Invalid archive entry path length: $pathLen" }
@@ -165,9 +169,16 @@ public object AgentArchive {
                 input.readFully(pathBytes)
                 val relPath = pathBytes.toString(Charsets.UTF_8)
                 validateSafeRelativePath(relPath)
+                require(relPath !in extracted) {
+                    "Duplicate archive entry '$relPath'"
+                }
 
                 val dataLen = input.readInt()
-                require(dataLen in 0..64 * 1024 * 1024) { "Invalid archive entry size: $dataLen" }
+                require(dataLen in 0..MAX_ENTRY_BYTES) { "Invalid archive entry size: $dataLen" }
+                totalBytes += dataLen.toLong()
+                require(totalBytes <= MAX_TOTAL_ARCHIVE_BYTES) {
+                    "Archive exceeds maximum total size ($MAX_TOTAL_ARCHIVE_BYTES bytes)"
+                }
                 val data = ByteArray(dataLen)
                 input.readFully(data)
 
@@ -181,6 +192,9 @@ public object AgentArchive {
                     )
                 }
                 extracted[relPath] = data
+            }
+            require(extracted.size == manifest.files.size) {
+                "Archive is missing declared entries (${extracted.size} != ${manifest.files.size})"
             }
         }
 
@@ -198,6 +212,8 @@ public object AgentArchive {
     }
 
     private val DEFAULT_EXCLUDED_PATHS = setOf("vault", "secrets", "keys", ".secrets")
+    private const val MAX_ENTRY_BYTES = 64 * 1024 * 1024
+    private const val MAX_TOTAL_ARCHIVE_BYTES = 128L * 1024 * 1024
 
     private fun isExcluded(relPath: String, excluded: Set<String>): Boolean {
         val segments = relPath.split('/')

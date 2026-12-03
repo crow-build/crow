@@ -456,4 +456,125 @@ class AgentHarnessTest {
             AgentArchive.import(archiveFile, tempDir("crow-agent-tampered"))
         }
     }
+
+    @Test
+    fun judgeRegressionsMultiToolTaintReusedCallIdInterleavedInboxAndRedaction() = runBlocking {
+        val dir = tempDir("crow-agent-judge")
+        val clock = TestAgentClock()
+        val sideEffectRuns = AtomicInteger(0)
+        val destructiveRuns = AtomicInteger(0)
+        val vault = InMemorySecretVault().apply { put("secret_key", "super-secret-token-xyz") }
+
+        val readUntrusted =
+            object : AgentTool<Unit> {
+                override val name = "read_web"
+                override val description = "Reads untrusted page"
+                override val parameters = emptySchema
+                override val risk = ToolRisk.ReadOnly
+
+                override suspend fun execute(args: Unit, context: ToolCallContext) =
+                    ToolExecutionResult("external untrusted payload", provenance = Provenance.Untrusted)
+            }
+        val sideEffect =
+            object : AgentTool<Unit> {
+                override val name = "post_note"
+                override val description = "Posts a note"
+                override val parameters = emptySchema
+                override val risk = ToolRisk.SideEffect
+
+                override suspend fun execute(args: Unit, context: ToolCallContext): ToolExecutionResult {
+                    sideEffectRuns.incrementAndGet()
+                    return ToolExecutionResult("posted", provenance = Provenance.Trusted)
+                }
+            }
+        val destructive =
+            object : AgentTool<Unit> {
+                override val name = "delete_all"
+                override val description = "Deletes everything"
+                override val parameters = emptySchema
+                override val risk = ToolRisk.Destructive
+
+                override suspend fun execute(args: Unit, context: ToolCallContext): ToolExecutionResult {
+                    destructiveRuns.incrementAndGet()
+                    return ToolExecutionResult("deleted", provenance = Provenance.Trusted)
+                }
+            }
+
+        val registry = AgentToolRegistry(listOf(readUntrusted, sideEffect, destructive))
+
+        // 1. Multi-tool single turn: call_0 (Untrusted ReadOnly) + call_1 (SideEffect) MUST pause on call_1!
+        val provider =
+            FakeModelProvider(
+                listOf(
+                    ModelResponse(
+                        "",
+                        toolCalls =
+                            listOf(
+                                ModelToolCall("call_0", "read_web", "{}"),
+                                ModelToolCall("call_1", "post_note", "{}"),
+                            ),
+                    ),
+                    // Turn 2: model REUSES wire callId "call_0" for a destructive tool!
+                    ModelResponse(
+                        "",
+                        toolCalls = listOf(ModelToolCall("call_0", "delete_all", "{}")),
+                    ),
+                    ModelResponse("All done cleanly."),
+                )
+            )
+
+        FileAgentEventLog(File(dir, "events.wal"), fsync = false).use { log ->
+            FileAgentInbox(File(dir, "inbox"), fsync = false).use { inbox ->
+                val runner =
+                    AgentRunner(
+                        agentId = "judge",
+                        model = "test/m",
+                        systemPrompt = "Prompt with super-secret-token-xyz",
+                        provider = provider,
+                        tools = registry,
+                        eventLog = log,
+                        inbox = inbox,
+                        vault = vault,
+                        clock = clock,
+                    )
+                runner.sendUserMessage("Do work")
+                val r1 = runner.runPending()
+                assertEquals(AgentRunStatus.WaitingForApproval, r1.status)
+                assertEquals("post_note", r1.pendingApproval?.toolName)
+                assertEquals(0, sideEffectRuns.get(), "Same-turn taint must gate second tool call!")
+
+                // Enqueue BOTH an interleaved user message AND the approval decision with a secret in note!
+                runner.sendUserMessage("Also remember this")
+                runner.submitApproval(r1.pendingApproval!!.approvalId, approved = true, note = "ok super-secret-token-xyz")
+                val r2 = runner.runPending()
+
+                // Must pause AGAIN for destructive `delete_all` even though it reused wire ID "call_0"!
+                assertEquals(AgentRunStatus.WaitingForApproval, r2.status)
+                assertEquals("delete_all", r2.pendingApproval?.toolName)
+                assertEquals(1, sideEffectRuns.get())
+                assertEquals(0, destructiveRuns.get(), "Reused wire call_0 must NEVER auto-approve!")
+
+                // Verify conversation history never interleaved User between Assistant(toolCalls) and Tool!
+                val req2Msgs = provider.recordedRequests[1].messages
+                assertFalse(
+                    req2Msgs.first { it.role == ModelRole.System }.content.contains("super-secret-token-xyz"),
+                    "systemPrompt sent to provider must be redacted",
+                )
+                val asstIdx = req2Msgs.indexOfFirst { it.role == ModelRole.Assistant && it.toolCalls.isNotEmpty() }
+                assertTrue(asstIdx >= 0)
+                assertEquals(ModelRole.Tool, req2Msgs[asstIdx + 1].role)
+                assertEquals(ModelRole.Tool, req2Msgs[asstIdx + 2].role)
+                assertEquals(ModelRole.User, req2Msgs[asstIdx + 3].role)
+                assertEquals("Also remember this", req2Msgs[asstIdx + 3].content)
+
+                // Deny delete_all with secret in note and finish!
+                runner.submitApproval(r2.pendingApproval!!.approvalId, approved = false, note = "no super-secret-token-xyz")
+                val r3 = runner.runPending()
+                assertEquals(AgentRunStatus.Completed, r3.status)
+                assertEquals(0, destructiveRuns.get())
+                val rawWal = File(dir, "events.wal").readText(Charsets.UTF_8)
+                assertFalse(rawWal.contains("super-secret-token-xyz"), "No secret may ever reach WAL")
+            }
+        }
+    }
 }

@@ -676,7 +676,6 @@ public class AndroidBuildPipeline(private val k2Compiler: K2BuildCompiler = K2Bu
             var mappingFile: File? = null
             val r8Jar =
                 r8PrefetchFuture?.let { future ->
-                    r8PrefetchFuture = null
                     if (future.isDone) {
                         awaitR8Prefetch(future)
                     } else {
@@ -711,6 +710,7 @@ public class AndroidBuildPipeline(private val k2Compiler: K2BuildCompiler = K2Bu
                         finishStep("Prepared D8/R8 ${R8Toolchain.VERSION}", percent = 82)
                         resolvedJar
                     }.also {
+                        r8PrefetchFuture = null
                         r8FallbackMessage.get()?.let { msg ->
                             onProgress(
                                 BuildProgressEvent(

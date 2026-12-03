@@ -237,13 +237,15 @@ public class AgentBridge internal constructor(
 
     private suspend fun executeStep(index: Int, step: AgentStep): StepOutcome {
         // 0. Validate arguments before any mutation or policy call.
+        // Redact SetText in pre-resolution audit records since we cannot yet prove the target isn't secret.
+        val preResolutionSecret = step.action is AgentAction.SetText
         validateStepArguments(step)?.let { err ->
-            return failStep(index, step, null, null, null, approved = false, isSecret = false, before = emptyMap(), error = err)
+            return failStep(index, step, null, null, null, approved = false, isSecret = preResolutionSecret, before = emptyMap(), error = err)
         }
 
         // 1. Window-state & splash gating (pointer check runs after target resolution so direct touches name the target).
         checkWindowReady(targetNodeId = null, targetLabel = null, checkPointers = step.action is AgentAction.Back)?.let { err ->
-            return failStep(index, step, null, null, null, approved = false, isSecret = false, before = emptyMap(), error = err)
+            return failStep(index, step, null, null, null, approved = false, isSecret = preResolutionSecret, before = emptyMap(), error = err)
         }
 
         val screenBefore = captureAndRecord()
@@ -270,14 +272,25 @@ public class AgentBridge internal constructor(
         // 3. Target resolution over redacted view.
         val resolved = AgentResolver.resolve(step.target, screenBefore, tombstones)
         if (resolved is AgentResolver.Resolution.Failed) {
-            return failStep(index, step, null, null, null, approved = false, isSecret = false, before = emptyMap(), error = resolved.message)
+            return failStep(index, step, null, null, null, approved = false, isSecret = preResolutionSecret, before = emptyMap(), error = resolved.message)
         }
         var targetRecord = (resolved as AgentResolver.Resolution.Found).record
 
-        // For Press(item != null), resolve the child item inside the container BEFORE policy so
-        // the child's own `agentConfirm` mark and ref are what `allow` sees!
-        if (action is AgentAction.Press && action.item != null) {
-            val childRes = AgentResolver.resolveChildItem(targetRecord, action.item, screenBefore)
+        // For Press(item != null) and non-Pager Select(item), resolve the child item inside the
+        // container BEFORE policy so the child's own `agentConfirm`, `secret`, `disabled`, and
+        // touch state govern `allow` and audit!
+        var selectParentKind: AgentKind? = null
+        val childItemQuery: String? =
+            when {
+                action is AgentAction.Press && action.item != null -> action.item
+                action is AgentAction.Select && targetRecord.component.kind != AgentKind.Pager -> {
+                    selectParentKind = targetRecord.component.kind
+                    action.item
+                }
+                else -> null
+            }
+        if (childItemQuery != null) {
+            val childRes = AgentResolver.resolveChildItem(targetRecord, childItemQuery, screenBefore)
             if (childRes is AgentResolver.Resolution.Failed) {
                 return failStep(
                     index,
@@ -286,7 +299,7 @@ public class AgentBridge internal constructor(
                     targetRecord.component.label,
                     targetRecord.component.confirm,
                     approved = false,
-                    isSecret = targetRecord.component.secret,
+                    isSecret = targetRecord.component.secret || preResolutionSecret,
                     before = extractStateMap(targetRecord.component),
                     error = childRes.message,
                 )
@@ -362,7 +375,7 @@ public class AgentBridge internal constructor(
 
         // 8. Dispatch action & verify read-back.
         val screenForAction = captureAndRecord()
-        return dispatchAndReadBack(index, step, targetRecord, screenForAction, beforeState)
+        return dispatchAndReadBack(index, step, targetRecord, screenForAction, beforeState, selectParentKind)
     }
 
     private suspend fun runPolicyGate(request: AgentStepRequest, targetRef: String?): String? {
@@ -382,9 +395,9 @@ public class AgentBridge internal constructor(
         val approved =
             try {
                 allowFn(request)
-            } catch (ce: CancellationException) {
+            } catch (t: Throwable) {
                 tracker.close()
-                throw ce
+                throw t
             }
         if (!approved) {
             tracker.close()
@@ -404,6 +417,7 @@ public class AgentBridge internal constructor(
         targetRecord: ComponentRecord,
         screenBefore: ResolvedScreen,
         beforeState: Map<AgentKey, AgentValue>,
+        selectParentKind: AgentKind?,
     ): StepOutcome {
         val comp = targetRecord.component
         val node = targetRecord.rawNode
@@ -604,30 +618,23 @@ public class AgentBridge internal constructor(
                         )
                     }
                 } else {
-                    val childRes = AgentResolver.resolveChildItem(targetRecord, action.item, screenBefore)
-                    if (childRes is AgentResolver.Resolution.Failed) {
-                        return finishFail(childRes.message)
-                    }
-                    val itemRec = (childRes as AgentResolver.Resolution.Found).record
-                    if (itemRec.component.disabled) {
-                        return finishFail("${describe(itemRec.component)} is disabled")
-                    }
-                    val alreadySelected =
-                        itemRec.component.selected == true || itemRec.component.checked == true
+                    // Non-Pager Select already resolved `targetRecord` to the child item in Step 3
+                    // so policy gating, confirm marks, and disabled checks ran against the item.
+                    val alreadySelected = comp.selected == true || comp.checked == true
                     if (alreadySelected) {
                         return finishOk()
                     }
                     val res = runAndSettle {
-                        window.perform(itemRec.rawNode.id, SemanticAction.Click)
+                        window.perform(node.id, SemanticAction.Click)
                     }
                     if (!res.performed) {
                         return finishFail("select(\"${action.item}\") on ${describe(comp)} failed")
                     }
                     // For menus, clicking an item normally dismisses the menu; for tabs/radios, verify selected/checked.
-                    if (comp.kind == AgentKind.Menu) {
+                    if (selectParentKind == AgentKind.Menu) {
                         finishOk()
                     } else {
-                        val afterItem = captureAndRecord().byRef[itemRec.component.ref]?.component
+                        val afterItem = captureAndRecord().byRef[comp.ref]?.component
                         if (afterItem != null && (afterItem.selected == true || afterItem.checked == true)) {
                             finishOk()
                         } else {
@@ -784,6 +791,8 @@ public class AgentBridge internal constructor(
             comp.secret &&
                 (action.key == AgentKey.Value ||
                     action.key == AgentKey.Checked ||
+                    action.key == AgentKey.Selected ||
+                    action.key == AgentKey.Expanded ||
                     action.key == AgentKey.Error)
         ) {
             return "Can't inspect a secret (${describe(comp)})"

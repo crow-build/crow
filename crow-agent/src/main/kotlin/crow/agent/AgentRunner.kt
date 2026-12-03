@@ -2,6 +2,7 @@ package crow.agent
 
 import crow.signals.Read
 import crow.signals.externalSignal
+import java.util.concurrent.atomic.AtomicLong
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -79,7 +80,7 @@ public data class AgentReplayState(
     val pendingApproval: PendingApproval?,
     /** Tool calls requested in the active run whose [AgentEvent.ToolResult] has not yet landed. */
     val pendingToolCalls: List<AgentEvent.ToolCallRequested>,
-    /** Map of `callId -> approved` for resolved approvals. */
+    /** Map of turn-scoped call key (`"<turnSeq>:<callId>"`) to resolved approval. */
     val resolvedApprovals: Map<String, AgentEvent.ApprovalResolved>,
     /** Every [PrivacyReceipt] recorded in the log in chronological order. */
     val receipts: List<PrivacyReceipt>,
@@ -89,11 +90,16 @@ public data class AgentReplayState(
     val lastError: String?,
     /** Set of already-absorbed message/note IDs for idempotent inbox deduplication. */
     val absorbedEventIds: Set<String>,
-    /** Set of already-completed tool call IDs so resumed runs never execute a tool twice. */
+    /** Set of already-completed turn-scoped tool call keys (`"<turnSeq>:<callId>"`). */
     val completedToolCallIds: Set<String>,
     /** Number of runs started so far (used to derive deterministic run IDs). */
     val runCount: Int,
-)
+    /** Sequence number of the latest [AgentEvent.AssistantMessage] turn, or `0L` if none. */
+    val currentTurnSeq: Long = 0L,
+) {
+    /** Returns the turn-scoped key identifying [callId] within [currentTurnSeq]. */
+    public fun turnCallKey(callId: String): String = "$currentTurnSeq:$callId"
+}
 
 /**
  * Deterministic event-log replayer (`RAVEN.md` §2).
@@ -108,20 +114,30 @@ public object AgentReplay {
     /** Replays an ordered list of [entries] into an [AgentReplayState]. */
     public fun replay(entries: List<AgentEventEntry>): AgentReplayState {
         val messages = ArrayList<ModelMessage>()
+        val deferredUserMessages = ArrayList<ModelMessage>()
         val receipts = ArrayList<PrivacyReceipt>()
         val absorbedIds = LinkedHashSet<String>()
         val requestedCalls = LinkedHashMap<String, AgentEvent.ToolCallRequested>()
-        val completedCallIds = LinkedHashSet<String>()
+        val completedCallKeys = LinkedHashSet<String>()
         val pendingApprovals = LinkedHashMap<String, PendingApproval>()
-        val resolvedByCallId = LinkedHashMap<String, AgentEvent.ApprovalResolved>()
+        val approvalTurnSeq = LinkedHashMap<String, Long>()
+        val resolvedByCallKey = LinkedHashMap<String, AgentEvent.ApprovalResolved>()
         val resolvedApprovalIds = LinkedHashSet<String>()
 
         var activeRunId: String? = null
+        var currentTurnSeq = 0L
         var status = AgentRunStatus.Idle
         var tainted = false
         var lastFinalText: String? = null
         var lastError: String? = null
         var runCount = 0
+
+        fun flushDeferredIfReady() {
+            if (requestedCalls.isEmpty() && deferredUserMessages.isNotEmpty()) {
+                messages.addAll(deferredUserMessages)
+                deferredUserMessages.clear()
+            }
+        }
 
         for (entry in entries) {
             when (val e = entry.event) {
@@ -133,14 +149,20 @@ public object AgentReplay {
                 is AgentEvent.UserMessage -> {
                     absorbedIds += e.id
                     if (e.provenance == Provenance.Untrusted) tainted = true
-                    messages += ModelMessage(role = ModelRole.User, content = e.text)
+                    val msg = ModelMessage(role = ModelRole.User, content = e.text)
+                    // Never interleave a user message between an Assistant(toolCalls) turn and its
+                    // pending Tool results; buffer it until the turn's tool calls finish.
+                    if (requestedCalls.isNotEmpty()) deferredUserMessages += msg else messages += msg
                 }
                 is AgentEvent.SystemNote -> {
                     absorbedIds += e.id
                     if (e.provenance == Provenance.Untrusted) tainted = true
-                    messages += ModelMessage(role = ModelRole.User, content = e.text)
+                    val msg = ModelMessage(role = ModelRole.User, content = e.text)
+                    if (requestedCalls.isNotEmpty()) deferredUserMessages += msg else messages += msg
                 }
                 is AgentEvent.AssistantMessage -> {
+                    flushDeferredIfReady()
+                    currentTurnSeq = entry.seq
                     messages +=
                         ModelMessage(
                             role = ModelRole.Assistant,
@@ -150,8 +172,9 @@ public object AgentReplay {
                     // Ensure tool calls declared on AssistantMessage are tracked even if a crash
                     // occurred before individual ToolCallRequested events were appended.
                     for (tc in e.toolCalls) {
-                        if (tc.id !in completedCallIds && tc.id !in requestedCalls) {
-                            requestedCalls[tc.id] =
+                        val key = "$currentTurnSeq:${tc.id}"
+                        if (key !in completedCallKeys && key !in requestedCalls) {
+                            requestedCalls[key] =
                                 AgentEvent.ToolCallRequested(
                                     runId = e.runId,
                                     callId = tc.id,
@@ -164,11 +187,13 @@ public object AgentReplay {
                     }
                 }
                 is AgentEvent.ToolCallRequested -> {
-                    if (e.callId !in completedCallIds) {
-                        requestedCalls[e.callId] = e
+                    val key = "$currentTurnSeq:${e.callId}"
+                    if (key !in completedCallKeys) {
+                        requestedCalls[key] = e
                     }
                 }
                 is AgentEvent.ApprovalRequested -> {
+                    approvalTurnSeq[e.approvalId] = currentTurnSeq
                     if (e.approvalId !in resolvedApprovalIds) {
                         pendingApprovals[e.approvalId] =
                             PendingApproval(
@@ -185,11 +210,13 @@ public object AgentReplay {
                 is AgentEvent.ApprovalResolved -> {
                     resolvedApprovalIds += e.approvalId
                     pendingApprovals.remove(e.approvalId)
-                    resolvedByCallId[e.callId] = e
+                    val turnSeq = approvalTurnSeq[e.approvalId] ?: currentTurnSeq
+                    resolvedByCallKey["$turnSeq:${e.callId}"] = e
                 }
                 is AgentEvent.ToolResult -> {
-                    completedCallIds += e.callId
-                    requestedCalls.remove(e.callId)
+                    val key = "$currentTurnSeq:${e.callId}"
+                    completedCallKeys += key
+                    requestedCalls.remove(key)
                     if (e.provenance == Provenance.Untrusted) tainted = true
                     messages +=
                         ModelMessage(
@@ -198,6 +225,7 @@ public object AgentReplay {
                             toolCallId = e.callId,
                             toolName = e.toolName,
                         )
+                    flushDeferredIfReady()
                 }
                 is AgentEvent.PrivacyReceiptRecorded -> {
                     receipts += e.receipt
@@ -211,14 +239,23 @@ public object AgentReplay {
                     activeRunId = null
                     status = AgentRunStatus.Completed
                     lastFinalText = e.finalText
+                    requestedCalls.clear()
+                    pendingApprovals.clear()
+                    flushDeferredIfReady()
                 }
                 is AgentEvent.RunFailed -> {
                     activeRunId = null
                     status = AgentRunStatus.Failed
                     lastError = e.message
+                    // Clear dead run's unfinished tool calls and approvals so later runs never
+                    // resurrect stale work from a failed run.
+                    requestedCalls.clear()
+                    pendingApprovals.clear()
+                    flushDeferredIfReady()
                 }
             }
         }
+        flushDeferredIfReady()
 
         val currentPendingApproval = pendingApprovals.values.firstOrNull()
         val effectiveStatus =
@@ -234,13 +271,14 @@ public object AgentReplay {
             tainted = tainted,
             pendingApproval = currentPendingApproval,
             pendingToolCalls = requestedCalls.values.toList(),
-            resolvedApprovals = resolvedByCallId,
+            resolvedApprovals = resolvedByCallKey,
             receipts = receipts,
             lastFinalText = lastFinalText,
             lastError = lastError,
             absorbedEventIds = absorbedIds,
-            completedToolCallIds = completedCallIds,
+            completedToolCallIds = completedCallKeys,
             runCount = runCount,
+            currentTurnSeq = currentTurnSeq,
         )
     }
 }
@@ -288,6 +326,7 @@ public class AgentRunner(
     private val maxTurnsPerRun: Int = 16,
 ) {
     private val runMutex = Mutex()
+    private val messageCounter = AtomicLong(0L)
     private val statusSignal = externalSignal(AgentReplay.replay(eventLog).status)
 
     /** Live reactive [AgentRunStatus] updated as runs start, pause, complete, or fail. */
@@ -297,7 +336,7 @@ public class AgentRunner(
     /** Enqueues a user message into [inbox] and returns its inbox sequence number. */
     public fun sendUserMessage(
         text: String,
-        id: String = "msg_${clock.nowMillis()}_${inbox.pending().size + 1}",
+        id: String = "msg_${clock.nowMillis()}_${messageCounter.incrementAndGet()}",
         provenance: Provenance = Provenance.Trusted,
     ): Long =
         inbox.enqueue(
@@ -395,15 +434,15 @@ public class AgentRunner(
                         buildMap<String, PendingApproval> {
                             state.pendingApproval?.let { put(it.approvalId, it) }
                         }
+                    val seenIds = state.absorbedEventIds.toMutableSet()
+                    val seenResolvedCallKeys = state.resolvedApprovals.keys.toMutableSet()
+                    val secretValues = vault.knownSecretValues()
                     for (entry in pendingInbox) {
                         when (val ev = entry.event) {
                             is InboxEvent.UserMessage -> {
-                                if (ev.id !in state.absorbedEventIds) {
+                                if (seenIds.add(ev.id)) {
                                     val safeText =
-                                        VaultPlaceholders.redactSecrets(
-                                            ev.text,
-                                            vault.knownSecretValues(),
-                                        )
+                                        VaultPlaceholders.redactSecrets(ev.text, secretValues)
                                     eventLog.append(
                                         AgentEvent.UserMessage(
                                             id = ev.id,
@@ -415,11 +454,11 @@ public class AgentRunner(
                                 }
                             }
                             is InboxEvent.ExternalEvent -> {
-                                if (ev.id !in state.absorbedEventIds) {
+                                if (seenIds.add(ev.id)) {
                                     val safeText =
                                         VaultPlaceholders.redactSecrets(
                                             "[${ev.source}] ${ev.text}",
-                                            vault.knownSecretValues(),
+                                            secretValues,
                                         )
                                     eventLog.append(
                                         AgentEvent.UserMessage(
@@ -433,14 +472,16 @@ public class AgentRunner(
                             }
                             is InboxEvent.TimerFired -> {
                                 val noteId = "timer:${ev.timerId}:${ev.createdAtMillis}"
-                                if (noteId !in state.absorbedEventIds) {
-                                    val body =
+                                if (seenIds.add(noteId)) {
+                                    val rawBody =
                                         if (ev.payload.isNullOrBlank()) "[Timer: ${ev.label}]"
                                         else "[Timer: ${ev.label}] ${ev.payload}"
+                                    val safeBody =
+                                        VaultPlaceholders.redactSecrets(rawBody, secretValues)
                                     eventLog.append(
                                         AgentEvent.SystemNote(
                                             id = noteId,
-                                            text = body,
+                                            text = safeBody,
                                             provenance = Provenance.Trusted,
                                             timestampMillis = ev.createdAtMillis,
                                         )
@@ -449,13 +490,16 @@ public class AgentRunner(
                             }
                             is InboxEvent.ApprovalDecision -> {
                                 val target = activeApprovalsById[ev.approvalId]
-                                if (target != null && target.callId !in state.resolvedApprovals) {
+                                val targetKey = target?.let { state.turnCallKey(it.callId) }
+                                if (target != null && targetKey != null && seenResolvedCallKeys.add(targetKey)) {
+                                    val safeNote =
+                                        ev.note?.let { VaultPlaceholders.redactSecrets(it, secretValues) }
                                     eventLog.append(
                                         AgentEvent.ApprovalResolved(
                                             approvalId = ev.approvalId,
                                             callId = target.callId,
                                             approved = ev.approved,
-                                            note = ev.note,
+                                            note = safeNote,
                                             timestampMillis = ev.createdAtMillis,
                                         )
                                     )
@@ -522,9 +566,12 @@ public class AgentRunner(
                     }
 
                     // 2c. Build redacted ModelRequest + PrivacyReceipt and call provider.
+                    val secretValues = vault.knownSecretValues()
+                    val safeSystemPrompt =
+                        VaultPlaceholders.redactSecrets(systemPrompt, secretValues)
                     val modelMessages = buildList {
-                        if (systemPrompt.isNotBlank()) {
-                            add(ModelMessage(role = ModelRole.System, content = systemPrompt))
+                        if (safeSystemPrompt.isNotBlank()) {
+                            add(ModelMessage(role = ModelRole.System, content = safeSystemPrompt))
                         }
                         addAll(state.messages)
                     }
@@ -538,7 +585,7 @@ public class AgentRunner(
                     val redactedPayload =
                         VaultPlaceholders.redactSecrets(
                             OpenRouterProvider.buildRequestJson(request, stream = true),
-                            vault.knownSecretValues(),
+                            secretValues,
                         )
                     val receipt =
                         PrivacyReceipt(
@@ -642,9 +689,12 @@ public class AgentRunner(
         runReceipts: MutableList<PrivacyReceipt>,
         turnsExecuted: Int,
     ): AgentRunResult? {
+        var runTainted = state.tainted
+        val secretValues = vault.knownSecretValues()
         for (call in state.pendingToolCalls) {
             currentCoroutineContext().ensureActive()
-            if (call.callId in state.completedToolCallIds) continue
+            val callKey = state.turnCallKey(call.callId)
+            if (callKey in state.completedToolCallIds) continue
 
             val tool = tools.find(call.toolName)
             if (tool == null) {
@@ -677,16 +727,16 @@ public class AgentRunner(
                 continue
             }
 
-            val taintedNow = state.tainted || call.tainted
+            val taintedNow = runTainted || call.tainted
             val needsApproval =
                 tool.requiresApproval ||
                     tool.name in scope.alwaysAskTools ||
                     (scope.requireApprovalWhenTainted && taintedNow && tool.risk != ToolRisk.ReadOnly)
 
             if (needsApproval) {
-                val resolution = state.resolvedApprovals[call.callId]
+                val resolution = state.resolvedApprovals[callKey]
                 if (resolution == null) {
-                    val approvalId = "apr_${call.callId}"
+                    val approvalId = "apr_${runId}_t${state.currentTurnSeq}_${call.callId}"
                     val reason =
                         tool.approvalReason
                             ?: buildString {
@@ -731,13 +781,17 @@ public class AgentRunner(
                     )
                 }
                 if (!resolution.approved) {
-                    val notePart = resolution.note?.takeIf { it.isNotBlank() }?.let { ": $it" }.orEmpty()
+                    val safeNote =
+                        resolution.note
+                            ?.takeIf { it.isNotBlank() }
+                            ?.let { ": ${VaultPlaceholders.redactSecrets(it, secretValues)}" }
+                            .orEmpty()
                     eventLog.append(
                         AgentEvent.ToolResult(
                             runId = runId,
                             callId = call.callId,
                             toolName = tool.name,
-                            output = "The person denied approval for '${tool.name}'$notePart.",
+                            output = "The person denied approval for '${tool.name}'$safeNote.",
                             isError = true,
                             provenance = Provenance.Trusted,
                             timestampMillis = clock.nowMillis(),
@@ -773,6 +827,9 @@ public class AgentRunner(
                     clock = clock,
                 )
             val result = executeTyped(tool, call.argumentsJson, ctx)
+            if (result.provenance == Provenance.Untrusted) {
+                runTainted = true
+            }
             eventLog.append(
                 AgentEvent.ToolResult(
                     runId = runId,
