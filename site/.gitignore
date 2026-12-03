@@ -10,3 +10,8 @@ public/crow.svg
 public/crow-dark.svg
 public/crow-icon-*.png
 .DS_Store
+src/generated/
+public/favicon-preview.svg
+public/favicon-rc.svg
+public/crow-preview*
+public/crow-rc*

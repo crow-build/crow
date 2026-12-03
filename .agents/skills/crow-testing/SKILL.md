@@ -13,7 +13,7 @@ description: >-
 license: Apache-2.0
 metadata:
   framework: crow
-  version: "0.1.0"
+  version: "0.1.1"
 ---
 
 # Crow Headless UI Testing & Visual Verification
@@ -24,7 +24,7 @@ Crow splits JVM testing cleanly into two artifacts:
 
 ## Minimal Headless Test Template
 
-Require `testImplementation("build.crow:crow-ui-test:0.1.0")` (or `project(":crow-ui-test")` inside the Crow repo), `unitTests.isIncludeAndroidResources = true`, and `src/test/resources/robolectric.properties` with `sdk=34` and `graphicsMode=NATIVE`.
+Require `testImplementation("build.crow:crow-ui-test:0.1.1")` (or `project(":crow-ui-test")` inside the Crow repo), `unitTests.isIncludeAndroidResources = true`, and `src/test/resources/robolectric.properties` with `sdk=34` and `graphicsMode=NATIVE`.
 
 ```kotlin
 @RunWith(RobolectricTestRunner::class)

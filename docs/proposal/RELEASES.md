@@ -7,7 +7,7 @@ Status: **v2** (2026-12-01), after Gemini's review (decisions at the end). The f
 | Channel | Trigger | Maven Central | GitHub | Site | Who uses it |
 |---|---|---|---|---|---|
 | **main** | every push to `main` | nothing | CI | `preview.crow.build` (docs at the tip of `main`) | maintainers |
-| **rc** | tag `vX.Y.Z-rc.N` | nothing: libraries go to Crow's own repository `https://maven.crow.build` | pre-release, not "latest" | `preview.crow.build` | founder dogfooding (Raven on the phone), early testers: `curl -fsSL https://crow.build/install.sh \| CROW_VERSION=X.Y.Z-rc.N sh` |
+| **rc** | tag `vX.Y.Z-rc.N` | nothing: libraries go to Crow's own repository `https://maven.crow.build` | pre-release, not "latest" | `rc.crow.build` (since 2026-12-03; earlier rcs went to `preview.crow.build`) | founder dogfooding (Raven on the phone), early testers: `curl -fsSL https://rc.crow.build/install.sh \| CROW_VERSION=X.Y.Z-rc.N sh` |
 | **stable** | tag `vX.Y.Z` | `X.Y.Z` | release, "latest" | `crow.build` | everyone |
 
 - **The version comes from the tag.** `gradle.properties` and `Cargo.toml` hold the next version (`X.Y.Z`); the release job stamps the tag's version into one generated constant that the CLI, daemon, codegen defaults, LSP and MCP all read, so an rc and its stable release build from the same commit.
@@ -37,7 +37,7 @@ So every step before those two runs for real at least once in a dry run and an r
 5. **Stranger test against the exact release files:** the CLI from the draft's archives (via `install.sh` pointed at a local copy), libraries and Gradle plugins from the validated Central deployment (Central serves a `VALIDATED` deployment as a Maven repository with the user token; a small localhost proxy in the CI job adds the `Authorization: Bearer` header, so neither `crow build` nor Gradle needs credentials support), a fresh `CROW_HOME`, no `mavenLocal`, on Linux and macOS. `crow new` → `crow build` → `crow test`, and a Gradle project applying `build.crow.app` by id.
 6. **Founder approval:** steps 2–5 use environment `release-staging` (signing and upload secrets, no reviewer); the next job runs in `release-publish` with the founder as required reviewer.
 7. **Publish** the deployment (`POST /api/v1/publisher/deployment/{id}`), then poll `repo1.maven.org` until every POM, BOM and plugin marker resolves (45 min cap; a `resume` dispatch runs steps 8–9 for an already published tag if Central is slow).
-8. **Publish the GitHub release** (undraft; pre-release for an rc), then **deploy the site**: `crow.build` for stable, `preview.crow.build` for an rc. Pushes to `main` only ever deploy `preview.crow.build`.
+8. **Publish the GitHub release** (undraft; pre-release for an rc), then **deploy the site**: `crow.build` for stable, `rc.crow.build` for an rc. Pushes to `main` only ever deploy `preview.crow.build`.
 9. **Post-release smoke:** the stranger test again, now against the public URLs only (`curl -fsSL https://crow.build/install.sh | sh`, Maven Central).
 
 If any step before 7 fails: drop the Central deployment, delete the draft, fix, re-tag. After 7: fix forward with a patch version, never reuse a version.

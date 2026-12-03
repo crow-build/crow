@@ -14,6 +14,11 @@ import path from "node:path";
 const SITE_DIR = path.resolve(import.meta.dirname, "..");
 const SCHEMA_PATH = path.join(SITE_DIR, "public", "schemas", "crow.v1.schema.json");
 const OUT_PATH = path.join(SITE_DIR, "content", "docs", "reference", "crow-jsonc.mdx");
+// The example pins the version being released (release preflight checks the docs show it).
+const CROW_VERSION = /^crow\.version=(.+)$/m
+  .exec(fs.readFileSync(path.join(SITE_DIR, "..", "gradle.properties"), "utf8"))?.[1]
+  ?.trim();
+if (!CROW_VERSION) throw new Error("gradle.properties has no crow.version");
 
 function escapeTableCell(text) {
   return String(text)
@@ -314,7 +319,7 @@ function generateMdx(schema) {
     '  "$schema": "https://crow.build/schemas/crow.v1.schema.json",',
     '  "name": "hello-crow",',
     '  "package": "com.example.hello",',
-    '  "crow": "0.1.0",',
+    `  "crow": "${CROW_VERSION}",`,
     '  "dependencies": {',
     '    "crow-ui": "bom",',
     '    "crow-material3": "bom"',
