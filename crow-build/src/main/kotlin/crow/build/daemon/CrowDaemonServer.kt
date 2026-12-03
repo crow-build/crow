@@ -1705,12 +1705,7 @@ public class CrowDaemonServer(private val config: CrowDaemonConfig = CrowDaemonC
         return ConfigNode.ObjectNode(launchEntries)
     }
 
-    /**
-     * `crow dev`: runs the app on the device (like `crow run`, so a fresh project works without a
-     * `crow run` first and the hot-reload baseline is exactly what's installed), then watches the
-     * sources and reports every reload to the terminal. It stays in the foreground until the client
-     * goes away (Ctrl-C) or another `crow dev` takes the port.
-     */
+    /** What a running `crow dev` last built from, to tell runtime config changes apart. */
     private data class DevBaseline(
         val manifest: CrowManifest,
         val devFingerprint: String,
@@ -1789,6 +1784,13 @@ public class CrowDaemonServer(private val config: CrowDaemonConfig = CrowDaemonC
             "${d.severity}: ${d.message}$loc"
         }
 
+    /**
+     * `crow dev`: runs the app on the device (like `crow run`, so a fresh project works without a
+     * `crow run` first and the hot-reload baseline is exactly what's installed), then watches the
+     * sources and reports every reload to the terminal; a runtime change to `crow.jsonc`,
+     * `crow.toml` or `crow.lock` rebuilds and restarts the app. It stays in the foreground until
+     * the client goes away (Ctrl-C) or another `crow dev` takes the port.
+     */
     private fun handleLiveDev(
         params: ConfigNode.ObjectNode,
         emitProgress: (BuildProgressEvent) -> Unit,
@@ -2141,7 +2143,8 @@ public class CrowDaemonServer(private val config: CrowDaemonConfig = CrowDaemonC
                                             // reload.
                                             val validNow = runCatching {
                                                 ManifestLoader.load(projectDir)
-                                            }.isSuccess
+                                            }
+                                                .isSuccess
                                             if (!validNow) {
                                                 val names = changedKt.joinToString { it.name }
                                                 val skipLine =
