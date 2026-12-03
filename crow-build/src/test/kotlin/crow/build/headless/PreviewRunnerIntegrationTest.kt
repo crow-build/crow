@@ -169,12 +169,17 @@ class PreviewRunnerIntegrationTest {
                     """
                         .trimIndent()
                 )
+            File(proj, "src/main/assets/preview-asset.txt").apply {
+                parentFile.mkdirs()
+                writeText("AssetFromApkAssets")
+            }
             File(proj, "src/main/kotlin/com/example/symprev/Previews.kt").apply {
                 parentFile.mkdirs()
                 writeText(
                     """
                     package com.example.symprev
 
+                    import android.content.Context
                     import crow.inject.AppGraph
                     import crow.inject.Inject
                     import crow.inject.inject
@@ -194,11 +199,12 @@ class PreviewRunnerIntegrationTest {
                     import crow.ui.padding
 
                     @Inject
-                    class GreetingRepo {
-                        fun message(): String = "Injected From PreviewGraph"
+                    class GreetingRepo(private val context: Context) {
+                        fun message(): String =
+                            "Injected:" + context.assets.open("preview-asset.txt").bufferedReader().use { it.readText().trim() }
                     }
 
-                    @AppGraph
+                    @AppGraph(inputs = [Context::class])
                     interface FakePreviewGraph
 
                     @Preview(widthDp = 80, heightDp = 80)
@@ -255,8 +261,8 @@ class PreviewRunnerIntegrationTest {
             val graphTree = File(outDir, "GraphBoundPreview__with-di.tree.txt")
             assertTrue(graphTree.isFile, "Expected $graphTree")
             assertTrue(
-                graphTree.readText().contains("Injected From PreviewGraph"),
-                "Expected @PreviewGraph binding text in tree dump:\n${graphTree.readText()}",
+                graphTree.readText().contains("Injected:AssetFromApkAssets"),
+                "Expected @PreviewGraph + AssetManager text in tree dump:\n${graphTree.readText()}",
             )
         } finally {
             root.deleteRecursively()
