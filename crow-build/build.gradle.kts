@@ -33,6 +33,10 @@ dependencies {
     implementation(libs.kotlin.compiler.embeddable)
     implementation(project(":crow-compiler"))
     implementation("org.ow2.asm:asm:9.11.1")
+    // Compile-only for WorkerMain / PreviewWorkerSuite, which only ever execute inside the forked
+    // HeadlessWorker JVM (never loaded inside crow-daemon).
+    compileOnly("junit:junit:4.13.2")
+    compileOnly("org.robolectric:robolectric:4.18.1")
 
     testImplementation(kotlin("test"))
 }
