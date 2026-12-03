@@ -5415,6 +5415,9 @@ public open class LNode(@JvmField public val kind: Int) : IntBindable {
         /** [LNode.role]: navigation link (`crow.ui.Link`); announced as a link by TalkBack. */
         public const val ROLE_LINK: Int = 9
 
+        /** [LNode.role]: container grouping [ROLE_TAB] items (tab bar / tab list). */
+        public const val ROLE_TAB_LIST: Int = 10
+
         /** [LNode.checked] value: node is not checkable. */
         public const val NOT_CHECKABLE: Int = -1
 

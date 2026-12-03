@@ -193,6 +193,7 @@ public final class crow/router/TabSpec {
 	public final fun getItem ()Lcrow/router/TabItem;
 	public final fun getName ()Ljava/lang/String;
 	public final fun getRoot ()Lcrow/router/Route;
+	public final fun getTitle ()Ljava/lang/String;
 	public final fun getWrap ()Lkotlin/jvm/functions/Function2;
 }
 

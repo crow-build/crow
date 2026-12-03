@@ -1014,3 +1014,18 @@ public interface ProcessHost {
  * (`null` inside plain/legacy `android.app.Application` hosts).
  */
 public val LocalProcessHost: Context<ProcessHost?> = contextOf(null)
+
+/**
+ * The [ProcessHost] of the enclosing `CrowApplication` or test/preview host, untracked.
+ *
+ * Call inside `@Ui` code at mount time when your screen or graph requires a [ProcessHost] without
+ * null-checking [LocalProcessHost.current]. Throws [IllegalStateException] outside a host; read
+ * [LocalProcessHost.current] directly only for optional capabilities that must degrade cleanly
+ * inside a plain Android `Application`.
+ */
+public fun processHost(): ProcessHost =
+    untrack { LocalProcessHost.current }
+        ?: throw IllegalStateException(
+            "processHost() found no ProcessHost: use @CrowApp / CrowApplication, " +
+                "or pass processHost = TestProcessHost() in tests"
+        )

@@ -323,6 +323,9 @@ public class TextState(
         select(value.length)
     }
 
+    /** Clears the text and resets the caret to `0`. */
+    public fun clear(): Unit = setText("")
+
     // --- Undo --------------------------------------------------------------------------------
 
     private class Snapshot(val text: String, val selection: TextRange)

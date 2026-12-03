@@ -1247,4 +1247,68 @@ class AccessibilityTest {
             owner.dispose()
         }
     }
+
+    @Test
+    fun tabListRoleExposesTabWidgetAndCollectionSemantics() {
+        val root = LNode(LNode.COLUMN)
+        val tabBar = LNode(LNode.ROW).apply { role = LNode.ROLE_TAB_LIST }
+        val tabs =
+            listOf("All", "Active", "Done").mapIndexed { index, label ->
+                LNode(LNode.BOX).apply {
+                    width = 80
+                    height = 48
+                    clickable(LNode.ROLE_TAB) {}
+                    selected = index == 1
+                    append(TextNode(label, style))
+                }
+            }
+        tabs.forEach { tabBar.append(it) }
+
+        val verticalRail = LNode(LNode.COLUMN).apply { role = LNode.ROLE_TAB_LIST }
+        val railTabs =
+            listOf("Inbox", "Archive").mapIndexed { index, label ->
+                LNode(LNode.BOX).apply {
+                    width = 80
+                    height = 48
+                    clickable(LNode.ROLE_TAB) {}
+                    selected = index == 0
+                    append(TextNode(label, style))
+                }
+            }
+        railTabs.forEach { verticalRail.append(it) }
+
+        root.append(tabBar)
+        root.append(verticalRail)
+
+        val provider = mount(root)
+
+        val barInfo = infoFor(provider, tabBar)!!
+        assertEquals("android.widget.TabWidget", barInfo.className)
+        val barCollection = assertNotNull(barInfo.collectionInfo)
+        assertEquals(1, barCollection.rowCount)
+        assertEquals(3, barCollection.columnCount)
+        assertEquals(
+            AccessibilityNodeInfo.CollectionInfo.SELECTION_MODE_SINGLE,
+            barCollection.selectionMode,
+        )
+
+        tabs.forEachIndexed { index, tabNode ->
+            val itemInfo = infoFor(provider, tabNode)!!
+            val itemCollection = assertNotNull(itemInfo.collectionItemInfo)
+            assertEquals(0, itemCollection.rowIndex)
+            assertEquals(index, itemCollection.columnIndex)
+            @Suppress("DEPRECATION") assertEquals(index == 1, itemCollection.isSelected)
+        }
+
+        val railInfo = infoFor(provider, verticalRail)!!
+        assertEquals("android.widget.TabWidget", railInfo.className)
+        val railCollection = assertNotNull(railInfo.collectionInfo)
+        assertEquals(2, railCollection.rowCount)
+        assertEquals(1, railCollection.columnCount)
+        railTabs.forEachIndexed { index, tabNode ->
+            val itemCollection = assertNotNull(infoFor(provider, tabNode)!!.collectionItemInfo)
+            assertEquals(index, itemCollection.rowIndex)
+            assertEquals(0, itemCollection.columnIndex)
+        }
+    }
 }

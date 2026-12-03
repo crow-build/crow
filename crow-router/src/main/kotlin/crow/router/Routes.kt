@@ -216,6 +216,13 @@ public class TabSpec(
     /** Its item (title, icon, badge), from the root page's `routeConfig`; set by [RouteTable]. */
     public var item: TabItem = TabItem()
         internal set
+
+    /**
+     * Display label for this tab: [TabItem.title] when configured in `routeConfig { tab { … } }`,
+     * or [name] otherwise.
+     */
+    public val title: String
+        get() = item.title ?: name
 }
 
 /** A `_not_found` page: shown for URLs under [prefix] that match no page. */

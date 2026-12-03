@@ -27,6 +27,7 @@ In Crow, a `@Ui` function is a **constructor for a subtree**. It runs once when 
 | Dynamic small list | `items.forEach { ... }` | `For(items, key = { it.id }) { ... }` |
 | Scrollable list | `LazyColumn { items(list, key = ...) { ... } }` | `LazyColumn(Modifier.fillMaxSize()) { items(list, key = ...) { ... } }` (or `Modifier.weight(1f)` inside a bounded `Column`) |
 | Process-scoped state | `ViewModel` + `SavedStateHandle` | `@CrowApplication` / `@AppGraph` + `StateHolder` + `saved()` |
+| Clear focus / dismiss keyboard | `LocalFocusManager.current.clearFocus()` | Capture `val focus = focusController()` at mount, then call `focus.clearFocus()` |
 
 ## Side-by-side examples
 

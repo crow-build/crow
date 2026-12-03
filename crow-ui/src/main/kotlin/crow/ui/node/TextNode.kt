@@ -33,6 +33,7 @@ import kotlin.math.min
  * @param align Horizontal paragraph alignment: [ALIGN_START], [ALIGN_CENTER], or [ALIGN_END].
  * @param lineHeightPx Explicit line height in pixels, or `<= 0f` to use natural font metrics.
  * @param letterSpacingEm Additional letter spacing in `em` units (`0f` for default).
+ * @param strikethrough Draws a strikethrough line through glyphs when `true`.
  */
 public class TextNodeStyle
 constructor(
@@ -42,12 +43,14 @@ constructor(
     internal val align: Int = ALIGN_START,
     internal val lineHeightPx: Float = 0f,
     internal val letterSpacingEm: Float = 0f,
+    internal val strikethrough: Boolean = false,
 ) {
     internal val paint: TextPaint =
         TextPaint(TextPaint.ANTI_ALIAS_FLAG).apply {
             textSize = sizePx
             this.color = color
             if (letterSpacingEm != 0f) letterSpacing = letterSpacingEm
+            if (strikethrough) isStrikeThruText = true
             if (weight != 400) {
                 typeface =
                     if (android.os.Build.VERSION.SDK_INT >= 28) {
@@ -104,7 +107,8 @@ constructor(
             weight == other.weight &&
             align == other.align &&
             lineHeightPx == other.lineHeightPx &&
-            letterSpacingEm == other.letterSpacingEm
+            letterSpacingEm == other.letterSpacingEm &&
+            strikethrough == other.strikethrough
 
     public companion object {
         /** Aligns lines to the start edge (maps to `Layout.Alignment.ALIGN_NORMAL`). */
@@ -500,6 +504,7 @@ public class TextNode constructor(text: CharSequence, style: TextNodeStyle) :
             Build.VERSION.SDK_INT >= 29 &&
                 !editable &&
                 !keepLayout &&
+                !style.strikethrough &&
                 text !is Spanned &&
                 text.indexOf('\n') < 0 &&
                 !containsRtlChars(text)
@@ -584,6 +589,7 @@ public class TextNode constructor(text: CharSequence, style: TextNodeStyle) :
             Build.VERSION.SDK_INT >= 29 &&
                 !editable &&
                 !keepLayout &&
+                !style.strikethrough &&
                 text !is Spanned &&
                 measured == null &&
                 text.isNotEmpty() &&
@@ -928,6 +934,7 @@ public class TextNode constructor(text: CharSequence, style: TextNodeStyle) :
             singleLine &&
                 !editable &&
                 !keepLayout &&
+                !style.strikethrough &&
                 text !is Spanned &&
                 Build.VERSION.SDK_INT >= 29
         ) {
