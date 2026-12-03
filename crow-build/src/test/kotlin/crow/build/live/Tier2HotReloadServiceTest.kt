@@ -105,4 +105,62 @@ class Tier2HotReloadServiceTest {
             root.deleteRecursively()
         }
     }
+
+    // From a real session: a reload moved shared constants into Palette.kt and compiled, but the
+    // app wasn't reachable, so the cache rolled back. The next reload only names the file edited
+    // after it, which can't compile against the rolled-back cache alone; the full compile it falls
+    // back to has to pick Palette.kt's change up, or crow dev stays broken until it restarts.
+    @Test
+    fun aReloadThatDidntReachTheAppIsCompiledAgainWithTheNextOne() {
+        val root = Files.createTempDirectory("crow-rolled-back-").toFile()
+        try {
+            val proj = File(root, "app").apply { mkdirs() }
+            val emptyRepo = File(root, "repo").apply { mkdirs() }
+            File(proj, "crow.jsonc")
+                .writeText(
+                    """
+                    {
+                      "name": "app",
+                      "package": "com.example.app",
+                      "repositories": ["${emptyRepo.absolutePath.replace("\\", "/")}"]
+                    }
+                    """
+                        .trimIndent()
+                )
+            val pkg = File(proj, "src/main/kotlin/com/example/app").apply { mkdirs() }
+            val palette = File(pkg, "Palette.kt").apply { writeText("package com.example.app\n") }
+            val row =
+                File(pkg, "Row.kt").apply {
+                    writeText("package com.example.app\nfun rowColor(): Int = 1\n")
+                }
+            Tier2HotReloadService().use { service ->
+                val opts =
+                    Tier2HotReloadOptions(
+                        port = 1, // nothing listens: every push fails
+                        androidSdkDir = File(root, "no-sdk"),
+                        cacheDir = File(root, "cache"),
+                        crowCompilerPluginJar = null,
+                        keepAlive = false,
+                        dexCompilerOverride = { _, outDir, _ ->
+                            File(outDir, "classes.dex").apply { writeBytes(byteArrayOf(0)) }
+                        },
+                    )
+                assertTrue(service.warmUp(proj, opts))
+
+                palette.writeText("package com.example.app\ninternal const val Ink = 7\n")
+                val unreachable = service.reload(proj, opts.copy(changedFiles = listOf(palette)))
+                assertFalse(unreachable.ok, "the push can't succeed: $unreachable")
+                assertTrue(unreachable.diagnostics.isEmpty(), "it compiled: $unreachable")
+
+                row.writeText("package com.example.app\nfun rowColor(): Int = Ink\n")
+                val next = service.reload(proj, opts.copy(changedFiles = listOf(row)))
+                assertTrue(
+                    next.diagnostics.isEmpty(),
+                    "Row.kt must compile against Palette.kt's new Ink: ${next.diagnostics}",
+                )
+            }
+        } finally {
+            root.deleteRecursively()
+        }
+    }
 }

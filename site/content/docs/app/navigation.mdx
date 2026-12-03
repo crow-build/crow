@@ -122,7 +122,7 @@ val brewDetailConfig = routeConfig<BrewDetail> {
 
 ### Mounting `RouterHost` and `Link`
 
-Construct a `Router` from the generated `Routes.table`, mount it with `RouterHost`, and capture `val router = router()` at mount time in screens (never call `router()` inside `onClick`). Use `Link(route)` from `crow.ui` for accessible link navigation (`ROLE_LINK` semantics).
+Construct a `Router` from the generated `Routes.table`, mount it with `RouterHost`, and capture `val router = router()` at mount time in screens (never call `router()` inside `onClick`). Use `Link(route)` from `crow.ui` for accessible link navigation (`Role.Link` semantics).
 
 ```kotlin
 import crow.router.NavDecision // hide

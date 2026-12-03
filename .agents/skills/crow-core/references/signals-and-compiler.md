@@ -88,3 +88,7 @@ var explicit by savedState("custom_key", 0)       // manual key (works without c
    - Triggers on mutating a reactive variable or `.value = ...` directly inside a `@Ui` body (including inside inline lambdas like `Box { count = 1 }`).
 3. **`CR1003` (`CR1003_UI_LAMBDA_IN_FIELD`)**
    - Triggers on storing a `@Ui` function type in any class property or constructor parameter (even nested inside generics like `List<@Ui () -> Unit>`). Use a `@Ui` function parameter or a non-`@Ui` model/sealed class dispatched inside a `@Ui` `when`.
+4. **`CR1004` (`CR1004_RETURN_IN_REACTIVE_BRANCH`)** (reported by the IR lowering)
+   - Triggers on a `return` (or `return@label` from a `@Ui` lambda) in the middle of a branch whose condition is reactive, such as inside a `for` loop.
+   - Not triggered by guard clauses: `if (cond) { ...; return }` (also nested, also `when` branches ending in `return`) is rewritten into if/else with the rest of the body in the other branch, so state declared after a guard resets when the guard flips.
+   - `when (subject)` with a reactive subject (`when (val s = state.value) { is Loaded -> List(s.items) }`) is supported: it lowers to `uiWhen`; branches read the subject live and update in place while it stays in the same branch.

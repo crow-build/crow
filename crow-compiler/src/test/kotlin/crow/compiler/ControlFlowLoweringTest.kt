@@ -234,30 +234,400 @@ class ControlFlowLoweringTest {
         )
     }
 
+    // An early `return` in a reactive branch (a guard clause) means "the rest of the body is the
+    // other branch": it failed ART/JVM verification at mount once the branch moved into a lambda.
     @Test
-    fun whenWithSubjectIsRejectedForNow() {
+    fun earlyReturnInAReactiveBranchGuardsTheRestOfTheBody() {
+        val app =
+            """
+            import crow.runtime.*
+            import crow.signals.*
+
+            @Ui fun App(signedIn: Signal<Boolean>) {
+                Leaf("top")
+                if (!signedIn.value) {
+                    Leaf("sign in")
+                    return
+                }
+                Leaf("content")
+            }
+
+            fun run(): List<String> {
+                val log = mutableListOf<String>()
+                val signedIn = signal(false)
+                root { invokeUi({ App(signedIn) }, Rec("root", log)) }
+                log += "--"
+                signedIn.value = true
+                flush()
+                log += "--"
+                signedIn.value = false
+                flush()
+                return log
+            }
+            """
+                .trimIndent()
+        for (hot in listOf(false, true)) {
+            val result =
+                TestCompiler.compile(
+                        "cf-guard-$hot",
+                        mapOf("Regions.kt" to REGIONS, "App.kt" to app),
+                        hotReload = hot,
+                    )
+                    .assertOk()
+            @Suppress("UNCHECKED_CAST") val log = result.call("AppKt", "run") as List<String>
+            // Hot reload wraps the body in regions of its own: compare what is shown.
+            val shown = log.filter { "clear " !in it }.map { it.substringAfter(':') }
+            assertEquals(
+                listOf("top", "sign in", "--", "content", "--", "sign in"),
+                shown,
+                "hotReload=$hot",
+            )
+            if (!hot)
+                assertEquals(
+                    listOf(
+                        "root:top",
+                        "clear root/0",
+                        "root/0:sign in",
+                        "--",
+                        "clear root/0",
+                        "root/0:content",
+                        "--",
+                        "clear root/0",
+                        "root/0:sign in",
+                    ),
+                    log,
+                )
+        }
+    }
+
+    /** Runs [app] with and without hot reload; returns what was shown (no region names). */
+    private fun shownBothWays(name: String, app: String): List<String> {
+        val runs =
+            listOf(false, true).map { hot ->
+                val result =
+                    TestCompiler.compile(
+                            "$name-$hot",
+                            mapOf("Regions.kt" to REGIONS, "App.kt" to app.trimIndent()),
+                            hotReload = hot,
+                        )
+                        .assertOk()
+                @Suppress("UNCHECKED_CAST") val log = result.call("AppKt", "run") as List<String>
+                log.filter { "clear " !in it }.map { it.substringAfter(':') }
+            }
+        assertEquals(runs[0], runs[1], "hot reload shows something else")
+        return runs[0]
+    }
+
+    @Test
+    fun guardsWithoutUiNestedGuardsAndGuardsInUiLambdas() {
+        val shown =
+            shownBothWays(
+                "cf-guards",
+                """
+                import crow.runtime.*
+                import crow.signals.*
+
+                @Ui fun Group(content: @Ui () -> Unit) {
+                    Leaf("group")
+                    content()
+                }
+
+                @Ui fun App(a: Signal<Boolean>, b: Signal<Boolean>) {
+                    if (!a.value) return
+                    if (b.value) {
+                        Leaf("a+b")
+                        return
+                    } else if (a.value && !b.value) {
+                        Leaf("a only")
+                    } else {
+                        return
+                    }
+                    Group {
+                        if (b.value) return@Group
+                        Leaf("inside")
+                    }
+                    Leaf("tail")
+                }
+
+                fun run(): List<String> {
+                    val log = mutableListOf<String>()
+                    val a = signal(false)
+                    val b = signal(false)
+                    root { invokeUi({ App(a, b) }, Rec("root", log)) }
+                    log += "--"
+                    a.value = true
+                    flush()
+                    log += "--"
+                    b.value = true
+                    flush()
+                    log += "--"
+                    b.value = false
+                    flush()
+                    return log
+                }
+                """,
+            )
+        assertEquals(
+            listOf(
+                "--",
+                "a only",
+                "group",
+                "inside",
+                "tail",
+                "--",
+                "a+b",
+                "--",
+                "a only",
+                "group",
+                "inside",
+                "tail",
+            ),
+            shown,
+        )
+    }
+
+    // A component that returns early with no branch at all still compiles under hot reload, whose
+    // body moves into a function of its own.
+    @Test
+    fun plainEarlyReturnCompilesUnderHotReload() {
+        val shown =
+            shownBothWays(
+                "cf-plain-return",
+                """
+                import crow.runtime.*
+                import crow.signals.*
+
+                @Ui fun App(items: List<String>) {
+                    Leaf("first")
+                    if (items.isEmpty()) return
+                    Leaf(items[0])
+                }
+
+                fun run(): List<String> {
+                    val log = mutableListOf<String>()
+                    root { invokeUi({ App(emptyList()) }, Rec("root", log)) }
+                    root { invokeUi({ App(listOf("x")) }, Rec("root", log)) }
+                    return log
+                }
+                """,
+            )
+        assertEquals(listOf("first", "first", "x"), shown)
+    }
+
+    // A branch's props can be read outside effects (layout, draw, a stored lambda) after the
+    // subject moved on but before the flush leaves the branch: they still see the branch's own
+    // value, so the smart cast holds.
+    @Test
+    fun aBranchBeingLeftNeverSeesAnotherBranchsSubject() {
         val result =
             TestCompiler.compile(
-                "cf-when-subject",
-                mapOf(
-                    "Regions.kt" to REGIONS,
-                    "App.kt" to
-                        """
-                        import crow.runtime.*
-                        import crow.signals.*
+                    "cf-when-leaving",
+                    mapOf(
+                        "Regions.kt" to REGIONS,
+                        "App.kt" to
+                            """
+                            import crow.runtime.*
+                            import crow.signals.*
 
-                        @Ui fun App(n: Signal<Int>) {
-                            when (n.value) {
-                                0 -> Leaf("zero")
-                                else -> Leaf("other")
+                            sealed interface Step
+                            data class Phone(val number: String) : Step
+                            data class Code(val digits: Int) : Step
+
+                            var peek: (() -> String)? = null
+
+                            @Ui fun Peek(text: String) {
+                                peek = { text }
+                                Leaf("peek")
                             }
-                        }
-                        """
-                            .trimIndent(),
-                ),
+
+                            @Ui fun App(step: Signal<Step>) {
+                                when (val s = step.value) {
+                                    is Phone -> Peek(s.number)
+                                    is Code -> Leaf("code " + s.digits)
+                                }
+                            }
+
+                            fun run(): List<String> {
+                                val log = mutableListOf<String>()
+                                val step = signal<Step>(Phone("1"))
+                                root { invokeUi({ App(step) }, Rec("root", log)) }
+                                step.value = Phone("2")
+                                flush()
+                                step.value = Code(4)
+                                log += "before flush: " + peek!!()
+                                flush()
+                                return log
+                            }
+                            """
+                                .trimIndent(),
+                    ),
+                )
+                .assertOk()
+        @Suppress("UNCHECKED_CAST") val log = result.call("AppKt", "run") as List<String>
+        assertEquals(
+            listOf(
+                "clear root/0",
+                "root/0:peek",
+                "before flush: 2",
+                "clear root/0",
+                "root/0:code 4",
+            ),
+            log,
+        )
+    }
+
+    // A return the guard rewrite can't place (inside a loop in a reactive branch) is a located
+    // compile error, not bytecode that fails verification at mount.
+    @Test
+    fun returnInTheMiddleOfAReactiveBranchIsCR1004() {
+        for (hot in listOf(false, true)) {
+            val result =
+                TestCompiler.compile(
+                    "cf-cr1004-$hot",
+                    mapOf(
+                        "Regions.kt" to REGIONS,
+                        "App.kt" to
+                            """
+                            import crow.runtime.*
+                            import crow.signals.*
+
+                            @Ui fun App(show: Signal<Boolean>, items: List<String>) {
+                                if (show.value) {
+                                    for (item in items) {
+                                        if (item == "stop") return
+                                        Leaf(item)
+                                    }
+                                }
+                            }
+                            """
+                                .trimIndent(),
+                    ),
+                    hotReload = hot,
+                )
+            assertFalse(result.ok, "hotReload=$hot")
+            assertTrue("App.kt:7:33: error: [CR1004]" in result.messages, result.messages)
+            assertTrue("leaves 'App'" in result.messages, result.messages)
+        }
+    }
+
+    @Test
+    fun whenWithAReactiveSubjectSwitchesBranches() {
+        val shown =
+            shownBothWays(
+                "cf-when-subject",
+                """
+                import crow.runtime.*
+                import crow.signals.*
+
+                @Ui fun App(n: Signal<Int>, limit: Signal<Int>) {
+                    when (n.value) {
+                        0 -> Leaf("zero")
+                        1, 2 -> Leaf("small")
+                        limit.value -> Leaf("at the limit")
+                        else -> Leaf("other")
+                    }
+                }
+
+                fun run(): List<String> {
+                    val log = mutableListOf<String>()
+                    val n = signal(0)
+                    val limit = signal(10)
+                    root { invokeUi({ App(n, limit) }, Rec("root", log)) }
+                    for (next in listOf(1, 2, 5, 10)) {
+                        log += "--"
+                        n.value = next
+                        flush()
+                    }
+                    log += "--"
+                    limit.value = 5 // a condition's own reads are tracked too
+                    flush()
+                    return log
+                }
+                """,
             )
-        assertFalse(result.ok)
-        assertTrue("when (subject)" in result.messages, result.messages)
+        assertEquals(
+            listOf("zero", "--", "small", "--", "--", "other", "--", "at the limit", "--", "other"),
+            shown,
+        )
+    }
+
+    // `when (val s = state.value) { is Loaded -> Screen(s.items) }`: the branch reads the subject
+    // live, so a new value in the same branch updates it in place (its local state survives), and
+    // a branch being left never sees a value of another type.
+    @Test
+    fun whenWithAReactiveSubjectGivesBranchesALiveSubject() {
+        val app =
+            """
+            import crow.runtime.*
+            import crow.signals.*
+
+            sealed interface Step
+            data class Phone(val number: String) : Step
+            data class Code(val digits: Int) : Step
+            data object Done : Step
+
+            @Ui fun Live(text: String) {
+                val scope = currentUiScope() as Rec
+                renderEffect({ text }) { v, _ -> scope.log += scope.name + ":" + v }
+                onCleanup { scope.log += "disposed " + scope.name }
+            }
+
+            @Ui fun App(step: Signal<Step>) {
+                when (val s = step.value) {
+                    is Phone -> Live("phone " + s.number)
+                    is Code -> Live("code " + s.digits)
+                    Done -> Leaf("done")
+                }
+            }
+
+            fun run(): List<String> {
+                val log = mutableListOf<String>()
+                val step = signal<Step>(Phone("1"))
+                root { invokeUi({ App(step) }, Rec("root", log)) }
+                for (next in listOf(Phone("2"), Code(4), Code(5), Done)) {
+                    log += "--"
+                    step.value = next
+                    flush()
+                }
+                return log
+            }
+            """
+                .trimIndent()
+        val result =
+            TestCompiler.compile("cf-when-live", mapOf("Regions.kt" to REGIONS, "App.kt" to app))
+                .assertOk()
+        @Suppress("UNCHECKED_CAST") val log = result.call("AppKt", "run") as List<String>
+        assertEquals(
+            listOf(
+                "clear root/0",
+                "root/0:phone 1",
+                "--",
+                "root/0:phone 2",
+                "--",
+                "disposed root/0",
+                "clear root/0",
+                "root/0:code 4",
+                "--",
+                "root/0:code 5",
+                "--",
+                "disposed root/0",
+                "clear root/0",
+                "root/0:done",
+            ),
+            log,
+        )
+        val hot =
+            TestCompiler.compile(
+                    "cf-when-live-hot",
+                    mapOf("Regions.kt" to REGIONS, "App.kt" to app),
+                    hotReload = true,
+                )
+                .assertOk()
+        @Suppress("UNCHECKED_CAST") val hotLog = hot.call("AppKt", "run") as List<String>
+        assertEquals(
+            log.filter { ':' in it }.map { it.substringAfter(':') },
+            hotLog.filter { ':' in it && "disposed" !in it }.map { it.substringAfter(':') },
+        )
     }
 
     // A loop in a class's init block or a property initializer is outside any function: the

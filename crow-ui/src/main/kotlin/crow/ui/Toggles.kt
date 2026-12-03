@@ -20,10 +20,9 @@ import crow.ui.node.LNode
  * Tapping invokes [onCheckedChange] on the UI thread with `!checked` (the caller owns the state).
  * [checked] drives [Interaction.SELECTED] so [style]'s `selected { }` block and descendant nodes
  * sharing [interaction] (such as a switch's thumb) update in place. [role] configures the
- * accessibility role ([LNode.ROLE_SWITCH], [LNode.ROLE_CHECKBOX], [LNode.ROLE_RADIO], or
- * [LNode.ROLE_TAB], which announces *selected* rather than *checked*). Like [ButtonBase], the
- * style's resolved content color and base text style cascade into [content] via [LocalContentColor]
- * and [LocalTextStyle].
+ * accessibility role ([Role.Switch], [Role.Checkbox], [Role.RadioButton], or [Role.Tab], which
+ * announces *selected* rather than *checked*). Like [ButtonBase], the style's resolved content
+ * color and base text style cascade into [content] via [LocalContentColor] and [LocalTextStyle].
  *
  * [checked] and [enabled] are live; [onCheckedChange], [modifier], [style], [interaction], and
  * [role] are `@Once`. Prefer [SwitchBase], [CheckboxBase], and [RadioButtonBase] when you want the
@@ -37,7 +36,7 @@ public fun ToggleBase(
     @Once style: Style = Style.None,
     enabled: Boolean = true,
     @Once interaction: Interaction = Interaction(),
-    @Once role: Int = LNode.ROLE_SWITCH,
+    @Once role: Int = Role.Switch,
     content: @Ui () -> Unit = {},
 ) {
     fun setEnabled(on: Boolean) {
@@ -175,8 +174,8 @@ internal class RoleModifier(outer: Modifier, private val role: Int) : Modifier(o
 }
 
 /**
- * Assigns an accessibility [role] (such as [LNode.ROLE_RADIO_GROUP] or [LNode.ROLE_PROGRESS]; RFC
- * §8.8) to this node without making it interactive. Read once at mount.
+ * Assigns an accessibility [role] (a [Role], such as [Role.RadioGroup] or [Role.ProgressIndicator];
+ * RFC §8.8) to this node without making it interactive. Read once at mount.
  */
 public fun Modifier.semanticsRole(role: Int): Modifier = RoleModifier(this, role)
 

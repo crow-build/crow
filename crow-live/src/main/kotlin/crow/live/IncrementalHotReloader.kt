@@ -497,10 +497,7 @@ public class IncrementalHotReloader(
                 dexBytes = 0,
                 reloadedKeys = emptyList(),
                 diagnostics = compiled.diagnostics,
-                message =
-                    compiled.diagnostics
-                        .joinToString("\n") { it.message }
-                        .ifBlank { "Incremental compilation failed" },
+                message = errorSummary(compiled.diagnostics),
             )
         }
 

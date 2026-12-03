@@ -110,6 +110,8 @@ public final class crow/ui/test/HeadlessApp : java/lang/AutoCloseable {
 	public final fun tap (Ljava/lang/String;)V
 	public final fun trimMemory (Lcrow/runtime/MemoryPressure;)V
 	public final fun type (Ljava/lang/String;)V
+	public final fun windowInsets-DD0K0JI (FFF)V
+	public static synthetic fun windowInsets-DD0K0JI$default (Lcrow/ui/test/HeadlessApp;FFFILjava/lang/Object;)V
 }
 
 public final class crow/ui/test/HeadlessKt {

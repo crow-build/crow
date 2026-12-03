@@ -361,7 +361,7 @@ class LensRtlTest {
 
         headless(
                 widthDp = 320,
-                heightDp = 100,
+                heightDp = 120, // the bar floats 10 dp above and below itself
                 density = 1f,
                 layoutDirection = LayoutDirection.Rtl,
             ) {

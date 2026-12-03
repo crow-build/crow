@@ -318,7 +318,9 @@ public class CrowDevAgent(
                 }
                 DevAgentProtocol.CMD_SNAPSHOT_PNG -> {
                     readLengthPrefixedBytes(input, MAX_CMD_BYTES)
-                    val png = runOnMainSync { screenshotProvider() } ?: ByteArray(0)
+                    // Off the main thread: a provider waits for the frame copy, which needs the
+                    // main thread free to keep drawing.
+                    val png = screenshotProvider() ?: ByteArray(0)
                     writeFrame(output, DevAgentProtocol.EVT_SNAPSHOT_OK, png)
                 }
                 DevAgentProtocol.CMD_INSPECT_TREE -> {
@@ -721,7 +723,8 @@ internal class HidingParentClassLoader(
  * unless [endpoint] says otherwise.
  *
  * The agent is automatically closed when [ProcessHost.owner] is disposed. Intended for debug builds
- * only.
+ * only. [screenshotProvider] runs on the agent's socket thread, not the main thread, so it can wait
+ * for a frame copy (as `crow dev` builds do with `PixelCopy`).
  */
 public fun ProcessHost.attachDevAgent(
     endpoint: DevAgentEndpoint = defaultDevAgentEndpoint(processName),

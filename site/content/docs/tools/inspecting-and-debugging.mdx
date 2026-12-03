@@ -28,6 +28,8 @@ crow inspect trace --duration 2000 --out /tmp/trace.crow-trace
 crow inspect hit-test --x 540 --y 1200
 ```
 
+`crow inspect screenshot` copies the app window as the screen shows it, system bars included (a window marked secure can't be captured). `crow inspect signals` sees every owner and signal created since the app started: `crow dev` builds turn tracking on at process start.
+
 All `crow inspect` subcommands accept `--host <host>` (loopback only, default `127.0.0.1`), `--port <port>` (default `19876`), and `--json` for raw JSON output.
 
 ## Diagnosing your environment with `crow doctor`

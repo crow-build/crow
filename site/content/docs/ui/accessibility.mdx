@@ -14,7 +14,7 @@ Dormant, hidden, and inert overlay subtrees are automatically excluded from the 
 Use [`Modifier.semantics`](/api/crow-ui/crow.ui/semantics.html) to describe custom components, group related text into one TalkBack announcement (`mergeDescendants = true`), or expose live state changes.
 
 - **Static vs. live properties:** Assignments (`contentDescription = "..."`, `stateDescription = "..."`, `hidden = true`, `checked = true`, `selected = true`) set static values once at mount. Lambda overloads (`contentDescription { ... }`, `stateDescription { ... }`, `hidden { ... }`, `checked { ... }`, `selected { ... }`) track reactive signals and notify accessibility services in place when values change.
-- **Shorthands:** [`Modifier.contentDescription(text)`](/api/crow-ui/crow.ui/content-description.html) accepts a live string prop; [`Modifier.semanticsRole(role)`](/api/crow-ui/crow.ui/semantics-role.html) assigns an `LNode.ROLE_*` constant (`ROLE_BUTTON`, `ROLE_CHECKBOX`, `ROLE_SWITCH`, `ROLE_RADIO`, `ROLE_TAB`, `ROLE_RADIO_GROUP`, `ROLE_PROGRESS`, `ROLE_SLIDER`, `ROLE_LINK`).
+- **Shorthands:** [`Modifier.contentDescription(text)`](/api/crow-ui/crow.ui/content-description.html) accepts a live string prop; [`Modifier.semanticsRole(role)`](/api/crow-ui/crow.ui/semantics-role.html) assigns a [`Role`](/api/crow-ui/crow.ui/-role/index.html) (`Role.Button`, `Checkbox`, `Switch`, `RadioButton`, `Tab`, `RadioGroup`, `ProgressIndicator`, `Slider`, `Link`), the same roles the `role` parameters of `ToggleBase` and `SelectableItemBase` take.
 
 ```kotlin title="OrderSummaryRow.kt"
 import crow.runtime.Ui // hide
@@ -92,8 +92,8 @@ fun SectionStatusHeader(title: String, errorMessage: String?) {
 
 Use [`Modifier.rangeSemantics`](/api/crow-ui/crow.ui/range-semantics.html) on custom sliders, steppers, and progress indicators:
 
-- Providing `onSetValue` assigns `LNode.ROLE_SLIDER` and handles TalkBack volume-key / swipe-up-down adjustments by `step`.
-- Omitting `onSetValue` (`null`) assigns `LNode.ROLE_PROGRESS` for read-only progress bars.
+- Providing `onSetValue` assigns `Role.Slider` and handles TalkBack volume-key / swipe-up-down adjustments by `step`.
+- Omitting `onSetValue` (`null`) assigns `Role.ProgressIndicator` for read-only progress bars.
 
 ```kotlin title="VolumeMeter.kt"
 import crow.runtime.Ui // hide
@@ -130,20 +130,19 @@ fun VolumeMeter() {
 ```kotlin title="AccessibilityCheck.kt"
 import crow.runtime.Ui // hide
 import crow.ui.* // hide
-import crow.ui.node.LNode // hide
 import crow.ui.test.headless // hide
 
 fun verifyTalkBackTree() {
     val app = headless {
         Column {
             Text("Settings", modifier = Modifier.semantics { heading() })
-            Box(Modifier.semantics { role = LNode.ROLE_BUTTON; contentDescription = "Save" }) {}
+            Box(Modifier.semantics { role = Role.Button; contentDescription = "Save" }) {}
         }
     }
     val provider = checkNotNull(app.host.accessibilityNodeProvider)
     val headingInfo = checkNotNull(provider.findAccessibilityNodeInfosByText("Settings", -1)).single()
     check(headingInfo.isHeading)
-    val saveButtons = app.findAll { it.role == LNode.ROLE_BUTTON && it.contentDescription == "Save" }
+    val saveButtons = app.findAll { it.role == Role.Button && it.contentDescription == "Save" }
     check(saveButtons.size == 1)
 }
 ```

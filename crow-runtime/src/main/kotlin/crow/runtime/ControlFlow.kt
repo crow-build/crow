@@ -42,6 +42,57 @@ public fun uiSwitch(
 }
 
 /**
+ * A reactive `when (subject)` (what `when (subject)` statements in UI code with a changing subject
+ * are lowered to).
+ *
+ * [subject] is tracked; [branchOf] maps its value to the index of the branch to show (or any index
+ * [content] ignores, for "nothing") and may read reactive values too (`when (a.value) { b.value ->
+ * ... }`). As with [uiSwitch], a branch only remounts when its index changes. A branch gets the
+ * subject as a [Read]: when the subject changes but stays in the same branch (`is Loading ->` with
+ * a new progress), the branch updates in place and keeps its local state; it never sees a value
+ * that belongs to another branch, so a smart cast in it stays valid while it is being left.
+ */
+public fun <T> uiWhen(
+    scope: UiScope,
+    subject: () -> T,
+    branchOf: (T) -> Int,
+    content: (index: Int, subject: Read<T>, scope: UiScope) -> Unit,
+) {
+    val parent: Owner? = currentOwner()
+    val region = scope.openRegion()
+    val value = derived { subject() }
+    var index = -1
+    var shown = -1
+    var shownValue: Signal<T>? = null
+    var branch: Owner? = null
+    renderEffect({
+        val v = value.value
+        // Track the branch conditions too; the effect's run reads the index it settled on.
+        index = branchOf(v)
+        v
+    }) { v, _ ->
+        val current = shownValue
+        if (index == shown && current != null) {
+            current.value = v
+            return@renderEffect
+        }
+        branch?.dispose()
+        region.clear()
+        shown = index
+        val i = index
+        branch =
+            runWithOwner(parent) {
+                root {
+                    val read = signal(v)
+                    shownValue = read
+                    mountWhenReady(region) { s -> content(i, read, s) }
+                    currentOwner()
+                }
+            }
+    }
+}
+
+/**
  * A single-branch reactive condition (`if (cond) { ... }` with no `else`, RFC §6.6): avoids `Int`
  * boxing and selector closures when [condition] is a forwarded [BooleanProp] or
  * [crow.signals.BooleanSignal].

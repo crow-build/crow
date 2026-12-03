@@ -22,7 +22,7 @@ MaterialTheme(
 }
 ```
 - **48 signal-backed `ColorScheme` roles:** `primary`, `onPrimary`, `primaryContainer`, `onPrimaryContainer`, `inversePrimary`, `secondary*`, `tertiary*`, `background`, `onBackground`, `surface`, `onSurface`, `surfaceVariant`, `onSurfaceVariant`, `surfaceTint`, `inverseSurface`, `inverseOnSurface`, `error*`, `outline`, `outlineVariant`, `scrim`, `surfaceBright`, `surfaceDim`, `surfaceContainer{Lowest,Low,,High,Highest}`, `{primary,secondary,tertiary}Fixed{,Dim}`, `on{Primary,Secondary,Tertiary}Fixed{,Variant}`.
-- **Helpers:** `withAlpha(color, alpha)`, `scheme.contentColorFor(bg)`, `scheme.surfaceColorAtElevation(dp)`.
+- **Helpers:** `color.withAlpha(alpha)` (`crow.color`), `scheme.contentColorFor(bg)`, `scheme.surfaceColorAtElevation(dp)`.
 - **`MaterialTheme` ambient defaults:** `LocalIndication(ripple())`, `LocalContentColor(onSurface)`, `LocalTextSelectionColors(primary / 40%)`, `LocalTextStyle(initial bodyLarge)`, `LocalMotionScheme`.
 - **`ripple(bounded = true, radius = Dp.Unspecified, color = Unspecified): Indication`** (respects `Motion.timeScale <= 0f`).
 

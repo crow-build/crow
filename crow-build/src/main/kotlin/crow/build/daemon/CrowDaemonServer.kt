@@ -11,6 +11,7 @@ import crow.build.android.BuildProgressEvent
 import crow.build.android.K2BuildCompiler
 import crow.build.android.ManifestDiagnostics
 import crow.build.android.TestRunner
+import crow.build.android.installFailureHint
 import crow.build.android.plural
 import crow.build.format.KotlinFormatter
 import crow.build.live.LoopbackHostValidator
@@ -27,11 +28,9 @@ import crow.codegen.manifest.ConfigNode
 import crow.codegen.manifest.CrowManifest
 import crow.codegen.manifest.DependencySpec
 import crow.codegen.manifest.JsoncParser
-import crow.codegen.manifest.toPrettyJson
 import crow.codegen.manifest.ManifestLoader
-import crow.codegen.manifest.ManifestParseException
-import crow.codegen.manifest.ManifestValidationException
 import crow.codegen.manifest.toCanonicalJson
+import crow.codegen.manifest.toPrettyJson
 import crow.live.CompileDiagnostic
 import crow.live.HotReloadOutcome
 import crow.live.LiveProtocol
@@ -456,7 +455,9 @@ public class CrowDaemonServer(private val config: CrowDaemonConfig = CrowDaemonC
 
         val verboseClient = boolParam(params, "verbose") == true
 
-        /** Verbose-only daemon log line (`daemon/log`), shown by `crow` when `-v/--verbose` is set. */
+        /**
+         * Verbose-only daemon log line (`daemon/log`), shown by `crow` when `-v/--verbose` is set.
+         */
         fun emitDaemonLog(line: String) {
             if (streamId == 0 || !verboseClient || BuildCancellation.isCancelled()) return
             sendNotification(
@@ -523,780 +524,822 @@ public class CrowDaemonServer(private val config: CrowDaemonConfig = CrowDaemonC
                                     "pong" to ConfigNode.BoolNode(true),
                                     "protocolVersion" to
                                         ConfigNode.IntNode(DaemonFraming.PROTOCOL_VERSION.toLong()),
-                            )
-                        )
-                    "daemon/status" -> {
-                        val di = info
-                        ConfigNode.ObjectNode(
-                            linkedMapOf(
-                                "activeJobs" to ConfigNode.IntNode(activeJobs.size.toLong()),
-                                "activeRequests" to
-                                    ConfigNode.IntNode(activeRequests.get().toLong()),
-                                "activeSessions" to ConfigNode.IntNode(devSessions.size.toLong()),
-                                "crowVersion" to ConfigNode.StringNode(config.crowVersion),
-                                "endpoint" to ConfigNode.StringNode(di?.endpoint.orEmpty()),
-                                "ok" to ConfigNode.BoolNode(true),
-                                "pid" to ConfigNode.IntNode(ProcessHandle.current().pid()),
-                                "protocolVersion" to
-                                    ConfigNode.IntNode(DaemonFraming.PROTOCOL_VERSION.toLong()),
-                                "startedAt" to ConfigNode.StringNode(startedAtIso),
-                                "transport" to ConfigNode.StringNode(di?.transport.orEmpty()),
-                                "uptimeMs" to
-                                    ConfigNode.IntNode(System.currentTimeMillis() - startedAtMs),
-                            )
-                        )
-                    }
-                    "daemon/shutdown" -> {
-                        // Remove discovery file immediately before replying so a subsequent CLI
-                        // command
-                        // never races into a dying daemon socket during the 40ms flush window.
-                        info?.let { published ->
-                            val cur = DaemonDiscovery.readInfoOrNull(config.crowHome)
-                            if (
-                                cur != null &&
-                                    cur.pid == published.pid &&
-                                    cur.token == published.token
-                            ) {
-                                DaemonDiscovery.removeInfo(
-                                    config.crowHome,
-                                    expectedPid = published.pid,
                                 )
-                                shutdownRemovedInfo.set(true)
-                            }
-                        }
-                        Thread(
-                                {
-                                    Thread.sleep(40)
-                                    stop()
-                                },
-                                "crow-daemon-shutdown",
                             )
-                            .apply {
-                                isDaemon = true
-                                start()
-                            }
-                        ConfigNode.ObjectNode(
-                            linkedMapOf(
-                                "ok" to ConfigNode.BoolNode(true),
-                                "shuttingDown" to ConfigNode.BoolNode(true),
-                            )
-                        )
-                    }
-                    "build/cancel" -> {
-                        val jobId =
-                            strParam(params, "jobId")?.takeIf { it.isNotBlank() }
-                                ?: throw InvalidParamsException("Missing non-empty 'jobId' parameter")
-                        val job = activeJobs[jobId]
-                        val cancelled = job != null
-                        val released =
-                            if (job != null) {
-                                job.cancel()
-                                job.awaitFinished(CANCEL_GRACE_MS)
-                            } else {
-                                true
-                            }
-                        ConfigNode.ObjectNode(
-                            linkedMapOf(
-                                "cancelled" to ConfigNode.BoolNode(cancelled),
-                                "exitCode" to ConfigNode.IntNode(0L),
-                                "jobId" to ConfigNode.StringNode(jobId),
-                                "ok" to ConfigNode.BoolNode(true),
-                                "released" to ConfigNode.BoolNode(released),
-                            )
-                        )
-                    }
-                    "build/schema" -> {
-                        // People read it, so pretty-print; with --json the schema goes in once,
-                        // as an object (not also as an escaped string).
-                        val schemaNode =
-                            JsoncParser.parseObject(
-                                CrowManifestSchema.exportJsonSchema(),
-                                "crow.v1.schema.json",
-                            )
-                        val pretty = schemaNode.toPrettyJson() + "\n"
-                        val json = boolParam(params, "json") ?: false
-                        val cwd =
-                            strParam(params, "cwd")?.let(::File)
-                                ?: strParam(params, "projectDir")?.let(::File)
-                                ?: File(".")
-                        val outPath = strParam(params, "out")
-                        val entries =
-                            linkedMapOf<String, ConfigNode>(
-                                "exitCode" to ConfigNode.IntNode(0L),
-                                "ok" to ConfigNode.BoolNode(true),
-                            )
-                        if (!outPath.isNullOrBlank()) {
-                            val outFile = resolvePath(cwd, outPath)
-                            outFile.parentFile?.mkdirs()
-                            outFile.writeText(pretty)
-                            entries["out"] = ConfigNode.StringNode(outFile.absolutePath)
-                            entries["output"] =
-                                ConfigNode.StringNode("Wrote the crow.jsonc JSON Schema to ${outFile.absolutePath}")
-                        } else if (json) {
-                            entries["schema"] = schemaNode
-                        } else {
-                            entries["output"] = ConfigNode.StringNode(pretty.trimEnd())
-                        }
-                        ConfigNode.ObjectNode(entries)
-                    }
-                    "project/version" -> {
-                        val projectDir = File(strParam(params, "projectDir") ?: ".")
-                        projectVersionNode(ProjectVersion.status(projectDir))
-                    }
-                    "project/update-version" -> {
-                        val projectDir = File(strParam(params, "projectDir") ?: ".")
-                        val status =
-                            withProjectLock(projectDir) { ProjectVersion.update(projectDir) }
-                        emitDaemonLog(
-                            "daemon pid=${ProcessHandle.current().pid()} project/update-version " +
-                                "project=${projectDir.absolutePath} changes=${status.changes.size}"
-                        )
-                        projectVersionNode(status)
-                    }
-                    "project/model" -> {
-                        val projectDir = File(strParam(params, "projectDir") ?: ".")
-                        val loaded = ManifestLoader.load(projectDir)
-                        val m = loaded.manifest
-                        ConfigNode.ObjectNode(
-                            linkedMapOf(
-                                "applicationId" to ConfigNode.StringNode(m.resolvedApplicationId),
-                                "crowVersion" to ConfigNode.StringNode(m.crow.version),
-                                "kotlinVersion" to ConfigNode.StringNode(m.crow.kotlinVersion),
-                                "manifestFile" to ConfigNode.StringNode(loaded.file.absolutePath),
-                                "manifestHash" to ConfigNode.StringNode(m.manifestHash()),
-                                "name" to ConfigNode.StringNode(m.name),
-                                "ok" to ConfigNode.BoolNode(true),
-                                "package" to ConfigNode.StringNode(m.packageName),
-                                "routesEnabled" to
-                                    ConfigNode.BoolNode(m.routes.enabled || m.crow.routes),
-                                "targets" to
-                                    ConfigNode.ArrayNode(
-                                        m.targets.map { ConfigNode.StringNode(it.id) }
-                                    ),
-                                "version" to ConfigNode.StringNode(m.version),
-                            )
-                        )
-                    }
-                    "build/android",
-                    "build/apk" -> {
-                        val projectDir = File(strParam(params, "projectDir") ?: ".")
-                        val release = boolParam(params, "release") ?: false
-                        val minify = boolParam(params, "minify") ?: false
-                        val locked = boolParam(params, "locked") ?: false
-                        val sdkDir = strParam(params, "androidSdkDir")?.let(::File)
-                        val outPath = strParam(params, "out")?.takeIf { it.isNotBlank() }
-                        val cwd = strParam(params, "cwd")?.let(::File) ?: projectDir
-                        val outDest: File? = outPath?.let { raw ->
-                            val dest = resolvePath(cwd, raw).normalize()
-                            if (dest.isDirectory) {
-                                throw InvalidParamsException(
-                                    "Output path '--out' is a directory, expected a file path: ${dest.absolutePath}"
-                                )
-                            }
-                            dest
-                        }
-                        emitDaemonLog(
-                            "daemon pid=${ProcessHandle.current().pid()} build/android project=${projectDir.absolutePath} variant=${if (release) "release" else "debug"}"
-                        )
-                        val res =
-                            withProjectLock(projectDir) {
-                                androidPipeline.build(
-                                    projectDir = projectDir,
-                                    options =
-                                        AndroidBuildOptions(
-                                            release = release,
-                                            minify = minify,
-                                            locked = locked,
-                                            androidSdkDir = sdkDir,
-                                            cacheDir = File(config.crowHome, "cache"),
+                        "daemon/status" -> {
+                            val di = info
+                            ConfigNode.ObjectNode(
+                                linkedMapOf(
+                                    "activeJobs" to ConfigNode.IntNode(activeJobs.size.toLong()),
+                                    "activeRequests" to
+                                        ConfigNode.IntNode(activeRequests.get().toLong()),
+                                    "activeSessions" to
+                                        ConfigNode.IntNode(devSessions.size.toLong()),
+                                    "crowVersion" to ConfigNode.StringNode(config.crowVersion),
+                                    "endpoint" to ConfigNode.StringNode(di?.endpoint.orEmpty()),
+                                    "ok" to ConfigNode.BoolNode(true),
+                                    "pid" to ConfigNode.IntNode(ProcessHandle.current().pid()),
+                                    "protocolVersion" to
+                                        ConfigNode.IntNode(DaemonFraming.PROTOCOL_VERSION.toLong()),
+                                    "startedAt" to ConfigNode.StringNode(startedAtIso),
+                                    "transport" to ConfigNode.StringNode(di?.transport.orEmpty()),
+                                    "uptimeMs" to
+                                        ConfigNode.IntNode(
+                                            System.currentTimeMillis() - startedAtMs
                                         ),
-                                    onProgress = ::emitProgress,
                                 )
-                            }
-                        val finalApk: File? =
-                            if (res.ok && res.apkFile != null && outDest != null) {
-                                outDest.parentFile?.mkdirs()
-                                if (outDest.canonicalFile != res.apkFile.canonicalFile) {
-                                    Files.copy(
-                                        res.apkFile.toPath(),
-                                        outDest.toPath(),
-                                        StandardCopyOption.REPLACE_EXISTING,
+                            )
+                        }
+                        "daemon/shutdown" -> {
+                            // Remove discovery file immediately before replying so a subsequent CLI
+                            // command
+                            // never races into a dying daemon socket during the 40ms flush window.
+                            info?.let { published ->
+                                val cur = DaemonDiscovery.readInfoOrNull(config.crowHome)
+                                if (
+                                    cur != null &&
+                                        cur.pid == published.pid &&
+                                        cur.token == published.token
+                                ) {
+                                    DaemonDiscovery.removeInfo(
+                                        config.crowHome,
+                                        expectedPid = published.pid,
                                     )
+                                    shutdownRemovedInfo.set(true)
                                 }
-                                outDest
-                            } else {
-                                res.apkFile
                             }
-                        val apkSizeBytes = finalApk?.takeIf { it.isFile }?.length()
-                        val buildEntries =
-                            linkedMapOf<String, ConfigNode>(
-                                "apkName" to
-                                    (finalApk?.name?.let(ConfigNode::StringNode)
-                                        ?: ConfigNode.NullNode()),
-                                "apkPath" to
-                                    (finalApk?.absolutePath?.let(ConfigNode::StringNode)
-                                        ?: ConfigNode.NullNode()),
-                                "apkSizeBytes" to
-                                    (apkSizeBytes?.let(ConfigNode::IntNode)
-                                        ?: ConfigNode.NullNode()),
-                                "applicationId" to ConfigNode.StringNode(res.applicationId),
-                                "diagnostics" to diagnosticsArrayNode(res.diagnostics),
-                                "durationMs" to ConfigNode.IntNode(res.durationMs),
-                                "exitCode" to ConfigNode.IntNode(if (res.ok) 0L else 1L),
-                                "launchActivity" to
-                                    (res.launchActivity?.let(ConfigNode::StringNode)
-                                        ?: ConfigNode.NullNode()),
-                                "mappingPath" to
-                                    (res.mappingFile?.absolutePath?.let(ConfigNode::StringNode)
-                                        ?: ConfigNode.NullNode()),
-                                "ok" to ConfigNode.BoolNode(res.ok),
-                                "output" to
+                            Thread(
+                                    {
+                                        Thread.sleep(40)
+                                        stop()
+                                    },
+                                    "crow-daemon-shutdown",
+                                )
+                                .apply {
+                                    isDaemon = true
+                                    start()
+                                }
+                            ConfigNode.ObjectNode(
+                                linkedMapOf(
+                                    "ok" to ConfigNode.BoolNode(true),
+                                    "shuttingDown" to ConfigNode.BoolNode(true),
+                                )
+                            )
+                        }
+                        "build/cancel" -> {
+                            val jobId =
+                                strParam(params, "jobId")?.takeIf { it.isNotBlank() }
+                                    ?: throw InvalidParamsException(
+                                        "Missing non-empty 'jobId' parameter"
+                                    )
+                            val job = activeJobs[jobId]
+                            val cancelled = job != null
+                            val released =
+                                if (job != null) {
+                                    job.cancel()
+                                    job.awaitFinished(CANCEL_GRACE_MS)
+                                } else {
+                                    true
+                                }
+                            ConfigNode.ObjectNode(
+                                linkedMapOf(
+                                    "cancelled" to ConfigNode.BoolNode(cancelled),
+                                    "exitCode" to ConfigNode.IntNode(0L),
+                                    "jobId" to ConfigNode.StringNode(jobId),
+                                    "ok" to ConfigNode.BoolNode(true),
+                                    "released" to ConfigNode.BoolNode(released),
+                                )
+                            )
+                        }
+                        "build/schema" -> {
+                            // People read it, so pretty-print; with --json the schema goes in once,
+                            // as an object (not also as an escaped string).
+                            val schemaNode =
+                                JsoncParser.parseObject(
+                                    CrowManifestSchema.exportJsonSchema(),
+                                    "crow.v1.schema.json",
+                                )
+                            val pretty = schemaNode.toPrettyJson() + "\n"
+                            val json = boolParam(params, "json") ?: false
+                            val cwd =
+                                strParam(params, "cwd")?.let(::File)
+                                    ?: strParam(params, "projectDir")?.let(::File)
+                                    ?: File(".")
+                            val outPath = strParam(params, "out")
+                            val entries =
+                                linkedMapOf<String, ConfigNode>(
+                                    "exitCode" to ConfigNode.IntNode(0L),
+                                    "ok" to ConfigNode.BoolNode(true),
+                                )
+                            if (!outPath.isNullOrBlank()) {
+                                val outFile = resolvePath(cwd, outPath)
+                                outFile.parentFile?.mkdirs()
+                                outFile.writeText(pretty)
+                                entries["out"] = ConfigNode.StringNode(outFile.absolutePath)
+                                entries["output"] =
                                     ConfigNode.StringNode(
-                                        if (res.ok) {
-                                            "Built Android APK: ${finalApk?.absolutePath} (${res.durationMs} ms)"
-                                        } else {
-                                            res.errorMessage ?: "Android build failed"
-                                        }
-                                    ),
-                            )
-                        if (!res.ok) {
-                            val err =
-                                DaemonErrorEnvelope.classifyBuildFailure(
-                                    res.errorMessage ?: "Android build failed",
-                                    res.diagnostics.isNotEmpty(),
-                                    fallbackKind = "build_failed",
-                                    diagnostics = res.diagnostics,
-                                )
-                            buildEntries["error"] =
-                                DaemonErrorEnvelope.errorNode(
-                                    err.kind,
-                                    err.message,
-                                    err.help,
-                                    err.docs,
-                                )
-                        }
-                        ConfigNode.ObjectNode(buildEntries)
-                    }
-                    "build/test" -> {
-                        val projectDir = File(strParam(params, "projectDir") ?: ".")
-                        val filter = strParam(params, "filter")
-                        val locked = boolParam(params, "locked") ?: false
-                        val sdkDir = strParam(params, "androidSdkDir")?.let(::File)
-                        emitDaemonLog(
-                            "daemon pid=${ProcessHandle.current().pid()} build/test project=${projectDir.absolutePath}" +
-                                (filter?.let { " filter=$it" }.orEmpty())
-                        )
-                        val res =
-                            withProjectLock(projectDir) {
-                                testRunner.run(
-                                    projectDir = projectDir,
-                                    options =
-                                        TestRunner.Options(
-                                            filter = filter,
-                                            locked = locked,
-                                            androidSdkDir = sdkDir,
-                                            cacheDir = File(config.crowHome, "cache"),
-                                        ),
-                                    onProgress = ::emitProgress,
-                                )
-                            }
-                        val testOutput =
-                            if (res.ok) {
-                                "Tests passed: ${res.passed}/${res.passed + res.failed}" +
-                                    (if (res.skipped > 0) " (${res.skipped} skipped)" else "") +
-                                    " (${res.durationMs} ms)"
-                            } else {
-                                res.errorMessage
-                                    ?: "Tests failed: ${res.failed} failed, ${res.passed} passed"
-                            }
-                        val testEntries =
-                            linkedMapOf<String, ConfigNode>(
-                                "cases" to
-                                    ConfigNode.ArrayNode(
-                                        res.cases.map { c ->
-                                            ConfigNode.ObjectNode(
-                                                linkedMapOf(
-                                                    "className" to
-                                                        ConfigNode.StringNode(c.className),
-                                                    "durationMs" to
-                                                        ConfigNode.IntNode(c.durationMs),
-                                                    "failureLocation" to
-                                                        (c.failureLocation?.let(
-                                                            ConfigNode::StringNode
-                                                        ) ?: ConfigNode.NullNode()),
-                                                    "failureMessage" to
-                                                        (c.failureMessage?.let(
-                                                            ConfigNode::StringNode
-                                                        ) ?: ConfigNode.NullNode()),
-                                                    "methodName" to
-                                                        ConfigNode.StringNode(c.methodName),
-                                                    "passed" to ConfigNode.BoolNode(c.passed),
-                                                    "skipped" to ConfigNode.BoolNode(c.skipped),
-                                                )
-                                            )
-                                        }
-                                    ),
-                                "diagnostics" to diagnosticsArrayNode(res.diagnostics),
-                                "durationMs" to ConfigNode.IntNode(res.durationMs),
-                                "exitCode" to ConfigNode.IntNode(if (res.ok) 0L else 1L),
-                                "failed" to ConfigNode.IntNode(res.failed.toLong()),
-                                "ok" to ConfigNode.BoolNode(res.ok),
-                                "output" to ConfigNode.StringNode(testOutput),
-                                "passed" to ConfigNode.IntNode(res.passed.toLong()),
-                                "skipped" to ConfigNode.IntNode(res.skipped.toLong()),
-                            )
-                        if (!res.ok) {
-                            val err =
-                                DaemonErrorEnvelope.classifyBuildFailure(
-                                    testOutput,
-                                    res.diagnostics.isNotEmpty(),
-                                    fallbackKind = "test_failed",
-                                    diagnostics = res.diagnostics,
-                                )
-                            testEntries["error"] =
-                                DaemonErrorEnvelope.errorNode(
-                                    err.kind,
-                                    err.message,
-                                    err.help,
-                                    err.docs,
-                                )
-                        }
-                        ConfigNode.ObjectNode(testEntries)
-                    }
-                    "build/diagnostics" -> {
-                        val projectDir = File(strParam(params, "projectDir") ?: ".")
-                        val res =
-                            withProjectLock(projectDir) {
-                                androidPipeline.checkDiagnostics(
-                                    projectDir = projectDir,
-                                    options =
-                                        AndroidBuildOptions(
-                                            cacheDir = File(config.crowHome, "cache")
-                                        ),
-                                )
-                            }
-                        val diagEntries =
-                            linkedMapOf<String, ConfigNode>(
-                                "diagnostics" to diagnosticsArrayNode(res.diagnostics),
-                                "durationMs" to ConfigNode.IntNode(res.durationMs),
-                                "exitCode" to ConfigNode.IntNode(if (res.ok) 0L else 1L),
-                                "ok" to ConfigNode.BoolNode(res.ok),
-                            )
-                        if (!res.ok) {
-                            val err =
-                                DaemonErrorEnvelope.classifyBuildFailure(
-                                    res.errorMessage ?: "Diagnostics reported errors",
-                                    res.diagnostics.isNotEmpty(),
-                                    fallbackKind = "diagnostics_failed",
-                                    diagnostics = res.diagnostics,
-                                )
-                            diagEntries["error"] =
-                                DaemonErrorEnvelope.errorNode(
-                                    err.kind,
-                                    err.message,
-                                    err.help,
-                                    err.docs,
-                                )
-                        }
-                        ConfigNode.ObjectNode(diagEntries)
-                    }
-                    "build/run" -> {
-                        val projectDir = File(strParam(params, "projectDir") ?: ".")
-                        val release = boolParam(params, "release") ?: false
-                        val device = requireValidDeviceSerial(params)
-                        emitDaemonLog(
-                            "daemon pid=${ProcessHandle.current().pid()} build/run project=${projectDir.absolutePath} device=${device ?: "auto"}"
-                        )
-                        runOnDevice(projectDir, release, device, ::emitProgress)
-                    }
-                    "build/add" -> {
-                        val projectDir = File(strParam(params, "projectDir") ?: ".")
-                        val dep =
-                            strParam(params, "dependency")
-                                ?: strParam(params, "coordinate")
-                                ?: return rpcError(idNode, -32602, "Missing 'dependency' parameter")
-                        val ver = strParam(params, "version")
-                        val test = boolParam(params, "test") ?: false
-                        emitDaemonLog(
-                            "daemon pid=${ProcessHandle.current().pid()} build/add project=${projectDir.absolutePath} dep=$dep"
-                        )
-                        val addStartNs = System.nanoTime()
-                        var lockNote: String? = null
-                        val (manifestFile, added) =
-                            try {
-                                withProjectLock(projectDir) {
-                                    val mf =
-                                        ManifestLoader.findManifestFile(projectDir)
-                                            ?: throw IllegalStateException(
-                                                "No crow.jsonc or crow.toml in ${projectDir.canonicalPath}"
-                                            )
-                                    emitProgress(
-                                        BuildProgressEvent(
-                                            phase = "add",
-                                            message = "Adding $dep",
-                                            percent = 50,
-                                            status = BuildProgressEvent.STATUS_RUNNING,
-                                        )
+                                        "Wrote the crow.jsonc JSON Schema to ${outFile.absolutePath}"
                                     )
-                                    val spec =
-                                        if (
-                                            ver.isNullOrBlank() ||
-                                                ver.equals("bom", ignoreCase = true)
-                                        ) {
-                                            DependencySpec.Bom()
-                                        } else {
-                                            DependencySpec.Version(ver)
-                                        }
-                                    val before = mf.readText()
-                                    val added =
-                                        CrowManifestEditor.addDependency(mf, dep, spec, test = test)
-                                    // 1. The new dependency alone (with what it pulls in): if it
-                                    //    can't be found, nothing changes. This needs only the new
-                                    //    artifact's repositories, not the whole app graph.
-                                    val canonicalDir = projectDir.canonicalFile
-                                    val resolver =
-                                        MavenResolver(cacheDir = File(config.crowHome, "cache"))
-                                    val manifest =
-                                        try {
-                                            val m = ManifestLoader.loadFile(mf).manifest
-                                            val addedSpec =
-                                                (if (test) m.testDependencies else m.dependencies)
-                                                    .getValue(added)
-                                            val checkStartNs = System.nanoTime()
-                                            emitProgress(
-                                                BuildProgressEvent(
-                                                    phase = "resolve",
-                                                    message = "Resolving $added",
-                                                    percent = 70,
-                                                    status = BuildProgressEvent.STATUS_RUNNING,
-                                                )
-                                            )
-                                            val alone =
-                                                resolver.resolve(
-                                                    projectDir = canonicalDir,
-                                                    manifest =
-                                                        m.copy(
-                                                            dependencies = emptyMap(),
-                                                            testDependencies = emptyMap(),
-                                                        ),
-                                                    query = ResolutionQuery.AndroidRuntime,
-                                                    extraDependencies = mapOf(added to addedSpec),
-                                                )
-                                            val n = alone.artifacts.size
-                                            emitProgress(
-                                                BuildProgressEvent(
-                                                    phase = "resolve",
-                                                    message =
-                                                        "Resolved $added ($n ${if (n == 1) "artifact" else "artifacts"})",
-                                                    percent = 85,
-                                                    status = BuildProgressEvent.STATUS_DONE,
-                                                    durationMs =
-                                                        (System.nanoTime() - checkStartNs) / 1_000_000L,
-                                                    count = n,
-                                                )
-                                            )
-                                            m
-                                        } catch (t: Throwable) {
-                                            CrowManifestEditor.writeTextAtomically(mf, before)
-                                            if (t is BuildCancelledException) throw t
-                                            throw IllegalStateException(
-                                                "Could not add $added: ${t.message ?: t::class.simpleName}. " +
-                                                    "${mf.name} is unchanged.",
-                                                t,
-                                            )
-                                        }
-                                    // 2. crow.lock pins the app's runtime graph, so refresh it from
-                                    //    the whole graph. If that can't resolve right now (offline, a
-                                    //    repository down), the add stands and the next build updates
-                                    //    the lock. Test-only dependencies aren't locked.
-                                    if (!test) {
-                                        val lockFile = File(canonicalDir, CrowLock.FILENAME)
-                                        lockNote =
-                                            try {
-                                                resolver
-                                                    .resolve(
-                                                        projectDir = canonicalDir,
-                                                        manifest = manifest,
-                                                        query = ResolutionQuery.AndroidRuntime,
-                                                        existingLock = CrowLock.readOrNull(lockFile),
-                                                    )
-                                                    .lock
-                                                    .writeTo(lockFile)
-                                                "updated ${CrowLock.FILENAME}"
-                                            } catch (e: BuildCancelledException) {
-                                                throw e
-                                            } catch (e: Exception) {
-                                                "${CrowLock.FILENAME} updates on the next build " +
-                                                    "(couldn't resolve the whole graph now: ${e.message})"
-                                            }
-                                    }
-                                    mf to added
+                            } else if (json) {
+                                entries["schema"] = schemaNode
+                            } else {
+                                entries["output"] = ConfigNode.StringNode(pretty.trimEnd())
+                            }
+                            ConfigNode.ObjectNode(entries)
+                        }
+                        "project/version" -> {
+                            val projectDir = File(strParam(params, "projectDir") ?: ".")
+                            projectVersionNode(ProjectVersion.status(projectDir))
+                        }
+                        "project/update-version" -> {
+                            val projectDir = File(strParam(params, "projectDir") ?: ".")
+                            val status =
+                                withProjectLock(projectDir) { ProjectVersion.update(projectDir) }
+                            emitDaemonLog(
+                                "daemon pid=${ProcessHandle.current().pid()} project/update-version " +
+                                    "project=${projectDir.absolutePath} changes=${status.changes.size}"
+                            )
+                            projectVersionNode(status)
+                        }
+                        "project/model" -> {
+                            val projectDir = File(strParam(params, "projectDir") ?: ".")
+                            val loaded = ManifestLoader.load(projectDir)
+                            val m = loaded.manifest
+                            ConfigNode.ObjectNode(
+                                linkedMapOf(
+                                    "applicationId" to
+                                        ConfigNode.StringNode(m.resolvedApplicationId),
+                                    "crowVersion" to ConfigNode.StringNode(m.crow.version),
+                                    "kotlinVersion" to ConfigNode.StringNode(m.crow.kotlinVersion),
+                                    "manifestFile" to
+                                        ConfigNode.StringNode(loaded.file.absolutePath),
+                                    "manifestHash" to ConfigNode.StringNode(m.manifestHash()),
+                                    "name" to ConfigNode.StringNode(m.name),
+                                    "ok" to ConfigNode.BoolNode(true),
+                                    "package" to ConfigNode.StringNode(m.packageName),
+                                    "routesEnabled" to
+                                        ConfigNode.BoolNode(m.routes.enabled || m.crow.routes),
+                                    "targets" to
+                                        ConfigNode.ArrayNode(
+                                            m.targets.map { ConfigNode.StringNode(it.id) }
+                                        ),
+                                    "version" to ConfigNode.StringNode(m.version),
+                                )
+                            )
+                        }
+                        "build/android",
+                        "build/apk" -> {
+                            val projectDir = File(strParam(params, "projectDir") ?: ".")
+                            val release = boolParam(params, "release") ?: false
+                            val minify = boolParam(params, "minify") ?: false
+                            val locked = boolParam(params, "locked") ?: false
+                            val sdkDir = strParam(params, "androidSdkDir")?.let(::File)
+                            val outPath = strParam(params, "out")?.takeIf { it.isNotBlank() }
+                            val cwd = strParam(params, "cwd")?.let(::File) ?: projectDir
+                            val outDest: File? = outPath?.let { raw ->
+                                val dest = resolvePath(cwd, raw).normalize()
+                                if (dest.isDirectory) {
+                                    throw InvalidParamsException(
+                                        "Output path '--out' is a directory, expected a file path: ${dest.absolutePath}"
+                                    )
                                 }
-                            } catch (t: Throwable) {
-                                val elapsedMs = (System.nanoTime() - addStartNs) / 1_000_000L
-                                val manifestDiags = ManifestDiagnostics.fromThrowable(t, projectDir)
-                                if (manifestDiags.isNotEmpty()) {
+                                dest
+                            }
+                            emitDaemonLog(
+                                "daemon pid=${ProcessHandle.current().pid()} build/android project=${projectDir.absolutePath} variant=${if (release) "release" else "debug"}"
+                            )
+                            val res =
+                                withProjectLock(projectDir) {
+                                    androidPipeline.build(
+                                        projectDir = projectDir,
+                                        options =
+                                            AndroidBuildOptions(
+                                                release = release,
+                                                minify = minify,
+                                                locked = locked,
+                                                androidSdkDir = sdkDir,
+                                                cacheDir = File(config.crowHome, "cache"),
+                                            ),
+                                        onProgress = ::emitProgress,
+                                    )
+                                }
+                            val finalApk: File? =
+                                if (res.ok && res.apkFile != null && outDest != null) {
+                                    outDest.parentFile?.mkdirs()
+                                    if (outDest.canonicalFile != res.apkFile.canonicalFile) {
+                                        Files.copy(
+                                            res.apkFile.toPath(),
+                                            outDest.toPath(),
+                                            StandardCopyOption.REPLACE_EXISTING,
+                                        )
+                                    }
+                                    outDest
+                                } else {
+                                    res.apkFile
+                                }
+                            val apkSizeBytes = finalApk?.takeIf { it.isFile }?.length()
+                            val buildEntries =
+                                linkedMapOf<String, ConfigNode>(
+                                    "apkName" to
+                                        (finalApk?.name?.let(ConfigNode::StringNode)
+                                            ?: ConfigNode.NullNode()),
+                                    "apkPath" to
+                                        (finalApk?.absolutePath?.let(ConfigNode::StringNode)
+                                            ?: ConfigNode.NullNode()),
+                                    "apkSizeBytes" to
+                                        (apkSizeBytes?.let(ConfigNode::IntNode)
+                                            ?: ConfigNode.NullNode()),
+                                    "applicationId" to ConfigNode.StringNode(res.applicationId),
+                                    "diagnostics" to diagnosticsArrayNode(res.diagnostics),
+                                    "durationMs" to ConfigNode.IntNode(res.durationMs),
+                                    "exitCode" to ConfigNode.IntNode(if (res.ok) 0L else 1L),
+                                    "launchActivity" to
+                                        (res.launchActivity?.let(ConfigNode::StringNode)
+                                            ?: ConfigNode.NullNode()),
+                                    "mappingPath" to
+                                        (res.mappingFile?.absolutePath?.let(ConfigNode::StringNode)
+                                            ?: ConfigNode.NullNode()),
+                                    "ok" to ConfigNode.BoolNode(res.ok),
+                                    "output" to
+                                        ConfigNode.StringNode(
+                                            if (res.ok) {
+                                                "Built Android APK: ${finalApk?.absolutePath} (${res.durationMs} ms)"
+                                            } else {
+                                                res.errorMessage ?: "Android build failed"
+                                            }
+                                        ),
+                                )
+                            if (!res.ok) {
+                                val err =
+                                    DaemonErrorEnvelope.classifyBuildFailure(
+                                        res.errorMessage ?: "Android build failed",
+                                        res.diagnostics.isNotEmpty(),
+                                        fallbackKind = "build_failed",
+                                        diagnostics = res.diagnostics,
+                                    )
+                                buildEntries["error"] =
+                                    DaemonErrorEnvelope.errorNode(
+                                        err.kind,
+                                        err.message,
+                                        err.help,
+                                        err.docs,
+                                    )
+                            }
+                            ConfigNode.ObjectNode(buildEntries)
+                        }
+                        "build/test" -> {
+                            val projectDir = File(strParam(params, "projectDir") ?: ".")
+                            val filter = strParam(params, "filter")
+                            val locked = boolParam(params, "locked") ?: false
+                            val sdkDir = strParam(params, "androidSdkDir")?.let(::File)
+                            emitDaemonLog(
+                                "daemon pid=${ProcessHandle.current().pid()} build/test project=${projectDir.absolutePath}" +
+                                    (filter?.let { " filter=$it" }.orEmpty())
+                            )
+                            val res =
+                                withProjectLock(projectDir) {
+                                    testRunner.run(
+                                        projectDir = projectDir,
+                                        options =
+                                            TestRunner.Options(
+                                                filter = filter,
+                                                locked = locked,
+                                                androidSdkDir = sdkDir,
+                                                cacheDir = File(config.crowHome, "cache"),
+                                            ),
+                                        onProgress = ::emitProgress,
+                                    )
+                                }
+                            val testOutput =
+                                if (res.ok) {
+                                    "Tests passed: ${res.passed}/${res.passed + res.failed}" +
+                                        (if (res.skipped > 0) " (${res.skipped} skipped)" else "") +
+                                        " (${res.durationMs} ms)"
+                                } else {
+                                    res.errorMessage
+                                        ?: "Tests failed: ${res.failed} failed, ${res.passed} passed"
+                                }
+                            val testEntries =
+                                linkedMapOf<String, ConfigNode>(
+                                    "cases" to
+                                        ConfigNode.ArrayNode(
+                                            res.cases.map { c ->
+                                                ConfigNode.ObjectNode(
+                                                    linkedMapOf(
+                                                        "className" to
+                                                            ConfigNode.StringNode(c.className),
+                                                        "durationMs" to
+                                                            ConfigNode.IntNode(c.durationMs),
+                                                        "failureLocation" to
+                                                            (c.failureLocation?.let(
+                                                                ConfigNode::StringNode
+                                                            ) ?: ConfigNode.NullNode()),
+                                                        "failureMessage" to
+                                                            (c.failureMessage?.let(
+                                                                ConfigNode::StringNode
+                                                            ) ?: ConfigNode.NullNode()),
+                                                        "methodName" to
+                                                            ConfigNode.StringNode(c.methodName),
+                                                        "passed" to ConfigNode.BoolNode(c.passed),
+                                                        "skipped" to ConfigNode.BoolNode(c.skipped),
+                                                    )
+                                                )
+                                            }
+                                        ),
+                                    "diagnostics" to diagnosticsArrayNode(res.diagnostics),
+                                    "durationMs" to ConfigNode.IntNode(res.durationMs),
+                                    "exitCode" to ConfigNode.IntNode(if (res.ok) 0L else 1L),
+                                    "failed" to ConfigNode.IntNode(res.failed.toLong()),
+                                    "ok" to ConfigNode.BoolNode(res.ok),
+                                    "output" to ConfigNode.StringNode(testOutput),
+                                    "passed" to ConfigNode.IntNode(res.passed.toLong()),
+                                    "skipped" to ConfigNode.IntNode(res.skipped.toLong()),
+                                )
+                            if (!res.ok) {
+                                val err =
+                                    DaemonErrorEnvelope.classifyBuildFailure(
+                                        testOutput,
+                                        res.diagnostics.isNotEmpty(),
+                                        fallbackKind = "test_failed",
+                                        diagnostics = res.diagnostics,
+                                    )
+                                testEntries["error"] =
+                                    DaemonErrorEnvelope.errorNode(
+                                        err.kind,
+                                        err.message,
+                                        err.help,
+                                        err.docs,
+                                    )
+                            }
+                            ConfigNode.ObjectNode(testEntries)
+                        }
+                        "build/diagnostics" -> {
+                            val projectDir = File(strParam(params, "projectDir") ?: ".")
+                            val res =
+                                withProjectLock(projectDir) {
+                                    androidPipeline.checkDiagnostics(
+                                        projectDir = projectDir,
+                                        options =
+                                            AndroidBuildOptions(
+                                                cacheDir = File(config.crowHome, "cache")
+                                            ),
+                                    )
+                                }
+                            val diagEntries =
+                                linkedMapOf<String, ConfigNode>(
+                                    "diagnostics" to diagnosticsArrayNode(res.diagnostics),
+                                    "durationMs" to ConfigNode.IntNode(res.durationMs),
+                                    "exitCode" to ConfigNode.IntNode(if (res.ok) 0L else 1L),
+                                    "ok" to ConfigNode.BoolNode(res.ok),
+                                )
+                            if (!res.ok) {
+                                val err =
+                                    DaemonErrorEnvelope.classifyBuildFailure(
+                                        res.errorMessage ?: "Diagnostics reported errors",
+                                        res.diagnostics.isNotEmpty(),
+                                        fallbackKind = "diagnostics_failed",
+                                        diagnostics = res.diagnostics,
+                                    )
+                                diagEntries["error"] =
+                                    DaemonErrorEnvelope.errorNode(
+                                        err.kind,
+                                        err.message,
+                                        err.help,
+                                        err.docs,
+                                    )
+                            }
+                            ConfigNode.ObjectNode(diagEntries)
+                        }
+                        "build/run" -> {
+                            val projectDir = File(strParam(params, "projectDir") ?: ".")
+                            val release = boolParam(params, "release") ?: false
+                            val device = requireValidDeviceSerial(params)
+                            emitDaemonLog(
+                                "daemon pid=${ProcessHandle.current().pid()} build/run project=${projectDir.absolutePath} device=${device ?: "auto"}"
+                            )
+                            runOnDevice(projectDir, release, device, ::emitProgress)
+                        }
+                        "build/add" -> {
+                            val projectDir = File(strParam(params, "projectDir") ?: ".")
+                            val dep =
+                                strParam(params, "dependency")
+                                    ?: strParam(params, "coordinate")
+                                    ?: return rpcError(
+                                        idNode,
+                                        -32602,
+                                        "Missing 'dependency' parameter",
+                                    )
+                            val ver = strParam(params, "version")
+                            val test = boolParam(params, "test") ?: false
+                            emitDaemonLog(
+                                "daemon pid=${ProcessHandle.current().pid()} build/add project=${projectDir.absolutePath} dep=$dep"
+                            )
+                            val addStartNs = System.nanoTime()
+                            var lockNote: String? = null
+                            val (manifestFile, added) =
+                                try {
+                                    withProjectLock(projectDir) {
+                                        val mf =
+                                            ManifestLoader.findManifestFile(projectDir)
+                                                ?: throw IllegalStateException(
+                                                    "No crow.jsonc or crow.toml in ${projectDir.canonicalPath}"
+                                                )
+                                        emitProgress(
+                                            BuildProgressEvent(
+                                                phase = "add",
+                                                message = "Adding $dep",
+                                                percent = 50,
+                                                status = BuildProgressEvent.STATUS_RUNNING,
+                                            )
+                                        )
+                                        val spec =
+                                            if (
+                                                ver.isNullOrBlank() ||
+                                                    ver.equals("bom", ignoreCase = true)
+                                            ) {
+                                                DependencySpec.Bom()
+                                            } else {
+                                                DependencySpec.Version(ver)
+                                            }
+                                        val before = mf.readText()
+                                        val added =
+                                            CrowManifestEditor.addDependency(
+                                                mf,
+                                                dep,
+                                                spec,
+                                                test = test,
+                                            )
+                                        // 1. The new dependency alone (with what it pulls in): if
+                                        // it
+                                        //    can't be found, nothing changes. This needs only the
+                                        // new
+                                        //    artifact's repositories, not the whole app graph.
+                                        val canonicalDir = projectDir.canonicalFile
+                                        val resolver =
+                                            MavenResolver(cacheDir = File(config.crowHome, "cache"))
+                                        val manifest =
+                                            try {
+                                                val m = ManifestLoader.loadFile(mf).manifest
+                                                val addedSpec =
+                                                    (if (test) m.testDependencies
+                                                        else m.dependencies)
+                                                        .getValue(added)
+                                                val checkStartNs = System.nanoTime()
+                                                emitProgress(
+                                                    BuildProgressEvent(
+                                                        phase = "resolve",
+                                                        message = "Resolving $added",
+                                                        percent = 70,
+                                                        status = BuildProgressEvent.STATUS_RUNNING,
+                                                    )
+                                                )
+                                                val alone =
+                                                    resolver.resolve(
+                                                        projectDir = canonicalDir,
+                                                        manifest =
+                                                            m.copy(
+                                                                dependencies = emptyMap(),
+                                                                testDependencies = emptyMap(),
+                                                            ),
+                                                        query = ResolutionQuery.AndroidRuntime,
+                                                        extraDependencies =
+                                                            mapOf(added to addedSpec),
+                                                    )
+                                                val n = alone.artifacts.size
+                                                emitProgress(
+                                                    BuildProgressEvent(
+                                                        phase = "resolve",
+                                                        message =
+                                                            "Resolved $added ($n ${if (n == 1) "artifact" else "artifacts"})",
+                                                        percent = 85,
+                                                        status = BuildProgressEvent.STATUS_DONE,
+                                                        durationMs =
+                                                            (System.nanoTime() - checkStartNs) /
+                                                                1_000_000L,
+                                                        count = n,
+                                                    )
+                                                )
+                                                m
+                                            } catch (t: Throwable) {
+                                                CrowManifestEditor.writeTextAtomically(mf, before)
+                                                if (t is BuildCancelledException) throw t
+                                                throw IllegalStateException(
+                                                    "Could not add $added: ${t.message ?: t::class.simpleName}. " +
+                                                        "${mf.name} is unchanged.",
+                                                    t,
+                                                )
+                                            }
+                                        // 2. crow.lock pins the app's runtime graph, so refresh it
+                                        // from
+                                        //    the whole graph. If that can't resolve right now
+                                        // (offline, a
+                                        //    repository down), the add stands and the next build
+                                        // updates
+                                        //    the lock. Test-only dependencies aren't locked.
+                                        if (!test) {
+                                            val lockFile = File(canonicalDir, CrowLock.FILENAME)
+                                            lockNote =
+                                                try {
+                                                    resolver
+                                                        .resolve(
+                                                            projectDir = canonicalDir,
+                                                            manifest = manifest,
+                                                            query = ResolutionQuery.AndroidRuntime,
+                                                            existingLock =
+                                                                CrowLock.readOrNull(lockFile),
+                                                        )
+                                                        .lock
+                                                        .writeTo(lockFile)
+                                                    "updated ${CrowLock.FILENAME}"
+                                                } catch (e: BuildCancelledException) {
+                                                    throw e
+                                                } catch (e: Exception) {
+                                                    "${CrowLock.FILENAME} updates on the next build " +
+                                                        "(couldn't resolve the whole graph now: ${e.message})"
+                                                }
+                                        }
+                                        mf to added
+                                    }
+                                } catch (t: Throwable) {
+                                    val elapsedMs = (System.nanoTime() - addStartNs) / 1_000_000L
+                                    val manifestDiags =
+                                        ManifestDiagnostics.fromThrowable(t, projectDir)
+                                    if (manifestDiags.isNotEmpty()) {
+                                        emitProgress(
+                                            BuildProgressEvent(
+                                                phase = "add",
+                                                message = "Adding $dep",
+                                                percent = 50,
+                                                status = BuildProgressEvent.STATUS_FAILED,
+                                                durationMs = elapsedMs,
+                                            )
+                                        )
+                                        return rpcSuccess(
+                                            idNode,
+                                            manifestFailureResult(t, manifestDiags, elapsedMs),
+                                        )
+                                    }
+                                    throw t
+                                }
+                            val addMs = (System.nanoTime() - addStartNs) / 1_000_000L
+                            emitProgress(
+                                BuildProgressEvent(
+                                    phase = "add",
+                                    message = "Updated ${manifestFile.name}",
+                                    percent = 100,
+                                    status = BuildProgressEvent.STATUS_DONE,
+                                    durationMs = addMs,
+                                    count = 1,
+                                )
+                            )
+                            val targetDesc =
+                                if (test) "testDependencies in ${manifestFile.name}"
+                                else manifestFile.name
+                            ConfigNode.ObjectNode(
+                                linkedMapOf(
+                                    "coordinate" to ConfigNode.StringNode(added),
+                                    "durationMs" to ConfigNode.IntNode(addMs),
+                                    "exitCode" to ConfigNode.IntNode(0L),
+                                    "manifestFile" to
+                                        ConfigNode.StringNode(manifestFile.absolutePath),
+                                    "ok" to ConfigNode.BoolNode(true),
+                                    "lock" to
+                                        (lockNote?.let(ConfigNode::StringNode)
+                                            ?: ConfigNode.NullNode()),
+                                    "output" to
+                                        ConfigNode.StringNode(
+                                            "Added $added to $targetDesc" +
+                                                (lockNote?.let { "; $it" } ?: "")
+                                        ),
+                                    "test" to ConfigNode.BoolNode(test),
+                                )
+                            )
+                        }
+                        "build/new" -> {
+                            val scaffolder =
+                                config.projectScaffolder
+                                    ?: return rpcError(
+                                        idNode,
+                                        -32601,
+                                        "Project scaffolder not registered in this daemon instance",
+                                    )
+                            val projName = strParam(params, "name")?.trim().orEmpty()
+                            emitDaemonLog(
+                                "daemon pid=${ProcessHandle.current().pid()} build/new name=$projName"
+                            )
+                            val newStartNs = System.nanoTime()
+                            emitProgress(
+                                BuildProgressEvent(
+                                    phase = "scaffold",
+                                    message =
+                                        if (projName.isNotEmpty()) "Creating project '$projName'"
+                                        else "Creating project",
+                                    percent = 50,
+                                    status = BuildProgressEvent.STATUS_RUNNING,
+                                )
+                            )
+                            val scaffoldResult =
+                                try {
+                                    scaffolder(params)
+                                } catch (e: IllegalArgumentException) {
+                                    val elapsedMs = (System.nanoTime() - newStartNs) / 1_000_000L
                                     emitProgress(
                                         BuildProgressEvent(
-                                            phase = "add",
-                                            message = "Adding $dep",
+                                            phase = "scaffold",
+                                            message = "Creating project",
                                             percent = 50,
                                             status = BuildProgressEvent.STATUS_FAILED,
                                             durationMs = elapsedMs,
                                         )
                                     )
-                                    return rpcSuccess(
-                                        idNode,
-                                        manifestFailureResult(t, manifestDiags, elapsedMs),
+                                    throw InvalidParamsException(
+                                        e.message ?: "Invalid 'build/new' parameters"
                                     )
                                 }
-                                throw t
-                            }
-                        val addMs = (System.nanoTime() - addStartNs) / 1_000_000L
-                        emitProgress(
-                            BuildProgressEvent(
-                                phase = "add",
-                                message = "Updated ${manifestFile.name}",
-                                percent = 100,
-                                status = BuildProgressEvent.STATUS_DONE,
-                                durationMs = addMs,
-                                count = 1,
-                            )
-                        )
-                        val targetDesc =
-                            if (test) "testDependencies in ${manifestFile.name}"
-                            else manifestFile.name
-                        ConfigNode.ObjectNode(
-                            linkedMapOf(
-                                "coordinate" to ConfigNode.StringNode(added),
-                                "durationMs" to ConfigNode.IntNode(addMs),
-                                "exitCode" to ConfigNode.IntNode(0L),
-                                "manifestFile" to ConfigNode.StringNode(manifestFile.absolutePath),
-                                "ok" to ConfigNode.BoolNode(true),
-                                "lock" to
-                                    (lockNote?.let(ConfigNode::StringNode) ?: ConfigNode.NullNode()),
-                                "output" to
-                                    ConfigNode.StringNode(
-                                        "Added $added to $targetDesc" +
-                                            (lockNote?.let { "; $it" } ?: "")
-                                    ),
-                                "test" to ConfigNode.BoolNode(test),
-                            )
-                        )
-                    }
-                    "build/new" -> {
-                        val scaffolder =
-                            config.projectScaffolder
-                                ?: return rpcError(
-                                    idNode,
-                                    -32601,
-                                    "Project scaffolder not registered in this daemon instance",
-                                )
-                        val projName = strParam(params, "name")?.trim().orEmpty()
-                        emitDaemonLog(
-                            "daemon pid=${ProcessHandle.current().pid()} build/new name=$projName"
-                        )
-                        val newStartNs = System.nanoTime()
-                        emitProgress(
-                            BuildProgressEvent(
-                                phase = "scaffold",
-                                message =
-                                    if (projName.isNotEmpty()) "Creating project '$projName'"
-                                    else "Creating project",
-                                percent = 50,
-                                status = BuildProgressEvent.STATUS_RUNNING,
-                            )
-                        )
-                        val scaffoldResult =
-                            try {
-                                scaffolder(params)
-                            } catch (e: IllegalArgumentException) {
-                                val elapsedMs = (System.nanoTime() - newStartNs) / 1_000_000L
-                                emitProgress(
-                                    BuildProgressEvent(
-                                        phase = "scaffold",
-                                        message = "Creating project",
-                                        percent = 50,
-                                        status = BuildProgressEvent.STATUS_FAILED,
-                                        durationMs = elapsedMs,
-                                    )
-                                )
-                                throw InvalidParamsException(
-                                    e.message ?: "Invalid 'build/new' parameters"
-                                )
-                            }
-                        val newMs = (System.nanoTime() - newStartNs) / 1_000_000L
-                        val fileCount =
-                            (scaffoldResult.entries["createdFiles"] as? ConfigNode.ArrayNode)
-                                ?.elements
-                                ?.size
-                        val settledMsg =
-                            if (fileCount != null) {
-                                "Created $fileCount ${plural(fileCount, "file", "files")}"
-                            } else {
-                                "Created project"
-                            }
-                        emitProgress(
-                            BuildProgressEvent(
-                                phase = "scaffold",
-                                message = settledMsg,
-                                percent = 100,
-                                status = BuildProgressEvent.STATUS_DONE,
-                                durationMs = newMs,
-                                count = fileCount,
-                            )
-                        )
-                        scaffoldResult
-                    }
-                    "build/format" -> {
-                        val fmtStartNs = System.nanoTime()
-                        val projectDir = File(strParam(params, "projectDir") ?: ".").canonicalFile
-                        val cwd = strParam(params, "cwd")?.let(::File) ?: projectDir
-                        val check = boolParam(params, "check") ?: false
-                        val paths =
-                            (params.entries["paths"] as? ConfigNode.ArrayNode)
-                                ?.elements
-                                ?.mapNotNull { (it as? ConfigNode.StringNode)?.value }
-                                .orEmpty()
-                        emitDaemonLog(
-                            "daemon pid=${ProcessHandle.current().pid()} build/format project=${projectDir.absolutePath} check=$check"
-                        )
-                        val manifest =
-                            try {
-                                ManifestLoader.findManifestFile(projectDir)?.let {
-                                    ManifestLoader.load(projectDir).manifest
-                                }
-                            } catch (t: Throwable) {
-                                val elapsedMs = (System.nanoTime() - fmtStartNs) / 1_000_000L
-                                val manifestDiags = ManifestDiagnostics.fromThrowable(t, projectDir)
-                                if (manifestDiags.isNotEmpty()) {
-                                    return rpcSuccess(
-                                        idNode,
-                                        manifestFailureResult(t, manifestDiags, elapsedMs),
-                                    )
-                                }
-                                throw t
-                            }
-                        // With no paths, `crow format` formats the project, so it needs one.
-                        if (paths.isEmpty() && manifest == null) {
-                            throw IllegalStateException(
-                                "No crow.jsonc or crow.toml in ${projectDir.path}: crow format formats a Crow project"
-                            )
-                        }
-                        val discoverStartNs = System.nanoTime()
-                        val files =
-                            try {
-                                KotlinFormatter.targets(projectDir, cwd, paths, manifest)
-                            } catch (e: IllegalArgumentException) {
-                                throw InvalidParamsException(e.message ?: "Invalid paths")
-                            }
-                        if (files.isEmpty()) {
-                            throw IllegalStateException(
-                                if (paths.isEmpty()) "No Kotlin files to format in ${projectDir.path}"
-                                else "No Kotlin files in ${paths.joinToString(", ")}"
-                            )
-                        }
-                        val discoverMs = (System.nanoTime() - discoverStartNs) / 1_000_000L
-                        emitProgress(
-                            BuildProgressEvent(
-                                phase = "discover",
-                                message =
-                                    "Found ${files.size} Kotlin ${plural(files.size, "file", "files")}",
-                                percent = 20,
-                                status = BuildProgressEvent.STATUS_DONE,
-                                durationMs = discoverMs,
-                                count = files.size,
-                                subStep = true,
-                            )
-                        )
-                        val stepStartNs = System.nanoTime()
-                        val fileNoun = plural(files.size, "file", "files")
-                        emitProgress(
-                            BuildProgressEvent(
-                                phase = "format",
-                                message =
-                                    if (check) "Checking ${files.size} Kotlin $fileNoun"
-                                    else "Formatting ${files.size} Kotlin $fileNoun",
-                                percent = 50,
-                                status = BuildProgressEvent.STATUS_RUNNING,
-                                count = files.size,
-                            )
-                        )
-                        val res = KotlinFormatter().format(files, check)
-                        val stepMs = (System.nanoTime() - stepStartNs) / 1_000_000L
-                        val failed =
-                            res.failures.isNotEmpty() || (check && res.changed.isNotEmpty())
-                        emitProgress(
-                            BuildProgressEvent(
-                                phase = "format",
-                                message =
-                                    if (check) "Checked ${files.size} Kotlin $fileNoun"
-                                    else "Formatted ${files.size} Kotlin $fileNoun",
-                                percent = 100,
-                                status =
-                                    if (failed) BuildProgressEvent.STATUS_FAILED
-                                    else BuildProgressEvent.STATUS_DONE,
-                                durationMs = stepMs,
-                                count = files.size,
-                            )
-                        )
-                        fun shown(f: File): String = f.relativeToOrNull(projectDir)?.path ?: f.path
-                        val output = buildString {
-                            when {
-                                res.changed.isEmpty() ->
-                                    append("All ${files.size} file(s) are formatted.")
-                                check ->
-                                    append(
-                                        "Would reformat ${res.changed.size} of ${files.size} file(s):"
-                                    )
-                                else ->
-                                    append(
-                                        "Reformatted ${res.changed.size} of ${files.size} file(s):"
-                                    )
-                            }
-                            for (f in res.changed) append("\n  ").append(shown(f))
-                            if (res.failures.isNotEmpty()) {
-                                append("\nktfmt couldn't read:")
-                                for (line in res.failures) append("\n  ").append(line)
-                            }
-                        }
-                        val totalFmtMs = (System.nanoTime() - fmtStartNs) / 1_000_000L
-                        val formatEntries =
-                            linkedMapOf<String, ConfigNode>(
-                                "changedFiles" to
-                                    ConfigNode.ArrayNode(
-                                        res.changed.map { ConfigNode.StringNode(shown(it)) }
-                                    ),
-                                "check" to ConfigNode.BoolNode(check),
-                                "durationMs" to ConfigNode.IntNode(totalFmtMs),
-                                "exitCode" to ConfigNode.IntNode(if (failed) 1L else 0L),
-                                "failures" to
-                                    ConfigNode.ArrayNode(res.failures.map(ConfigNode::StringNode)),
-                                "files" to ConfigNode.IntNode(files.size.toLong()),
-                                "ok" to ConfigNode.BoolNode(!failed),
-                                "output" to ConfigNode.StringNode(output),
-                            )
-                        if (failed) {
-                            val kind =
-                                if (res.failures.isNotEmpty()) "format_error"
-                                else "format_check_failed"
-                            val help =
-                                if (check && res.changed.isNotEmpty()) {
-                                    "Run 'crow format' to reformat these files."
+                            val newMs = (System.nanoTime() - newStartNs) / 1_000_000L
+                            val fileCount =
+                                (scaffoldResult.entries["createdFiles"] as? ConfigNode.ArrayNode)
+                                    ?.elements
+                                    ?.size
+                            val settledMsg =
+                                if (fileCount != null) {
+                                    "Created $fileCount ${plural(fileCount, "file", "files")}"
                                 } else {
-                                    null
+                                    "Created project"
                                 }
-                            formatEntries["error"] =
-                                DaemonErrorEnvelope.errorNode(kind, output, help)
+                            emitProgress(
+                                BuildProgressEvent(
+                                    phase = "scaffold",
+                                    message = settledMsg,
+                                    percent = 100,
+                                    status = BuildProgressEvent.STATUS_DONE,
+                                    durationMs = newMs,
+                                    count = fileCount,
+                                )
+                            )
+                            scaffoldResult
                         }
-                        ConfigNode.ObjectNode(formatEntries)
-                    }
-                    "live/dev" ->
-                        handleLiveDev(params, ::emitProgress, ::emitLog, ::emitDaemonLog, ::heartbeat)
-                    "live/reload" -> handleLiveReload(params)
-                    "live/inspect" -> handleLiveInspect(params)
-                    "live/act" -> handleLiveAct(params)
-                    else -> return rpcError(idNode, -32601, "Unknown method '$method'")
+                        "build/format" -> {
+                            val fmtStartNs = System.nanoTime()
+                            val projectDir =
+                                File(strParam(params, "projectDir") ?: ".").canonicalFile
+                            val cwd = strParam(params, "cwd")?.let(::File) ?: projectDir
+                            val check = boolParam(params, "check") ?: false
+                            val paths =
+                                (params.entries["paths"] as? ConfigNode.ArrayNode)
+                                    ?.elements
+                                    ?.mapNotNull { (it as? ConfigNode.StringNode)?.value }
+                                    .orEmpty()
+                            emitDaemonLog(
+                                "daemon pid=${ProcessHandle.current().pid()} build/format project=${projectDir.absolutePath} check=$check"
+                            )
+                            val manifest =
+                                try {
+                                    ManifestLoader.findManifestFile(projectDir)?.let {
+                                        ManifestLoader.load(projectDir).manifest
+                                    }
+                                } catch (t: Throwable) {
+                                    val elapsedMs = (System.nanoTime() - fmtStartNs) / 1_000_000L
+                                    val manifestDiags =
+                                        ManifestDiagnostics.fromThrowable(t, projectDir)
+                                    if (manifestDiags.isNotEmpty()) {
+                                        return rpcSuccess(
+                                            idNode,
+                                            manifestFailureResult(t, manifestDiags, elapsedMs),
+                                        )
+                                    }
+                                    throw t
+                                }
+                            // With no paths, `crow format` formats the project, so it needs one.
+                            if (paths.isEmpty() && manifest == null) {
+                                throw IllegalStateException(
+                                    "No crow.jsonc or crow.toml in ${projectDir.path}: crow format formats a Crow project"
+                                )
+                            }
+                            val discoverStartNs = System.nanoTime()
+                            val files =
+                                try {
+                                    KotlinFormatter.targets(projectDir, cwd, paths, manifest)
+                                } catch (e: IllegalArgumentException) {
+                                    throw InvalidParamsException(e.message ?: "Invalid paths")
+                                }
+                            if (files.isEmpty()) {
+                                throw IllegalStateException(
+                                    if (paths.isEmpty())
+                                        "No Kotlin files to format in ${projectDir.path}"
+                                    else "No Kotlin files in ${paths.joinToString(", ")}"
+                                )
+                            }
+                            val discoverMs = (System.nanoTime() - discoverStartNs) / 1_000_000L
+                            emitProgress(
+                                BuildProgressEvent(
+                                    phase = "discover",
+                                    message =
+                                        "Found ${files.size} Kotlin ${plural(files.size, "file", "files")}",
+                                    percent = 20,
+                                    status = BuildProgressEvent.STATUS_DONE,
+                                    durationMs = discoverMs,
+                                    count = files.size,
+                                    subStep = true,
+                                )
+                            )
+                            val stepStartNs = System.nanoTime()
+                            val fileNoun = plural(files.size, "file", "files")
+                            emitProgress(
+                                BuildProgressEvent(
+                                    phase = "format",
+                                    message =
+                                        if (check) "Checking ${files.size} Kotlin $fileNoun"
+                                        else "Formatting ${files.size} Kotlin $fileNoun",
+                                    percent = 50,
+                                    status = BuildProgressEvent.STATUS_RUNNING,
+                                    count = files.size,
+                                )
+                            )
+                            val res = KotlinFormatter().format(files, check)
+                            val stepMs = (System.nanoTime() - stepStartNs) / 1_000_000L
+                            val failed =
+                                res.failures.isNotEmpty() || (check && res.changed.isNotEmpty())
+                            emitProgress(
+                                BuildProgressEvent(
+                                    phase = "format",
+                                    message =
+                                        if (check) "Checked ${files.size} Kotlin $fileNoun"
+                                        else "Formatted ${files.size} Kotlin $fileNoun",
+                                    percent = 100,
+                                    status =
+                                        if (failed) BuildProgressEvent.STATUS_FAILED
+                                        else BuildProgressEvent.STATUS_DONE,
+                                    durationMs = stepMs,
+                                    count = files.size,
+                                )
+                            )
+                            fun shown(f: File): String =
+                                f.relativeToOrNull(projectDir)?.path ?: f.path
+                            val output = buildString {
+                                when {
+                                    res.changed.isEmpty() ->
+                                        append("All ${files.size} file(s) are formatted.")
+                                    check ->
+                                        append(
+                                            "Would reformat ${res.changed.size} of ${files.size} file(s):"
+                                        )
+                                    else ->
+                                        append(
+                                            "Reformatted ${res.changed.size} of ${files.size} file(s):"
+                                        )
+                                }
+                                for (f in res.changed) append("\n  ").append(shown(f))
+                                if (res.failures.isNotEmpty()) {
+                                    append("\nktfmt couldn't read:")
+                                    for (line in res.failures) append("\n  ").append(line)
+                                }
+                            }
+                            val totalFmtMs = (System.nanoTime() - fmtStartNs) / 1_000_000L
+                            val formatEntries =
+                                linkedMapOf<String, ConfigNode>(
+                                    "changedFiles" to
+                                        ConfigNode.ArrayNode(
+                                            res.changed.map { ConfigNode.StringNode(shown(it)) }
+                                        ),
+                                    "check" to ConfigNode.BoolNode(check),
+                                    "durationMs" to ConfigNode.IntNode(totalFmtMs),
+                                    "exitCode" to ConfigNode.IntNode(if (failed) 1L else 0L),
+                                    "failures" to
+                                        ConfigNode.ArrayNode(
+                                            res.failures.map(ConfigNode::StringNode)
+                                        ),
+                                    "files" to ConfigNode.IntNode(files.size.toLong()),
+                                    "ok" to ConfigNode.BoolNode(!failed),
+                                    "output" to ConfigNode.StringNode(output),
+                                )
+                            if (failed) {
+                                val kind =
+                                    if (res.failures.isNotEmpty()) "format_error"
+                                    else "format_check_failed"
+                                val help =
+                                    if (check && res.changed.isNotEmpty()) {
+                                        "Run 'crow format' to reformat these files."
+                                    } else {
+                                        null
+                                    }
+                                formatEntries["error"] =
+                                    DaemonErrorEnvelope.errorNode(kind, output, help)
+                            }
+                            ConfigNode.ObjectNode(formatEntries)
+                        }
+                        "live/dev" ->
+                            handleLiveDev(
+                                params,
+                                ::emitProgress,
+                                ::emitLog,
+                                ::emitDaemonLog,
+                                ::heartbeat,
+                            )
+                        "live/reload" -> handleLiveReload(params)
+                        "live/inspect" -> handleLiveInspect(params)
+                        "live/act" -> handleLiveAct(params)
+                        else -> return rpcError(idNode, -32601, "Unknown method '$method'")
                     }
                 }
             rpcSuccess(idNode, result)
@@ -1348,8 +1391,8 @@ public class CrowDaemonServer(private val config: CrowDaemonConfig = CrowDaemonC
         )
 
     /**
-     * Connects to the dev agent in the running app. A refused or timed-out connection means the
-     * app isn't running under `crow dev`; say that instead of the socket's "Connection refused".
+     * Connects to the dev agent in the running app. A refused or timed-out connection means the app
+     * isn't running under `crow dev`; say that instead of the socket's "Connection refused".
      */
     private fun connectToApp(sock: Socket, host: String, port: Int) {
         try {
@@ -1554,6 +1597,7 @@ public class CrowDaemonServer(private val config: CrowDaemonConfig = CrowDaemonC
                 install.exitCode,
                 install.output.ifBlank { "adb install failed" },
                 "install_failed",
+                help = installFailureHint(install.output, res.applicationId),
             )
         }
         val activity = res.launchActivity
@@ -1756,15 +1800,14 @@ public class CrowDaemonServer(private val config: CrowDaemonConfig = CrowDaemonC
                                     }
                                 }
                                 val restartReason = outcome.getOrNull()?.restartReason
-                                val restart =
-                                    restartReason?.let { reason ->
-                                        restartForEdit(
-                                            projectDir,
-                                            resolvedDevice,
-                                            reloadOptions,
-                                            reason,
-                                        )
-                                    }
+                                val restart = restartReason?.let { reason ->
+                                    restartForEdit(
+                                        projectDir,
+                                        resolvedDevice,
+                                        reloadOptions,
+                                        reason,
+                                    )
+                                }
                                 val line =
                                     if (restart != null) {
                                         "$names: ${restart.second}"
@@ -1807,7 +1850,8 @@ public class CrowDaemonServer(private val config: CrowDaemonConfig = CrowDaemonC
                 false,
             )
 
-            // In the foreground until the client leaves, is cancelled, or another session replaces this one.
+            // In the foreground until the client leaves, is cancelled, or another session replaces
+            // this one.
             while (running.get() && !BuildCancellation.isCancelled()) {
                 val done =
                     try {
@@ -2471,7 +2515,10 @@ public class CrowDaemonServer(private val config: CrowDaemonConfig = CrowDaemonC
     private companion object {
         /** How often a `crow dev` session checks its client is still there. */
         private const val DEV_HEARTBEAT_MS: Long = 1_000L
-        /** Grace window for `build/cancel` to wait for the cancelled job to unwind and release locks. */
+        /**
+         * Grace window for `build/cancel` to wait for the cancelled job to unwind and release
+         * locks.
+         */
         private const val CANCEL_GRACE_MS: Long = 500L
         private const val MAX_HELLO_PAYLOAD_BYTES: Int = 4096
         private const val HANDSHAKE_TIMEOUT_MS: Long = 5_000L

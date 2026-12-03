@@ -102,6 +102,64 @@ EXPECTED_ABI_SYMBOLS = [
 ]
 
 
+LENS_SRC = REPO_ROOT / "crow-lens" / "src" / "main" / "kotlin" / "crow" / "lens"
+LENS_SIGNATURE_FILES = (
+    SKILLS_ROOT / "crow-design-systems" / "references" / "lens-symbols-color.md",
+    REPO_ROOT / "site" / "content" / "docs" / "design-systems" / "lens.mdx",
+)
+LENS_BLOCK_RE = re.compile(
+    r"(<!-- lens-signatures:start -->\n```kotlin[^\n]*\n)(.*?)(```\n<!-- lens-signatures:end -->)",
+    re.S,
+)
+
+
+def lens_signatures() -> str:
+    """Every public @Ui component in crow-lens as a one-line Kotlin signature, from the source."""
+    lines: list[str] = []
+    for f in sorted(LENS_SRC.glob("*.kt")):
+        src = f.read_text(encoding="utf-8")
+        for m in re.finditer(r"@Ui\s*\n\s*public fun (<[^>]+>\s*)?([A-Z]\w*)\(", src):
+            i = j = m.end()
+            depth = 1
+            while depth:
+                c = src[j]
+                if c in "([{":
+                    depth += 1
+                elif c in ")]}":
+                    depth -= 1
+                j += 1
+            params = re.sub(r"//[^\n]*", "", src[i : j - 1])
+            params = re.sub(r"@Once\s+", "", params)
+            params = re.sub(r"\s+", " ", params).strip().rstrip(",")
+            # A multi-line default (OtpInput's keyboard options) reads better elided.
+            params = re.sub(r"= (\w+)\( [^()]*(\([^()]*\)[^()]*)*\)", r"= \1(…)", params)
+            generic = (m.group(1) or "").strip()
+            lines.append(f"fun {generic + ' ' if generic else ''}{m.group(2)}({params})")
+    return "\n".join(lines) + "\n"
+
+
+def check_lens_signatures(errors: list[str], fix: bool) -> None:
+    expected = lens_signatures()
+    for path in LENS_SIGNATURE_FILES:
+        text = path.read_text(encoding="utf-8")
+        match = LENS_BLOCK_RE.search(text)
+        rel = path.relative_to(REPO_ROOT)
+        if match is None:
+            errors.append(f"{rel}: no <!-- lens-signatures:start/end --> block")
+        elif match.group(2) != expected:
+            if fix:
+                path.write_text(
+                    text[: match.start(2)] + expected + text[match.end(2) :], encoding="utf-8"
+                )
+                print(f"  [FIXED] Lens signatures in {rel}")
+            else:
+                errors.append(
+                    f"{rel}: Lens signatures are out of date; run "
+                    "'python3 .agents/scripts/validate_skills.py --fix-lens-signatures'"
+                )
+    print(f"  [OK] {expected.count(chr(10))} Lens component signatures checked against crow-lens/src")
+
+
 def parse_frontmatter(text: str) -> tuple[dict[str, str], str]:
     """Parse minimal YAML frontmatter (supports scalar, >- / > / | block scalars, and nested metadata)."""
     if not text.startswith("---\n"):
@@ -341,15 +399,17 @@ def validate() -> int:
     else:
         print(f"  [OK] All {len(EXPECTED_ABI_SYMBOLS)} key API symbols verified against */api/*.api dumps")
 
-    # Verify CR1001-CR1003 and CR2001-CR2007 in crow-compiler
+    # Verify CR1001-CR1004 and CR2001-CR2007 in crow-compiler
     compiler_src = "\n".join(
         p.read_text(encoding="utf-8")
         for p in (REPO_ROOT / "crow-compiler" / "src").rglob("*.kt")
     )
-    for code in ("CR1001", "CR1002", "CR1003", "CR2001", "CR2002", "CR2003", "CR2004", "CR2005", "CR2006", "CR2007"):
+    for code in ("CR1001", "CR1002", "CR1003", "CR1004", "CR2001", "CR2002", "CR2003", "CR2004", "CR2005", "CR2006", "CR2007"):
         if code not in compiler_src:
             errors.append(f"Compiler diagnostic {code} not found in crow-compiler/src")
-    print("  [OK] Compiler diagnostics CR1001-CR1003 and CR2001-CR2007 verified in crow-compiler")
+    print("  [OK] Compiler diagnostics CR1001-CR1004 and CR2001-CR2007 verified in crow-compiler")
+
+    check_lens_signatures(errors, fix="--fix-lens-signatures" in sys.argv)
 
     # Verify build.crow.app and build.crow.routes plugin IDs in build-logic/crow-gradle-plugin
     bl_gradle = (REPO_ROOT / "build-logic" / "crow-gradle-plugin" / "build.gradle.kts").read_text(encoding="utf-8")

@@ -53,8 +53,8 @@ public final class crow/lens/ButtonsKt {
 }
 
 public final class crow/lens/ChromeKt {
-	public static final fun TabBar (Ljava/util/List;ILkotlin/jvm/functions/Function1;Lcrow/ui/Modifier;Lkotlin/jvm/functions/Function1;Lcrow/signals/IntProp;Lcrow/runtime/UiScope;)V
-	public static synthetic fun TabBar$default (Ljava/util/List;ILkotlin/jvm/functions/Function1;Lcrow/ui/Modifier;Lkotlin/jvm/functions/Function1;Lcrow/signals/IntProp;Lcrow/runtime/UiScope;ILjava/lang/Object;)V
+	public static final fun TabBar (Ljava/util/List;ILkotlin/jvm/functions/Function1;Lcrow/ui/Modifier;Lkotlin/jvm/functions/Function1;ZLcrow/signals/IntProp;Lcrow/runtime/UiScope;)V
+	public static synthetic fun TabBar$default (Ljava/util/List;ILkotlin/jvm/functions/Function1;Lcrow/ui/Modifier;Lkotlin/jvm/functions/Function1;ZLcrow/signals/IntProp;Lcrow/runtime/UiScope;ILjava/lang/Object;)V
 	public static final fun Toolbar (Lcrow/ui/Modifier;Lkotlin/jvm/functions/Function1;Lcrow/runtime/UiScope;)V
 	public static synthetic fun Toolbar$default (Lcrow/ui/Modifier;Lkotlin/jvm/functions/Function1;Lcrow/runtime/UiScope;ILjava/lang/Object;)V
 	public static final fun ToolbarButton (Lkotlin/jvm/functions/Function0;Lcrow/ui/Modifier;ZLcrow/style/Interaction;Lkotlin/jvm/functions/Function1;Lcrow/signals/BooleanProp;Lcrow/runtime/UiScope;)V

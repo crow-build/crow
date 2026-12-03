@@ -132,6 +132,16 @@ public open class LNode(@JvmField public val kind: Int) : IntBindable {
 
     internal fun ext(): NodeExt = ext ?: NodeExt().also { ext = it }
 
+    /**
+     * The window insets this node's modifiers pad it by, as a `WindowInsetsType` mask, so inset
+     * paddings further down the tree leave them out.
+     */
+    internal var paddedInsets: Int
+        get() = ext?.paddedInsets ?: 0
+        set(value) {
+            ext().paddedInsets = value
+        }
+
     internal fun has(flag: Int) = flags and flag != 0
 
     internal fun set(flag: Int, on: Boolean) {
@@ -2712,7 +2722,10 @@ public open class LNode(@JvmField public val kind: Int) : IntBindable {
      * Whether this node can take focus now: focusable, enabled, attached, and not hidden, dormant
      * or inert.
      */
-    /** Clears focus (and so the keyboard) when hiding this subtree left the focused node unreachable. */
+    /**
+     * Clears focus (and so the keyboard) when hiding this subtree left the focused node
+     * unreachable.
+     */
     private fun releaseFocusIfUnreachable() {
         val focus = hostOf(this)?.hostFocus ?: return
         val f = focus.focused ?: return
@@ -3678,7 +3691,7 @@ public open class LNode(@JvmField public val kind: Int) : IntBindable {
             }
             noteSizeMeasured()
             measured() // before hiding: hidden content still learns its real size (images start
-                       // loading)
+            // loading)
             if (has(F_HIDDEN)) {
                 measuredWidth = 0
                 measuredHeight = 0
@@ -5749,6 +5762,9 @@ internal class NodeExt {
 
     /** Paddings that change after mount (see LNode.addDynamicPadding). */
     var dynamicPaddings: ArrayList<DynamicPadding>? = null
+
+    /** The window insets the node pads by, as an inset-type mask (see LNode.paddedInsets). */
+    var paddedInsets: Int = 0
 
     /** The node's glass surface, if it is one (see GlassEngine). */
     var glass: PlatformGlassSurface? = null

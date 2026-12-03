@@ -74,7 +74,7 @@ public class AndroidHotReloadClient(
                 dexMs = 0,
                 pushMs = 0,
                 dexBytes = 0,
-                message = compiled.diagnostics.joinToString("\n") { it.message },
+                message = errorSummary(compiled.diagnostics),
             )
         }
         val ok = compiled as CompileResult.Success

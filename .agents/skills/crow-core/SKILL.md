@@ -2,7 +2,7 @@
 name: crow-core
 description: >-
   Build reactive UI with Crow's K2-compiled zero-recomposition engine: @Ui components,
-  signals (signal, val by { }, effect, reaction, saved), CR1001/CR1002/CR1003 compiler
+  signals (signal, val by { }, effect, reaction, saved), CR1001/CR1002/CR1003/CR1004 compiler
   diagnostics, layouts (Box, Row, Column, FlowRow, Layout, ScaffoldBase), Modifier chains,
   LazyColumn/LazyRow/LazyVerticalGrid DSL (reverseLayout/scrollToEnd), HorizontalPager/VerticalPager,
   AnnotatedText/SelectableText, TextField, windowInsets()/1:1 IME animations,
@@ -67,6 +67,7 @@ Crow keeps Jetpack Compose's authoring feel (`@Ui`, `Column`, `Modifier.padding(
 | `CR1001` | Plain `val` reads a reactive signal, `Read.value`, or live `@Ui` param directly in a `@Ui` body | Use `val x by { ... }` for reactive derivation, or `untrack { ... }` for a deliberate mount-time snapshot |
 | `CR1002` | Signal or `.value` written directly inside a `@Ui` body | Move the write into an `onClick`/event handler, `effect`, or `renderEffect`, or make it a `val x by { ... }` derived value |
 | `CR1003` | Class property or constructor param has a `@Ui` function type | Pass the `@Ui` lambda as a parameter to a `@Ui` function instead of storing it on a class |
+| `CR1004` | `return` in the middle of a reactive branch (e.g. inside a `for` loop) | Guards (`if (c) { ...; return }`) are fine and become if/else; otherwise move the rest into `else` or compute what to show first (`val x by { }`) |
 
 ## Minimal App Entry Point (`build.crow.app`)
 

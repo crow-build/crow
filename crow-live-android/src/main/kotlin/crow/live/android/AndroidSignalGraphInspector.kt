@@ -63,11 +63,14 @@ public object AndroidSignalGraphInspector {
 
     /**
      * Captures a `LiveProtocol` v2 JSON snapshot of active owners, signals, deriveds, and edges.
+     *
+     * Turns tracking on if it was off, so the first capture is never an empty "disabled" answer;
+     * the tracker only sees what is created after it is on, which is why `crow dev` builds turn it
+     * on at process start ([CrowDevAgentStarter]).
      */
     public fun captureGraphJson(filter: String? = null): String {
-        val current =
-            activeTracker ?: return """{"enabled":false,"owners":[],"nodes":[],"edges":[]}"""
-        return current.snapshotGraphJson(filter)
+        if (!isEnabled) enable()
+        return checkNotNull(activeTracker).snapshotGraphJson(filter)
     }
 
     /** Captures the currently buffered `.crow-trace` JSON window. */
@@ -90,6 +93,11 @@ public object AndroidSignalGraphInspector {
 
         private class NodeRec(val id: Long, val node: Any, val kind: String, val owner: Owner?)
 
+        /**
+         * A signal created outside any owner: no disposal says when it's gone, so it's held weakly.
+         */
+        private class UnownedRec(val id: Long, val kind: String)
+
         private class TraceRec(
             val seq: Long,
             val tsUs: Long,
@@ -104,6 +112,7 @@ public object AndroidSignalGraphInspector {
         private val ownerRecs = HashMap<Owner, OwnerRec>()
         private val nodeRecs = HashMap<Any, NodeRec>()
         private val signalsByOwner = HashMap<Owner, ArrayList<Read<*>>>()
+        private val unowned = java.util.WeakHashMap<Read<*>, UnownedRec>()
         private val traceBuffer = ArrayDeque<TraceRec>()
 
         private fun nowMicros(): Long = (System.nanoTime() - originNanos) / 1_000L
@@ -122,6 +131,7 @@ public object AndroidSignalGraphInspector {
             ownerRecs.clear()
             nodeRecs.clear()
             signalsByOwner.clear()
+            unowned.clear()
             traceBuffer.clear()
         }
 
@@ -167,17 +177,19 @@ public object AndroidSignalGraphInspector {
 
         override fun onSignalCreated(signal: Read<*>, owner: Owner?) {
             val id = nextId++
-            nodeRecs[signal] = NodeRec(id, signal, nodeKindOf(signal), owner)
-            if (owner != null) {
-                signalsByOwner.getOrPut(owner) { ArrayList(2) }.add(signal)
+            if (owner == null) {
+                unowned[signal] = UnownedRec(id, nodeKindOf(signal))
+                return
             }
+            nodeRecs[signal] = NodeRec(id, signal, nodeKindOf(signal), owner)
+            signalsByOwner.getOrPut(owner) { ArrayList(2) }.add(signal)
         }
 
         override fun onSignalWrite(signal: Read<*>, oldValue: Any?, newValue: Any?) {
             if (!traceEnabled) return
             record(
                 "signal_write",
-                nodeRecs[signal]?.id,
+                nodeRecs[signal]?.id ?: unowned[signal]?.id,
                 "${truncate(oldValue)} -> ${truncate(newValue)}",
             )
         }
@@ -243,7 +255,10 @@ public object AndroidSignalGraphInspector {
                 }
                 append("],\"nodes\":[")
                 var emittedNodes = 0
-                for (rec in nodeRecs.values.sortedBy { it.id }) {
+                val live =
+                    nodeRecs.values +
+                        unowned.entries.map { (node, rec) -> NodeRec(rec.id, node, rec.kind, null) }
+                for (rec in live.sortedBy { it.id }) {
                     val obj = rec.node
                     if (obj is Owner && obj.isDisposed) continue
                     if (obj is Read<*>) readToId[obj] = rec.id

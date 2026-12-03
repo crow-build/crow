@@ -118,7 +118,6 @@ fun LensNavDemo(@Once onBack: () -> Unit) {
                     ),
                     tab,
                     onSelect = { tab = it },
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
                     action = { Icon(Symbols.Rounded.Search, size = 26.dp) },
                 )
             },

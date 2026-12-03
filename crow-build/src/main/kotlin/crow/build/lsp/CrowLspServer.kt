@@ -456,7 +456,8 @@ public class CrowLspServer(
             // in-memory overlay file (zero writes to the user's workspace).
             val overlayPathMap =
                 LinkedHashMap<String, String>() // overlayCanonical -> originalCanonical
-            val analyzingTest = targetFile != null && isTestSource(projectRoot, manifest, targetFile)
+            val analyzingTest =
+                targetFile != null && isTestSource(projectRoot, manifest, targetFile)
             val diskSources = discoverProjectSources(projectRoot, manifest, analyzingTest)
             val openByCanonical =
                 openDocuments.values
@@ -532,7 +533,8 @@ public class CrowLspServer(
                     val origPath = overlayPathMap[f.canonicalPath] ?: f.canonicalPath
                     val rel = runCatching {
                         File(origPath).relativeTo(projectRoot).path
-                    }.getOrElse { f.name }
+                    }
+                        .getOrElse { f.name }
                     AppSource(rel.replace(File.separatorChar, '/'), f.readText())
                 }
                 val plan = runCatching { findCrowAppPlan(appSources) }.getOrNull()
@@ -613,7 +615,8 @@ public class CrowLspServer(
         if (manifest != null) {
             val canonicalRoot = runCatching {
                 projectRoot.canonicalPath
-            }.getOrElse { projectRoot.absolutePath }
+            }
+                .getOrElse { projectRoot.absolutePath }
             val cacheKey =
                 ClasspathCacheKey(
                     projectRootPath = canonicalRoot,
@@ -1321,22 +1324,32 @@ public class CrowLspServer(
         return sources.distinctBy { it.canonicalPath }.sortedBy { it.canonicalPath }
     }
 
-    /** Whether [file] is a test source: under the layout's test roots, or `src/test` without one. */
+    /**
+     * Whether [file] is a test source: under the layout's test roots, or `src/test` without one.
+     */
     private fun isTestSource(
         projectRoot: File,
         manifest: crow.codegen.manifest.CrowManifest?,
         file: File,
     ): Boolean {
-        val path = runCatching { file.canonicalFile.toPath() }.getOrElse { return false }
+        val path = runCatching {
+            file.canonicalFile.toPath()
+        }
+            .getOrElse {
+                return false
+            }
         if (manifest != null) {
             return SourceLayout(projectRoot, manifest).testRoots.any { root ->
                 runCatching { path.startsWith(root.canonicalFile.toPath()) }.getOrDefault(false)
             }
         }
-        val rel =
-            runCatching { path.toFile().relativeTo(projectRoot.canonicalFile).path }
-                .getOrElse { return false }
-                .replace(File.separatorChar, '/')
+        val rel = runCatching {
+            path.toFile().relativeTo(projectRoot.canonicalFile).path
+        }
+            .getOrElse {
+                return false
+            }
+            .replace(File.separatorChar, '/')
         return rel.startsWith("src/test/") || rel.startsWith("test/") || rel.startsWith(".crow/")
     }
 
@@ -1348,7 +1361,9 @@ public class CrowLspServer(
     ): File {
         val rel = runCatching {
             original.canonicalFile.relativeTo(projectRoot.canonicalFile).path
-        }.getOrElse { original.name }.replace("..", "_up_")
+        }
+            .getOrElse { original.name }
+            .replace("..", "_up_")
         val dest = File(overlayDir, rel)
         dest.parentFile?.mkdirs()
         dest.writeText(text)
@@ -1734,6 +1749,8 @@ public class CrowLspServer(
                     "**`CR1002` (Signal Write in `@Ui` Body):** Writing a signal during mount causes unpredictable state. Move the write into an event handler or `effect`.",
                 "CR1003" to
                     "**`CR1003` (`@Ui` Lambda Stored in Field):** Storing `@Ui () -> Unit` in a class property breaks Crow's static IR lowering. Pass `@Ui` lambdas as parameters of `@Ui` functions.",
+                "CR1004" to
+                    "**`CR1004` (`return` Inside a Reactive Branch):** A reactive branch is compiled into a lambda, so a `return` in its middle (inside a loop, say) can't leave the component. Guards (`if (c) { ...; return }`) are fine; otherwise move the rest into `else` or compute what to show first.",
             )
     }
 }

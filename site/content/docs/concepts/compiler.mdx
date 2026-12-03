@@ -3,14 +3,14 @@ title: "The compiler and its diagnostics"
 description: "What crow-compiler lowers at K2 IR time and how compile-time diagnostics catch reactivity and DI mistakes early."
 ---
 
-By the end of this page, you will know what `crow-compiler` checks during K2 frontend analysis (FIR), what it lowers during K2 IR generation, and how to fix every reactivity diagnostic (`CR1001`–`CR1003`).
+By the end of this page, you will know what `crow-compiler` checks during K2 frontend analysis (FIR), what it lowers during K2 IR generation, and how to fix every reactivity diagnostic (`CR1001`–`CR1004`).
 
 Crow's K2 compiler plugin (`build.crow:crow-compiler`) runs automatically in `crow build` / `crow dev` / `crow test` and in Gradle projects configured with `build.crow.app`. It has two jobs:
 
-1. **Catch reactivity and dependency-injection mistakes at compile time** (`CR1001`–`CR1003` and `CR2001`–`CR2007`) instead of letting them freeze silently or crash at runtime.
+1. **Catch reactivity and dependency-injection mistakes at compile time** (`CR1001`–`CR1004` and `CR2001`–`CR2007`) instead of letting them freeze silently or crash at runtime.
 2. **Lower readable Kotlin into low-allocation reactive bytecode** without changing how you write `@Ui` code.
 
-## Compile-time reactivity diagnostics (`CR1001`–`CR1003`)
+## Compile-time reactivity diagnostics (`CR1001`–`CR1004`)
 
 Crow's frontend checkers (`CrowFirCheckers`) inspect `@Ui` functions and class declarations before bytecode is emitted.
 
@@ -126,6 +126,10 @@ fun TabFrame(@Once spec: TabSpec, content: @Ui () -> Unit) {
 }
 ```
 
+### `CR1004`
+
+**Cause:** A `return` sits in the middle of a branch whose condition is reactive, for example inside a `for` loop. Guard clauses are fine: `if (cond) { ...; return }` becomes `if`/`else` with the rest of the body in the other branch. A return from the middle of a branch can't be rewritten that way, because the branch's body is compiled into a lambda that mounts and unmounts on its own. See the [reference](/docs/reference/diagnostics#cr1004) for an example and the fix.
+
 ## Dependency-injection diagnostics (`CR2001`–`CR2007`)
 
 When you use `crow-inject`, the same compiler plugin validates every `@AppGraph` at compile time (`CrowInjectErrors`):
@@ -150,7 +154,7 @@ Understanding the IR lowering passes explains why idiomatic Crow code stays fast
 2. **Dual-slot live props:** Every non-`@Once`, non-function parameter of a non-inline `@Ui` function gets a nullable getter (`Prop<T>?`, or unboxed `IntProp?`, `LongProp?`, `FloatProp?`, `DoubleProp?`, `BooleanProp?`). Static call-site arguments pass `null` for the getter; reactive arguments pass a getter or forward the caller's getter.
 3. **Compiled `LocalGraph` & binding fusion:** Local `signal`s, `derived`s, and bindings inside a `@Ui` function are lowered into a single generated `LocalGraph` subclass per component instance with plain fields and a `Long` dirty bitmask — avoiding per-signal and per-binding object allocations. When a prop getter is a `LocalSlot` backed by that `LocalGraph`, `bind` / `bindInt` fuses the node update straight into `LocalGraph.update(dirtyMask)`.
 4. **Thunk tables (`RefTable`, `IntTable`, …):** Dynamic prop getters share generated table interfaces and slot objects rather than allocating a separate closure class for every reactive argument.
-5. **Control-flow lowering:** Reactive `if` statements inside `@Ui` lower to `uiIf` (single branch, unboxed) or `uiSwitch` (multi-branch `if`/`else` and `when`), giving each branch its own `Owner`.
+5. **Control-flow lowering:** Reactive `if` statements inside `@Ui` lower to `uiIf` (single branch, unboxed) or `uiSwitch` (multi-branch `if`/`else` and `when`), giving each branch its own `Owner`. A `when` with a changing subject lowers to `uiWhen`, which hands each branch a live read of the subject. Guard clauses (`if (cond) { ...; return }`) are first rewritten into `if`/`else`, with the rest of the body in the other branch.
 6. **Intrinsic modifier fusion:** Chains of `@IntrinsicModifier` calls (`Modifier.padding(...).background(...).fillMaxSize()`) on `@FusedModifiers` containers write directly onto the `LNode`'s intrinsic fields without allocating intermediate modifier chain nodes.
 7. **Deterministic saved keys (`SavedKeyLowering`):** Every `saved(...)` call without an explicit key receives a declaration-scoped key (`"<enclosingFqName>#<name>"`) that stays stable across branch toggles ([State that survives](/docs/concepts/saved-state)).
 8. **Hot-reload hooks (`HotReloadLowering`):** Enabled only on the `crow dev` path (`-P plugin:build.crow:hotReload=true`). Wraps `@Ui` components with `HotRegistry` mount hooks so delta DEX updates can remount edited components while preserving their `LocalGraph` and `signal` values ([Hot reload](/docs/tools/hot-reload)).
