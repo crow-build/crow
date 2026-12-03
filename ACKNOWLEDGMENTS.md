@@ -10,7 +10,7 @@ Crow is a clean-slate framework, but almost none of its ideas are new. These pro
 
 ## Behaviors, components and design systems
 
-- [ui-sdk](https://ui-sdk.dev): unstyled, composable behaviors and how they are layered and named.
+- [ui-sdk](https://ui-sdk.dev) and its [agent bridge](https://ui-sdk.dev/docs/agents): unstyled, composable behaviors and how they are layered and named, plus the semantic agent bridge protocol (`snapshot`, `query`, `act`, `subscribe`, label resolution with ambiguity errors, safety marks, `allow`, and `source` on changes).
 - [shadcn/ui](https://ui.shadcn.com) and its [AI Elements](https://ui.shadcn.com/docs/ai-elements): the look and composition of `crow-lens`, and the AI message components in Raven.
 - [Material Design 3](https://m3.material.io): `crow-material3`.
 - Google [Material Symbols](https://fonts.google.com/icons): variable-font icon catalog and path data in `crow-symbols` (see `NOTICE`).

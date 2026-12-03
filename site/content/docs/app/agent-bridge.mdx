@@ -1,0 +1,74 @@
+---
+title: "Agent bridge"
+description: "Let in-app assistants and tests inspect and operate your Crow UI through the same semantics tree TalkBack reads, with policy gating, secret redaction, and animation settling."
+---
+
+`crow-agent-bridge` lets an in-app assistant (or headless test) read your live screen and operate controls through Crow's own semantics tree—the exact same tree TalkBack reads—without screen-scraping, pixel coordinates, or separate tool wrappers per screen.
+
+## Install once per window
+
+Install the bridge at the root of your window with `installAgentBridge`. Installation is scoped to the enclosing `Owner` (so hot reload and remounts clean up automatically), and installing a second live bridge on the same window throws `IllegalStateException` so no child subtree can silently weaken your policy.
+
+```kotlin
+import crow.agent.bridge.AgentPolicy
+import crow.agent.bridge.installAgentBridge
+import crow.ui.Modifier
+import crow.ui.semantics
+
+@Ui fun AppRoot() {
+    val bridge = installAgentBridge(
+        AgentPolicy(
+            allow = { request ->
+                if (request.confirm == null) true
+                else askUserInSheet(request.confirm!!)
+            },
+            onStep = { record ->
+                auditLog.append(record)
+            },
+        )
+    )
+    // ...
+}
+```
+
+## Safety marks & secrets
+
+Mark sensitive or destructive controls with `Modifier.semantics { ... }`. All three marks inherit across subtrees and are completely invisible to TalkBack:
+
+- **`agentConfirm("Deletes the project and its files")`** — requires confirmation before any mutating step runs. Without an `AgentPolicy.allow` hook, marked steps fail with `Needs a person: "..."`. Put it on the final action button (not the button that opens a confirmation dialog), using static app wording rather than untrusted screen data.
+- **`agentSecret()`** — an agent may fill the field, never read it. Password fields are automatically secret. Inside a secret subtree, values, child text, errors, and state descriptions read `"[redacted]"` in snapshots, queries, diffs, audit records, and errors. `expect` refuses secret keys, and `setText` reports `"set"` or `"refused"` without value comparisons so secrets cannot be probed through side channels.
+- **`agentHidden()`** — omits the subtree completely from snapshots, queries, and diffs (ideal for recovery codes or third-party private data).
+
+## Distinguishing person vs agent input
+
+Inside any synchronous click, toggle, slider, or text callback, call `changeOrigin()` from `crow.ui` to check whether the change came from `ChangeOrigin.Person`, `ChangeOrigin.Agent`, or `ChangeOrigin.App`.
+
+## Target resolution & read-back
+
+Targets resolve over the redacted view in four tiers:
+
+1. Volatile ref (`"c12"`), with departed-ref tombstone messages if the node unmounted.
+2. Prefixed component kind (`"kind:slider"`, `"kind:dialog"`, `"kind:menu"`), succeeding only when unambiguous.
+3. Whole-word match on label or row (Unicode NFKC, case- and diacritic-folded, Arabic/Persian folded, CJK/Thai substring).
+4. Component item (`TabList`, `RadioGroup`, `Pager`, open `Menu`).
+
+Place syntax narrows any segment (`"Notifications > Weekly digest"`, `"kind:dialog > Name"`). Ambiguity in any tier always fails and lists candidates. Every mutating action settles finite animations started during the step via `crow-motion` before verifying read-back, and a person touching the screen or performing a back gesture always takes priority.
+
+## Testing agent readiness
+
+In `crow-ui-test`, verify your screens with `assertAgentReady()` and drive them with `agent()`:
+
+```kotlin
+@Test fun settingsAreAgentReady() = headless {
+    MaterialTheme { SettingsScreen() }
+}.use { app ->
+    app.assertAgentReady()
+    val result = app.agent().act(
+        AgentStep("Project name", AgentAction.SetText("Atlas")),
+        AgentStep("Weekly digest", AgentAction.SetChecked(true)),
+    )
+    assertTrue(result.ok, result.error?.message)
+}
+```
+
+When testing a suspending `AgentPolicy.allow` hook that opens an approval dialog or sheet, use `val handle = app.agent().start(steps)`, tap your approval button with `app.tap("Approve")`, and finish with `handle.result()`.

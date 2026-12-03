@@ -53,7 +53,8 @@ class CounterScreenTest {
 1. **Open every interactive surface in a headless test:** Tap what opens every sheet, dialog, menu, popover, tooltip, and modal route (overlays often crash only when opened, which isolated component tests miss).
 2. **Test adaptive layouts & host events:** Exercise `app.resize(widthDp, heightDp)`, `app.windowInsets(statusBars = 24.dp, navigationBars = 48.dp, ime = 300.dp)` (a headless window has no insets until you set them), `app.setDarkTheme(true)`, `app.setReducedMotion(true)`, `app.back()`, and `app.openDeepLink(...)` where applicable.
 3. **Assert zero subscriber leaks on unmount/pop/row-removal:** Assert `subscriberCount(signal) == 0` after popping a screen, closing an overlay, or removing a `For` / `LazyColumn` item.
-4. **Render PNGs or inspect on emulator for visual changes:**
+4. **Verify agent readiness & semantic automation (`crow-agent-bridge`):** Call `app.assertAgentReady()` to verify every actionable node has a unique non-blank name and non-empty custom actions, and drive screens semantically with `app.agent().act(...)` (or `app.agent().start(...)` when testing a suspending `AgentPolicy.allow` approval sheet).
+5. **Render PNGs or inspect on emulator for visual changes:**
    - App `@Preview` / `@PreviewGraph` PNGs (zero Gradle, no device): run `crow preview --out build/previews [--filter <q>] [--density <f>] [--dump] [--json]` (or the `crow_preview` MCP tool).
    - Repo demo render (no device): run [scripts/headless_render.sh](scripts/headless_render.sh) or `gradle :benchmarks:e1:headlessRender -Pscreen=gallery`.
    - Real GPU / Liquid Glass / AGSL shaders / elevation shadows: verify on the Android emulator (`adb -s emulator-5554 ...`) because software Canvas in Robolectric draws glass fallbacks and skips HWUI elevation shadows.

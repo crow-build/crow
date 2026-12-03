@@ -363,7 +363,12 @@ public class SemanticWindow internal constructor(internal val host: CrowView) {
     /** Schedules [callback] on the host's next animation frame on the UI thread. */
     @CrowSemanticsSpi
     public fun requestFrame(callback: () -> Unit) {
-        host.postOnAnimation(callback)
+        val clock = crow.motion.Motion.clock
+        if (clock != null) {
+            clock.requestFrame { callback() }
+        } else {
+            android.os.Handler(android.os.Looper.getMainLooper()).post(callback)
+        }
     }
 
     /**

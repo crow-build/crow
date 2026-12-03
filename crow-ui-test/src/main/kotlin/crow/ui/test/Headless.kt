@@ -32,7 +32,9 @@ import crow.signals.Reactivity
 import crow.signals.Scheduler
 import crow.signals.flush
 import crow.ui.Dp
+import crow.ui.SemanticWindow
 import crow.ui.attachHeadlessSplash
+import crow.ui.semanticWindow
 import crow.ui.node.CrowView
 import crow.ui.node.InternalUiTestApi
 import crow.ui.node.LNode
@@ -137,6 +139,7 @@ public fun headless(
     app.appHost.attachProcessHost(processHost)
     val owner =
         app.host.setContent(savedInstanceState = null, appHost = app.appHost) {
+            app.semanticWindow = semanticWindow()
             LocalProcessHost(processHost) {
                 content()
             }
@@ -198,6 +201,10 @@ internal constructor(
 
     /** The underlying Android [CrowView] hosting the mounted tree. */
     public val host: CrowView
+
+    /** The window's [SemanticWindow] handle, initialized when [headless] mounts content. */
+    public lateinit var semanticWindow: SemanticWindow
+        internal set
 
     /**
      * Controllable [TestAppHost] installed via [crow.runtime.LocalAppHost] for this headless

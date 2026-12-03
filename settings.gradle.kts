@@ -53,6 +53,8 @@ include(":crow-motion")
 
 include(":crow-ui")
 
+include(":crow-agent-bridge")
+
 include(":crow-ui-test")
 
 include(":crow-build")
