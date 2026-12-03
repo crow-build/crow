@@ -429,6 +429,7 @@ public final class crow/runtime/NavigationKt {
 	public static final fun navHost-45ZY6uE (Lcrow/runtime/UiScope;Lcrow/runtime/BackStack;IJLcrow/runtime/NavTransition;Lkotlin/jvm/functions/Function2;Lkotlin/jvm/functions/Function2;)V
 	public static synthetic fun navHost-45ZY6uE$default (Lcrow/runtime/UiScope;Lcrow/runtime/BackStack;IJLcrow/runtime/NavTransition;Lkotlin/jvm/functions/Function2;Lkotlin/jvm/functions/Function2;ILjava/lang/Object;)V
 	public static final fun navigator ()Lcrow/runtime/BackStack;
+	public static final fun onRouteExit (Lkotlin/jvm/functions/Function1;)V
 	public static final fun retainedInEntry (Ljava/lang/Object;Lkotlin/jvm/functions/Function0;)Ljava/lang/AutoCloseable;
 	public static final fun routeVisibility ()Lcrow/signals/Read;
 }

@@ -264,6 +264,8 @@ public final class crow/lens/LensTypography {
 public final class crow/lens/NavigationKt {
 	public static final fun LensScaffold (Lcrow/ui/Modifier;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function3;Lcrow/runtime/UiScope;)V
 	public static synthetic fun LensScaffold$default (Lcrow/ui/Modifier;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function3;Lcrow/runtime/UiScope;ILjava/lang/Object;)V
+	public static final fun LensSheetPresenter (Ljava/util/List;ZZLkotlin/jvm/functions/Function1;Lcrow/runtime/UiScope;)V
+	public static synthetic fun LensSheetPresenter$default (Ljava/util/List;ZZLkotlin/jvm/functions/Function1;Lcrow/runtime/UiScope;ILjava/lang/Object;)V
 	public static final fun NavigationBar (Ljava/lang/String;Lcrow/ui/Modifier;ZLkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;Lcrow/ui/ScrollBehavior;Lcrow/signals/Prop;Lcrow/runtime/UiScope;)V
 	public static synthetic fun NavigationBar$default (Ljava/lang/String;Lcrow/ui/Modifier;ZLkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;Lcrow/ui/ScrollBehavior;Lcrow/signals/Prop;Lcrow/runtime/UiScope;ILjava/lang/Object;)V
 	public static final fun Sheet (Lcrow/ui/SheetState;Lkotlin/jvm/functions/Function0;ZLkotlin/jvm/functions/Function1;Lcrow/runtime/UiScope;)V

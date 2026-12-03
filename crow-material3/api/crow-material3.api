@@ -60,6 +60,8 @@ public final class crow/material3/BottomSheetDefaults {
 public final class crow/material3/BottomSheetsKt {
 	public static final fun ModalBottomSheet-0w_mVW4 (Lkotlin/jvm/functions/Function0;Lcrow/ui/Modifier;Lcrow/ui/SheetState;FLcrow/ui/Shape;IIFILkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;Lcrow/signals/IntProp;Lcrow/signals/IntProp;Lcrow/signals/IntProp;Lcrow/runtime/UiScope;)V
 	public static synthetic fun ModalBottomSheet-0w_mVW4$default (Lkotlin/jvm/functions/Function0;Lcrow/ui/Modifier;Lcrow/ui/SheetState;FLcrow/ui/Shape;IIFILkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;Lcrow/signals/IntProp;Lcrow/signals/IntProp;Lcrow/signals/IntProp;Lcrow/runtime/UiScope;ILjava/lang/Object;)V
+	public static final fun ModalBottomSheetPresenter (Ljava/util/List;ZLkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;Lcrow/runtime/UiScope;)V
+	public static synthetic fun ModalBottomSheetPresenter$default (Ljava/util/List;ZLkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;Lcrow/runtime/UiScope;ILjava/lang/Object;)V
 	public static final fun rememberModalBottomSheetState (ZZ)Lcrow/ui/SheetState;
 	public static synthetic fun rememberModalBottomSheetState$default (ZZILjava/lang/Object;)Lcrow/ui/SheetState;
 }

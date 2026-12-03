@@ -3,10 +3,14 @@ package crow.ui
 import crow.motion.Spring
 import crow.runtime.Once
 import crow.runtime.Ui
+import crow.runtime.currentEntry
+import crow.runtime.onRouteExit
 import crow.signals.getValue
+import crow.signals.onCleanup
 import crow.signals.renderEffect
 import crow.signals.setValue
 import crow.signals.signal
+import crow.signals.untrack
 import kotlin.time.Duration.Companion.milliseconds
 
 /**
@@ -95,7 +99,8 @@ public class SheetState(
         get() =
             pending != null ||
                 drag.currentValue != SheetDetent.Hidden ||
-                drag.targetValue != SheetDetent.Hidden
+                drag.targetValue != SheetDetent.Hidden ||
+                drag.isAnimationRunning
 
     /** The detent the sheet rests at, or null while hidden. */
     public val current: SheetDetent?
@@ -237,6 +242,54 @@ public class SheetState(
 }
 
 private val SheetSpring = Spring(420.milliseconds, bounce = 0.08f)
+
+/**
+ * Creates and shows a [SheetState] synchronized with the enclosing [crow.runtime.NavHost] or
+ * [crow.router.RouterHost] entry.
+ *
+ * Dismissing the sheet by drag, scrim tap, Escape, or back finishes only this entry once hidden
+ * (leaving any lower modal intact on the stack). Popping the route programmatically (via
+ * `router.back()`, `router.dismiss()`, `stack.pop()`, or a reactive route guard) animates the sheet
+ * down before disposing the entry and immediately unblocks the screen underneath. Popping before
+ * the first layout disposes cleanly with no leaked ghost.
+ *
+ * Call during mount inside a modal route destination; throws [IllegalStateException] outside a
+ * navigation host.
+ */
+public fun routeSheetState(
+    detents: List<SheetDetent> = listOf(SheetDetent.Medium, SheetDetent.Large),
+    dismissible: Boolean = true,
+): SheetState {
+    val entry = currentEntry()
+    val state = SheetState(detents = detents, dismissible = dismissible)
+    state.show()
+    var exitDone: (() -> Unit)? = null
+    renderEffect({ state.isVisible }) { visible, prev ->
+        if (!visible) {
+            val done = exitDone
+            if (done != null) {
+                exitDone = null
+                done()
+            } else if (prev == true && untrack { entry.isInStack }) {
+                entry.finish()
+            }
+        }
+    }
+    onRouteExit { done ->
+        if (!untrack { state.isVisible }) {
+            done()
+        } else {
+            exitDone = done
+            state.hide()
+            if (!untrack { state.isVisible } && exitDone != null) {
+                exitDone = null
+                done()
+            }
+        }
+    }
+    onCleanup { exitDone = null }
+    return state
+}
 
 /**
  * Headless bottom sheet (RFC §13.1): displays [content] on a draggable panel that rises from the

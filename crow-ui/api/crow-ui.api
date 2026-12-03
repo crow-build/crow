@@ -2542,6 +2542,8 @@ public final class crow/ui/SheetKt {
 	public static synthetic fun SheetBase$default (Lcrow/ui/SheetState;Lkotlin/jvm/functions/Function0;Lcrow/ui/Modifier;Lcrow/ui/OverlayProperties;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;Lcrow/runtime/UiScope;ILjava/lang/Object;)V
 	public static final fun SheetScrim (Lcrow/ui/SheetState;ILcrow/signals/IntProp;Lcrow/runtime/UiScope;)V
 	public static synthetic fun SheetScrim$default (Lcrow/ui/SheetState;ILcrow/signals/IntProp;Lcrow/runtime/UiScope;ILjava/lang/Object;)V
+	public static final fun routeSheetState (Ljava/util/List;Z)Lcrow/ui/SheetState;
+	public static synthetic fun routeSheetState$default (Ljava/util/List;ZILjava/lang/Object;)Lcrow/ui/SheetState;
 }
 
 public final class crow/ui/SheetState {
