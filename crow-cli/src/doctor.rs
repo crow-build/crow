@@ -504,7 +504,7 @@ fn check_android_sdk(sdk_dir: Option<&Path>) -> DoctorCheck {
     }
 }
 
-fn sorted_build_tools_dirs(sdk_dir: &Path) -> Vec<PathBuf> {
+pub(crate) fn sorted_build_tools_dirs(sdk_dir: &Path) -> Vec<PathBuf> {
     let bt_root = sdk_dir.join("build-tools");
     let Ok(entries) = fs::read_dir(bt_root) else {
         return Vec::new();

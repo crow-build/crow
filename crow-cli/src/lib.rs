@@ -293,7 +293,7 @@ where
             } else if !json && caps.is_interactive() && setup::has_fixable_issues(&report) {
                 let _ = writeln!(err);
                 match prompt::prompt_confirm(
-                    "Download and install missing tools automatically now?",
+                    "Run 'crow setup' to install missing tools now?",
                     true,
                     caps,
                     err,
