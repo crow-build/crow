@@ -1,10 +1,12 @@
 package crow.build.daemon
 
 import crow.build.android.ActiveBuildJob
+import crow.build.android.AdbCommandResult
 import crow.build.android.AdbRunner
 import crow.build.android.AndroidBuildOptions
 import crow.build.android.AndroidBuildPipeline
 import crow.build.android.AndroidSdkLocator
+import crow.build.android.AndroidSdkTools
 import crow.build.android.BuildCancellation
 import crow.build.android.BuildCancelledException
 import crow.build.android.BuildProgressEvent
@@ -124,6 +126,29 @@ public class CrowDaemonServer(private val config: CrowDaemonConfig = CrowDaemonC
         AndroidBuildPipeline(k2Compiler).apply { graphCache = resolvedGraphCache }
     private val testRunner = TestRunner(k2Compiler).apply { graphCache = resolvedGraphCache }
     private val hotReloadService = Tier2HotReloadService()
+
+    /** Internal test seams for `live/dev` session tests (null in production). */
+    internal var devRunOnDeviceOverride:
+        ((
+            projectDir: File,
+            release: Boolean,
+            device: String?,
+            emitProgress: (BuildProgressEvent) -> Unit,
+        ) -> ConfigNode.ObjectNode)? =
+        null
+
+    internal var devForwardToAgentOverride:
+        ((port: Int, applicationId: String, serial: String?) -> AdbCommandResult)? =
+        null
+
+    internal var devWarmUpOverride: ((projectDir: File, options: Tier2HotReloadOptions) -> Boolean)? =
+        null
+
+    internal var devReloadOverride:
+        ((projectDir: File, options: Tier2HotReloadOptions) -> HotReloadOutcome)? =
+        null
+
+    internal var devConfigSettleMs: Long = SourceWatcher.DEFAULT_CONFIG_SETTLE_MS
 
     @Volatile private var serverChannel: ServerSocketChannel? = null
 
@@ -489,6 +514,15 @@ public class CrowDaemonServer(private val config: CrowDaemonConfig = CrowDaemonC
                     "stream" to ConfigNode.StringNode(if (stderr) "stderr" else "stdout"),
                 ),
             )
+        }
+
+        /**
+         * A structured dev-session event (`live/event`) rendered directly as NDJSON when `crow dev
+         * --json` is active.
+         */
+        fun emitEvent(payload: LinkedHashMap<String, ConfigNode>) {
+            if (streamId == 0 || BuildCancellation.isCancelled()) return
+            sendNotification(sendFrame, streamId, "live/event", payload)
         }
 
         /**
@@ -1348,6 +1382,7 @@ public class CrowDaemonServer(private val config: CrowDaemonConfig = CrowDaemonC
                                 params,
                                 ::emitProgress,
                                 ::emitLog,
+                                ::emitEvent,
                                 ::emitDaemonLog,
                                 ::heartbeat,
                             )
@@ -1675,10 +1710,90 @@ public class CrowDaemonServer(private val config: CrowDaemonConfig = CrowDaemonC
      * sources and reports every reload to the terminal. It stays in the foreground until the client
      * goes away (Ctrl-C) or another `crow dev` takes the port.
      */
+    private data class DevBaseline(
+        val manifest: CrowManifest,
+        val devFingerprint: String,
+        val runtimeLockFingerprint: String,
+        val applicationId: String?,
+        val watchedRoots: List<File>,
+        val manifestFileName: String,
+        val manifestBroken: Boolean = false,
+        val pendingManifestRetry: Boolean = false,
+    )
+
+    private fun invokeDevRunOnDevice(
+        projectDir: File,
+        release: Boolean,
+        device: String?,
+        emitProgress: (BuildProgressEvent) -> Unit,
+    ): ConfigNode.ObjectNode =
+        devRunOnDeviceOverride?.invoke(projectDir, release, device, emitProgress)
+            ?: runOnDevice(projectDir, release, device, emitProgress)
+
+    private fun forwardToDevAgent(
+        sdk: AndroidSdkTools?,
+        port: Int,
+        appId: String,
+        serial: String?,
+        emitLog: (line: String, stderr: Boolean) -> Unit,
+    ) {
+        val fwd =
+            devForwardToAgentOverride?.invoke(port, appId, serial)
+                ?: sdk?.adb?.let { adbBin ->
+                    AdbRunner(adbBin).forwardToDevAgent(port, appId, serial = serial)
+                }
+                ?: return
+        if (!fwd.ok) {
+            emitLog(
+                "warning: adb forward failed (${fwd.output.ifBlank { "exit ${fwd.exitCode}" }})",
+                true,
+            )
+        }
+    }
+
+    private fun invokeDevWarmUp(projectDir: File, options: Tier2HotReloadOptions): Boolean =
+        devWarmUpOverride?.invoke(projectDir, options)
+            ?: hotReloadService.warmUp(projectDir, options)
+
+    private fun invokeDevReload(
+        projectDir: File,
+        options: Tier2HotReloadOptions,
+    ): HotReloadOutcome =
+        devReloadOverride?.invoke(projectDir, options)
+            ?: hotReloadService.reload(projectDir = projectDir, options = options)
+
+    private fun formatLocatedDiagnostics(
+        projectDir: File,
+        diagnostics: List<CompileDiagnostic>,
+    ): String =
+        diagnostics.joinToString("\n") { d ->
+            val relFile =
+                d.file?.let { raw ->
+                    val f = File(raw)
+                    runCatching { f.canonicalFile.relativeTo(projectDir.canonicalFile).path }
+                        .getOrDefault(f.name)
+                }
+            val loc =
+                if (relFile != null) {
+                    val pos =
+                        buildString {
+                            if (d.line > 0) {
+                                append(":${d.line}")
+                                if (d.column > 0) append(":${d.column}")
+                            }
+                        }
+                    "\n  --> $relFile$pos"
+                } else {
+                    ""
+                }
+            "${d.severity}: ${d.message}$loc"
+        }
+
     private fun handleLiveDev(
         params: ConfigNode.ObjectNode,
         emitProgress: (BuildProgressEvent) -> Unit,
         emitLog: (line: String, stderr: Boolean) -> Unit,
+        emitEvent: (payload: LinkedHashMap<String, ConfigNode>) -> Unit,
         emitDaemonLog: (line: String) -> Unit,
         heartbeat: () -> Unit,
     ): ConfigNode.ObjectNode {
@@ -1703,18 +1818,21 @@ public class CrowDaemonServer(private val config: CrowDaemonConfig = CrowDaemonC
         val host = requireLoopbackHostParam(params)
         val port = requirePortParam(params, 19876)
         val device = requireValidDeviceSerial(params)
+        val jsonClient = boolParam(params, "json") == true
         emitDaemonLog(
             "daemon pid=${ProcessHandle.current().pid()} live/dev project=${projectDir.absolutePath} port=$port"
         )
 
-        val effectiveRoots = ArrayList<File>()
+        val lockFile = File(projectDir, CrowLock.FILENAME)
+        var effectiveRoots = ArrayList<File>()
         var applicationId: String? = null
         var resolvedDevice: String? = device
+        var baseline: DevBaseline? = null
         val manifestFile = ManifestLoader.findManifestFile(projectDir)
         if (manifestFile != null) {
-            val manifest =
+            val loaded =
                 try {
-                    ManifestLoader.load(projectDir).manifest
+                    ManifestLoader.load(projectDir)
                 } catch (t: Throwable) {
                     val manifestDiags = ManifestDiagnostics.fromThrowable(t, projectDir)
                     if (manifestDiags.isNotEmpty()) {
@@ -1726,10 +1844,11 @@ public class CrowDaemonServer(private val config: CrowDaemonConfig = CrowDaemonC
                     }
                     throw t
                 }
+            val manifest = loaded.manifest
             applicationId = manifest.resolvedApplicationId.ifBlank { null }
             effectiveRoots.addAll(discoverAndroidDevSourceRoots(projectDir, manifest))
             val run =
-                runOnDevice(
+                invokeDevRunOnDevice(
                     projectDir,
                     release = false,
                     device = device,
@@ -1737,6 +1856,16 @@ public class CrowDaemonServer(private val config: CrowDaemonConfig = CrowDaemonC
                 )
             if ((run.entries["ok"] as? ConfigNode.BoolNode)?.value != true) return run
             resolvedDevice = (run.entries["device"] as? ConfigNode.StringNode)?.value ?: device
+            val initialLock = runCatching { CrowLock.readOrNull(lockFile) }.getOrNull()
+            baseline =
+                DevBaseline(
+                    manifest = manifest,
+                    devFingerprint = DevConfigFingerprint.devApkFingerprint(manifest),
+                    runtimeLockFingerprint = DevConfigFingerprint.runtimeLockFingerprint(initialLock),
+                    applicationId = applicationId,
+                    watchedRoots = effectiveRoots.toList(),
+                    manifestFileName = loaded.file.name,
+                )
         } else {
             val fallback =
                 listOf("src/main/kotlin", "src")
@@ -1750,14 +1879,7 @@ public class CrowDaemonServer(private val config: CrowDaemonConfig = CrowDaemonC
         val sdk = runCatching { AndroidSdkLocator.locate(projectDir) }.getOrNull()
         val appId = applicationId
         if (appId != null) {
-            sdk?.adb?.let { adbBin ->
-                val fwd = AdbRunner(adbBin).forwardToDevAgent(port, appId, serial = resolvedDevice)
-                if (!fwd.ok)
-                    emitLog(
-                        "warning: adb forward failed (${fwd.output.ifBlank { "exit ${fwd.exitCode}" }})",
-                        true,
-                    )
-            }
+            forwardToDevAgent(sdk, port, appId, resolvedDevice, emitLog)
         }
         val reloadOptions =
             Tier2HotReloadOptions(host = host, port = port, androidSdkDir = sdk?.sdkDir)
@@ -1774,7 +1896,7 @@ public class CrowDaemonServer(private val config: CrowDaemonConfig = CrowDaemonC
         // just installed.
         hotReloadService.closeSession(projectDir, host, port)
         val warm = runCatching {
-            withProjectLock(projectDir) { hotReloadService.warmUp(projectDir, reloadOptions) }
+            withProjectLock(projectDir) { invokeDevWarmUp(projectDir, reloadOptions) }
         }
         (warm.exceptionOrNull() as? BuildCancelledException)?.let { throw it }
         BuildCancellation.checkCancelled()
@@ -1799,56 +1921,327 @@ public class CrowDaemonServer(private val config: CrowDaemonConfig = CrowDaemonC
 
         val devProjectName = resolveProjectLogName(projectDir)
         val stopped = java.util.concurrent.CountDownLatch(1)
+        val watcherReady = java.util.concurrent.CountDownLatch(1)
         val stopFlag = AtomicBoolean(false)
+        val reloadWatcher = AtomicBoolean(false)
+
+        fun emitHumanLog(line: String, stderr: Boolean) {
+            writeProjectDaemonLog(devProjectName, "crow dev: $line")
+            if (!jsonClient) {
+                runCatching { emitLog(line, stderr) }
+            }
+        }
+
+        fun handleConfigChange(changedFiles: List<File>) {
+            val prev = baseline ?: return
+            val triggerName =
+                changedFiles
+                    .firstOrNull { it.name == "crow.jsonc" || it.name == "crow.toml" }
+                    ?.name
+                    ?: changedFiles.firstOrNull()?.name
+                    ?: prev.manifestFileName
+
+            val loaded =
+                try {
+                    ManifestLoader.load(projectDir)
+                } catch (t: Throwable) {
+                    val diags = ManifestDiagnostics.fromThrowable(t, projectDir)
+                    val msg = t.message?.takeIf { it.isNotBlank() } ?: "Invalid manifest"
+                    baseline = prev.copy(manifestBroken = true)
+                    runCatching {
+                        emitEvent(
+                            linkedMapOf(
+                                "event" to ConfigNode.StringNode("error"),
+                                "trigger" to ConfigNode.StringNode(triggerName),
+                                "ok" to ConfigNode.BoolNode(false),
+                                "diagnostics" to diagnosticsArrayNode(diags),
+                                "message" to ConfigNode.StringNode(msg),
+                            )
+                        )
+                    }
+                    emitHumanLog(
+                        "✗ $triggerName: invalid manifest — rebuilding skipped until fixed",
+                        true,
+                    )
+                    if (diags.isNotEmpty()) {
+                        emitHumanLog(formatLocatedDiagnostics(projectDir, diags), true)
+                    } else {
+                        emitHumanLog("error: $msg", true)
+                    }
+                    return
+                }
+
+            val nextManifest = loaded.manifest
+            val nextDevFp = DevConfigFingerprint.devApkFingerprint(nextManifest)
+            val nextLock = runCatching { CrowLock.readOrNull(lockFile) }.getOrNull()
+            val nextLockFp = DevConfigFingerprint.runtimeLockFingerprint(nextLock)
+
+            val manifestChanged = nextDevFp != prev.devFingerprint
+            val lockChanged = nextLockFp != prev.runtimeLockFingerprint
+
+            if (!manifestChanged && !lockChanged && !prev.pendingManifestRetry) {
+                if (prev.manifestBroken) {
+                    baseline = prev.copy(manifestBroken = false, manifestFileName = loaded.file.name)
+                }
+                emitDaemonLog(
+                    "${loaded.file.name}: no runtime changes, keeping running app"
+                )
+                return
+            }
+
+            val reason =
+                DevConfigFingerprint.summarizeChanges(
+                    previous = prev.manifest,
+                    current = nextManifest,
+                    lockChanged = lockChanged,
+                )
+            val actualTrigger =
+                if (!manifestChanged && lockChanged) CrowLock.FILENAME else loaded.file.name
+
+            runCatching {
+                emitEvent(
+                    linkedMapOf(
+                        "event" to ConfigNode.StringNode("rebuilding"),
+                        "trigger" to ConfigNode.StringNode(actualTrigger),
+                        "reason" to ConfigNode.StringNode(reason),
+                    )
+                )
+            }
+            emitHumanLog("↻ $actualTrigger changed ($reason) — rebuilding…", false)
+
+            val startNs = System.nanoTime()
+            var postBuildLockFp = nextLockFp
+            val run =
+                withProjectLock(projectDir) {
+                    val result =
+                        invokeDevRunOnDevice(
+                            projectDir = projectDir,
+                            release = false,
+                            device = resolvedDevice,
+                            emitProgress = emitProgress,
+                        )
+                    if ((result.entries["ok"] as? ConfigNode.BoolNode)?.value == true) {
+                        val afterLock = runCatching { CrowLock.readOrNull(lockFile) }.getOrNull()
+                        postBuildLockFp = DevConfigFingerprint.runtimeLockFingerprint(afterLock)
+                    }
+                    result
+                }
+
+            val durationMs = (System.nanoTime() - startNs) / 1_000_000L
+            if ((run.entries["ok"] as? ConfigNode.BoolNode)?.value != true) {
+                baseline = prev.copy(manifestBroken = false, pendingManifestRetry = true)
+                val why =
+                    (run.entries["output"] as? ConfigNode.StringNode)?.value.orEmpty().ifBlank {
+                        "the build failed"
+                    }
+                val diagNode =
+                    (run.entries["diagnostics"] as? ConfigNode.ArrayNode)
+                        ?: ConfigNode.ArrayNode(emptyList())
+                runCatching {
+                    emitEvent(
+                        linkedMapOf(
+                            "event" to ConfigNode.StringNode("error"),
+                            "trigger" to ConfigNode.StringNode(actualTrigger),
+                            "ok" to ConfigNode.BoolNode(false),
+                            "diagnostics" to diagNode,
+                            "message" to ConfigNode.StringNode(why),
+                        )
+                    )
+                }
+                emitHumanLog(
+                    "✗ $actualTrigger: rebuild failed ($reason) — keeping crow dev running: $why",
+                    true,
+                )
+                return
+            }
+
+            resolvedDevice =
+                (run.entries["device"] as? ConfigNode.StringNode)?.value ?: resolvedDevice
+
+            val nextAppId = nextManifest.resolvedApplicationId.ifBlank { null }
+            if (nextAppId != null && nextAppId != prev.applicationId) {
+                forwardToDevAgent(sdk, port, nextAppId, resolvedDevice, emitLog)
+            }
+
+            hotReloadService.closeSession(projectDir, host, port)
+            runCatching {
+                withProjectLock(projectDir) { invokeDevWarmUp(projectDir, reloadOptions) }
+            }
+
+            val nextRoots = discoverAndroidDevSourceRoots(projectDir, nextManifest)
+            val rootsChanged =
+                nextRoots.map { it.canonicalPath } != prev.watchedRoots.map { it.canonicalPath }
+            if (rootsChanged) {
+                effectiveRoots = ArrayList(nextRoots)
+                reloadWatcher.set(true)
+            }
+
+            baseline =
+                DevBaseline(
+                    manifest = nextManifest,
+                    devFingerprint = nextDevFp,
+                    runtimeLockFingerprint = postBuildLockFp,
+                    applicationId = nextAppId,
+                    watchedRoots = nextRoots,
+                    manifestFileName = loaded.file.name,
+                    manifestBroken = false,
+                    pendingManifestRetry = false,
+                )
+
+            if (!nextManifest.android.hotReload) {
+                emitHumanLog(
+                    "warning: android.hotReload is false; live hot reload is disabled until re-enabled",
+                    true,
+                )
+            }
+            if (nextManifest.crow.version != config.crowVersion) {
+                emitHumanLog(
+                    "warning: ${loaded.file.name} specifies crow ${nextManifest.crow.version}, but this CLI is ${config.crowVersion}",
+                    true,
+                )
+            }
+
+            val seconds = durationMs / 1000.0
+            runCatching {
+                emitEvent(
+                    linkedMapOf(
+                        "event" to ConfigNode.StringNode("restarted"),
+                        "trigger" to ConfigNode.StringNode(actualTrigger),
+                        "reason" to ConfigNode.StringNode(reason),
+                        "durationMs" to ConfigNode.IntNode(durationMs),
+                        "ok" to ConfigNode.BoolNode(true),
+                    )
+                )
+            }
+            emitHumanLog(
+                "✓ $actualTrigger: restarted the app in ${"%.1f".format(seconds)} s ($reason)",
+                false,
+            )
+        }
+
         val watchThread =
             Thread(
                     {
-                        SourceWatcher(effectiveRoots).run({ stopFlag.get() || !running.get() }) {
-                            changedKt ->
-                            if (changedKt.isNotEmpty()) {
-                                val names = changedKt.joinToString { it.name }
-                                val outcome = runCatching {
-                                    withProjectLock(projectDir) {
-                                        hotReloadService.reload(
-                                            projectDir = projectDir,
-                                            options = reloadOptions.copy(changedFiles = changedKt),
-                                        )
-                                    }
-                                }
-                                val restartReason = outcome.getOrNull()?.restartReason
-                                val restart = restartReason?.let { reason ->
-                                    restartForEdit(
-                                        projectDir,
-                                        resolvedDevice,
-                                        reloadOptions,
-                                        reason,
-                                    )
-                                }
-                                val line =
-                                    if (restart != null) {
-                                        "$names: ${restart.second}"
-                                    } else {
-                                        outcome.fold(
-                                            onSuccess = { res -> "$names: ${reloadSummary(res)}" },
-                                            onFailure = { e ->
-                                                "$names: reload failed: ${e.message ?: e}"
-                                            },
-                                        )
-                                    }
-                                val failed =
-                                    restart?.first?.not() ?: (outcome.getOrNull()?.ok != true)
-                                // The terminal shows it; the daemon log keeps it tagged by project
-                                // for `crow daemon logs`.
-                                writeProjectDaemonLog(devProjectName, "crow dev: $line")
-                                runCatching { emitLog(line, failed) }
-                            }
+                        while (!stopFlag.get() && running.get()) {
+                            reloadWatcher.set(false)
+                            val watchedConfigDir = if (baseline != null) projectDir else null
+                            SourceWatcher(
+                                    roots = effectiveRoots.toList(),
+                                    configDir = watchedConfigDir,
+                                    configSettleMs = devConfigSettleMs,
+                                )
+                                .run(
+                                    stopped = {
+                                        stopFlag.get() || !running.get() || reloadWatcher.get()
+                                    },
+                                    onReady = { watcherReady.countDown() },
+                                    onChange = { changedKt ->
+                                        if (changedKt.isEmpty()) return@run
+                                        val curBase = baseline
+                                        if (curBase != null && curBase.manifestBroken) {
+                                            // Re-check manifest first; if still broken, skip reload.
+                                            val validNow =
+                                                runCatching { ManifestLoader.load(projectDir) }
+                                                    .isSuccess
+                                            if (!validNow) {
+                                                val names = changedKt.joinToString { it.name }
+                                                val skipLine =
+                                                    "$names: skipped reload while ${curBase.manifestFileName} has errors"
+                                                writeProjectDaemonLog(
+                                                    devProjectName,
+                                                    "crow dev: $skipLine",
+                                                )
+                                                runCatching { emitLog(skipLine, true) }
+                                                return@run
+                                            }
+                                            handleConfigChange(
+                                                listOf(File(projectDir, curBase.manifestFileName))
+                                            )
+                                            return@run
+                                        }
+                                        if (curBase != null && curBase.pendingManifestRetry) {
+                                            handleConfigChange(
+                                                listOf(File(projectDir, curBase.manifestFileName))
+                                            )
+                                            return@run
+                                        }
+                                        val names = changedKt.joinToString { it.name }
+                                        val outcome = runCatching {
+                                            withProjectLock(projectDir) {
+                                                invokeDevReload(
+                                                    projectDir = projectDir,
+                                                    options =
+                                                        reloadOptions.copy(
+                                                            changedFiles = changedKt
+                                                        ),
+                                                )
+                                            }
+                                        }
+                                        val restartReason = outcome.getOrNull()?.restartReason
+                                        val restart =
+                                            restartReason?.let { reason ->
+                                                val res =
+                                                    restartForEdit(
+                                                        projectDir,
+                                                        resolvedDevice,
+                                                        reloadOptions,
+                                                        reason,
+                                                        emitProgress,
+                                                    )
+                                                // Snapshot post-build lock fingerprint so a
+                                                // .kt-triggered restart doesn't self-trigger
+                                                // config watching.
+                                                if (res.first) {
+                                                    baseline?.let { b ->
+                                                        val afterLock =
+                                                            runCatching {
+                                                                    CrowLock.readOrNull(lockFile)
+                                                                }
+                                                                .getOrNull()
+                                                        baseline =
+                                                            b.copy(
+                                                                runtimeLockFingerprint =
+                                                                    DevConfigFingerprint
+                                                                        .runtimeLockFingerprint(
+                                                                            afterLock
+                                                                        )
+                                                            )
+                                                    }
+                                                }
+                                                res
+                                            }
+                                        val line =
+                                            if (restart != null) {
+                                                "$names: ${restart.second}"
+                                            } else {
+                                                outcome.fold(
+                                                    onSuccess = { res ->
+                                                        "$names: ${reloadSummary(res)}"
+                                                    },
+                                                    onFailure = { e ->
+                                                        "$names: reload failed: ${e.message ?: e}"
+                                                    },
+                                                )
+                                            }
+                                        val failed =
+                                            restart?.first?.not()
+                                                ?: (outcome.getOrNull()?.ok != true)
+                                        // The terminal shows it; the daemon log keeps it tagged by
+                                        // project for `crow daemon logs`.
+                                        writeProjectDaemonLog(devProjectName, "crow dev: $line")
+                                        runCatching { emitLog(line, failed) }
+                                    },
+                                    onConfigChange = { changedCfg ->
+                                        if (changedCfg.isNotEmpty()) {
+                                            handleConfigChange(changedCfg)
+                                        }
+                                    },
+                                )
                         }
                     },
                     "crow-daemon-dev-android-$port",
                 )
-                .apply {
-                    isDaemon = true
-                }
+                .apply { isDaemon = true }
         val session = AutoCloseable {
             stopFlag.set(true)
             watchThread.interrupt()
@@ -1861,6 +2254,7 @@ public class CrowDaemonServer(private val config: CrowDaemonConfig = CrowDaemonC
         activeJob?.registerCancelHook(cancelHook)
         try {
             watchThread.start()
+            watcherReady.await(5, TimeUnit.SECONDS)
             emitLog(
                 "Watching ${effectiveRoots.joinToString { it.absolutePath }}: save a file to reload. Ctrl-C stops.",
                 false,
@@ -1910,11 +2304,17 @@ public class CrowDaemonServer(private val config: CrowDaemonConfig = CrowDaemonC
         device: String?,
         reloadOptions: Tier2HotReloadOptions,
         restartReason: String,
+        emitProgress: (BuildProgressEvent) -> Unit = {},
     ): Pair<Boolean, String> {
         val startNs = System.nanoTime()
         val run =
             withProjectLock(projectDir) {
-                runOnDevice(projectDir, release = false, device = device, emitProgress = {})
+                invokeDevRunOnDevice(
+                    projectDir,
+                    release = false,
+                    device = device,
+                    emitProgress = emitProgress,
+                )
             }
         if ((run.entries["ok"] as? ConfigNode.BoolNode)?.value != true) {
             val why =
@@ -1925,7 +2325,7 @@ public class CrowDaemonServer(private val config: CrowDaemonConfig = CrowDaemonC
         }
         hotReloadService.closeSession(projectDir, reloadOptions.host, reloadOptions.port)
         runCatching {
-            withProjectLock(projectDir) { hotReloadService.warmUp(projectDir, reloadOptions) }
+            withProjectLock(projectDir) { invokeDevWarmUp(projectDir, reloadOptions) }
         }
         val seconds = (System.nanoTime() - startNs) / 1_000_000_000.0
         return true to "restarted the app in ${"%.1f".format(seconds)} s ($restartReason)"
@@ -2264,25 +2664,48 @@ public class CrowDaemonServer(private val config: CrowDaemonConfig = CrowDaemonC
     ): List<File> {
         val canonProject = projectDir.canonicalFile.toPath()
         val mainRoots =
-            if (manifest.sourceRoots.main.isNotEmpty()) {
-                manifest.sourceRoots.main
-                    .map { resolvePath(projectDir, it) }
-                    .filter { candidate ->
-                        candidate.exists() &&
-                            runCatching {
-                                    candidate.canonicalFile.toPath().startsWith(canonProject)
-                                }
-                                .getOrDefault(false)
-                    }
-            } else {
-                listOf(
-                        File(projectDir, "src/main/kotlin"),
-                        File(projectDir, "src/main"),
-                        File(projectDir, "src"),
-                    )
-                    .filter { it.isDirectory }
-                    .take(1)
+            ArrayList<File>(
+                if (manifest.sourceRoots.main.isNotEmpty()) {
+                    manifest.sourceRoots.main
+                        .map { resolvePath(projectDir, it) }
+                        .filter { candidate ->
+                            candidate.exists() &&
+                                runCatching {
+                                        candidate.canonicalFile.toPath().startsWith(canonProject)
+                                    }
+                                    .getOrDefault(false)
+                        }
+                } else {
+                    listOf(
+                            File(projectDir, "src/main/kotlin"),
+                            File(projectDir, "src/main"),
+                            File(projectDir, "src"),
+                        )
+                        .filter { it.isDirectory }
+                        .take(1)
+                }
+            )
+        if (manifest.routes.enabled || manifest.crow.routes) {
+            val routesDir =
+                manifest.routes.dir?.let { resolvePath(projectDir, it) }
+                    ?: listOf(
+                            File(
+                                projectDir,
+                                "src/main/kotlin/${manifest.packageName.replace('.', '/')}/routes",
+                            ),
+                            File(projectDir, "src/main/routes"),
+                            File(projectDir, "src/routes"),
+                        )
+                        .firstOrNull { it.isDirectory }
+            if (
+                routesDir != null &&
+                    routesDir.isDirectory &&
+                    runCatching { routesDir.canonicalFile.toPath().startsWith(canonProject) }
+                        .getOrDefault(false)
+            ) {
+                mainRoots += routesDir
             }
+        }
         return mainRoots.distinctBy { it.canonicalPath }
     }
 
