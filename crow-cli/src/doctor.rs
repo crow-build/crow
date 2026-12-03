@@ -99,7 +99,7 @@ impl DoctorReport {
             let failed_count = self.checks.iter().filter(|c| !c.ok).count();
             let noun = if failed_count == 1 { "check" } else { "checks" };
             let err = CliError::new("doctor_failed", format!("{failed_count} {noun} failed"))
-                .with_help("Resolve the failed checks above and re-run 'crow doctor'.");
+                .with_help("Run 'crow doctor --fix' (or 'crow setup') to install missing tools, then re-run 'crow doctor'.");
             b = b.field("error", err.to_error_object());
         }
         b.build()
@@ -277,6 +277,21 @@ fn resolve_java_in(
         }
     }
 
+    // 3b. Crow-managed JDK installed by `crow setup` (`$CROW_HOME/jdk`).
+    let managed_jdk = env.crow_home.join("jdk");
+    if let Some(ver) = read_jdk_release_version(&managed_jdk) {
+        let major = parse_java_major(&ver);
+        let binary = managed_jdk.join("bin").join(java_exe);
+        if let Some(found) = consider(ResolvedJava {
+            binary,
+            version: ver,
+            major,
+            location: managed_jdk.display().to_string(),
+        }) {
+            return Some(found);
+        }
+    }
+
     // 4. Fallback: invoke `java -version` only when no `release` metadata file was found.
     if env.allow_java_exec_fallback {
         if let Some(ref bin) = path_java {
@@ -306,7 +321,7 @@ fn resolve_java_in(
     fallback_old
 }
 
-fn check_java(env: &DoctorEnv) -> DoctorCheck {
+pub(crate) fn check_java(env: &DoctorEnv) -> DoctorCheck {
     if let Some(java) = resolve_java_in(env, Path::new("/Library/Java/JavaVirtualMachines"), false) {
         return make_java_check(&java.version, &java.location);
     }
@@ -314,8 +329,8 @@ fn check_java(env: &DoctorEnv) -> DoctorCheck {
     DoctorCheck {
         name: "java".into(),
         ok: false,
-        detail: "Not found in JAVA_HOME or PATH".into(),
-        hint: Some("Install JDK 17+ and set JAVA_HOME or add java to PATH.".into()),
+        detail: "Not found in JAVA_HOME, PATH, or $CROW_HOME/jdk".into(),
+        hint: Some("Run 'crow setup' (or 'crow doctor --fix') to install JDK 21 automatically.".into()),
     }
 }
 
@@ -329,7 +344,7 @@ fn make_java_check(version: &str, location: &str) -> DoctorCheck {
         hint: if ok {
             None
         } else {
-            Some("Install JDK 17 or newer and point JAVA_HOME/PATH to it.".into())
+            Some("Run 'crow setup' (or 'crow doctor --fix') to install JDK 21 automatically.".into())
         },
     }
 }
@@ -397,7 +412,7 @@ pub fn parse_java_major(version: &str) -> u32 {
     digits.parse::<u32>().unwrap_or(0)
 }
 
-fn find_sdk_dir(env: &DoctorEnv) -> Option<PathBuf> {
+pub(crate) fn find_sdk_dir(env: &DoctorEnv) -> Option<PathBuf> {
     // 1. `local.properties` `sdk.dir=...` in project directory.
     let local_props = env.project_dir.join("local.properties");
     if let Ok(content) = fs::read_to_string(&local_props) {
@@ -484,7 +499,7 @@ fn check_android_sdk(sdk_dir: Option<&Path>) -> DoctorCheck {
             name: "Android SDK".into(),
             ok: false,
             detail: "Not found (local.properties sdk.dir / ANDROID_HOME / ANDROID_SDK_ROOT)".into(),
-            hint: Some("Set ANDROID_HOME or configure sdk.dir in local.properties.".into()),
+            hint: Some("Run 'crow setup' (or 'crow doctor --fix') to install the Android SDK, or set ANDROID_HOME.".into()),
         },
     }
 }
@@ -516,12 +531,13 @@ fn version_sort_key(name: &str) -> (Vec<u32>, String) {
     (nums, name.to_string())
 }
 
-const BUILD_TOOLS_HINT: &str = "Install them: sdkmanager \"build-tools;36.0.0\"";
+const BUILD_TOOLS_HINT: &str =
+    "Run 'crow setup' (or 'crow doctor --fix'), or install manually: android sdk install build-tools/36.0.0";
 
 /// `compileSdk` of the project in `project_dir` (crow.jsonc or crow.toml), read with a plain
 /// scan so doctor works even when the manifest has other errors; 36 (what `crow new` uses)
 /// outside a project.
-fn project_compile_sdk(project_dir: &Path) -> (String, bool) {
+pub(crate) fn project_compile_sdk(project_dir: &Path) -> (String, bool) {
     for name in ["crow.jsonc", "crow.toml"] {
         let Ok(text) = std::fs::read_to_string(project_dir.join(name)) else {
             continue;
@@ -555,7 +571,9 @@ fn check_android_jar(sdk_dir: Option<&Path>, project_dir: &Path) -> DoctorCheck 
             name: "android.jar".into(),
             ok: false,
             detail: format!("API {sdk} is not installed ({label})"),
-            hint: Some(format!("Install it: sdkmanager \"platforms;android-{sdk}\"")),
+            hint: Some(format!(
+                "Run 'crow setup' (or 'crow doctor --fix'), or install manually: android sdk install platforms/android-{sdk}"
+            )),
         },
     }
 }
@@ -593,7 +611,7 @@ fn check_devices(adb: Option<&Path>) -> DoctorCheck {
         detail.push_str(&format!(", {offline} offline"));
     }
     if ready == 0 {
-        detail.push_str(" (crow run and crow dev need a phone with USB debugging or an emulator)");
+        detail.push_str(" (crow run and crow dev need a phone with USB debugging or an emulator; run 'crow setup --emulator' to create one)");
     }
     DoctorCheck { name, ok: true, detail, hint: None }
 }
@@ -613,7 +631,10 @@ fn check_daemon_jars(crow_home: &Path) -> DoctorCheck {
             name: "daemon jars".into(),
             ok: false,
             detail: format!("not found in {}", crow_home.join("lib").display()),
-            hint: Some("Reinstall: curl -fsSL https://crow.build/install.sh | sh".into()),
+            hint: Some(
+                "Run 'crow upgrade' or reinstall: curl -fsSL https://crow.build/install.sh | sh"
+                    .into(),
+            ),
         },
     }
 }
@@ -751,7 +772,10 @@ fn check_adb(sdk_dir: Option<&Path>, env: &DoctorEnv) -> DoctorCheck {
             name: "adb".into(),
             ok: false,
             detail: "Not found under Android SDK platform-tools or PATH".into(),
-            hint: Some("Install them: sdkmanager \"platform-tools\"".into()),
+            hint: Some(
+                "Run 'crow setup' (or 'crow doctor --fix'), or install manually: android sdk install platform-tools"
+                    .into(),
+            ),
         },
     }
 }
@@ -890,7 +914,10 @@ mod tests {
         let jar = missing.checks.iter().find(|c| c.name == "android.jar").unwrap();
         assert!(!jar.ok);
         assert!(jar.detail.contains("API 35") && jar.detail.contains("this project"), "{}", jar.detail);
-        assert_eq!(jar.hint.as_deref(), Some("Install it: sdkmanager \"platforms;android-35\""));
+        assert_eq!(
+            jar.hint.as_deref(),
+            Some("Run 'crow setup' (or 'crow doctor --fix'), or install manually: android sdk install platforms/android-35")
+        );
         assert!(
             elapsed.as_millis() < 200,
             "doctor fast path took unexpectedly long: {elapsed:?}"
