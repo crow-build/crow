@@ -99,6 +99,7 @@ val coreModules =
             "crow-agent-bridge",
             "crow-ui-test",
             "crow-guide",
+            "crow-markdown",
             "crow-media",
             "crow-system",
         )
@@ -198,6 +199,7 @@ val publishedModules =
         "crow-live",
         "crow-live-android",
         "crow-guide",
+        "crow-markdown",
         "crow-media",
         "crow-system",
         "crow-material3",

@@ -1,0 +1,1202 @@
+public final class crow/markdown/BidiUtilsKt {
+	public static final fun detectTextDirection (Ljava/lang/String;)Lcrow/runtime/LayoutDirection;
+	public static final fun isolateLtr (Ljava/lang/String;)Ljava/lang/String;
+}
+
+public final class crow/markdown/CodeLanguage : java/lang/Enum {
+	public static final field Bash Lcrow/markdown/CodeLanguage;
+	public static final field Companion Lcrow/markdown/CodeLanguage$Companion;
+	public static final field Diff Lcrow/markdown/CodeLanguage;
+	public static final field Java Lcrow/markdown/CodeLanguage;
+	public static final field JavaScript Lcrow/markdown/CodeLanguage;
+	public static final field Json Lcrow/markdown/CodeLanguage;
+	public static final field Kotlin Lcrow/markdown/CodeLanguage;
+	public static final field Plain Lcrow/markdown/CodeLanguage;
+	public static final field Python Lcrow/markdown/CodeLanguage;
+	public static final field Rust Lcrow/markdown/CodeLanguage;
+	public static final field Sql Lcrow/markdown/CodeLanguage;
+	public static final field TypeScript Lcrow/markdown/CodeLanguage;
+	public static final field Xml Lcrow/markdown/CodeLanguage;
+	public final fun getDisplayName ()Ljava/lang/String;
+	public static fun getEntries ()Lkotlin/enums/EnumEntries;
+	public static fun valueOf (Ljava/lang/String;)Lcrow/markdown/CodeLanguage;
+	public static fun values ()[Lcrow/markdown/CodeLanguage;
+}
+
+public final class crow/markdown/CodeLanguage$Companion {
+	public final fun fromInfoString (Ljava/lang/String;)Lcrow/markdown/CodeLanguage;
+}
+
+public final class crow/markdown/FlowDirection : java/lang/Enum {
+	public static final field BT Lcrow/markdown/FlowDirection;
+	public static final field LR Lcrow/markdown/FlowDirection;
+	public static final field RL Lcrow/markdown/FlowDirection;
+	public static final field TD Lcrow/markdown/FlowDirection;
+	public static fun getEntries ()Lkotlin/enums/EnumEntries;
+	public static fun valueOf (Ljava/lang/String;)Lcrow/markdown/FlowDirection;
+	public static fun values ()[Lcrow/markdown/FlowDirection;
+}
+
+public final class crow/markdown/FlowEdge {
+	public fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Lcrow/markdown/FlowEdgeStyle;Z)V
+	public synthetic fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Lcrow/markdown/FlowEdgeStyle;ZILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun component2 ()Ljava/lang/String;
+	public final fun component3 ()Ljava/lang/String;
+	public final fun component4 ()Lcrow/markdown/FlowEdgeStyle;
+	public final fun component5 ()Z
+	public final fun copy (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Lcrow/markdown/FlowEdgeStyle;Z)Lcrow/markdown/FlowEdge;
+	public static synthetic fun copy$default (Lcrow/markdown/FlowEdge;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Lcrow/markdown/FlowEdgeStyle;ZILjava/lang/Object;)Lcrow/markdown/FlowEdge;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getFrom ()Ljava/lang/String;
+	public final fun getHasArrow ()Z
+	public final fun getLabel ()Ljava/lang/String;
+	public final fun getStyle ()Lcrow/markdown/FlowEdgeStyle;
+	public final fun getTo ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class crow/markdown/FlowEdgeStyle : java/lang/Enum {
+	public static final field Dotted Lcrow/markdown/FlowEdgeStyle;
+	public static final field Solid Lcrow/markdown/FlowEdgeStyle;
+	public static final field Thick Lcrow/markdown/FlowEdgeStyle;
+	public static fun getEntries ()Lkotlin/enums/EnumEntries;
+	public static fun valueOf (Ljava/lang/String;)Lcrow/markdown/FlowEdgeStyle;
+	public static fun values ()[Lcrow/markdown/FlowEdgeStyle;
+}
+
+public final class crow/markdown/FlowNode {
+	public fun <init> (Ljava/lang/String;Ljava/lang/String;Lcrow/markdown/FlowNodeShape;)V
+	public synthetic fun <init> (Ljava/lang/String;Ljava/lang/String;Lcrow/markdown/FlowNodeShape;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun component2 ()Ljava/lang/String;
+	public final fun component3 ()Lcrow/markdown/FlowNodeShape;
+	public final fun copy (Ljava/lang/String;Ljava/lang/String;Lcrow/markdown/FlowNodeShape;)Lcrow/markdown/FlowNode;
+	public static synthetic fun copy$default (Lcrow/markdown/FlowNode;Ljava/lang/String;Ljava/lang/String;Lcrow/markdown/FlowNodeShape;ILjava/lang/Object;)Lcrow/markdown/FlowNode;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getId ()Ljava/lang/String;
+	public final fun getLabel ()Ljava/lang/String;
+	public final fun getShape ()Lcrow/markdown/FlowNodeShape;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class crow/markdown/FlowNodeShape : java/lang/Enum {
+	public static final field Circle Lcrow/markdown/FlowNodeShape;
+	public static final field Cylinder Lcrow/markdown/FlowNodeShape;
+	public static final field Diamond Lcrow/markdown/FlowNodeShape;
+	public static final field Rectangle Lcrow/markdown/FlowNodeShape;
+	public static final field Rounded Lcrow/markdown/FlowNodeShape;
+	public static final field Stadium Lcrow/markdown/FlowNodeShape;
+	public static fun getEntries ()Lkotlin/enums/EnumEntries;
+	public static fun valueOf (Ljava/lang/String;)Lcrow/markdown/FlowNodeShape;
+	public static fun values ()[Lcrow/markdown/FlowNodeShape;
+}
+
+public final class crow/markdown/FootnoteDefinition {
+	public fun <init> (Ljava/lang/String;ILjava/util/List;)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun component2 ()I
+	public final fun component3 ()Ljava/util/List;
+	public final fun copy (Ljava/lang/String;ILjava/util/List;)Lcrow/markdown/FootnoteDefinition;
+	public static synthetic fun copy$default (Lcrow/markdown/FootnoteDefinition;Ljava/lang/String;ILjava/util/List;ILjava/lang/Object;)Lcrow/markdown/FootnoteDefinition;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getChildren ()Ljava/util/List;
+	public final fun getIndex ()I
+	public final fun getLabel ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class crow/markdown/IncrementalCodeHighlighter {
+	public static final field Companion Lcrow/markdown/IncrementalCodeHighlighter$Companion;
+	public fun <init> (Lcrow/markdown/CodeLanguage;)V
+	public final fun getLanguage ()Lcrow/markdown/CodeLanguage;
+	public final fun highlight (Ljava/lang/String;Lcrow/markdown/SyntaxColors;)Lcrow/ui/AnnotatedText;
+	public final fun tokenize (Ljava/lang/String;)Ljava/util/List;
+}
+
+public final class crow/markdown/IncrementalCodeHighlighter$Companion {
+	public final fun highlight (Ljava/lang/String;Lcrow/markdown/CodeLanguage;Lcrow/markdown/SyntaxColors;)Lcrow/ui/AnnotatedText;
+}
+
+public final class crow/markdown/LinkReferenceDefinition {
+	public fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)V
+	public synthetic fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun component2 ()Ljava/lang/String;
+	public final fun component3 ()Ljava/lang/String;
+	public final fun copy (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)Lcrow/markdown/LinkReferenceDefinition;
+	public static synthetic fun copy$default (Lcrow/markdown/LinkReferenceDefinition;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;ILjava/lang/Object;)Lcrow/markdown/LinkReferenceDefinition;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getDestination ()Ljava/lang/String;
+	public final fun getLabel ()Ljava/lang/String;
+	public final fun getTitle ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class crow/markdown/ListItem {
+	public fun <init> (Ljava/util/List;Ljava/lang/Boolean;)V
+	public synthetic fun <init> (Ljava/util/List;Ljava/lang/Boolean;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()Ljava/util/List;
+	public final fun component2 ()Ljava/lang/Boolean;
+	public final fun copy (Ljava/util/List;Ljava/lang/Boolean;)Lcrow/markdown/ListItem;
+	public static synthetic fun copy$default (Lcrow/markdown/ListItem;Ljava/util/List;Ljava/lang/Boolean;ILjava/lang/Object;)Lcrow/markdown/ListItem;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getChecked ()Ljava/lang/Boolean;
+	public final fun getChildren ()Ljava/util/List;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class crow/markdown/MarkdownAstKt {
+	public static final fun toPlainText (Ljava/util/List;)Ljava/lang/String;
+}
+
+public abstract interface class crow/markdown/MarkdownBlock {
+}
+
+public final class crow/markdown/MarkdownBlock$BlockQuote : crow/markdown/MarkdownBlock {
+	public fun <init> (Ljava/util/List;)V
+	public final fun component1 ()Ljava/util/List;
+	public final fun copy (Ljava/util/List;)Lcrow/markdown/MarkdownBlock$BlockQuote;
+	public static synthetic fun copy$default (Lcrow/markdown/MarkdownBlock$BlockQuote;Ljava/util/List;ILjava/lang/Object;)Lcrow/markdown/MarkdownBlock$BlockQuote;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getChildren ()Ljava/util/List;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class crow/markdown/MarkdownBlock$BulletList : crow/markdown/MarkdownBlock {
+	public fun <init> (ZCLjava/util/List;)V
+	public synthetic fun <init> (ZCLjava/util/List;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()Z
+	public final fun component2 ()C
+	public final fun component3 ()Ljava/util/List;
+	public final fun copy (ZCLjava/util/List;)Lcrow/markdown/MarkdownBlock$BulletList;
+	public static synthetic fun copy$default (Lcrow/markdown/MarkdownBlock$BulletList;ZCLjava/util/List;ILjava/lang/Object;)Lcrow/markdown/MarkdownBlock$BulletList;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getItems ()Ljava/util/List;
+	public final fun getMarker ()C
+	public final fun getTight ()Z
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class crow/markdown/MarkdownBlock$CodeBlock : crow/markdown/MarkdownBlock {
+	public fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;ZZ)V
+	public synthetic fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;ZZILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun component2 ()Ljava/lang/String;
+	public final fun component3 ()Ljava/lang/String;
+	public final fun component4 ()Z
+	public final fun component5 ()Z
+	public final fun copy (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;ZZ)Lcrow/markdown/MarkdownBlock$CodeBlock;
+	public static synthetic fun copy$default (Lcrow/markdown/MarkdownBlock$CodeBlock;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;ZZILjava/lang/Object;)Lcrow/markdown/MarkdownBlock$CodeBlock;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getCode ()Ljava/lang/String;
+	public final fun getInfo ()Ljava/lang/String;
+	public final fun getLanguage ()Ljava/lang/String;
+	public fun hashCode ()I
+	public final fun isClosed ()Z
+	public final fun isFenced ()Z
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class crow/markdown/MarkdownBlock$DetailsBlock : crow/markdown/MarkdownBlock {
+	public fun <init> (Ljava/util/List;Ljava/util/List;ZZ)V
+	public synthetic fun <init> (Ljava/util/List;Ljava/util/List;ZZILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()Ljava/util/List;
+	public final fun component2 ()Ljava/util/List;
+	public final fun component3 ()Z
+	public final fun component4 ()Z
+	public final fun copy (Ljava/util/List;Ljava/util/List;ZZ)Lcrow/markdown/MarkdownBlock$DetailsBlock;
+	public static synthetic fun copy$default (Lcrow/markdown/MarkdownBlock$DetailsBlock;Ljava/util/List;Ljava/util/List;ZZILjava/lang/Object;)Lcrow/markdown/MarkdownBlock$DetailsBlock;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getChildren ()Ljava/util/List;
+	public final fun getOpenByDefault ()Z
+	public final fun getSummary ()Ljava/util/List;
+	public fun hashCode ()I
+	public final fun isClosed ()Z
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class crow/markdown/MarkdownBlock$FootnoteDefinitionBlock : crow/markdown/MarkdownBlock {
+	public fun <init> (Ljava/lang/String;ILjava/util/List;)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun component2 ()I
+	public final fun component3 ()Ljava/util/List;
+	public final fun copy (Ljava/lang/String;ILjava/util/List;)Lcrow/markdown/MarkdownBlock$FootnoteDefinitionBlock;
+	public static synthetic fun copy$default (Lcrow/markdown/MarkdownBlock$FootnoteDefinitionBlock;Ljava/lang/String;ILjava/util/List;ILjava/lang/Object;)Lcrow/markdown/MarkdownBlock$FootnoteDefinitionBlock;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getChildren ()Ljava/util/List;
+	public final fun getIndex ()I
+	public final fun getLabel ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class crow/markdown/MarkdownBlock$Heading : crow/markdown/MarkdownBlock {
+	public fun <init> (ILjava/util/List;)V
+	public final fun component1 ()I
+	public final fun component2 ()Ljava/util/List;
+	public final fun copy (ILjava/util/List;)Lcrow/markdown/MarkdownBlock$Heading;
+	public static synthetic fun copy$default (Lcrow/markdown/MarkdownBlock$Heading;ILjava/util/List;ILjava/lang/Object;)Lcrow/markdown/MarkdownBlock$Heading;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getInlines ()Ljava/util/List;
+	public final fun getLevel ()I
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class crow/markdown/MarkdownBlock$MathBlock : crow/markdown/MarkdownBlock {
+	public fun <init> (Ljava/lang/String;Lcrow/markdown/MathExpression;Z)V
+	public synthetic fun <init> (Ljava/lang/String;Lcrow/markdown/MathExpression;ZILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun component2 ()Lcrow/markdown/MathExpression;
+	public final fun component3 ()Z
+	public final fun copy (Ljava/lang/String;Lcrow/markdown/MathExpression;Z)Lcrow/markdown/MarkdownBlock$MathBlock;
+	public static synthetic fun copy$default (Lcrow/markdown/MarkdownBlock$MathBlock;Ljava/lang/String;Lcrow/markdown/MathExpression;ZILjava/lang/Object;)Lcrow/markdown/MarkdownBlock$MathBlock;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getAst ()Lcrow/markdown/MathExpression;
+	public final fun getLatex ()Ljava/lang/String;
+	public fun hashCode ()I
+	public final fun isClosed ()Z
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class crow/markdown/MarkdownBlock$MermaidBlock : crow/markdown/MarkdownBlock {
+	public fun <init> (Ljava/lang/String;Lcrow/markdown/MermaidDiagram;Z)V
+	public synthetic fun <init> (Ljava/lang/String;Lcrow/markdown/MermaidDiagram;ZILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun component2 ()Lcrow/markdown/MermaidDiagram;
+	public final fun component3 ()Z
+	public final fun copy (Ljava/lang/String;Lcrow/markdown/MermaidDiagram;Z)Lcrow/markdown/MarkdownBlock$MermaidBlock;
+	public static synthetic fun copy$default (Lcrow/markdown/MarkdownBlock$MermaidBlock;Ljava/lang/String;Lcrow/markdown/MermaidDiagram;ZILjava/lang/Object;)Lcrow/markdown/MarkdownBlock$MermaidBlock;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getDiagram ()Lcrow/markdown/MermaidDiagram;
+	public final fun getSource ()Ljava/lang/String;
+	public fun hashCode ()I
+	public final fun isClosed ()Z
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class crow/markdown/MarkdownBlock$OrderedList : crow/markdown/MarkdownBlock {
+	public fun <init> (ICZLjava/util/List;)V
+	public synthetic fun <init> (ICZLjava/util/List;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()I
+	public final fun component2 ()C
+	public final fun component3 ()Z
+	public final fun component4 ()Ljava/util/List;
+	public final fun copy (ICZLjava/util/List;)Lcrow/markdown/MarkdownBlock$OrderedList;
+	public static synthetic fun copy$default (Lcrow/markdown/MarkdownBlock$OrderedList;ICZLjava/util/List;ILjava/lang/Object;)Lcrow/markdown/MarkdownBlock$OrderedList;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getDelimiter ()C
+	public final fun getItems ()Ljava/util/List;
+	public final fun getStartNumber ()I
+	public final fun getTight ()Z
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class crow/markdown/MarkdownBlock$Paragraph : crow/markdown/MarkdownBlock {
+	public fun <init> (Ljava/util/List;)V
+	public final fun component1 ()Ljava/util/List;
+	public final fun copy (Ljava/util/List;)Lcrow/markdown/MarkdownBlock$Paragraph;
+	public static synthetic fun copy$default (Lcrow/markdown/MarkdownBlock$Paragraph;Ljava/util/List;ILjava/lang/Object;)Lcrow/markdown/MarkdownBlock$Paragraph;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getInlines ()Ljava/util/List;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class crow/markdown/MarkdownBlock$Table : crow/markdown/MarkdownBlock {
+	public fun <init> (Ljava/util/List;Ljava/util/List;Ljava/util/List;)V
+	public final fun component1 ()Ljava/util/List;
+	public final fun component2 ()Ljava/util/List;
+	public final fun component3 ()Ljava/util/List;
+	public final fun copy (Ljava/util/List;Ljava/util/List;Ljava/util/List;)Lcrow/markdown/MarkdownBlock$Table;
+	public static synthetic fun copy$default (Lcrow/markdown/MarkdownBlock$Table;Ljava/util/List;Ljava/util/List;Ljava/util/List;ILjava/lang/Object;)Lcrow/markdown/MarkdownBlock$Table;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getAlignments ()Ljava/util/List;
+	public final fun getHeaders ()Ljava/util/List;
+	public final fun getRows ()Ljava/util/List;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class crow/markdown/MarkdownBlock$ThematicBreak : crow/markdown/MarkdownBlock {
+	public static final field INSTANCE Lcrow/markdown/MarkdownBlock$ThematicBreak;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class crow/markdown/MarkdownBlockEntry {
+	public fun <init> (JLcrow/markdown/MarkdownBlock;)V
+	public final fun component1 ()J
+	public final fun component2 ()Lcrow/markdown/MarkdownBlock;
+	public final fun copy (JLcrow/markdown/MarkdownBlock;)Lcrow/markdown/MarkdownBlockEntry;
+	public static synthetic fun copy$default (Lcrow/markdown/MarkdownBlockEntry;JLcrow/markdown/MarkdownBlock;ILjava/lang/Object;)Lcrow/markdown/MarkdownBlockEntry;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getBlock ()Lcrow/markdown/MarkdownBlock;
+	public final fun getId ()J
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class crow/markdown/MarkdownCallbacks {
+	public static final field Companion Lcrow/markdown/MarkdownCallbacks$Companion;
+	public fun <init> ()V
+	public fun <init> (Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function2;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;)V
+	public synthetic fun <init> (Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function2;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()Lkotlin/jvm/functions/Function1;
+	public final fun component2 ()Lkotlin/jvm/functions/Function1;
+	public final fun component3 ()Lkotlin/jvm/functions/Function2;
+	public final fun component4 ()Lkotlin/jvm/functions/Function1;
+	public final fun component5 ()Lkotlin/jvm/functions/Function1;
+	public final fun copy (Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function2;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;)Lcrow/markdown/MarkdownCallbacks;
+	public static synthetic fun copy$default (Lcrow/markdown/MarkdownCallbacks;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function2;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;ILjava/lang/Object;)Lcrow/markdown/MarkdownCallbacks;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getOnCitationClick ()Lkotlin/jvm/functions/Function1;
+	public final fun getOnCodeCopy ()Lkotlin/jvm/functions/Function2;
+	public final fun getOnImageClick ()Lkotlin/jvm/functions/Function1;
+	public final fun getOnLinkClick ()Lkotlin/jvm/functions/Function1;
+	public final fun getOnTableExpand ()Lkotlin/jvm/functions/Function1;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class crow/markdown/MarkdownCallbacks$Companion {
+	public final fun getEmpty ()Lcrow/markdown/MarkdownCallbacks;
+}
+
+public final class crow/markdown/MarkdownComponents {
+	public static final field Companion Lcrow/markdown/MarkdownComponents$Companion;
+	public fun <init> ()V
+	public fun <init> (ZZZZZZLjava/lang/String;Ljava/lang/String;JLjava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/util/List;Lcrow/style/Style;Lcrow/style/Style;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;)V
+	public synthetic fun <init> (ZZZZZZLjava/lang/String;Ljava/lang/String;JLjava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/util/List;Lcrow/style/Style;Lcrow/style/Style;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()Z
+	public final fun component10 ()Ljava/lang/String;
+	public final fun component11 ()Ljava/lang/String;
+	public final fun component12 ()Ljava/lang/String;
+	public final fun component13 ()Ljava/lang/String;
+	public final fun component14 ()Ljava/lang/String;
+	public final fun component15 ()Ljava/util/List;
+	public final fun component16 ()Lcrow/style/Style;
+	public final fun component17 ()Lcrow/style/Style;
+	public final fun component18 ()Lkotlin/jvm/functions/Function1;
+	public final fun component19 ()Lkotlin/jvm/functions/Function1;
+	public final fun component2 ()Z
+	public final fun component3 ()Z
+	public final fun component4 ()Z
+	public final fun component5 ()Z
+	public final fun component6 ()Z
+	public final fun component7 ()Ljava/lang/String;
+	public final fun component8 ()Ljava/lang/String;
+	public final fun component9 ()J
+	public final fun copy (ZZZZZZLjava/lang/String;Ljava/lang/String;JLjava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/util/List;Lcrow/style/Style;Lcrow/style/Style;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;)Lcrow/markdown/MarkdownComponents;
+	public static synthetic fun copy$default (Lcrow/markdown/MarkdownComponents;ZZZZZZLjava/lang/String;Ljava/lang/String;JLjava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/util/List;Lcrow/style/Style;Lcrow/style/Style;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;ILjava/lang/Object;)Lcrow/markdown/MarkdownComponents;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getActionButtonStyle ()Lcrow/style/Style;
+	public final fun getBulletMarkers ()Ljava/util/List;
+	public final fun getCopiedFeedbackDurationMs ()J
+	public final fun getCopiedLabel ()Ljava/lang/String;
+	public final fun getCopyLabel ()Ljava/lang/String;
+	public final fun getDefaultWrapCode ()Z
+	public final fun getDetailsTriggerStyle ()Lcrow/style/Style;
+	public final fun getDiagramLabel ()Ljava/lang/String;
+	public final fun getExpandTableLabel ()Ljava/lang/String;
+	public final fun getFormatCitationLabel ()Lkotlin/jvm/functions/Function1;
+	public final fun getFormatLanguageLabel ()Lkotlin/jvm/functions/Function1;
+	public final fun getScrollLabel ()Ljava/lang/String;
+	public final fun getShowCodeCopyButton ()Z
+	public final fun getShowCodeWrapToggle ()Z
+	public final fun getShowLineNumbers ()Z
+	public final fun getShowMermaidSourceToggle ()Z
+	public final fun getShowTableExpandButton ()Z
+	public final fun getSourceLabel ()Ljava/lang/String;
+	public final fun getWrapLabel ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class crow/markdown/MarkdownComponents$Companion {
+	public final fun getDefault ()Lcrow/markdown/MarkdownComponents;
+}
+
+public final class crow/markdown/MarkdownDocument {
+	public static final field Companion Lcrow/markdown/MarkdownDocument$Companion;
+	public fun <init> (Ljava/util/List;Ljava/util/Map;Ljava/util/Map;)V
+	public synthetic fun <init> (Ljava/util/List;Ljava/util/Map;Ljava/util/Map;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()Ljava/util/List;
+	public final fun component2 ()Ljava/util/Map;
+	public final fun component3 ()Ljava/util/Map;
+	public final fun copy (Ljava/util/List;Ljava/util/Map;Ljava/util/Map;)Lcrow/markdown/MarkdownDocument;
+	public static synthetic fun copy$default (Lcrow/markdown/MarkdownDocument;Ljava/util/List;Ljava/util/Map;Ljava/util/Map;ILjava/lang/Object;)Lcrow/markdown/MarkdownDocument;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getBlocks ()Ljava/util/List;
+	public final fun getFootnotes ()Ljava/util/Map;
+	public final fun getLinkReferences ()Ljava/util/Map;
+	public fun hashCode ()I
+	public final fun toMarkdown ()Ljava/lang/String;
+	public final fun toPlainText ()Ljava/lang/String;
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class crow/markdown/MarkdownDocument$Companion {
+	public final fun getEmpty ()Lcrow/markdown/MarkdownDocument;
+}
+
+public abstract interface class crow/markdown/MarkdownInline {
+}
+
+public final class crow/markdown/MarkdownInline$Citation : crow/markdown/MarkdownInline {
+	public fun <init> (Ljava/lang/String;Ljava/lang/String;Z)V
+	public synthetic fun <init> (Ljava/lang/String;Ljava/lang/String;ZILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun component2 ()Ljava/lang/String;
+	public final fun component3 ()Z
+	public final fun copy (Ljava/lang/String;Ljava/lang/String;Z)Lcrow/markdown/MarkdownInline$Citation;
+	public static synthetic fun copy$default (Lcrow/markdown/MarkdownInline$Citation;Ljava/lang/String;Ljava/lang/String;ZILjava/lang/Object;)Lcrow/markdown/MarkdownInline$Citation;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getDisplayLabel ()Ljava/lang/String;
+	public final fun getKey ()Ljava/lang/String;
+	public fun hashCode ()I
+	public final fun isFootnote ()Z
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class crow/markdown/MarkdownInline$CodeSpan : crow/markdown/MarkdownInline {
+	public fun <init> (Ljava/lang/String;)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun copy (Ljava/lang/String;)Lcrow/markdown/MarkdownInline$CodeSpan;
+	public static synthetic fun copy$default (Lcrow/markdown/MarkdownInline$CodeSpan;Ljava/lang/String;ILjava/lang/Object;)Lcrow/markdown/MarkdownInline$CodeSpan;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getCode ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class crow/markdown/MarkdownInline$Emphasis : crow/markdown/MarkdownInline {
+	public fun <init> (Ljava/util/List;)V
+	public final fun component1 ()Ljava/util/List;
+	public final fun copy (Ljava/util/List;)Lcrow/markdown/MarkdownInline$Emphasis;
+	public static synthetic fun copy$default (Lcrow/markdown/MarkdownInline$Emphasis;Ljava/util/List;ILjava/lang/Object;)Lcrow/markdown/MarkdownInline$Emphasis;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getChildren ()Ljava/util/List;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class crow/markdown/MarkdownInline$HardBreak : crow/markdown/MarkdownInline {
+	public static final field INSTANCE Lcrow/markdown/MarkdownInline$HardBreak;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class crow/markdown/MarkdownInline$Image : crow/markdown/MarkdownInline {
+	public fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)V
+	public synthetic fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun component2 ()Ljava/lang/String;
+	public final fun component3 ()Ljava/lang/String;
+	public final fun copy (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)Lcrow/markdown/MarkdownInline$Image;
+	public static synthetic fun copy$default (Lcrow/markdown/MarkdownInline$Image;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;ILjava/lang/Object;)Lcrow/markdown/MarkdownInline$Image;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getAlt ()Ljava/lang/String;
+	public final fun getTitle ()Ljava/lang/String;
+	public final fun getUrl ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class crow/markdown/MarkdownInline$InlineMath : crow/markdown/MarkdownInline {
+	public fun <init> (Ljava/lang/String;Lcrow/markdown/MathExpression;)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun component2 ()Lcrow/markdown/MathExpression;
+	public final fun copy (Ljava/lang/String;Lcrow/markdown/MathExpression;)Lcrow/markdown/MarkdownInline$InlineMath;
+	public static synthetic fun copy$default (Lcrow/markdown/MarkdownInline$InlineMath;Ljava/lang/String;Lcrow/markdown/MathExpression;ILjava/lang/Object;)Lcrow/markdown/MarkdownInline$InlineMath;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getAst ()Lcrow/markdown/MathExpression;
+	public final fun getLatex ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class crow/markdown/MarkdownInline$Link : crow/markdown/MarkdownInline {
+	public fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/util/List;)V
+	public synthetic fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/util/List;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun component2 ()Ljava/lang/String;
+	public final fun component3 ()Ljava/util/List;
+	public final fun copy (Ljava/lang/String;Ljava/lang/String;Ljava/util/List;)Lcrow/markdown/MarkdownInline$Link;
+	public static synthetic fun copy$default (Lcrow/markdown/MarkdownInline$Link;Ljava/lang/String;Ljava/lang/String;Ljava/util/List;ILjava/lang/Object;)Lcrow/markdown/MarkdownInline$Link;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getChildren ()Ljava/util/List;
+	public final fun getDestination ()Ljava/lang/String;
+	public final fun getTitle ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class crow/markdown/MarkdownInline$SoftBreak : crow/markdown/MarkdownInline {
+	public static final field INSTANCE Lcrow/markdown/MarkdownInline$SoftBreak;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class crow/markdown/MarkdownInline$Strikethrough : crow/markdown/MarkdownInline {
+	public fun <init> (Ljava/util/List;)V
+	public final fun component1 ()Ljava/util/List;
+	public final fun copy (Ljava/util/List;)Lcrow/markdown/MarkdownInline$Strikethrough;
+	public static synthetic fun copy$default (Lcrow/markdown/MarkdownInline$Strikethrough;Ljava/util/List;ILjava/lang/Object;)Lcrow/markdown/MarkdownInline$Strikethrough;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getChildren ()Ljava/util/List;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class crow/markdown/MarkdownInline$Strong : crow/markdown/MarkdownInline {
+	public fun <init> (Ljava/util/List;)V
+	public final fun component1 ()Ljava/util/List;
+	public final fun copy (Ljava/util/List;)Lcrow/markdown/MarkdownInline$Strong;
+	public static synthetic fun copy$default (Lcrow/markdown/MarkdownInline$Strong;Ljava/util/List;ILjava/lang/Object;)Lcrow/markdown/MarkdownInline$Strong;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getChildren ()Ljava/util/List;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class crow/markdown/MarkdownInline$Text : crow/markdown/MarkdownInline {
+	public fun <init> (Ljava/lang/String;)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun copy (Ljava/lang/String;)Lcrow/markdown/MarkdownInline$Text;
+	public static synthetic fun copy$default (Lcrow/markdown/MarkdownInline$Text;Ljava/lang/String;ILjava/lang/Object;)Lcrow/markdown/MarkdownInline$Text;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getLiteral ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class crow/markdown/MarkdownParserOptions {
+	public static final field Companion Lcrow/markdown/MarkdownParserOptions$Companion;
+	public fun <init> ()V
+	public fun <init> (ZZZZZ)V
+	public synthetic fun <init> (ZZZZZILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()Z
+	public final fun component2 ()Z
+	public final fun component3 ()Z
+	public final fun component4 ()Z
+	public final fun component5 ()Z
+	public final fun copy (ZZZZZ)Lcrow/markdown/MarkdownParserOptions;
+	public static synthetic fun copy$default (Lcrow/markdown/MarkdownParserOptions;ZZZZZILjava/lang/Object;)Lcrow/markdown/MarkdownParserOptions;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getEnableCitations ()Z
+	public final fun getEnableDetails ()Z
+	public final fun getEnableGfm ()Z
+	public final fun getEnableMath ()Z
+	public final fun getEnableMermaid ()Z
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class crow/markdown/MarkdownParserOptions$Companion {
+	public final fun getCommonMark ()Lcrow/markdown/MarkdownParserOptions;
+	public final fun getDefault ()Lcrow/markdown/MarkdownParserOptions;
+}
+
+public final class crow/markdown/MarkdownRendererKt {
+	public static final field MARKDOWN_CITATION_TAG Ljava/lang/String;
+	public static final fun Markdown (Ljava/lang/String;Lcrow/ui/Modifier;Lcrow/markdown/MarkdownStyle;Lcrow/markdown/MarkdownComponents;Lcrow/markdown/MarkdownParserOptions;Lcrow/markdown/MarkdownCallbacks;ZZLcrow/ui/LazyListState;Lkotlin/jvm/functions/Function3;Lkotlin/jvm/functions/Function3;Lcrow/signals/Prop;Lcrow/runtime/UiScope;)V
+	public static synthetic fun Markdown$default (Ljava/lang/String;Lcrow/ui/Modifier;Lcrow/markdown/MarkdownStyle;Lcrow/markdown/MarkdownComponents;Lcrow/markdown/MarkdownParserOptions;Lcrow/markdown/MarkdownCallbacks;ZZLcrow/ui/LazyListState;Lkotlin/jvm/functions/Function3;Lkotlin/jvm/functions/Function3;Lcrow/signals/Prop;Lcrow/runtime/UiScope;ILjava/lang/Object;)V
+	public static final fun MarkdownBlockView (Lcrow/markdown/MarkdownBlock;Lcrow/markdown/MarkdownStyle;Lcrow/markdown/MarkdownComponents;Lcrow/markdown/MarkdownCallbacks;ZILkotlin/jvm/functions/Function3;Lkotlin/jvm/functions/Function3;Lcrow/signals/Prop;Lcrow/runtime/UiScope;)V
+	public static synthetic fun MarkdownBlockView$default (Lcrow/markdown/MarkdownBlock;Lcrow/markdown/MarkdownStyle;Lcrow/markdown/MarkdownComponents;Lcrow/markdown/MarkdownCallbacks;ZILkotlin/jvm/functions/Function3;Lkotlin/jvm/functions/Function3;Lcrow/signals/Prop;Lcrow/runtime/UiScope;ILjava/lang/Object;)V
+	public static final fun StreamingMarkdown (Lcrow/markdown/StreamingMarkdownState;Lcrow/ui/Modifier;Lcrow/markdown/MarkdownStyle;Lcrow/markdown/MarkdownComponents;Lcrow/markdown/MarkdownCallbacks;ZZLcrow/ui/LazyListState;Lkotlin/jvm/functions/Function3;Lkotlin/jvm/functions/Function3;Lcrow/runtime/UiScope;)V
+	public static final fun StreamingMarkdown (Lcrow/signals/Read;Lcrow/signals/Read;Lcrow/ui/Modifier;Lcrow/markdown/MarkdownStyle;Lcrow/markdown/MarkdownComponents;Lcrow/markdown/MarkdownParserOptions;Lcrow/markdown/MarkdownCallbacks;ZZLcrow/ui/LazyListState;Lkotlin/jvm/functions/Function3;Lkotlin/jvm/functions/Function3;Lcrow/runtime/UiScope;)V
+	public static final fun StreamingMarkdown (Lkotlin/jvm/functions/Function0;Lkotlin/jvm/functions/Function0;Lcrow/ui/Modifier;Lcrow/markdown/MarkdownStyle;Lcrow/markdown/MarkdownComponents;Lcrow/markdown/MarkdownParserOptions;Lcrow/markdown/MarkdownCallbacks;ZZLcrow/ui/LazyListState;Lkotlin/jvm/functions/Function3;Lkotlin/jvm/functions/Function3;Lcrow/runtime/UiScope;)V
+	public static synthetic fun StreamingMarkdown$default (Lcrow/markdown/StreamingMarkdownState;Lcrow/ui/Modifier;Lcrow/markdown/MarkdownStyle;Lcrow/markdown/MarkdownComponents;Lcrow/markdown/MarkdownCallbacks;ZZLcrow/ui/LazyListState;Lkotlin/jvm/functions/Function3;Lkotlin/jvm/functions/Function3;Lcrow/runtime/UiScope;ILjava/lang/Object;)V
+	public static synthetic fun StreamingMarkdown$default (Lcrow/signals/Read;Lcrow/signals/Read;Lcrow/ui/Modifier;Lcrow/markdown/MarkdownStyle;Lcrow/markdown/MarkdownComponents;Lcrow/markdown/MarkdownParserOptions;Lcrow/markdown/MarkdownCallbacks;ZZLcrow/ui/LazyListState;Lkotlin/jvm/functions/Function3;Lkotlin/jvm/functions/Function3;Lcrow/runtime/UiScope;ILjava/lang/Object;)V
+	public static synthetic fun StreamingMarkdown$default (Lkotlin/jvm/functions/Function0;Lkotlin/jvm/functions/Function0;Lcrow/ui/Modifier;Lcrow/markdown/MarkdownStyle;Lcrow/markdown/MarkdownComponents;Lcrow/markdown/MarkdownParserOptions;Lcrow/markdown/MarkdownCallbacks;ZZLcrow/ui/LazyListState;Lkotlin/jvm/functions/Function3;Lkotlin/jvm/functions/Function3;Lcrow/runtime/UiScope;ILjava/lang/Object;)V
+	public static final fun buildInlineAnnotatedText (Ljava/util/List;Lcrow/markdown/MarkdownStyle;Lcrow/markdown/MarkdownComponents;Z)Lcrow/ui/AnnotatedText;
+	public static synthetic fun buildInlineAnnotatedText$default (Ljava/util/List;Lcrow/markdown/MarkdownStyle;Lcrow/markdown/MarkdownComponents;ZILjava/lang/Object;)Lcrow/ui/AnnotatedText;
+	public static final fun markdownItems (Lcrow/ui/LazyListScope;Lcrow/markdown/MarkdownDocument;Ljava/lang/String;Lcrow/markdown/MarkdownStyle;Lcrow/markdown/MarkdownComponents;Lcrow/markdown/MarkdownCallbacks;ZLkotlin/jvm/functions/Function3;Lkotlin/jvm/functions/Function3;)V
+	public static final fun markdownItems (Lcrow/ui/LazyListScope;Lcrow/markdown/StreamingMarkdownState;Ljava/lang/String;Lcrow/markdown/MarkdownStyle;Lcrow/markdown/MarkdownComponents;Lcrow/markdown/MarkdownCallbacks;ZLkotlin/jvm/functions/Function3;Lkotlin/jvm/functions/Function3;)V
+	public static synthetic fun markdownItems$default (Lcrow/ui/LazyListScope;Lcrow/markdown/MarkdownDocument;Ljava/lang/String;Lcrow/markdown/MarkdownStyle;Lcrow/markdown/MarkdownComponents;Lcrow/markdown/MarkdownCallbacks;ZLkotlin/jvm/functions/Function3;Lkotlin/jvm/functions/Function3;ILjava/lang/Object;)V
+	public static synthetic fun markdownItems$default (Lcrow/ui/LazyListScope;Lcrow/markdown/StreamingMarkdownState;Ljava/lang/String;Lcrow/markdown/MarkdownStyle;Lcrow/markdown/MarkdownComponents;Lcrow/markdown/MarkdownCallbacks;ZLkotlin/jvm/functions/Function3;Lkotlin/jvm/functions/Function3;ILjava/lang/Object;)V
+}
+
+public final class crow/markdown/MarkdownStyle {
+	public static final field Companion Lcrow/markdown/MarkdownStyle$Companion;
+	public fun <init> ()V
+	public synthetic fun <init> (Lcrow/ui/TextStyle;Ljava/util/List;Lcrow/ui/TextStyle;Lcrow/ui/TextStyle;Lcrow/ui/TextStyle;Lcrow/ui/TextStyle;Lcrow/ui/TextStyle;Lcrow/ui/TextStyle;IIIIIIIIIIIIIIIIIIIIIIIILjava/util/List;Lcrow/markdown/SyntaxColors;FFFFFFIIILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public synthetic fun <init> (Lcrow/ui/TextStyle;Ljava/util/List;Lcrow/ui/TextStyle;Lcrow/ui/TextStyle;Lcrow/ui/TextStyle;Lcrow/ui/TextStyle;Lcrow/ui/TextStyle;Lcrow/ui/TextStyle;IIIIIIIIIIIIIIIIIIIIIIIILjava/util/List;Lcrow/markdown/SyntaxColors;FFFFFFILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()Lcrow/ui/TextStyle;
+	public final fun component10 ()I
+	public final fun component11 ()I
+	public final fun component12 ()I
+	public final fun component13 ()I
+	public final fun component14 ()I
+	public final fun component15 ()I
+	public final fun component16 ()I
+	public final fun component17 ()I
+	public final fun component18 ()I
+	public final fun component19 ()I
+	public final fun component2 ()Ljava/util/List;
+	public final fun component20 ()I
+	public final fun component21 ()I
+	public final fun component22 ()I
+	public final fun component23 ()I
+	public final fun component24 ()I
+	public final fun component25 ()I
+	public final fun component26 ()I
+	public final fun component27 ()I
+	public final fun component28 ()I
+	public final fun component29 ()I
+	public final fun component3 ()Lcrow/ui/TextStyle;
+	public final fun component30 ()I
+	public final fun component31 ()I
+	public final fun component32 ()I
+	public final fun component33 ()Ljava/util/List;
+	public final fun component34 ()Lcrow/markdown/SyntaxColors;
+	public final fun component35-r2nrmko ()F
+	public final fun component36-r2nrmko ()F
+	public final fun component37-r2nrmko ()F
+	public final fun component38-r2nrmko ()F
+	public final fun component39-r2nrmko ()F
+	public final fun component4 ()Lcrow/ui/TextStyle;
+	public final fun component40-r2nrmko ()F
+	public final fun component41 ()I
+	public final fun component5 ()Lcrow/ui/TextStyle;
+	public final fun component6 ()Lcrow/ui/TextStyle;
+	public final fun component7 ()Lcrow/ui/TextStyle;
+	public final fun component8 ()Lcrow/ui/TextStyle;
+	public final fun component9 ()I
+	public final fun copy-sPVzaSs (Lcrow/ui/TextStyle;Ljava/util/List;Lcrow/ui/TextStyle;Lcrow/ui/TextStyle;Lcrow/ui/TextStyle;Lcrow/ui/TextStyle;Lcrow/ui/TextStyle;Lcrow/ui/TextStyle;IIIIIIIIIIIIIIIIIIIIIIIILjava/util/List;Lcrow/markdown/SyntaxColors;FFFFFFI)Lcrow/markdown/MarkdownStyle;
+	public static synthetic fun copy-sPVzaSs$default (Lcrow/markdown/MarkdownStyle;Lcrow/ui/TextStyle;Ljava/util/List;Lcrow/ui/TextStyle;Lcrow/ui/TextStyle;Lcrow/ui/TextStyle;Lcrow/ui/TextStyle;Lcrow/ui/TextStyle;Lcrow/ui/TextStyle;IIIIIIIIIIIIIIIIIIIIIIIILjava/util/List;Lcrow/markdown/SyntaxColors;FFFFFFIIILjava/lang/Object;)Lcrow/markdown/MarkdownStyle;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getBlockSpacing-r2nrmko ()F
+	public final fun getBodyStyle ()Lcrow/ui/TextStyle;
+	public final fun getCaptionStyle ()Lcrow/ui/TextStyle;
+	public final fun getCitationBackground ()I
+	public final fun getCitationTextColor ()I
+	public final fun getCodeBackground ()I
+	public final fun getCodeBorderColor ()I
+	public final fun getCodeHeaderBackground ()I
+	public final fun getCodeStyle ()Lcrow/ui/TextStyle;
+	public final fun getCornerRadius-r2nrmko ()F
+	public final fun getDetailsBackground ()I
+	public final fun getDetailsBorderColor ()I
+	public final fun getDividerColor ()I
+	public final fun getHeadingStyles ()Ljava/util/List;
+	public final fun getHeadingTopSpacing-r2nrmko ()F
+	public final fun getInlineCodeBackground ()I
+	public final fun getInlineCodeColor ()I
+	public final fun getLinkColor ()I
+	public final fun getListIndent-r2nrmko ()F
+	public final fun getMathBackground ()I
+	public final fun getMathStyle ()Lcrow/ui/TextStyle;
+	public final fun getMaxTableBodyHeight-r2nrmko ()F
+	public final fun getMermaidBackground ()I
+	public final fun getMermaidEdgeColor ()I
+	public final fun getMermaidNodeBorder ()I
+	public final fun getMermaidNodeFill ()I
+	public final fun getMermaidPiePalette ()Ljava/util/List;
+	public final fun getMermaidTextColor ()I
+	public final fun getMutedTextColor ()I
+	public final fun getQuoteBackground ()I
+	public final fun getQuoteBarColor ()I
+	public final fun getQuoteBarWidth-r2nrmko ()F
+	public final fun getQuoteStyle ()Lcrow/ui/TextStyle;
+	public final fun getSyntaxColors ()Lcrow/markdown/SyntaxColors;
+	public final fun getTableBorderColor ()I
+	public final fun getTableCellStyle ()Lcrow/ui/TextStyle;
+	public final fun getTableHeaderBackground ()I
+	public final fun getTableHeaderStyle ()Lcrow/ui/TextStyle;
+	public final fun getTablePinnedHeaderRowThreshold ()I
+	public final fun getTableStripeBackground ()I
+	public final fun getTextColor ()I
+	public fun hashCode ()I
+	public final fun headingStyle (I)Lcrow/ui/TextStyle;
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class crow/markdown/MarkdownStyle$Companion {
+	public final fun getDark ()Lcrow/markdown/MarkdownStyle;
+	public final fun getDefault ()Lcrow/markdown/MarkdownStyle;
+}
+
+public final class crow/markdown/MarkdownStyleKt {
+	public static final fun getLocalMarkdownComponents ()Lcrow/signals/Context;
+	public static final fun getLocalMarkdownStyle ()Lcrow/signals/Context;
+}
+
+public final class crow/markdown/MathExpression {
+	public static final field Companion Lcrow/markdown/MathExpression$Companion;
+	public fun <init> (Ljava/util/List;)V
+	public final fun component1 ()Ljava/util/List;
+	public final fun copy (Ljava/util/List;)Lcrow/markdown/MathExpression;
+	public static synthetic fun copy$default (Lcrow/markdown/MathExpression;Ljava/util/List;ILjava/lang/Object;)Lcrow/markdown/MathExpression;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getNodes ()Ljava/util/List;
+	public fun hashCode ()I
+	public final fun toInlineDisplayString ()Ljava/lang/String;
+	public final fun toPlainText ()Ljava/lang/String;
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class crow/markdown/MathExpression$Companion {
+	public final fun getEmpty ()Lcrow/markdown/MathExpression;
+}
+
+public abstract interface class crow/markdown/MathNode {
+}
+
+public final class crow/markdown/MathNode$Accent : crow/markdown/MathNode {
+	public fun <init> (Ljava/lang/String;Lcrow/markdown/MathNode;)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun component2 ()Lcrow/markdown/MathNode;
+	public final fun copy (Ljava/lang/String;Lcrow/markdown/MathNode;)Lcrow/markdown/MathNode$Accent;
+	public static synthetic fun copy$default (Lcrow/markdown/MathNode$Accent;Ljava/lang/String;Lcrow/markdown/MathNode;ILjava/lang/Object;)Lcrow/markdown/MathNode$Accent;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getBody ()Lcrow/markdown/MathNode;
+	public final fun getKind ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class crow/markdown/MathNode$BigOperator : crow/markdown/MathNode {
+	public fun <init> (Ljava/lang/String;Lcrow/markdown/MathNode;Lcrow/markdown/MathNode;)V
+	public synthetic fun <init> (Ljava/lang/String;Lcrow/markdown/MathNode;Lcrow/markdown/MathNode;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun component2 ()Lcrow/markdown/MathNode;
+	public final fun component3 ()Lcrow/markdown/MathNode;
+	public final fun copy (Ljava/lang/String;Lcrow/markdown/MathNode;Lcrow/markdown/MathNode;)Lcrow/markdown/MathNode$BigOperator;
+	public static synthetic fun copy$default (Lcrow/markdown/MathNode$BigOperator;Ljava/lang/String;Lcrow/markdown/MathNode;Lcrow/markdown/MathNode;ILjava/lang/Object;)Lcrow/markdown/MathNode$BigOperator;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getLower ()Lcrow/markdown/MathNode;
+	public final fun getSymbol ()Ljava/lang/String;
+	public final fun getUpper ()Lcrow/markdown/MathNode;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class crow/markdown/MathNode$Delimited : crow/markdown/MathNode {
+	public fun <init> (Ljava/lang/String;Ljava/lang/String;Lcrow/markdown/MathNode;)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun component2 ()Ljava/lang/String;
+	public final fun component3 ()Lcrow/markdown/MathNode;
+	public final fun copy (Ljava/lang/String;Ljava/lang/String;Lcrow/markdown/MathNode;)Lcrow/markdown/MathNode$Delimited;
+	public static synthetic fun copy$default (Lcrow/markdown/MathNode$Delimited;Ljava/lang/String;Ljava/lang/String;Lcrow/markdown/MathNode;ILjava/lang/Object;)Lcrow/markdown/MathNode$Delimited;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getBody ()Lcrow/markdown/MathNode;
+	public final fun getLeft ()Ljava/lang/String;
+	public final fun getRight ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class crow/markdown/MathNode$Fraction : crow/markdown/MathNode {
+	public fun <init> (Lcrow/markdown/MathNode;Lcrow/markdown/MathNode;)V
+	public final fun component1 ()Lcrow/markdown/MathNode;
+	public final fun component2 ()Lcrow/markdown/MathNode;
+	public final fun copy (Lcrow/markdown/MathNode;Lcrow/markdown/MathNode;)Lcrow/markdown/MathNode$Fraction;
+	public static synthetic fun copy$default (Lcrow/markdown/MathNode$Fraction;Lcrow/markdown/MathNode;Lcrow/markdown/MathNode;ILjava/lang/Object;)Lcrow/markdown/MathNode$Fraction;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getDenominator ()Lcrow/markdown/MathNode;
+	public final fun getNumerator ()Lcrow/markdown/MathNode;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class crow/markdown/MathNode$Group : crow/markdown/MathNode {
+	public fun <init> (Ljava/util/List;)V
+	public final fun component1 ()Ljava/util/List;
+	public final fun copy (Ljava/util/List;)Lcrow/markdown/MathNode$Group;
+	public static synthetic fun copy$default (Lcrow/markdown/MathNode$Group;Ljava/util/List;ILjava/lang/Object;)Lcrow/markdown/MathNode$Group;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getChildren ()Ljava/util/List;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class crow/markdown/MathNode$Matrix : crow/markdown/MathNode {
+	public fun <init> (Ljava/util/List;Ljava/lang/String;Ljava/lang/String;)V
+	public synthetic fun <init> (Ljava/util/List;Ljava/lang/String;Ljava/lang/String;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()Ljava/util/List;
+	public final fun component2 ()Ljava/lang/String;
+	public final fun component3 ()Ljava/lang/String;
+	public final fun copy (Ljava/util/List;Ljava/lang/String;Ljava/lang/String;)Lcrow/markdown/MathNode$Matrix;
+	public static synthetic fun copy$default (Lcrow/markdown/MathNode$Matrix;Ljava/util/List;Ljava/lang/String;Ljava/lang/String;ILjava/lang/Object;)Lcrow/markdown/MathNode$Matrix;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getLeftDelimiter ()Ljava/lang/String;
+	public final fun getRightDelimiter ()Ljava/lang/String;
+	public final fun getRows ()Ljava/util/List;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class crow/markdown/MathNode$Operator : crow/markdown/MathNode {
+	public fun <init> (Ljava/lang/String;)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun copy (Ljava/lang/String;)Lcrow/markdown/MathNode$Operator;
+	public static synthetic fun copy$default (Lcrow/markdown/MathNode$Operator;Ljava/lang/String;ILjava/lang/Object;)Lcrow/markdown/MathNode$Operator;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getText ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class crow/markdown/MathNode$Script : crow/markdown/MathNode {
+	public fun <init> (Lcrow/markdown/MathNode;Lcrow/markdown/MathNode;Lcrow/markdown/MathNode;)V
+	public synthetic fun <init> (Lcrow/markdown/MathNode;Lcrow/markdown/MathNode;Lcrow/markdown/MathNode;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()Lcrow/markdown/MathNode;
+	public final fun component2 ()Lcrow/markdown/MathNode;
+	public final fun component3 ()Lcrow/markdown/MathNode;
+	public final fun copy (Lcrow/markdown/MathNode;Lcrow/markdown/MathNode;Lcrow/markdown/MathNode;)Lcrow/markdown/MathNode$Script;
+	public static synthetic fun copy$default (Lcrow/markdown/MathNode$Script;Lcrow/markdown/MathNode;Lcrow/markdown/MathNode;Lcrow/markdown/MathNode;ILjava/lang/Object;)Lcrow/markdown/MathNode$Script;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getBase ()Lcrow/markdown/MathNode;
+	public final fun getSubscript ()Lcrow/markdown/MathNode;
+	public final fun getSuperscript ()Lcrow/markdown/MathNode;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class crow/markdown/MathNode$Sqrt : crow/markdown/MathNode {
+	public fun <init> (Lcrow/markdown/MathNode;Lcrow/markdown/MathNode;)V
+	public synthetic fun <init> (Lcrow/markdown/MathNode;Lcrow/markdown/MathNode;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()Lcrow/markdown/MathNode;
+	public final fun component2 ()Lcrow/markdown/MathNode;
+	public final fun copy (Lcrow/markdown/MathNode;Lcrow/markdown/MathNode;)Lcrow/markdown/MathNode$Sqrt;
+	public static synthetic fun copy$default (Lcrow/markdown/MathNode$Sqrt;Lcrow/markdown/MathNode;Lcrow/markdown/MathNode;ILjava/lang/Object;)Lcrow/markdown/MathNode$Sqrt;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getIndex ()Lcrow/markdown/MathNode;
+	public final fun getRadicand ()Lcrow/markdown/MathNode;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class crow/markdown/MathNode$Symbol : crow/markdown/MathNode {
+	public fun <init> (Ljava/lang/String;)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun copy (Ljava/lang/String;)Lcrow/markdown/MathNode$Symbol;
+	public static synthetic fun copy$default (Lcrow/markdown/MathNode$Symbol;Ljava/lang/String;ILjava/lang/Object;)Lcrow/markdown/MathNode$Symbol;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getText ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class crow/markdown/MathNode$Text : crow/markdown/MathNode {
+	public fun <init> (Ljava/lang/String;Z)V
+	public synthetic fun <init> (Ljava/lang/String;ZILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun component2 ()Z
+	public final fun copy (Ljava/lang/String;Z)Lcrow/markdown/MathNode$Text;
+	public static synthetic fun copy$default (Lcrow/markdown/MathNode$Text;Ljava/lang/String;ZILjava/lang/Object;)Lcrow/markdown/MathNode$Text;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getBold ()Z
+	public final fun getText ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class crow/markdown/MathParser {
+	public static final field INSTANCE Lcrow/markdown/MathParser;
+	public final fun parse (Ljava/lang/String;)Lcrow/markdown/MathExpression;
+}
+
+public abstract interface class crow/markdown/MermaidDiagram {
+}
+
+public final class crow/markdown/MermaidDiagram$Flowchart : crow/markdown/MermaidDiagram {
+	public fun <init> (Lcrow/markdown/FlowDirection;Ljava/util/List;Ljava/util/List;)V
+	public final fun component1 ()Lcrow/markdown/FlowDirection;
+	public final fun component2 ()Ljava/util/List;
+	public final fun component3 ()Ljava/util/List;
+	public final fun copy (Lcrow/markdown/FlowDirection;Ljava/util/List;Ljava/util/List;)Lcrow/markdown/MermaidDiagram$Flowchart;
+	public static synthetic fun copy$default (Lcrow/markdown/MermaidDiagram$Flowchart;Lcrow/markdown/FlowDirection;Ljava/util/List;Ljava/util/List;ILjava/lang/Object;)Lcrow/markdown/MermaidDiagram$Flowchart;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getDirection ()Lcrow/markdown/FlowDirection;
+	public final fun getEdges ()Ljava/util/List;
+	public final fun getNodes ()Ljava/util/List;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class crow/markdown/MermaidDiagram$PieChart : crow/markdown/MermaidDiagram {
+	public fun <init> (Ljava/lang/String;Ljava/util/List;)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun component2 ()Ljava/util/List;
+	public final fun copy (Ljava/lang/String;Ljava/util/List;)Lcrow/markdown/MermaidDiagram$PieChart;
+	public static synthetic fun copy$default (Lcrow/markdown/MermaidDiagram$PieChart;Ljava/lang/String;Ljava/util/List;ILjava/lang/Object;)Lcrow/markdown/MermaidDiagram$PieChart;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getSlices ()Ljava/util/List;
+	public final fun getTitle ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class crow/markdown/MermaidDiagram$SequenceDiagram : crow/markdown/MermaidDiagram {
+	public fun <init> (Ljava/util/List;Ljava/util/List;)V
+	public final fun component1 ()Ljava/util/List;
+	public final fun component2 ()Ljava/util/List;
+	public final fun copy (Ljava/util/List;Ljava/util/List;)Lcrow/markdown/MermaidDiagram$SequenceDiagram;
+	public static synthetic fun copy$default (Lcrow/markdown/MermaidDiagram$SequenceDiagram;Ljava/util/List;Ljava/util/List;ILjava/lang/Object;)Lcrow/markdown/MermaidDiagram$SequenceDiagram;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getMessages ()Ljava/util/List;
+	public final fun getParticipants ()Ljava/util/List;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class crow/markdown/MermaidDiagram$StateDiagram : crow/markdown/MermaidDiagram {
+	public fun <init> (Ljava/util/List;Ljava/util/List;)V
+	public final fun component1 ()Ljava/util/List;
+	public final fun component2 ()Ljava/util/List;
+	public final fun copy (Ljava/util/List;Ljava/util/List;)Lcrow/markdown/MermaidDiagram$StateDiagram;
+	public static synthetic fun copy$default (Lcrow/markdown/MermaidDiagram$StateDiagram;Ljava/util/List;Ljava/util/List;ILjava/lang/Object;)Lcrow/markdown/MermaidDiagram$StateDiagram;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getStates ()Ljava/util/List;
+	public final fun getTransitions ()Ljava/util/List;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class crow/markdown/MermaidParser {
+	public static final field INSTANCE Lcrow/markdown/MermaidParser;
+	public final fun parse (Ljava/lang/String;)Lcrow/markdown/MermaidDiagram;
+}
+
+public final class crow/markdown/PieSlice {
+	public fun <init> (Ljava/lang/String;D)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun component2 ()D
+	public final fun copy (Ljava/lang/String;D)Lcrow/markdown/PieSlice;
+	public static synthetic fun copy$default (Lcrow/markdown/PieSlice;Ljava/lang/String;DILjava/lang/Object;)Lcrow/markdown/PieSlice;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getLabel ()Ljava/lang/String;
+	public final fun getValue ()D
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class crow/markdown/SequenceArrow : java/lang/Enum {
+	public static final field DottedArrow Lcrow/markdown/SequenceArrow;
+	public static final field DottedCross Lcrow/markdown/SequenceArrow;
+	public static final field DottedLine Lcrow/markdown/SequenceArrow;
+	public static final field SolidArrow Lcrow/markdown/SequenceArrow;
+	public static final field SolidCross Lcrow/markdown/SequenceArrow;
+	public static final field SolidLine Lcrow/markdown/SequenceArrow;
+	public static fun getEntries ()Lkotlin/enums/EnumEntries;
+	public static fun valueOf (Ljava/lang/String;)Lcrow/markdown/SequenceArrow;
+	public static fun values ()[Lcrow/markdown/SequenceArrow;
+}
+
+public final class crow/markdown/SequenceMessage {
+	public fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Lcrow/markdown/SequenceArrow;)V
+	public synthetic fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Lcrow/markdown/SequenceArrow;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun component2 ()Ljava/lang/String;
+	public final fun component3 ()Ljava/lang/String;
+	public final fun component4 ()Lcrow/markdown/SequenceArrow;
+	public final fun copy (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Lcrow/markdown/SequenceArrow;)Lcrow/markdown/SequenceMessage;
+	public static synthetic fun copy$default (Lcrow/markdown/SequenceMessage;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Lcrow/markdown/SequenceArrow;ILjava/lang/Object;)Lcrow/markdown/SequenceMessage;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getArrow ()Lcrow/markdown/SequenceArrow;
+	public final fun getFrom ()Ljava/lang/String;
+	public final fun getText ()Ljava/lang/String;
+	public final fun getTo ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class crow/markdown/SequenceParticipant {
+	public fun <init> (Ljava/lang/String;Ljava/lang/String;)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun component2 ()Ljava/lang/String;
+	public final fun copy (Ljava/lang/String;Ljava/lang/String;)Lcrow/markdown/SequenceParticipant;
+	public static synthetic fun copy$default (Lcrow/markdown/SequenceParticipant;Ljava/lang/String;Ljava/lang/String;ILjava/lang/Object;)Lcrow/markdown/SequenceParticipant;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getId ()Ljava/lang/String;
+	public final fun getLabel ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class crow/markdown/StateNode {
+	public fun <init> (Ljava/lang/String;Ljava/lang/String;Z)V
+	public synthetic fun <init> (Ljava/lang/String;Ljava/lang/String;ZILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun component2 ()Ljava/lang/String;
+	public final fun component3 ()Z
+	public final fun copy (Ljava/lang/String;Ljava/lang/String;Z)Lcrow/markdown/StateNode;
+	public static synthetic fun copy$default (Lcrow/markdown/StateNode;Ljava/lang/String;Ljava/lang/String;ZILjava/lang/Object;)Lcrow/markdown/StateNode;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getId ()Ljava/lang/String;
+	public final fun getLabel ()Ljava/lang/String;
+	public fun hashCode ()I
+	public final fun isTerminal ()Z
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class crow/markdown/StateTransition {
+	public fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)V
+	public synthetic fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun component2 ()Ljava/lang/String;
+	public final fun component3 ()Ljava/lang/String;
+	public final fun copy (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)Lcrow/markdown/StateTransition;
+	public static synthetic fun copy$default (Lcrow/markdown/StateTransition;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;ILjava/lang/Object;)Lcrow/markdown/StateTransition;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getFrom ()Ljava/lang/String;
+	public final fun getLabel ()Ljava/lang/String;
+	public final fun getTo ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class crow/markdown/StreamingMarkdownState {
+	public fun <init> ()V
+	public fun <init> (Ljava/lang/String;Lcrow/markdown/MarkdownParserOptions;ZZ)V
+	public synthetic fun <init> (Ljava/lang/String;Lcrow/markdown/MarkdownParserOptions;ZZILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun append (Ljava/lang/String;)V
+	public final fun finish ()V
+	public final fun getBlocks ()Lcrow/signals/Read;
+	public final fun getCommittedBlocks ()Lcrow/signals/Read;
+	public final fun getDocument ()Lcrow/signals/Read;
+	public final fun getOptions ()Lcrow/markdown/MarkdownParserOptions;
+	public final fun getRawText ()Lcrow/signals/Read;
+	public final fun getSpeculativeStreaming ()Z
+	public final fun getTailBlocks ()Lcrow/signals/Read;
+	public final fun isStreaming ()Lcrow/signals/Read;
+	public final fun reset (Ljava/lang/String;Z)V
+	public static synthetic fun reset$default (Lcrow/markdown/StreamingMarkdownState;Ljava/lang/String;ZILjava/lang/Object;)V
+	public final fun setText (Ljava/lang/String;)V
+	public final fun toMarkdown ()Ljava/lang/String;
+	public final fun toPlainText ()Ljava/lang/String;
+}
+
+public final class crow/markdown/SyntaxColors {
+	public static final field Companion Lcrow/markdown/SyntaxColors$Companion;
+	public fun <init> (IIIIIIIIIIII)V
+	public final fun colorFor (Lcrow/markdown/SyntaxTokenType;)I
+	public final fun component1 ()I
+	public final fun component10 ()I
+	public final fun component11 ()I
+	public final fun component12 ()I
+	public final fun component2 ()I
+	public final fun component3 ()I
+	public final fun component4 ()I
+	public final fun component5 ()I
+	public final fun component6 ()I
+	public final fun component7 ()I
+	public final fun component8 ()I
+	public final fun component9 ()I
+	public final fun copy (IIIIIIIIIIII)Lcrow/markdown/SyntaxColors;
+	public static synthetic fun copy$default (Lcrow/markdown/SyntaxColors;IIIIIIIIIIIIILjava/lang/Object;)Lcrow/markdown/SyntaxColors;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getAnnotation ()I
+	public final fun getComment ()I
+	public final fun getDiffAdded ()I
+	public final fun getDiffHeader ()I
+	public final fun getDiffRemoved ()I
+	public final fun getFunction ()I
+	public final fun getKeyword ()I
+	public final fun getNumber ()I
+	public final fun getPlain ()I
+	public final fun getPunctuation ()I
+	public final fun getString ()I
+	public final fun getType ()I
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class crow/markdown/SyntaxColors$Companion {
+	public final fun getDark ()Lcrow/markdown/SyntaxColors;
+	public final fun getLight ()Lcrow/markdown/SyntaxColors;
+}
+
+public final class crow/markdown/SyntaxToken {
+	public fun <init> (Lcrow/markdown/SyntaxTokenType;II)V
+	public final fun component1 ()Lcrow/markdown/SyntaxTokenType;
+	public final fun component2 ()I
+	public final fun component3 ()I
+	public final fun copy (Lcrow/markdown/SyntaxTokenType;II)Lcrow/markdown/SyntaxToken;
+	public static synthetic fun copy$default (Lcrow/markdown/SyntaxToken;Lcrow/markdown/SyntaxTokenType;IIILjava/lang/Object;)Lcrow/markdown/SyntaxToken;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getEnd ()I
+	public final fun getStart ()I
+	public final fun getType ()Lcrow/markdown/SyntaxTokenType;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class crow/markdown/SyntaxTokenType : java/lang/Enum {
+	public static final field Annotation Lcrow/markdown/SyntaxTokenType;
+	public static final field Comment Lcrow/markdown/SyntaxTokenType;
+	public static final field DiffAdded Lcrow/markdown/SyntaxTokenType;
+	public static final field DiffHeader Lcrow/markdown/SyntaxTokenType;
+	public static final field DiffRemoved Lcrow/markdown/SyntaxTokenType;
+	public static final field Function Lcrow/markdown/SyntaxTokenType;
+	public static final field Keyword Lcrow/markdown/SyntaxTokenType;
+	public static final field Number Lcrow/markdown/SyntaxTokenType;
+	public static final field Plain Lcrow/markdown/SyntaxTokenType;
+	public static final field Punctuation Lcrow/markdown/SyntaxTokenType;
+	public static final field String Lcrow/markdown/SyntaxTokenType;
+	public static final field Type Lcrow/markdown/SyntaxTokenType;
+	public static fun getEntries ()Lkotlin/enums/EnumEntries;
+	public static fun valueOf (Ljava/lang/String;)Lcrow/markdown/SyntaxTokenType;
+	public static fun values ()[Lcrow/markdown/SyntaxTokenType;
+}
+
+public final class crow/markdown/TableAlignment : java/lang/Enum {
+	public static final field Center Lcrow/markdown/TableAlignment;
+	public static final field Left Lcrow/markdown/TableAlignment;
+	public static final field None Lcrow/markdown/TableAlignment;
+	public static final field Right Lcrow/markdown/TableAlignment;
+	public static fun getEntries ()Lkotlin/enums/EnumEntries;
+	public static fun valueOf (Ljava/lang/String;)Lcrow/markdown/TableAlignment;
+	public static fun values ()[Lcrow/markdown/TableAlignment;
+}
+
+public final class crow/markdown/TableCell {
+	public fun <init> (Ljava/util/List;)V
+	public final fun component1 ()Ljava/util/List;
+	public final fun copy (Ljava/util/List;)Lcrow/markdown/TableCell;
+	public static synthetic fun copy$default (Lcrow/markdown/TableCell;Ljava/util/List;ILjava/lang/Object;)Lcrow/markdown/TableCell;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getInlines ()Ljava/util/List;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class crow/markdown/parser/IncrementalMarkdownParser {
+	public fun <init> ()V
+	public fun <init> (Lcrow/markdown/MarkdownParserOptions;Z)V
+	public synthetic fun <init> (Lcrow/markdown/MarkdownParserOptions;ZILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun append (Ljava/lang/String;)V
+	public final fun finish ()V
+	public final fun getBlocks ()Ljava/util/List;
+	public final fun getCommittedBlocks ()Ljava/util/List;
+	public final fun getOptions ()Lcrow/markdown/MarkdownParserOptions;
+	public final fun getRawText ()Ljava/lang/String;
+	public final fun getSpeculativeStreaming ()Z
+	public final fun getTailBlocks ()Ljava/util/List;
+	public final fun isFinished ()Z
+	public final fun reset (Ljava/lang/String;)V
+	public static synthetic fun reset$default (Lcrow/markdown/parser/IncrementalMarkdownParser;Ljava/lang/String;ILjava/lang/Object;)V
+	public final fun toDocument ()Lcrow/markdown/MarkdownDocument;
+}
+
+public final class crow/markdown/parser/MarkdownParser {
+	public static final field INSTANCE Lcrow/markdown/parser/MarkdownParser;
+	public final fun parse (Ljava/lang/String;Lcrow/markdown/MarkdownParserOptions;)Lcrow/markdown/MarkdownDocument;
+	public static synthetic fun parse$default (Lcrow/markdown/parser/MarkdownParser;Ljava/lang/String;Lcrow/markdown/MarkdownParserOptions;ILjava/lang/Object;)Lcrow/markdown/MarkdownDocument;
+}
+
