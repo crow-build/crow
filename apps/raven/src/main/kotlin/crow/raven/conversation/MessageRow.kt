@@ -85,10 +85,11 @@ internal fun MessageRow(
         AgentMessage(
             role = AgentMessageRole.Assistant,
             status = agentStatus,
-            modifier = Modifier.padding(end = 12.dp),
             showFooter = message.status.value != MessageStatus.Streaming,
             showCopy = message.text.value.isNotEmpty(),
-            showRetry = canRetry && message.status.value != MessageStatus.Complete,
+            // Error and Refused turns already offer Retry inside InlineMessageNotice; keep the
+            // footer Retry action for Stopped turns so two Retry buttons never appear together.
+            showRetry = canRetry && message.status.value == MessageStatus.Stopped,
             canRetry = !isStreaming,
             onCopy = onCopy,
             onRetry = onRetry,

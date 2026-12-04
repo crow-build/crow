@@ -8,7 +8,6 @@ import crow.signals.externalSignal
 import crow.signals.getValue
 import crow.signals.provideDelegate
 import crow.signals.renderEffect
-import crow.signals.untrack
 import crow.style.Interaction
 import crow.style.Style
 import crow.style.contentColor
@@ -24,6 +23,7 @@ import crow.ui.LocalTextStyle
 import crow.ui.Modifier
 import crow.ui.Row
 import crow.ui.Text
+import crow.ui.TextOverflow
 import crow.ui.Unspecified
 import crow.ui.VisibilityTransition
 import crow.ui.clickable
@@ -31,8 +31,10 @@ import crow.ui.defaultIndication
 import crow.ui.dp
 import crow.ui.fillMaxWidth
 import crow.ui.interaction
+import crow.ui.minimumTouchTarget
 import crow.ui.semantics
 import crow.ui.shimmer
+import crow.ui.weight
 
 /** Execution lifecycle of a single agent trace step (reasoning, tool call, image generation). */
 public enum class TraceStatus {
@@ -132,9 +134,11 @@ public class TraceState(initialExpanded: Boolean = false) {
  * [Modifier.shimmer] (which automatically stops when [status] leaves [TraceStatus.Running] or when
  * reduced motion / zero animator duration scale is active).
  *
- * The header stays mounted across [hasDetails] and [status] transitions so shimmer phase and focus
- * are never reset mid-stream. TalkBack semantics expose live status, expanded/collapsed state, and
- * standard expand/collapse actions only once details exist.
+ * Non-expandable headers (before [hasDetails] becomes `true` or when [details] is `null`) do not
+ * advertise click or expand actions to TalkBack. Once [hasDetails] becomes `true`, the header
+ * gains a 48 dp minimum touch target, click disclosure, and TalkBack `expanded` / `expand` /
+ * `collapse` semantics. Title and description text are constrained with `weight(1f, fill = false)`
+ * so long labels never push the trailing chevron off-screen.
  *
  * @param title Live trace title (for example `"Thinking"`, `"Thought for 12s"`, `"search"`).
  * @param status Live [TraceStatus] controlling shimmer and icon state.
@@ -194,22 +198,13 @@ public fun TraceRowBase(
         interaction.set(Interaction.SELECTED, expanded)
     }
 
-    val headerModifier =
+    val expandableHeaderModifier =
         Modifier.fillMaxWidth()
+            .minimumTouchTarget()
             .interaction(interaction)
+            .clickable { state.toggle() }
             .let { base ->
-                if (details != null) {
-                    base.clickable {
-                        if (untrack { hasDetails }) {
-                            state.toggle()
-                        }
-                    }
-                } else {
-                    base
-                }
-            }
-            .let { base ->
-                if (defaultIndication != null && details != null) {
+                if (defaultIndication != null) {
                     base.defaultIndication(interaction, defaultIndication)
                 } else {
                     base
@@ -217,25 +212,25 @@ public fun TraceRowBase(
             }
             .style(triggerStyle, interaction)
             .semantics {
-                expanded { if (canExpand) state.isExpanded else null }
+                expanded { state.isExpanded }
                 stateDescription {
-                    val statusLabel = status.defaultAccessibilityLabel()
-                    if (canExpand) {
-                        "$statusLabel, ${if (state.isExpanded) "Expanded" else "Collapsed"}"
-                    } else {
-                        statusLabel
-                    }
+                    "${status.defaultAccessibilityLabel()}, ${if (state.isExpanded) "Expanded" else "Collapsed"}"
                 }
-                if (details != null) {
-                    expand(available = { canExpand && !state.isExpanded }) {
-                        state.expand()
-                        true
-                    }
-                    collapse(available = { canExpand && state.isExpanded }) {
-                        state.collapse()
-                        true
-                    }
+                expand(available = { !state.isExpanded }) {
+                    state.expand()
+                    true
                 }
+                collapse(available = { state.isExpanded }) {
+                    state.collapse()
+                    true
+                }
+            }
+
+    val staticHeaderModifier =
+        Modifier.fillMaxWidth()
+            .style(triggerStyle)
+            .semantics {
+                stateDescription { status.defaultAccessibilityLabel() }
             }
 
     Column(
@@ -244,21 +239,23 @@ public fun TraceRowBase(
     ) {
         LocalContentColor(contentColor) {
             @Ui
-            fun headerRow() {
+            fun headerBody(showChevron: Boolean) {
+                if (icon != null) {
+                    icon(status)
+                }
                 Row(
-                    modifier = headerModifier,
+                    modifier = Modifier.weight(1f, fill = false),
                     horizontalArrangement = Arrangement.spacedBy(headerSpacing),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    if (icon != null) {
-                        icon(status)
-                    }
                     if (titleContent != null) {
                         titleContent(title, shimmering)
                     } else {
                         Text(
                             text = title,
-                            modifier = Modifier.shimmer(enabled = shimmering),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false).shimmer(enabled = shimmering),
                         )
                     }
                     if (!description.isNullOrEmpty()) {
@@ -266,11 +263,36 @@ public fun TraceRowBase(
                         if (descriptionContent != null) {
                             descriptionContent(desc)
                         } else {
-                            Text(text = desc)
+                            Text(
+                                text = desc,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
                         }
                     }
-                    if (canExpand && chevron != null) {
-                        chevron(state.isExpanded)
+                }
+                if (showChevron && chevron != null) {
+                    chevron(state.isExpanded)
+                }
+            }
+
+            @Ui
+            fun headerRow() {
+                if (canExpand) {
+                    Row(
+                        modifier = expandableHeaderModifier,
+                        horizontalArrangement = Arrangement.spacedBy(headerSpacing),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        headerBody(showChevron = true)
+                    }
+                } else {
+                    Row(
+                        modifier = staticHeaderModifier,
+                        horizontalArrangement = Arrangement.spacedBy(headerSpacing),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        headerBody(showChevron = false)
                     }
                 }
             }

@@ -30,6 +30,7 @@ import crow.ui.Modifier
 import crow.ui.RoundedCornerShape
 import crow.ui.Row
 import crow.ui.Text
+import crow.ui.TextOverflow
 import crow.ui.VisibilityTransition
 import crow.ui.background
 import crow.ui.dp
@@ -130,6 +131,8 @@ public fun TaskCard(
                 text = text,
                 style = Lens.typography.subheadline.copy(fontWeight = FontWeight.SemiBold),
                 color = Lens.colors.foreground,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.shimmer(enabled = shimmering),
             )
         },
@@ -138,11 +141,13 @@ public fun TaskCard(
                 text = s,
                 style = Lens.typography.caption1,
                 color = Lens.colors.mutedForeground,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
             )
         },
         progressContent = { p, s ->
             if (p != null) {
-                ProgressBar(progress = { p }, modifier = Modifier.fillMaxWidth())
+                ProgressBar(progress = { progress ?: 0f }, modifier = Modifier.fillMaxWidth())
             } else if (s == TaskStatus.Running) {
                 ProgressBar(modifier = Modifier.fillMaxWidth())
             }
@@ -168,7 +173,7 @@ public fun TaskCard(
                     Text(
                         text = step.detail.orEmpty(),
                         style = Lens.typography.caption1,
-                        color = Lens.colors.tertiaryLabel,
+                        color = Lens.colors.mutedForeground,
                     )
                 }
             }

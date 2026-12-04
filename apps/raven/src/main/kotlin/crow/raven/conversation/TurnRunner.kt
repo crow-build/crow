@@ -140,47 +140,54 @@ public class TurnRunner(
                     ((clock() - started) / 1000L).toInt().coerceAtLeast(0)
             }
         }
-        backend.events(request).collect { event ->
-            when (event) {
-                is ChatStreamEvent.ThinkingDelta -> {
-                    if (event.delta.isNotEmpty()) {
-                        if (thinkingStartedAtMs == null) thinkingStartedAtMs = clock()
-                        reply.thinking.value += event.delta
+        try {
+            backend.events(request).collect { event ->
+                when (event) {
+                    is ChatStreamEvent.ThinkingDelta -> {
+                        if (event.delta.isNotEmpty()) {
+                            if (thinkingStartedAtMs == null) thinkingStartedAtMs = clock()
+                            reply.thinking.value += event.delta
+                        }
                     }
-                }
-                is ChatStreamEvent.TextDelta -> {
-                    if (event.delta.isNotEmpty()) {
+                    is ChatStreamEvent.TextDelta -> {
+                        if (event.delta.isNotEmpty()) {
+                            finishThinkingDuration()
+                            reply.text.value += event.delta
+                        }
+                    }
+                    is ChatStreamEvent.ImageRequested -> {
                         finishThinkingDuration()
-                        reply.text.value += event.delta
+                        imagePrompt = event.prompt
                     }
-                }
-                is ChatStreamEvent.ImageRequested -> {
-                    finishThinkingDuration()
-                    imagePrompt = event.prompt
-                }
-                is ChatStreamEvent.Completed -> {
-                    finishThinkingDuration()
-                    reply.errorMessage.value = null
-                    reply.errorKind.value = null
-                    // A reply that goes on to draw stays Streaming until the image is made, so a
-                    // Stop in between saves it as Stopped (retryable), never as an empty Complete.
-                    if (imagePrompt == null) reply.status.value = MessageStatus.Complete
-                }
-                is ChatStreamEvent.Refused -> {
-                    finishThinkingDuration()
-                    // A refusal can land mid-reply; the partial text before it is not an answer.
-                    reply.text.value = ""
-                    reply.fail(
-                        ChatErrorKind.Refusal,
-                        Turns.refusalMessage(event.category, event.explanation),
-                        MessageStatus.Refused,
-                    )
-                }
-                is ChatStreamEvent.Failed -> {
-                    finishThinkingDuration()
-                    reply.fail(event.error.kind, event.error.message)
+                    is ChatStreamEvent.Completed -> {
+                        finishThinkingDuration()
+                        reply.errorMessage.value = null
+                        reply.errorKind.value = null
+                        // A reply that goes on to draw stays Streaming until the image is made, so
+                        // a Stop in between saves it as Stopped (retryable), never as an empty
+                        // Complete.
+                        if (imagePrompt == null) reply.status.value = MessageStatus.Complete
+                    }
+                    is ChatStreamEvent.Refused -> {
+                        finishThinkingDuration()
+                        // A refusal can land mid-reply; the partial text before it is not an
+                        // answer.
+                        reply.text.value = ""
+                        reply.fail(
+                            ChatErrorKind.Refusal,
+                            Turns.refusalMessage(event.category, event.explanation),
+                            MessageStatus.Refused,
+                        )
+                    }
+                    is ChatStreamEvent.Failed -> {
+                        finishThinkingDuration()
+                        reply.fail(event.error.kind, event.error.message)
+                    }
                 }
             }
+        } finally {
+            // Preserve measured thinking duration even when cancelled mid-thought by stop().
+            finishThinkingDuration()
         }
         val prompt = imagePrompt
         if (prompt != null && reply.status.peek() == MessageStatus.Streaming) {

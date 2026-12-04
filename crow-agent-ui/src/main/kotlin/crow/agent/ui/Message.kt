@@ -37,6 +37,14 @@ public enum class MessageRole {
     System,
 }
 
+/** Spoken TalkBack label identifying the speaker [MessageRole]. */
+public fun MessageRole.defaultAccessibilityLabel(): String =
+    when (this) {
+        MessageRole.User -> "User message"
+        MessageRole.Assistant -> "Assistant message"
+        MessageRole.System -> "System message"
+    }
+
 /**
  * Delivery and execution lifecycle of a message (`RAVEN.md` §6).
  *
@@ -182,6 +190,7 @@ public fun MessageBase(
                     .fillMaxWidth()
                     .style(style, interaction)
                     .semantics {
+                        contentDescription = role.defaultAccessibilityLabel()
                         stateDescription {
                             when (status) {
                                 MessageStatus.Working,

@@ -7,7 +7,6 @@ import crow.signals.derived
 import crow.signals.getValue
 import crow.signals.provideDelegate
 import crow.signals.renderEffect
-import crow.signals.untrack
 import crow.style.Interaction
 import crow.style.Style
 import crow.style.contentColor
@@ -22,6 +21,7 @@ import crow.ui.LocalIndication
 import crow.ui.Modifier
 import crow.ui.Row
 import crow.ui.Text
+import crow.ui.TextOverflow
 import crow.ui.Unspecified
 import crow.ui.VisibilityTransition
 import crow.ui.clickable
@@ -29,6 +29,7 @@ import crow.ui.defaultIndication
 import crow.ui.dp
 import crow.ui.fillMaxWidth
 import crow.ui.interaction
+import crow.ui.minimumTouchTarget
 import crow.ui.semantics
 import crow.ui.shimmer
 import crow.ui.weight
@@ -149,14 +150,11 @@ public fun TaskCardBase(
         interaction.set(Interaction.SELECTED, expanded)
     }
 
-    val headerModifier =
+    val expandableHeaderModifier =
         Modifier.fillMaxWidth()
+            .minimumTouchTarget()
             .interaction(interaction)
-            .clickable {
-                if (untrack { canExpand }) {
-                    state.toggle()
-                }
-            }
+            .clickable { state.toggle() }
             .let { base ->
                 if (defaultIndication != null) {
                     base.defaultIndication(interaction, defaultIndication)
@@ -166,23 +164,25 @@ public fun TaskCardBase(
             }
             .style(headerStyle, interaction)
             .semantics {
-                expanded { if (canExpand) state.isExpanded else null }
+                expanded { state.isExpanded }
                 stateDescription {
-                    val base = status.defaultAccessibilityLabel()
-                    if (canExpand) {
-                        "$base, ${if (state.isExpanded) "Expanded" else "Collapsed"}"
-                    } else {
-                        base
-                    }
+                    "${status.defaultAccessibilityLabel()}, ${if (state.isExpanded) "Expanded" else "Collapsed"}"
                 }
-                expand(available = { canExpand && !state.isExpanded }) {
+                expand(available = { !state.isExpanded }) {
                     state.expand()
                     true
                 }
-                collapse(available = { canExpand && state.isExpanded }) {
+                collapse(available = { state.isExpanded }) {
                     state.collapse()
                     true
                 }
+            }
+
+    val staticHeaderModifier =
+        Modifier.fillMaxWidth()
+            .style(headerStyle)
+            .semantics {
+                stateDescription { status.defaultAccessibilityLabel() }
             }
 
     LocalContentColor(contentColor) {
@@ -190,11 +190,8 @@ public fun TaskCardBase(
             modifier = modifier.fillMaxWidth().style(containerStyle, interaction),
             verticalArrangement = Arrangement.spacedBy(spacing),
         ) {
-            Row(
-                modifier = headerModifier,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
+            @Ui
+            fun headerBody(showChevron: Boolean) {
                 if (statusIcon != null) {
                     statusIcon(status)
                 }
@@ -207,6 +204,8 @@ public fun TaskCardBase(
                     } else {
                         Text(
                             text = title,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.shimmer(enabled = shimmering),
                         )
                     }
@@ -215,12 +214,34 @@ public fun TaskCardBase(
                         if (summaryContent != null) {
                             summaryContent(s)
                         } else {
-                            Text(text = s)
+                            Text(
+                                text = s,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
                         }
                     }
                 }
-                if (canExpand && chevron != null) {
+                if (showChevron && chevron != null) {
                     chevron(state.isExpanded)
+                }
+            }
+
+            if (canExpand) {
+                Row(
+                    modifier = expandableHeaderModifier,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    headerBody(showChevron = true)
+                }
+            } else {
+                Row(
+                    modifier = staticHeaderModifier,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    headerBody(showChevron = false)
                 }
             }
 

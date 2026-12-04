@@ -103,7 +103,7 @@ public fun ReasoningBlockBase(
 
     renderEffect({ isStreaming }) { streaming, prev ->
         if (streaming) {
-            if (startedAtMs == null) {
+            if (startedAtMs == null || prev == false) {
                 startedAtMs = clock()
             }
             if (prev == false) {
@@ -111,6 +111,7 @@ public fun ReasoningBlockBase(
             }
         } else if (prev == true) {
             val started = startedAtMs
+            startedAtMs = null
             if (started != null) {
                 measuredDuration.value = ((clock() - started) / 1000L).toInt().coerceAtLeast(0)
             }

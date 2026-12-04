@@ -68,13 +68,13 @@ public fun MessageStatusIndicator(
                     Icon(
                         symbol = Symbols.Rounded.Schedule,
                         size = 14.dp,
-                        tint = Lens.colors.tertiaryLabel,
+                        tint = Lens.colors.mutedForeground,
                         contentDescription = null,
                     )
                     Text(
                         text = currentDetail ?: "Sending",
                         style = Lens.typography.caption1,
-                        color = Lens.colors.tertiaryLabel,
+                        color = Lens.colors.mutedForeground,
                     )
                 }
                 MessageStatus.Sent -> {

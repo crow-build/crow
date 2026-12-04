@@ -8,8 +8,10 @@ import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityNodeProvider
 import crow.agent.AgentEvent
 import crow.agent.Provenance
+import crow.runtime.LayoutDirection
 import crow.signals.signal
 import crow.signals.subscriberCount
+import crow.ui.ButtonBase
 import crow.ui.Column
 import crow.ui.Modifier
 import crow.ui.Text
@@ -540,6 +542,230 @@ class AgentUiPrimitivesTest {
                 assertEquals(0, subscriberCount(approvalDecision), "approvalDecision leaked")
                 assertEquals(0, subscriberCount(approvalProvenance), "approvalProvenance leaked")
             }
+    }
+
+    @Test
+    fun reasoningBlockSecondStreamingCycleResetsDurationTimer() {
+        var nowMs = 1_000L
+        val reasoning = signal("First thought")
+        val streaming = signal(true)
+
+        headless(widthDp = 360, heightDp = 400, density = 1f) {
+                ReasoningBlockBase(
+                    reasoning = reasoning.value,
+                    isStreaming = streaming.value,
+                    clock = { nowMs },
+                )
+            }
+            .use { app ->
+                app.setReducedMotion(true)
+                app.settle()
+                assertNotNull(app.findOrNull("Thinking"))
+
+                // Cycle 1: 5 seconds.
+                nowMs += 5_000L
+                streaming.value = false
+                app.settle()
+                assertNotNull(app.findOrNull("Thought for 5s"))
+
+                // Idle gap of 20 seconds before cycle 2 starts.
+                nowMs += 20_000L
+                streaming.value = true
+                reasoning.value = "Second thought"
+                app.settle()
+                assertNotNull(app.findOrNull("Thinking"))
+
+                // Cycle 2: 3 seconds (must NOT measure 28s from cycle 1's start!).
+                nowMs += 3_000L
+                streaming.value = false
+                app.settle()
+                assertNotNull(
+                    app.findOrNull("Thought for 3s"),
+                    "second streaming cycle must measure from cycle 2 start, not cycle 1",
+                )
+            }
+    }
+
+    @Test
+    fun nonExpandableHeadersExposeNoClickActionAndExpandableExecutesA11yExpandCollapse() {
+        val traceHasDetails = signal(false)
+        val traceState = TraceState()
+        val taskSteps = signal<List<TaskStep>>(emptyList())
+        val taskState = TraceState()
+
+        headless(widthDp = 360, heightDp = 640, density = 1f) {
+                Column(Modifier.padding(12.dp)) {
+                    TraceRowBase(
+                        title = "TraceHeader",
+                        status = TraceStatus.Running,
+                        hasDetails = traceHasDetails.value,
+                        state = traceState,
+                        chevron = { Text("CHEV") },
+                        details = { Text("TraceDetailBody") },
+                    )
+                    TaskCardBase(
+                        title = "TaskHeader",
+                        status = TaskStatus.Running,
+                        steps = taskSteps.value,
+                        state = taskState,
+                        chevron = { Text("TCHEV") },
+                    )
+                }
+            }
+            .use { app ->
+                app.setReducedMotion(true)
+                app.settle()
+
+                // Non-expandable headers must NOT advertise ACTION_CLICK or expand/collapse.
+                val clickableNodesBefore = mutableListOf<AccessibilityNodeInfo>()
+                walkA11y(app) { _, info ->
+                    val hasClickAction =
+                        info.actionList.any {
+                            it.id == AccessibilityNodeInfo.ACTION_CLICK ||
+                                it.id == AccessibilityNodeInfo.ACTION_EXPAND ||
+                                it.id == AccessibilityNodeInfo.ACTION_COLLAPSE
+                        }
+                    if (info.isClickable || hasClickAction) clickableNodesBefore += info
+                }
+                assertTrue(
+                    clickableNodesBefore.isEmpty(),
+                    "non-expandable TraceRowBase/TaskCardBase must expose no clickable/expand actions",
+                )
+
+                // Become expandable -> execute TalkBack ACTION_EXPAND and ACTION_COLLAPSE directly.
+                traceHasDetails.value = true
+                taskSteps.value = listOf(TaskStep("1", "StepAlpha", TraceStatus.Completed))
+                app.settle()
+
+                val expandNodes = findAllNodesWithActionId(app, AccessibilityNodeInfo.ACTION_EXPAND)
+                assertEquals(2, expandNodes.size, "both TraceRowBase and TaskCardBase expose ACTION_EXPAND")
+
+                // Expand both via accessibility provider.
+                for (node in expandNodes) {
+                    assertTrue(
+                        app.host.accessibilityNodeProvider.performAction(
+                            node.virtualId,
+                            AccessibilityNodeInfo.ACTION_EXPAND,
+                            null,
+                        )
+                    )
+                }
+                app.settle()
+                assertTrue(traceState.isExpanded)
+                assertTrue(taskState.isExpanded)
+                assertNotNull(app.findOrNull("TraceDetailBody"))
+                assertNotNull(app.findOrNull("StepAlpha"))
+
+                // Collapse both via ACTION_COLLAPSE.
+                val collapseNodes =
+                    findAllNodesWithActionId(app, AccessibilityNodeInfo.ACTION_COLLAPSE)
+                assertEquals(
+                    2,
+                    collapseNodes.size,
+                    "both expanded TraceRowBase and TaskCardBase expose ACTION_COLLAPSE",
+                )
+                for (node in collapseNodes) {
+                    assertTrue(
+                        app.host.accessibilityNodeProvider.performAction(
+                            node.virtualId,
+                            AccessibilityNodeInfo.ACTION_COLLAPSE,
+                            null,
+                        )
+                    )
+                }
+                app.settle()
+                assertFalse(traceState.isExpanded)
+                assertFalse(taskState.isExpanded)
+                assertNull(app.findOrNull("TraceDetailBody"))
+                assertNull(app.findOrNull("StepAlpha"))
+            }
+    }
+
+    @Test
+    fun messageBaseExposesSpeakerRoleSemanticsWithoutMergingChildButtons() {
+        var clicked = 0
+        headless(widthDp = 360, heightDp = 640, density = 1f) {
+                Column {
+                    MessageBase(role = MessageRole.User) { Text("Hi") }
+                    MessageBase(
+                        role = MessageRole.Assistant,
+                        actions = { ButtonBase(onClick = { clicked++ }) { Text("CopyBtn") } },
+                    ) {
+                        Text("Hello")
+                    }
+                    MessageBase(role = MessageRole.System) { Text("Connected") }
+                }
+            }
+            .use { app ->
+                app.settle()
+                val descriptions = mutableListOf<String>()
+                walkA11y(app) { _, info ->
+                    info.contentDescription?.toString()?.let(descriptions::add)
+                }
+                assertTrue("User message" in descriptions)
+                assertTrue("Assistant message" in descriptions)
+                assertTrue("System message" in descriptions)
+
+                // Child button remains independently tappable.
+                app.tap("CopyBtn")
+                app.settle()
+                assertEquals(1, clicked)
+            }
+    }
+
+    @Test
+    fun traceRowShimmerRunsInRtlAndLongTitleKeepsChevronOnScreen() {
+        val status = signal(TraceStatus.Running)
+        headless(
+                widthDp = 240,
+                heightDp = 160,
+                density = 1f,
+                layoutDirection = LayoutDirection.Rtl,
+            ) {
+                Column(Modifier.padding(8.dp)) {
+                    TraceRowBase(
+                        title =
+                            "A very long running tool title that must ellipsize cleanly without pushing the chevron off screen",
+                        status = status.value,
+                        hasDetails = true,
+                        chevron = { Text("CHEV") },
+                        details = { Text("Details") },
+                    )
+                }
+            }
+            .use { app ->
+                app.frames(2)
+                val rtlFrameA = app.captureBitmap()
+                val chevBounds = app.find("CHEV")
+                assertTrue(
+                    chevBounds.left >= 0f && chevBounds.right <= 240f,
+                    "chevron must stay inside viewport bounds (bounds=$chevBounds)",
+                )
+
+                app.frames(25)
+                val rtlFrameB = app.captureBitmap()
+                assertFalse(
+                    rtlFrameA.sameAs(rtlFrameB),
+                    "shimmer must animate in RTL while TraceStatus.Running",
+                )
+
+                status.value = TraceStatus.Completed
+                app.settle()
+                val doneA = app.captureBitmap()
+                app.frames(20)
+                val doneB = app.captureBitmap()
+                assertTrue(doneA.sameAs(doneB), "RTL shimmer must stop when completed")
+            }
+    }
+
+    private fun findAllNodesWithActionId(app: HeadlessApp, actionId: Int): List<VirtualNode> {
+        val out = ArrayList<VirtualNode>()
+        walkA11y(app) { id, info ->
+            if (info.actionList.any { it.id == actionId }) {
+                out += VirtualNode(id, info)
+            }
+        }
+        return out
     }
 
     private fun HeadlessApp.captureBitmap(): Bitmap {

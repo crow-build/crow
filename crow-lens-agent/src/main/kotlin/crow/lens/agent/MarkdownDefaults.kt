@@ -4,6 +4,7 @@ import crow.lens.Lens
 import crow.lens.LensRadius
 import crow.runtime.Once
 import crow.runtime.Ui
+import crow.ui.Box
 import crow.ui.Dp
 import crow.ui.FontWeight
 import crow.ui.Modifier
@@ -19,15 +20,25 @@ import crow.ui.dp
  * accent switches recolor markdown blocks live without remounting.
  */
 public data class LensAgentMarkdownColors(
+    /** Primary body and heading text color. */
     public val text: Int,
+    /** Secondary text color for blockquotes, footnotes, and code headers. */
     public val mutedText: Int,
+    /** Accent color for clickable inline links. */
     public val link: Int,
+    /** Subtle surface fill behind inline code spans. */
     public val inlineCodeBackground: Int,
+    /** Foreground ink for inline code spans. */
     public val inlineCodeText: Int,
+    /** Surface background for fenced code blocks. */
     public val codeBlockBackground: Int,
+    /** Header bar background inside fenced code blocks (language label + copy button). */
     public val codeBlockHeaderBackground: Int,
+    /** Hairline outline border around fenced code blocks and tables. */
     public val codeBlockBorder: Int,
+    /** Leading vertical bar color for blockquotes. */
     public val blockquoteRail: Int,
+    /** Hairline color for thematic horizontal rules (`---`). */
     public val divider: Int,
 )
 
@@ -36,11 +47,17 @@ public data class LensAgentMarkdownColors(
  * §6.1, slice R4).
  */
 public data class LensAgentMarkdownTypography(
+    /** Default paragraph text style. */
     public val body: TextStyle,
+    /** Top-level (`#`) heading style. */
     public val heading1: TextStyle,
+    /** Second-level (`##`) heading style. */
     public val heading2: TextStyle,
+    /** Third-level (`###`) heading style. */
     public val heading3: TextStyle,
+    /** Style applied to inline code spans and fenced code block contents. */
     public val code: TextStyle,
+    /** Compact label style for code block language headers and footnotes. */
     public val caption: TextStyle,
 )
 
@@ -49,10 +66,15 @@ public data class LensAgentMarkdownTypography(
  * renderers.
  */
 public data class LensAgentMarkdownSpacing(
+    /** Vertical gap between adjacent top-level markdown blocks. */
     public val blockGap: Dp = 10.dp,
+    /** Vertical gap between items inside ordered or unordered lists. */
     public val listItemGap: Dp = 4.dp,
+    /** Leading indentation per nested list level. */
     public val listIndent: Dp = 18.dp,
+    /** Corner radius for fenced code block containers. */
     public val codeBlockCornerRadius: Dp = LensRadius.md,
+    /** Thickness of the leading vertical rail beside blockquotes. */
     public val blockquoteRailWidth: Dp = 3.dp,
 )
 
@@ -60,8 +82,11 @@ public data class LensAgentMarkdownSpacing(
  * Combined styling snapshot passed to R4 markdown renderers or custom message-body slots.
  */
 public data class LensAgentMarkdownStyle(
+    /** Live theme-derived color palette. */
     public val colors: LensAgentMarkdownColors,
+    /** Type scale for headings, paragraphs, and code. */
     public val typography: LensAgentMarkdownTypography,
+    /** Block spacing, list indentation, and container radii. */
     public val spacing: LensAgentMarkdownSpacing = LensAgentMarkdownSpacing(),
 )
 
@@ -113,9 +138,10 @@ public object LensAgentMarkdownDefaults {
 }
 
 /**
- * Clean body slot hook for assistant responses: renders [text] through [renderer] when supplied
- * (for example R4's `crow-markdown` renderer styled with [LensAgentMarkdownDefaults.style]), or
- * falls back to styled [Text] using [Lens.typography.body] and [Lens.colors.foreground].
+ * Clean body slot hook for assistant responses: renders [text] through [renderer] inside a [Box]
+ * carrying [modifier] when supplied (for example R4's `crow-markdown` renderer styled with
+ * [LensAgentMarkdownDefaults.style]), or falls back to styled [Text] using [Lens.typography.body]
+ * and [Lens.colors.foreground].
  */
 @Ui
 public fun AgentMessageText(
@@ -125,7 +151,7 @@ public fun AgentMessageText(
     @Once renderer: (@Ui (text: String, isStreaming: Boolean) -> Unit)? = null,
 ) {
     if (renderer != null) {
-        renderer(text, isStreaming)
+        Box(modifier) { renderer(text, isStreaming) }
     } else {
         Text(
             text = text,

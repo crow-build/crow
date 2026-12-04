@@ -12,7 +12,6 @@ import crow.lens.Lens
 import crow.lens.LensRadius
 import crow.runtime.Once
 import crow.runtime.Ui
-import crow.style.Interaction
 import crow.symbols.Symbols
 import crow.symbols.rounded.Cancel
 import crow.symbols.rounded.CheckCircle
@@ -21,6 +20,7 @@ import crow.symbols.rounded.GppMaybe
 import crow.symbols.rounded.Shield
 import crow.ui.Alignment
 import crow.ui.Arrangement
+import crow.ui.Box
 import crow.ui.FontWeight
 import crow.ui.Icon
 import crow.ui.Modifier
@@ -35,15 +35,17 @@ import crow.ui.padding
 import crow.ui.weight
 
 private val ApprovalCardShape = RoundedCornerShape(LensRadius.lg)
+private val UntrustedBadgeShape = RoundedCornerShape(6.dp)
 
 /**
  * Lens-styled deferred approval card built on core's [ApprovalCardBase] (`RAVEN.md` §§2, 4, 5).
  *
- * Renders a restrained hairline-bordered Zinc card that shifts its border and leading shield glyph
- * to warning orange with an `"Untrusted source"` [Badge] whenever [provenance] is
- * [Provenance.Untrusted] and [decision] is [ApprovalDecision.Pending]. Once resolved
- * ([ApprovalDecision.Approved] or [ApprovalDecision.Denied]), action buttons are replaced by a
- * concise status line and callbacks are locked.
+ * Renders a restrained hairline-bordered Zinc card. When [provenance] is [Provenance.Untrusted]
+ * and [decision] is [ApprovalDecision.Pending], the card highlights its border, leading
+ * [Symbols.Rounded.GppMaybe] shield, and `"Untrusted source"` badge in warning orange. Once
+ * resolved ([ApprovalDecision.Approved] or [ApprovalDecision.Denied]), the border returns to the
+ * neutral hairline, any untrusted badge switches to a subtle outline badge for auditability, and
+ * action buttons are replaced by a locked resolved status row.
  */
 @Ui
 public fun ApprovalCard(
@@ -59,7 +61,6 @@ public fun ApprovalCard(
     @Once approveLabel: String = "Approve",
     @Once denyLabel: String = "Deny",
     @Once editLabel: String = "Edit",
-    @Once interaction: Interaction = Interaction(),
     @Once details: (@Ui () -> Unit)? = null,
 ) {
     val cardModifier =
@@ -91,7 +92,6 @@ public fun ApprovalCard(
         provenance = provenance,
         enabled = enabled,
         onEdit = onEdit,
-        interaction = interaction,
         spacing = 10.dp,
         headerSlot = { headline, prov, dec ->
             Row(
@@ -106,7 +106,8 @@ public fun ApprovalCard(
                     size = 18.dp,
                     tint =
                         when {
-                            prov == Provenance.Untrusted -> Lens.colors.orange
+                            prov == Provenance.Untrusted && dec == ApprovalDecision.Pending ->
+                                Lens.colors.orange
                             dec == ApprovalDecision.Approved -> Lens.colors.green
                             dec == ApprovalDecision.Denied -> Lens.colors.mutedForeground
                             else -> Lens.colors.accent
@@ -120,7 +121,27 @@ public fun ApprovalCard(
                     modifier = Modifier.weight(1f),
                 )
                 if (prov == Provenance.Untrusted) {
-                    Badge(text = "Untrusted source", variant = BadgeVariant.Destructive)
+                    if (dec == ApprovalDecision.Pending) {
+                        Box(
+                            modifier =
+                                Modifier.background(
+                                        (Lens.colors.orange and 0x00FFFFFF) or 0x1F000000,
+                                        UntrustedBadgeShape,
+                                    )
+                                    .border(1.dp, Lens.colors.orange, UntrustedBadgeShape)
+                                    .padding(horizontal = 8.dp, vertical = 3.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                text = "Untrusted source",
+                                style =
+                                    Lens.typography.caption1.copy(fontWeight = FontWeight.SemiBold),
+                                color = Lens.colors.orange,
+                            )
+                        }
+                    } else {
+                        Badge(text = "Untrusted source", variant = BadgeVariant.Outline)
+                    }
                 }
             }
         },

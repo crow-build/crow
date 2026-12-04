@@ -37,6 +37,7 @@ import crow.ui.dp
 import crow.ui.fillMaxWidth
 import crow.ui.minimumTouchTarget
 import crow.ui.padding
+import crow.ui.semantics
 import crow.ui.size
 
 private const val COPY_FEEDBACK_MS = 2_000L
@@ -55,11 +56,14 @@ private val GhostActionButtonStyle: Style = style {
  * Lens-styled conversation message built on core's [MessageBase] (`CHAT-V1.md` §3).
  *
  * - **[MessageRole.User]:** right-aligned muted Zinc bubble capped at 85% of the available width.
- *   When [showUserActionsOnTap] is `true` and actions are present ([onCopy], [onEdit], or
- *   [actions]), tapping the bubble reveals or hides the action row underneath.
+ *   When [showUserActionsOnTap] is `true` and at least one action is visible ([onCopy] with
+ *   [showCopy], [onEdit], or [actions]), tapping the bubble reveals or hides the action row
+ *   underneath and exposes TalkBack expanded/collapse state. When no actions are available, the
+ *   bubble is non-clickable.
  * - **[MessageRole.Assistant]:** full-width, no bubble and no avatar. Renders [traces] above
- *   [content], optional [statusSlot], and an always-visible ghost action footer ([onCopy] with 2 s
- *   check confirmation, [onRetry], and optional extra [actions]) whenever [showFooter] is `true`.
+ *   [content], optional [statusSlot], and a ghost action footer ([onCopy] with 2 s check
+ *   confirmation, [onRetry], and optional extra [actions]) whenever [showFooter] is `true` and at
+ *   least one footer action is visible.
  * - **[MessageRole.System]:** centered subtle muted note.
  *
  * @param role Speaker role (`@Once`).
@@ -101,6 +105,9 @@ public fun AgentMessage(
     when (role) {
         MessageRole.User -> {
             val hasUserActions = onCopy != null || onEdit != null || actions != null
+            val hasVisibleUserActions by {
+                onEdit != null || (onCopy != null && showCopy) || actions != null
+            }
             val actionsVisible = signal(!showUserActionsOnTap)
             MessageBase(
                 role = MessageRole.User,
@@ -111,7 +118,7 @@ public fun AgentMessage(
                 actions =
                     if (hasUserActions) {
                         {
-                            if (actionsVisible.value) {
+                            if (actionsVisible.value && hasVisibleUserActions) {
                                 Row(
                                     horizontalArrangement = Arrangement.spacedBy(2.dp),
                                     verticalAlignment = Alignment.CenterVertically,
@@ -136,24 +143,49 @@ public fun AgentMessage(
                     modifier = Modifier.fillMaxWidth(USER_BUBBLE_MAX_WIDTH_FRACTION),
                     contentAlignment = Alignment.CenterEnd,
                 ) {
-                    val bubbleBase =
-                        Modifier.background(Lens.colors.secondaryBackground, UserBubbleShape)
-                            .let { base ->
-                                if (showUserActionsOnTap && hasUserActions) {
-                                    base.clickable {
-                                        actionsVisible.value = !actionsVisible.peek()
+                    if (showUserActionsOnTap && hasVisibleUserActions) {
+                        Box(
+                            modifier =
+                                Modifier.background(Lens.colors.secondaryBackground, UserBubbleShape)
+                                    .clickable { actionsVisible.value = !actionsVisible.peek() }
+                                    .semantics {
+                                        expanded { actionsVisible.value }
+                                        expand(
+                                            label = "Show message actions",
+                                            available = { !actionsVisible.value },
+                                        ) {
+                                            actionsVisible.value = true
+                                            true
+                                        }
+                                        collapse(
+                                            label = "Hide message actions",
+                                            available = { actionsVisible.value },
+                                        ) {
+                                            actionsVisible.value = false
+                                            true
+                                        }
                                     }
-                                } else {
-                                    base
-                                }
-                            }
-                            .padding(horizontal = 14.dp, vertical = 10.dp)
-                    Box(modifier = bubbleBase) { content() }
+                                    .padding(horizontal = 14.dp, vertical = 10.dp)
+                        ) {
+                            content()
+                        }
+                    } else {
+                        Box(
+                            modifier =
+                                Modifier.background(Lens.colors.secondaryBackground, UserBubbleShape)
+                                    .padding(horizontal = 14.dp, vertical = 10.dp)
+                        ) {
+                            content()
+                        }
+                    }
                 }
             }
         }
         MessageRole.Assistant -> {
             val hasFooterActions = onCopy != null || onRetry != null || actions != null
+            val hasVisibleFooterActions by {
+                (onCopy != null && showCopy) || (onRetry != null && showRetry) || actions != null
+            }
             MessageBase(
                 role = MessageRole.Assistant,
                 status = status,
@@ -176,7 +208,7 @@ public fun AgentMessage(
                 actions =
                     if (hasFooterActions) {
                         {
-                            if (showFooter) {
+                            if (showFooter && hasVisibleFooterActions) {
                                 Row(
                                     horizontalArrangement = Arrangement.spacedBy(2.dp),
                                     verticalAlignment = Alignment.CenterVertically,
@@ -225,7 +257,8 @@ public fun AgentMessage(
  * Compact 32 dp ghost icon button with a 48 dp minimum touch target and TalkBack accessibility
  * label (`CHAT-V1.md` §3).
  *
- * Built directly on core's [ButtonBase] using Lens's restrained ghost press surface.
+ * Built directly on core's [ButtonBase] using Lens's restrained ghost press surface (which
+ * supplies [Lens.colors.mutedForeground] via [crow.ui.LocalContentColor]).
  */
 @Ui
 public fun AgentActionButton(
@@ -246,7 +279,6 @@ public fun AgentActionButton(
         Icon(
             symbol = symbol,
             size = 18.dp,
-            tint = Lens.colors.mutedForeground,
             contentDescription = null,
         )
     }

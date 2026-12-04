@@ -4,6 +4,9 @@ package crow.lens.agent
 
 import android.graphics.Bitmap
 import android.graphics.Canvas as AndroidCanvas
+import android.graphics.Color
+import android.view.accessibility.AccessibilityNodeInfo
+import android.view.accessibility.AccessibilityNodeProvider
 import crow.agent.Provenance
 import crow.agent.ui.ApprovalDecision
 import crow.agent.ui.MessageRole
@@ -13,6 +16,7 @@ import crow.agent.ui.TaskStep
 import crow.agent.ui.TraceState
 import crow.agent.ui.TraceStatus
 import crow.lens.LensTheme
+import crow.runtime.LayoutDirection
 import crow.signals.signal
 import crow.signals.subscriberCount
 import crow.ui.Column
@@ -22,6 +26,7 @@ import crow.ui.dp
 import crow.ui.padding
 import crow.ui.test.HeadlessApp
 import crow.ui.test.headless
+import java.util.concurrent.TimeUnit
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -31,6 +36,7 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.shadows.ShadowLooper
 
 /**
  * Headless UI, dark-theme, shimmer, accessibility, and reactive-leak tests for `:crow-lens-agent`.
@@ -433,6 +439,224 @@ class LensAgentComponentsTest {
                 assertEquals(0, subscriberCount(decision), "decision leaked")
                 assertEquals(0, subscriberCount(provenance), "provenance leaked")
                 assertEquals(0, subscriberCount(text), "text leaked")
+            }
+    }
+
+    @Test
+    fun copyActionButtonAutoResetsAfterTwoSecondsExtendsOnDoubleTapAndCancelsOnUnmount() {
+        val mounted = signal(true)
+        var copyCount = 0
+
+        headless(widthDp = 320, heightDp = 200, density = 1f) {
+                LensTheme {
+                    if (mounted.value) {
+                        Column(Modifier.padding(16.dp)) {
+                            CopyActionButton(onCopy = { copyCount++ })
+                        }
+                    }
+                }
+            }
+            .use { app ->
+                app.settle()
+                assertNotNull(app.findOrNull("Copy"))
+
+                // First tap: turns into "Copied".
+                app.tap("Copy")
+                app.settle()
+                assertEquals(1, copyCount)
+                assertNotNull(app.findOrNull("Copied"))
+
+                // Advance 1.5s -> still "Copied".
+                ShadowLooper.idleMainLooper(1_500L, TimeUnit.MILLISECONDS)
+                app.settle()
+                assertNotNull(app.findOrNull("Copied"))
+
+                // Rapid second tap at 1.5s extends the 2s timer.
+                app.tap("Copied")
+                app.settle()
+                assertEquals(2, copyCount)
+                assertNotNull(app.findOrNull("Copied"))
+
+                // Advance another 1.5s (3.0s since tap 1, 1.5s since tap 2) -> STILL "Copied".
+                ShadowLooper.idleMainLooper(1_500L, TimeUnit.MILLISECONDS)
+                app.settle()
+                assertNotNull(
+                    app.findOrNull("Copied"),
+                    "rapid second tap must reset the 2s feedback timer",
+                )
+
+                // Advance final 600ms (2.1s since tap 2) -> resets to "Copy".
+                ShadowLooper.idleMainLooper(600L, TimeUnit.MILLISECONDS)
+                app.settle()
+                assertNotNull(app.findOrNull("Copy"))
+                assertNull(app.findOrNull("Copied"))
+
+                // Unmount while a fresh 2s timer is pending -> timer cancels cleanly without error.
+                app.tap("Copy")
+                app.settle()
+                assertNotNull(app.findOrNull("Copied"))
+                mounted.value = false
+                app.settle()
+                ShadowLooper.idleMainLooper(3_000L, TimeUnit.MILLISECONDS)
+                app.settle()
+                assertEquals(3, copyCount)
+            }
+    }
+
+    @Test
+    fun agentMessageMirrorsHorizontallyInRtl() {
+        headless(
+                widthDp = 400,
+                heightDp = 400,
+                density = 1f,
+                layoutDirection = LayoutDirection.Rtl,
+            ) {
+                LensTheme(dark = true) {
+                    Column(Modifier.padding(16.dp)) {
+                        AgentMessage(role = MessageRole.User) { Text("RTL User") }
+                        AgentMessage(role = MessageRole.Assistant) { Text("RTL Assistant") }
+                    }
+                }
+            }
+            .use { app ->
+                app.settle()
+                val userBounds = app.find("RTL User")
+                val assistantBounds = app.find("RTL Assistant")
+                assertTrue(
+                    userBounds.left < 60f,
+                    "RTL user bubble must align to the visual left edge (bounds=$userBounds)",
+                )
+                assertTrue(
+                    assistantBounds.right > 320f,
+                    "RTL assistant message must align to the visual right edge (bounds=$assistantBounds)",
+                )
+            }
+    }
+
+    @Test
+    fun agentMessageTextForwardsModifierToCustomRenderer() {
+        headless(widthDp = 320, heightDp = 160, density = 1f) {
+                LensTheme {
+                    AgentMessageText(
+                        text = "Body",
+                        modifier = Modifier.padding(start = 32.dp, top = 20.dp),
+                        renderer = { raw, _ -> Text("CUSTOM:$raw") },
+                    )
+                }
+            }
+            .use { app ->
+                app.settle()
+                val bounds = app.find("CUSTOM:Body")
+                assertTrue(
+                    bounds.left >= 31f && bounds.top >= 19f,
+                    "AgentMessageText must apply modifier to custom renderer (bounds=$bounds)",
+                )
+            }
+    }
+
+    @Test
+    fun traceRowDetailRailSpansFullContentHeightAndMirrorsInRtl() {
+        fun checkRail(dir: LayoutDirection) {
+            val state = TraceState(initialExpanded = true)
+            headless(widthDp = 320, heightDp = 300, density = 1f, layoutDirection = dir) {
+                    LensTheme(dark = false) {
+                        Column(Modifier.padding(16.dp)) {
+                            TraceRow(
+                                title = "Search",
+                                status = TraceStatus.Completed,
+                                hasDetails = true,
+                                state = state,
+                                details = {
+                                    Text("Line 1\nLine 2\nLine 3\nLine 4\nLine 5\nLine 6")
+                                },
+                            )
+                        }
+                    }
+                }
+                .use { app ->
+                    app.settle()
+                    val bmp = app.captureBitmap()
+                    val detailBounds = app.find("Line 1\nLine 2\nLine 3\nLine 4\nLine 5\nLine 6")
+                    assertTrue(
+                        detailBounds.height > 60f,
+                        "multi-line detail should be > 60px tall (height=${detailBounds.height})",
+                    )
+                    // In light mode Lens.colors.border is 0xFFE4E4E7 (gray hairline on white/transparent).
+                    val railX =
+                        if (dir == LayoutDirection.Ltr) {
+                            (16 + 7 + 1).coerceIn(0, bmp.width - 1)
+                        } else {
+                            (320 - 16 - 7 - 1).coerceIn(0, bmp.width - 1)
+                        }
+                    val topY = (detailBounds.top.toInt() + 4).coerceIn(0, bmp.height - 1)
+                    val bottomY = (detailBounds.bottom.toInt() - 4).coerceIn(0, bmp.height - 1)
+                    val topPx = bmp.getPixel(railX, topY)
+                    val bottomPx = bmp.getPixel(railX, bottomY)
+                    assertTrue(
+                        Color.alpha(topPx) > 200 && Color.alpha(bottomPx) > 200,
+                        "rail must draw at both top ($topY) and bottom ($bottomY) of details in $dir",
+                    )
+                }
+        }
+        checkRail(LayoutDirection.Ltr)
+        checkRail(LayoutDirection.Rtl)
+    }
+
+    @Test
+    fun agentMessageUserBubbleExposesToggleSemanticsOnlyWhenActionsExist() {
+        headless(widthDp = 360, heightDp = 400, density = 1f) {
+                LensTheme {
+                    Column(Modifier.padding(16.dp)) {
+                        AgentMessage(role = MessageRole.User) { Text("Static user bubble") }
+                        AgentMessage(
+                            role = MessageRole.User,
+                            onCopy = {},
+                            showUserActionsOnTap = true,
+                        ) {
+                            Text("Interactive user bubble")
+                        }
+                    }
+                }
+            }
+            .use { app ->
+                app.settle()
+                val provider = checkNotNull(app.host.accessibilityNodeProvider)
+                val getChildId =
+                    AccessibilityNodeInfo::class.java.getMethod(
+                        "getChildId",
+                        Int::class.javaPrimitiveType,
+                    )
+                var staticClickable = false
+                var interactiveHasExpand = false
+                fun walk(vid: Int) {
+                    val info = provider.createAccessibilityNodeInfo(vid) ?: return
+                    val text =
+                        listOfNotNull(info.text, info.contentDescription).joinToString(" ")
+                    if ("Static user bubble" in text && info.isClickable) {
+                        staticClickable = true
+                    }
+                    if (
+                        "Interactive user bubble" in text &&
+                            info.actionList.any {
+                                it.id == AccessibilityNodeInfo.ACTION_EXPAND
+                            }
+                    ) {
+                        interactiveHasExpand = true
+                    }
+                    for (i in 0 until info.childCount) {
+                        val child = ((getChildId.invoke(info, i) as Long) shr 32).toInt()
+                        if (child != AccessibilityNodeProvider.HOST_VIEW_ID) walk(child)
+                    }
+                }
+                walk(AccessibilityNodeProvider.HOST_VIEW_ID)
+                assertFalse(
+                    staticClickable,
+                    "user bubble with no actions must not advertise click semantics",
+                )
+                assertTrue(
+                    interactiveHasExpand,
+                    "interactive user bubble must expose expand toggle semantics",
+                )
             }
     }
 

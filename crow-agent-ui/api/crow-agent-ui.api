@@ -25,6 +25,7 @@ public final class crow/agent/ui/MessageKt {
 	public static synthetic fun MessageBase-7JTi81g$default (Lcrow/agent/ui/MessageRole;Lcrow/agent/ui/MessageStatus;Lcrow/ui/Modifier;Lcrow/style/Style;Lcrow/style/Interaction;FLcrow/ui/Alignment$Horizontal;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function3;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;Lcrow/signals/Prop;Lcrow/runtime/UiScope;ILjava/lang/Object;)V
 	public static final fun MessageStatusBadgeBase (Lcrow/agent/ui/MessageStatus;Lcrow/ui/Modifier;Ljava/lang/String;Lkotlin/jvm/functions/Function0;Lkotlin/jvm/functions/Function5;Lcrow/signals/Prop;Lcrow/signals/Prop;Lcrow/runtime/UiScope;)V
 	public static synthetic fun MessageStatusBadgeBase$default (Lcrow/agent/ui/MessageStatus;Lcrow/ui/Modifier;Ljava/lang/String;Lkotlin/jvm/functions/Function0;Lkotlin/jvm/functions/Function5;Lcrow/signals/Prop;Lcrow/signals/Prop;Lcrow/runtime/UiScope;ILjava/lang/Object;)V
+	public static final fun defaultAccessibilityLabel (Lcrow/agent/ui/MessageRole;)Ljava/lang/String;
 	public static final fun defaultAccessibilityLabel (Lcrow/agent/ui/MessageStatus;Ljava/lang/String;)Ljava/lang/String;
 	public static synthetic fun defaultAccessibilityLabel$default (Lcrow/agent/ui/MessageStatus;Ljava/lang/String;ILjava/lang/Object;)Ljava/lang/String;
 }

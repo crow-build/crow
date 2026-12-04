@@ -28,19 +28,20 @@ import crow.ui.Icon
 import crow.ui.LocalContentColor
 import crow.ui.Modifier
 import crow.ui.RoundedCornerShape
-import crow.ui.Row
 import crow.ui.SpanStyle
 import crow.ui.Text
+import crow.ui.TextOverflow
 import crow.ui.VisibilityTransition
 import crow.ui.background
 import crow.ui.border
 import crow.ui.buildAnnotatedText
 import crow.ui.dp
+import crow.ui.drawBehind
 import crow.ui.fillMaxWidth
 import crow.ui.graphicsLayer
 import crow.ui.padding
 import crow.ui.shimmer
-import crow.ui.width
+import crow.ui.weight
 
 private val TraceTriggerStyle: Style = style {
     shape(RoundedCornerShape(LensRadius.sm))
@@ -90,7 +91,8 @@ internal fun LensTraceChevron(expanded: Boolean) {
  *
  * Shows a spinning [ActivityIndicator] and shimmering title while [TraceStatus.Running], a check
  * icon (or destructive error icon) and plain title when finished, an optional muted [description],
- * and a layer-rotated chevron once [hasDetails] is `true`.
+ * a layer-rotated chevron once [hasDetails] is `true`, and an RTL-aware full-height hairline rail
+ * alongside expanded [details].
  */
 @Ui
 public fun TraceRow(
@@ -127,33 +129,43 @@ public fun TraceRow(
                 color =
                     if (status == TraceStatus.Error) Lens.colors.destructive
                     else Lens.colors.mutedForeground,
-                modifier = Modifier.shimmer(enabled = shimmering),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f, fill = false).shimmer(enabled = shimmering),
             )
         },
         descriptionContent = { desc ->
             Text(
                 text = desc,
                 style = Lens.typography.subheadline,
-                color = Lens.colors.tertiaryLabel,
+                color = Lens.colors.mutedForeground,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
             )
         },
         chevron = { expanded -> LensTraceChevron(expanded) },
         details =
             if (details != null) {
                 {
-                    Row(
-                        modifier = Modifier.fillMaxWidth().padding(start = 7.dp),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    Box(
+                        modifier =
+                            Modifier.fillMaxWidth()
+                                .padding(start = 7.dp)
+                                .drawBehind {
+                                    val railW = 2.dp.toPx()
+                                    val x = if (isRtl) width - railW else 0f
+                                    drawRect(
+                                        color = Lens.colors.border,
+                                        left = x,
+                                        top = 0f,
+                                        right = x + railW,
+                                        bottom = height,
+                                    )
+                                }
+                                .padding(start = 12.dp, bottom = 2.dp)
                     ) {
-                        Box(
-                            Modifier.width(2.dp)
-                                .background(Lens.colors.border)
-                                .padding(vertical = 2.dp)
-                        )
-                        Box(Modifier.fillMaxWidth().padding(bottom = 2.dp)) {
-                            LocalContentColor(derived { Lens.colors.mutedForeground }) {
-                                details()
-                            }
+                        LocalContentColor(derived { Lens.colors.mutedForeground }) {
+                            details()
                         }
                     }
                 }
@@ -167,9 +179,9 @@ public fun TraceRow(
  * Lens-styled reasoning / thinking disclosure built on core's [ReasoningBlockBase] (`CHAT-V1.md` §3).
  *
  * Displays shimmering `"Thinking"` with a spinning [ActivityIndicator] and no chevron until
- * reasoning tokens arrive, auto-opens to stream muted reasoning text along a subtle hairline rail,
- * then updates to `"Thought for Ns"` with a check icon and auto-closes when answering starts
- * unless the user tapped the row manually.
+ * reasoning tokens arrive, auto-opens to stream muted reasoning text inside a rounded
+ * hairline-bordered Zinc surface card, then updates to `"Thought for Ns"` with a check icon and
+ * auto-closes when answering starts unless the user tapped the row manually.
  */
 @Ui
 public fun ReasoningBlock(
@@ -208,7 +220,9 @@ public fun ReasoningBlock(
                 color =
                     if (!isStreaming && isError) Lens.colors.destructive
                     else Lens.colors.mutedForeground,
-                modifier = Modifier.shimmer(enabled = shimmering),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f, fill = false).shimmer(enabled = shimmering),
             )
         },
         chevron = { expanded -> LensTraceChevron(expanded) },
@@ -273,14 +287,18 @@ public fun ToolCallRow(
                 color =
                     if (status == TraceStatus.Error) Lens.colors.destructive
                     else Lens.colors.mutedForeground,
-                modifier = Modifier.shimmer(enabled = shimmering),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f, fill = false).shimmer(enabled = shimmering),
             )
         },
         descriptionContent = { desc ->
             Text(
                 text = desc,
                 style = Lens.typography.subheadline,
-                color = Lens.colors.tertiaryLabel,
+                color = Lens.colors.mutedForeground,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
             )
         },
         chevron = { expanded -> LensTraceChevron(expanded) },
@@ -299,7 +317,7 @@ public fun ToolCallRow(
                             text = "Arguments",
                             style =
                                 Lens.typography.caption2.copy(fontWeight = FontWeight.SemiBold),
-                            color = Lens.colors.tertiaryLabel,
+                            color = Lens.colors.mutedForeground,
                         )
                         Text(
                             text =
@@ -321,7 +339,7 @@ public fun ToolCallRow(
                                 Lens.typography.caption2.copy(fontWeight = FontWeight.SemiBold),
                             color =
                                 if (status == TraceStatus.Error) Lens.colors.destructive
-                                else Lens.colors.tertiaryLabel,
+                                else Lens.colors.mutedForeground,
                         )
                         Text(
                             text =
