@@ -57,6 +57,8 @@ include(":crow-agent")
 
 include(":crow-agent-bridge")
 
+include(":crow-agent-ui")
+
 include(":crow-ui-test")
 
 include(":crow-build")
@@ -74,6 +76,8 @@ include(":crow-system")
 include(":crow-material3")
 
 include(":crow-lens")
+
+include(":crow-lens-agent")
 
 include(":crow-symbols")
 
