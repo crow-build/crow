@@ -96,8 +96,10 @@ internal fun resolveReleaseSigning(
     projectDir: File,
     envLookup: (String) -> String?,
     propertiesText: String?,
+    envPrefix: String = "CROW_RELEASE",
+    propertiesFileName: String = KEYSTORE_PROPERTIES_FILE,
 ): ReleaseSigningResolution {
-    val propsFile = File(projectDir, KEYSTORE_PROPERTIES_FILE)
+    val propsFile = File(projectDir, propertiesFileName)
     val props = Properties()
     if (propertiesText != null) {
         try {
@@ -107,8 +109,16 @@ internal fun resolveReleaseSigning(
         }
     }
 
+    fun envName(field: ReleaseSigningField): String =
+        when (field) {
+            ReleaseSigningField.StoreFile -> "${envPrefix}_STORE_FILE"
+            ReleaseSigningField.StorePassword -> "${envPrefix}_STORE_PASSWORD"
+            ReleaseSigningField.KeyAlias -> "${envPrefix}_KEY_ALIAS"
+            ReleaseSigningField.KeyPassword -> "${envPrefix}_KEY_PASSWORD"
+        }
+
     fun read(field: ReleaseSigningField): String? =
-        envLookup(field.envVar)?.takeIf { it.isNotBlank() }
+        envLookup(envName(field))?.takeIf { it.isNotBlank() }
             ?: props.getProperty(field.propertyKey)?.takeIf { it.isNotBlank() }
 
     val storeFileValue = read(ReleaseSigningField.StoreFile)

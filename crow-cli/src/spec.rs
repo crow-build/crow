@@ -241,6 +241,30 @@ const DEV_FLAGS: &[FlagSpec] = &[
         Some("19876"),
         "Loopback TCP port (default: 19876)",
     ),
+    FlagSpec::value_flag(
+        "flavor",
+        None,
+        "<name>",
+        &[],
+        None,
+        "Product flavor defined under 'flavors' in crow.jsonc",
+    ),
+    FlagSpec::value_flag(
+        "version-code",
+        None,
+        "<int>",
+        &[],
+        None,
+        "Override android.versionCode for this run",
+    ),
+    FlagSpec::value_flag(
+        "version-name",
+        None,
+        "<str>",
+        &[],
+        None,
+        "Override android.versionName for this run",
+    ),
 ];
 
 const RUN_FLAGS: &[FlagSpec] = &[
@@ -252,6 +276,30 @@ const RUN_FLAGS: &[FlagSpec] = &[
         &[],
         None,
         "Target ADB device serial",
+    ),
+    FlagSpec::value_flag(
+        "flavor",
+        None,
+        "<name>",
+        &[],
+        None,
+        "Product flavor defined under 'flavors' in crow.jsonc",
+    ),
+    FlagSpec::value_flag(
+        "version-code",
+        None,
+        "<int>",
+        &[],
+        None,
+        "Override android.versionCode for this run",
+    ),
+    FlagSpec::value_flag(
+        "version-name",
+        None,
+        "<str>",
+        &[],
+        None,
+        "Override android.versionName for this run",
     ),
 ];
 
@@ -337,6 +385,30 @@ const BUILD_FLAGS: &[FlagSpec] = &[
         "Require crow.lock to match the manifest without network updates",
     ),
     FlagSpec::value_flag(
+        "flavor",
+        None,
+        "<name>",
+        &[],
+        None,
+        "Product flavor defined under 'flavors' in crow.jsonc",
+    ),
+    FlagSpec::value_flag(
+        "version-code",
+        None,
+        "<int>",
+        &[],
+        None,
+        "Override android.versionCode for this build",
+    ),
+    FlagSpec::value_flag(
+        "version-name",
+        None,
+        "<str>",
+        &[],
+        None,
+        "Override android.versionName for this build",
+    ),
+    FlagSpec::value_flag(
         "out",
         Some('o'),
         "<path>",
@@ -417,6 +489,12 @@ const FORMAT_FLAGS: &[FlagSpec] = &[FlagSpec::bool_flag(
     "check",
     None,
     "Check formatting without modifying files (exits 1 if changes needed)",
+)];
+
+const LINT_FLAGS: &[FlagSpec] = &[FlagSpec::bool_flag(
+    "strict",
+    None,
+    "Treat warnings (CL1004, CR3001-CR3005) as errors",
 )];
 
 const SCHEMA_FLAGS: &[FlagSpec] = &[FlagSpec::value_flag(
@@ -752,6 +830,20 @@ pub const COMMANDS: &[CommandSpec] = &[
         flags: FORMAT_FLAGS,
         notes: "",
         examples: &["crow format", "crow format --check src/main/kotlin"],
+    },
+    CommandSpec {
+        name: "lint",
+        group: CommandGroup::BuildAndTest,
+        usage_args: "",
+        summary: "Run Crow architecture, size, and K2 correctness lint checks",
+        about: "Runs CrowLinter architecture/size checks (CL1001-CL1004) and K2 compiler correctness warnings (CR3001-CR3005).",
+        accepts_json: true,
+        case_insensitive_subcommand: false,
+        subcommands: &[],
+        args: &[],
+        flags: LINT_FLAGS,
+        notes: "",
+        examples: &["crow lint", "crow lint --strict", "crow lint --json"],
     },
     CommandSpec {
         name: "schema",

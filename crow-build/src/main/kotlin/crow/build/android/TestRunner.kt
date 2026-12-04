@@ -10,6 +10,7 @@ import crow.build.resolve.MavenResolver
 import crow.build.resolve.ResolutionQuery
 import crow.build.resolve.ResolvedGraphCache
 import crow.codegen.app.AppSource
+import crow.codegen.app.CrowConfigGenerator
 import crow.codegen.app.findCrowAppPlanOrNull
 import crow.codegen.app.generateCrowActivityKotlin
 import crow.codegen.app.generateCrowApplicationKotlin
@@ -1031,6 +1032,14 @@ public class TestRunner(private val k2Compiler: K2BuildCompiler = K2BuildCompile
         genDir: File,
     ): List<File> {
         val generated = ArrayList<File>()
+        runCatching {
+            val resolvedFlavor = manifest.resolveFlavor()
+            val cfgPkg = resolvedFlavor.manifest.packageName.ifBlank { resolvedFlavor.applicationId }
+            val cfgOut = File(genDir, "config/${cfgPkg.replace('.', '/')}/CrowConfig.kt")
+            cfgOut.parentFile.mkdirs()
+            cfgOut.writeText(CrowConfigGenerator.generate(resolvedFlavor, isDebug = true))
+            generated += cfgOut
+        }
         if (manifest.routes.enabled || manifest.crow.routes) {
             val routesDir = resolveRoutesDir(canonicalDir, manifest)
             if (routesDir != null && routesDir.isDirectory) {

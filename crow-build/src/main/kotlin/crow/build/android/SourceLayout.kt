@@ -12,7 +12,11 @@ import java.io.File
  * `src/androidTest`. The routes directory always counts as main. Test sources come from
  * `sourceRoots.test`, otherwise from `src/test/kotlin` or `src/test`.
  */
-internal class SourceLayout(projectDir: File, manifest: CrowManifest) {
+internal class SourceLayout(
+    projectDir: File,
+    manifest: CrowManifest,
+    flavor: String? = null,
+) {
     val mainRoots: List<File>
     val testRoots: List<File>
 
@@ -20,24 +24,47 @@ internal class SourceLayout(projectDir: File, manifest: CrowManifest) {
     val excludedDirs: Set<String>
 
     init {
-        var excluded = emptySet<String>()
+        val activeFlavor =
+            flavor?.takeIf { it.isNotBlank() }
+                ?: manifest.defaultFlavor?.takeIf { it.isNotBlank() }
+                ?: manifest.flavors.keys.firstOrNull()
+        val excluded = HashSet<String>()
+        val srcDir = File(projectDir, "src")
         val roots =
             if (manifest.sourceRoots.main.isNotEmpty()) {
                 manifest.sourceRoots.main.map { resolvePath(projectDir, it) }
             } else {
-                val srcDir = File(projectDir, "src")
                 val root =
                     listOf("src/main/kotlin", "src/main", "src")
                         .map { File(projectDir, it) }
                         .firstOrNull { it.isDirectory }
                 if (root == srcDir) {
-                    excluded =
-                        setOf(
-                            File(srcDir, "test").canonicalPath,
-                            File(srcDir, "androidTest").canonicalPath,
-                        )
+                    excluded += File(srcDir, "test").canonicalPath
+                    excluded += File(srcDir, "androidTest").canonicalPath
+                    // In flat src/ layout, keep declared flavor folders out of base roots so only
+                    // the active flavor's folder is compiled.
+                    for (fname in manifest.flavors.keys) {
+                        if (fname != activeFlavor) {
+                            excluded += File(srcDir, fname).canonicalPath
+                        }
+                    }
                 }
                 listOfNotNull(root)
+            }
+        val flavorRoot =
+            activeFlavor?.let { fname ->
+                val flavorKt = File(projectDir, "src/$fname/kotlin")
+                val flavorDir = File(projectDir, "src/$fname")
+                when {
+                    flavorKt.isDirectory -> flavorKt
+                    flavorDir.isDirectory -> {
+                        excluded += File(flavorDir, "res").canonicalPath
+                        excluded += File(flavorDir, "assets").canonicalPath
+                        excluded += File(flavorDir, "jniLibs").canonicalPath
+                        flavorDir
+                    }
+                    else -> null
+                }
             }
         val routesDir =
             if (manifest.routes.enabled || manifest.crow.routes) {
@@ -45,7 +72,7 @@ internal class SourceLayout(projectDir: File, manifest: CrowManifest) {
             } else {
                 null
             }
-        mainRoots = (roots + listOfNotNull(routesDir)).distinctBy { it.canonicalPath }
+        mainRoots = (roots + listOfNotNull(flavorRoot, routesDir)).distinctBy { it.canonicalPath }
         excludedDirs = excluded
         testRoots =
             if (manifest.sourceRoots.test.isNotEmpty()) {
