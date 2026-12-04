@@ -17,6 +17,7 @@ import crow.build.android.installFailureHint
 import crow.build.android.plural
 import crow.build.format.KotlinFormatter
 import crow.build.headless.PreviewRunner
+import crow.build.live.DevAgentClient
 import crow.build.live.LoopbackHostValidator
 import crow.build.live.Tier2HotReloadOptions
 import crow.build.live.Tier2HotReloadService
@@ -37,15 +38,9 @@ import crow.codegen.manifest.toCanonicalJson
 import crow.codegen.manifest.toPrettyJson
 import crow.live.CompileDiagnostic
 import crow.live.HotReloadOutcome
-import crow.live.LiveProtocol
-import java.io.BufferedInputStream
-import java.io.BufferedOutputStream
-import java.io.DataInputStream
-import java.io.DataOutputStream
 import java.io.File
 import java.net.InetAddress
 import java.net.InetSocketAddress
-import java.net.Socket
 import java.net.StandardProtocolFamily
 import java.net.UnixDomainSocketAddress
 import java.nio.channels.ServerSocketChannel
@@ -57,7 +52,10 @@ import java.time.Instant
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
+import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.ScheduledExecutorService
+import java.util.concurrent.SynchronousQueue
+import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
@@ -116,11 +114,26 @@ public class CrowDaemonServer(private val config: CrowDaemonConfig = CrowDaemonC
     private val startedAtMs = System.currentTimeMillis()
     private val startedAtIso = Instant.ofEpochMilli(startedAtMs).toString()
 
-    private val devSessions = ConcurrentHashMap<Int, AutoCloseable>()
+    private class DevSessionEntry(
+        val port: Int,
+        val host: String,
+        val projectDir: File,
+        val device: String?,
+        val startedAt: String,
+        val startedAtMs: Long,
+        val closeable: AutoCloseable,
+    ) : AutoCloseable by closeable
+
+    private class RefCountedLock {
+        val lock = ReentrantLock()
+        var refs: Int = 0
+    }
+
+    private val devSessions = ConcurrentHashMap<Int, DevSessionEntry>()
     private val activeClients = ConcurrentHashMap.newKeySet<SocketChannel>()
     private val activeJobs = ConcurrentHashMap<String, ActiveBuildJob>()
     private val autoJobSeq = AtomicLong(0L)
-    private val projectLocks = ConcurrentHashMap<String, ReentrantLock>()
+    private val projectLocks = ConcurrentHashMap<String, RefCountedLock>()
     private val k2Compiler = K2BuildCompiler()
     private val resolvedGraphCache = ResolvedGraphCache()
     private val androidPipeline =
@@ -129,6 +142,15 @@ public class CrowDaemonServer(private val config: CrowDaemonConfig = CrowDaemonC
     private val previewRunner = PreviewRunner(k2Compiler).apply { graphCache = resolvedGraphCache }
     private val hotReloadService =
         Tier2HotReloadService().apply { graphCache = resolvedGraphCache }
+
+    /**
+     * Upper bound on concurrent client handler threads (`DS-36`). Excess connections are rejected
+     * cleanly by closing the socket so a flood of clients cannot exhaust JVM threads.
+     */
+    internal var maxConcurrentClients: Int = DEFAULT_MAX_CONCURRENT_CLIENTS
+
+    /** Current number of live per-project locks (exposed for DS-36 eviction tests). */
+    internal fun activeProjectLockCount(): Int = projectLocks.size
 
     /** Internal test seams for `live/dev` session tests (null in production). */
     internal var devRunOnDeviceOverride:
@@ -159,6 +181,8 @@ public class CrowDaemonServer(private val config: CrowDaemonConfig = CrowDaemonC
     @Volatile private var idleScheduler: ScheduledExecutorService? = null
 
     @Volatile private var handshakeScheduler: ScheduledExecutorService? = null
+
+    @Volatile private var clientExecutor: ThreadPoolExecutor? = null
 
     private class InvalidParamsException(message: String) : RuntimeException(message)
 
@@ -265,6 +289,19 @@ public class CrowDaemonServer(private val config: CrowDaemonConfig = CrowDaemonC
                 throw t
             }
 
+        val pool =
+            ThreadPoolExecutor(
+                0,
+                maxConcurrentClients.coerceAtLeast(1),
+                60L,
+                TimeUnit.SECONDS,
+                SynchronousQueue(),
+                { r ->
+                    val cid = clientIdCounter.incrementAndGet()
+                    Thread(r, "crow-daemon-client-$cid").apply { isDaemon = true }
+                },
+            )
+        clientExecutor = pool
         handshakeScheduler = Executors.newSingleThreadScheduledExecutor { r ->
             Thread(r, "crow-daemon-handshake-timeout").apply { isDaemon = true }
         }
@@ -285,10 +322,11 @@ public class CrowDaemonServer(private val config: CrowDaemonConfig = CrowDaemonC
                     runCatching { client.close() }
                     break
                 }
-                val cid = clientIdCounter.incrementAndGet()
-                Thread({ handleClient(client, published.token) }, "crow-daemon-client-$cid").apply {
-                    isDaemon = true
-                    start()
+                try {
+                    pool.execute { handleClient(client, published.token) }
+                } catch (_: RejectedExecutionException) {
+                    activeClients.remove(client)
+                    runCatching { client.close() }
                 }
             }
         } finally {
@@ -542,7 +580,9 @@ public class CrowDaemonServer(private val config: CrowDaemonConfig = CrowDaemonC
             method == "daemon/ping" ||
                 method == "daemon/status" ||
                 method == "daemon/shutdown" ||
-                method == "build/cancel"
+                method == "build/cancel" ||
+                method == "live/sessions" ||
+                method == "live/stop"
         val activeJob =
             if (isControlMethod) {
                 null
@@ -600,7 +640,10 @@ public class CrowDaemonServer(private val config: CrowDaemonConfig = CrowDaemonC
                                 if (
                                     cur != null &&
                                         cur.pid == published.pid &&
-                                        cur.token == published.token
+                                        MessageDigest.isEqual(
+                                            cur.token.encodeToByteArray(),
+                                            published.token.encodeToByteArray(),
+                                        )
                                 ) {
                                     DaemonDiscovery.removeInfo(
                                         config.crowHome,
@@ -1473,6 +1516,8 @@ public class CrowDaemonServer(private val config: CrowDaemonConfig = CrowDaemonC
                                 ::emitDaemonLog,
                                 ::heartbeat,
                             )
+                        "live/sessions" -> handleLiveSessions()
+                        "live/stop" -> handleLiveStop(params)
                         "live/reload" -> handleLiveReload(params)
                         "live/inspect" -> handleLiveInspect(params)
                         "live/act" -> handleLiveAct(params)
@@ -1526,20 +1571,6 @@ public class CrowDaemonServer(private val config: CrowDaemonConfig = CrowDaemonC
                 )
             }
         )
-
-    /**
-     * Connects to the dev agent in the running app. A refused or timed-out connection means the app
-     * isn't running under `crow dev`; say that instead of the socket's "Connection refused".
-     */
-    private fun connectToApp(sock: Socket, host: String, port: Int) {
-        try {
-            sock.connect(InetSocketAddress(host, port), 3_000)
-        } catch (e: java.io.IOException) {
-            throw java.net.ConnectException("Can't reach the app at $host:$port").apply {
-                initCause(e)
-            }
-        }
-    }
 
     private fun manifestFailureResult(
         t: Throwable,
@@ -2333,12 +2364,23 @@ public class CrowDaemonServer(private val config: CrowDaemonConfig = CrowDaemonC
                     "crow-daemon-dev-android-$port",
                 )
                 .apply { isDaemon = true }
-        val session = AutoCloseable {
-            stopFlag.set(true)
-            watchThread.interrupt()
-            hotReloadService.closeSession(projectDir, host, port)
-            stopped.countDown()
-        }
+        val sessionStartedMs = System.currentTimeMillis()
+        val session =
+            DevSessionEntry(
+                port = port,
+                host = host,
+                projectDir = projectDir,
+                device = resolvedDevice,
+                startedAt = Instant.ofEpochMilli(sessionStartedMs).toString(),
+                startedAtMs = sessionStartedMs,
+                closeable =
+                    AutoCloseable {
+                        stopFlag.set(true)
+                        watchThread.interrupt()
+                        hotReloadService.closeSession(projectDir, host, port)
+                        stopped.countDown()
+                    },
+            )
         devSessions.put(port, session)?.let { prev -> runCatching { prev.close() } }
         val activeJob = BuildCancellation.currentJob()
         val cancelHook = Runnable { runCatching { session.close() } }
@@ -2381,6 +2423,87 @@ public class CrowDaemonServer(private val config: CrowDaemonConfig = CrowDaemonC
                 "port" to ConfigNode.IntNode(port.toLong()),
                 "projectDir" to ConfigNode.StringNode(projectDir.absolutePath),
                 "target" to ConfigNode.StringNode("android"),
+            )
+        )
+    }
+
+    /** Lists all active `crow dev` watcher sessions (`DS-33`). */
+    private fun handleLiveSessions(): ConfigNode.ObjectNode {
+        val now = System.currentTimeMillis()
+        val entries = devSessions.values.sortedBy { it.port }
+        val sessionNodes =
+            entries.map { s ->
+                ConfigNode.ObjectNode(
+                    linkedMapOf(
+                        "device" to
+                            (s.device?.let(ConfigNode::StringNode) ?: ConfigNode.NullNode()),
+                        "host" to ConfigNode.StringNode(s.host),
+                        "port" to ConfigNode.IntNode(s.port.toLong()),
+                        "projectDir" to ConfigNode.StringNode(s.projectDir.absolutePath),
+                        "startedAt" to ConfigNode.StringNode(s.startedAt),
+                        "uptimeMs" to ConfigNode.IntNode((now - s.startedAtMs).coerceAtLeast(0L)),
+                    )
+                )
+            }
+        val output =
+            if (entries.isEmpty()) {
+                "No active dev sessions"
+            } else {
+                entries.joinToString("\n") { s ->
+                    val devPart = s.device?.let { " device=$it" }.orEmpty()
+                    "port=${s.port} (${s.host})$devPart project=${s.projectDir.absolutePath}"
+                }
+            }
+        return ConfigNode.ObjectNode(
+            linkedMapOf(
+                "count" to ConfigNode.IntNode(entries.size.toLong()),
+                "exitCode" to ConfigNode.IntNode(0L),
+                "ok" to ConfigNode.BoolNode(true),
+                "output" to ConfigNode.StringNode(output),
+                "sessions" to ConfigNode.ArrayNode(sessionNodes),
+            )
+        )
+    }
+
+    /**
+     * Explicitly stops one (by `port`) or all active `crow dev` watcher sessions so watchers tear
+     * down cleanly and no longer hold the daemon open against idle shutdown (`DS-33`).
+     */
+    private fun handleLiveStop(params: ConfigNode.ObjectNode): ConfigNode.ObjectNode {
+        val hasPort =
+            params.entries["port"] != null && params.entries["port"] !is ConfigNode.NullNode
+        val stoppedPorts = ArrayList<Int>()
+        if (hasPort) {
+            val port = requirePortParam(params, 19876)
+            val removed = devSessions.remove(port)
+            if (removed != null) {
+                runCatching { removed.close() }
+                stoppedPorts.add(port)
+            }
+        } else {
+            val snapshot = devSessions.entries.toList().sortedBy { it.key }
+            for ((port, session) in snapshot) {
+                if (devSessions.remove(port, session)) {
+                    runCatching { session.close() }
+                    stoppedPorts.add(port)
+                }
+            }
+        }
+        val output =
+            when {
+                stoppedPorts.isEmpty() && hasPort ->
+                    "No active dev session on port ${requirePortParam(params, 19876)}"
+                stoppedPorts.isEmpty() -> "No active dev sessions to stop"
+                else ->
+                    "Stopped ${stoppedPorts.size} dev ${plural(stoppedPorts.size, "session", "sessions")} (port ${stoppedPorts.joinToString(", ")})"
+            }
+        return ConfigNode.ObjectNode(
+            linkedMapOf(
+                "exitCode" to ConfigNode.IntNode(0L),
+                "ok" to ConfigNode.BoolNode(true),
+                "output" to ConfigNode.StringNode(output),
+                "ports" to ConfigNode.ArrayNode(stoppedPorts.map { ConfigNode.IntNode(it.toLong()) }),
+                "stopped" to ConfigNode.IntNode(stoppedPorts.size.toLong()),
             )
         )
     }
@@ -2512,12 +2635,18 @@ public class CrowDaemonServer(private val config: CrowDaemonConfig = CrowDaemonC
         return ConfigNode.ObjectNode(reloadEntries)
     }
 
+    private fun parseDevAgentJson(raw: String): ConfigNode =
+        runCatching { JsoncParser.parse(raw, "<dev-agent>") }.getOrElse {
+            ConfigNode.StringNode(raw)
+        }
+
     private fun handleLiveInspect(params: ConfigNode.ObjectNode): ConfigNode.ObjectNode {
         val target = (strParam(params, "target") ?: "tree").lowercase()
         val host = requireLoopbackHostParam(params)
         val port = requirePortParam(params, 19876)
         val filter = strParam(params, "filter")
         val outPath = strParam(params, "out")
+        val jsonClient = boolParam(params, "json") == true
         val durationMs = (intParam(params, "durationMs") ?: 0).coerceIn(0, 10_000)
         val x = doubleParam(params, "x")?.toFloat() ?: 0f
         val y = doubleParam(params, "y")?.toFloat() ?: 0f
@@ -2526,107 +2655,29 @@ public class CrowDaemonServer(private val config: CrowDaemonConfig = CrowDaemonC
                 ?: strParam(params, "projectDir")?.let(::File)
                 ?: File(".")
 
-        fun writeOptionalString(out: DataOutputStream, value: String?) {
-            if (value.isNullOrEmpty()) {
-                out.writeInt(0)
-            } else {
-                val bytes = value.encodeToByteArray()
-                out.writeInt(bytes.size)
-                out.write(bytes)
+        fun jsonInspectResult(targetName: String, rawJson: String): ConfigNode.ObjectNode {
+            val entries =
+                linkedMapOf<String, ConfigNode>(
+                    "data" to parseDevAgentJson(rawJson),
+                    "exitCode" to ConfigNode.IntNode(0L),
+                    "ok" to ConfigNode.BoolNode(true),
+                    "target" to ConfigNode.StringNode(targetName),
+                )
+            if (!jsonClient) {
+                entries["output"] = ConfigNode.StringNode(rawJson)
             }
-        }
-
-        fun <T> exchange(block: (DataOutputStream, DataInputStream) -> T): T {
-            return Socket().use { sock ->
-                connectToApp(sock, host, port)
-                sock.tcpNoDelay = true
-                sock.soTimeout = 15_000
-                val out = DataOutputStream(BufferedOutputStream(sock.getOutputStream()))
-                val inp = DataInputStream(BufferedInputStream(sock.getInputStream()))
-                try {
-                    block(out, inp)
-                } finally {
-                    runCatching {
-                        out.writeInt(LiveProtocol.CMD_QUIT)
-                        out.flush()
-                    }
-                }
-            }
-        }
-
-        fun readExpectedBytes(inp: DataInputStream, expectedEvent: Int): ByteArray {
-            val evt = inp.readInt()
-            check(evt == expectedEvent) { "Expected LiveProtocol event $expectedEvent, got $evt" }
-            val len = inp.readInt()
-            require(len in 0..DaemonFraming.MAX_PAYLOAD_BYTES) {
-                "Invalid LiveProtocol response length: $len"
-            }
-            return ByteArray(len).also { inp.readFully(it) }
+            return ConfigNode.ObjectNode(entries)
         }
 
         return when (target) {
-            "tree" -> {
-                val json = exchange { out, inp ->
-                    out.writeInt(LiveProtocol.CMD_INSPECT_TREE)
-                    writeOptionalString(out, filter)
-                    out.flush()
-                    readExpectedBytes(inp, LiveProtocol.EVT_INSPECT_TREE).decodeToString()
-                }
-                ConfigNode.ObjectNode(
-                    linkedMapOf(
-                        "data" to ConfigNode.StringNode(json),
-                        "exitCode" to ConfigNode.IntNode(0L),
-                        "ok" to ConfigNode.BoolNode(true),
-                        "output" to ConfigNode.StringNode(json),
-                        "target" to ConfigNode.StringNode("tree"),
-                    )
-                )
-            }
+            "tree" -> jsonInspectResult("tree", DevAgentClient.inspectTree(host, port, filter))
             "signals",
-            "graph" -> {
-                val json = exchange { out, inp ->
-                    out.writeInt(LiveProtocol.CMD_INSPECT_GRAPH)
-                    writeOptionalString(out, filter)
-                    out.flush()
-                    readExpectedBytes(inp, LiveProtocol.EVT_INSPECT_GRAPH).decodeToString()
-                }
-                ConfigNode.ObjectNode(
-                    linkedMapOf(
-                        "data" to ConfigNode.StringNode(json),
-                        "exitCode" to ConfigNode.IntNode(0L),
-                        "ok" to ConfigNode.BoolNode(true),
-                        "output" to ConfigNode.StringNode(json),
-                        "target" to ConfigNode.StringNode("signals"),
-                    )
-                )
-            }
+            "graph" -> jsonInspectResult("signals", DevAgentClient.inspectGraph(host, port, filter))
             "hit-test",
-            "hittest" -> {
-                val json = exchange { out, inp ->
-                    out.writeInt(LiveProtocol.CMD_HIT_TEST)
-                    out.writeFloat(x)
-                    out.writeFloat(y)
-                    out.flush()
-                    readExpectedBytes(inp, LiveProtocol.EVT_HIT_TEST).decodeToString()
-                }
-                ConfigNode.ObjectNode(
-                    linkedMapOf(
-                        "data" to ConfigNode.StringNode(json),
-                        "exitCode" to ConfigNode.IntNode(0L),
-                        "ok" to ConfigNode.BoolNode(true),
-                        "output" to ConfigNode.StringNode(json),
-                        "target" to ConfigNode.StringNode("hit-test"),
-                    )
-                )
-            }
+            "hittest" -> jsonInspectResult("hit-test", DevAgentClient.hitTest(host, port, x, y))
             "screenshot",
             "png" -> {
-                val pngBytes = exchange { out, inp ->
-                    out.writeInt(LiveProtocol.CMD_SNAPSHOT_PNG)
-                    out.writeInt(0)
-                    out.flush()
-                    readExpectedBytes(inp, LiveProtocol.EVT_SNAPSHOT_OK)
-                }
+                val pngBytes = DevAgentClient.snapshotPng(host, port)
                 if (pngBytes.isEmpty()) {
                     val msg = "Target returned empty screenshot payload"
                     ConfigNode.ObjectNode(
@@ -2658,19 +2709,14 @@ public class CrowDaemonServer(private val config: CrowDaemonConfig = CrowDaemonC
                 }
             }
             "trace" -> {
-                val json = exchange { out, inp ->
-                    out.writeInt(LiveProtocol.CMD_TRACE_CAPTURE)
-                    out.writeInt(durationMs)
-                    out.flush()
-                    readExpectedBytes(inp, LiveProtocol.EVT_TRACE_DATA).decodeToString()
-                }
+                val json = DevAgentClient.captureTrace(host, port, durationMs)
                 if (!outPath.isNullOrBlank()) {
                     val outFile = resolvePath(cwd, outPath)
                     outFile.parentFile?.mkdirs()
                     outFile.writeText(json)
-                    ConfigNode.ObjectNode(
-                        linkedMapOf(
-                            "data" to ConfigNode.StringNode(json),
+                    val entries =
+                        linkedMapOf<String, ConfigNode>(
+                            "data" to parseDevAgentJson(json),
                             "exitCode" to ConfigNode.IntNode(0L),
                             "ok" to ConfigNode.BoolNode(true),
                             "out" to ConfigNode.StringNode(outFile.absolutePath),
@@ -2678,17 +2724,9 @@ public class CrowDaemonServer(private val config: CrowDaemonConfig = CrowDaemonC
                                 ConfigNode.StringNode("Saved trace to ${outFile.absolutePath}"),
                             "target" to ConfigNode.StringNode("trace"),
                         )
-                    )
+                    ConfigNode.ObjectNode(entries)
                 } else {
-                    ConfigNode.ObjectNode(
-                        linkedMapOf(
-                            "data" to ConfigNode.StringNode(json),
-                            "exitCode" to ConfigNode.IntNode(0L),
-                            "ok" to ConfigNode.BoolNode(true),
-                            "output" to ConfigNode.StringNode(json),
-                            "target" to ConfigNode.StringNode("trace"),
-                        )
-                    )
+                    jsonInspectResult("trace", json)
                 }
             }
             else ->
@@ -2701,49 +2739,23 @@ public class CrowDaemonServer(private val config: CrowDaemonConfig = CrowDaemonC
     private fun handleLiveAct(params: ConfigNode.ObjectNode): ConfigNode.ObjectNode {
         val host = requireLoopbackHostParam(params)
         val port = requirePortParam(params, 19876)
+        val jsonClient = boolParam(params, "json") == true
         val filtered =
             params.entries.filterKeys { it != "host" && it != "port" && it != "projectDir" }
         val payloadJson = ConfigNode.ObjectNode(filtered).toCanonicalJson()
-        val replyJson =
-            Socket().use { sock ->
-                connectToApp(sock, host, port)
-                sock.soTimeout = 15_000
-                sock.tcpNoDelay = true
-                val out = DataOutputStream(BufferedOutputStream(sock.getOutputStream()))
-                val inp = DataInputStream(BufferedInputStream(sock.getInputStream()))
-                try {
-                    out.writeInt(LiveProtocol.CMD_ACT)
-                    val bytes = payloadJson.encodeToByteArray()
-                    out.writeInt(bytes.size)
-                    out.write(bytes)
-                    out.flush()
-                    val evt = inp.readInt()
-                    val len = inp.readInt()
-                    require(evt == LiveProtocol.EVT_ACT_RESULT) {
-                        "Unexpected LiveProtocol event $evt (expected EVT_ACT_RESULT)"
-                    }
-                    require(len in 0..16 * 1024 * 1024) {
-                        "Invalid EVT_ACT_RESULT payload length: $len"
-                    }
-                    ByteArray(len).also { if (len > 0) inp.readFully(it) }.decodeToString()
-                } finally {
-                    runCatching {
-                        out.writeInt(LiveProtocol.CMD_QUIT)
-                        out.flush()
-                    }
-                }
-            }
-        val parsedReply =
-            runCatching { JsoncParser.parse(replyJson, "<live-act>") }.getOrNull()
-                as? ConfigNode.ObjectNode
+        val replyJson = DevAgentClient.act(host, port, payloadJson)
+        val parsedNode = parseDevAgentJson(replyJson)
+        val parsedReply = parsedNode as? ConfigNode.ObjectNode
         val ok = (parsedReply?.entries?.get("ok") as? ConfigNode.BoolNode)?.value ?: false
         val actEntries =
             linkedMapOf<String, ConfigNode>(
-                "data" to ConfigNode.StringNode(replyJson),
+                "data" to parsedNode,
                 "exitCode" to ConfigNode.IntNode(if (ok) 0L else 1L),
                 "ok" to ConfigNode.BoolNode(ok),
-                "output" to ConfigNode.StringNode(replyJson),
             )
+        if (!jsonClient) {
+            actEntries["output"] = ConfigNode.StringNode(replyJson)
+        }
         if (!ok) {
             actEntries["error"] = DaemonErrorEnvelope.errorNode("act_failed", replyJson)
         }
@@ -2807,6 +2819,8 @@ public class CrowDaemonServer(private val config: CrowDaemonConfig = CrowDaemonC
         idleScheduler = null
         handshakeScheduler?.shutdownNow()
         handshakeScheduler = null
+        clientExecutor?.shutdownNow()
+        clientExecutor = null
         for (job in activeJobs.values) {
             runCatching { job.cancel() }
         }
@@ -2861,22 +2875,39 @@ public class CrowDaemonServer(private val config: CrowDaemonConfig = CrowDaemonC
 
     private fun <T> withProjectLock(projectDir: File, block: () -> T): T {
         val key = runCatching { projectDir.canonicalPath }.getOrElse { projectDir.absolutePath }
-        val lock = projectLocks.computeIfAbsent(key) { ReentrantLock() }
-        BuildCancellation.checkCancelled()
-        try {
-            lock.lockInterruptibly()
-        } catch (e: InterruptedException) {
-            if (BuildCancellation.isCancelled()) {
-                throw BuildCancelledException()
-            }
-            Thread.currentThread().interrupt()
-            throw e
+        var holder: RefCountedLock? = null
+        projectLocks.compute(key) { _, existing ->
+            val e = existing ?: RefCountedLock()
+            e.refs++
+            holder = e
+            e
         }
-        try {
+        val refLock = checkNotNull(holder)
+        var locked = false
+        return try {
             BuildCancellation.checkCancelled()
-            return block()
+            try {
+                refLock.lock.lockInterruptibly()
+                locked = true
+            } catch (e: InterruptedException) {
+                if (BuildCancellation.isCancelled()) {
+                    throw BuildCancelledException()
+                }
+                Thread.currentThread().interrupt()
+                throw e
+            }
+            BuildCancellation.checkCancelled()
+            block()
         } finally {
-            lock.unlock()
+            if (locked) refLock.lock.unlock()
+            projectLocks.compute(key) { _, existing ->
+                if (existing === refLock) {
+                    existing.refs--
+                    if (existing.refs <= 0) null else existing
+                } else {
+                    existing
+                }
+            }
         }
     }
 
@@ -3074,6 +3105,7 @@ public class CrowDaemonServer(private val config: CrowDaemonConfig = CrowDaemonC
          * locks.
          */
         private const val CANCEL_GRACE_MS: Long = 500L
+        private const val DEFAULT_MAX_CONCURRENT_CLIENTS: Int = 64
         private const val MAX_HELLO_PAYLOAD_BYTES: Int = 4096
         private const val HANDSHAKE_TIMEOUT_MS: Long = 5_000L
         private val VALID_ADB_SERIAL: Regex = Regex("""^[A-Za-z0-9._:@/\-]+$""")

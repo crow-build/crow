@@ -1,0 +1,128 @@
+package crow.build.live
+
+import crow.live.LiveProtocol
+import java.io.BufferedInputStream
+import java.io.BufferedOutputStream
+import java.io.DataInputStream
+import java.io.DataOutputStream
+import java.io.IOException
+import java.net.ConnectException
+import java.net.InetSocketAddress
+import java.net.Socket
+
+/**
+ * Shared internal client for speaking binary [LiveProtocol] v2 over loopback TCP to an Android
+ * app's `CrowDevAgent`. Used by both `CrowDaemonServer` and `CrowMcpServer` so framing, bounds
+ * checks, event opcode validation, and clean `CMD_QUIT` teardown stay in lockstep (`DS-37`).
+ */
+internal object DevAgentClient {
+    internal const val CONNECT_TIMEOUT_MS: Int = 3_000
+    internal const val READ_TIMEOUT_MS: Int = 15_000
+    internal const val MAX_FRAME_BYTES: Int = 32 * 1024 * 1024
+
+    fun inspectTree(host: String, port: Int, filter: String? = null): String =
+        exchange(host, port) { out, inp ->
+            out.writeInt(LiveProtocol.CMD_INSPECT_TREE)
+            writeOptionalUtf8(out, filter)
+            out.flush()
+            readExpectedBytes(inp, LiveProtocol.EVT_INSPECT_TREE).decodeToString()
+        }
+
+    fun inspectGraph(host: String, port: Int, filter: String? = null): String =
+        exchange(host, port) { out, inp ->
+            out.writeInt(LiveProtocol.CMD_INSPECT_GRAPH)
+            writeOptionalUtf8(out, filter)
+            out.flush()
+            readExpectedBytes(inp, LiveProtocol.EVT_INSPECT_GRAPH).decodeToString()
+        }
+
+    fun hitTest(host: String, port: Int, x: Float, y: Float): String =
+        exchange(host, port) { out, inp ->
+            out.writeInt(LiveProtocol.CMD_HIT_TEST)
+            out.writeFloat(x)
+            out.writeFloat(y)
+            out.flush()
+            readExpectedBytes(inp, LiveProtocol.EVT_HIT_TEST).decodeToString()
+        }
+
+    fun snapshotPng(host: String, port: Int): ByteArray =
+        exchange(host, port) { out, inp ->
+            out.writeInt(LiveProtocol.CMD_SNAPSHOT_PNG)
+            out.writeInt(0)
+            out.flush()
+            readExpectedBytes(inp, LiveProtocol.EVT_SNAPSHOT_OK)
+        }
+
+    fun captureTrace(host: String, port: Int, durationMs: Int): String =
+        exchange(host, port) { out, inp ->
+            out.writeInt(LiveProtocol.CMD_TRACE_CAPTURE)
+            out.writeInt(durationMs)
+            out.flush()
+            readExpectedBytes(inp, LiveProtocol.EVT_TRACE_DATA).decodeToString()
+        }
+
+    fun act(host: String, port: Int, actionJson: String): String =
+        exchange(host, port) { out, inp ->
+            out.writeInt(LiveProtocol.CMD_ACT)
+            val bytes = actionJson.encodeToByteArray()
+            out.writeInt(bytes.size)
+            out.write(bytes)
+            out.flush()
+            readExpectedBytes(inp, LiveProtocol.EVT_ACT_RESULT).decodeToString()
+        }
+
+    private fun <T> exchange(
+        host: String,
+        port: Int,
+        block: (DataOutputStream, DataInputStream) -> T,
+    ): T {
+        Socket().use { sock ->
+            try {
+                sock.connect(InetSocketAddress(host, port), CONNECT_TIMEOUT_MS)
+            } catch (e: IOException) {
+                throw ConnectException("Can't reach the app at $host:$port").apply { initCause(e) }
+            }
+            sock.tcpNoDelay = true
+            sock.soTimeout = READ_TIMEOUT_MS
+            val out = DataOutputStream(BufferedOutputStream(sock.getOutputStream()))
+            val inp = DataInputStream(BufferedInputStream(sock.getInputStream()))
+            return try {
+                block(out, inp)
+            } finally {
+                runCatching {
+                    out.writeInt(LiveProtocol.CMD_QUIT)
+                    out.flush()
+                }
+            }
+        }
+    }
+
+    private fun writeOptionalUtf8(out: DataOutputStream, value: String?) {
+        if (value.isNullOrEmpty()) {
+            out.writeInt(0)
+        } else {
+            val bytes = value.encodeToByteArray()
+            out.writeInt(bytes.size)
+            out.write(bytes)
+        }
+    }
+
+    /**
+     * Reads one `[i32be event][i32be length][bytes]` response, checking `evt == expectedEvent`
+     * *before* reading `length` so a misbehaving peer cannot stall on a short reply or trigger a
+     * large allocation with a bogus event opcode.
+     */
+    internal fun readExpectedBytes(inp: DataInputStream, expectedEvent: Int): ByteArray {
+        val evt = inp.readInt()
+        require(evt == expectedEvent) {
+            "Unexpected LiveProtocol event $evt (expected $expectedEvent)"
+        }
+        val len = inp.readInt()
+        require(len in 0..MAX_FRAME_BYTES) {
+            "Invalid LiveProtocol frame size: $len (max $MAX_FRAME_BYTES)"
+        }
+        val payload = ByteArray(len)
+        if (len > 0) inp.readFully(payload)
+        return payload
+    }
+}

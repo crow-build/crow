@@ -32,7 +32,7 @@ public data class DaemonFrame(
     }
 }
 
-/** Wire framing codec for `crow-daemon` v1 (`ch=0 HELLO`, `ch=1 RPC`, `ch=2 LIVE_BINARY`). */
+/** Wire framing codec for `crow-daemon` v1 (`ch=0 HELLO`, `ch=1 RPC`). */
 public object DaemonFraming {
     public const val PROTOCOL_VERSION: Int = 1
     public const val HEADER_BYTES: Int = 9
@@ -40,7 +40,6 @@ public object DaemonFraming {
 
     public const val CHANNEL_HELLO: Int = 0
     public const val CHANNEL_RPC: Int = 1
-    public const val CHANNEL_LIVE_BINARY: Int = 2
 
     /** Encodes a `HELLO` client payload: `[u32be protocolVersion][utf8 token]`. */
     public fun encodeHelloPayload(
