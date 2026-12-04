@@ -677,17 +677,21 @@ class MarkdownUiTest {
                 "Expected loose list spacing ($looseDeltaY) > tight list spacing ($tightDeltaY)",
             )
 
-            // Stream a <details> block by prefix append (no reset) and verify user collapse persists
+            // Stream a <details> block by prefix append (no reset) and verify collapse + double-toggle persist across finish()
             state.append("<details open>\n<summary>Stream Details</summary>\n\nStream Body")
             app.settle()
             assertNotNull(app.findOrNull("Stream Body"))
             app.tap("Stream Details")
             app.settle()
             assertNull(app.findOrNull("Stream Body"))
+            // Double-toggle back open before finish(): must stay open after tail -> committed transition!
+            app.tap("Stream Details")
+            app.settle()
+            assertNotNull(app.findOrNull("Stream Body"))
             state.append("\nMore stream body\n</details>")
             state.finish()
             app.settle()
-            assertNull(app.findOrNull("Stream Body"), "User collapse must persist across subsequent appends")
+            assertNotNull(app.findOrNull("Stream Body"), "Double-toggled open state must persist across tail -> committed finish()")
         }
 
         // Direct single-mount test of DetailsBlockView's live openByDefault sync:

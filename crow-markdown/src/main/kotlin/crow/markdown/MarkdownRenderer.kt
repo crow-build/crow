@@ -1519,17 +1519,18 @@ private fun DetailsBlockView(
     @Once codeBlockContent: (@Ui (MarkdownBlock.CodeBlock) -> Unit)?,
 ) {
     val detailsOverrides = LocalDetailsOverrides.current
-    val overrideKey = LocalSelectionOrder.current + listDepth.toLong()
+    val baseOrder = LocalSelectionOrder.current
+    val overrideKey = baseOrder + listDepth.toLong()
     val savedOverride = if (detailsOverrides != null && overrideKey > 0L) detailsOverrides[overrideKey] else null
     val initialOpen = savedOverride ?: untrack { details.openByDefault }
     val disclosureState = DisclosureState(initialExpanded = initialOpen)
     var userInteracted = savedOverride != null
     var lastSyncedOpen = initialOpen
     // Track user-initiated toggles vs model openByDefault updates during streaming (P1-7).
-    // Comparing against lastSyncedOpen avoids flush-order races because dependent renderEffects
-    // run on the next flush round after disclosureState.expand()/collapse().
+    // Once userInteracted is true, the model renderEffect never mutates disclosureState, so
+    // every subsequent isExpanded change is user-initiated and must update detailsOverrides.
     renderEffect({ disclosureState.isExpanded }) { expanded, prev ->
-        if (prev != null && expanded != lastSyncedOpen) {
+        if (prev != null && (userInteracted || expanded != lastSyncedOpen)) {
             userInteracted = true
             if (detailsOverrides != null && overrideKey > 0L) {
                 detailsOverrides[overrideKey] = expanded
@@ -1584,16 +1585,18 @@ private fun DetailsBlockView(
             verticalArrangement = Arrangement.spacedBy(style.blockSpacing),
         ) {
             For(childEntries, key = { it.index }) { entry ->
-                MarkdownBlockView(
-                    block = entry.value,
-                    style = style,
-                    components = components,
-                    callbacks = callbacks,
-                    selectable = selectable,
-                    listDepth = listDepth,
-                    imageContent = imageContent,
-                    codeBlockContent = codeBlockContent,
-                )
+                LocalSelectionOrder(baseOrder + (untrack { entry.index } + 1L) * 1_000L) {
+                    MarkdownBlockView(
+                        block = entry.value,
+                        style = style,
+                        components = components,
+                        callbacks = callbacks,
+                        selectable = selectable,
+                        listDepth = listDepth,
+                        imageContent = imageContent,
+                        codeBlockContent = codeBlockContent,
+                    )
+                }
             }
         }
     }
