@@ -132,14 +132,34 @@ public class TurnRunner(
             )
         val backend = if (mode == BackendMode.Fake) backends.fakeChat else backends.chat
         var imagePrompt: String? = null
+        var thinkingStartedAtMs: Long? = null
+        fun finishThinkingDuration() {
+            val started = thinkingStartedAtMs ?: return
+            if (reply.thinkingDurationSeconds.peek() == null) {
+                reply.thinkingDurationSeconds.value =
+                    ((clock() - started) / 1000L).toInt().coerceAtLeast(0)
+            }
+        }
         backend.events(request).collect { event ->
             when (event) {
-                is ChatStreamEvent.ThinkingDelta ->
-                    if (event.delta.isNotEmpty()) reply.thinking.value += event.delta
-                is ChatStreamEvent.TextDelta ->
-                    if (event.delta.isNotEmpty()) reply.text.value += event.delta
-                is ChatStreamEvent.ImageRequested -> imagePrompt = event.prompt
+                is ChatStreamEvent.ThinkingDelta -> {
+                    if (event.delta.isNotEmpty()) {
+                        if (thinkingStartedAtMs == null) thinkingStartedAtMs = clock()
+                        reply.thinking.value += event.delta
+                    }
+                }
+                is ChatStreamEvent.TextDelta -> {
+                    if (event.delta.isNotEmpty()) {
+                        finishThinkingDuration()
+                        reply.text.value += event.delta
+                    }
+                }
+                is ChatStreamEvent.ImageRequested -> {
+                    finishThinkingDuration()
+                    imagePrompt = event.prompt
+                }
                 is ChatStreamEvent.Completed -> {
+                    finishThinkingDuration()
                     reply.errorMessage.value = null
                     reply.errorKind.value = null
                     // A reply that goes on to draw stays Streaming until the image is made, so a
@@ -147,6 +167,7 @@ public class TurnRunner(
                     if (imagePrompt == null) reply.status.value = MessageStatus.Complete
                 }
                 is ChatStreamEvent.Refused -> {
+                    finishThinkingDuration()
                     // A refusal can land mid-reply; the partial text before it is not an answer.
                     reply.text.value = ""
                     reply.fail(
@@ -155,7 +176,10 @@ public class TurnRunner(
                         MessageStatus.Refused,
                     )
                 }
-                is ChatStreamEvent.Failed -> reply.fail(event.error.kind, event.error.message)
+                is ChatStreamEvent.Failed -> {
+                    finishThinkingDuration()
+                    reply.fail(event.error.kind, event.error.message)
+                }
             }
         }
         val prompt = imagePrompt

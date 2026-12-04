@@ -159,7 +159,20 @@ class ChatScreenSmokeTest {
                     onScreen("Hello from Raven"),
                     "Streamed FakeBackend reply must appear",
                 )
-                assertNotNull(onScreen("Thinking summary"), "Summarized thinking block must appear")
+                assertNotNull(onScreen("Thought for"), "Collapsed reasoning trace row must appear")
+                // Tapping the collapsed reasoning row expands it to show reasoning text.
+                val reasoningSnippet =
+                    state.messages.peek().last().thinking.peek().lineSequence().first()
+                assertNull(onScreen(reasoningSnippet), "Completed reasoning starts auto-collapsed")
+                tapVisible("Thought for")
+                app.settle()
+                assertNotNull(
+                    onScreen(reasoningSnippet),
+                    "Tapping reasoning row expands its reasoning text",
+                )
+                tapVisible("Thought for")
+                app.settle()
+                assertNull(onScreen(reasoningSnippet), "Tapping reasoning row again collapses it")
                 assertNotNull(onScreen("New chat"), "a chat with messages offers a new one")
                 assertNotNull(
                     visibleBounds(app) { label, info ->
@@ -183,7 +196,7 @@ class ChatScreenSmokeTest {
                     onScreen("New thread"),
                     "threads page (with its new-thread button) is on screen",
                 )
-                assertNull(onScreen("Thinking summary"), "the chat page is off screen")
+                assertNull(onScreen("Thought for"), "the chat page is off screen")
                 assertTrue(app.back(), "back from the threads page is handled")
                 app.settle()
                 assertNotNull(onScreen("Hello from Raven"), "back returns to the chat page")

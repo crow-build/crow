@@ -132,6 +132,7 @@ internal fun ConversationScreen(
                     isStreaming = state.isStreaming.value,
                     canRetry =
                         !state.isStreaming.value && state.messages.value.lastOrNull()?.id == msg.id,
+                    isSeen = state.messages.value.lastOrNull()?.id != msg.id,
                     onRetry = {
                         haptics.perform(HapticType.Light)
                         stickToBottom.jumpToBottom(animate = false)
