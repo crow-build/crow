@@ -1,6 +1,7 @@
 package crow.build.manifest
 
 import crow.codegen.app.CrowBackupResources
+import crow.codegen.app.CrowConfigGenerator
 import crow.codegen.app.CrowSystemManifestContributor
 import crow.codegen.app.CrowThemeResources
 import crow.codegen.manifest.AndroidBackupConfig
@@ -12,8 +13,11 @@ import crow.codegen.manifest.AndroidSystemConfig
 import crow.codegen.manifest.AndroidSystemForegroundConfig
 import crow.codegen.manifest.BuildTarget
 import crow.codegen.manifest.ConfigNode
+import crow.codegen.manifest.ConfigValue
 import crow.codegen.manifest.CrowManifest
 import crow.codegen.manifest.DependencySpec
+import crow.codegen.manifest.FlavorAndroidOverride
+import crow.codegen.manifest.FlavorConfig
 import crow.codegen.manifest.JsoncParser
 import crow.codegen.manifest.ManifestValidationException
 import crow.codegen.manifest.ManifestValidator
@@ -475,6 +479,160 @@ public object CrowManifestSchema {
             field("url", RepositorySpec::url, Schemas.string().nonBlank())
         }
 
+    private val configValueSchema: Schema<ConfigValue> =
+        Schemas.discriminatedUnion(
+            discriminatorName = "kind",
+            discriminatorOf = ConfigValue::kind,
+            branches =
+                mapOf(
+                    "string" to
+                        Schemas.objectOf<ConfigValue.StringValue> {
+                            field("value", ConfigValue.StringValue::value, Schemas.string())
+                        },
+                    "boolean" to
+                        Schemas.objectOf<ConfigValue.BoolValue> {
+                            field("value", ConfigValue.BoolValue::value, Schemas.boolean())
+                        },
+                    "int" to
+                        Schemas.objectOf<ConfigValue.IntValue> {
+                            field("value", ConfigValue.IntValue::value, Schemas.int())
+                        },
+                    "long" to
+                        Schemas.objectOf<ConfigValue.LongValue> {
+                            field("value", ConfigValue.LongValue::value, Schemas.long())
+                        },
+                    "double" to
+                        Schemas.objectOf<ConfigValue.DoubleValue> {
+                            field("value", ConfigValue.DoubleValue::value, Schemas.double())
+                        },
+                ),
+        )
+
+    private val configMapSchema: Schema<Map<String, ConfigValue>> =
+        Schemas.map(
+                valueSchema = configValueSchema,
+                keySchema =
+                    Schemas.string()
+                        .matches(
+                            CrowConfigGenerator.CONFIG_KEY_REGEX,
+                            "Config key must be a valid Kotlin identifier ([A-Za-z_][A-Za-z0-9_]*)",
+                        ),
+            )
+            .describe("Typed key-value config entries emitted onto <package>.CrowConfig")
+
+    private val flavorAndroidSchema: Schema<FlavorAndroidOverride> =
+        Schemas.objectOf<FlavorAndroidOverride> {
+                field(
+                    "background",
+                    FlavorAndroidOverride::background,
+                    Schemas.string().nullable(),
+                    required = false,
+                )
+                field(
+                    "backgroundDark",
+                    FlavorAndroidOverride::backgroundDark,
+                    Schemas.string().nullable(),
+                    required = false,
+                )
+                field(
+                    "splash",
+                    FlavorAndroidOverride::splash,
+                    androidSplashSchema.nullable(),
+                    required = false,
+                )
+                field(
+                    "minSdk",
+                    FlavorAndroidOverride::minSdk,
+                    Schemas.int().inRange(21..40).nullable(),
+                    required = false,
+                )
+                field(
+                    "targetSdk",
+                    FlavorAndroidOverride::targetSdk,
+                    Schemas.int().inRange(26..40).nullable(),
+                    required = false,
+                )
+                field(
+                    "permissions",
+                    FlavorAndroidOverride::permissions,
+                    Schemas.list(Schemas.string().nonBlank()),
+                    required = false,
+                )
+                field(
+                    "proguardFiles",
+                    FlavorAndroidOverride::proguardFiles,
+                    Schemas.list(projectPathSchema),
+                    required = false,
+                )
+                field(
+                    "signing",
+                    FlavorAndroidOverride::signing,
+                    androidSigningSchema.nullable(),
+                    required = false,
+                )
+                field(
+                    "signingEnvPrefix",
+                    FlavorAndroidOverride::signingEnvPrefix,
+                    Schemas.string().nonBlank().nullable(),
+                    required = false,
+                )
+            }
+            .describe("Per-flavor Android build and manifest overrides")
+
+    private val flavorConfigSchema: Schema<FlavorConfig> =
+        Schemas.objectOf<FlavorConfig> {
+                field(
+                    "applicationId",
+                    FlavorConfig::applicationId,
+                    Schemas.string().nonBlank().nullable(),
+                    required = false,
+                )
+                field(
+                    "applicationIdSuffix",
+                    FlavorConfig::applicationIdSuffix,
+                    Schemas.string().nonBlank().nullable(),
+                    required = false,
+                )
+                field(
+                    "versionNameSuffix",
+                    FlavorConfig::versionNameSuffix,
+                    Schemas.string().nonBlank().nullable(),
+                    required = false,
+                )
+                field(
+                    "label",
+                    FlavorConfig::label,
+                    Schemas.string().nonBlank().nullable(),
+                    required = false,
+                )
+                field(
+                    "icon",
+                    FlavorConfig::icon,
+                    Schemas.string().nonBlank().nullable(),
+                    required = false,
+                )
+                field(
+                    "roundIcon",
+                    FlavorConfig::roundIcon,
+                    Schemas.string().nonBlank().nullable(),
+                    required = false,
+                )
+                field(
+                    "android",
+                    FlavorConfig::android,
+                    flavorAndroidSchema.nullable(),
+                    required = false,
+                )
+                field(
+                    "dependencies",
+                    FlavorConfig::dependencies,
+                    dependencyMapSchema,
+                    required = false,
+                )
+                field("config", FlavorConfig::config, configMapSchema, required = false)
+            }
+            .describe("Product flavor definition")
+
     /** Schema for [CrowManifest], including optional top-level `"$schema"`. */
     public val schema: Schema<CrowManifest> =
         Schemas.objectOf<CrowManifest> {
@@ -593,6 +751,31 @@ public object CrowManifestSchema {
                     required = false,
                 )
                 field("sourceRoots", CrowManifest::sourceRoots, sourceRootsSchema, required = false)
+                field(
+                    "defaultFlavor",
+                    CrowManifest::defaultFlavor,
+                    Schemas.string()
+                        .nonBlank()
+                        .nullable()
+                        .describe("Default product flavor selected when --flavor is omitted"),
+                    required = false,
+                )
+                field("config", CrowManifest::config, configMapSchema, required = false)
+                field(
+                    "flavors",
+                    CrowManifest::flavors,
+                    Schemas.map(
+                            valueSchema = flavorConfigSchema,
+                            keySchema =
+                                Schemas.string()
+                                    .matches(
+                                        ManifestValidator.FLAVOR_NAME_REGEX,
+                                        "Flavor name must start with a lowercase letter and use ASCII letters/digits",
+                                    ),
+                        )
+                        .describe("Single-dimension product flavors (free, pro, staging, prod)"),
+                    required = false,
+                )
             }
             .describe("Crow declarative project manifest (crow.jsonc / crow.toml)")
 
@@ -1234,6 +1417,96 @@ public object CrowManifestSchema {
                 props[closedField] =
                     ConfigNode.ObjectNode(
                         obj.entries + ("additionalProperties" to ConfigNode.BoolNode(false))
+                    )
+            }
+        }
+
+        // 8. Wire-format schemas for `config` (primitive JSON scalars) and `flavors` (closed
+        // flavor objects with wire-format `dependencies` and `config`).
+        val wireConfigValueSchema =
+            ConfigNode.ObjectNode(
+                linkedMapOf(
+                    "oneOf" to
+                        ConfigNode.ArrayNode(
+                            listOf(
+                                ConfigNode.ObjectNode(
+                                    linkedMapOf("type" to ConfigNode.StringNode("string"))
+                                ),
+                                ConfigNode.ObjectNode(
+                                    linkedMapOf("type" to ConfigNode.StringNode("boolean"))
+                                ),
+                                ConfigNode.ObjectNode(
+                                    linkedMapOf("type" to ConfigNode.StringNode("integer"))
+                                ),
+                                ConfigNode.ObjectNode(
+                                    linkedMapOf("type" to ConfigNode.StringNode("number"))
+                                ),
+                            )
+                        )
+                )
+            )
+        val wireConfigMapSchema =
+            ConfigNode.ObjectNode(
+                linkedMapOf(
+                    "additionalProperties" to wireConfigValueSchema,
+                    "description" to
+                        ConfigNode.StringNode(
+                            "Typed key-value config entries emitted onto <package>.CrowConfig"
+                        ),
+                    "type" to ConfigNode.StringNode("object"),
+                )
+            )
+        props["config"] = wireConfigMapSchema
+
+        (props["flavors"] as? ConfigNode.ObjectNode)?.let { flavorsObj ->
+            val flavorVal = flavorsObj.entries["additionalProperties"] as? ConfigNode.ObjectNode
+            if (flavorVal != null) {
+                val fProps =
+                    (flavorVal.entries["properties"] as? ConfigNode.ObjectNode)
+                        ?.entries
+                        ?.toMutableMap() ?: LinkedHashMap()
+                fProps["config"] = wireConfigMapSchema
+                (fProps["dependencies"] as? ConfigNode.ObjectNode)?.let { depObj ->
+                    fProps["dependencies"] =
+                        ConfigNode.ObjectNode(
+                            depObj.entries + ("additionalProperties" to wireDepSpec)
+                        )
+                }
+                (fProps["android"] as? ConfigNode.ObjectNode)?.let { faNullable ->
+                    val anyOf = (faNullable.entries["anyOf"] as? ConfigNode.ArrayNode)?.elements
+                    if (anyOf != null) {
+                        val closedBranches = anyOf.map { branch ->
+                            val bObj = branch as? ConfigNode.ObjectNode
+                            if (
+                                bObj != null &&
+                                    (bObj.entries["type"] as? ConfigNode.StringNode)?.value ==
+                                        "object"
+                            ) {
+                                ConfigNode.ObjectNode(
+                                    bObj.entries +
+                                        ("additionalProperties" to ConfigNode.BoolNode(false))
+                                )
+                            } else {
+                                branch
+                            }
+                        }
+                        fProps["android"] =
+                            ConfigNode.ObjectNode(
+                                faNullable.entries + ("anyOf" to ConfigNode.ArrayNode(closedBranches))
+                            )
+                    }
+                }
+                val closedFlavor =
+                    ConfigNode.ObjectNode(
+                        flavorVal.entries +
+                            mapOf(
+                                "properties" to ConfigNode.ObjectNode(fProps),
+                                "additionalProperties" to ConfigNode.BoolNode(false),
+                            )
+                    )
+                props["flavors"] =
+                    ConfigNode.ObjectNode(
+                        flavorsObj.entries + ("additionalProperties" to closedFlavor)
                     )
             }
         }

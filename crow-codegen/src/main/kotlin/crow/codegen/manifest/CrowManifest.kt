@@ -196,6 +196,95 @@ public data class SourceRootsConfig(
 )
 
 /**
+ * Typed configuration value emitted onto `<package>.CrowConfig` (`docs/proposal/FLAVORS.md` §4).
+ */
+public sealed interface ConfigValue {
+    /** Discriminator tag (`"string"`, `"boolean"`, `"int"`, `"long"`, `"double"`). */
+    public val kind: String
+
+    /** String config property (supports `${env:VAR}` / `${env:VAR:-default}` expansion). */
+    public data class StringValue(public val value: String) : ConfigValue {
+        override val kind: String
+            get() = "string"
+    }
+
+    /** Boolean config property. */
+    public data class BoolValue(public val value: Boolean) : ConfigValue {
+        override val kind: String
+            get() = "boolean"
+    }
+
+    /** 32-bit signed integer config property. */
+    public data class IntValue(public val value: Int) : ConfigValue {
+        override val kind: String
+            get() = "int"
+    }
+
+    /** 64-bit signed integer config property. */
+    public data class LongValue(public val value: Long) : ConfigValue {
+        override val kind: String
+            get() = "long"
+    }
+
+    /** 64-bit floating-point config property. */
+    public data class DoubleValue(public val value: Double) : ConfigValue {
+        override val kind: String
+            get() = "double"
+    }
+}
+
+/**
+ * Per-flavor Android overrides under `flavors.<name>.android` (`docs/proposal/FLAVORS.md` §3).
+ */
+public data class FlavorAndroidOverride(
+    public val background: String? = null,
+    public val backgroundDark: String? = null,
+    public val splash: AndroidSplashConfig? = null,
+    public val minSdk: Int? = null,
+    public val targetSdk: Int? = null,
+    public val permissions: List<String> = emptyList(),
+    public val proguardFiles: List<String> = emptyList(),
+    public val signing: AndroidSigningConfig? = null,
+    public val signingEnvPrefix: String? = null,
+)
+
+/**
+ * Product flavor configuration under `flavors.<name>` (`docs/proposal/FLAVORS.md` §2–§3).
+ */
+public data class FlavorConfig(
+    public val applicationId: String? = null,
+    public val applicationIdSuffix: String? = null,
+    public val versionNameSuffix: String? = null,
+    public val label: String? = null,
+    public val icon: String? = null,
+    public val roundIcon: String? = null,
+    public val android: FlavorAndroidOverride? = null,
+    public val dependencies: Map<String, DependencySpec> = emptyMap(),
+    public val config: Map<String, ConfigValue> = emptyMap(),
+)
+
+/**
+ * Result of merging a [CrowManifest] with a selected flavor, CLI/Gradle version overrides, and
+ * `${env:...}` variable expansion (`docs/proposal/FLAVORS.md`).
+ */
+public data class ResolvedFlavorManifest(
+    /** Merged [CrowManifest] with flavor overrides and env vars expanded. */
+    public val manifest: CrowManifest,
+    /** Active flavor name, or `""` when the manifest defines no flavors. */
+    public val flavorName: String,
+    /** Effective Android `applicationId`. */
+    public val applicationId: String,
+    /** Effective Android `versionName`. */
+    public val versionName: String,
+    /** Effective Android `versionCode`. */
+    public val versionCode: Int,
+    /** Effective merged typed config entries with `${env:...}` expanded. */
+    public val config: Map<String, ConfigValue>,
+    /** Optional per-flavor release signing env prefix (e.g. `CROW_RELEASE_PRO`). */
+    public val signingEnvPrefix: String? = null,
+)
+
+/**
  * Canonical Crow Build manifest IR produced identically from `crow.jsonc` and `crow.toml`
  * (`BUILD.md §3.2`).
  */
@@ -213,6 +302,9 @@ public data class CrowManifest(
     public val testDependencies: Map<String, DependencySpec> = emptyMap(),
     public val overrides: Map<String, String> = emptyMap(),
     public val sourceRoots: SourceRootsConfig = SourceRootsConfig(),
+    public val defaultFlavor: String? = null,
+    public val config: Map<String, ConfigValue> = emptyMap(),
+    public val flavors: Map<String, FlavorConfig> = emptyMap(),
 ) {
     /** Convenience alias for [AppMetadata.name]. */
     public val name: String
@@ -242,6 +334,119 @@ public data class CrowManifest(
     /** Resolved Android versionName (defaults to [version]). */
     public val resolvedVersionName: String
         get() = android.versionName.ifBlank { version }
+
+    /**
+     * Resolves the effective flavor, applies CLI/Gradle version overrides, and expands `${env:...}`
+     * references across all string and typed config values (`docs/proposal/FLAVORS.md` §3–§5).
+     */
+    public fun resolveFlavor(
+        flavorName: String? = null,
+        versionCodeOverride: Int? = null,
+        versionNameOverride: String? = null,
+        envLookup: (String) -> String? = System::getenv,
+    ): ResolvedFlavorManifest {
+        if (versionCodeOverride != null && versionCodeOverride <= 0) {
+            throw ManifestValidationException(
+                listOf("versionCode override must be greater than 0 (got $versionCodeOverride)")
+            )
+        }
+        val activeFlavorName: String
+        val flavor: FlavorConfig?
+        if (flavors.isEmpty()) {
+            if (!flavorName.isNullOrBlank()) {
+                throw ManifestValidationException(
+                    listOf(
+                        "Unknown flavor '$flavorName': this project does not define any flavors in crow.jsonc"
+                    )
+                )
+            }
+            activeFlavorName = ""
+            flavor = null
+        } else {
+            val selected =
+                flavorName?.takeIf { it.isNotBlank() } ?: defaultFlavor ?: flavors.keys.first()
+            flavor =
+                flavors[selected]
+                    ?: throw ManifestValidationException(
+                        listOf(
+                            "Unknown flavor '$selected'. Available flavors: ${flavors.keys.sorted().joinToString(", ")}"
+                        )
+                    )
+            activeFlavorName = selected
+        }
+
+        fun exp(raw: String): String = ManifestEnvExpander.expand(raw, envLookup)
+        fun expOpt(raw: String?): String? = raw?.let(::exp)
+
+        val baseAppId = exp(resolvedApplicationId)
+        val mergedAppId =
+            flavor?.applicationId?.let(::exp)
+                ?: (baseAppId + (flavor?.applicationIdSuffix?.let(::exp) ?: ""))
+        val baseVerName = exp(resolvedVersionName)
+        val mergedVerName =
+            versionNameOverride?.takeIf { it.isNotBlank() }
+                ?: (baseVerName + (flavor?.versionNameSuffix?.let(::exp) ?: ""))
+        val mergedVerCode = versionCodeOverride ?: android.versionCode
+
+        val fa = flavor?.android
+        val mergedSigning =
+            (fa?.signing ?: android.signing)?.let { s ->
+                s.copy(
+                    storeFile = exp(s.storeFile),
+                    keyAlias = exp(s.keyAlias),
+                    storePasswordEnv = expOpt(s.storePasswordEnv),
+                    keyPasswordEnv = expOpt(s.keyPasswordEnv),
+                )
+            }
+        val mergedAndroid =
+            android.copy(
+                applicationId = mergedAppId,
+                minSdk = fa?.minSdk ?: android.minSdk,
+                targetSdk = fa?.targetSdk ?: android.targetSdk,
+                versionCode = mergedVerCode,
+                versionName = mergedVerName,
+                label = expOpt(flavor?.label ?: android.label),
+                background = exp(fa?.background ?: android.background),
+                backgroundDark = expOpt(fa?.backgroundDark ?: android.backgroundDark),
+                splash = fa?.splash ?: android.splash,
+                icon = expOpt(flavor?.icon ?: android.icon),
+                roundIcon = expOpt(flavor?.roundIcon ?: android.roundIcon),
+                permissions = (android.permissions + fa?.permissions.orEmpty()).distinct(),
+                proguardFiles = (android.proguardFiles + fa?.proguardFiles.orEmpty()).distinct(),
+                signing = mergedSigning,
+            )
+
+        val mergedDeps = LinkedHashMap(dependencies).apply {
+            flavor?.dependencies?.let(::putAll)
+        }
+        val mergedConfig = LinkedHashMap<String, ConfigValue>()
+        for ((k, v) in config) {
+            mergedConfig[k] =
+                if (v is ConfigValue.StringValue) ConfigValue.StringValue(exp(v.value)) else v
+        }
+        flavor?.config?.forEach { (k, v) ->
+            mergedConfig[k] =
+                if (v is ConfigValue.StringValue) ConfigValue.StringValue(exp(v.value)) else v
+        }
+
+        val mergedManifest =
+            copy(
+                app = app.copy(version = exp(app.version)),
+                android = mergedAndroid,
+                dependencies = mergedDeps,
+                config = mergedConfig,
+            )
+
+        return ResolvedFlavorManifest(
+            manifest = mergedManifest,
+            flavorName = activeFlavorName,
+            applicationId = mergedAppId,
+            versionName = mergedVerName,
+            versionCode = mergedVerCode,
+            config = mergedConfig,
+            signingEnvPrefix = fa?.signingEnvPrefix?.let(::exp),
+        )
+    }
 
     /**
      * Converts this canonical manifest into a deterministic [ConfigNode.ObjectNode] excluding
@@ -389,6 +594,18 @@ public data class CrowManifest(
                     "test" to ConfigNode.ArrayNode(sourceRoots.test.map(ConfigNode::StringNode)),
                 )
             )
+        // Emitted only when set so existing crow.lock hashes stay unchanged.
+        defaultFlavor?.let { root["defaultFlavor"] = ConfigNode.StringNode(it) }
+        if (config.isNotEmpty()) {
+            root["config"] = encodeConfigMapNode(config)
+        }
+        if (flavors.isNotEmpty()) {
+            val flavorMap = LinkedHashMap<String, ConfigNode>(flavors.size)
+            for (name in flavors.keys.sorted()) {
+                flavorMap[name] = encodeFlavorNode(flavors.getValue(name))
+            }
+            root["flavors"] = ConfigNode.ObjectNode(flavorMap)
+        }
 
         return ConfigNode.ObjectNode(root)
     }
@@ -446,6 +663,82 @@ public data class CrowManifest(
         }
         return ConfigNode.ObjectNode(map)
     }
+
+    private fun encodeConfigMapNode(cfg: Map<String, ConfigValue>): ConfigNode.ObjectNode {
+        val map = LinkedHashMap<String, ConfigNode>(cfg.size)
+        for (key in cfg.keys.sorted()) {
+            map[key] =
+                when (val v = cfg.getValue(key)) {
+                    is ConfigValue.StringValue -> ConfigNode.StringNode(v.value)
+                    is ConfigValue.BoolValue -> ConfigNode.BoolNode(v.value)
+                    is ConfigValue.IntValue -> ConfigNode.IntNode(v.value.toLong())
+                    is ConfigValue.LongValue -> ConfigNode.IntNode(v.value)
+                    is ConfigValue.DoubleValue -> ConfigNode.DoubleNode(v.value)
+                }
+        }
+        return ConfigNode.ObjectNode(map)
+    }
+
+    private fun encodeFlavorNode(flavor: FlavorConfig): ConfigNode.ObjectNode {
+        val m = LinkedHashMap<String, ConfigNode>()
+        flavor.applicationId?.let { m["applicationId"] = ConfigNode.StringNode(it) }
+        flavor.applicationIdSuffix?.let { m["applicationIdSuffix"] = ConfigNode.StringNode(it) }
+        flavor.versionNameSuffix?.let { m["versionNameSuffix"] = ConfigNode.StringNode(it) }
+        flavor.label?.let { m["label"] = ConfigNode.StringNode(it) }
+        flavor.icon?.let { m["icon"] = ConfigNode.StringNode(it) }
+        flavor.roundIcon?.let { m["roundIcon"] = ConfigNode.StringNode(it) }
+        flavor.android?.let { fa ->
+            val am = LinkedHashMap<String, ConfigNode>()
+            fa.background?.let { am["background"] = ConfigNode.StringNode(it) }
+            fa.backgroundDark?.let { am["backgroundDark"] = ConfigNode.StringNode(it) }
+            fa.splash?.let { splash ->
+                am["splash"] =
+                    ConfigNode.ObjectNode(
+                        linkedMapOf(
+                            "icon" to
+                                (splash.icon?.let(ConfigNode::StringNode) ?: ConfigNode.NullNode()),
+                            "iconBackground" to
+                                (splash.iconBackground?.let(ConfigNode::StringNode)
+                                    ?: ConfigNode.NullNode()),
+                        )
+                    )
+            }
+            fa.minSdk?.let { am["minSdk"] = ConfigNode.IntNode(it.toLong()) }
+            fa.targetSdk?.let { am["targetSdk"] = ConfigNode.IntNode(it.toLong()) }
+            if (fa.permissions.isNotEmpty()) {
+                am["permissions"] =
+                    ConfigNode.ArrayNode(fa.permissions.sorted().map(ConfigNode::StringNode))
+            }
+            if (fa.proguardFiles.isNotEmpty()) {
+                am["proguardFiles"] =
+                    ConfigNode.ArrayNode(fa.proguardFiles.map(ConfigNode::StringNode))
+            }
+            fa.signing?.let { s ->
+                am["signing"] =
+                    ConfigNode.ObjectNode(
+                        linkedMapOf(
+                            "storeFile" to ConfigNode.StringNode(s.storeFile),
+                            "keyAlias" to ConfigNode.StringNode(s.keyAlias),
+                            "storePasswordEnv" to
+                                (s.storePasswordEnv?.let(ConfigNode::StringNode)
+                                    ?: ConfigNode.NullNode()),
+                            "keyPasswordEnv" to
+                                (s.keyPasswordEnv?.let(ConfigNode::StringNode)
+                                    ?: ConfigNode.NullNode()),
+                        )
+                    )
+            }
+            fa.signingEnvPrefix?.let { am["signingEnvPrefix"] = ConfigNode.StringNode(it) }
+            m["android"] = ConfigNode.ObjectNode(am)
+        }
+        if (flavor.dependencies.isNotEmpty()) {
+            m["dependencies"] = encodeDepsNode(flavor.dependencies)
+        }
+        if (flavor.config.isNotEmpty()) {
+            m["config"] = encodeConfigMapNode(flavor.config)
+        }
+        return ConfigNode.ObjectNode(m)
+    }
 }
 
 /** Manifest file format detected in a project directory. */
@@ -490,6 +783,9 @@ public object ManifestLoader {
             "testDependencies",
             "overrides",
             "sourceRoots",
+            "defaultFlavor",
+            "config",
+            "flavors",
         )
     private val APP_KEYS = setOf("name", "version", "package")
     private val CROW_KEYS = setOf("version", "kotlin", "jvmTarget", "routes")
@@ -530,6 +826,30 @@ public object ManifestLoader {
     private val REPOSITORY_OBJECT_KEYS = setOf("name", "url")
     private val DEPENDENCY_OBJECT_KEYS = setOf("path", "version", "bom", "excludes")
     private val SOURCE_ROOTS_KEYS = setOf("main", "test")
+    private val FLAVOR_KEYS =
+        setOf(
+            "applicationId",
+            "applicationIdSuffix",
+            "versionNameSuffix",
+            "label",
+            "icon",
+            "roundIcon",
+            "android",
+            "dependencies",
+            "config",
+        )
+    private val FLAVOR_ANDROID_KEYS =
+        setOf(
+            "background",
+            "backgroundDark",
+            "splash",
+            "minSdk",
+            "targetSdk",
+            "permissions",
+            "proguardFiles",
+            "signing",
+            "signingEnvPrefix",
+        )
     private val COMPILE_SDK_STRING_REGEX = Regex("""^(\d+)(?:\.(\d+))?$""")
 
     /**
@@ -553,13 +873,18 @@ public object ManifestLoader {
             "repositories[]" to REPOSITORY_OBJECT_KEYS,
             "dependencies.*" to DEPENDENCY_OBJECT_KEYS,
             "sourceRoots" to SOURCE_ROOTS_KEYS,
+            "flavors.*" to FLAVOR_KEYS,
+            "flavors.*.android" to FLAVOR_ANDROID_KEYS,
         )
 
     /**
      * Loads the manifest from [projectDir], throwing [ManifestValidationException] if both
      * `crow.jsonc` and `crow.toml` exist simultaneously or if neither is found.
      */
-    public fun load(projectDir: File): LoadedManifest {
+    public fun load(
+        projectDir: File,
+        envLookup: (String) -> String? = System::getenv,
+    ): LoadedManifest {
         val jsonc = File(projectDir, JSONC_FILENAME)
         val toml = File(projectDir, TOML_FILENAME)
         if (jsonc.isFile && toml.isFile) {
@@ -581,7 +906,7 @@ public object ManifestLoader {
                         )
                     )
             }
-        return loadFile(file, format)
+        return loadFile(file, format, envLookup)
     }
 
     /**
@@ -607,7 +932,11 @@ public object ManifestLoader {
     }
 
     /** Loads and validates an explicit manifest [file]. */
-    public fun loadFile(file: File, format: ManifestFormat = inferFormat(file)): LoadedManifest {
+    public fun loadFile(
+        file: File,
+        format: ManifestFormat = inferFormat(file),
+        envLookup: (String) -> String? = System::getenv,
+    ): LoadedManifest {
         val text = file.readText()
         val ast =
             when (format) {
@@ -615,7 +944,12 @@ public object ManifestLoader {
                 ManifestFormat.Toml -> TomlParser.parse(text, file.name)
             }
         val manifest = decode(ast)
-        ManifestValidator.validateOrThrow(manifest, ast, projectDir = file.absoluteFile.parentFile)
+        ManifestValidator.validateOrThrow(
+            manifest,
+            ast,
+            projectDir = file.absoluteFile.parentFile,
+            envLookup = envLookup,
+        )
         return LoadedManifest(file = file, format = format, manifest = manifest, rawAst = ast)
     }
 
@@ -624,6 +958,7 @@ public object ManifestLoader {
         source: String,
         format: ManifestFormat,
         fileName: String = format.fileName,
+        envLookup: (String) -> String? = System::getenv,
     ): CrowManifest {
         val ast =
             when (format) {
@@ -631,7 +966,7 @@ public object ManifestLoader {
                 ManifestFormat.Toml -> TomlParser.parse(source, fileName)
             }
         val manifest = decode(ast)
-        ManifestValidator.validateOrThrow(manifest, ast)
+        ManifestValidator.validateOrThrow(manifest, ast, envLookup = envLookup)
         return manifest
     }
 
@@ -1085,8 +1420,131 @@ public object ManifestLoader {
                 test = srcObj?.let { optStrList(it, "test") }.orEmpty(),
             )
 
+        fun decodeConfigMap(
+            parent: ConfigNode.ObjectNode,
+            key: String,
+            pathPrefix: List<String>,
+        ): Map<String, ConfigValue> {
+            val obj = optObj(parent, key) ?: return emptyMap()
+            val out = LinkedHashMap<String, ConfigValue>(obj.entries.size)
+            for ((k, v) in obj.entries) {
+                when (v) {
+                    is ConfigNode.StringNode -> out[k] = ConfigValue.StringValue(v.value)
+                    is ConfigNode.BoolNode -> out[k] = ConfigValue.BoolValue(v.value)
+                    is ConfigNode.IntNode ->
+                        out[k] =
+                            if (v.value in Int.MIN_VALUE..Int.MAX_VALUE) {
+                                ConfigValue.IntValue(v.value.toInt())
+                            } else {
+                                ConfigValue.LongValue(v.value)
+                            }
+                    is ConfigNode.DoubleNode -> out[k] = ConfigValue.DoubleValue(v.value)
+                    else -> {
+                        val msg =
+                            "config entry '$k' must be a string, boolean, integer, or number"
+                        recordError(
+                            "${v.span ?: k}: $msg",
+                            pathPrefix + k,
+                            "invalid_type",
+                            msg,
+                            v.span,
+                        )
+                    }
+                }
+            }
+            return out
+        }
+
         val deps = decodeDeps(root, "dependencies")
         val testDeps = decodeDeps(root, "testDependencies")
+
+        val defaultFlavor = optStr(root, "defaultFlavor")
+        val baseConfig = decodeConfigMap(root, "config", listOf("config"))
+        val flavorsObj = optObj(root, "flavors")
+        val flavors = LinkedHashMap<String, FlavorConfig>()
+        if (flavorsObj != null) {
+            for ((flavorName, rawFlavorNode) in flavorsObj.entries) {
+                val fObj = rawFlavorNode as? ConfigNode.ObjectNode
+                if (fObj == null) {
+                    val msg = "flavor '$flavorName' must be an object/table"
+                    recordError(
+                        "${rawFlavorNode.span ?: flavorName}: $msg",
+                        listOf("flavors", flavorName),
+                        "invalid_type",
+                        msg,
+                        rawFlavorNode.span,
+                    )
+                    continue
+                }
+                checkUnknownKeys(fObj, FLAVOR_KEYS, "flavors.$flavorName")
+                val fAndroidObj =
+                    optObj(fObj, "android")?.also {
+                        checkUnknownKeys(it, FLAVOR_ANDROID_KEYS, "flavors.$flavorName.android")
+                    }
+                val fSplashObj =
+                    fAndroidObj
+                        ?.let { optObj(it, "splash") }
+                        ?.also {
+                            checkUnknownKeys(
+                                it,
+                                ANDROID_SPLASH_KEYS,
+                                "flavors.$flavorName.android.splash",
+                            )
+                        }
+                val fSigningObj =
+                    fAndroidObj
+                        ?.let { optObj(it, "signing") }
+                        ?.also {
+                            checkUnknownKeys(
+                                it,
+                                ANDROID_SIGNING_KEYS,
+                                "flavors.$flavorName.android.signing",
+                            )
+                        }
+                val flavorAndroid =
+                    fAndroidObj?.let { fa ->
+                        FlavorAndroidOverride(
+                            background = optStr(fa, "background"),
+                            backgroundDark = optStr(fa, "backgroundDark"),
+                            splash =
+                                fSplashObj?.let { s ->
+                                    AndroidSplashConfig(
+                                        icon = optStr(s, "icon"),
+                                        iconBackground = optStr(s, "iconBackground"),
+                                    )
+                                },
+                            minSdk = optInt(fa, "minSdk"),
+                            targetSdk = optInt(fa, "targetSdk"),
+                            permissions = optStrList(fa, "permissions") ?: emptyList(),
+                            proguardFiles = optStrList(fa, "proguardFiles") ?: emptyList(),
+                            signing =
+                                fSigningObj?.let { s ->
+                                    AndroidSigningConfig(
+                                        storeFile = optStr(s, "storeFile") ?: "",
+                                        keyAlias = optStr(s, "keyAlias") ?: "",
+                                        storePasswordEnv =
+                                            optStr(s, "storePasswordEnv")
+                                                ?: optStr(s, "passwordEnv"),
+                                        keyPasswordEnv = optStr(s, "keyPasswordEnv"),
+                                    )
+                                },
+                            signingEnvPrefix = optStr(fa, "signingEnvPrefix"),
+                        )
+                    }
+                flavors[flavorName] =
+                    FlavorConfig(
+                        applicationId = optStr(fObj, "applicationId"),
+                        applicationIdSuffix = optStr(fObj, "applicationIdSuffix"),
+                        versionNameSuffix = optStr(fObj, "versionNameSuffix"),
+                        label = optStr(fObj, "label"),
+                        icon = optStr(fObj, "icon"),
+                        roundIcon = optStr(fObj, "roundIcon"),
+                        android = flavorAndroid,
+                        dependencies = decodeDeps(fObj, "dependencies"),
+                        config = decodeConfigMap(fObj, "config", listOf("flavors", flavorName, "config")),
+                    )
+            }
+        }
 
         if (errors.isNotEmpty()) throw ManifestValidationException(errors, issues)
 
@@ -1110,6 +1568,9 @@ public object ManifestLoader {
             testDependencies = testDeps,
             overrides = overrides,
             sourceRoots = sourceRoots,
+            defaultFlavor = defaultFlavor,
+            config = baseConfig,
+            flavors = flavors,
         )
     }
 

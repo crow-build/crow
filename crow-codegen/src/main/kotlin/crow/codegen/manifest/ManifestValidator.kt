@@ -1,6 +1,7 @@
 package crow.codegen.manifest
 
 import crow.codegen.app.CrowBackupResources
+import crow.codegen.app.CrowConfigGenerator
 import crow.codegen.app.CrowSystemManifestContributor
 import crow.codegen.app.CrowThemeResources
 import java.io.File
@@ -57,6 +58,10 @@ public object ManifestValidator {
     private val NAME_REGEX = Regex("""^[A-Za-z][A-Za-z0-9_.-]*$""")
     private val PACKAGE_REGEX = Regex("""^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)+$""")
     private val COORD_KEY_REGEX = Regex("""^[A-Za-z0-9_.-]+(:[A-Za-z0-9_.-]+)?$""")
+    /** Valid product flavor name (`^[a-z][a-zA-Z0-9]*$`). */
+    public val FLAVOR_NAME_REGEX: Regex = Regex("""^[a-z][a-zA-Z0-9]*$""")
+    private val ENV_PREFIX_REGEX = Regex("""^[A-Za-z_][A-Za-z0-9_]*$""")
+    private val RESERVED_FLAVOR_NAMES = setOf("main", "debug", "release", "test", "androidTest", "crow")
     private const val MAX_SYMLINK_HOPS: Int = 40
 
     /**
@@ -84,6 +89,7 @@ public object ManifestValidator {
         manifest: CrowManifest,
         rawAst: ConfigNode.ObjectNode? = null,
         projectDir: File? = null,
+        envLookup: (String) -> String? = System::getenv,
     ): List<ManifestValidationIssue> {
         val issues = ArrayList<ManifestValidationIssue>()
 
@@ -95,6 +101,12 @@ public object ManifestValidator {
                     message = message,
                     span = rawAst?.let { resolveSpan(it, path) },
                 )
+        }
+
+        fun checkEnvRefs(path: List<String>, raw: String) {
+            for (envIssue in ManifestEnvExpander.validate(raw, envLookup)) {
+                add(path, envIssue.code, envIssue.message)
+            }
         }
 
         fun checkNonBlank(path: List<String>, value: String) {
@@ -162,6 +174,7 @@ public object ManifestValidator {
 
         // version
         checkNonBlank(listOf("version"), manifest.version)
+        checkEnvRefs(listOf("version"), manifest.version)
 
         // package
         checkNonBlank(listOf("package"), manifest.packageName)
@@ -190,12 +203,17 @@ public object ManifestValidator {
 
         // android
         val android = manifest.android
+        checkEnvRefs(listOf("android", "applicationId"), android.applicationId)
+        checkEnvRefs(listOf("android", "versionName"), android.versionName)
         checkInRange(listOf("android", "minSdk"), android.minSdk, 21..40)
         checkInRange(listOf("android", "compileSdk"), android.compileSdk, 26..40)
         checkNonNegative(listOf("android", "compileSdkMinor"), android.compileSdkMinor)
         checkInRange(listOf("android", "targetSdk"), android.targetSdk, 26..40)
         checkPositive(listOf("android", "versionCode"), android.versionCode)
-        android.label?.let { checkNonBlank(listOf("android", "label"), it) }
+        android.label?.let {
+            checkNonBlank(listOf("android", "label"), it)
+            checkEnvRefs(listOf("android", "label"), it)
+        }
         checkNonBlank(listOf("android", "theme"), android.theme)
         if (!CrowThemeResources.isColor(android.background)) {
             add(listOf("android", "background"), "invalid_regex", CrowThemeResources.COLOR_ERROR)
@@ -303,12 +321,16 @@ public object ManifestValidator {
             // The release keystore may live outside the project (and should: never commit it), so
             // unlike source and rule paths it isn't confined; signing only reads it.
             checkNonBlank(listOf("android", "signing", "storeFile"), s.storeFile)
+            checkEnvRefs(listOf("android", "signing", "storeFile"), s.storeFile)
             checkNonBlank(listOf("android", "signing", "keyAlias"), s.keyAlias)
+            checkEnvRefs(listOf("android", "signing", "keyAlias"), s.keyAlias)
             s.storePasswordEnv?.let {
                 checkNonBlank(listOf("android", "signing", "storePasswordEnv"), it)
+                checkEnvRefs(listOf("android", "signing", "storePasswordEnv"), it)
             }
             s.keyPasswordEnv?.let {
                 checkNonBlank(listOf("android", "signing", "keyPasswordEnv"), it)
+                checkEnvRefs(listOf("android", "signing", "keyPasswordEnv"), it)
             }
         }
         if (android.targetSdk < android.minSdk) {
@@ -370,8 +392,205 @@ public object ManifestValidator {
         checkProjectPathList(listOf("sourceRoots", "main"), manifest.sourceRoots.main)
         checkProjectPathList(listOf("sourceRoots", "test"), manifest.sourceRoots.test)
 
+        // config (base typed CrowConfig entries)
+        fun validateConfigMap(
+            basePath: List<String>,
+            cfg: Map<String, ConfigValue>,
+            baseTypes: Map<String, ConfigValue>? = null,
+        ) {
+            for ((key, value) in cfg) {
+                val entryPath = basePath + key
+                if (!CrowConfigGenerator.CONFIG_KEY_REGEX.matches(key)) {
+                    add(
+                        entryPath,
+                        "invalid_regex",
+                        "Config key '$key' must be a valid Kotlin identifier ([A-Za-z_][A-Za-z0-9_]*)",
+                    )
+                } else if (key in CrowConfigGenerator.RESERVED_KEYS) {
+                    add(
+                        entryPath,
+                        "forbidden",
+                        "Config key '$key' is reserved by CrowConfig (${CrowConfigGenerator.RESERVED_KEYS.sorted().joinToString()})",
+                    )
+                }
+                if (value is ConfigValue.StringValue) {
+                    checkEnvRefs(entryPath, value.value)
+                }
+                if (value is ConfigValue.DoubleValue && !value.value.isFinite()) {
+                    add(entryPath, "invalid_value", "Config number '$key' must be finite")
+                }
+                if (baseTypes != null) {
+                    val baseVal = baseTypes[key]
+                    if (baseVal != null && !configTypesCompatible(baseVal, value)) {
+                        add(
+                            entryPath,
+                            "config_type_mismatch",
+                            "Flavor config key '$key' has type '${value.kind}', which conflicts with base config type '${baseVal.kind}'",
+                        )
+                    }
+                }
+            }
+        }
+
+        validateConfigMap(listOf("config"), manifest.config)
+
+        // defaultFlavor
+        manifest.defaultFlavor?.let { df ->
+            if (df.isBlank()) {
+                add(listOf("defaultFlavor"), "required", "Must not be blank")
+            } else if (manifest.flavors.isEmpty()) {
+                add(
+                    listOf("defaultFlavor"),
+                    "unknown_flavor",
+                    "defaultFlavor '$df' is set, but no 'flavors' are declared",
+                )
+            } else if (df !in manifest.flavors) {
+                add(
+                    listOf("defaultFlavor"),
+                    "unknown_flavor",
+                    "defaultFlavor '$df' does not match any declared flavor (${manifest.flavors.keys.sorted().joinToString()})",
+                )
+            }
+        }
+
+        // flavors
+        for ((flavorName, flavor) in manifest.flavors) {
+            val fPath = listOf("flavors", flavorName)
+            if (!FLAVOR_NAME_REGEX.matches(flavorName)) {
+                add(
+                    fPath,
+                    "invalid_regex",
+                    "Flavor name '$flavorName' must start with a lowercase letter and contain only ASCII letters and digits ([a-z][a-zA-Z0-9]*)",
+                )
+            } else if (flavorName in RESERVED_FLAVOR_NAMES) {
+                add(
+                    fPath,
+                    "forbidden",
+                    "Flavor name '$flavorName' is reserved (${RESERVED_FLAVOR_NAMES.sorted().joinToString()})",
+                )
+            }
+            if (flavor.applicationId != null && flavor.applicationIdSuffix != null) {
+                add(
+                    fPath + "applicationIdSuffix",
+                    "forbidden",
+                    "Flavor '$flavorName' cannot set both 'applicationId' and 'applicationIdSuffix'",
+                )
+            }
+            flavor.applicationId?.let { appId ->
+                checkNonBlank(fPath + "applicationId", appId)
+                checkEnvRefs(fPath + "applicationId", appId)
+            }
+            flavor.applicationIdSuffix?.let { suffix ->
+                checkNonBlank(fPath + "applicationIdSuffix", suffix)
+                checkEnvRefs(fPath + "applicationIdSuffix", suffix)
+            }
+            flavor.versionNameSuffix?.let { suffix ->
+                checkNonBlank(fPath + "versionNameSuffix", suffix)
+                checkEnvRefs(fPath + "versionNameSuffix", suffix)
+            }
+            flavor.label?.let { lbl ->
+                checkNonBlank(fPath + "label", lbl)
+                checkEnvRefs(fPath + "label", lbl)
+            }
+            flavor.icon?.let {
+                checkNonBlank(fPath + "icon", it)
+                checkEnvRefs(fPath + "icon", it)
+            }
+            flavor.roundIcon?.let {
+                checkNonBlank(fPath + "roundIcon", it)
+                checkEnvRefs(fPath + "roundIcon", it)
+            }
+            flavor.android?.let { fa ->
+                val faPath = fPath + "android"
+                fa.minSdk?.let { checkInRange(faPath + "minSdk", it, 21..40) }
+                fa.targetSdk?.let { checkInRange(faPath + "targetSdk", it, 26..40) }
+                val effectiveMin = fa.minSdk ?: android.minSdk
+                val effectiveTarget = fa.targetSdk ?: android.targetSdk
+                if (effectiveTarget < effectiveMin) {
+                    add(faPath + "targetSdk", "sdk_order", "targetSdk must be >= minSdk")
+                }
+                if (android.compileSdk < effectiveMin) {
+                    add(faPath + "minSdk", "sdk_order", "compileSdk must be >= minSdk")
+                }
+                fa.background?.let { bg ->
+                    checkEnvRefs(faPath + "background", bg)
+                    if (!ManifestEnvExpander.containsEnvRef(bg) && !CrowThemeResources.isColor(bg)) {
+                        add(faPath + "background", "invalid_regex", CrowThemeResources.COLOR_ERROR)
+                    }
+                }
+                fa.backgroundDark?.let { bgDark ->
+                    checkEnvRefs(faPath + "backgroundDark", bgDark)
+                    if (!ManifestEnvExpander.containsEnvRef(bgDark) && !CrowThemeResources.isColor(bgDark)) {
+                        add(faPath + "backgroundDark", "invalid_regex", CrowThemeResources.COLOR_ERROR)
+                    }
+                }
+                fa.splash?.let { splash ->
+                    if (android.theme != CrowThemeResources.THEME) {
+                        add(
+                            faPath + "splash",
+                            "forbidden",
+                            CrowThemeResources.CUSTOM_THEME_WITH_SPLASH_ERROR,
+                        )
+                    }
+                    splash.icon?.let { icon ->
+                        if (!CrowThemeResources.isIconRef(icon)) {
+                            add(faPath + "splash" + "icon", "invalid_regex", CrowThemeResources.ICON_REF_ERROR)
+                        }
+                    }
+                    splash.iconBackground?.let { iconBg ->
+                        if (!CrowThemeResources.isColor(iconBg)) {
+                            add(
+                                faPath + "splash" + "iconBackground",
+                                "invalid_regex",
+                                CrowThemeResources.COLOR_ERROR,
+                            )
+                        }
+                    }
+                }
+                checkNonBlankList(faPath + "permissions", fa.permissions)
+                checkProjectPathList(faPath + "proguardFiles", fa.proguardFiles)
+                fa.signing?.let { s ->
+                    checkNonBlank(faPath + "signing" + "storeFile", s.storeFile)
+                    checkEnvRefs(faPath + "signing" + "storeFile", s.storeFile)
+                    checkNonBlank(faPath + "signing" + "keyAlias", s.keyAlias)
+                    checkEnvRefs(faPath + "signing" + "keyAlias", s.keyAlias)
+                    s.storePasswordEnv?.let {
+                        checkNonBlank(faPath + "signing" + "storePasswordEnv", it)
+                        checkEnvRefs(faPath + "signing" + "storePasswordEnv", it)
+                    }
+                    s.keyPasswordEnv?.let {
+                        checkNonBlank(faPath + "signing" + "keyPasswordEnv", it)
+                        checkEnvRefs(faPath + "signing" + "keyPasswordEnv", it)
+                    }
+                }
+                fa.signingEnvPrefix?.let { prefix ->
+                    checkNonBlank(faPath + "signingEnvPrefix", prefix)
+                    checkRegex(
+                        faPath + "signingEnvPrefix",
+                        prefix,
+                        ENV_PREFIX_REGEX,
+                        "signingEnvPrefix must match [A-Za-z_][A-Za-z0-9_]* (e.g. CROW_RELEASE_PRO)",
+                    )
+                }
+            }
+            validateDependencyMapAt(
+                fPath + "dependencies",
+                flavor.dependencies,
+                ::add,
+                ::checkNonBlank,
+                ::checkRegex,
+                ::checkNonBlankList,
+            )
+            validateConfigMap(fPath + "config", flavor.config, baseTypes = manifest.config)
+        }
+
         return issues
     }
+
+    private fun configTypesCompatible(base: ConfigValue, override: ConfigValue): Boolean =
+        base::class == override::class ||
+            (base is ConfigValue.IntValue && override is ConfigValue.LongValue) ||
+            (base is ConfigValue.LongValue && override is ConfigValue.IntValue)
 
     /**
      * Validates [manifest] and throws [ManifestValidationException] with formatted errors on
@@ -383,8 +602,9 @@ public object ManifestValidator {
         manifest: CrowManifest,
         rawAst: ConfigNode.ObjectNode? = null,
         projectDir: File? = null,
+        envLookup: (String) -> String? = System::getenv,
     ): CrowManifest {
-        val issues = validate(manifest, rawAst, projectDir)
+        val issues = validate(manifest, rawAst, projectDir, envLookup)
         if (issues.isNotEmpty()) {
             throw ManifestValidationException(
                 errors = issues.map(ManifestValidationIssue::format),
@@ -487,8 +707,26 @@ public object ManifestValidator {
         checkRegex: (List<String>, String, Regex, String) -> Unit,
         checkNonBlankList: (List<String>, List<String>) -> Unit,
     ) {
+        validateDependencyMapAt(
+            listOf(fieldName),
+            deps,
+            add,
+            checkNonBlank,
+            checkRegex,
+            checkNonBlankList,
+        )
+    }
+
+    private fun validateDependencyMapAt(
+        basePath: List<String>,
+        deps: Map<String, DependencySpec>,
+        add: (List<String>, String, String) -> Unit,
+        checkNonBlank: (List<String>, String) -> Unit,
+        checkRegex: (List<String>, String, Regex, String) -> Unit,
+        checkNonBlankList: (List<String>, List<String>) -> Unit,
+    ) {
         for ((key, spec) in deps) {
-            val keyPath = listOf(fieldName, key)
+            val keyPath = basePath + key
             checkNonBlank(keyPath, key)
             checkRegex(
                 keyPath,
