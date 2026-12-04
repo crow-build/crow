@@ -1,9 +1,9 @@
 ---
 title: "Compiler diagnostics"
-description: "Every Crow K2 compiler diagnostic code (CR1001–CR1005, CR2001–CR2007): what triggers it, why it exists, and how to fix it."
+description: "Every Crow K2 compiler diagnostic code (CR1001–CR1005, CR2001–CR2007, CR3001–CR3005): what triggers it, why it exists, and how to fix it."
 ---
 
-Look up every compile-time error emitted by the Crow K2 compiler plugin, why the check exists, and how to fix the code. Reactivity checks (`CR1001`–`CR1005`) guard Crow's run-once UI model; dependency injection checks (`CR2001`–`CR2007`) validate `crow-inject` graphs before your app ever runs.
+Look up every compile-time error and warning emitted by the Crow K2 compiler plugin, why the check exists, and how to fix the code. Reactivity checks (`CR1001`–`CR1005`) guard Crow's run-once UI model; dependency injection checks (`CR2001`–`CR2007`) validate `crow-inject` graphs before your app ever runs; correctness warnings (`CR3001`–`CR3005`) flag common Crow pitfalls without failing compilation.
 
 For the mental model behind reactivity checks, see [The compiler and its diagnostics](/docs/concepts/compiler). For wiring DI graphs, see [Dependency injection](/docs/app/dependency-injection).
 
@@ -418,6 +418,50 @@ Fix by declaring `@AppGraph` on an `interface`:
 import crow.inject.AppGraph // hide
 @AppGraph interface RootGraph
 ```
+
+## Correctness warnings (`CR3001`–`CR3005`)
+
+These diagnostics are emitted as compiler **warnings** so they surface in `crow build`, `crow lint`, `crow lsp`, and `crow mcp` without breaking compilation. Suppress intentionally with `@Suppress("CR3001")` (or the full diagnostic name).
+
+### CR3001
+
+**Reactive read inside a `for` loop or `.forEach` in `@Ui`.**
+
+- **What triggers it:** Reading a signal, derived value, or live `@Ui` parameter inside a Kotlin `for` loop iterator or `.forEach`/`.forEachIndexed` call inside a `@Ui` body.
+- **Why it exists:** A `@Ui` function runs once at mount, so iterating over reactive state with `for` or `.forEach` freezes the mounted children and never adds or removes items when the signal updates.
+- **How to fix it:** Use `For(...)` or `LazyColumn` for dynamic lists, or wrap an intentional mount-time snapshot in `untrack { ... }`.
+
+### CR3002
+
+**Context lookup inside an event or callback handler.**
+
+- **What triggers it:** Calling `router()`, `windowInsets()`, `appContext()`, `processHost()`, `hapticFeedback()`, `focusController()`, `layoutDirection()`, or reading `Local*.current` (`Context.current`) inside a non-`@Ui` event handler lambda (such as `onClick = { ... }`) nested in a `@Ui` function.
+- **Why it exists:** Event handlers run after mount when no UI owner is active, so context lookups either throw or fall back to defaults.
+- **How to fix it:** Capture the context value once in the enclosing `@Ui` body (for example `val r = router()`) and use that captured reference inside the handler.
+
+### CR3003
+
+**Signal written inside a reactive derivation.**
+
+- **What triggers it:** Writing to a signal (`.value = ...`, delegated assignment, `.set(...)`, or `.update { ... }`) inside `val x by { ... }` or `derived { ... }`.
+- **Why it exists:** Derivations are pure tracked computations; mutating signals inside them throws `ReactiveWriteInOwnedScopeException` at runtime or creates hidden feedback loops.
+- **How to fix it:** Keep derivations pure and move state writes into event handlers, `action { ... }`, or an `effect`'s `run` block.
+
+### CR3004
+
+**`createGraph(...)` called inside a `@Ui` function.**
+
+- **What triggers it:** Calling `crow.inject.createGraph(...)` inside a `@Ui` function or `@Ui` lambda.
+- **Why it exists:** Activity recreation re-runs `@Ui fun App()`, which would rebuild the entire `@AppGraph` and drop process-scoped state.
+- **How to fix it:** Create the graph in a `@CrowApplication` function (or a test host) and pass it into your root `@Ui` function as an `@Once` parameter.
+
+### CR3005
+
+**Unowned `postDelayed(...)` or listener/subscription registered in `@Ui`.**
+
+- **What triggers it:** Calling `postDelayed(...)`, `addListener(...)`, `add*Listener(...)`, `registerReceiver(...)`, `registerCallback(...)`, `registerListener(...)`, `registerNetworkCallback(...)`, `registerContentObserver(...)`, or `subscribe(...)` inside a `@Ui` function that has no `onCleanup` or `currentCoroutineScope()` call.
+- **Why it exists:** Unowned timers and listeners outlive the mounted component, leak references, and can fire into a disposed UI.
+- **How to fix it:** Cancel or unregister the timer/listener in `onCleanup { ... }`, or run delayed work on `currentCoroutineScope()`.
 
 ## Next
 
