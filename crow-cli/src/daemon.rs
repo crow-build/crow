@@ -250,6 +250,19 @@ pub(crate) fn stop_daemon_locked(crow_home: &Path) -> Result<StopOutcome, Daemon
                 log_path.display()
             )));
         }
+        Err(ProtocolError::HandshakeRejected(msg)) if discovery::is_pid_alive(info.pid) => {
+            let log_path = discovery::daemon_log_path(crow_home);
+            return Err(DaemonError::Protocol(ProtocolError::HandshakeRejected(
+                format!(
+                    "{msg} (crow-daemon pid {} is alive; leaving socket intact; check {})",
+                    info.pid,
+                    log_path.display()
+                ),
+            )));
+        }
+        Err(e @ ProtocolError::InvalidFrame(_)) if discovery::is_pid_alive(info.pid) => {
+            return Err(DaemonError::Protocol(e));
+        }
         Err(e) => {
             cleanup_stale_files(crow_home, Some(&info));
             return Ok(StopOutcome::AlreadyStopped {
@@ -564,7 +577,13 @@ where
 
     if restarted && daemon_is_outdated(crow_home, json_path) {
         if let Ok(StopOutcome::Stopped { pid }) = stop_daemon_locked(crow_home) {
-            wait_for_pid_exit(pid, Duration::from_secs(5));
+            if !wait_for_pid_exit(pid, Duration::from_secs(5)) {
+                let log_path = discovery::daemon_log_path(crow_home);
+                return Err(DaemonError::StartupTimeout(format!(
+                    "outdated crow-daemon (pid {pid}) did not exit within 5s; check {}",
+                    log_path.display()
+                )));
+            }
         }
     }
 
@@ -602,13 +621,14 @@ where
                         cleanup_stale_files(crow_home, Some(&info));
                     }
                     Err(ProtocolError::HandshakeRejected(msg)) => {
-                        if msg.contains("protocol version mismatch") {
-                            let _ = stop_daemon_locked(crow_home);
-                            wait_for_pid_exit(info.pid, Duration::from_secs(3));
-                        }
                         if discovery::is_pid_alive(info.pid) {
+                            let log_path = discovery::daemon_log_path(crow_home);
                             return Err(DaemonError::Protocol(ProtocolError::HandshakeRejected(
-                                msg,
+                                format!(
+                                    "{msg} (crow-daemon pid {} is alive; leaving socket intact; check {})",
+                                    info.pid,
+                                    log_path.display()
+                                ),
                             )));
                         }
                         cleanup_stale_files(crow_home, Some(&info));

@@ -46,6 +46,7 @@ public object CrowDaemonMain {
 
         var sawTcp = false
         var sawIdleMinutes = false
+        var sawCrowHome = false
         var sawHost = false
         var sawPort = false
         var sawProject = false
@@ -61,11 +62,12 @@ public object CrowDaemonMain {
         }
 
         fun parseIdleMinutes(raw: String): Long {
+            val maxMinutes = Long.MAX_VALUE / 60_000L
             val v =
                 raw.toLongOrNull()
-                    ?: throw CliUsageException("Invalid --idle-minutes '$raw' (expected >= 1)")
-            if (v < 1L) {
-                throw CliUsageException("Invalid --idle-minutes '$raw' (expected >= 1)")
+                    ?: throw CliUsageException("Invalid --idle-minutes '$raw' (expected 1..$maxMinutes)")
+            if (v < 1L || v > maxMinutes) {
+                throw CliUsageException("Invalid --idle-minutes '$raw' (expected 1..$maxMinutes)")
             }
             return v * 60_000L
         }
@@ -100,6 +102,7 @@ public object CrowDaemonMain {
                 }
                 "--crow-home" -> {
                     crowHome = File(requireNonEmpty("--crow-home", args.getOrNull(++i)))
+                    sawCrowHome = true
                 }
                 "--idle-minutes" -> {
                     idleTimeoutMs =
@@ -111,6 +114,7 @@ public object CrowDaemonMain {
                         tok.startsWith("--crow-home=") -> {
                             crowHome =
                                 File(requireNonEmpty("--crow-home", tok.substringAfter("=")))
+                            sawCrowHome = true
                         }
                         tok.startsWith("--idle-minutes=") -> {
                             idleTimeoutMs =
@@ -158,15 +162,17 @@ public object CrowDaemonMain {
                 }
             }
             Mode.LSP -> {
-                if (sawHost || sawPort || sawTcp || sawIdleMinutes) {
+                if (sawHost || sawPort || sawTcp || sawIdleMinutes || sawCrowHome) {
                     throw CliUsageException(
-                        "--host, --port, --tcp, and --idle-minutes are not valid with --lsp"
+                        "--host, --port, --tcp, --idle-minutes, and --crow-home are not valid with --lsp"
                     )
                 }
             }
             Mode.MCP -> {
-                if (sawTcp || sawIdleMinutes) {
-                    throw CliUsageException("--tcp and --idle-minutes are not valid with --mcp")
+                if (sawTcp || sawIdleMinutes || sawCrowHome) {
+                    throw CliUsageException(
+                        "--tcp, --idle-minutes, and --crow-home are not valid with --mcp"
+                    )
                 }
                 host =
                     try {

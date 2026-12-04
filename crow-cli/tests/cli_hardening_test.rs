@@ -311,9 +311,9 @@ fn daemon_sessions_lists_and_stops_dev_sessions() {
         .build();
     fs::write(discovery::daemon_json_path(&dir), doc.to_json_string()).unwrap();
 
-    // Expect 4 connections: probe(ping) + live/sessions, probe(ping) + live/stop.
+    // Expect 2 connections: live/sessions and live/stop (no redundant ping when live PID exists).
     let server = thread::spawn(move || {
-        for expected in ["daemon/ping", "live/sessions", "daemon/ping", "live/stop"] {
+        for expected in ["live/sessions", "live/stop"] {
             let (mut conn, _) = listener.accept().unwrap();
             let _ = protocol::read_frame(&mut conn).unwrap();
             protocol::write_frame(
@@ -598,5 +598,65 @@ srv.close()
 
     // Cleanly stop the restarted fake daemon before removing temp dir.
     let _ = run_cli(&["daemon", "stop"]);
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn handshake_rejected_leaves_live_daemon_discovery_files_intact() {
+    let dir = temp_dir("handshake-reject");
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    let json_path = discovery::daemon_json_path(&dir);
+    let doc = JsonObjectBuilder::new()
+        .int_field("protocolVersion", i64::from(PROTOCOL_VERSION))
+        .str_field("transport", "tcp")
+        .str_field("endpoint", addr.to_string())
+        .str_field("token", &"f".repeat(64))
+        .int_field("pid", i64::from(std::process::id()))
+        .build();
+    fs::write(&json_path, doc.to_json_string()).unwrap();
+
+    let server = thread::spawn(move || {
+        for _ in 0..3 {
+            let (mut conn, _) = listener.accept().unwrap();
+            let _ = protocol::read_frame(&mut conn).unwrap();
+            let mut payload = Vec::new();
+            payload.extend_from_slice(&0u32.to_be_bytes());
+            payload.extend_from_slice(b"protocol version mismatch");
+            protocol::write_frame(
+                &mut conn,
+                &Frame {
+                    channel_kind: CHANNEL_HELLO,
+                    stream_id: 0,
+                    payload,
+                },
+            )
+            .unwrap();
+        }
+    });
+
+    // stop_daemon must return Err(Protocol(HandshakeRejected)) and NOT unlink daemon.json
+    let stop_res = daemon::stop_daemon(&dir);
+    assert!(
+        stop_res.is_err(),
+        "stop_daemon must fail on HandshakeRejected while PID is alive, got: {stop_res:?}"
+    );
+    assert!(
+        json_path.is_file(),
+        "stop_daemon must NOT unlink daemon.json of a live daemon on HandshakeRejected"
+    );
+
+    // ensure_daemon_running must also fail cleanly without unlinking daemon.json
+    let ensure_res = daemon::ensure_daemon_running(&dir);
+    assert!(
+        ensure_res.is_err(),
+        "ensure_daemon_running must fail on HandshakeRejected while PID is alive"
+    );
+    assert!(
+        json_path.is_file(),
+        "ensure_daemon_running must NOT unlink daemon.json of a live daemon on HandshakeRejected"
+    );
+
+    server.join().unwrap();
     let _ = fs::remove_dir_all(&dir);
 }

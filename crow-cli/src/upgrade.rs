@@ -181,6 +181,16 @@ impl Curl {
 
 /// Runs the upgrade. `log` receives one line per step (shown on stderr by the caller).
 pub fn run(requested: Option<&str>, crow_home: &Path, log: &mut dyn FnMut(&str)) -> Result<Outcome, CliError> {
+    run_for_channel(requested, crow_home, None, log)
+}
+
+/// Runs the upgrade with an optional explicit channel override (from `+stable` / `+preview`).
+pub fn run_for_channel(
+    requested: Option<&str>,
+    crow_home: &Path,
+    channel_override: Option<discovery::Channel>,
+    log: &mut dyn FnMut(&str),
+) -> Result<Outcome, CliError> {
     check_self(crow_home)?;
     let override_base = env::var("CROW_RELEASE_BASE_URL").ok().filter(|v| !v.trim().is_empty());
     let curl = Curl { allow_file: override_base.as_deref().is_some_and(|b| b.starts_with("file://")) };
@@ -191,9 +201,14 @@ pub fn run(requested: Option<&str>, crow_home: &Path, log: &mut dyn FnMut(&str))
                 .with_help("crow upgrade <version>"))
         }
         None => {
-            let allow_rc =
-                version_key(CROW_VERSION).map_or(false, |k| k.3 != u64::MAX)
-                    || discovery::is_preview_home(crow_home);
+            let allow_rc = match channel_override {
+                Some(discovery::Channel::Preview) => true,
+                Some(discovery::Channel::Stable) => false,
+                None => {
+                    version_key(CROW_VERSION).map_or(false, |k| k.3 != u64::MAX)
+                        || discovery::is_preview_home(crow_home)
+                }
+            };
             match pick_upgrade_for_channel(&curl.release_tags()?, CROW_VERSION, allow_rc) {
                 Some(newer) => newer,
                 None => return Ok(Outcome::AlreadyCurrent { version: CROW_VERSION.to_string() }),
@@ -270,7 +285,13 @@ fn stage_and_swap(
     let _lock = DaemonLock::acquire(&discovery::daemon_spawn_lock_path(crow_home), Duration::from_secs(30))
         .map_err(|e| CliError::new("lock_failed", format!("Couldn't lock the daemon: {e}")))?;
     if let Ok(StopOutcome::Stopped { pid }) = daemon::stop_daemon_locked(crow_home) {
-        daemon::wait_for_pid_exit(pid, Duration::from_secs(10));
+        if !daemon::wait_for_pid_exit(pid, Duration::from_secs(10)) {
+            return Err(CliError::new(
+                "daemon_still_running",
+                format!("crow-daemon (pid {pid}) did not exit within 10s; aborting JAR swap"),
+            )
+            .with_help("Stop crow-daemon first and retry `crow upgrade`."));
+        }
         log("Stopped crow-daemon");
     }
     swap(crow_home, stage, &["lib", "skills", "bin/crow"])

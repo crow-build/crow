@@ -69,14 +69,14 @@ fn plus_preview_and_plus_stable_delegate_to_isolated_channel_homes() {
 
     fs::write(
         &stable_bin,
-        "#!/bin/sh\nprintf 'STABLE home=%s args=%s\\n' \"$CROW_HOME\" \"$*\"\n",
+        "#!/bin/sh\nprintf 'STABLE home=%s chan=%s args=%s\\n' \"$CROW_HOME\" \"$CROW_CHANNEL\" \"$*\"\n",
     )
     .unwrap();
     fs::set_permissions(&stable_bin, fs::Permissions::from_mode(0o755)).unwrap();
 
     fs::write(
         &preview_bin,
-        "#!/bin/sh\nprintf 'PREVIEW home=%s args=%s\\n' \"$CROW_HOME\" \"$*\"\nexit 7\n",
+        "#!/bin/sh\nprintf 'PREVIEW home=%s chan=%s args=%s\\n' \"$CROW_HOME\" \"$CROW_CHANNEL\" \"$*\"\nexit 7\n",
     )
     .unwrap();
     fs::set_permissions(&preview_bin, fs::Permissions::from_mode(0o755)).unwrap();
@@ -85,6 +85,7 @@ fn plus_preview_and_plus_stable_delegate_to_isolated_channel_homes() {
         .args(["+preview", "build", "--release"])
         .env("HOME", &home)
         .env("CROW_HOME", home.join(".crow"))
+        .env("CROW_CHANNEL", "stable")
         .env_remove("CROW_PREVIEW_HOME")
         .env_remove("CROW_STABLE_HOME")
         .output()
@@ -93,13 +94,18 @@ fn plus_preview_and_plus_stable_delegate_to_isolated_channel_homes() {
     let expected_preview_home = home.join(".crow-preview");
     assert_eq!(
         String::from_utf8_lossy(&out_preview.stdout).trim(),
-        format!("PREVIEW home={} args=build --release", expected_preview_home.display())
+        format!(
+            "PREVIEW home={} chan=preview args=build --release",
+            expected_preview_home.display()
+        )
     );
 
+    // Even when CROW_CHANNEL=preview is set in the caller env, +stable must override it to stable.
     let out_stable = Command::new(env!("CARGO_BIN_EXE_crow"))
         .args(["+stable", "doctor"])
         .env("HOME", &home)
         .env("CROW_HOME", &expected_preview_home)
+        .env("CROW_CHANNEL", "preview")
         .env_remove("CROW_PREVIEW_HOME")
         .env_remove("CROW_STABLE_HOME")
         .output()
@@ -107,7 +113,7 @@ fn plus_preview_and_plus_stable_delegate_to_isolated_channel_homes() {
     assert!(out_stable.status.success());
     assert_eq!(
         String::from_utf8_lossy(&out_stable.stdout).trim(),
-        format!("STABLE home={} args=doctor", home.join(".crow").display())
+        format!("STABLE home={} chan=stable args=doctor", home.join(".crow").display())
     );
 
     let _ = fs::remove_dir_all(&home);

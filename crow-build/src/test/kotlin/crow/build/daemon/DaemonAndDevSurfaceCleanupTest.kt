@@ -1241,4 +1241,175 @@ class DaemonAndDevSurfaceCleanupTest {
             dir.deleteRecursively()
         }
     }
+
+    @Test
+    fun lspHandlesIntMaxCharDidChangeFourQuoteRawStringAndDaemonMainValidationEdges() {
+        // CrowDaemonMain overflow & --crow-home rejection in --lsp/--mcp modes
+        assertFailsWith<crow.daemon.CrowDaemonMain.CliUsageException> {
+            crow.daemon.CrowDaemonMain.parseArgs(arrayOf("--idle-minutes", "999999999999999"))
+        }
+        assertFailsWith<crow.daemon.CrowDaemonMain.CliUsageException> {
+            crow.daemon.CrowDaemonMain.parseArgs(arrayOf("--lsp", "--crow-home", "/tmp/x"))
+        }
+        assertFailsWith<crow.daemon.CrowDaemonMain.CliUsageException> {
+            crow.daemon.CrowDaemonMain.parseArgs(arrayOf("--mcp", "--crow-home=/tmp/x"))
+        }
+
+        val dir = Files.createTempDirectory("crow-lsp-edges-").toFile()
+        try {
+            File(dir, "crow.jsonc")
+                .writeText("""{ "name": "edges", "package": "com.example.edges", "targets": ["android"] }""")
+            val srcDir = File(dir, "src/main/kotlin/com/example/edges").apply { mkdirs() }
+            val ktFile =
+                File(srcDir, "RawQuote.kt").apply {
+                    writeText(
+                        "package com.example.edges\n" +
+                            "val s = \"\"\"hello \"world\"\"\"\" // keep\n"
+                    )
+                }
+            val uri = ktFile.canonicalFile.toPath().toUri().toString()
+            val wsUri = dir.canonicalFile.toPath().toUri().toString()
+            val input =
+                ByteArrayOutputStream()
+                    .apply {
+                        write(
+                            lspFrame(
+                                obj(
+                                    "id" to ConfigNode.IntNode(1),
+                                    "jsonrpc" to ConfigNode.StringNode("2.0"),
+                                    "method" to ConfigNode.StringNode("initialize"),
+                                    "params" to obj("rootUri" to ConfigNode.StringNode(wsUri)),
+                                )
+                            )
+                        )
+                        write(
+                            lspFrame(
+                                obj(
+                                    "jsonrpc" to ConfigNode.StringNode("2.0"),
+                                    "method" to ConfigNode.StringNode("textDocument/didOpen"),
+                                    "params" to
+                                        obj(
+                                            "textDocument" to
+                                                obj(
+                                                    "uri" to ConfigNode.StringNode(uri),
+                                                    "version" to ConfigNode.IntNode(1),
+                                                    "text" to ConfigNode.StringNode(ktFile.readText()),
+                                                )
+                                        ),
+                                )
+                            )
+                        )
+                        // CR1001 codeAction on 4-quote raw string must keep `// keep` outside `{ ... }`
+                        write(
+                            lspFrame(
+                                obj(
+                                    "id" to ConfigNode.IntNode(2),
+                                    "jsonrpc" to ConfigNode.StringNode("2.0"),
+                                    "method" to ConfigNode.StringNode("textDocument/codeAction"),
+                                    "params" to
+                                        obj(
+                                            "textDocument" to obj("uri" to ConfigNode.StringNode(uri)),
+                                            "range" to
+                                                obj(
+                                                    "start" to obj("line" to ConfigNode.IntNode(1), "character" to ConfigNode.IntNode(0)),
+                                                    "end" to obj("line" to ConfigNode.IntNode(1), "character" to ConfigNode.IntNode(10)),
+                                                ),
+                                            "context" to
+                                                obj(
+                                                    "diagnostics" to
+                                                        ConfigNode.ArrayNode(
+                                                            listOf(
+                                                                obj(
+                                                                    "code" to ConfigNode.StringNode("CR1001"),
+                                                                    "message" to ConfigNode.StringNode("CR1001: signal read"),
+                                                                    "range" to
+                                                                        obj(
+                                                                            "start" to obj("line" to ConfigNode.IntNode(1), "character" to ConfigNode.IntNode(0)),
+                                                                            "end" to obj("line" to ConfigNode.IntNode(1), "character" to ConfigNode.IntNode(10)),
+                                                                        ),
+                                                                )
+                                                            )
+                                                        )
+                                                ),
+                                        ),
+                                )
+                            )
+                        )
+                        // Incremental didChange with character = Int.MAX_VALUE on line 1 must not overflow Int
+                        write(
+                            lspFrame(
+                                obj(
+                                    "jsonrpc" to ConfigNode.StringNode("2.0"),
+                                    "method" to ConfigNode.StringNode("textDocument/didChange"),
+                                    "params" to
+                                        obj(
+                                            "textDocument" to obj("uri" to ConfigNode.StringNode(uri), "version" to ConfigNode.IntNode(2)),
+                                            "contentChanges" to
+                                                ConfigNode.ArrayNode(
+                                                    listOf(
+                                                        obj(
+                                                            "range" to
+                                                                obj(
+                                                                    "start" to obj("line" to ConfigNode.IntNode(1), "character" to ConfigNode.IntNode(0)),
+                                                                    "end" to obj("line" to ConfigNode.IntNode(1), "character" to ConfigNode.IntNode(Int.MAX_VALUE.toLong())),
+                                                                ),
+                                                            "text" to ConfigNode.StringNode("val edited = 42"),
+                                                        )
+                                                    )
+                                                ),
+                                        ),
+                                )
+                            )
+                        )
+                        // Hover on `edited` confirms the Int.MAX_VALUE line-end edit was actually applied
+                        write(
+                            lspFrame(
+                                obj(
+                                    "id" to ConfigNode.IntNode(3),
+                                    "jsonrpc" to ConfigNode.StringNode("2.0"),
+                                    "method" to ConfigNode.StringNode("textDocument/hover"),
+                                    "params" to
+                                        obj(
+                                            "textDocument" to obj("uri" to ConfigNode.StringNode(uri)),
+                                            "position" to obj("line" to ConfigNode.IntNode(1), "character" to ConfigNode.IntNode(5)),
+                                        ),
+                                )
+                            )
+                        )
+                        write(
+                            lspFrame(
+                                obj(
+                                    "id" to ConfigNode.IntNode(4),
+                                    "jsonrpc" to ConfigNode.StringNode("2.0"),
+                                    "method" to ConfigNode.StringNode("shutdown"),
+                                )
+                            )
+                        )
+                        write(
+                            lspFrame(
+                                obj(
+                                    "jsonrpc" to ConfigNode.StringNode("2.0"),
+                                    "method" to ConfigNode.StringNode("exit"),
+                                )
+                            )
+                        )
+                    }
+                    .toByteArray()
+
+            val out = ByteArrayOutputStream()
+            CrowLspServer(defaultWorkspaceDir = dir, asyncDiagnostics = false).use { server ->
+                assertEquals(0, server.serve(ByteArrayInputStream(input), out))
+            }
+            val messages = parseLspFrames(out.toByteArray())
+            val codeActionResp =
+                messages.first { (it.entries["id"] as? ConfigNode.IntNode)?.value == 2L }
+            val resultJson = codeActionResp.toCanonicalJson()
+            assertTrue(
+                resultJson.contains("""by { \"\"\"hello \"world\"\"\"\" } // keep"""),
+                "Expected CR1001 quick-fix to keep `// keep` outside braces on 4-quote raw string, got: $resultJson",
+            )
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
 }

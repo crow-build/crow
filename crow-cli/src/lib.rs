@@ -88,6 +88,7 @@ where
     Err: Write,
 {
     let mut crow_home_override: Option<std::path::PathBuf> = None;
+    let mut channel_override: Option<discovery::Channel> = None;
     let effective_args: &[S] = if let Some(first) = raw_args.first() {
         let rest = &raw_args[1..];
         match discovery::parse_channel_selector(first.as_ref()) {
@@ -131,11 +132,13 @@ where
                     .map_or(false, |(cur, target)| cur == target);
                 if same_binary {
                     crow_home_override = Some(channel_home);
+                    channel_override = Some(channel);
                     rest
                 } else {
                     return delegate_to_channel_binary(
                         &bin,
                         &channel_home,
+                        channel,
                         rest,
                         inherit_stdio,
                         out,
@@ -165,7 +168,7 @@ where
     );
     let crow_home = crow_home_override.unwrap_or_else(discovery::resolve_crow_home);
     let cwd = env::current_dir().unwrap_or_else(|_| std::path::PathBuf::from("."));
-    execute_with_caps(parsed, &crow_home, &cwd, &caps, out, err)
+    execute_with_caps_and_channel(parsed, &crow_home, channel_override, &cwd, &caps, out, err)
 }
 
 fn prescan_channel_hints<S: AsRef<str>>(args: &[S]) -> (bool, bool) {
@@ -188,6 +191,7 @@ fn prescan_channel_hints<S: AsRef<str>>(args: &[S]) -> (bool, bool) {
 fn delegate_to_channel_binary<S, Out, Err>(
     bin: &Path,
     channel_home: &Path,
+    channel: discovery::Channel,
     rest: &[S],
     inherit_stdio: bool,
     out: &mut Out,
@@ -203,6 +207,7 @@ where
         cmd.arg(arg.as_ref());
     }
     cmd.env("CROW_HOME", channel_home);
+    cmd.env("CROW_CHANNEL", channel.as_str());
 
     if inherit_stdio {
         match cmd.status() {
@@ -271,6 +276,22 @@ where
     Out: Write,
     Err: Write,
 {
+    execute_with_caps_and_channel(parsed, crow_home, None, cwd, caps, out, err)
+}
+
+fn execute_with_caps_and_channel<Out, Err>(
+    parsed: ParsedInvocation,
+    crow_home: &Path,
+    channel_override: Option<discovery::Channel>,
+    cwd: &Path,
+    caps: &TermCaps,
+    out: &mut Out,
+    err: &mut Err,
+) -> i32
+where
+    Out: Write,
+    Err: Write,
+{
     let globals = parsed.globals;
     match parsed.command {
         Command::QuickStart => {
@@ -325,7 +346,7 @@ where
                     let _ = writeln!(err, "  {} {line}", Style::new(profile).ok_glyph());
                 }
             };
-            match upgrade::run(version.as_deref(), crow_home, &mut log) {
+            match upgrade::run_for_channel(version.as_deref(), crow_home, channel_override, &mut log) {
                 Ok(outcome) => {
                     let (payload, text) = match outcome {
                         upgrade::Outcome::Upgraded { from, to } => (
@@ -964,7 +985,13 @@ where
             }
         }
         DaemonCommand::Sessions { stop, port, json } => {
-            if matches!(daemon::probe_status(crow_home), DaemonStatus::Stopped { .. }) {
+            let live_pid = discovery::read_daemon_info(&discovery::daemon_json_path(crow_home))
+                .ok()
+                .flatten()
+                .filter(|info| discovery::is_pid_alive(info.pid));
+            if live_pid.is_none()
+                && matches!(daemon::probe_status(crow_home), DaemonStatus::Stopped { .. })
+            {
                 if json {
                     let payload = if stop {
                         JsonObjectBuilder::new()

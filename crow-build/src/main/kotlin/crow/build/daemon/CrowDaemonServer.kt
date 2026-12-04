@@ -2741,7 +2741,9 @@ public class CrowDaemonServer(private val config: CrowDaemonConfig = CrowDaemonC
         val port = requirePortParam(params, 19876)
         val jsonClient = boolParam(params, "json") == true
         val filtered =
-            params.entries.filterKeys { it != "host" && it != "port" && it != "projectDir" }
+            params.entries.filterKeys {
+                it != "host" && it != "port" && it != "projectDir" && it != "json"
+            }
         val payloadJson = ConfigNode.ObjectNode(filtered).toCanonicalJson()
         val replyJson = DevAgentClient.act(host, port, payloadJson)
         val parsedNode = parseDevAgentJson(replyJson)

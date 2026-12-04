@@ -1335,18 +1335,26 @@ public class CrowLspServer(
         }
         if (bestParam != null) return bestParam
 
-        // 2. Catch-all routes (`*rest`) last, preferring the longest matching prefix.
+        // 2. Catch-all routes (`*rest`) last, preferring longest prefix then most static segments.
         var bestCatchAll: RouteDef? = null
         var bestPrefixLen = -1
+        var bestCatchAllStatic = -1
         for ((pattern, def) in routes) {
             val patSegs = pattern.split('/').filter { it.isNotEmpty() }
             if (patSegs.lastOrNull()?.startsWith("*") == true && reqSegs.size >= patSegs.size - 1) {
                 val prefix = patSegs.dropLast(1)
                 val prefixMatch =
                     prefix.zip(reqSegs).all { (p, r) -> p.startsWith(":") || p == r }
-                if (prefixMatch && prefix.size > bestPrefixLen) {
-                    bestPrefixLen = prefix.size
-                    bestCatchAll = def
+                if (prefixMatch) {
+                    val staticCount = prefix.count { !it.startsWith(":") }
+                    if (
+                        prefix.size > bestPrefixLen ||
+                            (prefix.size == bestPrefixLen && staticCount > bestCatchAllStatic)
+                    ) {
+                        bestPrefixLen = prefix.size
+                        bestCatchAllStatic = staticCount
+                        bestCatchAll = def
+                    }
                 }
             }
         }
@@ -1538,6 +1546,7 @@ public class CrowLspServer(
             when {
                 inRawString -> {
                     if (c == '"' && i + 2 < raw.length && raw[i + 1] == '"' && raw[i + 2] == '"') {
+                        while (i + 3 < raw.length && raw[i + 3] == '"') i++
                         inRawString = false
                         i += 3
                         continue
@@ -1669,7 +1678,7 @@ public class CrowLspServer(
         while (lineEnd < text.length && text[lineEnd] != '\n' && text[lineEnd] != '\r') {
             lineEnd++
         }
-        return (idx + targetChar).coerceAtMost(lineEnd)
+        return idx + targetChar.coerceAtMost(lineEnd - idx)
     }
 
     private fun isValidRpcId(node: ConfigNode?): Boolean =

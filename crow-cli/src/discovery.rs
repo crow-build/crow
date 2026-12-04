@@ -141,15 +141,19 @@ pub fn channel_binary_path(channel_home: &Path) -> PathBuf {
     channel_home.join("bin").join(bin)
 }
 
-/// Returns `true` when `crow_home` belongs to the side-by-side preview channel
-/// (`~/.crow-preview` or `CROW_CHANNEL=preview`).
+/// Returns `true` when `crow_home` belongs to the side-by-side preview channel.
+/// An explicit `CROW_CHANNEL` (`preview` / `stable`) wins; otherwise `~/.crow-preview` counts as preview.
 pub fn is_preview_home(crow_home: &Path) -> bool {
-    if crow_home.file_name().and_then(|n| n.to_str()) == Some(".crow-preview") {
-        return true;
+    if let Ok(val) = env::var("CROW_CHANNEL") {
+        let trimmed = val.trim();
+        if trimmed.eq_ignore_ascii_case("preview") {
+            return true;
+        }
+        if trimmed.eq_ignore_ascii_case("stable") {
+            return false;
+        }
     }
-    env::var("CROW_CHANNEL")
-        .ok()
-        .map_or(false, |v| v.trim().eq_ignore_ascii_case("preview"))
+    crow_home.file_name().and_then(|n| n.to_str()) == Some(".crow-preview")
 }
 
 /// Resolves the Crow home directory (`CROW_HOME` override, else `~/.crow`).

@@ -282,6 +282,7 @@ write_preview_launcher() {
     cat > "$launcher_tmp" <<EOF
 #!/bin/sh
 # Launcher for the side-by-side Crow preview channel (CROW_CHANNEL=preview).
+export CROW_CHANNEL='preview'
 export CROW_HOME='${escaped_root}'
 exec '${escaped_bin}' "\$@"
 EOF
