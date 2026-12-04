@@ -296,6 +296,12 @@ class StreamingChunkingPropertyTest {
 
                         ten continuation
                     """.trimIndent(),
+                "nested-list-same-marker-loose-continuation" to
+                    "- item 1\n  - nested\n\n  continuation of item 1",
+                "nested-list-same-marker-heading-inside-item" to
+                    "- item 1\n  - nested\n  # heading inside item 1",
+                "nested-list-blank-before-nested-and-continuation" to
+                    "- item 1\n\n  - nested\n\n  continuation",
                 "multiline-link-ref-interrupts" to
                     """
                     See [a], [b], [c].
@@ -379,6 +385,9 @@ class StreamingChunkingPropertyTest {
                 "`".repeat(5_000) + "unclosed",
                 "$$\n" + "{".repeat(5_000) + "x" + "}".repeat(5_000) + "\n$$",
                 "$$\n" + "\\frac{".repeat(2_000) + "1" + "}{2}".repeat(2_000) + "\n$$",
+                "*".repeat(30_000) + "a" + "*".repeat(30_000),
+                "[" + "*".repeat(30_000) + "https://a.b" + "*".repeat(30_000) + "](https://c.d)",
+                "![" + "*".repeat(30_000) + "alt" + "*".repeat(30_000) + "](https://example.com/i.png)",
                 "```mermaid\npie title Overflow\n  \"Huge\" : " + "9".repeat(310) + "\n```",
                 "```mermaid\nflowchart LR\n  " +
                     (0 until 500).joinToString(" & ") { "A$it" } +

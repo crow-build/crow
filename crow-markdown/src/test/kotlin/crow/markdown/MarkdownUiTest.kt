@@ -657,27 +657,80 @@ class MarkdownUiTest {
         headless(widthDp = 411, heightDp = 891) {
             StreamingMarkdown(state = state, modifier = Modifier.fillMaxWidth().padding(12.dp))
         }.use { app ->
-            // Start with tight list
+            // Start with tight list and measure vertical separation between Alpha and Beta
             state.append("- Alpha\n- Beta")
             app.settle()
-            assertNotNull(app.findOrNull("Alpha"))
-            assertNotNull(app.findOrNull("Beta"))
+            val tightAlpha = app.find("Alpha")
+            val tightBeta = app.find("Beta")
+            val tightDeltaY = tightBeta.top - tightAlpha.top
+            assertTrue(tightDeltaY > 0, "Expected Beta below Alpha while tight")
 
-            // Turn into loose list mid-stream
+            // Turn into loose list mid-stream and verify gap actually grew
             state.append("\n\n- Gamma\n\n")
             app.settle()
+            val looseAlpha = app.find("Alpha")
+            val looseBeta = app.find("Beta")
+            val looseDeltaY = looseBeta.top - looseAlpha.top
             assertNotNull(app.findOrNull("Gamma"))
+            assertTrue(
+                looseDeltaY > tightDeltaY,
+                "Expected loose list spacing ($looseDeltaY) > tight list spacing ($tightDeltaY)",
+            )
 
-            // Stream a <details open> block — should auto-expand while user hasn't toggled it
-            state.append("<details open>\n<summary>Auto Open</summary>\n\nExpanded Body\n</details>")
+            // Stream a <details> block by prefix append (no reset) and verify user collapse persists
+            state.append("<details open>\n<summary>Stream Details</summary>\n\nStream Body")
+            app.settle()
+            assertNotNull(app.findOrNull("Stream Body"))
+            app.tap("Stream Details")
+            app.settle()
+            assertNull(app.findOrNull("Stream Body"))
+            state.append("\nMore stream body\n</details>")
             state.finish()
             app.settle()
-            assertNotNull(app.findOrNull("Expanded Body"))
+            assertNull(app.findOrNull("Stream Body"), "User collapse must persist across subsequent appends")
+        }
 
-            // User taps to collapse -> stays collapsed
+        // Direct single-mount test of DetailsBlockView's live openByDefault sync:
+        // false -> true -> false -> true (model wins while user hasn't interacted),
+        // then user tap -> false -> true (user wins after interaction).
+        val detailsBlock =
+            signal(
+                MarkdownBlock.DetailsBlock(
+                    summary = listOf(MarkdownInline.Text("Auto Open")),
+                    children = listOf(MarkdownBlock.Paragraph(listOf(MarkdownInline.Text("Expanded Body")))),
+                    openByDefault = false,
+                )
+            )
+        headless(widthDp = 411, heightDp = 400) {
+            MarkdownBlockView(block = detailsBlock.value)
+        }.use { app ->
+            assertNull(app.findOrNull("Expanded Body"), "Initially closed")
+
+            // Model false -> true
+            detailsBlock.value = detailsBlock.peek().copy(openByDefault = true)
+            app.settle()
+            assertNotNull(app.findOrNull("Expanded Body"), "Model false -> true must auto-expand")
+
+            // Model true -> false (proves first model sync did not set userInteracted)
+            detailsBlock.value = detailsBlock.peek().copy(openByDefault = false)
+            app.settle()
+            assertNull(app.findOrNull("Expanded Body"), "Model true -> false must auto-collapse")
+
+            // Model false -> true again
+            detailsBlock.value = detailsBlock.peek().copy(openByDefault = true)
+            app.settle()
+            assertNotNull(app.findOrNull("Expanded Body"), "Second model false -> true must auto-expand")
+
+            // User taps to collapse -> subsequent model updates must not override user choice
             app.tap("Auto Open")
             app.settle()
-            assertNull(app.findOrNull("Expanded Body"))
+            assertNull(app.findOrNull("Expanded Body"), "User tap must collapse")
+
+            detailsBlock.value = detailsBlock.peek().copy(openByDefault = false)
+            app.settle()
+            detailsBlock.value = detailsBlock.peek().copy(openByDefault = true)
+            app.settle()
+            assertNull(app.findOrNull("Expanded Body"), "User collapse must override subsequent model openByDefault")
         }
     }
 

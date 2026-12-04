@@ -411,7 +411,7 @@ internal class InlineParser(
             innerTokens.add(tokens[k])
         }
         tokens.subList(bracketPos, tokens.size).clear()
-        val innerInlines = mergeAdjacentText(processEmphasis(innerTokens))
+        val innerInlines = clampInlineDepth(mergeAdjacentText(processEmphasis(innerTokens)), 0)
 
         val node: MarkdownInline =
             if (opener.isImage) {
@@ -467,28 +467,45 @@ internal class InlineParser(
         return out
     }
 
-    private fun containsLink(node: MarkdownInline): Boolean =
-        when (node) {
-            is MarkdownInline.Link -> true
-            is MarkdownInline.Emphasis -> node.children.any(::containsLink)
-            is MarkdownInline.Strong -> node.children.any(::containsLink)
-            is MarkdownInline.Strikethrough -> node.children.any(::containsLink)
-            else -> false
+    private fun containsLink(node: MarkdownInline): Boolean {
+        val stack = ArrayDeque<MarkdownInline>()
+        stack.addLast(node)
+        while (stack.isNotEmpty()) {
+            when (val cur = stack.removeLast()) {
+                is MarkdownInline.Link -> return true
+                is MarkdownInline.Emphasis ->
+                    for (i in cur.children.lastIndex downTo 0) stack.addLast(cur.children[i])
+                is MarkdownInline.Strong ->
+                    for (i in cur.children.lastIndex downTo 0) stack.addLast(cur.children[i])
+                is MarkdownInline.Strikethrough ->
+                    for (i in cur.children.lastIndex downTo 0) stack.addLast(cur.children[i])
+                else -> Unit
+            }
         }
+        return false
+    }
 
     private fun appendInlineAlt(node: MarkdownInline, out: StringBuilder) {
-        when (node) {
-            is MarkdownInline.Text -> out.append(node.literal)
-            is MarkdownInline.CodeSpan -> out.append(node.code)
-            is MarkdownInline.Emphasis -> node.children.forEach { appendInlineAlt(it, out) }
-            is MarkdownInline.Strong -> node.children.forEach { appendInlineAlt(it, out) }
-            is MarkdownInline.Strikethrough -> node.children.forEach { appendInlineAlt(it, out) }
-            is MarkdownInline.Link -> node.children.forEach { appendInlineAlt(it, out) }
-            is MarkdownInline.Image -> out.append(node.alt)
-            is MarkdownInline.InlineMath -> out.append(node.ast.toPlainText())
-            is MarkdownInline.Citation -> out.append('[').append(node.displayLabel).append(']')
-            MarkdownInline.SoftBreak -> out.append(' ')
-            MarkdownInline.HardBreak -> out.append('\n')
+        val stack = ArrayDeque<MarkdownInline>()
+        stack.addLast(node)
+        while (stack.isNotEmpty()) {
+            when (val cur = stack.removeLast()) {
+                is MarkdownInline.Text -> out.append(cur.literal)
+                is MarkdownInline.CodeSpan -> out.append(cur.code)
+                is MarkdownInline.Emphasis ->
+                    for (i in cur.children.lastIndex downTo 0) stack.addLast(cur.children[i])
+                is MarkdownInline.Strong ->
+                    for (i in cur.children.lastIndex downTo 0) stack.addLast(cur.children[i])
+                is MarkdownInline.Strikethrough ->
+                    for (i in cur.children.lastIndex downTo 0) stack.addLast(cur.children[i])
+                is MarkdownInline.Link ->
+                    for (i in cur.children.lastIndex downTo 0) stack.addLast(cur.children[i])
+                is MarkdownInline.Image -> out.append(cur.alt)
+                is MarkdownInline.InlineMath -> out.append(cur.ast.toPlainText())
+                is MarkdownInline.Citation -> out.append('[').append(cur.displayLabel).append(']')
+                MarkdownInline.SoftBreak -> out.append(' ')
+                MarkdownInline.HardBreak -> out.append('\n')
+            }
         }
     }
 
@@ -776,14 +793,17 @@ internal class InlineParser(
         while (end < n && !input[end].isWhitespace() && input[end] != '<') end++
         // Trim trailing punctuation per GFM §6.9
         while (end > start && input[end - 1] in "?!.,:*_~'\"") end--
-        while (end > start && input[end - 1] == ')') {
+        if (end > start && input[end - 1] == ')') {
             var openP = 0
             var closeP = 0
             for (k in start until end) {
                 if (input[k] == '(') openP++
                 else if (input[k] == ')') closeP++
             }
-            if (closeP > openP) end-- else break
+            while (end > start && input[end - 1] == ')' && closeP > openP) {
+                end--
+                closeP--
+            }
         }
         val raw = input.substring(start, end)
         val hostPart =

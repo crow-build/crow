@@ -559,25 +559,29 @@ public class IncrementalMarkdownParser(
                     if (BlockParser.isBlankLine(line)) {
                         state = TopState.ListBlockBlank
                     } else {
-                        val lm = BlockParser.matchListMarker(line, interruptingParagraph = false)
                         val cur = listMarker
-                        if (lm != null && cur != null) {
-                            if (BlockParser.markersMatch(cur, lm)) {
-                                // Update current item's contentIndent for varying-width sibling markers (P0-3)
-                                listMarker = lm
-                            } else if (BlockParser.leadingColumns(line) < cur.contentIndent) {
+                        // Match BlockParser.parseList precedence: lines indented to >= cur.contentIndent
+                        // continue the current list item (including nested lists with the same marker)
+                        // and must NOT overwrite the outer item's listMarker.
+                        val continuesItem = cur != null && BlockParser.leadingColumns(line) >= cur.contentIndent
+                        if (!continuesItem) {
+                            val lm = BlockParser.matchListMarker(line, interruptingParagraph = false)
+                            if (lm != null && cur != null) {
+                                if (BlockParser.markersMatch(cur, lm)) {
+                                    // Update current item's contentIndent for varying-width sibling markers (P0-3)
+                                    listMarker = lm
+                                } else {
+                                    safeOffset = lineStart
+                                    state = TopState.Idle
+                                    listMarker = null
+                                    continue
+                                }
+                            } else if (isDefinitiveTopLevelInterrupt(line)) {
                                 safeOffset = lineStart
                                 state = TopState.Idle
                                 listMarker = null
                                 continue
                             }
-                        } else if (BlockParser.leadingColumns(line) < (cur?.contentIndent ?: 2) &&
-                            isDefinitiveTopLevelInterrupt(line)
-                        ) {
-                            safeOffset = lineStart
-                            state = TopState.Idle
-                            listMarker = null
-                            continue
                         }
                     }
                 }
@@ -587,18 +591,20 @@ public class IncrementalMarkdownParser(
                         // Stay waiting for next non-blank line
                     } else {
                         val cur = listMarker
-                        val lm = BlockParser.matchListMarker(line, interruptingParagraph = false)
                         val continuesItem = cur != null && BlockParser.leadingColumns(line) >= cur.contentIndent
-                        if (lm != null && cur != null && BlockParser.markersMatch(cur, lm)) {
-                            listMarker = lm
-                            state = TopState.ListBlock
-                        } else if (continuesItem) {
+                        if (continuesItem) {
                             state = TopState.ListBlock
                         } else {
-                            safeOffset = lineStart
-                            state = TopState.Idle
-                            listMarker = null
-                            continue
+                            val lm = BlockParser.matchListMarker(line, interruptingParagraph = false)
+                            if (lm != null && cur != null && BlockParser.markersMatch(cur, lm)) {
+                                listMarker = lm
+                                state = TopState.ListBlock
+                            } else {
+                                safeOffset = lineStart
+                                state = TopState.Idle
+                                listMarker = null
+                                continue
+                            }
                         }
                     }
                 }

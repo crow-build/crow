@@ -124,10 +124,17 @@ public class StreamingMarkdownState(
 
     /** Clears all parsed state and restarts with optional [initial] content. */
     public fun reset(initial: String = "", finished: Boolean = false) {
+        detailsOverrides.clear()
         parser.reset(initial)
         if (finished) parser.finish()
         publishParserState(forceCommitted = true)
     }
+
+    /**
+     * Preserves user-toggled `<details>` open/closed state across tail -> committed block
+     * transitions (same block ID moving between the tail `For` and committed `For`).
+     */
+    internal val detailsOverrides: MutableMap<Long, Boolean> = HashMap()
 
     /** Extracts clean plain text for the current document (for "Copy as plain text"). */
     public fun toPlainText(): String = parser.toDocument().toPlainText()
