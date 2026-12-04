@@ -11,19 +11,22 @@ Install the bridge at the root of your window with `installAgentBridge`. Install
 
 ```kotlin
 import crow.agent.bridge.AgentPolicy
+import crow.agent.bridge.AgentStepRecord // hide
 import crow.agent.bridge.installAgentBridge
-import crow.ui.Modifier
-import crow.ui.semantics
+import crow.runtime.Ui
+
+private suspend fun askUserInSheet(prompt: String): Boolean = prompt.isNotEmpty() // hide
+private val auditLog = mutableListOf<AgentStepRecord>() // hide
 
 @Ui fun AppRoot() {
     val bridge = installAgentBridge(
         AgentPolicy(
             allow = { request ->
-                if (request.confirm == null) true
-                else askUserInSheet(request.confirm!!)
+                val confirm = request.confirm
+                if (confirm == null) true else askUserInSheet(confirm)
             },
             onStep = { record ->
-                auditLog.append(record)
+                auditLog += record
             },
         )
     )
@@ -59,6 +62,16 @@ Place syntax narrows any segment (`"Notifications > Weekly digest"`, `"kind:dial
 In `crow-ui-test`, verify your screens with `assertAgentReady()` and drive them with `agent()`:
 
 ```kotlin
+import crow.agent.bridge.AgentAction // hide
+import crow.agent.bridge.AgentStep // hide
+import crow.material3.MaterialTheme // hide
+import crow.runtime.Ui // hide
+import crow.ui.test.agent // hide
+import crow.ui.test.assertAgentReady // hide
+import crow.ui.test.headless // hide
+import kotlin.test.Test // hide
+import kotlin.test.assertTrue // hide
+@Ui private fun SettingsScreen() {} // hide
 @Test fun settingsAreAgentReady() = headless {
     MaterialTheme { SettingsScreen() }
 }.use { app ->

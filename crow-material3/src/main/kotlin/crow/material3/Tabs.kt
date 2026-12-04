@@ -685,7 +685,7 @@ private fun FixedTabRow(
 
 /**
  * A single Material 3 tab (Compose's `Tab`), built over headless [ToggleBase] with role
- * [LNode.ROLE_TAB] so accessibility services announce it as *selected* rather than *checked*.
+ * [Role.Tab] so accessibility services announce it as *selected* rather than *checked*.
  *
  * Supports text-only (48 dp), icon-only (48 dp), or stacked icon + text (64 dp). Inside a
  * [PrimaryTabRow] or [SecondaryTabRow], takes equal width (`Modifier.weight(1f)`) and defaults to
