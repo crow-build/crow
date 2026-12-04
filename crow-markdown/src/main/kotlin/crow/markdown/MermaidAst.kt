@@ -145,6 +145,9 @@ public sealed interface MermaidDiagram {
  * elements yet (for example while a fenced Mermaid block is mid-stream).
  */
 public object MermaidParser {
+    private const val MAX_NODES: Int = 256
+    private const val MAX_EDGES: Int = 1024
+
     private val FLOW_HEADER_RE = Regex("""^(?:flowchart|graph)\s+(TD|TB|LR|BT|RL)\b.*$""", RegexOption.IGNORE_CASE)
     private val FLOW_HEADER_BARE_RE = Regex("""^(?:flowchart|graph)\s*$""", RegexOption.IGNORE_CASE)
     private val SEQ_PARTICIPANT_RE = Regex("""^(?:participant|actor)\s+([A-Za-z0-9_-]+)(?:\s+as\s+(.+))?$""")
@@ -221,20 +224,28 @@ public object MermaidParser {
             }
             val statements = rawLine.split(';').map { it.trim() }.filter { it.isNotEmpty() }
             for (stmt in statements) {
-                val parsedChain = parseFlowChain(stmt)
+                val parsedChain = parseFlowChain(stmt, MAX_EDGES - edges.size)
+                if (parsedChain == null && findFlowEdges(stmt).isNotEmpty()) {
+                    // Edge cap exceeded — fall back to source view safely.
+                    return null
+                }
                 if (parsedChain != null && parsedChain.edges.isNotEmpty()) {
                     for (nodeToken in parsedChain.nodeTokens) {
                         registerNode(nodeToken)
+                        if (nodes.size > MAX_NODES) return null
                     }
                     for (e in parsedChain.edges) {
                         val fromNode = registerNode(e.from)
                         val toNode = registerNode(e.to)
+                        if (nodes.size > MAX_NODES) return null
                         if (fromNode != null && toNode != null) {
                             edges.add(e.copy(from = fromNode.id, to = toNode.id))
+                            if (edges.size > MAX_EDGES) return null
                         }
                     }
                 } else {
                     registerNode(stmt)
+                    if (nodes.size > MAX_NODES) return null
                 }
             }
         }
@@ -255,7 +266,7 @@ public object MermaidParser {
         val label: String?,
     )
 
-    private fun parseFlowChain(stmt: String): FlowChain? {
+    private fun parseFlowChain(stmt: String, remainingEdgeBudget: Int): FlowChain? {
         val matches = findFlowEdges(stmt)
         if (matches.isEmpty()) return null
         val nodeTokens = ArrayList<String>()
@@ -268,16 +279,21 @@ public object MermaidParser {
         nodeTokens.add(stmt.substring(prevEnd).trim())
         if (nodeTokens.any { it.isEmpty() }) return null
         for (i in matches.indices) {
-            val fromTok = nodeTokens[i]
-            val toTok = nodeTokens[i + 1]
+            val fromParts = nodeTokens[i].split('&')
+            val toParts = nodeTokens[i + 1].split('&')
             val m = matches[i]
-            // Support `&` fan-out / fan-in like `A & B --> C`.
-            for (f in fromTok.split('&')) {
-                for (t in toTok.split('&')) {
-                    val ft = f.trim()
+            // Guard against quadratic `&` fan-out DoS before allocating edges.
+            if (fromParts.size.toLong() * toParts.size.toLong() > remainingEdgeBudget - edges.size) {
+                return null
+            }
+            for (f in fromParts) {
+                val ft = f.trim()
+                if (ft.isEmpty()) continue
+                for (t in toParts) {
                     val tt = t.trim()
-                    if (ft.isNotEmpty() && tt.isNotEmpty()) {
+                    if (tt.isNotEmpty()) {
                         edges.add(FlowEdge(ft, tt, m.label, m.style, m.hasArrow))
+                        if (edges.size > remainingEdgeBudget) return null
                     }
                 }
             }
@@ -327,17 +343,16 @@ public object MermaidParser {
     }
 
     private fun matchFlowEdgeAt(stmt: String, start: Int): EdgeMatch? {
-        val rem = stmt.substring(start)
         // Dotted: -.-> or -.- or -. label .->
-        if (rem.startsWith("-.->")) {
+        if (stmt.regionMatches(start, "-.->", 0, 4)) {
             val (label, after) = readPipeLabel(stmt, start + 4)
             return EdgeMatch(start, after, FlowEdgeStyle.Dotted, hasArrow = true, label = label)
         }
-        if (rem.startsWith("-.-")) {
+        if (stmt.regionMatches(start, "-.-", 0, 3)) {
             val (label, after) = readPipeLabel(stmt, start + 3)
             return EdgeMatch(start, after, FlowEdgeStyle.Dotted, hasArrow = false, label = label)
         }
-        if (rem.startsWith("-. ")) {
+        if (stmt.regionMatches(start, "-. ", 0, 3)) {
             val close = stmt.indexOf(" .->", start + 3)
             if (close > start + 3) {
                 return EdgeMatch(
@@ -350,16 +365,16 @@ public object MermaidParser {
             }
         }
         // Thick: ==> or ===
-        if (rem.startsWith("==>")) {
+        if (stmt.regionMatches(start, "==>", 0, 3)) {
             val (label, after) = readPipeLabel(stmt, start + 3)
             return EdgeMatch(start, after, FlowEdgeStyle.Thick, hasArrow = true, label = label)
         }
-        if (rem.startsWith("===")) {
+        if (stmt.regionMatches(start, "===", 0, 3)) {
             val (label, after) = readPipeLabel(stmt, start + 3)
             return EdgeMatch(start, after, FlowEdgeStyle.Thick, hasArrow = false, label = label)
         }
         // Solid with inline label: -- label -->
-        if (rem.startsWith("-- ")) {
+        if (stmt.regionMatches(start, "-- ", 0, 3)) {
             val close = stmt.indexOf(" -->", start + 3)
             if (close > start + 3) {
                 return EdgeMatch(
@@ -372,11 +387,11 @@ public object MermaidParser {
             }
         }
         // Solid: --> or ---
-        if (rem.startsWith("-->")) {
+        if (stmt.regionMatches(start, "-->", 0, 3)) {
             val (label, after) = readPipeLabel(stmt, start + 3)
             return EdgeMatch(start, after, FlowEdgeStyle.Solid, hasArrow = true, label = label)
         }
-        if (rem.startsWith("---")) {
+        if (stmt.regionMatches(start, "---", 0, 3)) {
             val (label, after) = readPipeLabel(stmt, start + 3)
             return EdgeMatch(start, after, FlowEdgeStyle.Solid, hasArrow = false, label = label)
         }
@@ -462,9 +477,11 @@ public object MermaidParser {
                         else -> SequenceArrow.SolidArrow
                     }
                 messages.add(SequenceMessage(from, to, text, arrow))
+                if (participants.size > MAX_NODES || messages.size > MAX_EDGES) return null
             }
         }
         if (participants.isEmpty() && messages.isEmpty()) return null
+        if (participants.size > MAX_NODES) return null
         return MermaidDiagram.SequenceDiagram(participants.values.toList(), messages)
     }
 
@@ -495,9 +512,10 @@ public object MermaidParser {
                 ensureState(from)
                 ensureState(to)
                 transitions.add(StateTransition(from, to, label))
+                if (states.size > MAX_NODES || transitions.size > MAX_EDGES) return null
             }
         }
-        if (states.isEmpty()) return null
+        if (states.isEmpty() || states.size > MAX_NODES) return null
         return MermaidDiagram.StateDiagram(states.values.toList(), transitions)
     }
 
@@ -517,12 +535,15 @@ public object MermaidParser {
             if (m != null) {
                 val label = m.groupValues[1]
                 val value = m.groupValues[2].toDoubleOrNull()
-                if (value != null && value > 0.0) {
+                if (value != null && value.isFinite() && value > 0.0) {
                     slices.add(PieSlice(label, value))
+                    if (slices.size > MAX_NODES) return null
                 }
             }
         }
         if (slices.isEmpty()) return null
+        val total = slices.sumOf { it.value }
+        if (!total.isFinite() || total <= 0.0) return null
         return MermaidDiagram.PieChart(title, slices)
     }
 }

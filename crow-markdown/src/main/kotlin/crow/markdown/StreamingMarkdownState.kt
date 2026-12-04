@@ -14,6 +14,9 @@ import crow.signals.flush
  * only re-parse and update the active open tail block(s). Finished blocks in [committedBlocks]
  * retain stable [MarkdownBlockEntry.id]s and immutable [MarkdownBlock] instances, avoiding node
  * recreation or re-measurement at 100+ tokens/sec.
+ *
+ * [rawText] and [document] are lazily derived from a lightweight revision counter so hot streaming
+ * loops never allocate full-document strings or snapshots unless an observer actually reads them.
  */
 public class StreamingMarkdownState(
     initial: String = "",
@@ -32,10 +35,8 @@ public class StreamingMarkdownState(
         externalSignal<List<MarkdownBlockEntry>>(emptyList(), Equality.Referential)
     private val tailSignal =
         externalSignal<List<MarkdownBlockEntry>>(emptyList(), Equality.Structural)
-    private val rawTextSignal = externalSignal("", Equality.Structural)
     private val streamingSignal = externalSignal(!finished, Equality.Structural)
-    private val documentSignal =
-        externalSignal<MarkdownDocument>(MarkdownDocument.Empty, Equality.Referential)
+    private val versionSignal = externalSignal(0, Equality.Structural)
 
     init {
         if (initial.isNotEmpty()) {
@@ -57,7 +58,7 @@ public class StreamingMarkdownState(
 
     /** Combined ordered view of [committedBlocks] + [tailBlocks] with stable entry IDs. Tracked. */
     public val blocks: Read<List<MarkdownBlockEntry>> =
-        derived {
+        derived(lazy = true) {
             val committed = committedSignal.value
             val tail = tailSignal.value
             if (tail.isEmpty()) {
@@ -70,13 +71,19 @@ public class StreamingMarkdownState(
             }
         }
 
-    /** Full [MarkdownDocument] snapshot kept in sync with incremental updates. Tracked. */
-    public val document: Read<MarkdownDocument>
-        get() = documentSignal
+    /** Full [MarkdownDocument] snapshot, lazily materialized on demand. Tracked. */
+    public val document: Read<MarkdownDocument> =
+        derived(lazy = true, equality = Equality.Referential) {
+            versionSignal.value
+            parser.toDocument()
+        }
 
-    /** Accumulated raw Markdown text received so far. Tracked. */
-    public val rawText: Read<String>
-        get() = rawTextSignal
+    /** Accumulated raw Markdown text received so far, lazily materialized on demand. Tracked. */
+    public val rawText: Read<String> =
+        derived(lazy = true, equality = Equality.Structural) {
+            versionSignal.value
+            parser.rawText
+        }
 
     /** `true` while the stream is still open (`false` after [finish]). Tracked. */
     public val isStreaming: Read<Boolean>
@@ -93,15 +100,16 @@ public class StreamingMarkdownState(
     /**
      * Synchronizes state with full [text].
      *
-     * When [text] extends the current [rawText] by an appended suffix (the standard pattern when
-     * observing a reactive LLM message signal), this automatically takes the incremental [append]
-     * fast path without re-parsing committed blocks.
+     * When [text] extends the current buffer by an appended suffix (the standard pattern when
+     * observing a reactive LLM message signal), this compares directly against the parser's buffer
+     * without allocating a `String` copy and takes the incremental [append] fast path — even if
+     * [finish] was previously called.
      */
     public fun setText(text: String) {
-        val current = parser.rawText
-        if (text == current) return
-        if (text.length > current.length && text.startsWith(current)) {
-            append(text.substring(current.length))
+        val currentLen = parser.rawLength
+        if (text.length == currentLen && parser.matchesRawPrefix(text)) return
+        if (text.length > currentLen && parser.matchesRawPrefix(text)) {
+            append(text.substring(currentLen))
         } else {
             reset(text)
         }
@@ -122,25 +130,22 @@ public class StreamingMarkdownState(
     }
 
     /** Extracts clean plain text for the current document (for "Copy as plain text"). */
-    public fun toPlainText(): String = documentSignal.peek().toPlainText()
+    public fun toPlainText(): String = parser.toDocument().toPlainText()
 
     /** Serializes the current document as canonical Markdown (for "Copy as Markdown"). */
-    public fun toMarkdown(): String = documentSignal.peek().toMarkdown()
+    public fun toMarkdown(): String = parser.toDocument().toMarkdown()
 
     private fun publishParserState(forceCommitted: Boolean) {
         val nextCommitted = parser.committedBlocks
         val nextTail = parser.tailBlocks
-        val nextRaw = parser.rawText
         val nextStreaming = !parser.isFinished
-        val nextDoc = parser.toDocument()
         flush {
             if (forceCommitted || committedSignal.peek() !== nextCommitted) {
                 committedSignal.value = nextCommitted
             }
             tailSignal.value = nextTail
-            rawTextSignal.value = nextRaw
             streamingSignal.value = nextStreaming
-            documentSignal.value = nextDoc
+            versionSignal.value = versionSignal.peek() + 1
         }
     }
 }

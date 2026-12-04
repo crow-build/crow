@@ -12,6 +12,8 @@ internal class InlineParser(
     private sealed interface Token {
         data class Node(val inline: MarkdownInline) : Token
 
+        class TextBuf(val sb: StringBuilder) : Token
+
         class Delim(
             val char: Char,
             var count: Int,
@@ -32,16 +34,26 @@ internal class InlineParser(
         if (input.isEmpty()) return emptyList()
         val tokens = ArrayList<Token>()
         val brackets = ArrayList<Int>() // indices into tokens of Bracket markers
+        val missingBacktickLens = HashSet<Int>(4)
         var i = 0
         val n = input.length
 
         fun appendText(s: String) {
             if (s.isEmpty()) return
             val last = tokens.lastOrNull()
-            if (last is Token.Node && last.inline is MarkdownInline.Text) {
-                tokens[tokens.lastIndex] = Token.Node(MarkdownInline.Text(last.inline.literal + s))
+            if (last is Token.TextBuf) {
+                last.sb.append(s)
             } else {
-                tokens.add(Token.Node(MarkdownInline.Text(s)))
+                tokens.add(Token.TextBuf(StringBuilder(s)))
+            }
+        }
+
+        fun appendChar(c: Char) {
+            val last = tokens.lastOrNull()
+            if (last is Token.TextBuf) {
+                last.sb.append(c)
+            } else {
+                tokens.add(Token.TextBuf(StringBuilder().append(c)))
             }
         }
 
@@ -55,17 +67,16 @@ internal class InlineParser(
                         if (next == '\n') {
                             tokens.add(Token.Node(MarkdownInline.HardBreak))
                             i += 2
-                            // Skip leading spaces on the next line
                             while (i < n && input[i] == ' ') i++
                         } else if (HtmlEntities.isAsciiPunctuation(next)) {
-                            appendText(next.toString())
+                            appendChar(next)
                             i += 2
                         } else {
-                            appendText("\\")
+                            appendChar('\\')
                             i++
                         }
                     } else {
-                        appendText("\\")
+                        appendChar('\\')
                         i++
                     }
                 }
@@ -74,18 +85,17 @@ internal class InlineParser(
                 ch == '\n' -> {
                     var hardBreak = false
                     val last = tokens.lastOrNull()
-                    if (last is Token.Node && last.inline is MarkdownInline.Text) {
-                        val lit = last.inline.literal
-                        var trail = lit.length
-                        while (trail > 0 && lit[trail - 1] == ' ') trail--
-                        val spaceCount = lit.length - trail
+                    if (last is Token.TextBuf) {
+                        val sb = last.sb
+                        var trail = sb.length
+                        while (trail > 0 && sb[trail - 1] == ' ') trail--
+                        val spaceCount = sb.length - trail
                         if (spaceCount >= 2) {
                             hardBreak = true
                         }
                         if (spaceCount > 0) {
-                            val trimmed = lit.substring(0, trail)
-                            if (trimmed.isEmpty()) tokens.removeAt(tokens.lastIndex)
-                            else tokens[tokens.lastIndex] = Token.Node(MarkdownInline.Text(trimmed))
+                            sb.setLength(trail)
+                            if (sb.isEmpty()) tokens.removeAt(tokens.lastIndex)
                         }
                     }
                     tokens.add(Token.Node(if (hardBreak) MarkdownInline.HardBreak else MarkdownInline.SoftBreak))
@@ -98,7 +108,9 @@ internal class InlineParser(
                     val runStart = i
                     while (i < n && input[i] == '`') i++
                     val tickLen = i - runStart
-                    val closeStart = findClosingBackticks(input, i, tickLen)
+                    val closeStart =
+                        if (tickLen in missingBacktickLens) -1
+                        else findClosingBackticks(input, i, tickLen)
                     if (closeStart >= 0) {
                         var raw = input.substring(i, closeStart).replace('\n', ' ')
                         if (raw.length >= 2 && raw.first() == ' ' && raw.last() == ' ' && raw.any { it != ' ' }) {
@@ -107,6 +119,7 @@ internal class InlineParser(
                         tokens.add(Token.Node(MarkdownInline.CodeSpan(raw)))
                         i = closeStart + tickLen
                     } else {
+                        missingBacktickLens.add(tickLen)
                         appendText(input.substring(runStart, i))
                     }
                 }
@@ -119,7 +132,7 @@ internal class InlineParser(
                         tokens.add(Token.Node(MarkdownInline.InlineMath(latex, MathParser.parse(latex))))
                         i = mathEnd + 1
                     } else {
-                        appendText("$")
+                        appendChar('$')
                         i++
                     }
                 }
@@ -136,7 +149,7 @@ internal class InlineParser(
                             tokens.add(Token.Node(MarkdownInline.HardBreak))
                             i = brEnd
                         } else {
-                            appendText("<")
+                            appendChar('<')
                             i++
                         }
                     }
@@ -149,7 +162,7 @@ internal class InlineParser(
                         appendText(ent.first)
                         i = ent.second
                     } else {
-                        appendText("&")
+                        appendChar('&')
                         i++
                     }
                 }
@@ -162,44 +175,26 @@ internal class InlineParser(
                     i += 2
                 }
 
-                // Link / Citation opener `[`
+                // Link / Footnote / Citation opener `[`
                 ch == '[' -> {
-                    // Check for footnote/citation `[^label]` first when enabled
-                    if (options.enableCitations && i + 2 < n && input[i + 1] == '^') {
-                        val close = input.indexOf(']', i + 2)
-                        if (close > i + 2 && !input.substring(i + 2, close).any { it.isWhitespace() || it == '[' }) {
-                            val label = input.substring(i + 2, close)
-                            tokens.add(
-                                Token.Node(
-                                    MarkdownInline.Citation(
-                                        key = label,
-                                        displayLabel = label,
-                                        isFootnote = true,
-                                    )
-                                )
-                            )
-                            i = close + 1
-                            continue
-                        }
-                    }
                     val bIdx = tokens.size
                     tokens.add(Token.Bracket(isImage = false, startIndex = bIdx, rawTextStart = i + 1))
                     brackets.add(bIdx)
                     i++
                 }
 
-                // Link / Image / Citation closer `]`
+                // Link / Image / Footnote / Citation closer `]`
                 ch == ']' -> {
                     val resolved = resolveClosingBracket(input, i, tokens, brackets)
                     if (resolved != null) {
                         i = resolved
                     } else {
-                        appendText("]")
+                        appendChar(']')
                         i++
                     }
                 }
 
-                // Emphasis / Strong / Strikethrough delimiter runs
+                // Emphasis / Strong / Strikethrough delimiter runs (code-point aware for surrogate emoji!)
                 ch == '*' || ch == '_' || (ch == '~' && options.enableGfm) -> {
                     val runStart = i
                     while (i < n && input[i] == ch) i++
@@ -207,12 +202,12 @@ internal class InlineParser(
                     if (ch == '~' && count > 2) {
                         appendText(input.substring(runStart, i))
                     } else {
-                        val before = if (runStart > 0) input[runStart - 1] else ' '
-                        val after = if (i < n) input[i] else ' '
-                        val beforeWs = before.isUnicodeWhitespace()
-                        val afterWs = after.isUnicodeWhitespace()
-                        val beforePunct = before.isUnicodePunctuation()
-                        val afterPunct = after.isUnicodePunctuation()
+                        val beforeCp = if (runStart > 0) Character.codePointBefore(input, runStart) else ' '.code
+                        val afterCp = if (i < n) Character.codePointAt(input, i) else ' '.code
+                        val beforeWs = isUnicodeWhitespaceCodePoint(beforeCp)
+                        val afterWs = isUnicodeWhitespaceCodePoint(afterCp)
+                        val beforePunct = isUnicodePunctuationCodePoint(beforeCp)
+                        val afterPunct = isUnicodePunctuationCodePoint(afterCp)
                         val leftFlanking = !afterWs && (!afterPunct || beforeWs || beforePunct)
                         val rightFlanking = !beforeWs && (!beforePunct || afterWs || afterPunct)
                         val canOpen: Boolean
@@ -239,14 +234,26 @@ internal class InlineParser(
                     }
                 }
 
-                // GFM bare autolinks (https://..., http://..., www...., email)
+                // GFM bare URL autolinks (https://..., http://..., www....)
                 options.enableGfm && (ch == 'h' || ch == 'w') && isBoundaryBefore(input, i) -> {
                     val auto = parseGfmBareUrl(input, i)
                     if (auto != null) {
                         tokens.add(Token.Node(auto.first))
                         i = auto.second
                     } else {
-                        appendText(ch.toString())
+                        appendChar(ch)
+                        i++
+                    }
+                }
+
+                // GFM bare email autolinks (local@domain.tld)
+                options.enableGfm && ch == '@' -> {
+                    val emailResult = tryExtractBareEmail(input, i, tokens)
+                    if (emailResult != null) {
+                        tokens.add(Token.Node(emailResult.first))
+                        i = emailResult.second
+                    } else {
+                        appendChar('@')
                         i++
                     }
                 }
@@ -260,6 +267,7 @@ internal class InlineParser(
                             c == ']' || c == '!' || c == '*' || c == '_' ||
                             (c == '~' && options.enableGfm) ||
                             (c == '$' && options.enableMath) ||
+                            (options.enableGfm && c == '@') ||
                             (options.enableGfm && (c == 'h' || c == 'w') && isBoundaryBefore(input, i))
                         ) {
                             break
@@ -280,7 +288,7 @@ internal class InlineParser(
         }
 
         val resolved = processEmphasis(tokens)
-        return mergeAdjacentText(resolved)
+        return clampInlineDepth(mergeAdjacentText(resolved), 0)
     }
 
     private fun resolveClosingBracket(
@@ -344,17 +352,42 @@ internal class InlineParser(
             }
         }
 
-        // 4. Numeric citation badge `[1]` (only if not an image, not followed by `(` or `[`, not a ref link, and citations enabled)
+        val followedByLinkSyntax = closeIdx + 1 < n && (input[closeIdx + 1] == '(' || input[closeIdx + 1] == '[')
+
+        // 4. GFM footnote reference `[^label]` (only when not followed by `(` or `[` and GFM+citations enabled)
+        if (!matched &&
+            !opener.isImage &&
+            options.enableGfm &&
+            options.enableCitations &&
+            !followedByLinkSyntax &&
+            rawLabel.length >= 2 &&
+            rawLabel[0] == '^' &&
+            !rawLabel.any { it.isWhitespace() || it == '[' || it == ']' }
+        ) {
+            val fnKey = rawLabel.substring(1)
+            tokens.subList(bracketPos, tokens.size).clear()
+            tokens.add(
+                Token.Node(
+                    MarkdownInline.Citation(
+                        key = fnKey,
+                        displayLabel = fnKey,
+                        isFootnote = true,
+                    )
+                )
+            )
+            return closeIdx + 1
+        }
+
+        // 5. Numeric citation badge `[1]` (only when not an image, not followed by `(` or `[`, not a ref link, and citations enabled)
         if (!matched &&
             !opener.isImage &&
             options.enableCitations &&
+            !followedByLinkSyntax &&
             rawLabel.isNotEmpty() &&
             rawLabel.length <= 4 &&
-            rawLabel.all { it.isDigit() } &&
-            !(closeIdx + 1 < n && (input[closeIdx + 1] == '(' || input[closeIdx + 1] == '['))
+            rawLabel.all { it.isDigit() }
         ) {
-            // Remove opener and inner tokens, emit Citation node
-            while (tokens.size > bracketPos) tokens.removeAt(tokens.lastIndex)
+            tokens.subList(bracketPos, tokens.size).clear()
             tokens.add(
                 Token.Node(
                     MarkdownInline.Citation(
@@ -377,7 +410,7 @@ internal class InlineParser(
         for (k in bracketPos + 1 until tokens.size) {
             innerTokens.add(tokens[k])
         }
-        while (tokens.size > bracketPos) tokens.removeAt(tokens.lastIndex)
+        tokens.subList(bracketPos, tokens.size).clear()
         val innerInlines = mergeAdjacentText(processEmphasis(innerTokens))
 
         val node: MarkdownInline =
@@ -391,20 +424,57 @@ internal class InlineParser(
                     title = matchedTitle,
                 )
             } else {
-                // Per CommonMark, links cannot contain other links; deactivate earlier link brackets.
-                for (earlierIdx in brackets) {
-                    val b = tokens.getOrNull(earlierIdx) as? Token.Bracket
-                    if (b != null && !b.isImage) b.active = false
+                // Per CommonMark, links cannot contain other links; deactivate earlier link brackets
+                // in amortized O(1) by breaking as soon as we reach an already-inactive link bracket.
+                for (bIdx in brackets.lastIndex downTo 0) {
+                    val b = tokens.getOrNull(brackets[bIdx]) as? Token.Bracket
+                    if (b != null && !b.isImage) {
+                        if (!b.active) break
+                        b.active = false
+                    }
                 }
+                // Strip any nested links produced by GFM bare autolinks inside link text.
+                val sanitizedChildren = mergeAdjacentText(unwrapNestedLinks(innerInlines))
                 MarkdownInline.Link(
                     destination = matchedDest.orEmpty(),
                     title = matchedTitle,
-                    children = innerInlines,
+                    children = sanitizedChildren,
                 )
             }
         tokens.add(Token.Node(node))
         return endAfter
     }
+
+    private fun unwrapNestedLinks(inlines: List<MarkdownInline>): List<MarkdownInline> {
+        var anyLink = false
+        for (n in inlines) {
+            if (containsLink(n)) {
+                anyLink = true
+                break
+            }
+        }
+        if (!anyLink) return inlines
+        val out = ArrayList<MarkdownInline>(inlines.size)
+        for (node in inlines) {
+            when (node) {
+                is MarkdownInline.Link -> out.addAll(unwrapNestedLinks(node.children))
+                is MarkdownInline.Emphasis -> out.add(MarkdownInline.Emphasis(unwrapNestedLinks(node.children)))
+                is MarkdownInline.Strong -> out.add(MarkdownInline.Strong(unwrapNestedLinks(node.children)))
+                is MarkdownInline.Strikethrough -> out.add(MarkdownInline.Strikethrough(unwrapNestedLinks(node.children)))
+                else -> out.add(node)
+            }
+        }
+        return out
+    }
+
+    private fun containsLink(node: MarkdownInline): Boolean =
+        when (node) {
+            is MarkdownInline.Link -> true
+            is MarkdownInline.Emphasis -> node.children.any(::containsLink)
+            is MarkdownInline.Strong -> node.children.any(::containsLink)
+            is MarkdownInline.Strikethrough -> node.children.any(::containsLink)
+            else -> false
+        }
 
     private fun appendInlineAlt(node: MarkdownInline, out: StringBuilder) {
         when (node) {
@@ -424,6 +494,10 @@ internal class InlineParser(
 
     private fun processEmphasis(rawTokens: List<Token>): List<MarkdownInline> {
         val list = ArrayList<Token>(rawTokens)
+        // CommonMark §6.2 openersBottom table: (charIndex 0..2) * 6 + (origCount % 3) * 2 + (canOpen ? 1 : 0)
+        // Ensures unmatched closers never re-scan past a previously known dead floor (O(N) worst case).
+        val openersBottom = IntArray(18) { -1 }
+
         var closerIdx = 0
         while (closerIdx < list.size) {
             val closer = list[closerIdx] as? Token.Delim
@@ -431,10 +505,20 @@ internal class InlineParser(
                 closerIdx++
                 continue
             }
-            // Search backwards for a matching opener
+            val charSlot =
+                when (closer.char) {
+                    '*' -> 0
+                    '_' -> 1
+                    else -> 2
+                }
+            val bottomKey = charSlot * 6 + (closer.origCount % 3) * 2 + (if (closer.canOpen) 1 else 0)
+            val floor = openersBottom[bottomKey]
+
+            // Search backwards for a matching opener above `floor`
             var openerIdx = closerIdx - 1
             var foundOpener = -1
-            while (openerIdx >= 0) {
+            var matchedOpener: Token.Delim? = null
+            while (openerIdx > floor) {
                 val cand = list[openerIdx] as? Token.Delim
                 if (cand != null && cand.canOpen && cand.count > 0 && cand.char == closer.char) {
                     val ruleOfThreeBlocks =
@@ -445,28 +529,31 @@ internal class InlineParser(
                     val tildeMismatch = cand.char == '~' && cand.origCount != closer.origCount
                     if (!ruleOfThreeBlocks && !tildeMismatch) {
                         foundOpener = openerIdx
+                        matchedOpener = cand
                         break
                     }
                 }
                 openerIdx--
             }
-            if (foundOpener < 0) {
+            if (foundOpener < 0 || matchedOpener == null) {
+                openersBottom[bottomKey] = closerIdx - 1
                 closerIdx++
                 continue
             }
-            val opener = list[foundOpener] as Token.Delim
+
             val useCount =
                 if (closer.char == '~') closer.count
-                else if (opener.count >= 2 && closer.count >= 2) 2
+                else if (matchedOpener.count >= 2 && closer.count >= 2) 2
                 else 1
 
-            opener.count -= useCount
+            matchedOpener.count -= useCount
             closer.count -= useCount
 
-            val inner = ArrayList<MarkdownInline>()
+            val inner = ArrayList<MarkdownInline>(closerIdx - foundOpener)
             for (k in foundOpener + 1 until closerIdx) {
                 when (val t = list[k]) {
                     is Token.Node -> inner.add(t.inline)
+                    is Token.TextBuf -> if (t.sb.isNotEmpty()) inner.add(MarkdownInline.Text(t.sb.toString()))
                     is Token.Delim -> if (t.count > 0) inner.add(MarkdownInline.Text(t.char.toString().repeat(t.count)))
                     is Token.Bracket -> inner.add(MarkdownInline.Text(if (t.isImage) "![" else "["))
                 }
@@ -479,18 +566,32 @@ internal class InlineParser(
                     else -> MarkdownInline.Emphasis(mergedInner)
                 }
 
-            // Replace (foundOpener + 1 .. closerIdx - 1) with wrapped node
-            val removeCount = closerIdx - foundOpener - 1
-            repeat(removeCount) { list.removeAt(foundOpener + 1) }
+            // Replace (foundOpener + 1 .. closerIdx - 1) in a single O(1)-amortized clear + insert
+            val removedBetween = closerIdx - foundOpener - 1
+            if (removedBetween > 0) {
+                list.subList(foundOpener + 1, closerIdx).clear()
+            }
             list.add(foundOpener + 1, Token.Node(wrapped))
+            val delta = removedBetween - 1
             closerIdx = foundOpener + 2
 
+            // Shift any openersBottom entries past foundOpener by the removed element count
+            var totalRemoved = delta
             if (closer.count == 0) {
                 list.removeAt(closerIdx)
+                totalRemoved++
             }
-            if (opener.count == 0) {
+            if (matchedOpener.count == 0) {
                 list.removeAt(foundOpener)
                 closerIdx--
+                totalRemoved++
+            }
+            if (totalRemoved != 0) {
+                for (b in openersBottom.indices) {
+                    if (openersBottom[b] > foundOpener) {
+                        openersBottom[b] = (openersBottom[b] - totalRemoved).coerceAtLeast(foundOpener - 1)
+                    }
+                }
             }
         }
 
@@ -498,6 +599,7 @@ internal class InlineParser(
         for (t in list) {
             when (t) {
                 is Token.Node -> out.add(t.inline)
+                is Token.TextBuf -> if (t.sb.isNotEmpty()) out.add(MarkdownInline.Text(t.sb.toString()))
                 is Token.Delim -> if (t.count > 0) out.add(MarkdownInline.Text(t.char.toString().repeat(t.count)))
                 is Token.Bracket -> out.add(MarkdownInline.Text(if (t.isImage) "![" else "["))
             }
@@ -507,16 +609,68 @@ internal class InlineParser(
 
     private fun mergeAdjacentText(inlines: List<MarkdownInline>): List<MarkdownInline> {
         if (inlines.size <= 1) return inlines
+        var needsMerge = false
+        for (k in 1 until inlines.size) {
+            if (inlines[k - 1] is MarkdownInline.Text && inlines[k] is MarkdownInline.Text) {
+                needsMerge = true
+                break
+            }
+        }
+        if (!needsMerge) return inlines
         val out = ArrayList<MarkdownInline>(inlines.size)
+        val sb = StringBuilder()
         for (item in inlines) {
-            val prev = out.lastOrNull()
-            if (prev is MarkdownInline.Text && item is MarkdownInline.Text) {
-                out[out.lastIndex] = MarkdownInline.Text(prev.literal + item.literal)
+            if (item is MarkdownInline.Text) {
+                sb.append(item.literal)
             } else {
+                if (sb.isNotEmpty()) {
+                    out.add(MarkdownInline.Text(sb.toString()))
+                    sb.setLength(0)
+                }
                 out.add(item)
             }
         }
+        if (sb.isNotEmpty()) {
+            out.add(MarkdownInline.Text(sb.toString()))
+        }
         return out
+    }
+
+    /** Caps nested inline containers at [MAX_INLINE_DEPTH] to prevent StackOverflowError on adversarial input. */
+    private fun clampInlineDepth(inlines: List<MarkdownInline>, depth: Int): List<MarkdownInline> {
+        if (inlines.isEmpty()) return inlines
+        if (depth >= MAX_INLINE_DEPTH) {
+            val sb = StringBuilder()
+            for (n in inlines) appendInlineAlt(n, sb)
+            return if (sb.isEmpty()) emptyList() else listOf(MarkdownInline.Text(sb.toString()))
+        }
+        var changed = false
+        val out = ArrayList<MarkdownInline>(inlines.size)
+        for (node in inlines) {
+            val mapped =
+                when (node) {
+                    is MarkdownInline.Emphasis -> {
+                        val c = clampInlineDepth(node.children, depth + 1)
+                        if (c === node.children) node else MarkdownInline.Emphasis(c)
+                    }
+                    is MarkdownInline.Strong -> {
+                        val c = clampInlineDepth(node.children, depth + 1)
+                        if (c === node.children) node else MarkdownInline.Strong(c)
+                    }
+                    is MarkdownInline.Strikethrough -> {
+                        val c = clampInlineDepth(node.children, depth + 1)
+                        if (c === node.children) node else MarkdownInline.Strikethrough(c)
+                    }
+                    is MarkdownInline.Link -> {
+                        val c = clampInlineDepth(node.children, depth + 1)
+                        if (c === node.children) node else node.copy(children = c)
+                    }
+                    else -> node
+                }
+            if (mapped !== node) changed = true
+            out.add(mapped)
+        }
+        return if (changed) out else inlines
     }
 
     private fun findClosingBackticks(input: String, from: Int, len: Int): Int {
@@ -536,9 +690,7 @@ internal class InlineParser(
 
     private fun findInlineMathEnd(input: String, start: Int): Int {
         val n = input.length
-        // Do not match `$$` as inline math opener here
         if (start + 1 >= n || input[start + 1] == '$') return -1
-        // Opening `$` must not be followed by space or newline (prevents `$ 5 and $ 10` false positives)
         if (input[start + 1].isWhitespace()) return -1
         var i = start + 1
         while (i < n) {
@@ -548,7 +700,6 @@ internal class InlineParser(
                 continue
             }
             if (c == '`') {
-                // Skip code spans inside lookahead
                 val runStart = i
                 while (i < n && input[i] == '`') i++
                 val close = findClosingBackticks(input, i, i - runStart)
@@ -560,7 +711,6 @@ internal class InlineParser(
             }
             if (c == '\n') return -1
             if (c == '$') {
-                // Closing `$` must not be preceded by whitespace and not followed by a digit (currency like `$5 and $10`)
                 if (!input[i - 1].isWhitespace() && !(i + 1 < n && input[i + 1].isDigit())) {
                     return i
                 }
@@ -572,10 +722,21 @@ internal class InlineParser(
     }
 
     private fun parseAngleAutolink(input: String, start: Int): Pair<MarkdownInline.Link, Int>? {
-        val close = input.indexOf('>', start + 1)
+        val n = input.length
+        val limit = (start + 512).coerceAtMost(n)
+        var close = -1
+        var j = start + 1
+        while (j < limit) {
+            val c = input[j]
+            if (c == '>') {
+                close = j
+                break
+            }
+            if (c.isWhitespace() || c == '<') return null
+            j++
+        }
         if (close <= start + 1) return null
         val content = input.substring(start + 1, close)
-        if (content.any { it.isWhitespace() || it == '<' || it == '>' }) return null
 
         // URI autolink: scheme:rest where scheme is 2..32 chars starting with letter
         val colon = content.indexOf(':')
@@ -598,19 +759,17 @@ internal class InlineParser(
         return null
     }
 
-    private fun parseHtmlBrAt(input: String, start: Int): Int {
-        val rem = input.substring(start)
-        return when {
-            rem.startsWith("<br>", ignoreCase = true) -> start + 4
-            rem.startsWith("<br/>", ignoreCase = true) -> start + 5
-            rem.startsWith("<br />", ignoreCase = true) -> start + 6
+    private fun parseHtmlBrAt(input: String, start: Int): Int =
+        when {
+            input.regionMatches(start, "<br>", 0, 4, ignoreCase = true) -> start + 4
+            input.regionMatches(start, "<br/>", 0, 5, ignoreCase = true) -> start + 5
+            input.regionMatches(start, "<br />", 0, 6, ignoreCase = true) -> start + 6
             else -> start
         }
-    }
 
     private fun parseGfmBareUrl(input: String, start: Int): Pair<MarkdownInline.Link, Int>? {
-        val isHttp = input.startsWith("https://", start) || input.startsWith("http://", start)
-        val isWww = !isHttp && input.startsWith("www.", start)
+        val isHttp = input.regionMatches(start, "https://", 0, 8) || input.regionMatches(start, "http://", 0, 7)
+        val isWww = !isHttp && input.regionMatches(start, "www.", 0, 4)
         if (!isHttp && !isWww) return null
         var end = start
         val n = input.length
@@ -618,8 +777,13 @@ internal class InlineParser(
         // Trim trailing punctuation per GFM §6.9
         while (end > start && input[end - 1] in "?!.,:*_~'\"") end--
         while (end > start && input[end - 1] == ')') {
-            val slice = input.substring(start, end)
-            if (slice.count { it == ')' } > slice.count { it == '(' }) end-- else break
+            var openP = 0
+            var closeP = 0
+            for (k in start until end) {
+                if (input[k] == '(') openP++
+                else if (input[k] == ')') closeP++
+            }
+            if (closeP > openP) end-- else break
         }
         val raw = input.substring(start, end)
         val hostPart =
@@ -636,6 +800,59 @@ internal class InlineParser(
             children = listOf(MarkdownInline.Text(raw)),
         ) to end
     }
+
+    /**
+     * GFM §6.9 bare email autolink (`local@domain.tld`). Peeks back into the preceding [Token.TextBuf]
+     * for the local-part and scans forward for the domain-part in O(email length).
+     */
+    private fun tryExtractBareEmail(
+        input: String,
+        atIdx: Int,
+        tokens: ArrayList<Token>,
+    ): Pair<MarkdownInline.Link, Int>? {
+        val prevBuf = tokens.lastOrNull() as? Token.TextBuf ?: return null
+        val sb = prevBuf.sb
+        if (sb.isEmpty()) return null
+        var localStart = sb.length
+        while (localStart > 0 && isEmailLocalChar(sb[localStart - 1])) localStart--
+        if (localStart == sb.length) return null
+        if (localStart > 0 && !isEmailBoundaryChar(sb[localStart - 1])) return null
+        val local = sb.substring(localStart)
+        if (local.startsWith('.') || local.endsWith('.')) return null
+
+        val n = input.length
+        var domainEnd = atIdx + 1
+        while (domainEnd < n && isEmailDomainChar(input[domainEnd])) domainEnd++
+        // Trim trailing `.` per GFM §6.9
+        while (domainEnd > atIdx + 1 && input[domainEnd - 1] == '.') domainEnd--
+        val domain = input.substring(atIdx + 1, domainEnd)
+        val lastDot = domain.lastIndexOf('.')
+        if (lastDot <= 0 || lastDot >= domain.lastIndex) return null
+        if (domain.startsWith('-') || domain.endsWith('-') || ".." in domain) return null
+        // GFM disallows `_` in the final label of an email domain
+        if ('_' in domain.substring(lastDot + 1)) return null
+        // Next character must be boundary (not alphanumeric or `@`)
+        if (domainEnd < n && (input[domainEnd].isLetterOrDigit() || input[domainEnd] == '@')) return null
+
+        // Remove the consumed local-part from the preceding text buffer
+        sb.setLength(localStart)
+        if (sb.isEmpty()) tokens.removeAt(tokens.lastIndex)
+        val email = "$local@$domain"
+        return MarkdownInline.Link(
+            destination = "mailto:$email",
+            title = null,
+            children = listOf(MarkdownInline.Text(email)),
+        ) to domainEnd
+    }
+
+    private fun isEmailLocalChar(c: Char): Boolean =
+        c.isLetterOrDigit() || c in "._+-"
+
+    private fun isEmailDomainChar(c: Char): Boolean =
+        c.isLetterOrDigit() || c == '.' || c == '-' || c == '_'
+
+    private fun isEmailBoundaryChar(c: Char): Boolean =
+        c.isWhitespace() || c in "(*_~[<"
 
     private fun isBoundaryBefore(input: String, idx: Int): Boolean {
         if (idx == 0) return true
@@ -656,7 +873,6 @@ internal class InlineParser(
         if (i >= n) return null
         if (input[i] == ')') return ParsedLinkTarget("", null, i + 1)
 
-        // Destination
         val dest: String
         if (input[i] == '<') {
             i++
@@ -693,7 +909,6 @@ internal class InlineParser(
         if (i < n && input[i] == ')') {
             return ParsedLinkTarget(dest, null, i + 1)
         }
-        // Optional title requires whitespace separating it from destination
         if (i == afterDest || i >= n) return null
         val quote = input[i]
         val closeQuote =
@@ -732,61 +947,53 @@ internal class InlineParser(
         return -1
     }
 
-    private fun Char.isUnicodeWhitespace(): Boolean =
-        this == ' ' || this == '\t' || this == '\n' || this == '\r' || Character.isWhitespace(this)
-
-    private fun Char.isUnicodePunctuation(): Boolean {
-        if (HtmlEntities.isAsciiPunctuation(this)) return true
-        val type = Character.getType(this)
-        return type == Character.CONNECTOR_PUNCTUATION.toInt() ||
-            type == Character.DASH_PUNCTUATION.toInt() ||
-            type == Character.START_PUNCTUATION.toInt() ||
-            type == Character.END_PUNCTUATION.toInt() ||
-            type == Character.INITIAL_QUOTE_PUNCTUATION.toInt() ||
-            type == Character.FINAL_QUOTE_PUNCTUATION.toInt() ||
-            type == Character.OTHER_PUNCTUATION.toInt() ||
-            type == Character.MATH_SYMBOL.toInt() ||
-            type == Character.CURRENCY_SYMBOL.toInt() ||
-            type == Character.MODIFIER_SYMBOL.toInt() ||
-            type == Character.OTHER_SYMBOL.toInt()
-    }
-
     companion object {
+        private const val MAX_INLINE_DEPTH: Int = 64
+
+        internal fun isUnicodeWhitespaceCodePoint(cp: Int): Boolean =
+            cp == ' '.code || cp == '\t'.code || cp == '\n'.code || cp == '\r'.code || Character.isWhitespace(cp)
+
+        internal fun isUnicodePunctuationCodePoint(cp: Int): Boolean {
+            if (cp < 128 && HtmlEntities.isAsciiPunctuation(cp.toChar())) return true
+            val type = Character.getType(cp)
+            return type == Character.CONNECTOR_PUNCTUATION.toInt() ||
+                type == Character.DASH_PUNCTUATION.toInt() ||
+                type == Character.START_PUNCTUATION.toInt() ||
+                type == Character.END_PUNCTUATION.toInt() ||
+                type == Character.INITIAL_QUOTE_PUNCTUATION.toInt() ||
+                type == Character.FINAL_QUOTE_PUNCTUATION.toInt() ||
+                type == Character.OTHER_PUNCTUATION.toInt() ||
+                type == Character.MATH_SYMBOL.toInt() ||
+                type == Character.CURRENCY_SYMBOL.toInt() ||
+                type == Character.MODIFIER_SYMBOL.toInt() ||
+                type == Character.OTHER_SYMBOL.toInt()
+        }
+
         /**
          * Closes dangling inline syntax (`**`, `*`, `~~`, `` ` ``, `$`, `[label](partial-url`) on
          * the active streaming tail paragraph so half-written tokens render cleanly without raw
-         * delimiter flicker. Never used on committed blocks or after `finish()`.
+         * delimiter flicker. Respects closed code spans and left-flanking rules (so `"2 * 3 + 4"`
+         * never flickers italic). Never used on committed blocks or after `finish()`.
          */
         fun closeStreamingInlineTail(raw: String, options: MarkdownParserOptions): String {
             if (raw.isEmpty()) return raw
-            // 1. Handle partial inline link `[label](url` at the very end of the stream.
-            var text = raw
-            val openParen = text.lastIndexOf("](")
-            if (openParen >= 0) {
-                val closeParen = text.indexOf(')', openParen + 2)
-                if (closeParen < 0) {
-                    val openBracket = text.lastIndexOf('[', openParen)
-                    if (openBracket >= 0 && text.indexOf(']', openBracket) == openParen) {
-                        text = "$text)"
-                    }
-                }
-            }
-
-            // 2. Track unclosed code spans, math spans, and emphasis delimiters.
             var inCodeTicks = 0
             var inMath = false
+            var openLinkBracket = -1
+            var openLinkParen = -1
             val delimStack = ArrayList<String>()
             var i = 0
-            val n = text.length
+            val n = raw.length
+
             while (i < n) {
-                val c = text[i]
+                val c = raw[i]
                 if (c == '\\' && i + 1 < n) {
                     i += 2
                     continue
                 }
                 if (c == '`') {
                     val start = i
-                    while (i < n && text[i] == '`') i++
+                    while (i < n && raw[i] == '`') i++
                     val len = i - start
                     if (inCodeTicks == 0) inCodeTicks = len
                     else if (inCodeTicks == len) inCodeTicks = 0
@@ -796,10 +1003,10 @@ internal class InlineParser(
                     i++
                     continue
                 }
-                if (options.enableMath && c == '$' && !(i + 1 < n && text[i + 1] == '$')) {
-                    if (!inMath && i + 1 < n && !text[i + 1].isWhitespace()) {
+                if (options.enableMath && c == '$' && !(i + 1 < n && raw[i + 1] == '$')) {
+                    if (!inMath && i + 1 < n && !raw[i + 1].isWhitespace()) {
                         inMath = true
-                    } else if (inMath && !text[i - 1].isWhitespace()) {
+                    } else if (inMath && !raw[i - 1].isWhitespace()) {
                         inMath = false
                     }
                     i++
@@ -809,33 +1016,70 @@ internal class InlineParser(
                     i++
                     continue
                 }
-                if (c == '*' || (c == '~' && options.enableGfm && i + 1 < n && text[i + 1] == '~')) {
+                // Track partial inline link `[label](url` outside code spans and math
+                if (c == '[') {
+                    openLinkBracket = i
+                    openLinkParen = -1
+                    i++
+                    continue
+                }
+                if (c == ']' && openLinkBracket >= 0 && i + 1 < n && raw[i + 1] == '(') {
+                    openLinkParen = i + 1
+                    i += 2
+                    continue
+                }
+                if (c == ')' && openLinkParen >= 0) {
+                    openLinkBracket = -1
+                    openLinkParen = -1
+                    i++
+                    continue
+                }
+                if (openLinkParen >= 0) {
+                    i++
+                    continue
+                }
+                if (c == '*' || (c == '~' && options.enableGfm && i + 1 < n && raw[i + 1] == '~')) {
+                    val runStart = i
                     val marker =
                         when {
                             c == '~' -> "~~"
-                            i + 1 < n && text[i + 1] == '*' -> "**"
+                            i + 1 < n && raw[i + 1] == '*' -> "**"
                             else -> "*"
                         }
-                    if (delimStack.lastOrNull() == marker) {
+                    val runEnd = runStart + marker.length
+                    val beforeCp = if (runStart > 0) Character.codePointBefore(raw, runStart) else ' '.code
+                    val afterCp = if (runEnd < n) Character.codePointAt(raw, runEnd) else ' '.code
+                    val beforeWs = isUnicodeWhitespaceCodePoint(beforeCp)
+                    val afterWs = isUnicodeWhitespaceCodePoint(afterCp)
+                    val beforePunct = isUnicodePunctuationCodePoint(beforeCp)
+                    val afterPunct = isUnicodePunctuationCodePoint(afterCp)
+                    val leftFlanking = !afterWs && (!afterPunct || beforeWs || beforePunct)
+                    val rightFlanking = !beforeWs && (!beforePunct || afterWs || afterPunct)
+
+                    if (delimStack.lastOrNull() == marker && rightFlanking) {
                         delimStack.removeAt(delimStack.lastIndex)
-                    } else {
+                    } else if (leftFlanking) {
                         delimStack.add(marker)
                     }
-                    i += marker.length
+                    i = runEnd
                     continue
                 }
                 i++
             }
 
-            if (inCodeTicks == 0 && !inMath && delimStack.isEmpty()) return text
-            val sb = StringBuilder(text)
+            val needLinkClose = inCodeTicks == 0 && !inMath && openLinkParen >= 0
+            if (inCodeTicks == 0 && !inMath && !needLinkClose && delimStack.isEmpty()) return raw
+
+            val sb = StringBuilder(raw)
             if (inCodeTicks > 0) {
                 repeat(inCodeTicks) { sb.append('`') }
             }
             if (inMath) {
                 sb.append('$')
             }
-            // Strip bare trailing dangling markers (e.g. "Hello **") rather than emitting empty emphasis.
+            if (needLinkClose) {
+                sb.append(')')
+            }
             for (k in delimStack.lastIndex downTo 0) {
                 val m = delimStack[k]
                 if (sb.endsWith(m)) {

@@ -14,6 +14,7 @@ import crow.ui.Column
 import crow.ui.DrawPath
 import crow.ui.FontWeight
 import crow.ui.HorizontalScroll
+import crow.ui.Layout
 import crow.ui.Modifier
 import crow.ui.RoundedCornerShape
 import crow.ui.Row
@@ -27,12 +28,14 @@ import crow.ui.background
 import crow.ui.border
 import crow.ui.clip
 import crow.ui.dp
+import crow.ui.drawBehind
 import crow.ui.fillMaxWidth
 import crow.ui.height
 import crow.ui.padding
 import crow.ui.semantics
 import crow.ui.size
 import crow.ui.width
+import kotlin.math.max
 
 /**
  * Renders a display-mode [MarkdownBlock.MathBlock] (`$$...$$`) natively using structured Crow
@@ -165,15 +168,28 @@ private fun MathNodeView(
                     fontSizeSp = (baseStyle.fontSizeSp * 0.88f).coerceAtLeast(11f),
                     lineHeightSp = (baseStyle.lineHeightSp * 0.88f).coerceAtLeast(14f),
                 )
-            Column(
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(2.dp),
+            // Custom Layout sizes the fraction bar strictly to max(numerator, denominator) even
+            // inside an unbounded HorizontalScroll where fillMaxWidth() would measure to 0 px.
+            Layout(
                 modifier = Modifier.padding(horizontal = 4.dp),
+                measurePolicy = { measurables, maxW, maxH ->
+                    val num = measurables[0].measure(maxW, maxH)
+                    val den = measurables[2].measure(maxW, maxH)
+                    val barW = max(num.width, den.width).coerceAtLeast(8.dp.roundToPx())
+                    val bar = measurables[1].measure(barW, maxH, exactWidth = true)
+                    val gap = 2.dp.roundToPx()
+                    val totalH = num.height + gap + bar.height + gap + den.height
+                    layout(barW, totalH) {
+                        num.place((barW - num.width) / 2, 0)
+                        bar.place(0, num.height + gap)
+                        den.place((barW - den.width) / 2, num.height + gap + bar.height + gap)
+                    }
+                },
             ) {
                 Box(Modifier.padding(horizontal = 4.dp)) {
                     MathNodeView(n.numerator, fracStyle, color)
                 }
-                Box(Modifier.fillMaxWidth().height(1.dp).background(color))
+                Box(Modifier.height(1.dp).background(color))
                 Box(Modifier.padding(horizontal = 4.dp)) {
                     MathNodeView(n.denominator, fracStyle, color)
                 }
@@ -196,12 +212,16 @@ private fun MathNodeView(
                     path.lineTo(width, height * 0.08f)
                     drawPath(path, color, Stroke(1.4f * density, StrokeCap.Round, StrokeJoin.Round))
                 }
-                Column(horizontalAlignment = Alignment.Start) {
-                    // Vinculum overline
-                    Box(Modifier.fillMaxWidth().height(1.dp).background(color))
-                    Box(Modifier.padding(horizontal = 3.dp, vertical = 1.dp)) {
-                        MathNodeView(n.radicand, baseStyle, color)
-                    }
+                // Vinculum overline drawn directly across the radicand's actual measured width
+                Box(
+                    modifier =
+                        Modifier.drawBehind {
+                            val strokeW = 1.2f * density
+                            drawLine(color, 0f, strokeW * 0.5f, width, strokeW * 0.5f, strokeW)
+                        }
+                            .padding(start = 3.dp, top = 2.dp, end = 3.dp, bottom = 1.dp)
+                ) {
+                    MathNodeView(n.radicand, baseStyle, color)
                 }
             }
         }
@@ -239,26 +259,37 @@ private fun MathNodeView(
             }
         }
         is MathNode.Accent -> {
-            val overline = n.kind == "bar" || n.kind == "overline"
-            val underline = n.kind == "underline"
-            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                if (overline) {
-                    Box(Modifier.fillMaxWidth().height(1.dp).background(color))
-                } else if (!underline) {
-                    val mark =
-                        when (n.kind) {
-                            "hat", "widehat" -> "ˆ"
-                            "vec" -> "→"
-                            "tilde", "widetilde" -> "~"
-                            "dot" -> "·"
-                            "ddot" -> "··"
-                            else -> ""
-                        }
-                    if (mark.isNotEmpty()) Text(text = mark, style = scriptStyle, color = color)
+            val isOverline by { n.kind == "bar" || n.kind == "overline" }
+            val isUnderline by { n.kind == "underline" }
+            val mark by {
+                when (n.kind) {
+                    "hat", "widehat" -> "ˆ"
+                    "vec" -> "→"
+                    "tilde", "widetilde" -> "~"
+                    "dot" -> "·"
+                    "ddot" -> "··"
+                    else -> ""
                 }
-                MathNodeView(n.body, baseStyle, color)
-                if (underline) {
-                    Box(Modifier.fillMaxWidth().height(1.dp).background(color))
+            }
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                if (!isOverline && !isUnderline && mark.isNotEmpty()) {
+                    Text(text = mark, style = scriptStyle, color = color)
+                }
+                Box(
+                    modifier =
+                        Modifier.drawBehind {
+                            val strokeW = 1.2f * density
+                            if (isOverline) {
+                                drawLine(color, 0f, strokeW * 0.5f, width, strokeW * 0.5f, strokeW)
+                            }
+                            if (isUnderline) {
+                                val y = (height - strokeW * 0.5f).coerceAtLeast(0f)
+                                drawLine(color, 0f, y, width, y, strokeW)
+                            }
+                        }
+                            .padding(vertical = 2.dp)
+                ) {
+                    MathNodeView(n.body, baseStyle, color)
                 }
             }
         }

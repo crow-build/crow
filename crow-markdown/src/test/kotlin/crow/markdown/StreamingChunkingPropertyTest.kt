@@ -238,6 +238,177 @@ class StreamingChunkingPropertyTest {
             MarkdownParser.parse("Hello **world** and `code` and [Crow](https://crow.build)"),
             state.document.peek(),
         )
+
+        // Speculative streaming must NOT flicker `"2 * 3 + 4"` into italic or break closed code spans
+        val arithmetic = StreamingMarkdownState(speculativeStreaming = true)
+        arithmetic.append("2 * 3 + 4")
+        val arithPara = arithmetic.blocks.peek().single().block as MarkdownBlock.Paragraph
+        assertTrue(
+            arithPara.inlines.none { it is MarkdownInline.Emphasis },
+            "Non-left-flanking '*' in '2 * 3 + 4' must not speculatively become Emphasis: ${arithPara.inlines}",
+        )
+
+        val codeWithBracket = StreamingMarkdownState(speculativeStreaming = true)
+        codeWithBracket.append("See `[a](b` and text")
+        val codePara = codeWithBracket.blocks.peek().single().block as MarkdownBlock.Paragraph
+        assertTrue(
+            codePara.inlines.none { it is MarkdownInline.Link },
+            "Closed code span containing '[a](b' must not trigger speculative link closure: ${codePara.inlines}",
+        )
+    }
+
+    @Test
+    fun setTextAndAppendAfterFinishDoNotSplitOpenParagraphs() {
+        // Simulates Markdown(content) updating on every token with finished=true!
+        val state = StreamingMarkdownState(initial = "Hello", finished = true)
+        state.setText("Hello **wor")
+        state.finish()
+        state.setText("Hello **world**")
+        state.finish()
+        val doc = state.document.peek()
+        assertEquals(1, doc.blocks.size, "Expected single paragraph, got ${doc.blocks}")
+        assertEquals(MarkdownParser.parse("Hello **world**"), doc)
+
+        // Direct IncrementalMarkdownParser append() after finish() must also resume cleanly
+        val parser = IncrementalMarkdownParser(speculativeStreaming = true)
+        parser.append("First line")
+        parser.finish()
+        parser.append(" continued **bold**")
+        parser.finish()
+        assertEquals(MarkdownParser.parse("First line continued **bold**"), parser.toDocument())
+    }
+
+    @Test
+    fun chunkingInvarianceForVaryingIndentListsLinkRefInterruptsAndSurrogateSplits() {
+        val edgeCases =
+            listOf(
+                "varying-indent-lists" to
+                    """
+                    - first
+
+                      cont one
+                    -   second
+
+                        cont two
+
+                    1. item one
+                    10. item ten
+
+                        ten continuation
+                    """.trimIndent(),
+                "multiline-link-ref-interrupts" to
+                    """
+                    See [a], [b], [c].
+
+                    [a]:
+                    #hash-dest
+
+                    [b]:
+                    <https://example.com/b>
+
+                    [c]:
+                    https://example.com/c
+                    """.trimIndent(),
+                "surrogate-emoji-boundaries" to
+                    "Start 🚀🔥👨‍👩‍👧‍👦 **bold 🌍** end\n\nNext 🎉 paragraph",
+            )
+        val rng = Random(424242)
+        for ((name, text) in edgeCases) {
+            val expected = MarkdownParser.parse(text)
+            assertStreamedMatches(name, "1-char", text, chunkFixed(text, 1), expected)
+            repeat(15) { trial ->
+                assertStreamedMatches(name, "rand-$trial", text, chunkRandom(text, rng, 5), expected)
+            }
+        }
+
+        // Mid-stream trailing high surrogate must never crash or corrupt tail parsing
+        val surrogateParser = IncrementalMarkdownParser(speculativeStreaming = true)
+        val emoji = "Hi \uD83D\uDE80!"
+        surrogateParser.append(emoji.substring(0, 4)) // Ends on high surrogate \uD83D
+        assertTrue(surrogateParser.tailBlocks.isNotEmpty())
+        surrogateParser.append(emoji.substring(4))
+        surrogateParser.finish()
+        assertEquals(MarkdownParser.parse(emoji), surrogateParser.toDocument())
+    }
+
+    @Test
+    fun largeDocumentStreamingMaintainsLinearPerformanceAndPrefixMatching() {
+        val sb = StringBuilder()
+        for (i in 1..400) {
+            sb.append("## Section ").append(i).append("\n\n")
+            sb.append("Paragraph ").append(i).append(" with **bold**, *italic*, `code()`, and [link](https://crow.build/").append(i).append(").\n\n")
+        }
+        val bigDoc = sb.toString()
+
+        val startNs = System.nanoTime()
+        val state = StreamingMarkdownState(speculativeStreaming = true)
+        var offset = 0
+        while (offset < bigDoc.length) {
+            val next = (offset + 64).coerceAtMost(bigDoc.length)
+            state.append(bigDoc.substring(offset, next))
+            offset = next
+        }
+        state.finish()
+        val elapsedMs = (System.nanoTime() - startNs) / 1_000_000L
+
+        assertEquals(800, state.document.peek().blocks.size)
+        assertTrue(
+            elapsedMs < 5_000L,
+            "Streaming 800-block document took ${elapsedMs}ms (expected linear time < 5000ms)",
+        )
+
+        // Verify rawLength and matchesRawPrefix work without regressions
+        val parser = IncrementalMarkdownParser()
+        parser.append("Hello ")
+        assertEquals(6, parser.rawLength)
+        assertTrue(parser.matchesRawPrefix("Hello World"))
+        assertTrue(!parser.matchesRawPrefix("Hell"))
+        assertTrue(!parser.matchesRawPrefix("Jello World"))
+    }
+
+    @Test
+    fun adversarialInputsDoNotStackOverflowOrBlowUp() {
+        val adversarialInputs =
+            listOf(
+                "> ".repeat(5_000) + "deep quote",
+                "<details>".repeat(3_000) + "body" + "</details>".repeat(3_000),
+                "- ".repeat(2_000) + "deep list",
+                "*".repeat(5_000) + "text" + "*".repeat(5_000),
+                "[".repeat(5_000) + "text" + "]".repeat(5_000),
+                "<".repeat(5_000) + "unclosed",
+                "`".repeat(5_000) + "unclosed",
+                "$$\n" + "{".repeat(5_000) + "x" + "}".repeat(5_000) + "\n$$",
+                "$$\n" + "\\frac{".repeat(2_000) + "1" + "}{2}".repeat(2_000) + "\n$$",
+                "```mermaid\npie title Overflow\n  \"Huge\" : " + "9".repeat(310) + "\n```",
+                "```mermaid\nflowchart LR\n  " +
+                    (0 until 500).joinToString(" & ") { "A$it" } +
+                    " --> " +
+                    (0 until 500).joinToString(" & ") { "B$it" } +
+                    "\n```",
+            )
+
+        val startNs = System.nanoTime()
+        for (input in adversarialInputs) {
+            val doc = MarkdownParser.parse(input)
+            assertTrue(doc.blocks.isNotEmpty() || input.isBlank())
+        }
+        val elapsedMs = (System.nanoTime() - startNs) / 1_000_000L
+        assertTrue(
+            elapsedMs < 10_000L,
+            "Adversarial suite took ${elapsedMs}ms (expected bounded < 10000ms)",
+        )
+
+        // Specifically verify Mermaid pie overflow and flowchart edge cap fall back safely to null diagram
+        val pieOverflow = MermaidParser.parse("pie\n  \"Huge\" : " + "9".repeat(310))
+        assertEquals(null, pieOverflow)
+        val fanOut =
+            MermaidParser.parse(
+                "flowchart LR\n  " +
+                    (0 until 100).joinToString(" & ") { "A$it" } +
+                    " --> " +
+                    (0 until 100).joinToString(" & ") { "B$it" }
+            )
+        assertEquals(null, fanOut)
     }
 
     private fun assertStreamedMatches(

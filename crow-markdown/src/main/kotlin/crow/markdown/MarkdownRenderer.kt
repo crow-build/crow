@@ -5,7 +5,9 @@ import crow.runtime.For
 import crow.runtime.LayoutDirection
 import crow.runtime.Once
 import crow.runtime.Ui
+import crow.signals.Context as CrowContext
 import crow.signals.Read
+import crow.signals.contextOf
 import crow.signals.getValue
 import crow.signals.onCleanup
 import crow.signals.provideDelegate
@@ -37,12 +39,14 @@ import crow.ui.RoundedCornerShape
 import crow.ui.Row
 import crow.ui.ScrollState
 import crow.ui.SelectableText
+import crow.ui.SpanRange
 import crow.ui.SpanStyle
+import crow.ui.Spacer
 import crow.ui.Text
 import crow.ui.TextAlign
+import crow.ui.TextSelectionState
 import crow.ui.TextStyle
 import crow.ui.UiThread
-import crow.ui.Unspecified
 import crow.ui.WithLayoutDirection
 import crow.ui.appContext
 import crow.ui.background
@@ -51,6 +55,7 @@ import crow.ui.clickable
 import crow.ui.clip
 import crow.ui.copyToClipboard
 import crow.ui.dp
+import crow.ui.drawBehind
 import crow.ui.fillMaxWidth
 import crow.ui.height
 import crow.ui.heightIn
@@ -64,14 +69,16 @@ import crow.ui.width
 /** Annotation tag attached to clickable inline citation spans inside built [AnnotatedText]. */
 public const val MARKDOWN_CITATION_TAG: String = "crow.markdown.citation"
 
+private val LocalSelectionOrder: CrowContext<Long> = contextOf(0L)
+
 /**
  * Renders static or live Markdown [content] using Crow's unstyled, themeable renderer.
  *
  * When [content] is a live reactive expression (e.g. a streaming message signal), updates feed
- * incrementally into an internal [StreamingMarkdownState] so finished blocks are never recreated or
- * re-measured. Set [virtualized] to `true` (with a bounded height on [modifier]) to back long
- * standalone documents with [LazyColumn], or use [LazyListScope.markdownItems] when embedding
- * inside an existing chat [LazyColumn].
+ * incrementally into an internal [StreamingMarkdownState] using its safe rollback watermark so
+ * finished blocks are never recreated or split. Set [virtualized] to `true` (with a bounded height
+ * on [modifier]) to back long standalone documents with [LazyColumn], or use
+ * [LazyListScope.markdownItems] when embedding inside an existing chat [LazyColumn].
  */
 @Ui
 public fun Markdown(
@@ -83,7 +90,8 @@ public fun Markdown(
     @Once callbacks: MarkdownCallbacks = MarkdownCallbacks.Empty,
     @Once selectable: Boolean = true,
     @Once virtualized: Boolean = false,
-    @Once listState: LazyListState = LazyListState(),
+    @Once listState: LazyListState? = null,
+    @Once selectionScope: MarkdownSelectionScope? = null,
     @Once imageContent: (@Ui (MarkdownInline.Image) -> Unit)? = null,
     @Once codeBlockContent: (@Ui (MarkdownBlock.CodeBlock) -> Unit)? = null,
 ) {
@@ -103,6 +111,7 @@ public fun Markdown(
         selectable = selectable,
         virtualized = virtualized,
         listState = listState,
+        selectionScope = selectionScope,
         imageContent = imageContent,
         codeBlockContent = codeBlockContent,
     )
@@ -111,8 +120,8 @@ public fun Markdown(
 /**
  * Renders a live [StreamingMarkdownState] with zero recomposition on committed blocks.
  *
- * Committed blocks retain stable [MarkdownBlockEntry.id]s across streaming appends, so only the
- * active open tail block updates in place as tokens arrive.
+ * Renders [StreamingMarkdownState.committedBlocks] and [StreamingMarkdownState.tailBlocks] in
+ * separate keyed loops so streaming tokens in the tail never re-diff or touch committed blocks.
  */
 @Ui
 public fun StreamingMarkdown(
@@ -123,35 +132,23 @@ public fun StreamingMarkdown(
     @Once callbacks: MarkdownCallbacks = MarkdownCallbacks.Empty,
     @Once selectable: Boolean = true,
     @Once virtualized: Boolean = false,
-    @Once listState: LazyListState = LazyListState(),
+    @Once listState: LazyListState? = null,
+    @Once selectionScope: MarkdownSelectionScope? = null,
     @Once imageContent: (@Ui (MarkdownInline.Image) -> Unit)? = null,
     @Once codeBlockContent: (@Ui (MarkdownBlock.CodeBlock) -> Unit)? = null,
 ) {
-    if (virtualized) {
-        LazyColumn(
-            modifier = modifier,
-            state = listState,
-            contentPadding = PaddingValues(0.dp),
-        ) {
-            markdownItems(
-                state = state,
-                keyPrefix = "md",
-                style = style,
-                components = components,
-                callbacks = callbacks,
-                selectable = selectable,
-                imageContent = imageContent,
-                codeBlockContent = codeBlockContent,
-            )
-        }
-    } else {
-        Column(
-            modifier = modifier,
-            verticalArrangement = Arrangement.spacedBy(style.blockSpacing),
-        ) {
-            For(state.blocks.value, key = { it.id }) { entry ->
-                MarkdownBlockView(
-                    block = entry.block,
+    val activeScope = selectionScope ?: LocalMarkdownSelectionScope.current
+    LocalMarkdownSelectionScope(activeScope) {
+        if (virtualized) {
+            val resolvedListState = listState ?: LazyListState()
+            LazyColumn(
+                modifier = modifier,
+                state = resolvedListState,
+                contentPadding = PaddingValues(0.dp),
+            ) {
+                markdownItems(
+                    state = state,
+                    keyPrefix = "md",
                     style = style,
                     components = components,
                     callbacks = callbacks,
@@ -159,6 +156,38 @@ public fun StreamingMarkdown(
                     imageContent = imageContent,
                     codeBlockContent = codeBlockContent,
                 )
+            }
+        } else {
+            Column(
+                modifier = modifier,
+                verticalArrangement = Arrangement.spacedBy(style.blockSpacing),
+            ) {
+                For(state.committedBlocks.value, key = { it.id }) { entry ->
+                    LocalSelectionOrder(untrack { entry.id } * 1_000_000_000L) {
+                        MarkdownBlockView(
+                            block = entry.block,
+                            style = style,
+                            components = components,
+                            callbacks = callbacks,
+                            selectable = selectable,
+                            imageContent = imageContent,
+                            codeBlockContent = codeBlockContent,
+                        )
+                    }
+                }
+                For(state.tailBlocks.value, key = { it.id }) { entry ->
+                    LocalSelectionOrder(untrack { entry.id } * 1_000_000_000L) {
+                        MarkdownBlockView(
+                            block = entry.block,
+                            style = style,
+                            components = components,
+                            callbacks = callbacks,
+                            selectable = selectable,
+                            imageContent = imageContent,
+                            codeBlockContent = codeBlockContent,
+                        )
+                    }
+                }
             }
         }
     }
@@ -181,7 +210,8 @@ public fun StreamingMarkdown(
     @Once callbacks: MarkdownCallbacks = MarkdownCallbacks.Empty,
     @Once selectable: Boolean = true,
     @Once virtualized: Boolean = false,
-    @Once listState: LazyListState = LazyListState(),
+    @Once listState: LazyListState? = null,
+    @Once selectionScope: MarkdownSelectionScope? = null,
     @Once imageContent: (@Ui (MarkdownInline.Image) -> Unit)? = null,
     @Once codeBlockContent: (@Ui (MarkdownBlock.CodeBlock) -> Unit)? = null,
 ) {
@@ -214,6 +244,7 @@ public fun StreamingMarkdown(
         selectable = selectable,
         virtualized = virtualized,
         listState = listState,
+        selectionScope = selectionScope,
         imageContent = imageContent,
         codeBlockContent = codeBlockContent,
     )
@@ -233,7 +264,8 @@ public fun StreamingMarkdown(
     @Once callbacks: MarkdownCallbacks = MarkdownCallbacks.Empty,
     @Once selectable: Boolean = true,
     @Once virtualized: Boolean = false,
-    @Once listState: LazyListState = LazyListState(),
+    @Once listState: LazyListState? = null,
+    @Once selectionScope: MarkdownSelectionScope? = null,
     @Once imageContent: (@Ui (MarkdownInline.Image) -> Unit)? = null,
     @Once codeBlockContent: (@Ui (MarkdownBlock.CodeBlock) -> Unit)? = null,
 ) {
@@ -266,6 +298,7 @@ public fun StreamingMarkdown(
         selectable = selectable,
         virtualized = virtualized,
         listState = listState,
+        selectionScope = selectionScope,
         imageContent = imageContent,
         codeBlockContent = codeBlockContent,
     )
@@ -275,32 +308,68 @@ public fun StreamingMarkdown(
  * Emits the blocks of [state] directly as keyed items inside an outer [LazyColumn] (such as a chat
  * conversation list), enabling block-by-block virtualization of long answers with zero nested
  * vertical scrolling.
+ *
+ * Committed blocks are emitted as individual lazy items; active streaming tail blocks render inside
+ * a single stable trailing slot so tail token updates never re-run the outer `LazyListScope` DSL.
+ * When [style] or [components] is `null`, each item inherits [LocalMarkdownStyle] /
+ * [LocalMarkdownComponents] from the enclosing tree.
  */
 public fun LazyListScope.markdownItems(
     state: StreamingMarkdownState,
     keyPrefix: String = "md",
-    style: MarkdownStyle = MarkdownStyle.Default,
-    components: MarkdownComponents = MarkdownComponents.Default,
+    style: MarkdownStyle? = null,
+    components: MarkdownComponents? = null,
     callbacks: MarkdownCallbacks = MarkdownCallbacks.Empty,
     selectable: Boolean = true,
     imageContent: (@Ui (MarkdownInline.Image) -> Unit)? = null,
     codeBlockContent: (@Ui (MarkdownBlock.CodeBlock) -> Unit)? = null,
 ) {
-    val blockEntries = state.blocks.value
+    val committed = state.committedBlocks.value
     items(
-        items = blockEntries,
+        items = committed,
         key = { entry -> "$keyPrefix:${entry.id}" },
     ) { entry ->
-        Box(Modifier.fillMaxWidth().padding(bottom = style.blockSpacing)) {
-            MarkdownBlockView(
-                block = entry.block,
-                style = style,
-                components = components,
-                callbacks = callbacks,
-                selectable = selectable,
-                imageContent = imageContent,
-                codeBlockContent = codeBlockContent,
-            )
+        val resolvedStyle = style ?: LocalMarkdownStyle.current
+        val resolvedComponents = components ?: LocalMarkdownComponents.current
+        Box(Modifier.fillMaxWidth().padding(bottom = resolvedStyle.blockSpacing)) {
+            LocalSelectionOrder(entry.id * 1_000_000_000L) {
+                MarkdownBlockView(
+                    block = entry.block,
+                    style = resolvedStyle,
+                    components = resolvedComponents,
+                    callbacks = callbacks,
+                    selectable = selectable,
+                    imageContent = imageContent,
+                    codeBlockContent = codeBlockContent,
+                )
+            }
+        }
+    }
+    // Single stable tail item: reads state.tailBlocks INSIDE the item so streaming tokens update
+    // only this item without re-evaluating the outer LazyColumn DSL or diffing committed items.
+    item(key = "$keyPrefix:__tail__") {
+        val resolvedStyle = style ?: LocalMarkdownStyle.current
+        val resolvedComponents = components ?: LocalMarkdownComponents.current
+        val tail by { state.tailBlocks.value }
+        if (tail.isNotEmpty()) {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(resolvedStyle.blockSpacing),
+            ) {
+                For(tail, key = { it.id }) { entry ->
+                    LocalSelectionOrder(untrack { entry.id } * 1_000_000_000L) {
+                        MarkdownBlockView(
+                            block = entry.block,
+                            style = resolvedStyle,
+                            components = resolvedComponents,
+                            callbacks = callbacks,
+                            selectable = selectable,
+                            imageContent = imageContent,
+                            codeBlockContent = codeBlockContent,
+                        )
+                    }
+                }
+            }
         }
     }
 }
@@ -312,8 +381,8 @@ public fun LazyListScope.markdownItems(
 public fun LazyListScope.markdownItems(
     document: MarkdownDocument,
     keyPrefix: String = "md",
-    style: MarkdownStyle = MarkdownStyle.Default,
-    components: MarkdownComponents = MarkdownComponents.Default,
+    style: MarkdownStyle? = null,
+    components: MarkdownComponents? = null,
     callbacks: MarkdownCallbacks = MarkdownCallbacks.Empty,
     selectable: Boolean = true,
     imageContent: (@Ui (MarkdownInline.Image) -> Unit)? = null,
@@ -322,17 +391,21 @@ public fun LazyListScope.markdownItems(
     itemsIndexed(
         items = document.blocks,
         key = { index, _ -> "$keyPrefix:$index" },
-    ) { _, block ->
-        Box(Modifier.fillMaxWidth().padding(bottom = style.blockSpacing)) {
-            MarkdownBlockView(
-                block = block,
-                style = style,
-                components = components,
-                callbacks = callbacks,
-                selectable = selectable,
-                imageContent = imageContent,
-                codeBlockContent = codeBlockContent,
-            )
+    ) { index, block ->
+        val resolvedStyle = style ?: LocalMarkdownStyle.current
+        val resolvedComponents = components ?: LocalMarkdownComponents.current
+        Box(Modifier.fillMaxWidth().padding(bottom = resolvedStyle.blockSpacing)) {
+            LocalSelectionOrder(index.toLong() * 1_000_000_000L) {
+                MarkdownBlockView(
+                    block = block,
+                    style = resolvedStyle,
+                    components = resolvedComponents,
+                    callbacks = callbacks,
+                    selectable = selectable,
+                    imageContent = imageContent,
+                    codeBlockContent = codeBlockContent,
+                )
+            }
         }
     }
 }
@@ -518,6 +591,45 @@ private fun DirectionScope(
     }
 }
 
+private data class BlockImageEntry(
+    val image: MarkdownInline.Image,
+    val linkUrl: String? = null,
+)
+
+private fun extractStandaloneImages(inlines: List<MarkdownInline>): List<BlockImageEntry> {
+    val out = ArrayList<BlockImageEntry>(0)
+    for (node in inlines) {
+        when (node) {
+            is MarkdownInline.Image -> out.add(BlockImageEntry(node, linkUrl = null))
+            is MarkdownInline.Link -> {
+                val singleImg = node.children.singleOrNull() as? MarkdownInline.Image
+                if (singleImg != null) {
+                    out.add(BlockImageEntry(singleImg, linkUrl = node.destination))
+                }
+            }
+            else -> Unit
+        }
+    }
+    return out
+}
+
+private fun stripStandaloneImages(inlines: List<MarkdownInline>): List<MarkdownInline> {
+    var hasStandalone = false
+    for (node in inlines) {
+        if (node is MarkdownInline.Image ||
+            (node is MarkdownInline.Link && node.children.singleOrNull() is MarkdownInline.Image)
+        ) {
+            hasStandalone = true
+            break
+        }
+    }
+    if (!hasStandalone) return inlines
+    return inlines.filterNot { node ->
+        node is MarkdownInline.Image ||
+            (node is MarkdownInline.Link && node.children.singleOrNull() is MarkdownInline.Image)
+    }
+}
+
 @Ui
 private fun ParagraphBlockView(
     inlines: List<MarkdownInline>,
@@ -529,16 +641,24 @@ private fun ParagraphBlockView(
     isRtl: Boolean,
     @Once imageContent: (@Ui (MarkdownInline.Image) -> Unit)?,
 ) {
-    val images by { inlines.filterIsInstance<MarkdownInline.Image>() }
-    val hasNonImage by { inlines.any { it !is MarkdownInline.Image } }
-    val annotated by { buildInlineAnnotatedText(inlines, style, components, isRtl) }
-    val citationMap by { collectCitationMap(inlines) }
+    val images by { extractStandaloneImages(inlines) }
+    val proseInlines by { stripStandaloneImages(inlines) }
+    val annotated by {
+        buildInlineAnnotatedText(
+            inlines = proseInlines,
+            style = style,
+            components = components,
+            isRtlContext = isRtl,
+            inlineImagesAsAlt = true,
+        )
+    }
+    val citationMap by { collectCitationMap(proseInlines) }
 
     Column(
         modifier = Modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-        if (hasNonImage && annotated.text.isNotEmpty()) {
+        if (annotated.text.isNotEmpty()) {
             InlineRichText(
                 annotated = annotated,
                 textStyle = textStyle,
@@ -552,12 +672,21 @@ private fun ParagraphBlockView(
         }
         if (images.isNotEmpty()) {
             val indexedImages by { images.withIndex().toList() }
-            For(indexedImages, key = { "${it.index}:${it.value.url}" }) { entry ->
-                val img by { entry.value }
+            For(indexedImages, key = { "${it.index}:${it.value.image.url}:${it.value.linkUrl}" }) { entry ->
+                val item by { entry.value }
+                val img by { item.image }
+                val linkUrl by { item.linkUrl }
                 if (imageContent != null) {
-                    imageContent(img)
+                    val onLink = callbacks.onLinkClick
+                    if (linkUrl != null && onLink != null) {
+                        Box(Modifier.fillMaxWidth().clickable { onLink(untrack { linkUrl ?: "" }) }) {
+                            imageContent(img)
+                        }
+                    } else {
+                        imageContent(img)
+                    }
                 } else {
-                    DefaultMarkdownImage(img, style, callbacks)
+                    DefaultMarkdownImage(img, linkUrl, style, callbacks)
                 }
             }
         }
@@ -567,16 +696,28 @@ private fun ParagraphBlockView(
 @Ui
 private fun DefaultMarkdownImage(
     image: MarkdownInline.Image,
+    linkUrl: String?,
     @Once style: MarkdownStyle,
     @Once callbacks: MarkdownCallbacks,
 ) {
     val shape = RoundedCornerShape(style.cornerRadius)
+    val canClick = callbacks.onImageClick != null || (untrack { linkUrl != null } && callbacks.onLinkClick != null)
     Column(
         modifier =
             Modifier.fillMaxWidth()
                 .let { base ->
-                    val onClick = callbacks.onImageClick
-                    if (onClick != null) base.clickable { onClick(untrack { image }) } else base
+                    if (canClick) {
+                        base.clickable {
+                            val targetLink = untrack { linkUrl }
+                            if (targetLink != null && callbacks.onLinkClick != null) {
+                                callbacks.onLinkClick.invoke(targetLink)
+                            } else {
+                                callbacks.onImageClick?.invoke(untrack { image })
+                            }
+                        }
+                    } else {
+                        base
+                    }
                 },
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
@@ -613,7 +754,9 @@ private fun HeadingBlockView(
     isRtl: Boolean,
 ) {
     val resolvedStyle by { style.headingStyle(heading.level) }
-    val annotated by { buildInlineAnnotatedText(heading.inlines, style, components, isRtl) }
+    val annotated by {
+        buildInlineAnnotatedText(heading.inlines, style, components, isRtl, inlineImagesAsAlt = true)
+    }
     val citationMap by { collectCitationMap(heading.inlines) }
     val headingModifier =
         Modifier.fillMaxWidth()
@@ -622,27 +765,16 @@ private fun HeadingBlockView(
                 heading()
                 stateDescription { "Heading level ${heading.level}" }
             }
-    if (selectable) {
-        SelectableText(
-            text = annotated,
-            style = resolvedStyle,
-            color = style.textColor,
-            modifier = headingModifier,
-            onLinkClick = { tag, value ->
-                dispatchAnnotationClick(tag, value, citationMap, callbacks)
-            },
-        )
-    } else {
-        Text(
-            text = annotated,
-            style = resolvedStyle,
-            color = style.textColor,
-            modifier = headingModifier,
-            onLinkClick = { tag, value ->
-                dispatchAnnotationClick(tag, value, citationMap, callbacks)
-            },
-        )
-    }
+    InlineRichText(
+        annotated = annotated,
+        textStyle = resolvedStyle,
+        color = style.textColor,
+        selectable = selectable,
+        modifier = headingModifier,
+        onAnnotationClick = { tag, value ->
+            dispatchAnnotationClick(tag, value, citationMap, callbacks)
+        },
+    )
 }
 
 @Ui
@@ -658,28 +790,40 @@ private fun BlockQuoteView(
 ) {
     val indexed by { quote.children.withIndex().toList() }
     val shape = RoundedCornerShape(4.dp)
-    Row(
+    val quoteChildStyle = style.copy(bodyStyle = style.quoteStyle, textColor = style.mutedTextColor)
+    // Draw a full-height start-edge accent bar via drawBehind so multi-line & nested quotes stay
+    // bordered end-to-end and mirror cleanly in RTL (P1-6).
+    Column(
         modifier =
             Modifier.fillMaxWidth()
                 .background(style.quoteBackground, shape)
-                .padding(vertical = 2.dp)
+                .drawBehind {
+                    val barW = style.quoteBarWidth.toPx()
+                    val left = if (isRtl) width - barW else 0f
+                    drawRoundRect(
+                        color = style.quoteBarColor,
+                        cornerRadius = 2.dp.toPx(),
+                        left = left,
+                        top = 0f,
+                        right = left + barW,
+                        bottom = height,
+                    )
+                }
+                .padding(
+                    start = (style.quoteBarWidth.value + 10f).dp,
+                    top = 2.dp,
+                    end = 0.dp,
+                    bottom = 2.dp,
+                )
                 .semantics { contentDescription = "Block quote" },
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
-        verticalAlignment = Alignment.Top,
+        verticalArrangement = Arrangement.spacedBy(style.blockSpacing),
     ) {
-        Box(
-            Modifier.width(style.quoteBarWidth)
-                .height(22.dp)
-                .background(style.quoteBarColor, RoundedCornerShape(2.dp))
-        )
-        Column(
-            modifier = Modifier.weight(1f),
-            verticalArrangement = Arrangement.spacedBy(style.blockSpacing),
-        ) {
-            For(indexed, key = { it.index }) { entry ->
+        val baseOrder = LocalSelectionOrder.current
+        For(indexed, key = { it.index }) { entry ->
+            LocalSelectionOrder(baseOrder + (untrack { entry.index } + 1L) * 1_000_000L) {
                 MarkdownBlockView(
                     block = entry.value,
-                    style = style.copy(textColor = style.mutedTextColor),
+                    style = quoteChildStyle,
                     components = components,
                     callbacks = callbacks,
                     selectable = selectable,
@@ -706,7 +850,7 @@ private fun BulletListView(
     val indexed by { list.items.withIndex().toList() }
     val marker =
         components.bulletMarkers[listDepth % components.bulletMarkers.size.coerceAtLeast(1)]
-    val itemGap = untrack { if (list.tight) 4.dp else 10.dp }
+    val itemGapDp by { if (list.tight) 4.dp else 10.dp }
     Column(
         modifier =
             Modifier.fillMaxWidth()
@@ -714,8 +858,9 @@ private fun BulletListView(
                 .semantics {
                     contentDescription { "List, ${list.items.size} items" }
                 },
-        verticalArrangement = Arrangement.spacedBy(itemGap),
+        verticalArrangement = Arrangement.Top,
     ) {
+        val baseOrder = LocalSelectionOrder.current
         For(indexed, key = { it.index }) { entry ->
             val item by { entry.value }
             val checked by { item.checked }
@@ -726,36 +871,43 @@ private fun BulletListView(
                     null -> marker
                 }
             }
-            val itemSemantics =
-                Modifier.fillMaxWidth().semantics {
-                    checked { item.checked }
+            val itemOrder = baseOrder + (untrack { entry.index } + 1L) * 1_000_000L
+            Column(Modifier.fillMaxWidth()) {
+                if (entry.index > 0) {
+                    Spacer(Modifier.height { itemGapDp })
                 }
-            Row(
-                modifier = itemSemantics,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.Top,
-            ) {
-                Text(
-                    text = prefixText,
-                    style = style.bodyStyle,
-                    color = if (checked == true) style.linkColor else style.mutedTextColor,
-                )
-                val childIndexed by { item.children.withIndex().toList() }
-                Column(
-                    modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                Row(
+                    modifier =
+                        Modifier.fillMaxWidth().semantics {
+                            checked { item.checked }
+                        },
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.Top,
                 ) {
-                    For(childIndexed, key = { it.index }) { childEntry ->
-                        MarkdownBlockView(
-                            block = childEntry.value,
-                            style = style,
-                            components = components,
-                            callbacks = callbacks,
-                            selectable = selectable,
-                            listDepth = listDepth + 1,
-                            imageContent = imageContent,
-                            codeBlockContent = codeBlockContent,
-                        )
+                    Text(
+                        text = prefixText,
+                        style = style.bodyStyle,
+                        color = if (checked == true) style.linkColor else style.mutedTextColor,
+                    )
+                    val childIndexed by { item.children.withIndex().toList() }
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        For(childIndexed, key = { it.index }) { childEntry ->
+                            LocalSelectionOrder(itemOrder + (untrack { childEntry.index } + 1L) * 1_000L) {
+                                MarkdownBlockView(
+                                    block = childEntry.value,
+                                    style = style,
+                                    components = components,
+                                    callbacks = callbacks,
+                                    selectable = selectable,
+                                    listDepth = listDepth + 1,
+                                    imageContent = imageContent,
+                                    codeBlockContent = codeBlockContent,
+                                )
+                            }
+                        }
                     }
                 }
             }
@@ -775,7 +927,7 @@ private fun OrderedListView(
     @Once codeBlockContent: (@Ui (MarkdownBlock.CodeBlock) -> Unit)?,
 ) {
     val indexed by { list.items.withIndex().toList() }
-    val itemGap = untrack { if (list.tight) 4.dp else 10.dp }
+    val itemGapDp by { if (list.tight) 4.dp else 10.dp }
     Column(
         modifier =
             Modifier.fillMaxWidth()
@@ -783,36 +935,45 @@ private fun OrderedListView(
                 .semantics {
                     contentDescription { "Ordered list, ${list.items.size} items" }
                 },
-        verticalArrangement = Arrangement.spacedBy(itemGap),
+        verticalArrangement = Arrangement.Top,
     ) {
+        val baseOrder = LocalSelectionOrder.current
         For(indexed, key = { it.index }) { entry ->
             val numLabel by { "${list.startNumber + entry.index}${list.delimiter}" }
             val childIndexed by { entry.value.children.withIndex().toList() }
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.Top,
-            ) {
-                Text(
-                    text = numLabel,
-                    style = style.bodyStyle,
-                    color = style.mutedTextColor,
-                )
-                Column(
-                    modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
+            val itemOrder = baseOrder + (untrack { entry.index } + 1L) * 1_000_000L
+            Column(Modifier.fillMaxWidth()) {
+                if (entry.index > 0) {
+                    Spacer(Modifier.height { itemGapDp })
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.Top,
                 ) {
-                    For(childIndexed, key = { it.index }) { childEntry ->
-                        MarkdownBlockView(
-                            block = childEntry.value,
-                            style = style,
-                            components = components,
-                            callbacks = callbacks,
-                            selectable = selectable,
-                            listDepth = listDepth + 1,
-                            imageContent = imageContent,
-                            codeBlockContent = codeBlockContent,
-                        )
+                    Text(
+                        text = numLabel,
+                        style = style.bodyStyle,
+                        color = style.mutedTextColor,
+                    )
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        For(childIndexed, key = { it.index }) { childEntry ->
+                            LocalSelectionOrder(itemOrder + (untrack { childEntry.index } + 1L) * 1_000L) {
+                                MarkdownBlockView(
+                                    block = childEntry.value,
+                                    style = style,
+                                    components = components,
+                                    callbacks = callbacks,
+                                    selectable = selectable,
+                                    listDepth = listDepth + 1,
+                                    imageContent = imageContent,
+                                    codeBlockContent = codeBlockContent,
+                                )
+                            }
+                        }
                     }
                 }
             }
@@ -852,6 +1013,7 @@ private fun CodeBlockView(
         val count = block.code.count { it == '\n' } + 1
         (1..count).joinToString("\n")
     }
+    val wrappedLines by { splitAnnotatedLines(highlighted) }
     val shape = RoundedCornerShape(style.cornerRadius)
 
     // Code blocks always render LTR regardless of surrounding Persian/Arabic/Hebrew prose.
@@ -940,22 +1102,42 @@ private fun CodeBlockView(
                 }
             }
 
-            // Code body: either soft-wrapped or horizontally scrollable (cooperating with HorizontalPager)
+            // Code body: soft-wrapped (with per-line aligned gutters if line numbers enabled)
+            // or horizontally scrollable (cooperating with HorizontalPager).
             if (wrapLines) {
-                Row(
-                    modifier = Modifier.fillMaxWidth().padding(12.dp),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    verticalAlignment = Alignment.Top,
-                ) {
-                    if (components.showLineNumbers) {
-                        Text(
-                            text = lineNumbersText,
-                            style = style.codeStyle,
-                            color = style.mutedTextColor,
-                            textAlign = TextAlign.End,
-                        )
+                if (components.showLineNumbers) {
+                    val indexedLines by { wrappedLines.withIndex().toList() }
+                    Column(
+                        modifier = Modifier.fillMaxWidth().padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(0.dp),
+                    ) {
+                        For(indexedLines, key = { it.index }) { entry ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                verticalAlignment = Alignment.Top,
+                            ) {
+                                Text(
+                                    text = "${entry.index + 1}",
+                                    style = style.codeStyle,
+                                    color = style.mutedTextColor,
+                                    textAlign = TextAlign.End,
+                                    modifier = Modifier.width(28.dp),
+                                )
+                                Box(Modifier.weight(1f)) {
+                                    CodeTextNode(
+                                        annotated = entry.value,
+                                        codeStyle = style.codeStyle,
+                                        color = style.syntaxColors.plain,
+                                        softWrap = true,
+                                        selectable = selectable,
+                                    )
+                                }
+                            }
+                        }
                     }
-                    Box(Modifier.weight(1f)) {
+                } else {
+                    Box(Modifier.fillMaxWidth().padding(12.dp)) {
                         CodeTextNode(
                             annotated = highlighted,
                             codeStyle = style.codeStyle,
@@ -995,6 +1177,30 @@ private fun CodeBlockView(
     }
 }
 
+private fun splitAnnotatedLines(annotated: AnnotatedText): List<AnnotatedText> {
+    val text = annotated.text
+    if (text.isEmpty()) return listOf(AnnotatedText.Empty)
+    val result = ArrayList<AnnotatedText>()
+    var lineStart = 0
+    while (lineStart <= text.length) {
+        val nl = text.indexOf('\n', lineStart)
+        val lineEnd = if (nl < 0) text.length else nl
+        val lineText = text.substring(lineStart, lineEnd)
+        val spans = ArrayList<SpanRange<SpanStyle>>()
+        for (r in annotated.spanStyles) {
+            val s = r.start.coerceAtLeast(lineStart)
+            val e = r.end.coerceAtMost(lineEnd)
+            if (e > s) {
+                spans.add(SpanRange(r.item, s - lineStart, e - lineStart))
+            }
+        }
+        result.add(AnnotatedText(lineText, spans))
+        if (nl < 0) break
+        lineStart = nl + 1
+    }
+    return result
+}
+
 @Ui
 private fun CodeTextNode(
     annotated: AnnotatedText,
@@ -1009,7 +1215,7 @@ private fun CodeTextNode(
             annotated.copy(
                 spanStyles =
                     listOf(
-                        crow.ui.SpanRange(
+                        SpanRange(
                             SpanStyle(monospace = true),
                             0,
                             annotated.text.length,
@@ -1018,11 +1224,23 @@ private fun CodeTextNode(
             )
     }
     if (selectable) {
+        val selectionScope = LocalMarkdownSelectionScope.current
+        val selectionOrder = LocalSelectionOrder.current
+        val selectionState = TextSelectionState()
+        val key = Any()
+        if (selectionScope != null) {
+            val unregister = selectionScope.register(key, selectionState, order = selectionOrder)
+            onCleanup { unregister() }
+        }
         SelectableText(
             text = monoAnnotated,
+            state = selectionState,
             style = codeStyle,
             color = color,
             softWrap = softWrap,
+            onSelectionChange = { picked ->
+                if (picked.isNotEmpty()) selectionScope?.notifySelectionChanged(key)
+            },
         )
     } else {
         Text(
@@ -1044,6 +1262,7 @@ private fun TableBlockView(
     isRtl: Boolean,
 ) {
     val colWidths by { computeTableColumnWidths(table) }
+    val totalWidthDp by { colWidths.sum().coerceAtLeast(76f).dp }
     val shape = RoundedCornerShape(style.cornerRadius)
     val hScroll = ScrollState()
     val usePinnedBodyScroll by {
@@ -1089,7 +1308,6 @@ private fun TableBlockView(
         // Single synchronized HorizontalScroll keeps pinned header and body columns aligned.
         HorizontalScroll(modifier = Modifier.fillMaxWidth(), state = hScroll) {
             Column {
-                // Pinned header row
                 val headerEntries by { table.headers.withIndex().toList() }
                 Row(modifier = Modifier.background(style.tableHeaderBackground)) {
                     For(headerEntries, key = { it.index }) { entry ->
@@ -1108,9 +1326,9 @@ private fun TableBlockView(
                         )
                     }
                 }
-                Box(Modifier.fillMaxWidth().height(1.dp).background(style.tableBorderColor))
+                // Explicit width matching sum of column widths so divider renders cleanly inside HorizontalScroll (P0-5).
+                Box(Modifier.width { totalWidthDp }.height(1.dp).background(style.tableBorderColor))
 
-                // Body rows (vertically scrollable with pinned header above when tall)
                 val rowEntries by { table.rows.withIndex().toList() }
                 if (usePinnedBodyScroll) {
                     val vScroll = ScrollState()
@@ -1121,6 +1339,7 @@ private fun TableBlockView(
                         TableBodyRows(
                             rowEntries = rowEntries,
                             colWidths = colWidths,
+                            totalWidthDp = totalWidthDp,
                             alignments = table.alignments,
                             style = style,
                             components = components,
@@ -1134,6 +1353,7 @@ private fun TableBlockView(
                         TableBodyRows(
                             rowEntries = rowEntries,
                             colWidths = colWidths,
+                            totalWidthDp = totalWidthDp,
                             alignments = table.alignments,
                             style = style,
                             components = components,
@@ -1152,6 +1372,7 @@ private fun TableBlockView(
 private fun TableBodyRows(
     rowEntries: List<IndexedValue<List<TableCell>>>,
     colWidths: List<Float>,
+    totalWidthDp: Dp,
     alignments: List<TableAlignment>,
     @Once style: MarkdownStyle,
     @Once components: MarkdownComponents,
@@ -1164,7 +1385,7 @@ private fun TableBodyRows(
         val cellEntries by { rowEntry.value.withIndex().toList() }
         Column {
             if (rowEntry.index > 0) {
-                Box(Modifier.fillMaxWidth().height(1.dp).background(style.tableBorderColor))
+                Box(Modifier.width { totalWidthDp }.height(1.dp).background(style.tableBorderColor))
             }
             Row(
                 modifier =
@@ -1214,32 +1435,23 @@ private fun TableCellView(
         }
     }
     val cellStyle by { textStyle.copy(textAlign = resolvedAlign) }
-    val annotated by { buildInlineAnnotatedText(cell.inlines, style, components, isRtl) }
+    val annotated by {
+        buildInlineAnnotatedText(cell.inlines, style, components, isRtl, inlineImagesAsAlt = true)
+    }
     val citationMap by { collectCitationMap(cell.inlines) }
     Box(
         modifier = Modifier.width { widthDp }.padding(horizontal = 10.dp, vertical = 7.dp),
     ) {
-        if (selectable) {
-            SelectableText(
-                text = annotated,
-                style = cellStyle,
-                color = style.textColor,
-                modifier = Modifier.fillMaxWidth(),
-                onLinkClick = { tag, value ->
-                    dispatchAnnotationClick(tag, value, citationMap, callbacks)
-                },
-            )
-        } else {
-            Text(
-                text = annotated,
-                style = cellStyle,
-                color = style.textColor,
-                modifier = Modifier.fillMaxWidth(),
-                onLinkClick = { tag, value ->
-                    dispatchAnnotationClick(tag, value, citationMap, callbacks)
-                },
-            )
-        }
+        InlineRichText(
+            annotated = annotated,
+            textStyle = cellStyle,
+            color = style.textColor,
+            selectable = selectable,
+            modifier = Modifier.fillMaxWidth(),
+            onAnnotationClick = { tag, value ->
+                dispatchAnnotationClick(tag, value, citationMap, callbacks)
+            },
+        )
     }
 }
 
@@ -1269,8 +1481,26 @@ private fun DetailsBlockView(
     @Once codeBlockContent: (@Ui (MarkdownBlock.CodeBlock) -> Unit)?,
 ) {
     val disclosureState = DisclosureState(initialExpanded = untrack { details.openByDefault })
+    var userInteracted = false
+    var syncingFromModel = false
+    // Track user-initiated toggles vs model openByDefault updates during streaming (P1-7).
+    renderEffect({ disclosureState.isExpanded }) { _, prev ->
+        if (prev != null && !syncingFromModel) {
+            userInteracted = true
+        }
+    }
+    renderEffect({ details.openByDefault }) { open, prev ->
+        if (prev != null && open != prev && !userInteracted) {
+            syncingFromModel = true
+            if (open) disclosureState.expand() else disclosureState.collapse()
+            syncingFromModel = false
+        }
+    }
+
     val shape = RoundedCornerShape(style.cornerRadius)
-    val summaryAnnotated by { buildInlineAnnotatedText(details.summary, style, components, isRtl) }
+    val summaryAnnotated by {
+        buildInlineAnnotatedText(details.summary, style, components, isRtl, inlineImagesAsAlt = true)
+    }
     val childEntries by { details.children.withIndex().toList() }
 
     DisclosureBase(
@@ -1372,18 +1602,30 @@ private fun FootnoteBlockView(
 @Ui
 private fun InlineRichText(
     annotated: AnnotatedText,
-    @Once textStyle: TextStyle,
+    textStyle: TextStyle,
     @Once color: Int,
     @Once selectable: Boolean,
     @Once modifier: Modifier,
     @Once onAnnotationClick: (tag: String, value: String) -> Unit,
 ) {
     if (selectable) {
+        val selectionScope = LocalMarkdownSelectionScope.current
+        val selectionOrder = LocalSelectionOrder.current
+        val selectionState = TextSelectionState()
+        val key = Any()
+        if (selectionScope != null) {
+            val unregister = selectionScope.register(key, selectionState, order = selectionOrder)
+            onCleanup { unregister() }
+        }
         SelectableText(
             text = annotated,
+            state = selectionState,
             style = textStyle,
             color = color,
             modifier = modifier,
+            onSelectionChange = { picked ->
+                if (picked.isNotEmpty()) selectionScope?.notifySelectionChanged(key)
+            },
             onLinkClick = onAnnotationClick,
         )
     } else {
@@ -1442,9 +1684,10 @@ public fun buildInlineAnnotatedText(
     style: MarkdownStyle = MarkdownStyle.Default,
     components: MarkdownComponents = MarkdownComponents.Default,
     isRtlContext: Boolean = false,
+    inlineImagesAsAlt: Boolean = false,
 ): AnnotatedText {
     val builder = AnnotatedTextBuilder()
-    appendInlinesToBuilder(inlines, builder, style, components, isRtlContext)
+    appendInlinesToBuilder(inlines, builder, style, components, isRtlContext, inlineImagesAsAlt)
     return builder.toAnnotatedText()
 }
 
@@ -1454,23 +1697,24 @@ private fun appendInlinesToBuilder(
     style: MarkdownStyle,
     components: MarkdownComponents,
     isRtlContext: Boolean,
+    inlineImagesAsAlt: Boolean,
 ) {
     for (node in inlines) {
         when (node) {
             is MarkdownInline.Text -> builder.append(node.literal)
             is MarkdownInline.Emphasis -> {
                 builder.withStyle(SpanStyle(italic = true)) {
-                    appendInlinesToBuilder(node.children, this, style, components, isRtlContext)
+                    appendInlinesToBuilder(node.children, this, style, components, isRtlContext, inlineImagesAsAlt)
                 }
             }
             is MarkdownInline.Strong -> {
                 builder.withStyle(SpanStyle(fontWeight = FontWeight.Bold)) {
-                    appendInlinesToBuilder(node.children, this, style, components, isRtlContext)
+                    appendInlinesToBuilder(node.children, this, style, components, isRtlContext, inlineImagesAsAlt)
                 }
             }
             is MarkdownInline.Strikethrough -> {
                 builder.withStyle(SpanStyle(strikethrough = true)) {
-                    appendInlinesToBuilder(node.children, this, style, components, isRtlContext)
+                    appendInlinesToBuilder(node.children, this, style, components, isRtlContext, inlineImagesAsAlt)
                 }
             }
             is MarkdownInline.CodeSpan -> {
@@ -1483,7 +1727,7 @@ private fun appendInlinesToBuilder(
                         fontSizeSp = (style.bodyStyle.fontSizeSp * 0.9f).coerceAtLeast(11f),
                     )
                 ) {
-                    append(" $display ")
+                    append(display)
                 }
             }
             is MarkdownInline.Link -> {
@@ -1491,11 +1735,14 @@ private fun appendInlinesToBuilder(
                     url = node.destination,
                     style = SpanStyle(color = style.linkColor, underline = true),
                 ) {
-                    appendInlinesToBuilder(node.children, this, style, components, isRtlContext)
+                    appendInlinesToBuilder(node.children, this, style, components, isRtlContext, inlineImagesAsAlt = true)
                 }
             }
             is MarkdownInline.Image -> {
-                // Standalone images are rendered as image blocks in ParagraphBlockView.
+                if (inlineImagesAsAlt) {
+                    val label = node.alt.ifEmpty { "image" }
+                    builder.append('[').append(label).append(']')
+                }
             }
             MarkdownInline.SoftBreak -> builder.append(' ')
             MarkdownInline.HardBreak -> builder.append('\n')

@@ -40,11 +40,14 @@ public object MarkdownParser {
  * re-parsed. Committed blocks retain their stable [MarkdownBlockEntry.id] and immutable
  * [MarkdownBlockEntry.block] reference across subsequent appends, guaranteeing O(tail) work per
  * token and exact chunking invariance upon [finish].
+ *
+ * Calling [append] again after [finish] safely resumes from the last definitive block boundary
+ * without splitting in-progress blocks.
  */
 public class IncrementalMarkdownParser(
     public val options: MarkdownParserOptions = MarkdownParserOptions.Default,
     /**
-     * When `true`, closes dangling inline syntax (`**`, `*`, `~~`, `` ` ``, `[label](url`, `$`)
+     * When `true`, closes dangling inline syntax (`**`, `*`, `~~`, `` ` ``, `$`, `[label](url`)
      * on the active open tail while streaming to eliminate flicker. Disabled automatically once a
      * block commits or [finish] is called, so final ASTs always match [MarkdownParser.parse].
      */
@@ -59,12 +62,18 @@ public class IncrementalMarkdownParser(
     private val rawBuffer = StringBuilder()
     private val normalizedBuffer = StringBuilder()
     private var pendingCarriageReturn: Boolean = false
-    private var committedOffset: Int = 0
-    private var nextId: Long = 1L
 
-    private val linkReferences = LinkedHashMap<String, LinkReferenceDefinition>()
-    private val footnotes = LinkedHashMap<String, FootnoteDefinition>()
-    private val committedRecords = ArrayList<CommittedRecord>()
+    // Strictly monotonic safe watermark: NEVER advanced into an open/unclosed tail (even on finish()).
+    private var safeCommittedOffset: Int = 0
+    private var safeNextId: Long = 1L
+
+    private val safeLinkReferences = LinkedHashMap<String, LinkReferenceDefinition>()
+    private val safeFootnotes = LinkedHashMap<String, FootnoteDefinition>()
+    private val safeCommittedRecords = ArrayList<CommittedRecord>()
+
+    // Scratch reference tables populated during finish() so append() after finish() rolls back cleanly.
+    private var finishedLinkReferences: Map<String, LinkReferenceDefinition>? = null
+    private var finishedFootnotes: Map<String, FootnoteDefinition>? = null
 
     private var _committedEntries: List<MarkdownBlockEntry> = emptyList()
     private var _tailEntries: List<MarkdownBlockEntry> = emptyList()
@@ -87,6 +96,10 @@ public class IncrementalMarkdownParser(
                 addAll(_tailEntries)
             }
 
+    /** Current character length of [rawText] in O(1) without allocating a `String`. */
+    public val rawLength: Int
+        get() = rawBuffer.length
+
     /** Full accumulated raw source text received so far. */
     public val rawText: String
         get() = rawBuffer.toString()
@@ -95,12 +108,25 @@ public class IncrementalMarkdownParser(
     public val isFinished: Boolean
         get() = _isFinished
 
+    /**
+     * Returns `true` when [candidate] starts with the exact characters accumulated in this parser
+     * so far, without allocating a `String` copy of [rawText].
+     */
+    public fun matchesRawPrefix(candidate: String): Boolean {
+        val len = rawBuffer.length
+        if (candidate.length < len) return false
+        for (i in 0 until len) {
+            if (candidate[i] != rawBuffer[i]) return false
+        }
+        return true
+    }
+
     /** Builds a [MarkdownDocument] snapshot from the current committed + tail state. */
     public fun toDocument(): MarkdownDocument =
         MarkdownDocument(
             blocks = blocks.map { it.block },
-            linkReferences = linkReferences.toMap(),
-            footnotes = footnotes.toMap(),
+            linkReferences = (finishedLinkReferences ?: safeLinkReferences).toMap(),
+            footnotes = (finishedFootnotes ?: safeFootnotes).toMap(),
         )
 
     /** Resets parser state back to empty (or [initial] content, still open for streaming). */
@@ -108,11 +134,13 @@ public class IncrementalMarkdownParser(
         rawBuffer.setLength(0)
         normalizedBuffer.setLength(0)
         pendingCarriageReturn = false
-        committedOffset = 0
-        nextId = 1L
-        linkReferences.clear()
-        footnotes.clear()
-        committedRecords.clear()
+        safeCommittedOffset = 0
+        safeNextId = 1L
+        safeLinkReferences.clear()
+        safeFootnotes.clear()
+        safeCommittedRecords.clear()
+        finishedLinkReferences = null
+        finishedFootnotes = null
         _committedEntries = emptyList()
         _tailEntries = emptyList()
         _isFinished = false
@@ -124,27 +152,30 @@ public class IncrementalMarkdownParser(
     /**
      * Appends [chunk] to the stream, advancing committed blocks when definitive boundaries close
      * and incrementally re-parsing only the active open tail.
+     *
+     * Safe to call even after [finish]: automatically resumes from the last definitive safe
+     * watermark so appended tokens extend the open block instead of splitting it.
      */
     public fun append(chunk: String) {
         if (chunk.isEmpty()) return
+        val wasFinished = _isFinished
         _isFinished = false
+        finishedLinkReferences = null
+        finishedFootnotes = null
         rawBuffer.append(chunk)
         appendNormalized(chunk)
-        reparseFromCommitted(finishing = false)
+        reparseStreaming(forcePublishCommitted = wasFinished)
     }
 
     /**
-     * Finalizes the stream: flushes any pending `\r` line ending, commits all remaining tail blocks
-     * with exact (non-speculative) CommonMark rules, and clears [tailBlocks].
+     * Finalizes the stream: resolves all remaining tail blocks with exact (non-speculative)
+     * CommonMark rules and moves them into [committedBlocks] while preserving the safe rollback
+     * watermark in case [append] is called later.
      */
     public fun finish() {
         if (_isFinished) return
         _isFinished = true
-        if (pendingCarriageReturn) {
-            normalizedBuffer.append('\n')
-            pendingCarriageReturn = false
-        }
-        reparseFromCommitted(finishing = true)
+        reparseFinished()
     }
 
     private fun appendNormalized(chunk: String) {
@@ -168,7 +199,6 @@ public class IncrementalMarkdownParser(
                         normalizedBuffer.append('\n')
                         if (chunk[i + 1] == '\n') i++
                     } else {
-                        // Hold a trailing `\r` across chunk boundaries so `\r` + `\n` splits stay invariant.
                         pendingCarriageReturn = true
                     }
                 }
@@ -179,98 +209,122 @@ public class IncrementalMarkdownParser(
         }
     }
 
-    private fun reparseFromCommitted(finishing: Boolean) {
+    private fun reparseStreaming(forcePublishCommitted: Boolean) {
         val totalLen = normalizedBuffer.length
         val hasTrailingSurrogate =
-            !finishing && totalLen > 0 && Character.isHighSurrogate(normalizedBuffer[totalLen - 1])
-        val safeEnd =
-            when {
-                finishing -> totalLen
-                hasTrailingSurrogate -> totalLen - 1
-                else -> totalLen
-            }
+            totalLen > 0 && Character.isHighSurrogate(normalizedBuffer[totalLen - 1])
+        val safeEnd = if (hasTrailingSurrogate) totalLen - 1 else totalLen
 
         val activeText =
-            if (committedOffset < safeEnd) normalizedBuffer.substring(committedOffset, safeEnd)
+            if (safeCommittedOffset < safeEnd) normalizedBuffer.substring(safeCommittedOffset, safeEnd)
             else ""
 
-        val commitDelta =
-            if (finishing) activeText.length
-            else findSafeCommitOffset(activeText)
-
-        val prevRefCount = linkReferences.size
-        var committedChanged = false
+        val commitDelta = findSafeCommitOffset(activeText)
+        val prevRefCount = safeLinkReferences.size
+        var committedChanged = forcePublishCommitted
 
         if (commitDelta > 0) {
             val commitSlice = activeText.substring(0, commitDelta)
-            val parser = BlockParser(options, linkReferences, footnotes)
+            val parser = BlockParser(options, safeLinkReferences, safeFootnotes)
             val rawCommitted = parser.parseRawBlocks(commitSlice)
             val resolvedCommitted = parser.resolveBlocks(rawCommitted, speculativeStreaming = false)
             for (idx in rawCommitted.indices) {
-                val id = nextId++
+                val id = safeNextId++
                 val entry = MarkdownBlockEntry(id, resolvedCommitted[idx])
-                committedRecords.add(CommittedRecord(id, rawCommitted[idx], entry))
+                safeCommittedRecords.add(CommittedRecord(id, rawCommitted[idx], entry))
                 committedChanged = true
             }
-            committedOffset += commitDelta
+            safeCommittedOffset += commitDelta
         }
 
-        // Parse remaining open tail using scratch copies of reference/footnote tables so
-        // speculative or partial tail definitions don't pollute committed state prematurely.
+        if (safeLinkReferences.size > prevRefCount) {
+            reResolveSafeCommittedInlines()
+            committedChanged = true
+        }
+        if (committedChanged) {
+            _committedEntries = safeCommittedRecords.map { it.entry }
+        }
+
+        // Respect `safeEnd` so a trailing half-surrogate is never passed to the tail parser (P1-3).
         val tailSlice =
-            if (finishing) ""
-            else if (committedOffset < normalizedBuffer.length) {
-                normalizedBuffer.substring(committedOffset)
-            } else {
-                ""
-            }
+            if (safeCommittedOffset < safeEnd) normalizedBuffer.substring(safeCommittedOffset, safeEnd)
+            else ""
 
         if (tailSlice.isEmpty()) {
-            // If a newly committed link reference definition arrived, re-resolve earlier committed blocks
-            // while preserving every block's stable ID.
-            if (linkReferences.size > prevRefCount) {
-                reResolveCommittedInlines()
-                committedChanged = true
-            }
-            if (committedChanged) {
-                _committedEntries = committedRecords.map { it.entry }
-            }
             _tailEntries = emptyList()
             return
         }
 
-        val tailRefs = LinkedHashMap(linkReferences)
-        val tailFootnotes = LinkedHashMap(footnotes)
+        val tailRefs = LinkedHashMap(safeLinkReferences)
+        val tailFootnotes = LinkedHashMap(safeFootnotes)
         val tailParser = BlockParser(options, tailRefs, tailFootnotes)
         val rawTail = tailParser.parseRawBlocks(tailSlice)
-
-        // If either committed blocks or tail discovered new link reference definitions, ensure
-        // committed blocks stay consistent if a committed ref arrived.
-        if (linkReferences.size > prevRefCount) {
-            reResolveCommittedInlines()
-            committedChanged = true
-        }
-        if (committedChanged) {
-            _committedEntries = committedRecords.map { it.entry }
-        }
-
-        val resolvedTail =
-            tailParser.resolveBlocks(
-                rawTail,
-                speculativeStreaming = speculativeStreaming && !finishing,
-            )
-        // Assign deterministic tail IDs starting at `nextId` so the active tail block keeps a stable
-        // key as characters append to it, and keeps that EXACT ID when it transitions to committed!
+        val resolvedTail = tailParser.resolveBlocks(rawTail, speculativeStreaming = speculativeStreaming)
         _tailEntries =
             resolvedTail.mapIndexed { idx, block ->
-                MarkdownBlockEntry(nextId + idx, block)
+                MarkdownBlockEntry(safeNextId + idx, block)
             }
     }
 
-    private fun reResolveCommittedInlines() {
-        val parser = BlockParser(options, linkReferences, footnotes)
-        val inlineParser = InlineParser(options, linkReferences)
-        for (rec in committedRecords) {
+    private fun reparseFinished() {
+        // First advance the safe watermark as far as definitively closed blocks allow.
+        if (!pendingCarriageReturn) {
+            reparseStreaming(forcePublishCommitted = false)
+        }
+
+        // Parse any remaining unclosed tail using scratch reference tables so the safe watermark
+        // stays untouched if append() is later called after finish() (P0-1).
+        val tailRaw =
+            buildString {
+                if (safeCommittedOffset < normalizedBuffer.length) {
+                    append(normalizedBuffer, safeCommittedOffset, normalizedBuffer.length)
+                }
+                if (pendingCarriageReturn) {
+                    append('\n')
+                }
+            }
+
+        if (tailRaw.isEmpty()) {
+            _committedEntries = safeCommittedRecords.map { it.entry }
+            _tailEntries = emptyList()
+            finishedLinkReferences = safeLinkReferences.toMap()
+            finishedFootnotes = safeFootnotes.toMap()
+            return
+        }
+
+        val finishRefs = LinkedHashMap(safeLinkReferences)
+        val finishFootnotes = LinkedHashMap(safeFootnotes)
+        val finishParser = BlockParser(options, finishRefs, finishFootnotes)
+        val rawTail = finishParser.parseRawBlocks(tailRaw)
+        val resolvedTail = finishParser.resolveBlocks(rawTail, speculativeStreaming = false)
+
+        val baseEntries =
+            if (finishRefs.size > safeLinkReferences.size) {
+                val inlineParser = InlineParser(options, finishRefs)
+                safeCommittedRecords.map { rec ->
+                    val updated = finishParser.resolveBlock(rec.raw, inlineParser, speculativeTail = false)
+                    if (updated == rec.entry.block) rec.entry else MarkdownBlockEntry(rec.id, updated)
+                }
+            } else {
+                safeCommittedRecords.map { it.entry }
+            }
+
+        val combined = ArrayList<MarkdownBlockEntry>(baseEntries.size + resolvedTail.size)
+        combined.addAll(baseEntries)
+        resolvedTail.forEachIndexed { idx, block ->
+            combined.add(MarkdownBlockEntry(safeNextId + idx, block))
+        }
+
+        _committedEntries = combined
+        _tailEntries = emptyList()
+        finishedLinkReferences = finishRefs
+        finishedFootnotes = finishFootnotes
+    }
+
+    private fun reResolveSafeCommittedInlines() {
+        val parser = BlockParser(options, safeLinkReferences, safeFootnotes)
+        val inlineParser = InlineParser(options, safeLinkReferences)
+        for (rec in safeCommittedRecords) {
             val updated = parser.resolveBlock(rec.raw, inlineParser, speculativeTail = false)
             if (updated != rec.entry.block) {
                 rec.entry = MarkdownBlockEntry(rec.id, updated)
@@ -296,7 +350,7 @@ public class IncrementalMarkdownParser(
     /**
      * Scans complete `\n`-terminated lines in [active] and returns the largest character offset
      * guaranteed to end cleanly after definitively closed top-level block(s) (never splitting a
-     * multi-line block, Setext heading, list, indented code block, or table).
+     * multi-line block, Setext heading, varying-indent list, link reference definition, or table).
      */
     private fun findSafeCommitOffset(active: String): Int {
         if (active.isEmpty()) return 0
@@ -305,13 +359,15 @@ public class IncrementalMarkdownParser(
         var fenceChar = '`'
         var fenceLen = 0
         var detailsDepth = 0
+        var detailsInnerFence: BlockParser.FenceOpen? = null
         var listMarker: BlockParser.ListMarker? = null
+        var paraLineCount = 0
+        var paraMayBeLinkRefDef = false
 
         var pos = 0
         val n = active.length
         while (pos < n) {
             val nl = active.indexOf('\n', pos)
-            // Never commit an incomplete trailing line without a newline terminator.
             if (nl < 0) break
             val line = active.substring(pos, nl)
             val lineStart = pos
@@ -335,21 +391,26 @@ public class IncrementalMarkdownParser(
                                     state = TopState.FencedCode
                                 }
                                 options.enableMath && BlockParser.isMathBlockOpen(line) -> {
-                                    val t = line.trim()
-                                    if (t.length >= 4 && t.startsWith("$$") && t.endsWith("$$")) {
+                                    if (BlockParser.isSingleLineMathBlock(line)) {
                                         safeOffset = lineEnd
                                     } else {
                                         state = TopState.MathBlock
                                     }
                                 }
                                 options.enableDetails && BlockParser.isDetailsOpen(line) -> {
-                                    val openEnd = line.indexOf('>')
-                                    val closedSameLine =
-                                        openEnd >= 0 && line.indexOf("</details>", openEnd + 1, ignoreCase = true) >= 0
-                                    if (closedSameLine) {
+                                    val openIdx = BlockParser.findDetailsOpenTagIndex(line, 0).coerceAtLeast(0)
+                                    val openEnd = line.indexOf('>', openIdx)
+                                    val scan =
+                                        if (openEnd >= 0 && openEnd + 1 < line.length) {
+                                            BlockParser.scanDetailsTags(line, openEnd + 1, 1)
+                                        } else {
+                                            BlockParser.DetailsTagScan(1, -1, -1)
+                                        }
+                                    if (scan.closedAtIndex >= 0) {
                                         safeOffset = lineEnd
                                     } else {
-                                        detailsDepth = 1
+                                        detailsDepth = scan.endDepth
+                                        detailsInnerFence = null
                                         state = TopState.DetailsBlock
                                     }
                                 }
@@ -372,6 +433,12 @@ public class IncrementalMarkdownParser(
                                         state = TopState.ListBlock
                                     } else {
                                         state = TopState.ParagraphOrTable
+                                        paraLineCount = 1
+                                        val trimmed = line.trimStart(' ', '\t')
+                                        paraMayBeLinkRefDef =
+                                            BlockParser.leadingColumns(line) <= 3 &&
+                                                trimmed.startsWith('[') &&
+                                                !(options.enableGfm && trimmed.startsWith("[^"))
                                     }
                                 }
                             }
@@ -394,13 +461,22 @@ public class IncrementalMarkdownParser(
                 }
 
                 TopState.DetailsBlock -> {
-                    if (BlockParser.isDetailsOpen(line)) {
-                        detailsDepth++
-                    } else if (line.contains("</details>", ignoreCase = true)) {
-                        detailsDepth--
-                        if (detailsDepth <= 0) {
-                            safeOffset = lineEnd
-                            state = TopState.Idle
+                    val innerFence = detailsInnerFence
+                    if (innerFence != null) {
+                        if (BlockParser.isFenceClose(line, innerFence.char, innerFence.length)) {
+                            detailsInnerFence = null
+                        }
+                    } else {
+                        val maybeFence = BlockParser.matchFenceOpen(line)
+                        if (maybeFence != null) {
+                            detailsInnerFence = maybeFence
+                        } else {
+                            val scan = BlockParser.scanDetailsTags(line, 0, detailsDepth)
+                            detailsDepth = scan.endDepth
+                            if (scan.closedAtIndex >= 0) {
+                                safeOffset = lineEnd
+                                state = TopState.Idle
+                            }
                         }
                     }
                 }
@@ -410,22 +486,33 @@ public class IncrementalMarkdownParser(
                         BlockParser.isBlankLine(line) -> {
                             safeOffset = lineEnd
                             state = TopState.Idle
+                            paraLineCount = 0
+                            paraMayBeLinkRefDef = false
+                        }
+                        // Defer committing on top-level interrupts while a potential multi-line
+                        // link reference definition (`[foo]:\n#\n`) is still within its 6-line window (P0-3).
+                        paraMayBeLinkRefDef && paraLineCount < BlockParser.LINK_REF_MAX_LINES -> {
+                            paraLineCount++
                         }
                         BlockParser.matchSetextUnderline(line) != null -> {
-                            // Could be Setext heading closing a paragraph (unless it was a table, which blank line closes).
-                            // Safe to wait for a blank line if unsure, or commit when not inside a table.
-                            // Waiting until blank line guarantees tables/paragraphs/setext never mis-split.
+                            paraLineCount++
                         }
                         BlockParser.matchListMarker(line, interruptingParagraph = true) != null -> {
                             safeOffset = lineStart
                             state = TopState.Idle
+                            paraLineCount = 0
+                            paraMayBeLinkRefDef = false
                             continue
                         }
                         isDefinitiveTopLevelInterrupt(line) -> {
-                            // Previous paragraph/table ends cleanly right before this line; re-process this line from Idle!
                             safeOffset = lineStart
                             state = TopState.Idle
+                            paraLineCount = 0
+                            paraMayBeLinkRefDef = false
                             continue
+                        }
+                        else -> {
+                            paraLineCount++
                         }
                     }
                 }
@@ -436,6 +523,7 @@ public class IncrementalMarkdownParser(
                         state = TopState.Idle
                     } else if (!BlockParser.isBlockQuoteLine(line) &&
                         (isDefinitiveTopLevelInterrupt(line) ||
+                            BlockParser.matchSetextUnderline(line) != null ||
                             BlockParser.isThematicBreak(line) ||
                             BlockParser.matchListMarker(line, interruptingParagraph = true) != null)
                     ) {
@@ -473,13 +561,17 @@ public class IncrementalMarkdownParser(
                     } else {
                         val lm = BlockParser.matchListMarker(line, interruptingParagraph = false)
                         val cur = listMarker
-                        if (lm != null && cur != null && !BlockParser.markersMatch(cur, lm) && BlockParser.leadingColumns(line) < cur.contentIndent) {
-                            safeOffset = lineStart
-                            state = TopState.Idle
-                            listMarker = null
-                            continue
+                        if (lm != null && cur != null) {
+                            if (BlockParser.markersMatch(cur, lm)) {
+                                // Update current item's contentIndent for varying-width sibling markers (P0-3)
+                                listMarker = lm
+                            } else if (BlockParser.leadingColumns(line) < cur.contentIndent) {
+                                safeOffset = lineStart
+                                state = TopState.Idle
+                                listMarker = null
+                                continue
+                            }
                         } else if (BlockParser.leadingColumns(line) < (cur?.contentIndent ?: 2) &&
-                            lm == null &&
                             isDefinitiveTopLevelInterrupt(line)
                         ) {
                             safeOffset = lineStart
@@ -497,8 +589,10 @@ public class IncrementalMarkdownParser(
                         val cur = listMarker
                         val lm = BlockParser.matchListMarker(line, interruptingParagraph = false)
                         val continuesItem = cur != null && BlockParser.leadingColumns(line) >= cur.contentIndent
-                        val continuesList = lm != null && cur != null && BlockParser.markersMatch(cur, lm)
-                        if (continuesItem || continuesList) {
+                        if (lm != null && cur != null && BlockParser.markersMatch(cur, lm)) {
+                            listMarker = lm
+                            state = TopState.ListBlock
+                        } else if (continuesItem) {
                             state = TopState.ListBlock
                         } else {
                             safeOffset = lineStart

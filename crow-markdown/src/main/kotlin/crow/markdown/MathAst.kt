@@ -275,11 +275,16 @@ public object MathParser {
     private val ACCENTS: Set<String> =
         setOf("hat", "widehat", "bar", "overline", "underline", "vec", "tilde", "widetilde", "dot", "ddot")
 
+    private const val MAX_MATH_DEPTH: Int = 32
+
     /** Parses [latex] into a structured [MathExpression]. */
-    public fun parse(latex: String): MathExpression {
+    public fun parse(latex: String): MathExpression = parseWithDepth(latex, 0)
+
+    private fun parseWithDepth(latex: String, depth: Int): MathExpression {
         if (latex.isBlank()) return MathExpression.Empty
+        if (depth >= MAX_MATH_DEPTH) return MathExpression(listOf(MathNode.Symbol(latex.trim())))
         val cursor = Cursor(latex)
-        return MathExpression(parseSequence(cursor, stopAt = null))
+        return MathExpression(parseSequence(cursor, stopAt = null, inBraceGroup = false, depth = depth))
     }
 
     private class Cursor(val src: String) {
@@ -299,7 +304,17 @@ public object MathParser {
         fun startsWith(prefix: String): Boolean = src.startsWith(prefix, pos)
     }
 
-    private fun parseSequence(cursor: Cursor, stopAt: Set<String>?): List<MathNode> {
+    private fun parseSequence(
+        cursor: Cursor,
+        stopAt: Set<String>?,
+        inBraceGroup: Boolean,
+        depth: Int,
+    ): List<MathNode> {
+        if (depth >= MAX_MATH_DEPTH) {
+            val rest = cursor.src.substring(cursor.pos).trim()
+            cursor.pos = cursor.src.length
+            return if (rest.isEmpty()) emptyList() else listOf(MathNode.Symbol(rest))
+        }
         val out = ArrayList<MathNode>()
         while (!cursor.eof) {
             cursor.skipSpaces()
@@ -315,15 +330,21 @@ public object MathParser {
                 if (matchedStop) break
             }
             val ch = cursor.peek()
-            if (ch == '}') break
-            val atom = parseAtom(cursor) ?: break
-            val withScripts = parseScripts(cursor, atom)
+            if (ch == '}') {
+                if (inBraceGroup) break
+                // Top-level stray `}`: emit as literal symbol rather than truncating the expression.
+                cursor.next()
+                out.add(MathNode.Symbol("}"))
+                continue
+            }
+            val atom = parseAtom(cursor, depth) ?: break
+            val withScripts = parseScripts(cursor, atom, depth)
             out.add(withScripts)
         }
         return out
     }
 
-    private fun parseScripts(cursor: Cursor, base: MathNode): MathNode {
+    private fun parseScripts(cursor: Cursor, base: MathNode, depth: Int): MathNode {
         var sup: MathNode? = null
         var sub: MathNode? = null
         while (true) {
@@ -331,11 +352,11 @@ public object MathParser {
             when (cursor.peek()) {
                 '^' -> {
                     cursor.next()
-                    sup = parseArg(cursor)
+                    sup = parseArg(cursor, depth + 1)
                 }
                 '_' -> {
                     cursor.next()
-                    sub = parseArg(cursor)
+                    sub = parseArg(cursor, depth + 1)
                 }
                 else -> break
             }
@@ -348,20 +369,30 @@ public object MathParser {
         }
     }
 
-    private fun parseArg(cursor: Cursor): MathNode {
+    private fun parseArg(cursor: Cursor, depth: Int): MathNode {
         cursor.skipSpaces()
         if (cursor.eof) return MathNode.Symbol("")
+        if (depth >= MAX_MATH_DEPTH) {
+            return if (cursor.peek() == '{') {
+                MathNode.Symbol(readRawBraceContent(cursor))
+            } else {
+                MathNode.Symbol(cursor.next().toString())
+            }
+        }
         return if (cursor.peek() == '{') {
-            parseBraceGroup(cursor)
+            parseBraceGroup(cursor, depth)
         } else {
-            parseAtom(cursor) ?: MathNode.Symbol("")
+            parseAtom(cursor, depth) ?: MathNode.Symbol("")
         }
     }
 
-    private fun parseBraceGroup(cursor: Cursor): MathNode {
-        if (cursor.peek() != '{') return parseArg(cursor)
+    private fun parseBraceGroup(cursor: Cursor, depth: Int): MathNode {
+        if (cursor.peek() != '{') return parseArg(cursor, depth)
+        if (depth >= MAX_MATH_DEPTH) {
+            return MathNode.Symbol(readRawBraceContent(cursor))
+        }
         cursor.next() // '{'
-        val children = parseSequence(cursor, stopAt = null)
+        val children = parseSequence(cursor, stopAt = null, inBraceGroup = true, depth = depth + 1)
         if (cursor.peek() == '}') cursor.next()
         return when (children.size) {
             0 -> MathNode.Symbol("")
@@ -370,24 +401,24 @@ public object MathParser {
         }
     }
 
-    private fun parseBracketArg(cursor: Cursor): MathNode? {
+    private fun parseBracketArg(cursor: Cursor, depth: Int): MathNode? {
         cursor.skipSpaces()
         if (cursor.peek() != '[') return null
         cursor.next()
         val start = cursor.pos
-        var depth = 0
+        var bracketDepth = 0
         while (!cursor.eof) {
             val c = cursor.peek()
-            if (c == '[') depth++
+            if (c == '[') bracketDepth++
             else if (c == ']') {
-                if (depth == 0) break
-                depth--
+                if (bracketDepth == 0) break
+                bracketDepth--
             }
             cursor.next()
         }
         val inner = cursor.src.substring(start, cursor.pos)
         if (cursor.peek() == ']') cursor.next()
-        val parsed = parse(inner).nodes
+        val parsed = parseWithDepth(inner, depth + 1).nodes
         return when (parsed.size) {
             0 -> MathNode.Symbol("")
             1 -> parsed[0]
@@ -395,14 +426,14 @@ public object MathParser {
         }
     }
 
-    private fun parseAtom(cursor: Cursor): MathNode? {
+    private fun parseAtom(cursor: Cursor, depth: Int): MathNode? {
         cursor.skipSpaces()
         if (cursor.eof) return null
         val ch = cursor.peek()
         return when (ch) {
-            '{' -> parseBraceGroup(cursor)
+            '{' -> parseBraceGroup(cursor, depth)
             '}' -> null
-            '\\' -> parseCommand(cursor)
+            '\\' -> parseCommand(cursor, depth)
             '+', '=', '<', '>' -> {
                 cursor.next()
                 MathNode.Operator(ch.toString())
@@ -426,7 +457,7 @@ public object MathParser {
         }
     }
 
-    private fun parseCommand(cursor: Cursor): MathNode {
+    private fun parseCommand(cursor: Cursor, depth: Int): MathNode {
         cursor.next() // '\\'
         if (cursor.eof) return MathNode.Symbol("\\")
         val first = cursor.peek()
@@ -443,21 +474,25 @@ public object MathParser {
         val start = cursor.pos
         while (!cursor.eof && cursor.peek().isLetter()) cursor.next()
         val cmd = cursor.src.substring(start, cursor.pos)
+        if (depth >= MAX_MATH_DEPTH) {
+            return MathNode.Symbol("\\$cmd")
+        }
 
         return when (cmd) {
             "frac", "dfrac", "tfrac" -> {
-                val num = parseArg(cursor)
-                val den = parseArg(cursor)
+                val num = parseArg(cursor, depth + 1)
+                val den = parseArg(cursor, depth + 1)
                 MathNode.Fraction(num, den)
             }
             "sqrt" -> {
-                val index = parseBracketArg(cursor)
-                val radicand = parseArg(cursor)
+                val index = parseBracketArg(cursor, depth + 1)
+                val radicand = parseArg(cursor, depth + 1)
                 MathNode.Sqrt(radicand, index)
             }
             "left" -> {
                 val leftDelim = readDelimiter(cursor)
-                val bodyNodes = parseSequence(cursor, stopAt = setOf("\\right"))
+                val bodyNodes =
+                    parseSequence(cursor, stopAt = setOf("\\right"), inBraceGroup = false, depth = depth + 1)
                 val rightDelim =
                     if (cursor.startsWith("\\right")) {
                         cursor.pos += "\\right".length
@@ -474,7 +509,7 @@ public object MathParser {
                 MathNode.Delimited(leftDelim, rightDelim, body)
             }
             "right" -> MathNode.Symbol(readDelimiter(cursor))
-            "begin" -> parseEnvironment(cursor)
+            "begin" -> parseEnvironment(cursor, depth + 1)
             "text", "textrm", "mathrm", "operatorname" -> {
                 val raw = readRawBraceContent(cursor)
                 MathNode.Text(raw, bold = false)
@@ -487,9 +522,9 @@ public object MathParser {
                 val raw = readRawBraceContent(cursor)
                 MathNode.Symbol(toBlackboardBold(raw))
             }
-            "mathcal", "mathit", "mathsf", "mathtt" -> parseArg(cursor)
+            "mathcal", "mathit", "mathsf", "mathtt" -> parseArg(cursor, depth + 1)
             "limits", "nolimits", "displaystyle", "textstyle", "scriptstyle" -> MathNode.Symbol("")
-            in ACCENTS -> MathNode.Accent(cmd, parseArg(cursor))
+            in ACCENTS -> MathNode.Accent(cmd, parseArg(cursor, depth + 1))
             in BIG_OPERATORS -> MathNode.BigOperator(BIG_OPERATORS[cmd] ?: cmd)
             in OPERATORS -> MathNode.Operator(OPERATORS[cmd] ?: cmd)
             in GREEK_AND_SYMBOLS -> MathNode.Symbol(GREEK_AND_SYMBOLS[cmd] ?: cmd)
@@ -546,7 +581,7 @@ public object MathParser {
         return content
     }
 
-    private fun parseEnvironment(cursor: Cursor): MathNode {
+    private fun parseEnvironment(cursor: Cursor, depth: Int): MathNode {
         val envName = readRawBraceContent(cursor).trim()
         val endTag = "\\end{$envName}"
         val endIndex = cursor.src.indexOf(endTag, cursor.pos)
@@ -577,7 +612,7 @@ public object MathParser {
                 if (trimmed.isEmpty()) null
                 else {
                     splitMatrixCells(trimmed).map { cell ->
-                        val parsed = parse(cell).nodes
+                        val parsed = parseWithDepth(cell, depth + 1).nodes
                         when (parsed.size) {
                             0 -> MathNode.Symbol("")
                             1 -> parsed[0]

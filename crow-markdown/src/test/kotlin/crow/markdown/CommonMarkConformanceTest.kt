@@ -396,4 +396,170 @@ class CommonMarkConformanceTest {
         assertEquals("# Title\n\nHello **world** and `code`.", doc.toMarkdown())
         assertNotNull(doc.blocks.firstOrNull())
     }
+
+    @Test
+    fun singleLineMathWithTrailingProseDoesNotSwallowFollowingBlocks() {
+        val md =
+            """
+            $$ x^2 + y^2 = z^2 $$ trailing explanation
+
+            Second paragraph stays intact.
+            """.trimIndent()
+        val doc = MarkdownParser.parse(md)
+        assertEquals(3, doc.blocks.size)
+        val math = assertIs<MarkdownBlock.MathBlock>(doc.blocks[0])
+        assertTrue(math.isClosed)
+        assertEquals("x^2 + y^2 = z^2", math.latex)
+        val trailing = assertIs<MarkdownBlock.Paragraph>(doc.blocks[1])
+        assertEquals("trailing explanation", trailing.inlines.toPlainText())
+        val second = assertIs<MarkdownBlock.Paragraph>(doc.blocks[2])
+        assertEquals("Second paragraph stays intact.", second.inlines.toPlainText())
+
+        // Unclosed single-line `$$ expr` without closing `$$` is NOT a multi-line math opener
+        val notMath = MarkdownParser.parse("$$ not closed math\n\nNext paragraph")
+        assertEquals(2, notMath.blocks.size)
+        assertIs<MarkdownBlock.Paragraph>(notMath.blocks[0])
+        assertIs<MarkdownBlock.Paragraph>(notMath.blocks[1])
+    }
+
+    @Test
+    fun nestedSingleLineDetailsAndFencedCodeInsideDetails() {
+        val singleLineNested =
+            MarkdownParser.parse("<details><details><summary>Inner</summary>body</details></details> after")
+        assertEquals(2, singleLineNested.blocks.size)
+        val outer = assertIs<MarkdownBlock.DetailsBlock>(singleLineNested.blocks[0])
+        assertTrue(outer.isClosed)
+        val trailing = assertIs<MarkdownBlock.Paragraph>(singleLineNested.blocks[1])
+        assertEquals("after", trailing.inlines.toPlainText())
+
+        val fencedInside =
+            MarkdownParser.parse(
+                """
+                <details>
+                <summary>Code Example</summary>
+
+                ```html
+                </details>
+                ```
+
+                Still inside details!
+                </details>
+
+                Outside paragraph.
+                """.trimIndent()
+            )
+        assertEquals(2, fencedInside.blocks.size)
+        val details = assertIs<MarkdownBlock.DetailsBlock>(fencedInside.blocks[0])
+        assertTrue(details.isClosed)
+        assertEquals(2, details.children.size)
+        val cb = assertIs<MarkdownBlock.CodeBlock>(details.children[0])
+        assertEquals("</details>", cb.code)
+        val innerPara = assertIs<MarkdownBlock.Paragraph>(details.children[1])
+        assertEquals("Still inside details!", innerPara.inlines.toPlainText())
+        val outside = assertIs<MarkdownBlock.Paragraph>(fencedInside.blocks[1])
+        assertEquals("Outside paragraph.", outside.inlines.toPlainText())
+    }
+
+    @Test
+    fun citationVsLinkDisambiguationAndGfmOptions() {
+        val md =
+            """
+            Inline [^link](https://crow.build) and ref [^r][def] and real [^note].
+
+            [def]: https://crow.build/ref
+            """.trimIndent()
+        val doc = MarkdownParser.parse(md)
+        val para = assertIs<MarkdownBlock.Paragraph>(doc.blocks[0])
+        val links = para.inlines.filterIsInstance<MarkdownInline.Link>()
+        assertEquals(2, links.size)
+        assertEquals("https://crow.build", links[0].destination)
+        assertEquals("^link", links[0].children.toPlainText())
+        assertEquals("https://crow.build/ref", links[1].destination)
+        val cites = para.inlines.filterIsInstance<MarkdownInline.Citation>()
+        assertEquals(1, cites.size)
+        assertEquals("note", cites[0].key)
+
+        // When enableGfm = false (CommonMark preset), [^note] must stay literal text
+        val cmDoc = MarkdownParser.parse("Literal [^note] here.", MarkdownParserOptions.CommonMark)
+        val cmPara = assertIs<MarkdownBlock.Paragraph>(cmDoc.blocks[0])
+        assertTrue(cmPara.inlines.filterIsInstance<MarkdownInline.Citation>().isEmpty())
+        assertEquals("Literal [^note] here.", cmPara.inlines.toPlainText())
+    }
+
+    @Test
+    fun surrogateEmojiFlankingAndBareEmailAndNoNestedLinks() {
+        val emojiDoc = MarkdownParser.parse("🔥*bold*🔥 and 🔥**strong**🔥")
+        val ep = assertIs<MarkdownBlock.Paragraph>(emojiDoc.blocks[0])
+        assertTrue(ep.inlines.any { it is MarkdownInline.Emphasis && it.children.toPlainText() == "bold" })
+        assertTrue(ep.inlines.any { it is MarkdownInline.Strong && it.children.toPlainText() == "strong" })
+
+        // Bare URL inside explicit link text must NOT produce a nested Link
+        val nested = MarkdownParser.parse("[visit https://inner.dev today](https://outer.dev)")
+        val np = assertIs<MarkdownBlock.Paragraph>(nested.blocks[0])
+        val outerLink = np.inlines.filterIsInstance<MarkdownInline.Link>().single()
+        assertEquals("https://outer.dev", outerLink.destination)
+        assertTrue(outerLink.children.none { it is MarkdownInline.Link })
+        assertEquals("visit https://inner.dev today", outerLink.children.toPlainText())
+
+        // GFM bare email autolink
+        val emailDoc = MarkdownParser.parse("Email dev@crow.build for help.")
+        val emp = assertIs<MarkdownBlock.Paragraph>(emailDoc.blocks[0])
+        val mail = emp.inlines.filterIsInstance<MarkdownInline.Link>().single()
+        assertEquals("mailto:dev@crow.build", mail.destination)
+        assertEquals("dev@crow.build", mail.children.toPlainText())
+    }
+
+    @Test
+    fun blockQuoteTabExpansionNonLazySetextAndTablePipeEscapes() {
+        // CommonMark tab stop after `>`: column 1 (`>`) + tab -> column 4; remaining 3 spaces + 2 spaces = 5 cols -> indented code!
+        val quotedTab = MarkdownParser.parse(">\t\tcode")
+        val bq = assertIs<MarkdownBlock.BlockQuote>(quotedTab.blocks[0])
+        assertIs<MarkdownBlock.CodeBlock>(bq.children[0])
+
+        // `===` does NOT lazily continue a blockquote paragraph
+        val nonLazy = MarkdownParser.parse("> quote line\n===")
+        assertEquals(2, nonLazy.blocks.size)
+        assertIs<MarkdownBlock.BlockQuote>(nonLazy.blocks[0])
+        assertIs<MarkdownBlock.Paragraph>(nonLazy.blocks[1])
+
+        // Table `\\|` is an escaped backslash followed by a real cell boundary, and multi-backtick spans protect pipes
+        val tbl =
+            MarkdownParser.parse(
+                """
+                | A | B | C |
+                | - | - | - |
+                | slash \\| ``x|y`` | ok |
+                """.trimIndent()
+            )
+        val table = assertIs<MarkdownBlock.Table>(tbl.blocks[0])
+        assertEquals(3, table.rows[0].size)
+        assertEquals("slash \\", table.rows[0][0].inlines.toPlainText())
+        assertEquals("x|y", table.rows[0][1].inlines.toPlainText())
+        assertEquals("ok", table.rows[0][2].inlines.toPlainText())
+    }
+
+    @Test
+    fun strayRightBraceInMathAndDynamicMarkdownRoundTripAndSequenceCross() {
+        val math = MathParser.parse("a } + b")
+        assertTrue(math.nodes.any { it is MathNode.Symbol && it.text == "}" })
+        assertTrue(math.nodes.any { it is MathNode.Symbol && it.text == "b" })
+
+        val roundTripSrc = "Inline ``a ` b``\n\n````kotlin\n```\nfence inside\n```\n````"
+        val doc = MarkdownParser.parse(roundTripSrc)
+        val reserialized = doc.toMarkdown()
+        val reparsed = MarkdownParser.parse(reserialized)
+        assertEquals(doc, reparsed, "toMarkdown() must round-trip code spans/blocks containing backticks")
+
+        val seq =
+            MermaidParser.parse(
+                """
+                sequenceDiagram
+                  A-xB: Fail sync
+                  B--xA: Fail async
+                """.trimIndent()
+            )
+        val s = assertIs<MermaidDiagram.SequenceDiagram>(seq)
+        assertEquals(SequenceArrow.SolidCross, s.messages[0].arrow)
+        assertEquals(SequenceArrow.DottedCross, s.messages[1].arrow)
+    }
 }

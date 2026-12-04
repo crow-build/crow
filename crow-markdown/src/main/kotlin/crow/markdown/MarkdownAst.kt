@@ -418,11 +418,16 @@ internal fun appendInlinesMarkdown(inlines: List<MarkdownInline>, out: StringBui
                 out.append("~~")
             }
             is MarkdownInline.CodeSpan -> {
-                val ticks = if ('`' in node.code) "``" else "`"
+                val maxTicks = longestCharRun(node.code, '`')
+                val ticks = "`".repeat(maxTicks + 1)
+                val needsPad =
+                    node.code.startsWith('`') ||
+                        node.code.endsWith('`') ||
+                        (node.code.startsWith(' ') && node.code.endsWith(' ') && node.code.any { it != ' ' })
                 out.append(ticks)
-                if (node.code.startsWith('`') || node.code.endsWith('`')) out.append(' ')
+                if (needsPad) out.append(' ')
                 out.append(node.code)
-                if (node.code.startsWith('`') || node.code.endsWith('`')) out.append(' ')
+                if (needsPad) out.append(' ')
                 out.append(ticks)
             }
             is MarkdownInline.Link -> {
@@ -514,13 +519,15 @@ internal fun appendBlockMarkdown(block: MarkdownBlock, out: StringBuilder, inden
             }
         }
         is MarkdownBlock.CodeBlock -> {
-            out.append(indent).append("```")
+            val fenceLen = maxOf(3, longestCharRun(block.code, '`') + 1)
+            val fence = "`".repeat(fenceLen)
+            out.append(indent).append(fence)
             if (!block.info.isNullOrEmpty()) out.append(block.info)
             else if (!block.language.isNullOrEmpty()) out.append(block.language)
             out.append('\n')
             out.append(block.code)
             if (block.code.isNotEmpty() && !block.code.endsWith('\n')) out.append('\n')
-            out.append(indent).append("```")
+            out.append(indent).append(fence)
         }
         is MarkdownBlock.Table -> {
             out.append(indent).append("| ")
@@ -581,4 +588,18 @@ internal fun appendBlockMarkdown(block: MarkdownBlock, out: StringBuilder, inden
             }
         }
     }
+}
+
+private fun longestCharRun(text: String, target: Char): Int {
+    var best = 0
+    var cur = 0
+    for (ch in text) {
+        if (ch == target) {
+            cur++
+            if (cur > best) best = cur
+        } else {
+            cur = 0
+        }
+    }
+    return best
 }

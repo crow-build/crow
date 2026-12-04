@@ -1,5 +1,7 @@
 package crow.markdown
 
+import android.os.Looper
+import crow.markdown.parser.MarkdownParser
 import crow.runtime.LayoutDirection
 import crow.signals.SignalInspection
 import crow.signals.getValue
@@ -7,14 +9,19 @@ import crow.signals.setValue
 import crow.signals.signal
 import crow.signals.subscriberCount
 import crow.ui.Box
+import crow.ui.Column
 import crow.ui.CrowSemanticsSpi
 import crow.ui.HorizontalPager
 import crow.ui.LazyColumn
 import crow.ui.Modifier
 import crow.ui.PagerState
+import crow.ui.SelectableText
 import crow.ui.SemanticNode
 import crow.ui.SemanticWindow
 import crow.ui.Text
+import crow.ui.TextSelectionState
+import crow.ui.TextStyle
+import crow.ui.dp
 import crow.ui.fillMaxSize
 import crow.ui.fillMaxWidth
 import crow.ui.node.LNode
@@ -23,10 +30,11 @@ import crow.ui.padding
 import crow.ui.readClipboard
 import crow.ui.semanticWindow
 import crow.ui.test.headless
-import crow.ui.dp
+import java.time.Duration
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
@@ -201,11 +209,15 @@ class MarkdownUiTest {
             )
             app.settle()
             assertEquals(0, pagerState.currentPage, "Wide code block should consume horizontal scroll before pager")
+            val scrolledNode = findLNode(app.root) { it.scrollX > 0 }
+            assertNotNull(scrolledNode, "Expected code block horizontal scroll container to advance scrollX > 0")
 
-            // Wrap toggle flips from Wrap -> Scroll
+            // Wrap toggle flips from Wrap -> Scroll and renders aligned per-line row numbers
             app.tap("Wrap")
             app.settle()
             assertNotNull(app.findOrNull("Scroll"))
+            assertNotNull(app.findOrNull("1"))
+            assertNotNull(app.findOrNull("2"))
         }
     }
 
@@ -270,6 +282,8 @@ class MarkdownUiTest {
             """
             سلام دنیا با کد `val x = 1 + 2` در متن فارسی.
 
+            - مورد فارسی
+
             ```kotlin
             val answer = 42
             ```
@@ -279,9 +293,53 @@ class MarkdownUiTest {
             Markdown(content = md, modifier = Modifier.fillMaxWidth().padding(12.dp))
         }.use { app ->
             app.settle()
-            assertNotNull(app.findOrNull("سلام دنیا"))
-            assertNotNull(app.findOrNull("val answer = 42"))
-            assertNotNull(app.findOrNull("Kotlin"))
+            // Inline code inside RTL prose must be wrapped with LRI/PDI bidi isolation
+            val persianNode =
+                findLNode(app.root) { it is TextNode && it.text.toString().contains("سلام دنیا") } as? TextNode
+            assertNotNull(persianNode)
+            assertTrue(
+                persianNode.text.toString().contains("\u2066val x = 1 + 2\u2069"),
+                "Expected inline code in Persian prose to carry LRI/PDI isolation, got: ${persianNode.text}",
+            )
+
+            // Persian list item bullet must be placed to the RIGHT of the Persian text
+            val bullet = app.find("•")
+            val persianItem = app.find("مورد فارسی")
+            assertTrue(
+                bullet.left > persianItem.left,
+                "Expected RTL bullet (${bullet.left}) to be placed right of Persian text (${persianItem.left})",
+            )
+        }
+
+        // Inside an RTL host, code blocks and Mermaid cards must still stay LTR
+        val rtlHostMd =
+            """
+            ```kotlin
+            val answer = 42
+            ```
+
+            ```mermaid
+            flowchart LR
+              A[Start] --> B[End]
+            ```
+            """.trimIndent()
+        headless(widthDp = 411, heightDp = 891, layoutDirection = LayoutDirection.Rtl) {
+            Markdown(content = rtlHostMd, modifier = Modifier.fillMaxWidth().padding(12.dp))
+        }.use { app ->
+            app.settle()
+            val kotlinLabel = app.find("Kotlin")
+            val copyButtons = app.findAll { it is TextNode && it.text.toString() == "Copy" }
+            assertTrue(copyButtons.isNotEmpty())
+            assertTrue(
+                kotlinLabel.left < copyButtons[0].left,
+                "Code header must stay LTR in RTL host: Kotlin(${kotlinLabel.left}) < Copy(${copyButtons[0].left})",
+            )
+            val mermaidLabel = app.find("Mermaid")
+            val sourceBtn = app.find("Source")
+            assertTrue(
+                mermaidLabel.left < sourceBtn.left,
+                "Mermaid header must stay LTR in RTL host: Mermaid(${mermaidLabel.left}) < Source(${sourceBtn.left})",
+            )
         }
     }
 
@@ -436,15 +494,277 @@ class MarkdownUiTest {
             assertEquals(1, citeAnnotations.size)
             assertEquals("1", citeAnnotations[0].value)
 
-            // Verify reactive update through lambda overload
-            content = "Updated [Docs](https://crow.build/docs)"
+            // Verify reactive update through lambda overload and NON-VACUOUS link + citation tap callbacks
+            content = "[Docs](https://crow.build/docs)"
             app.settle()
-            assertNotNull(app.findOrNull("Updated Docs"))
-            app.tap("Updated Docs")
+            val docsBounds = app.find("Docs")
+            // Tap directly on the "Docs" glyphs near the start of the fillMaxWidth() TextNode
+            app.tap(docsBounds.left + 4f, docsBounds.centerY)
             app.settle()
-            // Single-annotation or hit-tested tap triggers link callback cleanly
-            assertTrue(clickedLink == null || clickedLink == "https://crow.build/docs")
+            assertEquals("https://crow.build/docs", clickedLink)
             assertNull(clickedCitation)
+
+            content = "[1]"
+            app.settle()
+            val citeBounds = app.find("[1]")
+            app.tap(citeBounds.left + 4f, citeBounds.centerY)
+            app.settle()
+            assertEquals("1", clickedCitation?.key)
+        }
+    }
+
+    @Test
+    fun liveMarkdownContentUpdatesKeepSingleParagraph() {
+        var md by signal("Hello")
+        headless(widthDp = 411, heightDp = 640) {
+            Markdown(content = md, modifier = Modifier.fillMaxWidth().padding(12.dp))
+        }.use { app ->
+            app.settle()
+            assertNotNull(app.findOrNull("Hello"))
+
+            md = "Hello **wor"
+            app.settle()
+            md = "Hello **world**"
+            app.settle()
+
+            val textNodes = collectLNodes(app.root) { it is TextNode }
+            assertEquals(1, textNodes.size, "Expected single paragraph TextNode, got ${textNodes.size}")
+            assertEquals("Hello world", (textNodes[0] as TextNode).text.toString())
+        }
+    }
+
+    @Test
+    fun tableDividersAndMathFractionBarHavePositiveMeasuredWidth() {
+        val md =
+            """
+            | Feature | Status | Details |
+            | :--- | :---: | ---: |
+            | Tables | Ready | Full width dividers |
+            | Math | Ready | Exact fraction bar |
+
+            $$
+            \frac{a + b + c}{d} + \sqrt{x^2 + 1} + \overline{AB}
+            $$
+            """.trimIndent()
+
+        headless(widthDp = 411, heightDp = 891) {
+            Markdown(content = md, modifier = Modifier.fillMaxWidth().padding(12.dp))
+        }.use { app ->
+            app.settle()
+            // Table has 2 horizontal dividers (header + between 2 rows) + math has 1 fraction bar = 3 thin bars.
+            // Every thin horizontal bar must have positive measuredWidth (never 0 px inside HorizontalScroll).
+            val thinBars =
+                collectLNodes(app.root) { node ->
+                    node.childCount == 0 &&
+                        node !is TextNode &&
+                        node.measuredHeight in 1..4
+                }
+            assertEquals(3, thinBars.size, "Expected 2 table dividers + 1 math fraction bar")
+            assertTrue(
+                thinBars.all { it.measuredWidth > 0 },
+                "Every table divider and math fraction bar must have measuredWidth > 0, got ${thinBars.map { it.measuredWidth }}",
+            )
+            assertTrue(
+                thinBars.count { it.measuredWidth >= 200 } == 2,
+                "Expected both table horizontal dividers to span >= 200px, got ${thinBars.map { it.measuredWidth }}",
+            )
+        }
+    }
+
+    @Test
+    fun codeBlockAndMermaidCopyFeedbackResetsAndCancelsOnUnmount() {
+        var mounted by signal(true)
+        val md =
+            """
+            ```kotlin
+            val ok = true
+            ```
+
+            ```mermaid
+            flowchart LR
+              A[One] --> B[Two]
+            ```
+            """.trimIndent()
+
+        headless(widthDp = 411, heightDp = 891) {
+            if (mounted) {
+                Markdown(
+                    content = md,
+                    modifier = Modifier.fillMaxWidth().padding(12.dp),
+                    components = MarkdownComponents(copiedFeedbackDurationMs = 1_500L),
+                )
+            }
+        }.use { app ->
+            app.settle()
+            val copyButtons = app.findAll { it is TextNode && it.text.toString() == "Copy" }
+            assertEquals(2, copyButtons.size)
+
+            // Tap CodeBlock Copy -> shows Copied -> resets after 1500ms
+            app.tap(copyButtons[0].centerX, copyButtons[0].centerY)
+            app.settle()
+            assertNotNull(app.findOrNull("Copied"))
+            assertEquals("val ok = true", app.host.context.readClipboard())
+
+            Shadows.shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(1_600L))
+            app.settle()
+            assertNull(app.findOrNull("Copied"))
+            assertEquals(2, app.findAll { it is TextNode && it.text.toString() == "Copy" }.size)
+
+            // Tap Mermaid Copy -> shows Copied, then unmount BEFORE timer fires (must cancel cleanly without crash)
+            val updatedCopies = app.findAll { it is TextNode && it.text.toString() == "Copy" }
+            app.tap(updatedCopies[1].centerX, updatedCopies[1].centerY)
+            app.settle()
+            assertNotNull(app.findOrNull("Copied"))
+            assertTrue(app.host.context.readClipboard()?.contains("flowchart LR") == true)
+
+            mounted = false
+            app.settle()
+            Shadows.shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(2_000L))
+            app.settle()
+        }
+    }
+
+    @Test
+    fun linkedImageInvokesOnLinkClickAndInlineImageFallsBackToAlt() {
+        var clickedLink: String? = null
+        val md =
+            """
+            # Heading with ![icon](https://example.com/i.png)
+
+            [![Crow Badge](https://example.com/badge.png)](https://crow.build)
+            """.trimIndent()
+
+        headless(widthDp = 411, heightDp = 640) {
+            Markdown(
+                content = md,
+                modifier = Modifier.fillMaxWidth().padding(12.dp),
+                callbacks = MarkdownCallbacks(onLinkClick = { clickedLink = it }),
+            )
+        }.use { app ->
+            app.settle()
+            assertNotNull(app.findOrNull("Heading with [icon]"))
+            assertNotNull(app.findOrNull("Crow Badge"))
+
+            app.tap("Crow Badge")
+            app.settle()
+            assertEquals("https://crow.build", clickedLink)
+        }
+    }
+
+    @Test
+    fun streamingTightToLooseListAndDetailsOpenDefaultSync() {
+        val state = StreamingMarkdownState()
+        headless(widthDp = 411, heightDp = 891) {
+            StreamingMarkdown(state = state, modifier = Modifier.fillMaxWidth().padding(12.dp))
+        }.use { app ->
+            // Start with tight list
+            state.append("- Alpha\n- Beta")
+            app.settle()
+            assertNotNull(app.findOrNull("Alpha"))
+            assertNotNull(app.findOrNull("Beta"))
+
+            // Turn into loose list mid-stream
+            state.append("\n\n- Gamma\n\n")
+            app.settle()
+            assertNotNull(app.findOrNull("Gamma"))
+
+            // Stream a <details open> block — should auto-expand while user hasn't toggled it
+            state.append("<details open>\n<summary>Auto Open</summary>\n\nExpanded Body\n</details>")
+            state.finish()
+            app.settle()
+            assertNotNull(app.findOrNull("Expanded Body"))
+
+            // User taps to collapse -> stays collapsed
+            app.tap("Auto Open")
+            app.settle()
+            assertNull(app.findOrNull("Expanded Body"))
+        }
+    }
+
+    @Test
+    fun lazyMarkdownItemsInheritsLocalMarkdownStyle() {
+        val customColor = 0xFFAA2244.toInt()
+        val customStyle =
+            MarkdownStyle.Default.copy(
+                textColor = customColor,
+                bodyStyle = TextStyle(fontSizeSp = 22f, lineHeightSp = 30f),
+            )
+        val state = StreamingMarkdownState(initial = "Styled lazy paragraph", finished = true)
+
+        headless(widthDp = 411, heightDp = 400) {
+            LocalMarkdownStyle(customStyle) {
+                LazyColumn(Modifier.fillMaxSize()) {
+                    markdownItems(state = state, keyPrefix = "styled")
+                }
+            }
+        }.use { app ->
+            app.settle()
+            val textNode =
+                findLNode(app.root) { it is TextNode && it.text.toString() == "Styled lazy paragraph" } as? TextNode
+            assertNotNull(textNode)
+            assertEquals(customColor, textNode.color)
+        }
+    }
+
+    @Test
+    fun markdownSelectionScopeCoordinatesMultiAndSingleBlockSelectionAndCopy() {
+        val md = "First block text.\n\nSecond block text."
+        val multiScope = MarkdownSelectionScope(multiBlock = true)
+
+        headless(widthDp = 411, heightDp = 640) {
+            Markdown(
+                content = md,
+                modifier = Modifier.fillMaxWidth().padding(12.dp),
+                selectionScope = multiScope,
+            )
+        }.use { app ->
+            app.settle()
+            assertFalse(multiScope.hasSelection.peek())
+
+            multiScope.selectAll()
+            app.settle()
+            assertTrue(multiScope.hasSelection.peek())
+            assertEquals("First block text.\n\nSecond block text.", multiScope.selectedText.peek())
+
+            assertTrue(multiScope.copySelection(app.host.context))
+            assertEquals("First block text.\n\nSecond block text.", app.host.context.readClipboard())
+
+            val parsed = MarkdownParser.parse(md)
+            multiScope.copyDocumentAsMarkdown(app.host.context, parsed)
+            assertEquals(md, app.host.context.readClipboard())
+
+            multiScope.copyDocumentAsPlainText(app.host.context, parsed)
+            assertEquals("First block text.\n\nSecond block text.", app.host.context.readClipboard())
+
+            multiScope.clearAll()
+            app.settle()
+            assertFalse(multiScope.hasSelection.peek())
+            assertEquals("", multiScope.selectedText.peek())
+        }
+
+        // Single-block mode clears sibling selections when another block gains selection
+        val singleScope = MarkdownSelectionScope(multiBlock = false)
+        val s1 = TextSelectionState()
+        val s2 = TextSelectionState()
+        headless(widthDp = 411, heightDp = 300) {
+            Column {
+                SelectableText("Block One", state = s1)
+                SelectableText("Block Two", state = s2)
+            }
+        }.use { app ->
+            app.settle()
+            val u1 = singleScope.register("b1", s1)
+            val u2 = singleScope.register("b2", s2)
+            s1.select(0, 5)
+            singleScope.notifySelectionChanged("b1")
+            assertEquals("Block", singleScope.selectedText.peek())
+
+            s2.select(0, 9)
+            singleScope.notifySelectionChanged("b2")
+            assertFalse(s1.hasSelection, "Single-block mode must clear sibling selection")
+            assertEquals("Block Two", singleScope.selectedText.peek())
+            u1()
+            u2()
         }
     }
 
@@ -483,5 +803,15 @@ class MarkdownUiTest {
             if (found != null) return found
         }
         return null
+    }
+
+    private fun collectLNodes(node: LNode, predicate: (LNode) -> Boolean): List<LNode> {
+        val out = ArrayList<LNode>()
+        fun walk(cur: LNode) {
+            if (predicate(cur)) out.add(cur)
+            for (i in 0 until cur.childCount) walk(cur.child(i))
+        }
+        walk(node)
+        return out
     }
 }

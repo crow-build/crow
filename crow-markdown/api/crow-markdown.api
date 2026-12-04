@@ -612,22 +612,46 @@ public final class crow/markdown/MarkdownParserOptions$Companion {
 
 public final class crow/markdown/MarkdownRendererKt {
 	public static final field MARKDOWN_CITATION_TAG Ljava/lang/String;
-	public static final fun Markdown (Ljava/lang/String;Lcrow/ui/Modifier;Lcrow/markdown/MarkdownStyle;Lcrow/markdown/MarkdownComponents;Lcrow/markdown/MarkdownParserOptions;Lcrow/markdown/MarkdownCallbacks;ZZLcrow/ui/LazyListState;Lkotlin/jvm/functions/Function3;Lkotlin/jvm/functions/Function3;Lcrow/signals/Prop;Lcrow/runtime/UiScope;)V
-	public static synthetic fun Markdown$default (Ljava/lang/String;Lcrow/ui/Modifier;Lcrow/markdown/MarkdownStyle;Lcrow/markdown/MarkdownComponents;Lcrow/markdown/MarkdownParserOptions;Lcrow/markdown/MarkdownCallbacks;ZZLcrow/ui/LazyListState;Lkotlin/jvm/functions/Function3;Lkotlin/jvm/functions/Function3;Lcrow/signals/Prop;Lcrow/runtime/UiScope;ILjava/lang/Object;)V
+	public static final fun Markdown (Ljava/lang/String;Lcrow/ui/Modifier;Lcrow/markdown/MarkdownStyle;Lcrow/markdown/MarkdownComponents;Lcrow/markdown/MarkdownParserOptions;Lcrow/markdown/MarkdownCallbacks;ZZLcrow/ui/LazyListState;Lcrow/markdown/MarkdownSelectionScope;Lkotlin/jvm/functions/Function3;Lkotlin/jvm/functions/Function3;Lcrow/signals/Prop;Lcrow/runtime/UiScope;)V
+	public static synthetic fun Markdown$default (Ljava/lang/String;Lcrow/ui/Modifier;Lcrow/markdown/MarkdownStyle;Lcrow/markdown/MarkdownComponents;Lcrow/markdown/MarkdownParserOptions;Lcrow/markdown/MarkdownCallbacks;ZZLcrow/ui/LazyListState;Lcrow/markdown/MarkdownSelectionScope;Lkotlin/jvm/functions/Function3;Lkotlin/jvm/functions/Function3;Lcrow/signals/Prop;Lcrow/runtime/UiScope;ILjava/lang/Object;)V
 	public static final fun MarkdownBlockView (Lcrow/markdown/MarkdownBlock;Lcrow/markdown/MarkdownStyle;Lcrow/markdown/MarkdownComponents;Lcrow/markdown/MarkdownCallbacks;ZILkotlin/jvm/functions/Function3;Lkotlin/jvm/functions/Function3;Lcrow/signals/Prop;Lcrow/runtime/UiScope;)V
 	public static synthetic fun MarkdownBlockView$default (Lcrow/markdown/MarkdownBlock;Lcrow/markdown/MarkdownStyle;Lcrow/markdown/MarkdownComponents;Lcrow/markdown/MarkdownCallbacks;ZILkotlin/jvm/functions/Function3;Lkotlin/jvm/functions/Function3;Lcrow/signals/Prop;Lcrow/runtime/UiScope;ILjava/lang/Object;)V
-	public static final fun StreamingMarkdown (Lcrow/markdown/StreamingMarkdownState;Lcrow/ui/Modifier;Lcrow/markdown/MarkdownStyle;Lcrow/markdown/MarkdownComponents;Lcrow/markdown/MarkdownCallbacks;ZZLcrow/ui/LazyListState;Lkotlin/jvm/functions/Function3;Lkotlin/jvm/functions/Function3;Lcrow/runtime/UiScope;)V
-	public static final fun StreamingMarkdown (Lcrow/signals/Read;Lcrow/signals/Read;Lcrow/ui/Modifier;Lcrow/markdown/MarkdownStyle;Lcrow/markdown/MarkdownComponents;Lcrow/markdown/MarkdownParserOptions;Lcrow/markdown/MarkdownCallbacks;ZZLcrow/ui/LazyListState;Lkotlin/jvm/functions/Function3;Lkotlin/jvm/functions/Function3;Lcrow/runtime/UiScope;)V
-	public static final fun StreamingMarkdown (Lkotlin/jvm/functions/Function0;Lkotlin/jvm/functions/Function0;Lcrow/ui/Modifier;Lcrow/markdown/MarkdownStyle;Lcrow/markdown/MarkdownComponents;Lcrow/markdown/MarkdownParserOptions;Lcrow/markdown/MarkdownCallbacks;ZZLcrow/ui/LazyListState;Lkotlin/jvm/functions/Function3;Lkotlin/jvm/functions/Function3;Lcrow/runtime/UiScope;)V
-	public static synthetic fun StreamingMarkdown$default (Lcrow/markdown/StreamingMarkdownState;Lcrow/ui/Modifier;Lcrow/markdown/MarkdownStyle;Lcrow/markdown/MarkdownComponents;Lcrow/markdown/MarkdownCallbacks;ZZLcrow/ui/LazyListState;Lkotlin/jvm/functions/Function3;Lkotlin/jvm/functions/Function3;Lcrow/runtime/UiScope;ILjava/lang/Object;)V
-	public static synthetic fun StreamingMarkdown$default (Lcrow/signals/Read;Lcrow/signals/Read;Lcrow/ui/Modifier;Lcrow/markdown/MarkdownStyle;Lcrow/markdown/MarkdownComponents;Lcrow/markdown/MarkdownParserOptions;Lcrow/markdown/MarkdownCallbacks;ZZLcrow/ui/LazyListState;Lkotlin/jvm/functions/Function3;Lkotlin/jvm/functions/Function3;Lcrow/runtime/UiScope;ILjava/lang/Object;)V
-	public static synthetic fun StreamingMarkdown$default (Lkotlin/jvm/functions/Function0;Lkotlin/jvm/functions/Function0;Lcrow/ui/Modifier;Lcrow/markdown/MarkdownStyle;Lcrow/markdown/MarkdownComponents;Lcrow/markdown/MarkdownParserOptions;Lcrow/markdown/MarkdownCallbacks;ZZLcrow/ui/LazyListState;Lkotlin/jvm/functions/Function3;Lkotlin/jvm/functions/Function3;Lcrow/runtime/UiScope;ILjava/lang/Object;)V
-	public static final fun buildInlineAnnotatedText (Ljava/util/List;Lcrow/markdown/MarkdownStyle;Lcrow/markdown/MarkdownComponents;Z)Lcrow/ui/AnnotatedText;
-	public static synthetic fun buildInlineAnnotatedText$default (Ljava/util/List;Lcrow/markdown/MarkdownStyle;Lcrow/markdown/MarkdownComponents;ZILjava/lang/Object;)Lcrow/ui/AnnotatedText;
+	public static final fun StreamingMarkdown (Lcrow/markdown/StreamingMarkdownState;Lcrow/ui/Modifier;Lcrow/markdown/MarkdownStyle;Lcrow/markdown/MarkdownComponents;Lcrow/markdown/MarkdownCallbacks;ZZLcrow/ui/LazyListState;Lcrow/markdown/MarkdownSelectionScope;Lkotlin/jvm/functions/Function3;Lkotlin/jvm/functions/Function3;Lcrow/runtime/UiScope;)V
+	public static final fun StreamingMarkdown (Lcrow/signals/Read;Lcrow/signals/Read;Lcrow/ui/Modifier;Lcrow/markdown/MarkdownStyle;Lcrow/markdown/MarkdownComponents;Lcrow/markdown/MarkdownParserOptions;Lcrow/markdown/MarkdownCallbacks;ZZLcrow/ui/LazyListState;Lcrow/markdown/MarkdownSelectionScope;Lkotlin/jvm/functions/Function3;Lkotlin/jvm/functions/Function3;Lcrow/runtime/UiScope;)V
+	public static final fun StreamingMarkdown (Lkotlin/jvm/functions/Function0;Lkotlin/jvm/functions/Function0;Lcrow/ui/Modifier;Lcrow/markdown/MarkdownStyle;Lcrow/markdown/MarkdownComponents;Lcrow/markdown/MarkdownParserOptions;Lcrow/markdown/MarkdownCallbacks;ZZLcrow/ui/LazyListState;Lcrow/markdown/MarkdownSelectionScope;Lkotlin/jvm/functions/Function3;Lkotlin/jvm/functions/Function3;Lcrow/runtime/UiScope;)V
+	public static synthetic fun StreamingMarkdown$default (Lcrow/markdown/StreamingMarkdownState;Lcrow/ui/Modifier;Lcrow/markdown/MarkdownStyle;Lcrow/markdown/MarkdownComponents;Lcrow/markdown/MarkdownCallbacks;ZZLcrow/ui/LazyListState;Lcrow/markdown/MarkdownSelectionScope;Lkotlin/jvm/functions/Function3;Lkotlin/jvm/functions/Function3;Lcrow/runtime/UiScope;ILjava/lang/Object;)V
+	public static synthetic fun StreamingMarkdown$default (Lcrow/signals/Read;Lcrow/signals/Read;Lcrow/ui/Modifier;Lcrow/markdown/MarkdownStyle;Lcrow/markdown/MarkdownComponents;Lcrow/markdown/MarkdownParserOptions;Lcrow/markdown/MarkdownCallbacks;ZZLcrow/ui/LazyListState;Lcrow/markdown/MarkdownSelectionScope;Lkotlin/jvm/functions/Function3;Lkotlin/jvm/functions/Function3;Lcrow/runtime/UiScope;ILjava/lang/Object;)V
+	public static synthetic fun StreamingMarkdown$default (Lkotlin/jvm/functions/Function0;Lkotlin/jvm/functions/Function0;Lcrow/ui/Modifier;Lcrow/markdown/MarkdownStyle;Lcrow/markdown/MarkdownComponents;Lcrow/markdown/MarkdownParserOptions;Lcrow/markdown/MarkdownCallbacks;ZZLcrow/ui/LazyListState;Lcrow/markdown/MarkdownSelectionScope;Lkotlin/jvm/functions/Function3;Lkotlin/jvm/functions/Function3;Lcrow/runtime/UiScope;ILjava/lang/Object;)V
+	public static final fun buildInlineAnnotatedText (Ljava/util/List;Lcrow/markdown/MarkdownStyle;Lcrow/markdown/MarkdownComponents;ZZ)Lcrow/ui/AnnotatedText;
+	public static synthetic fun buildInlineAnnotatedText$default (Ljava/util/List;Lcrow/markdown/MarkdownStyle;Lcrow/markdown/MarkdownComponents;ZZILjava/lang/Object;)Lcrow/ui/AnnotatedText;
 	public static final fun markdownItems (Lcrow/ui/LazyListScope;Lcrow/markdown/MarkdownDocument;Ljava/lang/String;Lcrow/markdown/MarkdownStyle;Lcrow/markdown/MarkdownComponents;Lcrow/markdown/MarkdownCallbacks;ZLkotlin/jvm/functions/Function3;Lkotlin/jvm/functions/Function3;)V
 	public static final fun markdownItems (Lcrow/ui/LazyListScope;Lcrow/markdown/StreamingMarkdownState;Ljava/lang/String;Lcrow/markdown/MarkdownStyle;Lcrow/markdown/MarkdownComponents;Lcrow/markdown/MarkdownCallbacks;ZLkotlin/jvm/functions/Function3;Lkotlin/jvm/functions/Function3;)V
 	public static synthetic fun markdownItems$default (Lcrow/ui/LazyListScope;Lcrow/markdown/MarkdownDocument;Ljava/lang/String;Lcrow/markdown/MarkdownStyle;Lcrow/markdown/MarkdownComponents;Lcrow/markdown/MarkdownCallbacks;ZLkotlin/jvm/functions/Function3;Lkotlin/jvm/functions/Function3;ILjava/lang/Object;)V
 	public static synthetic fun markdownItems$default (Lcrow/ui/LazyListScope;Lcrow/markdown/StreamingMarkdownState;Ljava/lang/String;Lcrow/markdown/MarkdownStyle;Lcrow/markdown/MarkdownComponents;Lcrow/markdown/MarkdownCallbacks;ZLkotlin/jvm/functions/Function3;Lkotlin/jvm/functions/Function3;ILjava/lang/Object;)V
+}
+
+public final class crow/markdown/MarkdownSelectionScope {
+	public fun <init> ()V
+	public fun <init> (Z)V
+	public synthetic fun <init> (ZILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun clearAll ()V
+	public final fun copyDocumentAsMarkdown (Landroid/content/Context;Lcrow/markdown/MarkdownDocument;Ljava/lang/String;)V
+	public static synthetic fun copyDocumentAsMarkdown$default (Lcrow/markdown/MarkdownSelectionScope;Landroid/content/Context;Lcrow/markdown/MarkdownDocument;Ljava/lang/String;ILjava/lang/Object;)V
+	public final fun copyDocumentAsPlainText (Landroid/content/Context;Lcrow/markdown/MarkdownDocument;Ljava/lang/String;)V
+	public static synthetic fun copyDocumentAsPlainText$default (Lcrow/markdown/MarkdownSelectionScope;Landroid/content/Context;Lcrow/markdown/MarkdownDocument;Ljava/lang/String;ILjava/lang/Object;)V
+	public final fun copySelection (Landroid/content/Context;Ljava/lang/String;)Z
+	public static synthetic fun copySelection$default (Lcrow/markdown/MarkdownSelectionScope;Landroid/content/Context;Ljava/lang/String;ILjava/lang/Object;)Z
+	public final fun getHasSelection ()Lcrow/signals/Read;
+	public final fun getMultiBlock ()Z
+	public final fun getSelectedText ()Lcrow/signals/Read;
+	public final fun notifySelectionChanged (Ljava/lang/Object;)V
+	public final fun register (Ljava/lang/Object;Lcrow/ui/TextSelectionState;J)Lkotlin/jvm/functions/Function0;
+	public static synthetic fun register$default (Lcrow/markdown/MarkdownSelectionScope;Ljava/lang/Object;Lcrow/ui/TextSelectionState;JILjava/lang/Object;)Lkotlin/jvm/functions/Function0;
+	public final fun selectAll ()V
+}
+
+public final class crow/markdown/MarkdownSelectionScopeKt {
+	public static final fun getLocalMarkdownSelectionScope ()Lcrow/signals/Context;
 }
 
 public final class crow/markdown/MarkdownStyle {
@@ -1185,10 +1209,12 @@ public final class crow/markdown/parser/IncrementalMarkdownParser {
 	public final fun getBlocks ()Ljava/util/List;
 	public final fun getCommittedBlocks ()Ljava/util/List;
 	public final fun getOptions ()Lcrow/markdown/MarkdownParserOptions;
+	public final fun getRawLength ()I
 	public final fun getRawText ()Ljava/lang/String;
 	public final fun getSpeculativeStreaming ()Z
 	public final fun getTailBlocks ()Ljava/util/List;
 	public final fun isFinished ()Z
+	public final fun matchesRawPrefix (Ljava/lang/String;)Z
 	public final fun reset (Ljava/lang/String;)V
 	public static synthetic fun reset$default (Lcrow/markdown/parser/IncrementalMarkdownParser;Ljava/lang/String;ILjava/lang/Object;)V
 	public final fun toDocument ()Lcrow/markdown/MarkdownDocument;
