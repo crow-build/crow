@@ -161,9 +161,11 @@ pub fn diagnose(env: &DoctorEnv) -> DoctorReport {
         .map(sorted_build_tools_dirs)
         .unwrap_or_default();
 
-    checks.push(check_aapt2(&build_tools_dirs));
-    checks.push(check_d8_jar(&build_tools_dirs));
-    checks.push(check_apksigner(&build_tools_dirs));
+    // AndroidSdkLocator requires aapt2 and lib/d8.jar in the SAME build-tools/<ver> directory.
+    let matched_bt = find_complete_build_tools_dir(&build_tools_dirs);
+    checks.push(check_aapt2(&build_tools_dirs, matched_bt.as_deref()));
+    checks.push(check_d8_jar(&build_tools_dirs, matched_bt.as_deref()));
+    checks.push(check_apksigner(&build_tools_dirs, matched_bt.as_deref()));
     checks.push(check_android_jar(sdk_dir.as_deref(), env));
     let adb = check_adb(sdk_dir.as_deref(), env);
     let adb_path = adb.ok.then(|| PathBuf::from(&adb.detail));
@@ -534,13 +536,24 @@ pub(crate) fn sorted_build_tools_dirs(sdk_dir: &Path) -> Vec<PathBuf> {
     dirs
 }
 
-fn version_sort_key(name: &str) -> (Vec<u32>, String) {
-    let nums: Vec<u32> = name
-        .split(|c: char| !c.is_ascii_digit())
-        .filter(|s| !s.is_empty())
-        .filter_map(|s| s.parse::<u32>().ok())
-        .collect();
-    (nums, name.to_string())
+/// Sort key for `build-tools/<ver>` directory names: stable releases rank ahead of prereleases
+/// (`36.0.0` > `36.0.0-rc2` > `36.0.0-rc1` > `35.0.0`).
+fn version_sort_key(name: &str) -> (Vec<u32>, bool, Vec<u32>, String) {
+    let split_idx = name.find(|c: char| c == '-' || c.is_ascii_whitespace());
+    let (base, pre) = match split_idx {
+        Some(idx) => (&name[..idx], Some(&name[idx + 1..])),
+        None => (name, None),
+    };
+    let parse_nums = |s: &str| -> Vec<u32> {
+        s.split(|c: char| !c.is_ascii_digit())
+            .filter(|part| !part.is_empty())
+            .filter_map(|part| part.parse::<u32>().ok())
+            .collect()
+    };
+    let base_nums = parse_nums(base);
+    let is_stable = pre.is_none();
+    let pre_nums = pre.map(parse_nums).unwrap_or_default();
+    (base_nums, is_stable, pre_nums, name.to_string())
 }
 
 const BUILD_TOOLS_HINT: &str =
@@ -687,16 +700,34 @@ fn check_headless_runtime(crow_home: &Path) -> DoctorCheck {
     }
 }
 
-fn check_aapt2(build_tools: &[PathBuf]) -> DoctorCheck {
-    let found = build_tools.iter().find_map(|dir| {
-        for name in ["aapt2", "aapt2.exe"] {
-            let p = dir.join(name);
-            if p.is_file() {
-                return Some(p);
-            }
+fn aapt2_in_dir(dir: &Path) -> Option<PathBuf> {
+    for name in ["aapt2", "aapt2.exe"] {
+        let p = dir.join(name);
+        if p.is_file() {
+            return Some(p);
         }
-        None
-    });
+    }
+    None
+}
+
+fn d8_jar_in_dir(dir: &Path) -> Option<PathBuf> {
+    let p = dir.join("lib").join("d8.jar");
+    p.is_file().then_some(p)
+}
+
+/// Returns the newest build-tools directory containing BOTH `aapt2` and `lib/d8.jar`, matching
+/// `AndroidSdkLocator`.
+fn find_complete_build_tools_dir(build_tools: &[PathBuf]) -> Option<PathBuf> {
+    build_tools
+        .iter()
+        .find(|dir| aapt2_in_dir(dir).is_some() && d8_jar_in_dir(dir).is_some())
+        .cloned()
+}
+
+fn check_aapt2(build_tools: &[PathBuf], matched_bt: Option<&Path>) -> DoctorCheck {
+    let found = matched_bt
+        .and_then(aapt2_in_dir)
+        .or_else(|| build_tools.iter().find_map(|dir| aapt2_in_dir(dir)));
     match found {
         Some(p) => DoctorCheck {
             name: "aapt2".into(),
@@ -713,23 +744,37 @@ fn check_aapt2(build_tools: &[PathBuf]) -> DoctorCheck {
     }
 }
 
-fn check_d8_jar(build_tools: &[PathBuf]) -> DoctorCheck {
-    let found = build_tools.iter().find_map(|dir| {
-        let p = dir.join("lib").join("d8.jar");
-        if p.is_file() {
-            Some(p)
-        } else {
-            None
+fn check_d8_jar(build_tools: &[PathBuf], matched_bt: Option<&Path>) -> DoctorCheck {
+    if let Some(dir) = matched_bt {
+        if let Some(p) = d8_jar_in_dir(dir) {
+            return DoctorCheck {
+                name: "d8.jar".into(),
+                ok: true,
+                detail: p.display().to_string(),
+                hint: None,
+            };
         }
-    });
-    match found {
-        Some(p) => DoctorCheck {
+    }
+    let any_aapt2 = build_tools.iter().find(|dir| aapt2_in_dir(dir).is_some());
+    let any_d8 = build_tools.iter().find_map(|dir| d8_jar_in_dir(dir));
+    match (any_aapt2, any_d8) {
+        (Some(aapt2_dir), Some(d8_path)) => DoctorCheck {
+            name: "d8.jar".into(),
+            ok: false,
+            detail: format!(
+                "Found at {}, but no single build-tools directory has both aapt2 (in {}) and lib/d8.jar",
+                d8_path.display(),
+                aapt2_dir.display()
+            ),
+            hint: Some(BUILD_TOOLS_HINT.into()),
+        },
+        (None, Some(d8_path)) => DoctorCheck {
             name: "d8.jar".into(),
             ok: true,
-            detail: p.display().to_string(),
+            detail: d8_path.display().to_string(),
             hint: None,
         },
-        None => DoctorCheck {
+        (_, None) => DoctorCheck {
             name: "d8.jar".into(),
             ok: false,
             detail: "Not found at build-tools/<ver>/lib/d8.jar".into(),
@@ -738,8 +783,8 @@ fn check_d8_jar(build_tools: &[PathBuf]) -> DoctorCheck {
     }
 }
 
-fn check_apksigner(build_tools: &[PathBuf]) -> DoctorCheck {
-    let found = build_tools.iter().find_map(|dir| {
+fn check_apksigner(build_tools: &[PathBuf], matched_bt: Option<&Path>) -> DoctorCheck {
+    let find_in = |dir: &Path| -> Option<PathBuf> {
         for rel in ["apksigner", "apksigner.bat", "lib/apksigner.jar"] {
             let p = dir.join(rel);
             if p.is_file() {
@@ -747,7 +792,10 @@ fn check_apksigner(build_tools: &[PathBuf]) -> DoctorCheck {
             }
         }
         None
-    });
+    };
+    let found = matched_bt
+        .and_then(find_in)
+        .or_else(|| build_tools.iter().find_map(|dir| find_in(dir)));
     match found {
         Some(p) => DoctorCheck {
             name: "apksigner".into(),

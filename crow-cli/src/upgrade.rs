@@ -95,6 +95,13 @@ fn version_key(version: &str) -> Option<(u64, u64, u64, u64)> {
 pub fn pick_upgrade(tags: &[String], current: &str) -> Option<String> {
     let current_key = version_key(current)?;
     let allow_rc = current_key.3 != u64::MAX;
+    pick_upgrade_for_channel(tags, current, allow_rc)
+}
+
+/// Like [`pick_upgrade`], with explicit control over whether pre-release (`-rc.N`) tags are
+/// eligible (always `true` for the side-by-side `~/.crow-preview` channel).
+pub fn pick_upgrade_for_channel(tags: &[String], current: &str, allow_rc: bool) -> Option<String> {
+    let current_key = version_key(current)?;
     tags.iter()
         .filter_map(|tag| {
             let version = tag.strip_prefix('v')?;
@@ -183,10 +190,15 @@ pub fn run(requested: Option<&str>, crow_home: &Path, log: &mut dyn FnMut(&str))
             return Err(CliError::usage("CROW_RELEASE_BASE_URL needs an explicit version")
                 .with_help("crow upgrade <version>"))
         }
-        None => match pick_upgrade(&curl.release_tags()?, CROW_VERSION) {
-            Some(newer) => newer,
-            None => return Ok(Outcome::AlreadyCurrent { version: CROW_VERSION.to_string() }),
-        },
+        None => {
+            let allow_rc =
+                version_key(CROW_VERSION).map_or(false, |k| k.3 != u64::MAX)
+                    || discovery::is_preview_home(crow_home);
+            match pick_upgrade_for_channel(&curl.release_tags()?, CROW_VERSION, allow_rc) {
+                Some(newer) => newer,
+                None => return Ok(Outcome::AlreadyCurrent { version: CROW_VERSION.to_string() }),
+            }
+        }
     };
     if version == CROW_VERSION {
         return Ok(Outcome::AlreadyCurrent { version });
@@ -257,7 +269,7 @@ fn stage_and_swap(
     // Nothing may start a daemon from the old jars while they're swapped.
     let _lock = DaemonLock::acquire(&discovery::daemon_spawn_lock_path(crow_home), Duration::from_secs(30))
         .map_err(|e| CliError::new("lock_failed", format!("Couldn't lock the daemon: {e}")))?;
-    if let Ok(StopOutcome::Stopped { pid }) = daemon::stop_daemon(crow_home) {
+    if let Ok(StopOutcome::Stopped { pid }) = daemon::stop_daemon_locked(crow_home) {
         daemon::wait_for_pid_exit(pid, Duration::from_secs(10));
         log("Stopped crow-daemon");
     }

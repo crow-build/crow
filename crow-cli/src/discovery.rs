@@ -75,6 +75,83 @@ impl fmt::Display for DiscoveryError {
 
 impl std::error::Error for DiscoveryError {}
 
+/// Release channel selected via rustup-style `+stable` / `+preview` prefix.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Channel {
+    Stable,
+    Preview,
+}
+
+impl Channel {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Channel::Stable => "stable",
+            Channel::Preview => "preview",
+        }
+    }
+}
+
+/// Parses a leading rustup-style channel selector (`+stable` or `+preview`).
+/// Returns `Ok(None)` if `arg` does not start with `+`, `Ok(Some(channel))` for supported
+/// channels, and `Err(arg)` for an unknown `+...` selector.
+pub fn parse_channel_selector(arg: &str) -> Result<Option<Channel>, String> {
+    let Some(name) = arg.strip_prefix('+') else {
+        return Ok(None);
+    };
+    match name {
+        "stable" => Ok(Some(Channel::Stable)),
+        "preview" => Ok(Some(Channel::Preview)),
+        _ => Err(arg.to_string()),
+    }
+}
+
+fn user_home_dir() -> PathBuf {
+    let home = env::var("HOME")
+        .ok()
+        .filter(|s| !s.trim().is_empty())
+        .or_else(|| env::var("USERPROFILE").ok().filter(|s| !s.trim().is_empty()))
+        .unwrap_or_else(|| ".".to_string());
+    PathBuf::from(home)
+}
+
+/// Resolves the isolated `CROW_HOME` directory for a specific [`Channel`]:
+/// - [`Channel::Stable`]: `CROW_STABLE_HOME` if set, else `~/.crow`
+/// - [`Channel::Preview`]: `CROW_PREVIEW_HOME` if set, else `~/.crow-preview`
+pub fn resolve_channel_home(channel: Channel) -> PathBuf {
+    let env_key = match channel {
+        Channel::Stable => "CROW_STABLE_HOME",
+        Channel::Preview => "CROW_PREVIEW_HOME",
+    };
+    if let Ok(custom) = env::var(env_key) {
+        let trimmed = custom.trim();
+        if !trimmed.is_empty() {
+            return PathBuf::from(trimmed);
+        }
+    }
+    let dir_name = match channel {
+        Channel::Stable => ".crow",
+        Channel::Preview => ".crow-preview",
+    };
+    user_home_dir().join(dir_name)
+}
+
+/// Returns the expected `crow` executable path inside a channel's `CROW_HOME`.
+pub fn channel_binary_path(channel_home: &Path) -> PathBuf {
+    let bin = if cfg!(windows) { "crow.exe" } else { "crow" };
+    channel_home.join("bin").join(bin)
+}
+
+/// Returns `true` when `crow_home` belongs to the side-by-side preview channel
+/// (`~/.crow-preview` or `CROW_CHANNEL=preview`).
+pub fn is_preview_home(crow_home: &Path) -> bool {
+    if crow_home.file_name().and_then(|n| n.to_str()) == Some(".crow-preview") {
+        return true;
+    }
+    env::var("CROW_CHANNEL")
+        .ok()
+        .map_or(false, |v| v.trim().eq_ignore_ascii_case("preview"))
+}
+
 /// Resolves the Crow home directory (`CROW_HOME` override, else `~/.crow`).
 pub fn resolve_crow_home() -> PathBuf {
     if let Ok(custom) = env::var("CROW_HOME") {
@@ -83,20 +160,11 @@ pub fn resolve_crow_home() -> PathBuf {
             return PathBuf::from(trimmed);
         }
     }
-    let home = env::var("HOME")
-        .ok()
-        .filter(|s| !s.trim().is_empty())
-        .or_else(|| env::var("USERPROFILE").ok().filter(|s| !s.trim().is_empty()))
-        .unwrap_or_else(|| ".".to_string());
-    PathBuf::from(home).join(".crow")
+    user_home_dir().join(".crow")
 }
 
 pub fn daemon_json_path(crow_home: &Path) -> PathBuf {
     crow_home.join("daemon.json")
-}
-
-pub fn daemon_lock_path(crow_home: &Path) -> PathBuf {
-    crow_home.join("daemon.lock")
 }
 
 /// Advisory startup lock used by `crow-cli` to serialize parallel daemon auto-spawns without

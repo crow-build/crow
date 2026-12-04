@@ -578,6 +578,18 @@ const DAEMON_LOGS_FLAGS: &[FlagSpec] = &[FlagSpec::value_flag(
     "Number of trailing log lines to show (default: 50)",
 )];
 
+const DAEMON_SESSIONS_FLAGS: &[FlagSpec] = &[
+    FlagSpec::bool_flag("stop", None, "Stop active dev watcher session(s)"),
+    FlagSpec::value_flag(
+        "port",
+        None,
+        "<port>",
+        &[],
+        None,
+        "Specific dev session port to stop (with --stop)",
+    ),
+];
+
 const DAEMON_SUBCOMMANDS: &[SubcommandSpec] = &[
     SubcommandSpec {
         name: "status",
@@ -610,6 +622,14 @@ const DAEMON_SUBCOMMANDS: &[SubcommandSpec] = &[
         summary: "Stop and restart the build daemon",
         args: &[],
         flags: &[],
+    },
+    SubcommandSpec {
+        name: "sessions",
+        aliases: &[],
+        usage_args: "[--stop [--port <port>]]",
+        summary: "List or stop active 'crow dev' watcher sessions",
+        args: &[],
+        flags: DAEMON_SESSIONS_FLAGS,
     },
     SubcommandSpec {
         name: "logs",

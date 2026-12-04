@@ -96,15 +96,6 @@ impl DaemonStream {
             }
         }
     }
-
-    /// Configures write timeout.
-    pub fn set_write_timeout(&self, timeout: Option<Duration>) -> io::Result<()> {
-        match self {
-            #[cfg(unix)]
-            DaemonStream::Unix { stream, .. } => stream.set_write_timeout(timeout),
-            DaemonStream::Tcp { stream, .. } => stream.set_write_timeout(timeout),
-        }
-    }
 }
 
 #[cfg(unix)]

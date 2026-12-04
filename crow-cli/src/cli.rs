@@ -61,6 +61,11 @@ pub enum DaemonCommand {
     Start { json: bool },
     Stop { json: bool },
     Restart { json: bool },
+    Sessions {
+        stop: bool,
+        port: Option<u16>,
+        json: bool,
+    },
     Logs {
         lines: usize,
         project_dir: Option<String>,
@@ -432,6 +437,7 @@ fn long_flag_token(long: &'static str) -> &'static str {
         "x" => "--x",
         "y" => "--y",
         "lines" => "--lines",
+        "stop" => "--stop",
         "fix" => "--fix",
         "sdk-dir" => "--sdk-dir",
         "api" => "--api",
@@ -970,6 +976,20 @@ fn build_typed_command(
                 "start" => DaemonCommand::Start { json },
                 "stop" => DaemonCommand::Stop { json },
                 "restart" => DaemonCommand::Restart { json },
+                "sessions" => {
+                    let stop = m.bool_flags.remove("stop").unwrap_or(false);
+                    let port = match m.value_flags.remove("port") {
+                        Some(raw) => Some(parse_port(&raw)?),
+                        None => None,
+                    };
+                    if port.is_some() && !stop {
+                        return Err(CliError::usage(
+                            "'--port' on 'crow daemon sessions' requires '--stop'",
+                        )
+                        .with_help("Usage: crow daemon sessions --stop --port <port>"));
+                    }
+                    DaemonCommand::Sessions { stop, port, json }
+                }
                 "logs" => {
                     let lines = match m.value_flags.remove("lines") {
                         Some(raw) => raw.parse::<usize>().map_err(|_| {
@@ -1088,12 +1108,13 @@ fn build_typed_command(
                 Some(raw) => Some(parse_finite_f64(&raw, "--y")?),
                 None => None,
             };
+            let host = match m.value_flags.remove("host") {
+                Some(raw) => validate_loopback_host(&raw)?,
+                None => "127.0.0.1".into(),
+            };
             Ok(Command::Inspect {
                 target: sub.name.to_string(),
-                host: m
-                    .value_flags
-                    .remove("host")
-                    .unwrap_or_else(|| "127.0.0.1".into()),
+                host,
                 port,
                 json,
                 filter: m.value_flags.remove("filter"),
@@ -1158,12 +1179,13 @@ fn build_typed_command(
                 Some(raw) => parse_port(&raw)?,
                 None => 19876,
             };
+            let host = match m.value_flags.remove("host") {
+                Some(raw) => validate_loopback_host(&raw)?,
+                None => "127.0.0.1".into(),
+            };
             Ok(Command::Mcp {
                 project_dir: project_or_dot(),
-                host: m
-                    .value_flags
-                    .remove("host")
-                    .unwrap_or_else(|| "127.0.0.1".into()),
+                host,
                 port,
             })
         }
@@ -1229,6 +1251,26 @@ fn parse_add_coordinate(
         ))
         .with_help("Give the version once")),
         (inline, flag) => Ok((coord, inline.or(flag))),
+    }
+}
+
+fn validate_loopback_host(raw: &str) -> Result<String, CliError> {
+    let trimmed = raw.trim();
+    let normalized = if trimmed == "[::1]" { "::1" } else { trimmed };
+    if normalized == "127.0.0.1"
+        || normalized == "::1"
+        || normalized.eq_ignore_ascii_case("localhost")
+    {
+        Ok(if normalized.eq_ignore_ascii_case("localhost") {
+            "localhost".to_string()
+        } else {
+            normalized.to_string()
+        })
+    } else {
+        Err(CliError::usage(format!(
+            "Invalid --host '{raw}': only loopback hosts (127.0.0.1, ::1, localhost) are allowed"
+        ))
+        .with_help("CrowDevAgent is reached over local adb port forwarding on loopback"))
     }
 }
 
