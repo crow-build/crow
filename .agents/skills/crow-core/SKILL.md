@@ -9,10 +9,11 @@ description: >-
   Canvas/drawBehind/AGSL ShaderBrush, blur/contentShader/animateBounds/transformable,
   crow-motion (Spring, Animatable, AnimatedVisibility, AnimatedContent, graphicsLayer),
   @CrowApp/ProcessHost, hapticFeedback/NetworkMonitor, NativeView, crow-media
-  (CrowPlayer, VideoSurface, MediaSession, TestCrowPlayer), and crow-system
-  (Notifications, WorkScheduler, Alarms, Foreground, Permissions, FakeNotifications/
-  FakeWork/FakeAlarms/FakePermissions). Use whenever writing or debugging Crow UI,
-  lists, animations, shaders, media playback, system services, or app entry points.
+  (CrowPlayer, VideoSurface, MediaSession, TestCrowPlayer), crow-system
+  (Notifications, WorkScheduler, Alarms, Foreground, Permissions, and fakes), and
+  crow-markdown/agent chat UI (Markdown, StreamingMarkdown, AgentMessage). Use whenever
+  writing or debugging Crow UI, lists, animations, shaders, media, Markdown, system
+  services, or app entry points.
 license: Apache-2.0
 metadata:
   framework: crow
@@ -105,4 +106,5 @@ With `id("build.crow.app")`, no `Activity`, `Application`, or `AndroidManifest.x
 - **`@CrowApp`, `CrowApplication`, `ProcessHost`, `NativeView`, and Compose-to-Crow cheat sheet:** Read [references/app-host-and-native-views.md](references/app-host-and-native-views.md)
 - **`crow-media` (`CrowPlayer`, `CrowMediaRuntime`, Media3 `CrowMediaSessionService`, `VideoSurface`, `FullscreenVideoOverlay`, `SubtitleOverlay`, `VideoGestures`, `TestCrowPlayer`):** Read [references/media.md](references/media.md)
 - **`crow-system` (`Notifications`, `WorkScheduler`, `Alarms`, `Foreground`, `Permissions`, `TestSystemClock`, and fakes `FakeNotifications`/`FakeWork`/`FakeAlarms`/`FakeForeground`/`FakePermissions`):** Read [references/system.md](references/system.md)
+- **`crow-markdown` (`Markdown`, `StreamingMarkdown`, `StreamingMarkdownState`, `markdownItems`, math, Mermaid) and agent chat UI (`crow-agent-ui` behaviors, `crow-lens-agent` `AgentMessage`/`AgentMarkdown`/`ReasoningBlock`/`ToolCallRow`/`ApprovalCard`/`TaskCard`), plus `SpanStyle.baselineShift`/`fontSizeScale`:** Read [references/markdown-and-agent-ui.md](references/markdown-and-agent-ui.md)
 - **Agent Bridge (`crow-agent-bridge`):** Install once per window with `installAgentBridge(AgentPolicy(allow = ..., onStep = ...))` (`owner`-scoped cleanup), inspect `changeOrigin()` (`Person`/`Agent`/`App`) synchronously in handlers, and mark sensitive/destructive subtrees with `Modifier.semantics { agentConfirm("..."); agentSecret(); agentHidden() }`.

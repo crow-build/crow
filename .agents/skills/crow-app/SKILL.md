@@ -6,9 +6,11 @@ description: >-
   systems), state lifetime ladder (signal, saved, StateHolder, @KeyedScope session,
   @Scoped(App) from @CrowApplication), one signal per field vs copied UiState,
   logic in plain classes, testable @AppGraph root, owned work (holderScope,
-  currentCoroutineScope), InjectedNavHost vs NavHost vs file routes, anti-patterns.
-  Use when starting an app, adding a feature, deciding where state lives,
-  splitting a god object or huge screen, or reviewing app architecture.
+  currentCoroutineScope), InjectedNavHost vs NavHost vs file routes, anti-patterns,
+  crow lint (CL1001-CL1004), flavors, typed CrowConfig, ${env:VAR} values and CI
+  version overrides. Use when starting an app, adding a feature, deciding where state
+  lives, splitting a god object or huge screen, adding build variants or config, or
+  reviewing app architecture.
 license: Apache-2.0
 metadata:
   framework: crow
@@ -77,5 +79,25 @@ A file with an `@Ui` function is UI; everything else is state, data or logic.
 
 - No line limit: split a file when it does more than one job, by responsibility.
 - Don't: one `UiState` + `.copy()`; a `StateHolder` or use case per screen by rule; Gradle feature modules; "always hoist" at every level; graph or clients created in `@Ui fun App()`; `Context`/`crow.ui`/design-system types in state and data; hard line limits; mandatory file routes.
+
+## 9. Checking the rules: `crow lint`
+
+`crow lint` (Gradle: `crowLint`) enforces §1–2 from imports alone, in milliseconds, plus the compiler's `CR3001`–`CR3005` warnings:
+
+| Rule | Severity | Flags |
+|---|---|---|
+| `CL1001` | error | a feature importing another feature's `.internal` package (only your app's packages) |
+| `CL1002` | error | an `@Ui` file importing `HttpURLConnection`, `HttpsURLConnection`, `okhttp3`, `java.sql`, `android.database.sqlite` |
+| `CL1003` | error | a `data`/`state`/`model` package file (no `@Ui`) importing `android.*`, `crow.ui`, `crow.lens`, `crow.material3` |
+| `CL1004` | warning | a file over 600 lines (`--max-lines`); a nudge to split by responsibility, not a limit |
+
+`--strict` fails on warnings too; `--json` for tools. Suppress deliberately: `// crow-lint:disable CL1001` on or above the line, `// crow-lint:disable-file CL1004` for a file. Run it before handing work back.
+
+## 10. Variants and config (`crow.jsonc`)
+
+- Values code needs go under `"config"`; Crow generates `<package>.CrowConfig` (`const val`s plus `APPLICATION_ID`, `VERSION_NAME`, `VERSION_CODE`, `FLAVOR`, `IS_DEBUG`). Read `CrowConfig.X`; never hand-write `BuildConfig` or string constants for it. When tests need other values, pass them in from the graph instead of reading `CrowConfig` deep in logic.
+- Variants (`free`/`pro`, `staging`/`prod`) are `"flavors"` (one dimension) with optional `"defaultFlavor"`; select with `--flavor` on `crow build/run/dev/lint`. Flavor `config` and `dependencies` merge over the base; `src/<flavor>/kotlin|res|assets` add to `src/main`. Prefer a `config` flag over `if (CrowConfig.FLAVOR == "pro")`.
+- CI values: `"${env:API_URL}"` (fails if unset) or `"${env:API_URL:-https://default}"` in any manifest string; `--version-code`/`--version-name` (Gradle `-Pcrow.versionCode`/`-Pcrow.versionName`) per build; per-flavor signing via `android.signingEnvPrefix`.
+- Full guide: https://crow.build/docs/app/flavors-and-config
 
 Reference app: Raven (`apps/raven`, formerly Crow Chat), laid out this way. Full guide with rationale: `docs/APP-STRUCTURE.md` in the Crow repo.

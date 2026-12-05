@@ -1,0 +1,115 @@
+---
+title: "Agent chat UI"
+description: "Build an AI agent conversation (messages, streaming Markdown answers, reasoning, tool calls, approvals and task progress) from crow-agent-ui behaviors or the ready-made Lens components in crow-lens-agent."
+---
+
+Build the screen of an AI agent: chat messages with delivery status, answers that stream in as Markdown, collapsible reasoning, tool calls with their arguments and results, approval requests before risky actions, and progress cards for long tasks.
+
+Two modules split the work the way Crow's design systems do:
+
+- **`crow-agent-ui`** holds the unstyled behaviors (`MessageBase`, `ReasoningBlockBase`, `ToolCallRowBase`, `TraceRowBase`, `ApprovalCardBase`, `TaskCardBase`) and their state: roles, statuses, expand and collapse, TalkBack labels, elapsed-time titles. Use it to build the components in your own design system.
+- **`crow-lens-agent`** styles them with [Lens](/docs/design-systems/lens): `AgentMessage`, `AgentMarkdown`, `ReasoningBlock`, `ToolCallRow`, `TraceRow`, `ApprovalCard`, `TaskCard` and `MessageStatusIndicator`.
+
+Both work with the event types of `crow-agent`, the on-device agent harness, but don't require it.
+
+```jsonc title="crow.jsonc"
+{
+  "dependencies": {
+    "crow-lens": "bom",
+    "crow-lens-agent": "bom"
+  }
+}
+```
+
+## Messages and streaming answers
+
+`AgentMessage` lays out a turn by role: user turns as bubbles, assistant turns full width with a footer for copy and retry. Put the answer in `AgentMarkdown`, which streams Markdown with [`crow-markdown`](/docs/ui/markdown) in Lens type and colors:
+
+```kotlin
+import crow.agent.ui.MessageRole
+import crow.agent.ui.MessageStatus
+import crow.agent.ui.TraceStatus
+import crow.lens.agent.AgentMarkdown
+import crow.lens.agent.AgentMessage
+import crow.lens.agent.ReasoningBlock
+import crow.lens.agent.ToolCallRow
+import crow.runtime.Ui
+import crow.ui.Column
+
+@Ui
+fun Turn(
+    question: String,
+    reasoning: String,
+    answer: String,
+    isStreaming: Boolean,
+    onRetry: () -> Unit,
+) {
+    Column {
+        AgentMessage(role = MessageRole.User, status = MessageStatus.Seen) {
+            AgentMarkdown(text = question)
+        }
+        AgentMessage(
+            role = MessageRole.Assistant,
+            status = if (isStreaming) MessageStatus.Working else MessageStatus.Sent,
+            onRetry = onRetry,
+            traces = {
+                ReasoningBlock(reasoning = reasoning, isStreaming = isStreaming)
+                ToolCallRow(
+                    toolName = "search_docs",
+                    status = TraceStatus.Completed,
+                    arguments = """{"query": "flavors"}""",
+                    result = "3 pages found",
+                )
+            },
+        ) {
+            AgentMarkdown(text = answer, isStreaming = isStreaming)
+        }
+    }
+}
+```
+
+`MessageStatus` follows a message through an offline-first inbox: `Sending`, `Sent`, `WaitingForNetwork`, `Seen` (the model has read it), `Working`, `Failed` and `Stopped`. `MessageStatusIndicator` shows it, and TalkBack reads it with the message.
+
+## Reasoning, tool calls and traces
+
+`ReasoningBlock` is titled "Thinking" while the model reasons and "Thought for 12s" once it's done (pass the measured `durationSeconds`); tapping expands the reasoning text. `ToolCallRow` shows a tool's name and status (`Running`, `Completed`, `Error`) and expands to its arguments and result. `TraceRow` is the general form for any step, with your own `details` content. Each keeps its expanded state in a `TraceState` you can hold to expand or collapse it from code.
+
+## Approvals
+
+Before an agent does something with consequences (sends a message, spends money, deletes a file), show an `ApprovalCard`:
+
+```kotlin
+import crow.agent.Provenance
+import crow.agent.ui.ApprovalDecision
+import crow.lens.agent.ApprovalCard
+import crow.runtime.Ui
+
+@Ui
+fun ConfirmSend(
+    decision: ApprovalDecision,
+    fromWebContent: Boolean,
+    onApprove: () -> Unit,
+    onDeny: () -> Unit,
+) {
+    ApprovalCard(
+        title = "Send email",
+        actionSummary = "To: team@example.com, \"Weekly report\"",
+        decision = decision,
+        provenance = if (fromWebContent) Provenance.Untrusted else Provenance.Trusted,
+        onApprove = onApprove,
+        onDeny = onDeny,
+    )
+}
+```
+
+When the request was influenced by untrusted content (a web page, an email the agent read), pass `Provenance.Untrusted` and the card carries an untrusted badge, so the person approving knows the action may have been injected. With `crow-agent`, `event.provenance()` maps an `ApprovalRequested` event for you. After a decision, the card shows the outcome and its buttons are disabled.
+
+## Long-running tasks
+
+`TaskCard` shows a background task's title, status, a progress bar and a checklist of `TaskStep`s, and expands to `details`. Use it for work that outlives a single answer, such as a research run or a batch of edits.
+
+## Next
+
+- [Markdown](/docs/ui/markdown): everything `AgentMarkdown` renders, and streaming without Lens.
+- [Agent bridge](/docs/app/agent-bridge): let an agent see and operate your app's UI.
+- [Lens](/docs/design-systems/lens): the design system these components use.

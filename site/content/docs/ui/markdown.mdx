@@ -1,0 +1,138 @@
+---
+title: "Markdown"
+description: "Render CommonMark and GitHub Flavored Markdown, including math, Mermaid diagrams and highlighted code, and stream an LLM answer token by token without redrawing finished blocks, with crow-markdown."
+---
+
+Render Markdown as native Crow UI with `crow-markdown`: documents, help pages, release notes, and AI answers that arrive a few tokens at a time. The parser passes every CommonMark 0.31.2 and GitHub Flavored Markdown spec example except raw HTML (573 and 26 examples), both in one pass and when the text arrives one character at a time.
+
+What it renders:
+
+- CommonMark: headings, paragraphs, emphasis, links and images, block quotes, lists, code spans and blocks, thematic breaks.
+- GitHub extensions: tables with column alignment, task lists, strikethrough, autolinks, footnotes.
+- Math: `$…$` inline, typeset in the line with real superscripts and subscripts, and `$$…$$` blocks with stacked fractions, roots, sums and matrices.
+- Mermaid diagrams (`flowchart`, `sequenceDiagram`, `stateDiagram`, `pie`) drawn natively, with a toggle to show the source.
+- Code blocks highlighted per language, with Copy, Wrap, and optional line numbers (`MarkdownComponents(showLineNumbers = true)`).
+- Collapsible `<details>` sections and citation badges (`[1]`, `[^note]`).
+- Right-to-left paragraphs: Persian, Arabic and Hebrew text lays out RTL, while code, math and diagrams stay left to right.
+
+Raw HTML is shown as text and never interpreted.
+
+Add the dependency:
+
+```jsonc title="crow.jsonc"
+{
+  "dependencies": {
+    "crow-markdown": "bom"
+  }
+}
+```
+
+## Rendering a document
+
+Pass the text to `Markdown`:
+
+```kotlin
+import crow.markdown.Markdown
+import crow.runtime.Ui
+
+@Ui
+fun ReleaseNotes(notes: String) {
+    Markdown(content = notes)
+}
+```
+
+Text is selectable by default (`selectable = false` turns it off), and links call `MarkdownCallbacks.onLinkClick`. TalkBack announces lists, tables, code blocks, quotes and diagrams by kind and size ("Table, 3 columns, 4 rows") before reading their content.
+
+## Streaming an AI answer
+
+`StreamingMarkdown` takes a tracked lambda, so it follows a signal that grows as tokens arrive. Blocks that are finished (a closed paragraph, a list followed by a blank line) are parsed and laid out once and never touched again; only the open block at the end is re-parsed on each token. While streaming, unclosed markers such as `**bold` or `` `code `` are shown as if closed, so raw asterisks and backticks don't flicker.
+
+```kotlin
+import crow.markdown.StreamingMarkdown
+import crow.runtime.Ui
+
+@Ui
+fun Answer(text: String, isStreaming: Boolean) {
+    StreamingMarkdown(content = { text }, isStreaming = { isStreaming })
+}
+```
+
+When `isStreaming` turns `false`, the last block is finalized with exact CommonMark rules.
+
+To feed tokens yourself, for example from a network callback, hold a `StreamingMarkdownState` and call `append` and `finish`:
+
+```kotlin
+import crow.markdown.StreamingMarkdown
+import crow.markdown.StreamingMarkdownState
+import crow.runtime.Once
+import crow.runtime.Ui
+
+class AnswerStream {
+    val markdown = StreamingMarkdownState()
+
+    fun onToken(token: String) = markdown.append(token)
+
+    fun onDone() = markdown.finish()
+}
+
+@Ui
+fun Answer(@Once stream: AnswerStream) {
+    StreamingMarkdown(state = stream.markdown)
+}
+```
+
+A long code block stays cheap to stream: only new lines are highlighted, and lines are laid out in chunks, so a token appended to a 300-line block re-lays out only the last chunk.
+
+## Long answers in a chat list
+
+Inside a chat `LazyColumn`, emit a message's blocks as list items with `markdownItems`, so a very long answer is virtualized block by block instead of measured as one huge item:
+
+```kotlin
+import crow.markdown.StreamingMarkdownState
+import crow.markdown.markdownItems
+import crow.runtime.Once
+import crow.runtime.Ui
+import crow.ui.LazyColumn
+import crow.ui.Modifier
+import crow.ui.Text
+import crow.ui.fillMaxSize
+
+@Ui
+fun Conversation(question: String, @Once answer: StreamingMarkdownState) {
+    LazyColumn(Modifier.fillMaxSize()) {
+        item(key = "question") { Text(question) }
+        markdownItems(answer, keyPrefix = "answer")
+    }
+}
+```
+
+For a long standalone document outside a list, pass `virtualized = true` and a bounded height to `Markdown` instead.
+
+## Styling and callbacks
+
+`crow-markdown` is unstyled: `MarkdownStyle` holds the text styles, colors, spacing and corner radii, and `MarkdownComponents` holds labels and switches such as code line numbers and the table Expand button. Pass them directly, or set `LocalMarkdownStyle` and `LocalMarkdownComponents` for a whole subtree. With Lens, `AgentMarkdown` from `crow-lens-agent` applies Lens colors and type and follows light and dark mode ([Agent chat UI](/docs/app/agent-ui)).
+
+```kotlin
+import crow.markdown.Markdown
+import crow.markdown.MarkdownCallbacks
+import crow.markdown.MarkdownStyle
+import crow.runtime.Ui
+
+private val notesStyle = MarkdownStyle(linkColor = 0xFF7C3AED.toInt())
+
+@Ui
+fun HelpPage(text: String, onOpenLink: (String) -> Unit) {
+    Markdown(
+        content = text,
+        style = notesStyle,
+        callbacks = MarkdownCallbacks(onLinkClick = onOpenLink),
+    )
+}
+```
+
+`MarkdownCallbacks` also reports citation, image and code-copy taps, and `onTableExpand` adds an Expand button to tables so you can show a wide table full screen. To draw images or code blocks yourself, pass `imageContent` or `codeBlockContent`.
+
+## Next
+
+- [Agent chat UI](/docs/app/agent-ui): messages, reasoning, tool calls and approvals around the Markdown.
+- [Text and input](/docs/ui/text-and-input): `AnnotatedText`, selection and text fields.

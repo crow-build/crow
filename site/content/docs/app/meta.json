@@ -11,7 +11,9 @@
     "media",
     "system",
     "agent-bridge",
+    "agent-ui",
     "tips-and-tours",
+    "flavors-and-config",
     "structure"
   ]
 }

@@ -10,7 +10,7 @@ For workflow guides, see [The crow CLI](/docs/tools/cli), [Hot reload](/docs/too
 ## Global usage and flags
 
 ```text
-crow [--json] <command> [options]
+crow [+stable|+preview] [--json] <command> [options]
 ```
 
 | Flag | Description |
@@ -18,12 +18,15 @@ crow [--json] <command> [options]
 | `--json` | Emit structured JSON output (supported by every command except `mcp`, `lsp`, `help`, and `version`; can appear before or after the command name). |
 | `-h`, `--help` | Print top-level usage, or help for the named command when placed after a command. |
 | `-V`, `-v`, `--version` | Print the Crow CLI version and exit. |
+| `+preview`, `+stable` | Run the command with that release channel's install (first argument only, rustup style). `crow +preview build` uses `~/.crow-preview`; an uninstalled channel fails with the line that installs it. |
 
 ## Environment variables
 
 | Variable | Description |
 | --- | --- |
-| `CROW_HOME` | Override the state directory for `daemon.json`, `daemon.log`, and bundled skills (default: `~/.crow`). |
+| `CROW_HOME` | Override the state directory for `daemon.json`, `daemon.log`, and bundled skills (default: `~/.crow`, or `~/.crow-preview` for the preview channel). |
+| `CROW_CHANNEL` | `stable` or `preview`. At install time it picks the channel; at run time it overrides which channel a `crow` binary believes it is (the `crow-preview` launcher sets it). |
+| `CROW_STABLE_HOME`, `CROW_PREVIEW_HOME` | Where `+stable` and `+preview` look for each channel's install (defaults `~/.crow` and `~/.crow-preview`). |
 | `CROW_DAEMON_CP` | Explicit JVM classpath override for launching `crow-daemon`. |
 | `NO_COLOR` | Disable ANSI colors in progress output when set. |
 
@@ -64,6 +67,9 @@ crow build [options] [-- <extra-args...>]
 | `--release` | off | Build a release APK instead of a debug APK. |
 | `--minify` | off | Enable R8 shrinking on release builds. |
 | `--locked` | off | Require `crow.lock` to match `crow.jsonc` with no network resolution. |
+| `--flavor <name>` | `defaultFlavor`, else the first flavor | Product flavor from `flavors` in `crow.jsonc` ([Flavors and build config](/docs/app/flavors-and-config)). Fails on an unknown name, or when the manifest declares no flavors. |
+| `--version-code <int>` | `android.versionCode` | Override the version code for this build (CI build numbers). |
+| `--version-name <str>` | resolved `version` | Override the version name for this build. |
 | `--project <dir>` | `.` | Project directory. |
 | `--out`, `-o <path>` | build output dir | Output APK path override. |
 | `--json` | off | Emit structured JSON output. |
@@ -81,6 +87,9 @@ crow run [options] [-- <extra-args...>]
 | `--target`, `-t <android>` | `android` | Build target. |
 | `--release` | off | Build and install a release APK. |
 | `--device`, `-s <serial>` | auto-detected | Target `adb` device serial. |
+| `--flavor <name>` | `defaultFlavor`, else the first flavor | Product flavor from `flavors` in `crow.jsonc` ([Flavors and build config](/docs/app/flavors-and-config)). Fails on an unknown name, or when the manifest declares no flavors. |
+| `--version-code <int>` | `android.versionCode` | Override the version code for this build (CI build numbers). |
+| `--version-name <str>` | resolved `version` | Override the version name for this build. |
 | `--project <dir>` | `.` | Project directory. |
 | `--json` | off | Emit structured JSON output. |
 
@@ -98,6 +107,9 @@ crow dev [options]
 | `--target`, `-t <android>` | `android` | Reload target. |
 | `--port <port>` | `19876` | Loopback TCP port forwarded to the on-device `CrowDevAgent` (`1..65535`). |
 | `--device`, `-s <serial>` | auto-detected | Target `adb` device serial. |
+| `--flavor <name>` | `defaultFlavor`, else the first flavor | Product flavor from `flavors` in `crow.jsonc` ([Flavors and build config](/docs/app/flavors-and-config)). Fails on an unknown name, or when the manifest declares no flavors. |
+| `--version-code <int>` | `android.versionCode` | Override the version code for this build (CI build numbers). |
+| `--version-name <str>` | resolved `version` | Override the version name for this build. |
 | `--json` | off | Emit structured JSON output. |
 
 ### `crow add`
@@ -193,6 +205,24 @@ Targets (with accepted aliases):
 | `--y <px>` | none | Vertical pixel coordinate for `hit-test`. |
 | `--project <dir>` | `.` | Project directory. |
 | `--json` | off | Output raw JSON. |
+
+### `crow lint`
+
+Check the project's architecture and code health: the `crow-lint` rules (`CL1001`–`CL1004`) and the compiler's correctness warnings (`CR3001`–`CR3005`). The Gradle path runs the same rules as the `crowLint` task.
+
+```text
+crow lint [options]
+```
+
+| Option | Default | Description |
+| --- | --- | --- |
+| `--strict` | off | Treat warnings (`CL1004`, `CR3001`–`CR3005`, and other compiler warnings) as errors. |
+| `--max-lines <n>` | `600` | Line count above which a file gets the `CL1004` size warning. |
+| `--flavor <name>` | `defaultFlavor` | Lint a flavor's sources (`src/<flavor>/`) alongside `src/main`. |
+| `--project <dir>` | `.` | Project directory. |
+| `--json` | off | Emit findings as structured JSON. |
+
+Exits non-zero when any error is found. Each rule, and how to suppress it, is in [Diagnostics](/docs/reference/diagnostics#lint-rules-cl1001cl1004).
 
 ### `crow schema`
 
@@ -317,7 +347,7 @@ Replace the installed `crow` (CLI, daemon, compiler plugin and skills) with anot
 crow upgrade [version | project] [options]
 ```
 
-- `crow upgrade` installs the newest release: a stable install takes only stable releases, an rc install also takes newer rcs. Neither goes to an older version.
+- `crow upgrade` installs the newest release: a stable install takes only stable releases, an rc install (and the `crow-preview` channel) also takes newer rcs. Neither goes to an older version.
 - `crow upgrade 0.2.0-rc.1` installs that version.
 - `crow upgrade project` sets the project's `"crow"` version to the installed one, with the `kotlin-test` version its compiler needs (and prepends `https://maven.crow.build` if the manifest overrides `repositories` without it; default manifests include `https://maven.crow.build` automatically). When `build.gradle.kts` / `settings.gradle.kts` are present, it also bumps pinned `build.crow.app` / `build.crow.routes` plugin versions and ensures `maven("https://maven.crow.build")` is configured. Comments and layout stay. A project on a newer Crow than the installed one is never moved back; upgrade `crow` instead.
 

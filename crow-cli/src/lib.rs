@@ -108,7 +108,7 @@ where
                     let caps = TermCaps::detect(json_hint, false, no_color_hint, false, false);
                     let install_hint = match channel {
                         discovery::Channel::Preview => {
-                            "Install the preview channel with: CROW_CHANNEL=preview curl -fsSL https://crow.build/install.sh | sh"
+                            "Install the preview channel with: curl -fsSL https://crow.build/install.sh | CROW_CHANNEL=preview sh"
                         }
                         discovery::Channel::Stable => {
                             "Install the stable channel with: curl -fsSL https://crow.build/install.sh | sh"

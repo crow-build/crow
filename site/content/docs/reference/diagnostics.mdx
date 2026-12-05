@@ -1,9 +1,9 @@
 ---
 title: "Compiler diagnostics"
-description: "Every Crow K2 compiler diagnostic code (CR1001–CR1005, CR2001–CR2007, CR3001–CR3005): what triggers it, why it exists, and how to fix it."
+description: "Every Crow K2 compiler diagnostic (CR1001–CR1005, CR2001–CR2007, CR3001–CR3005) and crow lint rule (CL1001–CL1004): what triggers it, why it exists, and how to fix it."
 ---
 
-Look up every compile-time error and warning emitted by the Crow K2 compiler plugin, why the check exists, and how to fix the code. Reactivity checks (`CR1001`–`CR1005`) guard Crow's run-once UI model; dependency injection checks (`CR2001`–`CR2007`) validate `crow-inject` graphs before your app ever runs; correctness warnings (`CR3001`–`CR3005`) flag common Crow pitfalls without failing compilation.
+Look up every compile-time error and warning emitted by the Crow K2 compiler plugin, why the check exists, and how to fix the code. Reactivity checks (`CR1001`–`CR1005`) guard Crow's run-once UI model; dependency injection checks (`CR2001`–`CR2007`) validate `crow-inject` graphs before your app ever runs; correctness warnings (`CR3001`–`CR3005`) flag common Crow pitfalls without failing compilation. The `crow lint` rules (`CL1001`–`CL1004`) at the end check how the app is layered.
 
 For the mental model behind reactivity checks, see [The compiler and its diagnostics](/docs/concepts/compiler). For wiring DI graphs, see [Dependency injection](/docs/app/dependency-injection).
 
@@ -462,6 +462,44 @@ These diagnostics are emitted as compiler **warnings** so they surface in `crow 
 - **What triggers it:** Calling `postDelayed(...)`, `addListener(...)`, `add*Listener(...)`, `registerReceiver(...)`, `registerCallback(...)`, `registerListener(...)`, `registerNetworkCallback(...)`, `registerContentObserver(...)`, or `subscribe(...)` inside a `@Ui` function that has no `onCleanup` or `currentCoroutineScope()` call.
 - **Why it exists:** Unowned timers and listeners outlive the mounted component, leak references, and can fire into a disposed UI.
 - **How to fix it:** Cancel or unregister the timer/listener in `onCleanup { ... }`, or run delayed work on `currentCoroutineScope()`.
+
+## Lint rules (`CL1001`–`CL1004`)
+
+`crow lint` (and the `crowLint` Gradle task) checks how an app is put together, following the layering in [App structure](/docs/app/structure). These rules read imports and file sizes, not types, so they run in milliseconds without compiling. Errors fail `crow lint`; `CL1004` is a warning and fails only under `--strict`.
+
+Suppress a finding on purpose with a comment on the same line or the line above (`// crow-lint:disable CL1001`, several rules separated by commas or spaces, or `ALL`), or for a whole file with `// crow-lint:disable-file CL1004` at the top.
+
+### CL1001
+
+**Cross-feature internal import (error).**
+
+- **What triggers it:** A file in one feature package imports from another feature's `internal` package (`com.example.app.chat` importing `com.example.app.settings.internal.Prefs`). Only your app's own packages count; a library's `.internal.` package is left alone.
+- **Why it exists:** `<feature>.internal` is the part of a feature nobody else may depend on. Reaching into it couples features so neither can change alone.
+- **How to fix it:** Import the feature's public surface instead, or move the shared code to `data/` or `chrome/`.
+
+### CL1002
+
+**UI file imports a network or storage backend (error).**
+
+- **What triggers it:** A file with `@Ui` functions imports `java.net.HttpURLConnection`, `javax.net.ssl.HttpsURLConnection`, `okhttp3.*`, `java.sql.*`, or `android.database.sqlite.*`.
+- **Why it exists:** UI that talks to the network or a database directly can't be previewed or tested with fakes.
+- **How to fix it:** Put the I/O behind a repository or interface and pass it in (or inject it with `crow-inject`).
+
+### CL1003
+
+**State or data file imports Android or UI (error).**
+
+- **What triggers it:** A file under a `data`, `state`, or `model` package with no `@Ui` functions imports `android.*`, `crow.ui.*`, `crow.lens.*`, or `crow.material3.*`.
+- **Why it exists:** State and data stay plain JVM so they run in fast unit tests and outlive any one screen or design system.
+- **How to fix it:** Keep Android and UI types at the edges: convert them in the UI layer or behind an interface.
+
+### CL1004
+
+**File too long (warning).**
+
+- **What triggers it:** A Kotlin file longer than 600 lines (change it with `--max-lines`).
+- **Why it exists:** Very long files are usually a god object or several screens in one, which slows people and agents down alike.
+- **How to fix it:** Split it along feature or responsibility lines, or suppress the rule for a file that is long on purpose (generated tables, test corpora).
 
 ## Next
 
