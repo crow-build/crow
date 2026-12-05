@@ -2,8 +2,17 @@ package crow.lens.agent
 
 import crow.lens.Lens
 import crow.lens.LensRadius
+import crow.markdown.MarkdownCallbacks
+import crow.markdown.MarkdownComponents
+import crow.markdown.MarkdownParserOptions
+import crow.markdown.MarkdownStyle
+import crow.markdown.StreamingMarkdown
+import crow.markdown.StreamingMarkdownState
+import crow.markdown.SyntaxColors
 import crow.runtime.Once
 import crow.runtime.Ui
+import crow.signals.renderEffect
+import crow.signals.untrack
 import crow.ui.Box
 import crow.ui.Dp
 import crow.ui.FontWeight
@@ -135,6 +144,124 @@ public object LensAgentMarkdownDefaults {
             typography = typography(),
             spacing = spacing,
         )
+
+    /**
+     * Builds a `crow-markdown` [MarkdownStyle] synchronized with the active [Lens] theme tokens
+     * (dark/light surface fills, accent link color, typography scale, corner radius, and syntax
+     * highlighting palette).
+     */
+    public fun markdownStyle(): MarkdownStyle {
+        val c = Lens.colors
+        val mc = colors()
+        val mt = typography()
+        val sp = spacing
+        val base = if (c.dark) MarkdownStyle.Dark else MarkdownStyle.Default
+        return base.copy(
+            bodyStyle = mt.body,
+            headingStyles =
+                listOf(
+                    mt.heading1,
+                    mt.heading2,
+                    mt.heading3,
+                    mt.heading3,
+                    mt.body.copy(fontWeight = FontWeight.SemiBold),
+                    mt.caption.copy(fontWeight = FontWeight.SemiBold),
+                ),
+            codeStyle = mt.code,
+            quoteStyle = mt.body,
+            captionStyle = mt.caption,
+            textColor = mc.text,
+            mutedTextColor = mc.mutedText,
+            linkColor = mc.link,
+            inlineCodeBackground = mc.inlineCodeBackground,
+            inlineCodeColor = mc.inlineCodeText,
+            codeBackground = mc.codeBlockBackground,
+            codeHeaderBackground = mc.codeBlockHeaderBackground,
+            codeBorderColor = mc.codeBlockBorder,
+            quoteBarColor = mc.blockquoteRail,
+            dividerColor = mc.divider,
+            tableHeaderBackground = mc.codeBlockHeaderBackground,
+            tableBorderColor = mc.codeBlockBorder,
+            citationTextColor = mc.link,
+            detailsBackground = mc.codeBlockBackground,
+            detailsBorderColor = mc.codeBlockBorder,
+            mathBackground = mc.codeBlockBackground,
+            mermaidBackground = mc.codeBlockBackground,
+            mermaidNodeBorder = mc.link,
+            mermaidEdgeColor = mc.mutedText,
+            mermaidTextColor = mc.text,
+            syntaxColors = if (c.dark) SyntaxColors.Dark else SyntaxColors.Light,
+            blockSpacing = sp.blockGap,
+            listIndent = sp.listIndent,
+            quoteBarWidth = sp.blockquoteRailWidth,
+            cornerRadius = sp.codeBlockCornerRadius,
+        )
+    }
+}
+
+/**
+ * Lens-styled streaming Markdown renderer wired on top of `crow-markdown`'s [StreamingMarkdown]
+ * (`RAVEN.md` §6.1, slice R4).
+ *
+ * Feeds live [text] updates incrementally into an internal [StreamingMarkdownState] so committed
+ * blocks are never recreated during token streaming, and automatically follows [Lens] light/dark
+ * theme switches when no explicit [style] override is provided.
+ */
+@Ui
+public fun AgentMarkdown(
+    text: String,
+    isStreaming: Boolean = false,
+    @Once modifier: Modifier = Modifier,
+    @Once style: MarkdownStyle? = null,
+    @Once components: MarkdownComponents = MarkdownComponents.Default,
+    @Once options: MarkdownParserOptions = MarkdownParserOptions.Default,
+    @Once callbacks: MarkdownCallbacks = MarkdownCallbacks.Empty,
+    @Once selectable: Boolean = true,
+) {
+    val state =
+        StreamingMarkdownState(
+            initial = untrack { text },
+            options = options,
+            finished = !untrack { isStreaming },
+        )
+    renderEffect({ text to isStreaming }) { (nextText, streaming), prev ->
+        if (prev != null) {
+            if (nextText != prev.first) {
+                state.setText(nextText)
+            }
+            if (!streaming && (prev.second || nextText != prev.first)) {
+                state.finish()
+            }
+        }
+    }
+    if (style != null) {
+        StreamingMarkdown(
+            state = state,
+            modifier = modifier,
+            style = style,
+            components = components,
+            callbacks = callbacks,
+            selectable = selectable,
+        )
+    } else if (Lens.colors.dark) {
+        StreamingMarkdown(
+            state = state,
+            modifier = modifier,
+            style = untrack { LensAgentMarkdownDefaults.markdownStyle() },
+            components = components,
+            callbacks = callbacks,
+            selectable = selectable,
+        )
+    } else {
+        StreamingMarkdown(
+            state = state,
+            modifier = modifier,
+            style = untrack { LensAgentMarkdownDefaults.markdownStyle() },
+            components = components,
+            callbacks = callbacks,
+            selectable = selectable,
+        )
+    }
 }
 
 /**

@@ -49,6 +49,7 @@ public final class crow/lens/agent/LensAgentMarkdownDefaults {
 	public static final field INSTANCE Lcrow/lens/agent/LensAgentMarkdownDefaults;
 	public final fun colors ()Lcrow/lens/agent/LensAgentMarkdownColors;
 	public final fun getSpacing ()Lcrow/lens/agent/LensAgentMarkdownSpacing;
+	public final fun markdownStyle ()Lcrow/markdown/MarkdownStyle;
 	public final fun style ()Lcrow/lens/agent/LensAgentMarkdownStyle;
 	public final fun typography ()Lcrow/lens/agent/LensAgentMarkdownTypography;
 }
@@ -112,6 +113,8 @@ public final class crow/lens/agent/LensAgentMarkdownTypography {
 }
 
 public final class crow/lens/agent/MarkdownDefaultsKt {
+	public static final fun AgentMarkdown (Ljava/lang/String;ZLcrow/ui/Modifier;Lcrow/markdown/MarkdownStyle;Lcrow/markdown/MarkdownComponents;Lcrow/markdown/MarkdownParserOptions;Lcrow/markdown/MarkdownCallbacks;ZLcrow/signals/Prop;Lcrow/signals/BooleanProp;Lcrow/runtime/UiScope;)V
+	public static synthetic fun AgentMarkdown$default (Ljava/lang/String;ZLcrow/ui/Modifier;Lcrow/markdown/MarkdownStyle;Lcrow/markdown/MarkdownComponents;Lcrow/markdown/MarkdownParserOptions;Lcrow/markdown/MarkdownCallbacks;ZLcrow/signals/Prop;Lcrow/signals/BooleanProp;Lcrow/runtime/UiScope;ILjava/lang/Object;)V
 	public static final fun AgentMessageText (Ljava/lang/String;Lcrow/ui/Modifier;ZLkotlin/jvm/functions/Function5;Lcrow/signals/Prop;Lcrow/signals/BooleanProp;Lcrow/runtime/UiScope;)V
 	public static synthetic fun AgentMessageText$default (Ljava/lang/String;Lcrow/ui/Modifier;ZLkotlin/jvm/functions/Function5;Lcrow/signals/Prop;Lcrow/signals/BooleanProp;Lcrow/runtime/UiScope;ILjava/lang/Object;)V
 }

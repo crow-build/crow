@@ -40,6 +40,7 @@ kotlin {
 dependencies {
     api(project(":crow-agent-ui"))
     api(project(":crow-lens"))
+    api(project(":crow-markdown"))
     api(project(":crow-symbols"))
     api(project(":crow-ui"))
 

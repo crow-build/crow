@@ -7,8 +7,8 @@ import crow.lens.ButtonSize
 import crow.lens.ButtonVariant
 import crow.lens.Lens
 import crow.lens.LensRadius
+import crow.lens.agent.AgentMarkdown
 import crow.lens.agent.AgentMessage
-import crow.lens.agent.AgentMessageText
 import crow.lens.agent.MessageStatusIndicator
 import crow.lens.agent.ReasoningBlock
 import crow.raven.data.ChatErrorKind
@@ -108,10 +108,11 @@ internal fun MessageRow(
                 }
             },
         ) {
-            // Streaming assistant text: binds directly to message.text.value so every token delta
-            // updates ONLY this TextNode with zero sibling updates.
+            // Streaming assistant reply: renders incremental CommonMark + GFM + syntax-highlighted
+            // code + math + Mermaid via crow-markdown with Lens theming; committed blocks never
+            // re-render as new tokens stream into the tail.
             if (message.text.value.isNotEmpty()) {
-                AgentMessageText(
+                AgentMarkdown(
                     text = message.text.value,
                     isStreaming = message.status.value == MessageStatus.Streaming,
                 )

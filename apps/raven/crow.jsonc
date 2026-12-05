@@ -35,6 +35,7 @@
     "crow-agent-ui": "bom",
     "crow-lens": "bom",
     "crow-lens-agent": "bom",
+    "crow-markdown": "bom",
     "crow-symbols": "bom",
     "crow-motion": "bom",
     "crow-store": "bom",

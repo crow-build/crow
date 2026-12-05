@@ -660,6 +660,44 @@ class LensAgentComponentsTest {
             }
     }
 
+    @Test
+    fun agentMarkdownStreamsIncrementallyAndFollowsLensThemeWithZeroLeaks() {
+        val text = signal("# Hello")
+        val streaming = signal(true)
+        val dark = signal(false)
+
+        headless(widthDp = 360, heightDp = 320, density = 1f) {
+                LensTheme(dark = dark.value) {
+                    AgentMarkdown(
+                        text = text.value,
+                        isStreaming = streaming.value,
+                    )
+                }
+            }
+            .use { app ->
+                app.settle()
+                assertNotNull(app.findOrNull("Hello"))
+
+                text.value = "# Hello\n\n```kotlin\nval answer = 42\n```\n"
+                app.settle()
+                assertNotNull(app.findOrNull("val answer = 42"))
+
+                streaming.value = false
+                app.settle()
+                assertNotNull(app.findOrNull("Hello"))
+                assertNotNull(app.findOrNull("val answer = 42"))
+
+                dark.value = true
+                app.settle()
+                assertNotNull(app.findOrNull("Hello"))
+                assertNotNull(app.findOrNull("val answer = 42"))
+            }
+
+        assertEquals(0, subscriberCount(text))
+        assertEquals(0, subscriberCount(streaming))
+        assertEquals(0, subscriberCount(dark))
+    }
+
     private fun HeadlessApp.captureBitmap(): Bitmap {
         val bitmap = Bitmap.createBitmap(widthPx, heightPx, Bitmap.Config.ARGB_8888)
         host.draw(AndroidCanvas(bitmap))
