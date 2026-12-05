@@ -1374,6 +1374,89 @@ class InjectLoweringTest {
         )
     }
 
+    // A navigator nested in a screen: its entries get Screen graphs of their own, but a holder
+    // that takes the outer screen's route still comes from the outer screen's graph (it used to
+    // resolve through the parent chain before every NavHost entry had a graph).
+    @Test
+    fun aNestedNavigatorsScreensReadTheEnclosingScreensHolders() {
+        val result =
+            TestCompiler.compile(
+                    "inject-nested-navigators",
+                    mapOf(
+                        "App.kt" to
+                            """
+                            package test.nested
+                            import crow.inject.*
+                            import crow.runtime.*
+                            import crow.signals.*
+
+                            val log = ArrayList<String>()
+                            var nextN = 1
+
+                            data class Details(val id: Int)
+                            data class Tab(val name: String)
+
+                            @Inject @Scoped(Screen::class)
+                            class DetailsModel(val route: Details) : StateHolder() { val n = nextN++ }
+                            @Inject class Presenter(val model: DetailsModel)
+                            @Inject @Scoped(Screen::class)
+                            class TabModel(val route: Tab) : StateHolder() { val n = nextN++ }
+
+                            @Ui fun TabScreen(@Once name: String) {
+                                val outer = inject<DetailsModel>()
+                                val tab = inject<TabModel>()
+                                log += "tab:${'$'}name#${'$'}{tab.n} in details:${'$'}{outer.route.id}#${'$'}{outer.n}:" +
+                                    (inject<Presenter>().model === outer)
+                            }
+
+                            @Ui fun DetailsScreen() {
+                                val model = inject<DetailsModel>()
+                                log += "details:${'$'}{model.route.id}#${'$'}{model.n}"
+                                NavHost(BackStack<Any>(Tab("posts"))) { route -> TabScreen((route as Tab).name) }
+                            }
+
+                            @AppGraph interface Graph
+
+                            private open class FakeTree : UiScope {
+                                override fun openRegion(): UiRegion = FakeNode()
+                            }
+                            private class FakeNode : FakeTree(), UiRegion {
+                                override val scope: UiScope get() = this
+                                override fun clear() {}
+                                override fun setRevealed(revealed: Boolean) {}
+                                override fun setDormant(dormant: Boolean) {}
+                                override fun setInert(inert: Boolean) {}
+                                override fun openChild(before: UiRegion?): UiRegion = FakeNode()
+                                override fun moveChild(child: UiRegion, before: UiRegion?) {}
+                                override fun removeChild(child: UiRegion) {}
+                            }
+
+                            fun run(): List<String> {
+                                Reactivity.scheduler = Scheduler.Manual
+                                log.clear()
+                                nextN = 1
+                                val g = createGraph<Graph>()
+                                root { dispose ->
+                                    invokeUi({
+                                        InjectHost(g) { NavHost(BackStack<Any>(Details(4))) { _ -> DetailsScreen() } }
+                                    }, FakeTree())
+                                    flush()
+                                    dispose()
+                                }
+                                g.close()
+                                return log
+                            }
+                            """
+                                .trimIndent()
+                    ),
+                )
+                .assertOk()
+
+        @Suppress("UNCHECKED_CAST")
+        val out = result.call("test.nested.AppKt", "run") as List<String>
+        assertEquals(listOf("details:4#1", "tab:posts#2 in details:4#1:true"), out)
+    }
+
     // A screen holder lives as long as its back-stack entry (docs/proposal/INJECT.md §3), not as
     // long as the screen is mounted: navHost unmounts entries below keepAlive, and coming back must
     // find the same holder. It closes once the entry has left the stack and its UI is gone.

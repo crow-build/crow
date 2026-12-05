@@ -420,6 +420,26 @@ public fun screenRouteMismatch(route: Any, expected: String, binding: String): N
             "$expected screens."
     )
 
+/**
+ * Resolves [key] for a `Screen` graph whose route isn't the one [binding] takes: from the nearest
+ * enclosing screen's graph (a holder of the screen around a nested navigator), or, when no screen
+ * encloses this one, fails with [screenRouteMismatch].
+ */
+public fun resolveInEnclosingScreen(
+    parent: CrowGraph,
+    key: String,
+    route: Any,
+    expected: String,
+    binding: String,
+): Any? {
+    var graph: CrowGraph? = parent
+    while (graph != null) {
+        if (graph.scope == Screen) return parent.resolve(key)
+        graph = graph.parent
+    }
+    screenRouteMismatch(route, expected, binding)
+}
+
 /** Creates a detached [Owner] for an `@AppGraph` root (disposed when the graph closes). */
 public fun createDetachedGraphOwner(): Owner = detachedRoot { currentOwner()!! }
 

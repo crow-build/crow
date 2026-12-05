@@ -151,7 +151,7 @@ class UserState(val route: UserRoute) : StateHolder() {
 ```
 
 - **What counts as the route:** a dependency of a `Screen` holder that nothing binds is the screen's route only if its type implements `crow.router.Route` (every file route does), matches an `@Inject @Ui` screen's route, or the parameter is named `route`. Anything else is a forgotten binding (`CR2001`). A holder takes at most one route.
-- **Wrong screen:** injecting `UserState` on a screen whose route isn't a `UserRoute` throws, naming the holder, the route it takes, and the route the screen shows.
+- **Wrong screen:** inside a navigator nested in a `UserRoute` screen, `inject<UserState>()` returns that enclosing screen's holder. With no such screen around, injecting it on a screen whose route isn't a `UserRoute` throws, naming the holder, the route it takes, and the route the screen shows.
 - **File routes:** a page's holders get the route the page opened with; query changes in place (`updateQuery`) don't rebuild them. Tabs layouts and not-found pages get no `Screen` graph. Without `InjectHost`, nothing is wrapped.
 - **Previews and tests:** `ScreenScope(route) { ... }` gives any UI a `Screen` graph for `route`.
 

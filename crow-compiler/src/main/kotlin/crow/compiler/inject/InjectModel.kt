@@ -83,6 +83,8 @@ internal object InjectIds {
     val screenRouteMismatch: CallableId =
         CallableId(INJECT_PKG, Name.identifier("screenRouteMismatch"))
     val screenRouteKey: CallableId = CallableId(INJECT_PKG, Name.identifier("screenRouteKey"))
+    val resolveInEnclosingScreen: CallableId =
+        CallableId(INJECT_PKG, Name.identifier("resolveInEnclosingScreen"))
     val invokeUi: CallableId = CallableId(RUNTIME_PKG, Name.identifier("invokeUi"))
     val kotlinLazy: CallableId = CallableId(FqName("kotlin"), Name.identifier("lazy"))
 

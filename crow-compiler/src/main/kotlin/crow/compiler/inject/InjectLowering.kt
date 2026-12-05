@@ -32,6 +32,7 @@ import org.jetbrains.kotlin.ir.builders.irGetField
 import org.jetbrains.kotlin.ir.builders.irGetObject
 import org.jetbrains.kotlin.ir.builders.irIfThen
 import org.jetbrains.kotlin.ir.builders.irIfThenElse
+import org.jetbrains.kotlin.ir.builders.irNotIs
 import org.jetbrains.kotlin.ir.builders.irNull
 import org.jetbrains.kotlin.ir.builders.irReturn
 import org.jetbrains.kotlin.ir.builders.irSetField
@@ -156,6 +157,7 @@ internal class InjectLowering(
     private val obtainScreenGraphFn = refFn(InjectIds.obtainScreenGraph)
     private val screenRouteMismatchFn = refFn(InjectIds.screenRouteMismatch)
     private val screenRouteKeyFn = refFn(InjectIds.screenRouteKey)
+    private val resolveInEnclosingScreenFn = refFn(InjectIds.resolveInEnclosingScreen)
     private val injectByKeyFn = refFn(InjectIds.injectByKey)
     private val invokeUiFn = refFn(InjectIds.invokeUi)
     private val currentOwnerFn =
@@ -1649,6 +1651,38 @@ internal class InjectLowering(
                     }
                 },
             )
+            // In a dynamic graph, a binding that takes a route this entry doesn't show belongs to
+            // an enclosing screen (content of a nested navigator reading its screen's holder):
+            // `if (route !is T) return resolveInEnclosingScreen(parent, key, route, "T", key)`.
+            val routeDep =
+                if (screen != null) null
+                else
+                    b.deps.firstOrNull {
+                        it.kind == IrDepKind.DIRECT && !it.hasDefault && it.key !in plan.bindings
+                    }
+            if (routeDep != null) {
+                val body = g.body as IrBlockBody
+                val guard =
+                    DeclarationIrBuilder(pluginContext, g.symbol).run {
+                        irIfThen(
+                            irBuiltIns.unitType,
+                            irNotIs(irGetField(irGet(thisParam), routeField), routeDep.irType),
+                            irReturn(
+                                irCast(
+                                    irCall(resolveInEnclosingScreenFn!!).apply {
+                                        arguments[0] = irGetField(irGet(thisParam), parentField)
+                                        arguments[1] = irString(b.key.canonical)
+                                        arguments[2] = irGetField(irGet(thisParam), routeField)
+                                        arguments[3] = irString(routeDep.key.canonical)
+                                        arguments[4] = irString(b.key.canonical)
+                                    },
+                                    b.irType,
+                                )
+                            ),
+                        )
+                    }
+                body.statements.add(0, guard)
+            }
         }
 
         if (screen != null) addInvokeScreen(cls, plan, screen, routeField, getters) { p, k, t, d ->
