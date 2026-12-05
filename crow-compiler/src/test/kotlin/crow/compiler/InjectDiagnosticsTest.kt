@@ -262,6 +262,89 @@ class InjectDiagnosticsTest {
         assertTrue("DetailsRoute" in result.messages, result.messages)
     }
 
+    // SCREEN-SCOPE §3: any NavHost screen or page can hold a Screen binding, so an unbound
+    // dependency is taken as the screen's route only when it looks like one; a forgotten binding
+    // is still CR2001, with a hint.
+    @Test
+    fun cr2001ScreenBindingDependenciesAreARouteOnlyWhenTheyLookLikeOne() {
+        fun compile(name: String, holder: String) =
+            TestCompiler.compile(
+                "diag-cr2001-$name",
+                mapOf(
+                    "App.kt" to
+                        """
+                        package test.cr2001.${name.replace("-", "")}
+                        import crow.inject.*
+                        import crow.router.Route
+
+                        data class UserRoute(val id: Long) : Route { override val url = "/users/${'$'}id" }
+                        data class PlainRoute(val id: Long)
+                        interface Api
+                        $holder
+                        @AppGraph interface Graph
+                        """
+                            .trimIndent()
+                ),
+            )
+        // A crow.router.Route type, or any type in a parameter named `route`: the route.
+        compile("route-type", "@Inject @Scoped(Screen::class) class M(val user: UserRoute) : StateHolder()")
+            .assertOk()
+        compile("route-name", "@Inject @Scoped(Screen::class) class M(val route: PlainRoute) : StateHolder()")
+            .assertOk()
+        // Anything else is a forgotten binding.
+        val forgot =
+            compile("forgot", "@Inject @Scoped(Screen::class) class M(val api: Api) : StateHolder()")
+        assertFalse(forgot.ok, forgot.messages)
+        assertEquals(listOf("CR2001"), codes(forgot), forgot.messages)
+        assertTrue("test.cr2001.forgot.M -> test.cr2001.forgot.Api" in forgot.messages, forgot.messages)
+        assertTrue("name the parameter `route`" in forgot.messages, forgot.messages)
+        // So is a type that's neither, under another name, through an unscoped binding.
+        val deep =
+            compile(
+                "deep",
+                "@Inject class P(val plain: PlainRoute)\n" +
+                    "@Inject @Scoped(Screen::class) class M(val p: P) : StateHolder()",
+            )
+        assertFalse(deep.ok, deep.messages)
+        assertTrue("CR2001" in codes(deep), deep.messages)
+        // A screen shows one route.
+        val two =
+            compile(
+                "two",
+                "@Inject @Scoped(Screen::class) class M(val user: UserRoute, val route: PlainRoute) : StateHolder()",
+            )
+        assertFalse(two.ok, two.messages)
+        assertTrue("takes 2 routes" in two.messages, two.messages)
+    }
+
+    @Test
+    fun cr2006InvalidOverridesRejectsScreenScopedBindingInsideAFileRoutePage() {
+        val result =
+            TestCompiler.compile(
+                "diag-cr2006-page",
+                mapOf(
+                    "App.kt" to
+                        """
+                        package test.cr2006.page
+                        import crow.inject.*
+                        import crow.router.Page
+                        import crow.runtime.*
+
+                        @Inject @Scoped(Screen::class) class Model : StateHolder()
+
+                        @Page @Ui fun UsersPage() {
+                            Overrides({ replace<Model>(Model()) }) {}
+                        }
+
+                        @AppGraph interface Graph
+                        """
+                            .trimIndent()
+                ),
+            )
+        assertFalse(result.ok, result.messages)
+        assertTrue("CR2006" in codes(result), result.messages)
+    }
+
     @Test
     fun cr2006InvalidOverridesRejectsScreenScopedBindingInsideInjectedScreen() {
         val result =

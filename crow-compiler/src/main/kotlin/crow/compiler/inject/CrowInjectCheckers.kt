@@ -218,6 +218,8 @@ private data class FirDep(
     val kind: DepKind,
     val hasDefault: Boolean,
     val paramName: String,
+    /** The type implements `crow.router.Route` (a file route). */
+    val isRouteType: Boolean = false,
 )
 
 private data class FirBinding(
@@ -702,6 +704,12 @@ private class InjectClassChecker(private val cache: InjectAnalysisCache) :
         }
 
         // 5. Validate every binding in the graph (missing deps, cycles, scope rules).
+        // An unbound dependency of a Screen (or Subtree) binding is taken as the screen's route
+        // only when it looks like one; anything else is a forgotten binding (CR2001).
+        val screenRouteKeys = screens.mapTo(HashSet()) { it.routeKey }
+        val isRouteDep = { dep: FirDep ->
+            dep.isRouteType || dep.key in screenRouteKeys || dep.paramName == "route"
+        }
         for (binding in bindings.values) {
             if (binding.isInput) continue
             // Screen-scoped bindings may depend on a screen's route type; those are validated per
@@ -715,12 +723,24 @@ private class InjectClassChecker(private val cache: InjectAnalysisCache) :
                     while (cur != null && add(cur)) cur = scopeParents[cur]
                 }
             }
+            if (isScreenOrSubtree) {
+                val routeKeys =
+                    binding.deps
+                        .filter { it.key !in bindings && !it.hasDefault && isRouteDep(it) }
+                        .mapTo(LinkedHashSet()) { it.key }
+                if (routeKeys.size > 1)
+                    reporter.reportOn(
+                        graphDecl.source,
+                        CrowInjectErrors.CR2001_MISSING_BINDING,
+                        "${binding.key} takes ${routeKeys.size} routes (${routeKeys.joinToString()}); " +
+                            "a Screen binding takes at most one route, the screen's own",
+                    )
+            }
             for (dep in binding.deps) {
-                if (isScreenOrSubtree && dep.key !in bindings && !dep.hasDefault) {
-                    // Could be a route parameter satisfied only inside a matching @Inject @Ui
-                    // screen.
-                    // Validate it when checking screens (if no screen binds it, it's unused or
-                    // fails on screens that use it).
+                if (isScreenOrSubtree && dep.key !in bindings && !dep.hasDefault && isRouteDep(dep)) {
+                    // The route of the screen it's injected on: a matching @Inject @Ui screen
+                    // binds it (checked per screen below), or the screen graph checks it at run
+                    // time.
                     continue
                 }
                 validateDependencyChain(
@@ -735,7 +755,7 @@ private class InjectClassChecker(private val cache: InjectAnalysisCache) :
                     source = graphDecl.source,
                     initialChain = listOf(binding.key),
                     validateScope = binding.scope != InjectIds.Unscoped,
-                    deferRouteDeps = true,
+                    deferRouteDep = isRouteDep,
                 )
             }
         }
@@ -886,10 +906,9 @@ private class InjectClassChecker(private val cache: InjectAnalysisCache) :
         source: org.jetbrains.kotlin.KtSourceElement?,
         initialChain: List<BindingKey> = emptyList(),
         validateScope: Boolean = true,
-        // Outside a screen, a Screen/Subtree binding's missing deps may be the route a screen
-        // binds:
-        // those chains are checked per screen (step 7), where the route is known.
-        deferRouteDeps: Boolean = false,
+        // Outside a screen, a Screen/Subtree binding's missing route-like deps may be the route a
+        // screen binds: those chains are checked per screen (step 7), where the route is known.
+        deferRouteDep: ((FirDep) -> Boolean)? = null,
     ) {
         val visited = HashSet<BindingKey>()
 
@@ -906,15 +925,18 @@ private class InjectClassChecker(private val cache: InjectAnalysisCache) :
             if (target == null) {
                 if (currentDep.hasDefault)
                     return // optional dependency via Kotlin default parameter value
-                if (
-                    deferRouteDeps &&
-                        (enclosingScope == InjectIds.Screen || enclosingScope == InjectIds.Subtree)
-                )
-                    return
+                val inScreen =
+                    enclosingScope == InjectIds.Screen || enclosingScope == InjectIds.Subtree
+                if (deferRouteDep != null && inScreen && deferRouteDep(currentDep)) return
+                val hint =
+                    if (deferRouteDep != null && inScreen)
+                        " (if it's the screen's route, name the parameter `route` or make " +
+                            "its type implement crow.router.Route)"
+                    else ""
                 reporter.reportOn(
                     source,
                     CrowInjectErrors.CR2001_MISSING_BINDING,
-                    (displayChain + key.toString()).joinToString(" -> "),
+                    (displayChain + key.toString()).joinToString(" -> ") + hint,
                 )
                 return
             }
@@ -1159,10 +1181,12 @@ private class InjectCallChecker(private val cache: InjectAnalysisCache) :
         val session = context.session
         val enclosingFn =
             context.containingElements.lastOrNull { it is FirFunction } as? FirFunction
+        // An @Inject @Ui screen, or a file-route @Page (which InjectHost gives a Screen graph).
         val insideInjectedScreen =
             enclosingFn != null &&
-                enclosingFn.hasAnnotation(InjectIds.Inject, session) &&
-                enclosingFn.hasAnnotation(InjectIds.Ui, session)
+                enclosingFn.hasAnnotation(InjectIds.Ui, session) &&
+                (enclosingFn.hasAnnotation(InjectIds.Inject, session) ||
+                    enclosingFn.hasAnnotation(InjectIds.Page, session))
 
         // Inspect replace<T>(...) / replaceQualified<T, Q>(...) inside the replace lambda argument.
         val replaceArg = call.arguments.firstOrNull() ?: return
@@ -1302,6 +1326,8 @@ private fun FirValueParameterSymbol.toFirDep(session: FirSession): FirDep {
                 DepKind.DIRECT,
                 hasDefaultValue,
                 name.asString(),
+                isRouteType =
+                    InjectIds.ROUTE_TYPE_KEY in session.collectTypeAndSupertypeKeys(rawType),
             )
     }
 }

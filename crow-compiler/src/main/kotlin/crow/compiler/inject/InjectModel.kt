@@ -28,6 +28,10 @@ internal object InjectIds {
     val ScopeKey: ClassId = ClassId(INJECT_PKG, Name.identifier("ScopeKey"))
     val InScope: ClassId = ClassId(INJECT_PKG, Name.identifier("InScope"))
     val Ui: ClassId = ClassId(RUNTIME_PKG, Name.identifier("Ui"))
+    /** File-route pages (`crow-router`): they get a `Screen` graph under `InjectHost`. */
+    val Page: ClassId = ClassId(FqName("crow.router"), Name.identifier("Page"))
+    /** The marker file-route route types implement (`crow-router`). */
+    const val ROUTE_TYPE_KEY: String = "crow.router.Route"
 
     val AllInjectAnnotations: Set<ClassId> = setOf(Inject, JavaxInject, JakartaInject)
     val AllQualifierMetaAnnotations: Set<ClassId> =
@@ -76,6 +80,11 @@ internal object InjectIds {
     val mountInjectedScreen: CallableId =
         CallableId(INJECT_PKG, Name.identifier("mountInjectedScreen"))
     val obtainScreenGraph: CallableId = CallableId(INJECT_PKG, Name.identifier("obtainScreenGraph"))
+    val screenRouteMismatch: CallableId =
+        CallableId(INJECT_PKG, Name.identifier("screenRouteMismatch"))
+    val screenRouteKey: CallableId = CallableId(INJECT_PKG, Name.identifier("screenRouteKey"))
+    val resolveInEnclosingScreen: CallableId =
+        CallableId(INJECT_PKG, Name.identifier("resolveInEnclosingScreen"))
     val invokeUi: CallableId = CallableId(RUNTIME_PKG, Name.identifier("invokeUi"))
     val kotlinLazy: CallableId = CallableId(FqName("kotlin"), Name.identifier("lazy"))
 

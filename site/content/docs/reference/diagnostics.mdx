@@ -182,6 +182,7 @@ import crow.ui.* // hide
 - **What triggers it:** An `@AppGraph` entry point, `@Inject` class, `@Provides` function, `@Inject @Ui` screen, or `createGraph` call requires a type that has no matching binding in scope. The message prints the full dependency chain (`Repo -> MissingApi`).
 - **Why it exists:** Missing dependencies are caught at compile time instead of failing at runtime when a screen opens.
 - **How to fix it:** Annotate the implementation with `@Inject`, bind an interface with `@ContributesBinding` or `@Provides`, or pass the external object as an `@AppGraph(inputs = [...])` input to `createGraph`.
+- **Screen holders:** an unbound dependency of a `@Scoped(Screen::class)` binding is taken as the screen's route only when its type implements `crow.router.Route`, matches an `@Inject @Ui` screen's route, or the parameter is named `route`; otherwise it's `CR2001`. A holder takes at most one route.
 
 ```kotlin expect-error=CR2001
 import crow.inject.AppGraph // hide
@@ -360,7 +361,7 @@ interface Writer
 
 **Invalid `Overrides` target.**
 
-- **What triggers it:** Calling `replace<T>(...)` inside a subtree `Overrides { ... }` block for a binding scoped at or above the override boundary (such as an `App`-scoped singleton or a `Screen`-scoped holder inside an injected screen).
+- **What triggers it:** Calling `replace<T>(...)` inside a subtree `Overrides { ... }` block for a binding scoped at or above the override boundary (such as an `App`-scoped singleton or a `Screen`-scoped holder inside an injected screen or a file-route `@Page`).
 - **Why it exists:** Ancestor-scoped bindings are already created and shared above the `Overrides` subtree; overriding them locally would split identity and confuse readers.
 - **How to fix it:** Replace `App`-scoped singletons in `createGraph<G>(...) { replace<T>(fake) }` at the root, or leave bindings unscoped when they are meant to be overridden in a UI subtree.
 

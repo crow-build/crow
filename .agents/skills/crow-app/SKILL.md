@@ -73,7 +73,7 @@ A file with an `@Ui` function is UI; everything else is state, data or logic.
 ## 7. Navigation
 
 - Typed routes (`NavHost`, `InjectedNavHost`) and file routes (`build.crow.routes`, `RouterHost`) are both fine; file routes aren't mandatory. Keep typed routes for custom transitions, gestures, a pager-first home.
-- Only `InjectedNavHost` builds per-entry screen graphs for `@Inject @Ui` screens. Under `NavHost`/`RouterHost` use `inject<T>()`. All three take `transitionFor = { below, above -> … }`.
+- Every navigator gives each entry a `Screen` graph under `InjectHost`: `InjectedNavHost` for `@Inject @Ui` screens (holders as parameters), `NavHost` screens and `RouterHost` pages through `inject<XState>()`. A holder's route parameter must be a `crow.router.Route`, an `@Inject @Ui` screen's route, or named `route` (else `CR2001`). File-route holders keep the route the page opened with. `ScreenScope(route) { }` for previews/tests. All three take `transitionFor = { below, above -> … }`.
 
 ## 8. Size and anti-patterns
 

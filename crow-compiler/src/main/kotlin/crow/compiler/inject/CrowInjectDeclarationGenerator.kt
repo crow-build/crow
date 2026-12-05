@@ -381,6 +381,23 @@ internal class CrowInjectDeclarationGenerator(session: FirSession) :
                         .symbol
                 )
             }
+            NAME_CREATE_SCREEN -> {
+                val crowGraphType = classType(InjectIds.CrowGraph) ?: return emptyList()
+                val crowGraphNType = classType(InjectIds.CrowGraph, nullable = true)
+                val ownerType = classType(InjectIds.Owner) ?: return emptyList()
+                val anyType = session.builtinTypes.anyType.coneType
+                listOf(
+                    createMemberFunction(owner, CrowInjectKey, name, crowGraphNType ?: return emptyList()) {
+                            visibility = Visibilities.Public
+                            modality = Modality.FINAL
+                            status { isOverride = true }
+                            valueParameter(Name.identifier("route"), anyType)
+                            valueParameter(Name.identifier("owner"), ownerType)
+                            valueParameter(Name.identifier("uiParent"), crowGraphType)
+                        }
+                        .symbol
+                )
+            }
             NAME_READ_SCOPE_KEY ->
                 listOf(
                     createMemberFunction(owner, CrowInjectKey, name, anyNType) {
@@ -450,6 +467,7 @@ internal class CrowInjectDeclarationGenerator(session: FirSession) :
         val NAME_CAN_OVERRIDE = Name.identifier("canOverrideInSubtree")
         val NAME_CREATE_KEYED = Name.identifier("createKeyedScope")
         val NAME_READ_SCOPE_KEY = Name.identifier("readScopeKey")
+        val NAME_CREATE_SCREEN = Name.identifier("createScreenGraph")
         val NAME_CLOSE = Name.identifier("close")
 
         val CROW_GRAPH_PROP_NAMES = setOf(NAME_SCOPE, NAME_PARENT, NAME_OWNER, NAME_ROUTES)
@@ -458,6 +476,7 @@ internal class CrowInjectDeclarationGenerator(session: FirSession) :
                 NAME_RESOLVE,
                 NAME_CAN_OVERRIDE,
                 NAME_CREATE_KEYED,
+                NAME_CREATE_SCREEN,
                 NAME_READ_SCOPE_KEY,
                 NAME_CLOSE,
             )

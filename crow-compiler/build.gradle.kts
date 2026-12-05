@@ -24,6 +24,8 @@ dependencies {
     testImplementation(project(":crow-runtime"))
     testImplementation(project(":crow-inject"))
     testImplementation(project(":crow-state"))
+    // File-route pages and `crow.router.Route` (Screen graphs under RouterHost, CR2001's route rule).
+    testImplementation(project(":crow-router"))
 }
 
 tasks.test {

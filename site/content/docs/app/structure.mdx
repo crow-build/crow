@@ -65,11 +65,14 @@ Put every piece of state on the **lowest rung** that outlives what it needs to:
 
 ```kotlin
 import crow.inject.Inject // hide
+import crow.inject.Provides // hide
 import crow.inject.Scoped // hide
 import crow.inject.Screen // hide
 import crow.inject.StateHolder // hide
 import crow.runtime.saved // hide
 import crow.signals.* // hide
+@Provides fun threadRepository(): ThreadRepository = error("bound by the app") // hide
+@Provides fun turnRunner(): TurnRunner = error("bound by the app") // hide
 data class ConversationRoute(val threadId: String)
 data class Message(val id: String, val text: String)
 interface ThreadRepository {

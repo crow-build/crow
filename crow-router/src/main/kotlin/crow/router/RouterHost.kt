@@ -6,10 +6,10 @@ import crow.runtime.Errored
 import crow.runtime.LocalAppHost
 import crow.runtime.LocalBack
 import crow.runtime.LocalBackLayer
+import crow.runtime.LocalEntryScope
 import crow.runtime.LocalNavTransition
 import crow.runtime.LocalSavedKeyPrefix
 import crow.runtime.LocalSavedState
-import crow.runtime.NavHost
 import crow.runtime.NavTransition
 import crow.runtime.Once
 import crow.runtime.Ui
@@ -17,6 +17,7 @@ import crow.runtime.UiRegion
 import crow.runtime.UiScope
 import crow.runtime.currentUiScope
 import crow.runtime.invokeUi
+import crow.runtime.navHost
 import crow.runtime.onBack
 import crow.runtime.savedEntry
 import crow.signals.Owner
@@ -133,18 +134,24 @@ private fun RouteStackHost(
     @Once pick: RouteTransitions,
     @Once present: @Ui (presentation: Presentation, content: @Ui () -> Unit) -> Unit,
 ) {
-    NavHost(
-        stack = stack,
-        transition = transition,
-        transitionFor = pick::between,
-    ) { node ->
-        LocalRouteNode(node) {
-            when (node) {
-                is PageNode -> RoutePage(router, node, present)
-                is NotFoundNode -> NotFoundPage(node)
-                is TabsNode -> RouteTabs(router, node, transition, pick, present)
-            }
-        }
+    // navHost, not NavHost: a DI host's per-entry scope (LocalEntryScope) wraps each page in
+    // RoutePageBody, with its route; tabs layouts and not-found pages get none.
+    navHost(currentUiScope(), stack, transition = transition, transitionFor = pick::between) {
+        entry,
+        scope ->
+        invokeUi(
+            {
+                val node = entry.route
+                LocalRouteNode(node) {
+                    when (node) {
+                        is PageNode -> RoutePage(router, node, present)
+                        is NotFoundNode -> NotFoundPage(node)
+                        is TabsNode -> RouteTabs(router, node, transition, pick, present)
+                    }
+                }
+            },
+            scope,
+        )
     }
 }
 
@@ -219,6 +226,23 @@ private fun NotFoundPage(@Once node: NotFoundNode) {
 
 @Ui
 private fun RoutePageBody(
+    @Once node: PageNode,
+    @Once error: ((error: Throwable, retry: () -> Unit, scope: UiScope) -> Unit)?,
+) {
+    // A DI host's per-entry scope (see LocalEntryScope) wraps the page and its error page, with the
+    // route the page opened with: query changes in place don't rebuild what it made.
+    val entryScope = untrack { LocalEntryScope.current }
+    if (entryScope == null) PageBodyContent(node, error)
+    else
+        Mount { scope ->
+            entryScope(untrack { node.route }, scope) { inner ->
+                invokeUi({ PageBodyContent(node, error) }, inner)
+            }
+        }
+}
+
+@Ui
+private fun PageBodyContent(
     @Once node: PageNode,
     @Once error: ((error: Throwable, retry: () -> Unit, scope: UiScope) -> Unit)?,
 ) {
