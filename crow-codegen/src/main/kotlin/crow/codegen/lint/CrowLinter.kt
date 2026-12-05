@@ -1,5 +1,7 @@
 package crow.codegen.lint
 
+import crow.codegen.app.CrowSourceLayout
+import crow.codegen.manifest.CrowManifest
 import java.io.File
 
 /** Severity level of a [LintFinding] reported by [CrowLinter]. */
@@ -102,9 +104,14 @@ public object CrowLinter {
     public const val RULE_STATE_DATA_PURITY: String = "CL1003"
     public const val RULE_FILE_SIZE: String = "CL1004"
 
-    private val PACKAGE_LINE_REGEX = Regex("""^\s*package\s+([A-Za-z_][A-Za-z0-9_.]*)""")
+    private const val IDENT_SEGMENT = """(?:[A-Za-z_][A-Za-z0-9_]*|`[^`\r\n]+`)"""
+    private val PACKAGE_LINE_REGEX =
+        Regex("""^\s*package\s+($IDENT_SEGMENT(?:\s*\.\s*$IDENT_SEGMENT)*)""")
     private val IMPORT_LINE_REGEX =
-        Regex("""^\s*import\s+([A-Za-z_][A-Za-z0-9_.*]+)(?:\s+as\s+[A-Za-z_][A-Za-z0-9_]*)?""")
+        Regex(
+            """^\s*import\s+($IDENT_SEGMENT(?:\s*\.\s*(?:$IDENT_SEGMENT|\*))*)""" +
+                """(?:\s+as\s+$IDENT_SEGMENT)?"""
+        )
     private val UI_ANNOTATION_REGEX = Regex("""@(?:crow\.runtime\.)?Ui\b""")
     private val DISABLE_FILE_REGEX = Regex("""//\s*crow-lint:disable-file\s+([A-Za-z0-9_,\s]+)""")
     private val DISABLE_REGEX = Regex("""//\s*crow-lint:disable\s+([A-Za-z0-9_,\s]+)""")
@@ -140,30 +147,59 @@ public object CrowLinter {
             "crow.material3",
         )
 
-    /** Lints all `.kt` files under [sourceRoots] relative to [projectDir]. */
+    /**
+     * Lints a Crow project's main sources discovered via [CrowSourceLayout] (covering
+     * `sourceRoots.main`, flat `src/`, active flavor, and routes without following symlinks outside
+     * [projectDir]).
+     */
+    public fun lintProject(
+        projectDir: File,
+        manifest: CrowManifest,
+        flavor: String? = null,
+        options: LintOptions = LintOptions(rootPackage = manifest.packageName),
+    ): LintResult {
+        val canonicalProject = projectDir.canonicalFile
+        val layout = CrowSourceLayout(canonicalProject, manifest, flavor)
+        val effectiveOptions =
+            if (options.rootPackage.isNullOrBlank()) {
+                options.copy(rootPackage = manifest.packageName)
+            } else {
+                options
+            }
+        val sources =
+            layout.mainSources().map { file ->
+                val rel =
+                    runCatching { file.canonicalFile.relativeTo(canonicalProject).path }
+                        .getOrElse { file.path }
+                        .replace(File.separatorChar, '/')
+                LintSource(path = rel, text = file.readText())
+            }
+        return lint(sources, effectiveOptions)
+    }
+
+    /**
+     * Lints all `.kt` files under [sourceRoots] relative to [projectDir], without following
+     * symlinks or leaving [projectDir].
+     */
     public fun lintDirectories(
         projectDir: File,
         sourceRoots: List<File>,
         options: LintOptions = LintOptions(),
     ): LintResult {
         val canonicalProject = projectDir.canonicalFile
+        val files =
+            CrowSourceLayout.collectKotlinFiles(
+                projectRootPath = canonicalProject.toPath(),
+                roots = sourceRoots,
+            )
         val sources =
-            sourceRoots
-                .filter { it.isDirectory }
-                .flatMap { root ->
-                    root.walkTopDown()
-                        .filter { it.isFile && it.extension == "kt" }
-                        .toList()
-                }
-                .distinctBy { it.canonicalPath }
-                .sortedBy { it.canonicalPath }
-                .map { file ->
-                    val rel =
-                        runCatching { file.canonicalFile.relativeTo(canonicalProject).path }
-                            .getOrElse { file.path }
-                            .replace(File.separatorChar, '/')
-                    LintSource(path = rel, text = file.readText())
-                }
+            files.map { file ->
+                val rel =
+                    runCatching { file.canonicalFile.relativeTo(canonicalProject).path }
+                        .getOrElse { file.path }
+                        .replace(File.separatorChar, '/')
+                LintSource(path = rel, text = file.readText())
+            }
         return lint(sources, options)
     }
 
@@ -353,11 +389,11 @@ public object CrowLinter {
             val line = strippedLines[idx]
             if (packageName.isEmpty()) {
                 PACKAGE_LINE_REGEX.find(line)?.let { m ->
-                    packageName = m.groupValues[1].trim()
+                    packageName = normalizeQualifiedName(m.groupValues[1])
                 }
             }
             IMPORT_LINE_REGEX.find(line)?.let { m ->
-                val target = m.groupValues[1].trim()
+                val target = normalizeQualifiedName(m.groupValues[1])
                 val col = line.indexOf("import").let { if (it >= 0) it + 1 else 1 }
                 imports += ImportEntry(target = target, line = idx + 1, column = col)
             }
@@ -444,67 +480,129 @@ public object CrowLinter {
         return FORBIDDEN_PURE_LAYER_PREFIXES.any { target.startsWith(it) }
     }
 
+    private fun normalizeQualifiedName(raw: String): String =
+        raw.split('.')
+            .map { seg -> seg.trim().removeSurrounding("`") }
+            .filter { it.isNotEmpty() }
+            .joinToString(".")
+
     /**
-     * Strips Kotlin comments (`//`, nested `/* */`) and string literals (`"..."`, `"""..."""`,
-     * `'...'`) while preserving every `\n` so 1-based line numbers remain exact.
+     * Strips Kotlin comments (`//`, nested `/* */`) and string/char literals (`"..."`, `"""..."""`,
+     * `'...'`, including nested `${...}` template expressions and 4+ trailing quotes in raw
+     * strings) while preserving every `\n` so 1-based line numbers remain exact.
      */
     private fun stripCommentsAndStringsPreservingNewlines(text: String): String {
         val sb = StringBuilder(text.length)
         var i = 0
         val n = text.length
+
+        fun skipLineComment() {
+            while (i < n && text[i] != '\n') i++
+        }
+
+        fun skipBlockComment() {
+            var depth = 1
+            i += 2
+            while (i < n && depth > 0) {
+                if (text[i] == '\n') {
+                    sb.append('\n')
+                    i++
+                } else if (text[i] == '/' && i + 1 < n && text[i + 1] == '*') {
+                    depth++
+                    i += 2
+                } else if (text[i] == '*' && i + 1 < n && text[i + 1] == '/') {
+                    depth--
+                    i += 2
+                } else {
+                    i++
+                }
+            }
+        }
+
+        fun skipCharLiteral() {
+            i++
+            while (i < n && text[i] != '\'' && text[i] != '\n') {
+                i += if (text[i] == '\\' && i + 1 < n) 2 else 1
+            }
+            if (i < n && text[i] == '\'') i++
+        }
+
+        lateinit var skipQuotedString: () -> Unit
+        lateinit var skipRawString: () -> Unit
+
+        fun skipTemplateBlock() {
+            // Starts right after "${".
+            var braceDepth = 1
+            while (i < n && braceDepth > 0) {
+                val ch = text[i]
+                val nx = if (i + 1 < n) text[i + 1] else '\u0000'
+                when {
+                    ch == '\n' -> {
+                        sb.append('\n')
+                        i++
+                    }
+                    ch == '/' && nx == '/' -> skipLineComment()
+                    ch == '/' && nx == '*' -> skipBlockComment()
+                    ch == '"' && i + 2 < n && text[i + 1] == '"' && text[i + 2] == '"' ->
+                        skipRawString()
+                    ch == '"' -> skipQuotedString()
+                    ch == '\'' -> skipCharLiteral()
+                    ch == '{' -> {
+                        braceDepth++
+                        i++
+                    }
+                    ch == '}' -> {
+                        braceDepth--
+                        i++
+                    }
+                    else -> i++
+                }
+            }
+        }
+
+        skipRawString = {
+            i += 3
+            while (i < n) {
+                if (text[i] == '\n') {
+                    sb.append('\n')
+                    i++
+                } else if (text[i] == '$' && i + 1 < n && text[i + 1] == '{') {
+                    i += 2
+                    skipTemplateBlock()
+                } else if (text[i] == '"' && i + 2 < n && text[i + 1] == '"' && text[i + 2] == '"') {
+                    // Kotlin closes a raw string at the LAST three quotes of a 3+ quote run.
+                    while (i < n && text[i] == '"') i++
+                    break
+                } else {
+                    i++
+                }
+            }
+        }
+
+        skipQuotedString = {
+            i++
+            while (i < n && text[i] != '"' && text[i] != '\n') {
+                if (text[i] == '\\' && i + 1 < n) {
+                    i += 2
+                } else if (text[i] == '$' && i + 1 < n && text[i + 1] == '{') {
+                    i += 2
+                    skipTemplateBlock()
+                } else {
+                    i++
+                }
+            }
+            if (i < n && text[i] == '"') i++
+        }
+
         while (i < n) {
             val c = text[i]
             val next = if (i + 1 < n) text[i + 1] else '\u0000'
             when {
-                c == '/' && next == '/' -> {
-                    while (i < n && text[i] != '\n') i++
-                }
-                c == '/' && next == '*' -> {
-                    var depth = 1
-                    i += 2
-                    while (i < n && depth > 0) {
-                        if (text[i] == '\n') {
-                            sb.append('\n')
-                            i++
-                        } else if (text[i] == '/' && i + 1 < n && text[i + 1] == '*') {
-                            depth++
-                            i += 2
-                        } else if (text[i] == '*' && i + 1 < n && text[i + 1] == '/') {
-                            depth--
-                            i += 2
-                        } else {
-                            i++
-                        }
-                    }
-                }
-                c == '"' && i + 2 < n && text[i + 1] == '"' && text[i + 2] == '"' -> {
-                    i += 3
-                    while (i < n) {
-                        if (text[i] == '\n') {
-                            sb.append('\n')
-                            i++
-                        } else if (text[i] == '"' && i + 2 < n && text[i + 1] == '"' && text[i + 2] == '"') {
-                            i += 3
-                            break
-                        } else {
-                            i++
-                        }
-                    }
-                }
-                c == '"' -> {
-                    i++
-                    while (i < n && text[i] != '"' && text[i] != '\n') {
-                        i += if (text[i] == '\\' && i + 1 < n) 2 else 1
-                    }
-                    if (i < n && text[i] == '"') i++
-                }
-                c == '\'' -> {
-                    i++
-                    while (i < n && text[i] != '\'' && text[i] != '\n') {
-                        i += if (text[i] == '\\' && i + 1 < n) 2 else 1
-                    }
-                    if (i < n && text[i] == '\'') i++
-                }
+                c == '/' && next == '/' -> skipLineComment()
+                c == '/' && next == '*' -> skipBlockComment()
+                c == '"' && i + 2 < n && text[i + 1] == '"' && text[i + 2] == '"' -> skipRawString()
+                c == '"' -> skipQuotedString()
+                c == '\'' -> skipCharLiteral()
                 else -> {
                     sb.append(c)
                     i++

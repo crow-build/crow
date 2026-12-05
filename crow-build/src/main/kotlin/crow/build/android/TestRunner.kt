@@ -274,8 +274,8 @@ public class TestRunner(private val k2Compiler: K2BuildCompiler = K2BuildCompile
             var testResourcesBundle: TestResourcesBundle? = null
             val cachedRJar =
                 listOf(
-                        File(canonicalDir, ".crow/build/android/debug/r-classes.jar"),
-                        File(canonicalDir, ".crow/build/android/release/r-classes.jar"),
+                        File(androidBuildRoot(canonicalDir, defaultFlavorOf(manifest), "debug"), "r-classes.jar"),
+                        File(androidBuildRoot(canonicalDir, defaultFlavorOf(manifest), "release"), "r-classes.jar"),
                     )
                     .firstOrNull { it.isFile }
                     ?: run {
@@ -1032,7 +1032,9 @@ public class TestRunner(private val k2Compiler: K2BuildCompiler = K2BuildCompile
         genDir: File,
     ): List<File> {
         val generated = ArrayList<File>()
-        runCatching {
+        // Not wrapped in runCatching: a missing `${env:...}` for the active flavor must surface
+        // as a manifest error instead of silently dropping CrowConfig from the compile.
+        run {
             val resolvedFlavor = manifest.resolveFlavor()
             val cfgPkg = resolvedFlavor.manifest.packageName.ifBlank { resolvedFlavor.applicationId }
             val cfgOut = File(genDir, "config/${cfgPkg.replace('.', '/')}/CrowConfig.kt")

@@ -1,14 +1,18 @@
 package crow.build.live
 
 import crow.build.android.AndroidSdkLocator
+import crow.build.android.androidBuildRoot
+import crow.build.android.clientEnvLookup
+import crow.build.android.flavorRuntimeQuery
 import crow.build.android.InProcessD8
 import crow.build.android.K2BuildCompiler
 import crow.build.android.R8Toolchain
 import crow.build.resolve.CrowLock
 import crow.build.resolve.MavenResolver
-import crow.build.resolve.ResolutionQuery
 import crow.build.resolve.ResolvedGraphCache
-import crow.codegen.manifest.CrowManifest
+import crow.codegen.app.CrowConfigGenerator
+import crow.codegen.app.CrowSourceLayout
+import crow.codegen.manifest.ResolvedFlavorManifest
 import crow.codegen.manifest.ManifestLoader
 import crow.live.AndroidHotReloadClient
 import crow.live.HotReloadOutcome
@@ -33,6 +37,12 @@ import java.util.concurrent.ConcurrentHashMap
  * @property keepAlive Whether to keep a persistent TCP socket open to `CrowDevAgent`.
  * @property dexCompilerOverride Optional custom dexer callback (defaults to offline
  *   [InProcessD8.dexDelta]).
+ * @property flavor Product flavor the running app was built with (`crow dev --flavor`), so the
+ *   session compiles `src/<flavor>` and reads that flavor's build output.
+ * @property versionCodeOverride `--version-code` the running app was built with.
+ * @property versionNameOverride `--version-name` the running app was built with.
+ * @property env The `crow` client's environment for `${env:...}` expansion in `CrowConfig`
+ *   (`null` uses this process's environment).
  */
 public data class Tier2HotReloadOptions(
     public val changedFiles: List<File> = emptyList(),
@@ -47,6 +57,10 @@ public data class Tier2HotReloadOptions(
     public val dexCompilerOverride:
         ((classFiles: List<File>, outputDir: File, minSdk: Int) -> File)? =
         null,
+    public val flavor: String? = null,
+    public val versionCodeOverride: Int? = null,
+    public val versionNameOverride: String? = null,
+    public val env: Map<String, String>? = null,
 )
 
 /**
@@ -317,9 +331,19 @@ public class Tier2HotReloadService : AutoCloseable {
         val createLock = sessionCreationLocks.computeIfAbsent(key) { Any() }
         return synchronized(createLock) {
             val manifestFile = ManifestLoader.findManifestFile(canonicalDir)
-            val loadedManifest = manifestFile?.let { ManifestLoader.load(canonicalDir).manifest }
+            val resolvedFlavor =
+                manifestFile?.let {
+                    ManifestLoader.load(canonicalDir)
+                        .manifest
+                        .resolveFlavor(
+                            flavorName = options.flavor,
+                            versionCodeOverride = options.versionCodeOverride,
+                            versionNameOverride = options.versionNameOverride,
+                            envLookup = clientEnvLookup(options.env),
+                        )
+                }
             val currentFingerprint =
-                computeSessionFingerprint(canonicalDir, loadedManifest, options)
+                computeSessionFingerprint(canonicalDir, resolvedFlavor, options)
 
             val existing = sessions[key]
             if (existing != null && existing.sessionFingerprint == currentFingerprint) {
@@ -333,27 +357,34 @@ public class Tier2HotReloadService : AutoCloseable {
                     existing.close()
                 }
             }
-            val created = buildSession(canonicalDir, loadedManifest, currentFingerprint, options)
+            val created = buildSession(canonicalDir, resolvedFlavor, currentFingerprint, options)
             sessions[key] = created
             created
         }
     }
 
+    private fun cachedRJarFor(canonicalDir: File, flavor: String?): File? =
+        listOf(
+                File(androidBuildRoot(canonicalDir, flavor, "debug"), "r-classes.jar"),
+                File(androidBuildRoot(canonicalDir, flavor, "release"), "r-classes.jar"),
+            )
+            .firstOrNull { it.isFile }
+
     private fun computeSessionFingerprint(
         canonicalDir: File,
-        manifest: CrowManifest?,
+        resolved: ResolvedFlavorManifest?,
         options: Tier2HotReloadOptions,
     ): String {
-        val cachedRJar =
-            listOf(
-                    File(canonicalDir, ".crow/build/android/debug/r-classes.jar"),
-                    File(canonicalDir, ".crow/build/android/release/r-classes.jar"),
-                )
-                .firstOrNull { it.isFile }
+        val manifest = resolved?.manifest
+        val cachedRJar = cachedRJarFor(canonicalDir, resolved?.flavorName)
         val rJarSig =
             cachedRJar?.let { "${it.canonicalPath}:${it.length()}:${it.lastModified()}" } ?: "none"
         return buildString {
             append(manifest?.manifestHash() ?: "no-manifest").append('|')
+            append(resolved?.flavorName.orEmpty()).append('|')
+            // CrowConfig contents (expanded env values) only as a digest, never stored raw.
+            append(resolved?.let { sha256Text(CrowConfigGenerator.generate(it, isDebug = true)) } ?: "")
+                .append('|')
             append(rJarSig).append('|')
             append(options.minSdk).append('|')
             append(options.androidSdkDir?.canonicalPath ?: "auto").append('|')
@@ -366,10 +397,12 @@ public class Tier2HotReloadService : AutoCloseable {
 
     private fun buildSession(
         canonicalDir: File,
-        manifest: CrowManifest?,
+        resolved: ResolvedFlavorManifest?,
         sessionFingerprint: String,
         options: Tier2HotReloadOptions,
     ): ProjectSession {
+        val manifest = resolved?.manifest
+        val flavor = resolved?.flavorName?.takeIf { it.isNotEmpty() }
         val pluginJar = options.crowCompilerPluginJar ?: File("crow-compiler-missing.jar")
         val minSdk = options.minSdk ?: manifest?.android?.minSdk ?: 26
         val compileSdk = manifest?.android?.compileSdk ?: 36
@@ -383,13 +416,14 @@ public class Tier2HotReloadService : AutoCloseable {
         val sourceRoots = ArrayList<File>()
         val excludedSourceDirs = HashSet<String>()
 
-        if (manifest != null) {
+        if (resolved != null && manifest != null) {
+            val runtimeQuery = flavorRuntimeQuery(manifest, flavor)
             val lockFile = File(canonicalDir, CrowLock.FILENAME)
             val graph =
                 graphCache.get(
                     projectDir = canonicalDir,
                     manifest = manifest,
-                    query = ResolutionQuery.AndroidRuntime,
+                    query = runtimeQuery,
                     extraDependencies = emptyMap(),
                     cacheDir = options.cacheDir,
                     lockFile = lockFile,
@@ -402,7 +436,7 @@ public class Tier2HotReloadService : AutoCloseable {
                             resolver.resolve(
                                 projectDir = canonicalDir,
                                 manifest = manifest,
-                                query = ResolutionQuery.AndroidRuntime,
+                                query = runtimeQuery,
                                 existingLock = existingLock,
                                 locked = false,
                             )
@@ -412,7 +446,7 @@ public class Tier2HotReloadService : AutoCloseable {
                         graphCache.put(
                             projectDir = canonicalDir,
                             manifest = manifest,
-                            query = ResolutionQuery.AndroidRuntime,
+                            query = runtimeQuery,
                             extraDependencies = emptyMap(),
                             cacheDir = options.cacheDir,
                             lockFile = lockFile,
@@ -422,9 +456,20 @@ public class Tier2HotReloadService : AutoCloseable {
                         fresh
                     }
             resolvedJars.addAll(graph.classpathJars)
-            val (roots, excluded) = discoverSourceRoots(canonicalDir, manifest)
-            sourceRoots.addAll(roots)
-            excludedSourceDirs.addAll(excluded)
+            val layout = CrowSourceLayout(canonicalDir, manifest, flavor)
+            sourceRoots.addAll(layout.mainRoots)
+            excludedSourceDirs.addAll(layout.excludedDirs)
+            // CrowConfig for the running flavor, as the build generated it, so code using it
+            // compiles in the session.
+            val cfgPkg = manifest.packageName.ifBlank { resolved.applicationId }
+            val cfgFile =
+                File(
+                    canonicalDir,
+                    ".crow/build/live/gen/config/${cfgPkg.replace('.', '/')}/CrowConfig.kt",
+                )
+            cfgFile.parentFile.mkdirs()
+            cfgFile.writeText(CrowConfigGenerator.generate(resolved, isDebug = true))
+            sourceRoots.add(cfgFile)
         } else {
             val kotlinDir = File(canonicalDir, "src/main/kotlin")
             val mainDir = File(canonicalDir, "src/main")
@@ -457,12 +502,7 @@ public class Tier2HotReloadService : AutoCloseable {
             InProcessD8(R8Toolchain.jar(options.cacheDir, it.d8Jar) {}, options.cacheDir)
         }
 
-        val cachedRJar =
-            listOf(
-                    File(canonicalDir, ".crow/build/android/debug/r-classes.jar"),
-                    File(canonicalDir, ".crow/build/android/release/r-classes.jar"),
-                )
-                .firstOrNull { it.isFile }
+        val cachedRJar = cachedRJarFor(canonicalDir, flavor)
 
         // An app compiles against its own resolved jars, as in its build: with the daemon's
         // classpath too, app code could resolve the daemon's library versions (the compiler,
@@ -510,7 +550,7 @@ public class Tier2HotReloadService : AutoCloseable {
             )
 
         // Seed from existing debug APK classes directory if present so the first edit is instant.
-        val debugClassesDir = File(canonicalDir, ".crow/build/android/debug/classes")
+        val debugClassesDir = File(androidBuildRoot(canonicalDir, flavor, "debug"), "classes")
         if (debugClassesDir.isDirectory) {
             reloader.seedFromClassesDir(debugClassesDir)
         }
@@ -544,55 +584,6 @@ public class Tier2HotReloadService : AutoCloseable {
         )
     }
 
-    private fun discoverSourceRoots(
-        projectDir: File,
-        manifest: CrowManifest,
-    ): Pair<List<File>, Set<String>> {
-        val roots = ArrayList<File>()
-        val excluded = HashSet<String>()
-        if (manifest.sourceRoots.main.isNotEmpty()) {
-            roots.addAll(
-                manifest.sourceRoots.main
-                    .map { raw ->
-                        if (File(raw).isAbsolute) File(raw) else File(projectDir, raw)
-                    }
-                    .filter { it.exists() }
-            )
-        } else {
-            val kotlinDir = File(projectDir, "src/main/kotlin")
-            val mainDir = File(projectDir, "src/main")
-            val srcDir = File(projectDir, "src")
-            when {
-                kotlinDir.isDirectory -> roots.add(kotlinDir)
-                mainDir.isDirectory -> roots.add(mainDir)
-                srcDir.isDirectory -> {
-                    roots.add(srcDir)
-                    excluded.add(File(srcDir, "test").canonicalPath)
-                    excluded.add(File(srcDir, "androidTest").canonicalPath)
-                }
-            }
-        }
-        if (manifest.routes.enabled || manifest.crow.routes) {
-            val routesDir =
-                manifest.routes.dir?.let { raw ->
-                    if (File(raw).isAbsolute) File(raw) else File(projectDir, raw)
-                }
-                    ?: listOf(
-                            File(
-                                projectDir,
-                                "src/main/kotlin/${manifest.packageName.replace('.', '/')}/routes",
-                            ),
-                            File(projectDir, "src/main/routes"),
-                            File(projectDir, "src/routes"),
-                        )
-                        .firstOrNull { it.isDirectory }
-            if (routesDir != null && routesDir.isDirectory) {
-                roots.add(routesDir)
-            }
-        }
-        return roots.distinctBy { it.canonicalPath } to excluded
-    }
-
     private fun collectKotlinSources(
         roots: List<File>,
         excludedDirPaths: Set<String> = emptySet(),
@@ -622,6 +613,11 @@ public class Tier2HotReloadService : AutoCloseable {
             sb.append(HEX[v and 0x0F])
         }
         return sb.toString()
+    }
+
+    private fun sha256Text(text: String): String {
+        val digest = MessageDigest.getInstance("SHA-256").digest(text.encodeToByteArray())
+        return digest.joinToString("") { b -> "%02x".format(b.toInt() and 0xFF) }
     }
 
     private fun errorOutcome(totalStart: Long, message: String): HotReloadOutcome =

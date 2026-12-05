@@ -9,8 +9,8 @@ import crow.codegen.manifest.ResolvedFlavorManifest
  * (`docs/proposal/FLAVORS.md` §4).
  */
 public object CrowConfigGenerator {
-    /** Reserved property names emitted automatically on `CrowConfig`. */
-    public val RESERVED_KEYS: Set<String> =
+    /** Built-in property names emitted automatically on `CrowConfig`. */
+    public val BUILTIN_KEYS: Set<String> =
         setOf(
             "APPLICATION_ID",
             "VERSION_NAME",
@@ -18,6 +18,43 @@ public object CrowConfigGenerator {
             "FLAVOR",
             "IS_DEBUG",
         )
+
+    /** Kotlin hard keywords (and `_`) that cannot be unescaped `const val` property names. */
+    public val KOTLIN_HARD_KEYWORDS: Set<String> =
+        setOf(
+            "_",
+            "as",
+            "break",
+            "class",
+            "continue",
+            "do",
+            "else",
+            "false",
+            "for",
+            "fun",
+            "if",
+            "in",
+            "interface",
+            "is",
+            "null",
+            "object",
+            "package",
+            "return",
+            "super",
+            "this",
+            "throw",
+            "true",
+            "try",
+            "typealias",
+            "typeof",
+            "val",
+            "var",
+            "when",
+            "while",
+        )
+
+    /** All reserved property names (built-in `CrowConfig` fields plus Kotlin hard keywords and `_`). */
+    public val RESERVED_KEYS: Set<String> = BUILTIN_KEYS + KOTLIN_HARD_KEYWORDS
 
     /** Regex for valid Kotlin identifiers usable as `CrowConfig` property names. */
     public val CONFIG_KEY_REGEX: Regex = Regex("""^[A-Za-z_][A-Za-z0-9_]*$""")
@@ -58,6 +95,9 @@ public object CrowConfigGenerator {
         if (config.isNotEmpty()) {
             appendLine()
             for (key in config.keys.sorted()) {
+                require(CONFIG_KEY_REGEX.matches(key) && key !in RESERVED_KEYS) {
+                    "Invalid CrowConfig key '$key': must be a valid non-reserved Kotlin identifier"
+                }
                 val value = config.getValue(key)
                 when (value) {
                     is ConfigValue.StringValue ->

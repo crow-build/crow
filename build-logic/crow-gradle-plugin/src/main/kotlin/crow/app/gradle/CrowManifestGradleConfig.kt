@@ -1,6 +1,7 @@
 package crow.app.gradle
 
 import crow.codegen.manifest.AndroidBackupConfig
+import crow.codegen.manifest.AndroidSigningConfig
 import crow.codegen.manifest.AndroidSplashConfig
 import crow.codegen.manifest.ConfigNode
 import crow.codegen.manifest.CrowManifest
@@ -70,6 +71,7 @@ internal data class ResolvedFlavorGradlePlan(
     val minSdk: Int?,
     val targetSdk: Int?,
     val proguardFiles: List<String>,
+    val signing: AndroidSigningConfig? = null,
     val signingEnvPrefix: String?,
     val implementationDependencies: List<ResolvedGradleDependency>,
     val resolvedManifest: ResolvedFlavorManifest,
@@ -120,6 +122,7 @@ internal data class CrowManifestGradlePlan(
     val testDependencies: List<ResolvedGradleDependency>,
     val compilerPlugin: ResolvedCompilerPlugin,
     val proguardFiles: List<String>,
+    val signing: AndroidSigningConfig? = null,
     val defaultFlavor: String? = null,
     val flavors: List<ResolvedFlavorGradlePlan> = emptyList(),
 )
@@ -163,6 +166,8 @@ internal data class GradleBuildScriptSnapshot(
     val declaredMainDependencyCoordinates: Set<String> = emptySet(),
     val declaredTestDependencyCoordinates: Set<String> = emptySet(),
     val symbolFontsKeepSet: Boolean = false,
+    val productFlavorsDeclared: Set<String> = emptySet(),
+    val flavorDimensionsDeclared: Set<String> = emptySet(),
 )
 
 /** A single configuration conflict between `crow.jsonc`/`crow.toml` and `build.gradle.kts`. */
@@ -179,6 +184,7 @@ internal fun buildManifestGradlePlan(
     versionCodeOverride: Int? = null,
     versionNameOverride: String? = null,
     envLookup: (String) -> String? = System::getenv,
+    expandConfig: Boolean = true,
     hasSiblingProject: (String) -> Boolean,
 ): CrowManifestGradlePlan {
     val m: CrowManifest = loaded.manifest
@@ -225,6 +231,8 @@ internal fun buildManifestGradlePlan(
                     versionCodeOverride = versionCodeOverride,
                     versionNameOverride = versionNameOverride,
                     envLookup = envLookup,
+                    includeReleaseSigning = false,
+                    expandConfig = expandConfig,
                 )
             val flavorDeps =
                 fcfg.dependencies.entries.map { (coord, spec) ->
@@ -248,6 +256,7 @@ internal fun buildManifestGradlePlan(
                 minSdk = fcfg.android?.minSdk,
                 targetSdk = fcfg.android?.targetSdk,
                 proguardFiles = fcfg.android?.proguardFiles.orEmpty(),
+                signing = fcfg.android?.signing,
                 signingEnvPrefix = resolved.signingEnvPrefix,
                 implementationDependencies = flavorDeps,
                 resolvedManifest = resolved,
@@ -304,6 +313,7 @@ internal fun buildManifestGradlePlan(
         testDependencies = testDeps,
         compilerPlugin = compilerPlugin,
         proguardFiles = m.android.proguardFiles,
+        signing = m.android.signing,
         defaultFlavor = defaultFlavorName,
         flavors = resolvedFlavors,
     )
@@ -545,6 +555,24 @@ internal fun detectManifestGradleConflicts(
     }
     if (snapshot.symbolFontsKeepSet && plan.symbolKeep.isNotEmpty()) {
         conflicts += ManifestGradleConflict("symbols.keep", "symbols.keep", "symbolFonts.keep")
+    }
+    if (plan.flavors.isNotEmpty()) {
+        for (flavorName in snapshot.productFlavorsDeclared.sorted()) {
+            conflicts +=
+                ManifestGradleConflict(
+                    setting = "productFlavor '$flavorName'",
+                    manifestKey = "flavors",
+                    gradleDslPath = "android.productFlavors",
+                )
+        }
+        if (snapshot.flavorDimensionsDeclared.isNotEmpty()) {
+            conflicts +=
+                ManifestGradleConflict(
+                    setting = "flavorDimensions",
+                    manifestKey = "flavors",
+                    gradleDslPath = "android.flavorDimensions",
+                )
+        }
     }
 
     for (dep in plan.implementationDependencies) {

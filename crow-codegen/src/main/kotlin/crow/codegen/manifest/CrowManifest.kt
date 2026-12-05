@@ -305,6 +305,13 @@ public data class CrowManifest(
     public val defaultFlavor: String? = null,
     public val config: Map<String, ConfigValue> = emptyMap(),
     public val flavors: Map<String, FlavorConfig> = emptyMap(),
+    /**
+     * Lockfile identity carried by a flavor-resolved manifest: the [manifestHash] of the raw,
+     * unexpanded manifest it was resolved from. `crow.lock` keys on it, so CLI version overrides,
+     * `${env:...}` values (secrets), and switching flavors never invalidate the lockfile or leak
+     * expanded values into it. `null` for manifests loaded straight from disk.
+     */
+    public val lockIdentity: String? = null,
 ) {
     /** Convenience alias for [AppMetadata.name]. */
     public val name: String
@@ -336,14 +343,21 @@ public data class CrowManifest(
         get() = android.versionName.ifBlank { version }
 
     /**
-     * Resolves the effective flavor, applies CLI/Gradle version overrides, and expands `${env:...}`
-     * references across all string and typed config values (`docs/proposal/FLAVORS.md` §3–§5).
+     * Resolves the effective flavor, applies CLI/Gradle version overrides, widens mixed `Int`/`Long`
+     * config keys consistently across all flavors, and lazily expands `${env:...}` references for
+     * the active flavor (`docs/proposal/FLAVORS.md` §3–§5).
+     *
+     * Release-signing `${env:...}` references (`android.signing.*` and `signingEnvPrefix`) are
+     * expanded only when [includeReleaseSigning] is `true`, so debug builds, `crow lint`, LSP, and
+     * Gradle sync never fail due to unset release signing secrets.
      */
     public fun resolveFlavor(
         flavorName: String? = null,
         versionCodeOverride: Int? = null,
         versionNameOverride: String? = null,
         envLookup: (String) -> String? = System::getenv,
+        includeReleaseSigning: Boolean = false,
+        expandConfig: Boolean = true,
     ): ResolvedFlavorManifest {
         if (versionCodeOverride != null && versionCodeOverride <= 0) {
             throw ManifestValidationException(
@@ -382,6 +396,28 @@ public data class CrowManifest(
         val mergedAppId =
             flavor?.applicationId?.let(::exp)
                 ?: (baseAppId + (flavor?.applicationIdSuffix?.let(::exp) ?: ""))
+        if (!ManifestValidator.PACKAGE_REGEX.matches(mergedAppId)) {
+            throw ManifestValidationException(
+                errors =
+                    listOf(
+                        "Resolved applicationId '$mergedAppId' must be a valid reverse-DNS Android application ID (e.g. com.example.app)"
+                    ),
+                issues =
+                    listOf(
+                        ManifestValidationIssue(
+                            path =
+                                if (activeFlavorName.isNotEmpty()) {
+                                    listOf("flavors", activeFlavorName, "applicationId")
+                                } else {
+                                    listOf("android", "applicationId")
+                                },
+                            code = "invalid_regex",
+                            message =
+                                "Resolved applicationId '$mergedAppId' must be a valid reverse-DNS Android application ID (e.g. com.example.app)",
+                        )
+                    ),
+            )
+        }
         val baseVerName = exp(resolvedVersionName)
         val mergedVerName =
             versionNameOverride?.takeIf { it.isNotBlank() }
@@ -389,14 +425,19 @@ public data class CrowManifest(
         val mergedVerCode = versionCodeOverride ?: android.versionCode
 
         val fa = flavor?.android
+        val rawSigning = fa?.signing ?: android.signing
         val mergedSigning =
-            (fa?.signing ?: android.signing)?.let { s ->
-                s.copy(
-                    storeFile = exp(s.storeFile),
-                    keyAlias = exp(s.keyAlias),
-                    storePasswordEnv = expOpt(s.storePasswordEnv),
-                    keyPasswordEnv = expOpt(s.keyPasswordEnv),
-                )
+            if (includeReleaseSigning) {
+                rawSigning?.let { s ->
+                    s.copy(
+                        storeFile = exp(s.storeFile),
+                        keyAlias = exp(s.keyAlias),
+                        storePasswordEnv = expOpt(s.storePasswordEnv),
+                        keyPasswordEnv = expOpt(s.keyPasswordEnv),
+                    )
+                }
+            } else {
+                rawSigning
             }
         val mergedAndroid =
             android.copy(
@@ -419,14 +460,36 @@ public data class CrowManifest(
         val mergedDeps = LinkedHashMap(dependencies).apply {
             flavor?.dependencies?.let(::putAll)
         }
+        // Widen any key declared as Long in base or ANY flavor to Long across ALL flavors so
+        // shared Kotlin sources referencing `CrowConfig.<KEY>` compile identically everywhere.
+        val widenedLongKeys = HashSet<String>()
+        for ((k, v) in config) {
+            if (v is ConfigValue.LongValue) widenedLongKeys += k
+        }
+        for (f in flavors.values) {
+            for ((k, v) in f.config) {
+                if (v is ConfigValue.LongValue) widenedLongKeys += k
+            }
+        }
+        fun resolveConfigValue(key: String, value: ConfigValue): ConfigValue =
+            when (value) {
+                is ConfigValue.StringValue ->
+                    if (expandConfig) ConfigValue.StringValue(exp(value.value)) else value
+                is ConfigValue.IntValue ->
+                    if (key in widenedLongKeys) {
+                        ConfigValue.LongValue(value.value.toLong())
+                    } else {
+                        value
+                    }
+                else -> value
+            }
+
         val mergedConfig = LinkedHashMap<String, ConfigValue>()
         for ((k, v) in config) {
-            mergedConfig[k] =
-                if (v is ConfigValue.StringValue) ConfigValue.StringValue(exp(v.value)) else v
+            mergedConfig[k] = resolveConfigValue(k, v)
         }
         flavor?.config?.forEach { (k, v) ->
-            mergedConfig[k] =
-                if (v is ConfigValue.StringValue) ConfigValue.StringValue(exp(v.value)) else v
+            mergedConfig[k] = resolveConfigValue(k, v)
         }
 
         val mergedManifest =
@@ -435,7 +498,11 @@ public data class CrowManifest(
                 android = mergedAndroid,
                 dependencies = mergedDeps,
                 config = mergedConfig,
+                lockIdentity = manifestHash(),
             )
+
+        val resolvedSigningEnvPrefix =
+            if (includeReleaseSigning) fa?.signingEnvPrefix?.let(::exp) else fa?.signingEnvPrefix
 
         return ResolvedFlavorManifest(
             manifest = mergedManifest,
@@ -444,7 +511,7 @@ public data class CrowManifest(
             versionName = mergedVerName,
             versionCode = mergedVerCode,
             config = mergedConfig,
-            signingEnvPrefix = fa?.signingEnvPrefix?.let(::exp),
+            signingEnvPrefix = resolvedSigningEnvPrefix,
         )
     }
 
@@ -615,6 +682,7 @@ public data class CrowManifest(
      * `"$schema"` so schema URL changes never invalidate `crow.lock` (`BUILD.md §3.2`).
      */
     public fun manifestHash(): String {
+        lockIdentity?.let { return it }
         val canonical =
             toCanonicalConfigNode().toCanonicalJson(excludeTopLevelKeys = setOf("\$schema"))
         val digest = MessageDigest.getInstance("SHA-256").digest(canonical.encodeToByteArray())

@@ -23,6 +23,46 @@ public object ManifestEnvExpander {
     public fun containsEnvRef(raw: String): Boolean = raw.contains(PREFIX)
 
     /**
+     * Returns all valid environment variable names referenced by `${env:VAR}` or
+     * `${env:VAR:-default}` tokens in [raw], in encounter order.
+     */
+    public fun referencedVariables(raw: String): Set<String> {
+        if (!containsEnvRef(raw)) return emptySet()
+        val vars = LinkedHashSet<String>()
+        var i = 0
+        val n = raw.length
+        while (i < n) {
+            val start = raw.indexOf(PREFIX, i)
+            if (start < 0) break
+            val bodyStart = start + PREFIX.length
+            val end = raw.indexOf('}', bodyStart)
+            if (end < 0) break
+            val body = raw.substring(bodyStart, end)
+            val sep = body.indexOf(":-")
+            val varName = if (sep >= 0) body.substring(0, sep) else body
+            if (VAR_NAME_REGEX.matches(varName)) {
+                vars += varName
+            }
+            i = end + 1
+        }
+        return vars
+    }
+
+    /**
+     * Validates only the syntax of `${env:...}` references in [raw] (unterminated tokens or
+     * invalid variable names) without resolving values or failing on unset environment variables.
+     *
+     * Used during manifest load, linting, LSP, and Gradle sync so unset secrets in inactive
+     * flavors or release-only signing blocks never break unrelated workflows.
+     */
+    public fun validateSyntax(raw: String): List<EnvExpansionIssue> {
+        if (!containsEnvRef(raw)) return emptyList()
+        val issues = ArrayList<EnvExpansionIssue>()
+        parseAndExpand(raw, envLookup = { "" }, issues = issues, checkMissing = false)
+        return issues
+    }
+
+    /**
      * Validates all `${env:...}` references in [raw] against [envLookup], returning any syntax or
      * missing-variable issues without throwing.
      */
@@ -32,7 +72,7 @@ public object ManifestEnvExpander {
     ): List<EnvExpansionIssue> {
         if (!containsEnvRef(raw)) return emptyList()
         val issues = ArrayList<EnvExpansionIssue>()
-        parseAndExpand(raw, envLookup, issues)
+        parseAndExpand(raw, envLookup, issues, checkMissing = true)
         return issues
     }
 
@@ -79,6 +119,7 @@ public object ManifestEnvExpander {
         raw: String,
         envLookup: (String) -> String?,
         issues: MutableList<EnvExpansionIssue>,
+        checkMissing: Boolean = true,
     ): String {
         val sb = StringBuilder(raw.length)
         var i = 0
@@ -123,6 +164,8 @@ public object ManifestEnvExpander {
                             "Invalid environment variable name '$varName' in '\${env:$body}' (expected [A-Za-z_][A-Za-z0-9_]*)",
                         variableName = varName.ifEmpty { null },
                     )
+                sb.append(raw, start, end + 1)
+            } else if (!checkMissing) {
                 sb.append(raw, start, end + 1)
             } else {
                 val resolved = envLookup(varName)

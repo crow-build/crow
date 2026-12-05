@@ -444,6 +444,25 @@ public class CrowLspServer(
     private fun analyzeManifestDiagnostics(
         doc: OpenDocument,
         targetFile: File,
+    ): List<CompileDiagnostic> =
+        try {
+            analyzeManifestDiagnosticsInner(doc, targetFile)
+        } catch (e: Exception) {
+            listOf(
+                CompileDiagnostic(
+                    severity = "error",
+                    file = targetFile.canonicalPath,
+                    line = 1,
+                    column = 1,
+                    message = e.message ?: "Internal manifest analysis error",
+                    code = "manifest_internal",
+                )
+            )
+        }
+
+    private fun analyzeManifestDiagnosticsInner(
+        doc: OpenDocument,
+        targetFile: File,
     ): List<CompileDiagnostic> {
         val format =
             if (targetFile.name == ManifestLoader.TOML_FILENAME) ManifestFormat.Toml
@@ -623,8 +642,8 @@ public class CrowLspServer(
                 }
             }
             if (manifest != null) {
-                runCatching {
-                    val resolvedFlavor = manifest.resolveFlavor()
+                try {
+                    val resolvedFlavor = manifest.resolveFlavor(includeReleaseSigning = false)
                     val cfgPkg =
                         resolvedFlavor.manifest.packageName.ifBlank { resolvedFlavor.applicationId }
                     val cfgOut =
@@ -632,6 +651,35 @@ public class CrowLspServer(
                     cfgOut.parentFile.mkdirs()
                     cfgOut.writeText(CrowConfigGenerator.generate(resolvedFlavor, isDebug = true))
                     generated.add(cfgOut)
+                } catch (e: ManifestValidationException) {
+                    val mFile = ManifestLoader.findManifestFile(projectRoot)
+                    if (mFile != null) {
+                        val issues =
+                            if (e.issues.isNotEmpty()) e.issues
+                            else
+                                e.errors.map {
+                                    crow.codegen.manifest.ManifestValidationIssue(
+                                        path = emptyList(),
+                                        code = "manifest_invalid",
+                                        message = it,
+                                    )
+                                }
+                        for (issue in issues) {
+                            routeErrors +=
+                                CompileDiagnostic(
+                                    severity = "error",
+                                    file = targetFile?.canonicalPath ?: mFile.canonicalPath,
+                                    line = 1,
+                                    column = 1,
+                                    message =
+                                        if (issue.pathString.isEmpty()) issue.message
+                                        else "${issue.pathString}: ${issue.message}",
+                                    code = issue.code,
+                                )
+                        }
+                    }
+                } catch (_: Exception) {
+                    // Best-effort CrowConfig generation; fall through to K2 analysis.
                 }
                 val appSources = compileSources.map { f ->
                     val origPath = overlayPathMap[f.canonicalPath] ?: f.canonicalPath

@@ -142,7 +142,7 @@ class FlavorsAndConfigTest {
     }
 
     @Test
-    fun validatorRejectsInvalidFlavorsConfigConflictsAndUnsetEnvVars() {
+    fun validatorRejectsInvalidFlavorsKeywordsAndSyntaxAndExpandsEnvLazilyPerFlavor() {
         val badManifest =
             """
             {
@@ -151,12 +151,14 @@ class FlavorsAndConfigTest {
               "defaultFlavor": "missing",
               "config": {
                 "APPLICATION_ID": "reserved",
-                "API_KEY": "${'$'}{env:REQUIRED_SECRET}",
+                "class": "kotlin-keyword",
+                "_": "underscore",
+                "BAD_SYNTAX": "${'$'}{env:123INVALID}",
                 "RETRIES": 3
               },
               "flavors": {
                 "BadName": {
-                  "applicationId": "com.example.a",
+                  "applicationId": "not_a_valid_id",
                   "applicationIdSuffix": ".a",
                   "android": {
                     "minSdk": 35,
@@ -166,7 +168,11 @@ class FlavorsAndConfigTest {
                   "config": {
                     "RETRIES": "three"
                   }
-                }
+                },
+                "testCustom": {
+                  "applicationIdSuffix": ".123invalid"
+                },
+                "lint": {}
               }
             }
             """
@@ -183,11 +189,154 @@ class FlavorsAndConfigTest {
         val codes = ex.issues.map { it.code }.toSet()
         assertTrue("unknown_flavor" in codes, ex.errors.toString())
         assertTrue("forbidden" in codes, ex.errors.toString())
-        assertTrue("missing_env_var" in codes, ex.errors.toString())
+        assertTrue("reserved_keyword" in codes, ex.errors.toString())
+        assertTrue("invalid_env_ref" in codes, ex.errors.toString())
         assertTrue("invalid_regex" in codes, ex.errors.toString())
         assertTrue("sdk_order" in codes, ex.errors.toString())
         assertTrue(ManifestValidator.PATH_OUTSIDE_PROJECT_CODE in codes, ex.errors.toString())
         assertTrue("config_type_mismatch" in codes, ex.errors.toString())
+        // Both `class` and `_` must fail with `reserved_keyword`.
+        val keywordPaths = ex.issues.filter { it.code == "reserved_keyword" }.map { it.pathString }.toSet()
+        assertEquals(setOf("config.class", "config._"), keywordPaths)
+    }
+
+    @Test
+    fun lazyEnvValidationIgnoresInactiveFlavorAndReleaseSigningInDebug() {
+        val manifest =
+            ManifestLoader.parseString(
+                """
+                {
+                  "name": "lazy-env",
+                  "package": "com.example.lazy",
+                  "defaultFlavor": "free",
+                  "android": {
+                    "signing": {
+                      "storeFile": "${'$'}{env:BASE_KEYSTORE}",
+                      "keyAlias": "${'$'}{env:BASE_ALIAS}"
+                    }
+                  },
+                  "flavors": {
+                    "free": {
+                      "applicationIdSuffix": ".free",
+                      "config": {
+                        "API_URL": "${'$'}{env:FREE_API_URL:-https://free.example.com}"
+                      }
+                    },
+                    "pro": {
+                      "applicationIdSuffix": ".pro",
+                      "config": {
+                        "API_URL": "${'$'}{env:PRO_SECRET_URL}"
+                      },
+                      "android": {
+                        "signing": {
+                          "storeFile": "${'$'}{env:PRO_KEYSTORE}",
+                          "keyAlias": "${'$'}{env:PRO_ALIAS}"
+                        }
+                      }
+                    }
+                  }
+                }
+                """
+                    .trimIndent(),
+                ManifestFormat.Jsonc,
+                envLookup = { null },
+            )
+
+        // Resolving `free` in debug mode succeeds even though PRO_SECRET_URL and BASE_KEYSTORE are unset!
+        val freeDebug = manifest.resolveFlavor(flavorName = "free", envLookup = { null }, includeReleaseSigning = false)
+        assertEquals("com.example.lazy.free", freeDebug.applicationId)
+        assertEquals(ConfigValue.StringValue("https://free.example.com"), freeDebug.config["API_URL"])
+
+        // Resolving `pro` fails lazily on PRO_SECRET_URL when unset.
+        val proEx =
+            assertFailsWith<ManifestValidationException> {
+                manifest.resolveFlavor(flavorName = "pro", envLookup = { null }, includeReleaseSigning = false)
+            }
+        assertTrue(proEx.issues.any { it.code == "missing_env_var" }, proEx.errors.toString())
+
+        // Resolving `pro` in debug mode succeeds once PRO_SECRET_URL is set, even without PRO_KEYSTORE.
+        val proDebug =
+            manifest.resolveFlavor(
+                flavorName = "pro",
+                envLookup = mapOf("PRO_SECRET_URL" to "https://pro.example.com")::get,
+                includeReleaseSigning = false,
+            )
+        assertEquals(ConfigValue.StringValue("https://pro.example.com"), proDebug.config["API_URL"])
+
+        // Resolving `pro` for release fails when PRO_KEYSTORE is unset, and succeeds when set.
+        val proRelFail =
+            assertFailsWith<ManifestValidationException> {
+                manifest.resolveFlavor(
+                    flavorName = "pro",
+                    envLookup = mapOf("PRO_SECRET_URL" to "https://pro.example.com")::get,
+                    includeReleaseSigning = true,
+                )
+            }
+        assertTrue(proRelFail.issues.any { it.code == "missing_env_var" }, proRelFail.errors.toString())
+
+        val proRelOk =
+            manifest.resolveFlavor(
+                flavorName = "pro",
+                envLookup =
+                    mapOf(
+                        "PRO_SECRET_URL" to "https://pro.example.com",
+                        "PRO_KEYSTORE" to "release-pro.jks",
+                        "PRO_ALIAS" to "pro-key",
+                    )::get,
+                includeReleaseSigning = true,
+            )
+        assertEquals("release-pro.jks", proRelOk.manifest.android.signing?.storeFile)
+        assertEquals("pro-key", proRelOk.manifest.android.signing?.keyAlias)
+    }
+
+    @Test
+    fun mixedIntAndLongConfigWidensToLongAcrossAllFlavorsAndWarnsOnPartialFlavorKey() {
+        val manifest =
+            ManifestLoader.parseString(
+                """
+                {
+                  "name": "widen-test",
+                  "package": "com.example.widen",
+                  "config": {
+                    "QUOTA": 100
+                  },
+                  "flavors": {
+                    "free": {
+                      "config": {
+                        "QUOTA": 500,
+                        "ONLY_IN_FREE": true
+                      }
+                    },
+                    "pro": {
+                      "config": {
+                        "QUOTA": 5000000000
+                      }
+                    }
+                  }
+                }
+                """
+                    .trimIndent(),
+                ManifestFormat.Jsonc,
+            )
+
+        // ManifestValidator emits a WARNING (not error) for ONLY_IN_FREE.
+        val issues = ManifestValidator.validate(manifest)
+        val warnings = issues.filter { it.severity == ManifestIssueSeverity.WARNING }
+        assertEquals(1, warnings.size, issues.toString())
+        assertEquals("partial_flavor_config", warnings.single().code)
+        assertTrue(issues.none { it.severity == ManifestIssueSeverity.ERROR }, issues.toString())
+
+        // Both free and pro emit QUOTA as Long so shared Kotlin compiles identically across flavors!
+        val freeResolved = manifest.resolveFlavor("free")
+        val proResolved = manifest.resolveFlavor("pro")
+        assertEquals(ConfigValue.LongValue(500L), freeResolved.config["QUOTA"])
+        assertEquals(ConfigValue.LongValue(5_000_000_000L), proResolved.config["QUOTA"])
+        assertTrue(
+            "public const val QUOTA: Long = 500L" in CrowConfigGenerator.generate(freeResolved, isDebug = true)
+        )
+        assertTrue(
+            "public const val QUOTA: Long = 5000000000L" in CrowConfigGenerator.generate(proResolved, isDebug = true)
+        )
     }
 
     @Test

@@ -261,7 +261,7 @@
           "anyOf": [
             {
               "additionalProperties": false,
-              "description": "Splash screen appearance (docs/proposal/SPLASH.md §1)",
+              "description": "Splash screen appearance (docs/proposal/SPLASH.md \u00a71)",
               "properties": {
                 "icon": {
                   "anyOf": [
@@ -411,6 +411,47 @@
         ]
       },
       "description": "Typed key-value config entries emitted onto <package>.CrowConfig",
+      "propertyNames": {
+        "not": {
+          "enum": [
+            "APPLICATION_ID",
+            "FLAVOR",
+            "IS_DEBUG",
+            "VERSION_CODE",
+            "VERSION_NAME",
+            "_",
+            "as",
+            "break",
+            "class",
+            "continue",
+            "do",
+            "else",
+            "false",
+            "for",
+            "fun",
+            "if",
+            "in",
+            "interface",
+            "is",
+            "null",
+            "object",
+            "package",
+            "return",
+            "super",
+            "this",
+            "throw",
+            "true",
+            "try",
+            "typealias",
+            "typeof",
+            "val",
+            "var",
+            "when",
+            "while"
+          ]
+        },
+        "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"
+      },
       "type": "object"
     },
     "crow": {
@@ -649,7 +690,7 @@
                   "splash": {
                     "anyOf": [
                       {
-                        "description": "Splash screen appearance (docs/proposal/SPLASH.md §1)",
+                        "description": "Splash screen appearance (docs/proposal/SPLASH.md \u00a71)",
                         "properties": {
                           "icon": {
                             "anyOf": [
@@ -743,6 +784,47 @@
               ]
             },
             "description": "Typed key-value config entries emitted onto <package>.CrowConfig",
+            "propertyNames": {
+              "not": {
+                "enum": [
+                  "APPLICATION_ID",
+                  "FLAVOR",
+                  "IS_DEBUG",
+                  "VERSION_CODE",
+                  "VERSION_NAME",
+                  "_",
+                  "as",
+                  "break",
+                  "class",
+                  "continue",
+                  "do",
+                  "else",
+                  "false",
+                  "for",
+                  "fun",
+                  "if",
+                  "in",
+                  "interface",
+                  "is",
+                  "null",
+                  "object",
+                  "package",
+                  "return",
+                  "super",
+                  "this",
+                  "throw",
+                  "true",
+                  "try",
+                  "typealias",
+                  "typeof",
+                  "val",
+                  "var",
+                  "when",
+                  "while"
+                ]
+              },
+              "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"
+            },
             "type": "object"
           },
           "dependencies": {

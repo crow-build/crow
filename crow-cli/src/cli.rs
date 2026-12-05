@@ -210,6 +210,8 @@ pub enum Command {
     },
     Lint {
         strict: bool,
+        max_lines: Option<i64>,
+        flavor: Option<String>,
         project_dir: String,
         json: bool,
     },
@@ -1192,11 +1194,19 @@ fn build_typed_command(
             project_dir: project_or_dot(),
             json,
         }),
-        "lint" => Ok(Command::Lint {
-            strict: m.bool_flags.remove("strict").unwrap_or(false),
-            project_dir: project_or_dot(),
-            json,
-        }),
+        "lint" => {
+            let max_lines = match m.value_flags.remove("max-lines") {
+                Some(raw) => Some(parse_positive_i32("--max-lines", &raw)?),
+                None => None,
+            };
+            Ok(Command::Lint {
+                strict: m.bool_flags.remove("strict").unwrap_or(false),
+                max_lines,
+                flavor: m.value_flags.remove("flavor"),
+                project_dir: project_or_dot(),
+                json,
+            })
+        }
         "mcp" => {
             let port = match m.value_flags.remove("port") {
                 Some(raw) => parse_port(&raw)?,
@@ -1277,12 +1287,16 @@ fn parse_add_coordinate(
 }
 
 fn parse_version_code(raw: &str) -> Result<i64, CliError> {
-    let v: i64 = raw
-        .parse()
-        .map_err(|_| CliError::usage(format!("Invalid --version-code '{raw}' (expected a positive integer)")))?;
+    parse_positive_i32("--version-code", raw)
+}
+
+fn parse_positive_i32(flag: &str, raw: &str) -> Result<i64, CliError> {
+    let v: i64 = raw.parse().map_err(|_| {
+        CliError::usage(format!("Invalid {flag} '{raw}' (expected a positive integer)"))
+    })?;
     if v <= 0 || v > i64::from(i32::MAX) {
         return Err(CliError::usage(format!(
-            "Invalid --version-code '{raw}' (expected 1..={})",
+            "Invalid {flag} '{raw}' (expected 1..={})",
             i32::MAX
         )));
     }
@@ -1690,15 +1704,29 @@ mod tests {
             cmd(&["lint"]),
             Command::Lint {
                 strict: false,
+                max_lines: None,
+                flavor: None,
                 project_dir: ".".into(),
                 json: false,
             }
         );
 
         assert_eq!(
-            cmd(&["lint", "--strict", "--json", "-C", "/tmp/app"]),
+            cmd(&[
+                "lint",
+                "--strict",
+                "--max-lines",
+                "400",
+                "--flavor",
+                "pro",
+                "--json",
+                "-C",
+                "/tmp/app"
+            ]),
             Command::Lint {
                 strict: true,
+                max_lines: Some(400),
+                flavor: Some("pro".into()),
                 project_dir: "/tmp/app".into(),
                 json: true,
             }

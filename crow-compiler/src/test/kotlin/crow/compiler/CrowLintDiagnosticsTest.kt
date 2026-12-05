@@ -51,6 +51,15 @@ class CrowLintDiagnosticsTest {
                             listOf("a", "b").forEach { _ ->
                                 sideEffect("${'$'}count")
                             }
+                            repeat(count) { i ->
+                                Leaf("${'$'}i")
+                            }
+                            items.value.map { item ->
+                                Leaf(item)
+                            }
+                            items.value.onEach { item ->
+                                Leaf(item)
+                            }
                         }
 
                         @Ui fun GoodLoops(items: Signal<List<String>>) {
@@ -61,6 +70,10 @@ class CrowLintDiagnosticsTest {
                                 Leaf("${'$'}item:${'$'}count")
                                 if (count > 0) Leaf(item)
                             }
+                            // Derived/live prop transformations: fine.
+                            val labels by { items.value.map { it.uppercase() } }
+                            Leaf(labels.joinToString())
+                            Leaf(items.value.map { it.lowercase() }.joinToString())
                             // Explicit untrack snapshot: fine.
                             for (item in untrack { items.value }) {
                                 Leaf(item)
@@ -86,7 +99,7 @@ class CrowLintDiagnosticsTest {
             )
         assertTrue(result.ok, "CR3001 must be a warning, not an error:\n${result.messages}")
         assertEquals(
-            listOf("CR3001", "CR3001", "CR3001", "CR3001", "CR3001"),
+            List(8) { "CR3001" },
             warningCodes(result),
             result.messages,
         )
@@ -247,6 +260,12 @@ class CrowLintDiagnosticsTest {
                             Leaf("${'$'}g")
                         }
 
+                        @Preview
+                        @Ui fun PreviewScreen() {
+                            val g = createGraph<MyGraph>()
+                            Leaf("${'$'}g")
+                        }
+
                         @Suppress("CR3004")
                         @Ui fun SuppressedScreen() {
                             val g = createGraph<MyGraph>()
@@ -271,11 +290,16 @@ class CrowLintDiagnosticsTest {
                         """
                         class FakeHandler {
                             fun postDelayed(delayMs: Long, block: () -> Unit): () -> Unit = {}
+                            fun removeAll() {}
                         }
                         class EventBus {
                             fun addListener(l: () -> Unit) {}
+                            fun removeListener(l: () -> Unit) {}
                             fun addOnScrollListener(l: () -> Unit) {}
                             fun subscribe(l: () -> Unit) {}
+                        }
+                        class UnrelatedResource {
+                            fun close() {}
                         }
                         """
                             .trimIndent(),
@@ -295,16 +319,36 @@ class CrowLintDiagnosticsTest {
                             Leaf("bad")
                         }
 
-                        @Ui fun GoodOwnedTimer(@Once handler: FakeHandler) {
-                            val cancel = handler.postDelayed(500L) {}
-                            onCleanup { cancel() }
-                            Leaf("good")
+                        @Ui fun BadUnrelatedCleanupAndScope(
+                            @Once handler: FakeHandler,
+                            @Once bus: EventBus,
+                            @Once other: UnrelatedResource,
+                        ) {
+                            // Unrelated onCleanup and currentCoroutineScope must NOT silence CR3005.
+                            val scope = currentCoroutineScope()
+                            onCleanup { other.close() }
+                            handler.postDelayed(100L) { scope.hashCode() }
+                            bus.addListener {}
+                            Leaf("still-bad")
                         }
 
-                        @Ui fun GoodCoroutineScope(@Once handler: FakeHandler) {
-                            val scope = currentCoroutineScope()
-                            handler.postDelayed(100L) { scope.hashCode() }
-                            Leaf("good-scope")
+                        @Ui fun GoodOwnedByHandle(@Once handler: FakeHandler) {
+                            val cancel = handler.postDelayed(500L) {}
+                            onCleanup { cancel() }
+                            Leaf("good-handle")
+                        }
+
+                        @Ui fun GoodOwnedByReceiver(@Once handler: FakeHandler) {
+                            handler.postDelayed(500L) {}
+                            onCleanup { handler.removeAll() }
+                            Leaf("good-receiver")
+                        }
+
+                        @Ui fun GoodOwnedByCallback(@Once bus: EventBus) {
+                            val cb = {}
+                            bus.addListener(cb)
+                            onCleanup { bus.removeListener(cb) }
+                            Leaf("good-callback")
                         }
 
                         fun plainFunction(handler: FakeHandler, bus: EventBus) {
@@ -323,9 +367,41 @@ class CrowLintDiagnosticsTest {
             )
         assertTrue(result.ok, "CR3005 must be a warning, not an error:\n${result.messages}")
         assertEquals(
-            listOf("CR3005", "CR3005", "CR3005", "CR3005"),
+            List(6) { "CR3005" },
             warningCodes(result),
             result.messages,
         )
+    }
+
+    @Test
+    fun fileLevelSuppressSilencesCr300xAcrossFile() {
+        val result =
+            TestCompiler.compile(
+                "diag-cr300x-file-suppress",
+                mapOf(
+                    "Prelude.kt" to prelude,
+                    "App.kt" to
+                        """
+                        @file:Suppress("CR3001", "CR3004")
+
+                        import crow.inject.AppGraph
+                        import crow.inject.createGraph
+                        import crow.runtime.*
+                        import crow.signals.*
+
+                        @AppGraph interface FileGraph
+
+                        @Ui fun SuppressedFile(items: Signal<List<String>>) {
+                            val g = createGraph<FileGraph>()
+                            for (item in items.value) {
+                                Leaf("${'$'}item:${'$'}g")
+                            }
+                        }
+                        """
+                            .trimIndent(),
+                ),
+            )
+        assertTrue(result.ok, result.messages)
+        assertEquals(emptyList(), warningCodes(result), result.messages)
     }
 }

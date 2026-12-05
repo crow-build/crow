@@ -203,4 +203,73 @@ class CrowLinterTest {
             )
         assertEquals(emptyList(), result.findings)
     }
+
+    @Test
+    fun handlesBacktickImportsFourQuoteRawStringsNestedTemplatesAndSymlinks() {
+        val sources =
+            listOf(
+                LintSource(
+                    path = "src/main/kotlin/com/example/app/threads/BacktickScreen.kt",
+                    text =
+                        """
+                        package com.example.app.threads
+                        import com.example.app.chat.`internal`.SecretHelper
+                        import okhttp3.OkHttpClient
+
+                        val raw = ${"\"\"\""}ends with quote${"\"\"\"\""}
+                        val template = "outer ${'$'}{foo("inner")} still string"
+                        @Ui fun BacktickScreen() {}
+                        """
+                            .trimIndent(),
+                ),
+                LintSource(
+                    path = "src/main/kotlin/com/example/app/data/StringsOnlyRepo.kt",
+                    text =
+                        """
+                        package com.example.app.data
+                        import okhttp3.OkHttpClient
+
+                        val raw = ${"\"\"\""}ends with four quotes${"\"\"\"\""}
+                        val fakeUi = "nested ${'$'}{bar("quote")} @Ui not an annotation"
+                        class StringsOnlyRepo
+                        """
+                            .trimIndent(),
+                ),
+            )
+        val result = CrowLinter.lint(sources, LintOptions(rootPackage = "com.example.app"))
+        val rulesByFile = result.findings.groupBy({ it.file }, { it.rule })
+        // BacktickScreen.kt: CL1001 (backtick `internal`) + CL1002 (real @Ui after 4-quote raw string).
+        assertEquals(
+            listOf(CrowLinter.RULE_FEATURE_BOUNDARY, CrowLinter.RULE_UI_BACKEND_SEPARATION),
+            rulesByFile["src/main/kotlin/com/example/app/threads/BacktickScreen.kt"],
+            result.findings.toString(),
+        )
+        // StringsOnlyRepo.kt: "@Ui" inside template string must NOT trigger CL1002.
+        assertEquals(
+            null,
+            rulesByFile["src/main/kotlin/com/example/app/data/StringsOnlyRepo.kt"],
+            result.findings.toString(),
+        )
+
+        // Verify symlink outside project root is skipped without following.
+        val tempRoot = java.nio.file.Files.createTempDirectory("crow-linter-symlink").toFile()
+        val outside = java.nio.file.Files.createTempDirectory("crow-linter-outside").toFile()
+        try {
+            val outsideKt = java.io.File(outside, "Leak.kt").apply {
+                writeText("package com.example.app.data\nimport android.content.Context\nclass Leak\n")
+            }
+            val srcDir = java.io.File(tempRoot, "src/main/kotlin").apply { mkdirs() }
+            java.io.File(srcDir, "Clean.kt").writeText("package com.example.app.data\nclass Clean\n")
+            java.nio.file.Files.createSymbolicLink(
+                java.io.File(srcDir, "LinkedLeak.kt").toPath(),
+                outsideKt.toPath(),
+            )
+            val dirResult = CrowLinter.lintDirectories(tempRoot, listOf(srcDir))
+            assertEquals(1, dirResult.filesScanned)
+            assertEquals(emptyList(), dirResult.findings)
+        } finally {
+            tempRoot.deleteRecursively()
+            outside.deleteRecursively()
+        }
+    }
 }

@@ -80,6 +80,9 @@ class FlavorBuildParityTest {
                           "applicationIdSuffix": ".pro",
                           "versionNameSuffix": "-pro",
                           "label": "Parity Pro",
+                          "dependencies": {
+                            "crow-color": "bom"
+                          },
                           "config": {
                             "API_URL": "https://pro.example.com",
                             "IS_PRO": true
@@ -134,7 +137,22 @@ class FlavorBuildParityTest {
                 writeText(
                     """
                     package com.example.flavorparity
-                    fun flavorGreeting(): String = "Hello Pro"
+                    import crow.color.OklabColor
+                    fun flavorGreeting(): String = "Hello Pro ${'$'}{OklabColor(0.6f, 0.1f, 0.2f).l}"
+                    """
+                        .trimIndent()
+                )
+            }
+
+            // Main launcher icon (must still be detected when src/pro/res exists without its own icon).
+            File(appDir, "src/main/res/mipmap-anydpi-v26/ic_launcher.xml").apply {
+                parentFile.mkdirs()
+                writeText(
+                    """
+                    <adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
+                        <background android:drawable="@android:color/black"/>
+                        <foreground android:drawable="@android:color/white"/>
+                    </adaptive-icon>
                     """
                         .trimIndent()
                 )

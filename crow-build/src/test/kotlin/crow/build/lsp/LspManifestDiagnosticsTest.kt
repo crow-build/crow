@@ -193,6 +193,25 @@ class LspManifestDiagnosticsTest {
                 )
             )
             reqs.write(
+                frame(
+                    ConfigNode.ObjectNode(
+                        linkedMapOf(
+                            "jsonrpc" to ConfigNode.StringNode("2.0"),
+                            "method" to ConfigNode.StringNode("textDocument/didClose"),
+                            "params" to
+                                ConfigNode.ObjectNode(
+                                    linkedMapOf(
+                                        "textDocument" to
+                                            ConfigNode.ObjectNode(
+                                                linkedMapOf("uri" to ConfigNode.StringNode(uri))
+                                            )
+                                    )
+                                ),
+                        )
+                    ).toCanonicalJson()
+                )
+            )
+            reqs.write(
                 frame("""{"jsonrpc":"2.0","id":2,"method":"shutdown"}""")
             )
             reqs.write(
@@ -211,7 +230,7 @@ class LspManifestDiagnosticsTest {
                     (it.entries["method"] as? ConfigNode.StringNode)?.value ==
                         "textDocument/publishDiagnostics"
                 }
-            assertEquals(3, diagNotifs.size, messages.toString())
+            assertEquals(4, diagNotifs.size, messages.toString())
 
             // 1. didOpen: sdk_order, unknown_flavor, invalid_regex on BadFlavor
             val firstDiags =
@@ -243,6 +262,13 @@ class LspManifestDiagnosticsTest {
                 "manifest_syntax",
                 (thirdDiags.single().entries["code"] as ConfigNode.StringNode).value,
             )
+
+            // 4. didClose: diagnostics cleared!
+            val fourthDiags =
+                ((diagNotifs[3].entries["params"] as ConfigNode.ObjectNode).entries["diagnostics"]
+                        as ConfigNode.ArrayNode)
+                    .elements
+            assertEquals(emptyList(), fourthDiags)
         } finally {
             ws.deleteRecursively()
         }

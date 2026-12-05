@@ -516,7 +516,19 @@ public object CrowManifestSchema {
                         .matches(
                             CrowConfigGenerator.CONFIG_KEY_REGEX,
                             "Config key must be a valid Kotlin identifier ([A-Za-z_][A-Za-z0-9_]*)",
-                        ),
+                        )
+                        .refine(
+                            "forbidden",
+                            "Config key is reserved by CrowConfig (${CrowConfigGenerator.BUILTIN_KEYS.sorted().joinToString()})",
+                        ) {
+                            it !in CrowConfigGenerator.BUILTIN_KEYS
+                        }
+                        .refine(
+                            "reserved_keyword",
+                            "Config key is a reserved Kotlin keyword and cannot be used as a CrowConfig property name",
+                        ) {
+                            it !in CrowConfigGenerator.KOTLIN_HARD_KEYWORDS
+                        },
             )
             .describe("Typed key-value config entries emitted onto <package>.CrowConfig")
 
@@ -1452,6 +1464,25 @@ public object CrowManifestSchema {
                     "description" to
                         ConfigNode.StringNode(
                             "Typed key-value config entries emitted onto <package>.CrowConfig"
+                        ),
+                    "propertyNames" to
+                        ConfigNode.ObjectNode(
+                            linkedMapOf(
+                                "not" to
+                                    ConfigNode.ObjectNode(
+                                        linkedMapOf(
+                                            "enum" to
+                                                ConfigNode.ArrayNode(
+                                                    CrowConfigGenerator.RESERVED_KEYS.sorted()
+                                                        .map(ConfigNode::StringNode)
+                                                )
+                                        )
+                                    ),
+                                "pattern" to
+                                    ConfigNode.StringNode(
+                                        CrowConfigGenerator.CONFIG_KEY_REGEX.pattern
+                                    ),
+                            )
                         ),
                     "type" to ConfigNode.StringNode("object"),
                 )

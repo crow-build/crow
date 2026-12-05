@@ -491,11 +491,29 @@ const FORMAT_FLAGS: &[FlagSpec] = &[FlagSpec::bool_flag(
     "Check formatting without modifying files (exits 1 if changes needed)",
 )];
 
-const LINT_FLAGS: &[FlagSpec] = &[FlagSpec::bool_flag(
-    "strict",
-    None,
-    "Treat warnings (CL1004, CR3001-CR3005) as errors",
-)];
+const LINT_FLAGS: &[FlagSpec] = &[
+    FlagSpec::bool_flag(
+        "strict",
+        None,
+        "Treat warnings (CL1004, CR3001-CR3005, and compiler warnings) as errors",
+    ),
+    FlagSpec::value_flag(
+        "max-lines",
+        None,
+        "<n>",
+        &[],
+        None,
+        "Line-count threshold for CL1004 file-size warning (default: 600)",
+    ),
+    FlagSpec::value_flag(
+        "flavor",
+        None,
+        "<name>",
+        &[],
+        None,
+        "Product flavor defined under 'flavors' in crow.jsonc",
+    ),
+];
 
 const SCHEMA_FLAGS: &[FlagSpec] = &[FlagSpec::value_flag(
     "out",

@@ -1,13 +1,20 @@
 package crow.app.gradle
 
 import crow.codegen.app.CrowConfigGenerator
+import crow.codegen.manifest.AndroidSigningConfig
 import crow.codegen.manifest.ConfigValue
 import crow.codegen.manifest.ManifestLoader
 import java.io.File
 import java.nio.file.Files
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
+import org.gradle.api.GradleException
+import org.gradle.api.internal.project.ProjectInternal
+import org.gradle.testfixtures.ProjectBuilder
 
 class CrowFlavorsGradleConfigTest {
 
@@ -131,6 +138,199 @@ class CrowFlavorsGradleConfigTest {
             assertEquals("prokey", res.keyAlias)
             assertEquals("storepass", res.storePassword)
             assertEquals("keypass", res.keyPassword)
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun manifestSigningFallsBackKeyPasswordToStorePasswordAndPerFlavorErrorNamesPrefix() {
+        val dir = Files.createTempDirectory("crow-flavor-sign-manifest-").toFile()
+        try {
+            val signing =
+                AndroidSigningConfig(
+                    storeFile = "keys/pro.jks",
+                    keyAlias = "pro-upload",
+                    storePasswordEnv = "PRO_STORE_PW",
+                    keyPasswordEnv = null,
+                )
+            val configured =
+                resolveReleaseSigning(
+                    projectPath = ":app (flavor 'pro')",
+                    projectDir = dir,
+                    envLookup = mapOf("PRO_STORE_PW" to "s3cr3t")::get,
+                    propertiesText = null,
+                    envPrefix = "CROW_RELEASE_PRO",
+                    propertiesFileName = "keystore.pro.properties",
+                    manifestSigning = signing,
+                )
+            assertTrue(configured is ReleaseSigningResolution.Configured, configured.toString())
+            assertEquals("s3cr3t", configured.storePassword)
+            assertEquals("s3cr3t", configured.keyPassword)
+
+            val missing =
+                resolveReleaseSigning(
+                    projectPath = ":app (flavor 'pro')",
+                    projectDir = dir,
+                    envLookup = { null },
+                    propertiesText = null,
+                    envPrefix = "CROW_RELEASE_PRO",
+                    propertiesFileName = "keystore.pro.properties",
+                )
+            assertTrue(missing is ReleaseSigningResolution.Missing, missing.toString())
+            assertTrue("CROW_RELEASE_PRO_STORE_FILE" in missing.errorMessage, missing.errorMessage)
+            assertTrue("keystore.pro.properties" in missing.errorMessage, missing.errorMessage)
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun detectsProductFlavorsAndFlavorDimensionsConflictWithBuildGradleKts() {
+        val dir = Files.createTempDirectory("crow-flavor-conflict-").toFile()
+        try {
+            val manifestFile =
+                File(dir, "crow.jsonc").apply {
+                    writeText(
+                        """
+                        {
+                          "name": "conflict-app",
+                          "package": "com.example.conflict",
+                          "flavors": {
+                            "free": { "applicationIdSuffix": ".free" }
+                          }
+                        }
+                        """
+                            .trimIndent()
+                    )
+                }
+            val loaded = ManifestLoader.loadFile(manifestFile)
+            val plan = buildManifestGradlePlan(loaded = loaded, hasSiblingProject = { false })
+            val conflicts =
+                detectManifestGradleConflicts(
+                    plan = plan,
+                    snapshot =
+                        GradleBuildScriptSnapshot(
+                            productFlavorsDeclared = setOf("free"),
+                            flavorDimensionsDeclared = setOf("tier"),
+                        ),
+                )
+            val msg = formatManifestGradleConflicts("crow.jsonc", "build.gradle.kts", conflicts)
+            assertTrue("productFlavor 'free'" in msg, msg)
+            assertTrue("flavorDimensions" in msg, msg)
+            assertTrue("crow.jsonc" in msg && "build.gradle.kts" in msg, msg)
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun lazyConfigExpansionDefersInactiveFlavorEnvVarsAndPerFlavorSigningIsIndependent() {
+        val dir = Files.createTempDirectory("crow-gradle-lazy-env-").toFile()
+        try {
+            val proKeystore = File(dir, "pro.keystore").apply { writeText("dummy") }
+            File(dir, "keystore.pro.properties")
+                .writeText(
+                    """
+                    storeFile=${proKeystore.name}
+                    storePassword=pro-pass
+                    keyAlias=pro-alias
+                    keyPassword=pro-key-pass
+                    """
+                        .trimIndent()
+                )
+            File(dir, "src/main/res/mipmap-anydpi-v26/ic_launcher.xml").apply {
+                parentFile.mkdirs()
+                writeText("<adaptive-icon/>")
+            }
+            File(dir, "src/pro/res/values/strings.xml").apply {
+                parentFile.mkdirs()
+                writeText("<resources><string name=\"t\">Pro</string></resources>")
+            }
+            File(dir, "src/main/kotlin/com/example/lazyenv/App.kt").apply {
+                parentFile.mkdirs()
+                writeText(
+                    """
+                    package com.example.lazyenv
+                    import crow.runtime.CrowApp
+                    import crow.runtime.Ui
+                    @CrowApp @Ui fun App() {}
+                    """
+                        .trimIndent()
+                )
+            }
+            File(dir, "crow.jsonc")
+                .writeText(
+                    """
+                    {
+                      "name": "lazy-env-app",
+                      "package": "com.example.lazyenv",
+                      "defaultFlavor": "free",
+                      "flavors": {
+                        "free": {
+                          "applicationIdSuffix": ".free",
+                          "config": { "MODE": "free" }
+                        },
+                        "pro": {
+                          "applicationIdSuffix": ".pro",
+                          "android": { "signingEnvPrefix": "CROW_RELEASE_PRO" },
+                          "config": { "SECRET": "${'$'}{env:UNSET_PRO_ONLY_SECRET_12345}" }
+                        }
+                      }
+                    }
+                    """
+                        .trimIndent()
+                )
+            val project = ProjectBuilder.builder().withProjectDir(dir).withName("lazy-env-app").build()
+            project.plugins.apply(CrowAppPlugin::class.java)
+            // Configuration MUST succeed even though UNSET_PRO_ONLY_SECRET_12345 is not set!
+            (project as ProjectInternal).evaluate()
+
+            // Free variant CrowConfig task executes cleanly without the pro-only secret.
+            val freeConfigTask =
+                project.tasks
+                    .named("generateCrowConfigFreeDebug", GenerateCrowConfigKotlin::class.java)
+                    .get()
+            freeConfigTask.generate()
+            val freeKt =
+                File(freeConfigTask.outputDir.get().asFile, "com/example/lazyenv/CrowConfig.kt")
+                    .readText()
+            assertTrue("""public const val MODE: String = "free"""" in freeKt, freeKt)
+
+            // Pro variant CrowConfig task fails lazily with a clear error naming the unset env var.
+            val proConfigTask =
+                project.tasks
+                    .named("generateCrowConfigProDebug", GenerateCrowConfigKotlin::class.java)
+                    .get()
+            val err = assertFailsWith<GradleException> { proConfigTask.generate() }
+            assertTrue("UNSET_PRO_ONLY_SECRET_12345" in err.message.orEmpty(), err.message)
+
+            // Per-flavor release signing task for `pro` succeeds even though base signing is unset!
+            val proVerify =
+                project.tasks
+                    .named("verifyCrowProReleaseSigning", VerifyCrowReleaseSigningTask::class.java)
+                    .get()
+            proVerify.verify()
+            val baseVerify =
+                project.tasks
+                    .named(VERIFY_RELEASE_SIGNING_TASK_NAME, VerifyCrowReleaseSigningTask::class.java)
+                    .get()
+            assertFailsWith<GradleException> { baseVerify.verify() }
+
+            val assembleProRelease = project.tasks.findByName("assembleProRelease")
+            assertNotNull(assembleProRelease)
+            val proDeps = assembleProRelease.taskDependencies.getDependencies(assembleProRelease)
+            assertTrue(proVerify in proDeps, "assembleProRelease must depend on verifyCrowProReleaseSigning")
+            assertFalse(baseVerify in proDeps, "assembleProRelease must NOT depend on base verifyCrowReleaseSigning")
+
+            // Fallback resDir detects ic_launcher from src/main/res even when src/pro/res exists.
+            val proManifestTask =
+                project.tasks
+                    .named("generateCrowAppProDebugManifest", GenerateCrowAppManifest::class.java)
+                    .get()
+            proManifestTask.generate()
+            val manifestXml = proManifestTask.outputFile.get().asFile.readText()
+            assertTrue("android:icon=\"@mipmap/ic_launcher\"" in manifestXml, manifestXml)
         } finally {
             dir.deleteRecursively()
         }

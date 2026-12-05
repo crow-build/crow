@@ -393,7 +393,8 @@ where
                 .opt_str_field("flavor", flavor.as_deref())
                 .opt_str_field("versionName", version_name.as_deref())
                 .opt_str_field("out", out_path.as_deref())
-                .bool_field("json", json);
+                .bool_field("json", json)
+                .field("env", build_client_env_node());
             if let Some(vc) = version_code {
                 b = b.int_field("versionCode", vc);
             }
@@ -430,7 +431,8 @@ where
                 .str_field("device", selected_device)
                 .opt_str_field("flavor", flavor.as_deref())
                 .opt_str_field("versionName", version_name.as_deref())
-                .bool_field("json", json);
+                .bool_field("json", json)
+                .field("env", build_client_env_node());
             if let Some(vc) = version_code {
                 b = b.int_field("versionCode", vc);
             }
@@ -489,7 +491,8 @@ where
                 .str_field("device", selected_device)
                 .opt_str_field("flavor", flavor.as_deref())
                 .opt_str_field("versionName", version_name.as_deref())
-                .bool_field("json", json);
+                .bool_field("json", json)
+                .field("env", build_client_env_node());
             if let Some(vc) = version_code {
                 b = b.int_field("versionCode", vc);
             }
@@ -590,16 +593,25 @@ where
         }
         Command::Lint {
             strict,
+            max_lines,
+            flavor,
             project_dir,
             json,
         } => {
             let resolved_project = resolve_path_str(cwd, &project_dir);
-            let params = JsonObjectBuilder::new()
+            if let Some(code) = check_project_version(&resolved_project, crow_home, caps, err) {
+                return code;
+            }
+            let mut b = JsonObjectBuilder::new()
                 .str_field("projectDir", resolved_project)
                 .bool_field("strict", strict)
+                .opt_str_field("flavor", flavor.as_deref())
                 .bool_field("json", json)
-                .build();
-            route_to_daemon("project/lint", params, json, false, crow_home, cwd, caps, out, err)
+                .field("env", build_client_env_node());
+            if let Some(ml) = max_lines {
+                b = b.int_field("maxLines", ml);
+            }
+            route_to_daemon("project/lint", b.build(), json, false, crow_home, cwd, caps, out, err)
         }
         Command::Mcp {
             project_dir,
@@ -1826,4 +1838,14 @@ fn resolve_path_str(cwd: &Path, raw: &str) -> String {
     resolve_path(cwd, Path::new(raw))
         .to_string_lossy()
         .into_owned()
+}
+
+/// Captures the invoking shell's environment variables so the long-lived daemon expands
+/// `${env:...}` references and resolves release-signing credentials using the caller's environment
+/// rather than the stale environment from when the daemon started.
+fn build_client_env_node() -> JsonValue {
+    let entries: Vec<(String, JsonValue)> = std::env::vars()
+        .map(|(k, v)| (k, JsonValue::String(v)))
+        .collect();
+    JsonValue::Object(entries)
 }

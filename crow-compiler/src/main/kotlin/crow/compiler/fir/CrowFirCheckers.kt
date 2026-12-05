@@ -213,8 +213,8 @@ object CrowErrorMessages : BaseDiagnosticRendererFactory() {
             )
             map.put(
                 CrowErrors.CR3005_UNOWNED_SIDE_EFFECT_IN_UI,
-                "[CR3005] ''{0}'' is registered in @Ui without ''onCleanup'' or ''currentCoroutineScope()'', so it can outlive the component and leak. " +
-                    "Cancel or unregister it in ''onCleanup '{' ... '}''' or use ''currentCoroutineScope()''.",
+                "[CR3005] ''{0}'' is registered in @Ui without a matching ''onCleanup'' that cancels or unregisters it, so it can outlive the component and leak. " +
+                    "Cancel or unregister it in ''onCleanup '{' ... '}''' (referencing its handle, receiver, or callback).",
                 CommonRenderers.STRING,
             )
         }
@@ -254,6 +254,7 @@ internal object CrowIds {
     val Ui = ClassId(runtime, Name.identifier("Ui"))
     val Once = ClassId(runtime, Name.identifier("Once"))
     val Props = ClassId(runtime, Name.identifier("Props"))
+    val Preview = ClassId(runtime, Name.identifier("Preview"))
     val Inject = ClassId(FqName("crow.inject"), Name.identifier("Inject"))
     val reactiveTypes =
         setOf(
@@ -291,6 +292,9 @@ internal object CrowIds {
 
     val signalWriteMethods =
         setOf("set", "update", "updateInt", "updateLong", "updateFloat", "updateDouble", "updateBoolean")
+
+    val loopCallNames =
+        setOf("forEach", "forEachIndexed", "repeat", "map", "mapIndexed", "onEach", "onEachIndexed")
 
     val contextLookupFunctions: Set<CallableId> =
         setOf(
@@ -875,6 +879,14 @@ private fun CheckerContext.isOwnerPreservingLambda(
                 val param = el.resolvedArgumentMapping?.entries?.firstOrNull { (k, _) -> matches(k) }?.value
                 if (param != null) {
                     val paramType = param.returnTypeRef.coneType.fullyExpandedType()
+                    // A lambda returning a `@Props` carrier (e.g. `Modifier`) passed to a `@Ui`
+                    // function (such as `BalloonBase(transition = { ... Modifier... })`) runs
+                    // synchronously during `@Ui` mount with an active UI owner.
+                    if (callee.hasAnnotation(CrowIds.Ui, session)) {
+                        val returnType =
+                            paramType.typeArguments.lastOrNull()?.type?.fullyExpandedType()
+                        if (isPropsCarrier(returnType?.toRegularClassSymbol(session))) return true
+                    }
                     // Check receiver type of a DSL lambda (first type argument when @ExtensionFunctionType)
                     val isExtFn = paramType.customAnnotations.any {
                         it.annotationTypeRef.coneType.classId == StandardClassIds.Annotations.ExtensionFunctionType
@@ -920,8 +932,8 @@ private fun CheckerContext.isInsideNonUiCallbackInUi(): Boolean {
     return false
 }
 
-/** CR3001: Reactive read inside a Kotlin `for` loop or `.forEach` inside `@Ui`. */
-object ReactiveReadInLoopChecker : FirPropertyAccessExpressionChecker(MppCheckerKind.Common) {
+/** CR3001: Reactive read inside a Kotlin `for` loop, `repeat`, `.forEach`, `.map`, or `.onEach` inside `@Ui`. */
+internal object ReactiveReadInLoopChecker : FirPropertyAccessExpressionChecker(MppCheckerKind.Common) {
     context(context: CheckerContext, reporter: DiagnosticReporter)
     override fun check(expression: FirPropertyAccessExpression) {
         if (context.isSuppressed("CR3001")) return
@@ -964,12 +976,13 @@ object ReactiveReadInLoopChecker : FirPropertyAccessExpressionChecker(MppChecker
                 }
                 is FirFunctionCall -> {
                     val calleeName = el.calleeReference.toResolvedCallableSymbol()?.callableId?.callableName?.asString()
-                    if (calleeName == "forEach" || calleeName == "forEachIndexed") {
-                        val isReceiver =
+                    if (calleeName in CrowIds.loopCallNames) {
+                        val isReceiverOrRepeatCount =
                             el.explicitReceiver === child ||
                                 el.extensionReceiver === child ||
-                                el.dispatchReceiver === child
-                        if (isReceiver || !inWhenCondition) {
+                                el.dispatchReceiver === child ||
+                                (calleeName == "repeat" && child !is FirAnonymousFunctionExpression)
+                        if (isReceiverOrRepeatCount || !inWhenCondition) {
                             reporter.reportOn(
                                 expression.source,
                                 CrowErrors.CR3001_REACTIVE_READ_IN_LOOP,
@@ -997,7 +1010,7 @@ object ReactiveReadInLoopChecker : FirPropertyAccessExpressionChecker(MppChecker
 }
 
 /** CR3002 (calls): Context lookup functions called inside an event/callback handler in `@Ui`. */
-object ContextLookupCallChecker : FirFunctionCallChecker(MppCheckerKind.Common) {
+internal object ContextLookupCallChecker : FirFunctionCallChecker(MppCheckerKind.Common) {
     context(context: CheckerContext, reporter: DiagnosticReporter)
     override fun check(expression: FirFunctionCall) {
         if (context.isSuppressed("CR3002")) return
@@ -1014,7 +1027,7 @@ object ContextLookupCallChecker : FirFunctionCallChecker(MppCheckerKind.Common) 
 }
 
 /** CR3002 (properties): `Local*.current` (`Context.current`) read inside an event handler in `@Ui`. */
-object ContextLookupPropertyChecker : FirPropertyAccessExpressionChecker(MppCheckerKind.Common) {
+internal object ContextLookupPropertyChecker : FirPropertyAccessExpressionChecker(MppCheckerKind.Common) {
     context(context: CheckerContext, reporter: DiagnosticReporter)
     override fun check(expression: FirPropertyAccessExpression) {
         if (context.isSuppressed("CR3002")) return
@@ -1039,7 +1052,7 @@ object ContextLookupPropertyChecker : FirPropertyAccessExpressionChecker(MppChec
 }
 
 /** CR3003 (assignments): Signal write (`x = ...`, `sig.value = ...`) inside a reactive derivation. */
-object WriteInDerivedChecker : FirVariableAssignmentChecker(MppCheckerKind.Common) {
+internal object WriteInDerivedChecker : FirVariableAssignmentChecker(MppCheckerKind.Common) {
     context(context: CheckerContext, reporter: DiagnosticReporter)
     override fun check(expression: FirVariableAssignment) {
         if (context.isSuppressed("CR3003")) return
@@ -1061,7 +1074,7 @@ object WriteInDerivedChecker : FirVariableAssignmentChecker(MppCheckerKind.Commo
 }
 
 /** CR3003 (calls): `sig.update { ... }` / `sig.set(...)` inside a reactive derivation. */
-object SignalWriteCallInDerivedChecker : FirFunctionCallChecker(MppCheckerKind.Common) {
+internal object SignalWriteCallInDerivedChecker : FirFunctionCallChecker(MppCheckerKind.Common) {
     context(context: CheckerContext, reporter: DiagnosticReporter)
     override fun check(expression: FirFunctionCall) {
         if (context.isSuppressed("CR3003")) return
@@ -1079,46 +1092,122 @@ object SignalWriteCallInDerivedChecker : FirFunctionCallChecker(MppCheckerKind.C
     }
 }
 
-/** CR3004: Calling `createGraph(...)` inside a `@Ui` function. */
-object CreateGraphInUiChecker : FirFunctionCallChecker(MppCheckerKind.Common) {
+/** CR3004: Calling `createGraph(...)` inside a non-`@Preview` `@Ui` function. */
+internal object CreateGraphInUiChecker : FirFunctionCallChecker(MppCheckerKind.Common) {
     context(context: CheckerContext, reporter: DiagnosticReporter)
     override fun check(expression: FirFunctionCall) {
         if (context.isSuppressed("CR3004")) return
         val callee = expression.calleeReference.toResolvedCallableSymbol() ?: return
         if (callee.callableId != CrowIds.createGraph) return
         if (!context.isInsideUiScope()) return
+        // Previews intentionally spin up a self-contained graph per preview render.
+        if (
+            context.containingElements.any { el ->
+                el is FirFunction && el.hasAnnotation(CrowIds.Preview, context.session)
+            }
+        ) {
+            return
+        }
         reporter.reportOn(expression.source, CrowErrors.CR3004_CREATE_GRAPH_IN_UI, "createGraph()")
     }
 }
 
-private fun FirFunction.hasCleanupOrCoroutineScope(): Boolean {
-    val body = this.body ?: return false
-    var found = false
+private fun CheckerContext.registrationOwnershipSymbols(
+    call: FirFunctionCall
+): Set<FirCallableSymbol<*>> {
+    val symbols = HashSet<FirCallableSymbol<*>>()
+    // 1. Explicit receiver variable (e.g. `handler.postDelayed(...)` -> `handler`).
+    fun addPropertySymbol(expr: FirExpression?) {
+        val unwrapped = expr?.let(::unwrapArgument) ?: return
+        if (unwrapped is FirPropertyAccessExpression) {
+            unwrapped.calleeReference.toResolvedCallableSymbol()?.let(symbols::add)
+        }
+    }
+    addPropertySymbol(call.explicitReceiver)
+    addPropertySymbol(call.dispatchReceiver)
+    addPropertySymbol(call.extensionReceiver)
+
+    // 2. Callback / token arguments passed into the registration (e.g. `runnable`, `listener`).
+    for (arg in call.argumentList.arguments) {
+        addPropertySymbol(arg)
+    }
+
+    // 3. Result variable assigned from the registration (e.g. `val handle = bus.addListener(...)`).
+    var child: FirElement = call
+    for (i in containingElements.indices.reversed()) {
+        val el = containingElements[i]
+        if (el === call) continue
+        when (el) {
+            is FirProperty -> {
+                if (el.initializer === child || el.initializer?.let(::unwrapArgument) === child) {
+                    symbols += el.symbol
+                }
+                break
+            }
+            is FirVariableAssignment -> {
+                if (el.rValue === child || unwrapArgument(el.rValue) === child) {
+                    (el.lValue as? FirPropertyAccessExpression)
+                        ?.calleeReference
+                        ?.toResolvedCallableSymbol()
+                        ?.let(symbols::add)
+                }
+                break
+            }
+            is FirWrappedArgumentExpression -> child = el
+            else -> break
+        }
+    }
+    return symbols
+}
+
+private fun FirFunction.symbolsReferencedInOnCleanup(): Set<FirCallableSymbol<*>> {
+    val body = this.body ?: return emptySet()
+    val localFunctions = HashMap<FirCallableSymbol<*>, FirFunction>()
     body.accept(
         object : FirVisitorVoid() {
             override fun visitElement(element: FirElement) {
-                if (found) return
-                if (element is FirFunctionCall) {
-                    val name =
-                        element.calleeReference
-                            .toResolvedCallableSymbol()
-                            ?.callableId
-                            ?.callableName
-                            ?.asString()
-                    if (name == "onCleanup" || name == "currentCoroutineScope") {
-                        found = true
-                        return
-                    }
+                if (element is FirFunction && element !is FirAnonymousFunction) {
+                    localFunctions[element.symbol] = element
                 }
                 element.acceptChildren(this)
             }
         }
     )
-    return found
+
+    val referenced = HashSet<FirCallableSymbol<*>>()
+    val visitedHelpers = HashSet<FirCallableSymbol<*>>()
+    var cleanupDepth = 0
+    body.accept(
+        object : FirVisitorVoid() {
+            override fun visitElement(element: FirElement) {
+                if (element is FirFunctionCall) {
+                    val callee = element.calleeReference.toResolvedCallableSymbol()
+                    val name = callee?.callableId?.callableName?.asString()
+                    if (name == "onCleanup") {
+                        cleanupDepth++
+                        element.acceptChildren(this)
+                        cleanupDepth--
+                        return
+                    }
+                    if (cleanupDepth > 0 && callee != null) {
+                        val helper = localFunctions[callee]
+                        if (helper != null && visitedHelpers.add(callee)) {
+                            helper.body?.accept(this)
+                        }
+                    }
+                }
+                if (cleanupDepth > 0 && element is FirPropertyAccessExpression) {
+                    element.calleeReference.toResolvedCallableSymbol()?.let(referenced::add)
+                }
+                element.acceptChildren(this)
+            }
+        }
+    )
+    return referenced
 }
 
 /** CR3005: Unowned `postDelayed(...)` or listener/subscription registration in `@Ui`. */
-object UnownedSideEffectInUiChecker : FirFunctionCallChecker(MppCheckerKind.Common) {
+internal object UnownedSideEffectInUiChecker : FirFunctionCallChecker(MppCheckerKind.Common) {
     context(context: CheckerContext, reporter: DiagnosticReporter)
     override fun check(expression: FirFunctionCall) {
         if (context.isSuppressed("CR3005")) return
@@ -1138,7 +1227,11 @@ object UnownedSideEffectInUiChecker : FirFunctionCallChecker(MppCheckerKind.Comm
         }
 
         val uiRoot = context.enclosingUiRootFunction() ?: return
-        if (uiRoot.hasCleanupOrCoroutineScope()) return
+        val candidateSymbols = context.registrationOwnershipSymbols(expression)
+        if (candidateSymbols.isNotEmpty()) {
+            val cleanedUpSymbols = uiRoot.symbolsReferencedInOnCleanup()
+            if (candidateSymbols.any { it in cleanedUpSymbols }) return
+        }
         reporter.reportOn(
             expression.source,
             CrowErrors.CR3005_UNOWNED_SIDE_EFFECT_IN_UI,

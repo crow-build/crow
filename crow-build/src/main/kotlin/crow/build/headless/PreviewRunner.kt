@@ -568,7 +568,9 @@ public class PreviewRunner(private val k2Compiler: K2BuildCompiler = K2BuildComp
         genDir: File,
     ): List<File> {
         val generated = ArrayList<File>()
-        runCatching {
+        // Not wrapped in runCatching: a missing `${env:...}` for the active flavor must surface
+        // as a manifest error instead of silently dropping CrowConfig from the compile.
+        run {
             val resolvedFlavor = manifest.resolveFlavor()
             val cfgPkg = resolvedFlavor.manifest.packageName.ifBlank { resolvedFlavor.applicationId }
             val cfgOut = File(genDir, "config/${cfgPkg.replace('.', '/')}/CrowConfig.kt")

@@ -574,7 +574,7 @@ public class CrowMcpServer(
             "crow_diagnostics" -> {
                 val res = buildPipeline.checkDiagnostics(projectDir = projectDir)
                 val lintFindings =
-                    runCatching {
+                    try {
                         val manifest = ManifestLoader.load(projectDir).manifest
                         val canonicalDir = projectDir.canonicalFile
                         val lintSources =
@@ -590,8 +590,18 @@ public class CrowMcpServer(
                                 LintOptions(rootPackage = manifest.packageName),
                             )
                             .findings
+                    } catch (e: Exception) {
+                        listOf(
+                            crow.codegen.lint.LintFinding(
+                                rule = "CL0000",
+                                severity = LintSeverity.ERROR,
+                                file = ManifestLoader.findManifestFile(projectDir)?.name ?: "crow.jsonc",
+                                line = 1,
+                                column = 1,
+                                message = "Crow linter failed: ${e.message ?: e::class.simpleName}",
+                            )
+                        )
                     }
-                        .getOrDefault(emptyList())
                 val lintNode =
                     ConfigNode.ArrayNode(
                         lintFindings.map { f ->

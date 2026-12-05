@@ -9,23 +9,34 @@ import java.nio.file.Files
 import java.nio.file.LinkOption
 import java.nio.file.Path
 
+/** Severity of a [ManifestValidationIssue]. */
+public enum class ManifestIssueSeverity {
+    /** Hard validation failure that prevents loading or building the manifest. */
+    ERROR,
+
+    /** Advisory warning (for example, a config key defined in only a subset of flavors). */
+    WARNING,
+}
+
 /**
- * A single semantic validation failure reported by [ManifestValidator].
+ * A single semantic validation failure or warning reported by [ManifestValidator].
  *
  * @property path Field/element path from the manifest root (for example `["android", "minSdk"]` or
  *   `["targets", "[1]"]`).
  * @property code Stable machine-readable error code matching Crow's schema conventions
  *   (`"required"`, `"invalid_regex"`, `"out_of_range"`, `"too_small"`, `"duplicate"`,
- *   `"sdk_order"`).
+ *   `"sdk_order"`, `"reserved_keyword"`, `"partial_flavor_config"`).
  * @property message Human-readable error message.
  * @property span Source location inside `crow.jsonc` / `crow.toml` when validated alongside a raw
  *   AST.
+ * @property severity [ManifestIssueSeverity.ERROR] or [ManifestIssueSeverity.WARNING].
  */
 public data class ManifestValidationIssue(
     public val path: List<String>,
     public val code: String,
     public val message: String,
     public val span: SourceSpan? = null,
+    public val severity: ManifestIssueSeverity = ManifestIssueSeverity.ERROR,
 ) {
     /** Dot/bracket formatted key path (for example `"android.permissions[0]"`). */
     public val pathString: String
@@ -56,12 +67,13 @@ public data class ManifestValidationIssue(
  */
 public object ManifestValidator {
     private val NAME_REGEX = Regex("""^[A-Za-z][A-Za-z0-9_.-]*$""")
-    private val PACKAGE_REGEX = Regex("""^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)+$""")
+    internal val PACKAGE_REGEX = Regex("""^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)+$""")
     private val COORD_KEY_REGEX = Regex("""^[A-Za-z0-9_.-]+(:[A-Za-z0-9_.-]+)?$""")
     /** Valid product flavor name (`^[a-z][a-zA-Z0-9]*$`). */
     public val FLAVOR_NAME_REGEX: Regex = Regex("""^[a-z][a-zA-Z0-9]*$""")
     private val ENV_PREFIX_REGEX = Regex("""^[A-Za-z_][A-Za-z0-9_]*$""")
-    private val RESERVED_FLAVOR_NAMES = setOf("main", "debug", "release", "test", "androidTest", "crow")
+    private val RESERVED_FLAVOR_NAMES =
+        setOf("main", "debug", "release", "test", "androidTest", "crow", "lint", "testFixtures")
     private const val MAX_SYMLINK_HOPS: Int = 40
 
     /**
@@ -93,18 +105,27 @@ public object ManifestValidator {
     ): List<ManifestValidationIssue> {
         val issues = ArrayList<ManifestValidationIssue>()
 
-        fun add(path: List<String>, code: String, message: String) {
+        fun add(
+            path: List<String>,
+            code: String,
+            message: String,
+            severity: ManifestIssueSeverity = ManifestIssueSeverity.ERROR,
+        ) {
             issues +=
                 ManifestValidationIssue(
                     path = path,
                     code = code,
                     message = message,
                     span = rawAst?.let { resolveSpan(it, path) },
+                    severity = severity,
                 )
         }
 
+        // Validate `${env:...}` syntax eagerly at manifest load; missing env variables are
+        // checked lazily in `CrowManifest.resolveFlavor(...)` for only the active flavor so
+        // unset secrets in unrelated flavors or release-only signing never break debug/lint/LSP.
         fun checkEnvRefs(path: List<String>, raw: String) {
-            for (envIssue in ManifestEnvExpander.validate(raw, envLookup)) {
+            for (envIssue in ManifestEnvExpander.validateSyntax(raw)) {
                 add(path, envIssue.code, envIssue.message)
             }
         }
@@ -406,11 +427,17 @@ public object ManifestValidator {
                         "invalid_regex",
                         "Config key '$key' must be a valid Kotlin identifier ([A-Za-z_][A-Za-z0-9_]*)",
                     )
-                } else if (key in CrowConfigGenerator.RESERVED_KEYS) {
+                } else if (key in CrowConfigGenerator.BUILTIN_KEYS) {
                     add(
                         entryPath,
                         "forbidden",
-                        "Config key '$key' is reserved by CrowConfig (${CrowConfigGenerator.RESERVED_KEYS.sorted().joinToString()})",
+                        "Config key '$key' is reserved by CrowConfig (${CrowConfigGenerator.BUILTIN_KEYS.sorted().joinToString()})",
+                    )
+                } else if (key in CrowConfigGenerator.KOTLIN_HARD_KEYWORDS) {
+                    add(
+                        entryPath,
+                        "reserved_keyword",
+                        "Config key '$key' is a reserved Kotlin keyword and cannot be used as a CrowConfig property name",
                     )
                 }
                 if (value is ConfigValue.StringValue) {
@@ -454,6 +481,8 @@ public object ManifestValidator {
         }
 
         // flavors
+        val flavorConfigSamples = LinkedHashMap<String, Pair<String, ConfigValue>>()
+        val baseAppId = manifest.resolvedApplicationId
         for ((flavorName, flavor) in manifest.flavors) {
             val fPath = listOf("flavors", flavorName)
             if (!FLAVOR_NAME_REGEX.matches(flavorName)) {
@@ -462,11 +491,11 @@ public object ManifestValidator {
                     "invalid_regex",
                     "Flavor name '$flavorName' must start with a lowercase letter and contain only ASCII letters and digits ([a-z][a-zA-Z0-9]*)",
                 )
-            } else if (flavorName in RESERVED_FLAVOR_NAMES) {
+            } else if (flavorName in RESERVED_FLAVOR_NAMES || flavorName.startsWith("test")) {
                 add(
                     fPath,
                     "forbidden",
-                    "Flavor name '$flavorName' is reserved (${RESERVED_FLAVOR_NAMES.sorted().joinToString()})",
+                    "Flavor name '$flavorName' is reserved by Crow/AGP (reserved: ${RESERVED_FLAVOR_NAMES.sorted().joinToString()}, or starting with 'test')",
                 )
             }
             if (flavor.applicationId != null && flavor.applicationIdSuffix != null) {
@@ -479,10 +508,33 @@ public object ManifestValidator {
             flavor.applicationId?.let { appId ->
                 checkNonBlank(fPath + "applicationId", appId)
                 checkEnvRefs(fPath + "applicationId", appId)
+                if (appId.isNotBlank() && !ManifestEnvExpander.containsEnvRef(appId)) {
+                    checkRegex(
+                        fPath + "applicationId",
+                        appId,
+                        PACKAGE_REGEX,
+                        "Must be a reverse-DNS Android application ID (e.g. com.example.app)",
+                    )
+                }
             }
             flavor.applicationIdSuffix?.let { suffix ->
                 checkNonBlank(fPath + "applicationIdSuffix", suffix)
                 checkEnvRefs(fPath + "applicationIdSuffix", suffix)
+                if (
+                    suffix.isNotBlank() &&
+                        !ManifestEnvExpander.containsEnvRef(suffix) &&
+                        !ManifestEnvExpander.containsEnvRef(baseAppId) &&
+                        baseAppId.isNotBlank()
+                ) {
+                    val merged = baseAppId + suffix
+                    if (!PACKAGE_REGEX.matches(merged)) {
+                        add(
+                            fPath + "applicationIdSuffix",
+                            "invalid_regex",
+                            "Merged applicationId '$merged' is not a valid reverse-DNS Android application ID",
+                        )
+                    }
+                }
             }
             flavor.versionNameSuffix?.let { suffix ->
                 checkNonBlank(fPath + "versionNameSuffix", suffix)
@@ -582,6 +634,39 @@ public object ManifestValidator {
                 ::checkNonBlankList,
             )
             validateConfigMap(fPath + "config", flavor.config, baseTypes = manifest.config)
+            for ((k, v) in flavor.config) {
+                if (k !in manifest.config) {
+                    val prev = flavorConfigSamples[k]
+                    if (prev == null) {
+                        flavorConfigSamples[k] = flavorName to v
+                    } else if (!configTypesCompatible(prev.second, v)) {
+                        add(
+                            fPath + listOf("config", k),
+                            "config_type_mismatch",
+                            "Flavor config key '$k' has type '${v.kind}', which conflicts with flavor '${prev.first}' type '${prev.second.kind}'",
+                        )
+                    }
+                }
+            }
+        }
+
+        // Warn when a config key is declared in only a subset of flavors (not in base config and
+        // not in every declared flavor), because shared sources referencing `CrowConfig.<KEY>`
+        // would fail to compile on flavors that omit it.
+        if (manifest.flavors.size > 1) {
+            for ((key, sample) in flavorConfigSamples) {
+                val missingIn = manifest.flavors.keys.filter { key !in manifest.flavors.getValue(it).config }
+                if (missingIn.isNotEmpty()) {
+                    add(
+                        path = listOf("flavors", sample.first, "config", key),
+                        code = "partial_flavor_config",
+                        message =
+                            "Config key '$key' is not in base 'config' and is missing from flavor(s) ${missingIn.sorted().joinToString()}. " +
+                                "Add a default in top-level 'config' or define it in every flavor so shared code compiles across all flavors.",
+                        severity = ManifestIssueSeverity.WARNING,
+                    )
+                }
+            }
         }
 
         return issues
@@ -605,10 +690,11 @@ public object ManifestValidator {
         envLookup: (String) -> String? = System::getenv,
     ): CrowManifest {
         val issues = validate(manifest, rawAst, projectDir, envLookup)
-        if (issues.isNotEmpty()) {
+        val errors = issues.filter { it.severity == ManifestIssueSeverity.ERROR }
+        if (errors.isNotEmpty()) {
             throw ManifestValidationException(
-                errors = issues.map(ManifestValidationIssue::format),
-                issues = issues,
+                errors = errors.map(ManifestValidationIssue::format),
+                issues = errors,
             )
         }
         return manifest
