@@ -1,5 +1,7 @@
 package crow.markdown.parser
 
+import java.util.Locale
+
 internal object HtmlEntities {
     private val NAMED: Map<String, String> =
         mapOf(
@@ -156,7 +158,11 @@ internal object HtmlEntities {
         return sb.toString()
     }
 
-    /** Normalizes a CommonMark link reference label: trim, collapse whitespace, lowercase. */
+    /**
+     * Normalizes a CommonMark link reference label: strip leading/trailing whitespace, collapse
+     * internal whitespace runs to a single space, and apply Unicode case folding (e.g. `ẞ`/`ß` ->
+     * `ss`, Greek final sigma `ς` -> `σ`).
+     */
     fun normalizeReferenceLabel(label: String): String {
         val sb = StringBuilder(label.length)
         var inSpace = true
@@ -167,14 +173,26 @@ internal object HtmlEntities {
                     inSpace = true
                 }
             } else {
-                sb.append(ch.lowercaseChar())
+                sb.append(ch)
                 inSpace = false
             }
         }
         if (sb.isNotEmpty() && sb[sb.length - 1] == ' ') {
             sb.setLength(sb.length - 1)
         }
-        return sb.toString()
+        if (sb.isEmpty()) return ""
+        val collapsed = sb.toString()
+        // Fast path for pure ASCII labels
+        var allAscii = true
+        for (i in collapsed.indices) {
+            if (collapsed[i].code >= 128) {
+                allAscii = false
+                break
+            }
+        }
+        if (allAscii) return collapsed.lowercase(Locale.ROOT)
+        // Full Unicode case fold: lowercase -> uppercase -> lowercase folds ẞ/ß -> ss and ς -> σ.
+        return collapsed.lowercase(Locale.ROOT).uppercase(Locale.ROOT).lowercase(Locale.ROOT)
     }
 
     private fun Char.isHexDigit(): Boolean =

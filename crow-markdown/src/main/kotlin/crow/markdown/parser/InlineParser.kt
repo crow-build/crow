@@ -764,9 +764,8 @@ internal class InlineParser(
                 children = listOf(MarkdownInline.Text(content)),
             ) to (close + 1)
         }
-        // Email autolink
-        val at = content.indexOf('@')
-        if (at > 0 && at < content.lastIndex && '.' in content.substring(at + 1) && content.count { it == '@' } == 1) {
+        // Email autolink (CommonMark §6.5 HTML5 non-normative regex)
+        if ('@' in content && EMAIL_AUTOLINK_REGEX.matches(content)) {
             return MarkdownInline.Link(
                 destination = "mailto:$content",
                 title = null,
@@ -889,7 +888,7 @@ internal class InlineParser(
     private fun parseInlineLinkDestinationAndTitle(input: String, start: Int): ParsedLinkTarget? {
         var i = start
         val n = input.length
-        while (i < n && input[i].isWhitespace()) i++
+        while (i < n && isAsciiWhitespace(input[i])) i++
         if (i >= n) return null
         if (input[i] == ')') return ParsedLinkTarget("", null, i + 1)
 
@@ -912,7 +911,7 @@ internal class InlineParser(
                     i += 2
                     continue
                 }
-                if (c.isWhitespace() || c.code < 0x20) break
+                if (c.code <= 0x20 || c.code == 0x7F) break
                 if (c == '(') {
                     parens++
                 } else if (c == ')') {
@@ -925,7 +924,7 @@ internal class InlineParser(
         }
 
         val afterDest = i
-        while (i < n && input[i].isWhitespace()) i++
+        while (i < n && isAsciiWhitespace(input[i])) i++
         if (i < n && input[i] == ')') {
             return ParsedLinkTarget(dest, null, i + 1)
         }
@@ -946,10 +945,13 @@ internal class InlineParser(
         if (i >= n || input[i] != closeQuote) return null
         val title = HtmlEntities.unescapeString(input.substring(tStart, i))
         i++
-        while (i < n && input[i].isWhitespace()) i++
+        while (i < n && isAsciiWhitespace(input[i])) i++
         if (i >= n || input[i] != ')') return null
         return ParsedLinkTarget(dest, title, i + 1)
     }
+
+    private fun isAsciiWhitespace(c: Char): Boolean =
+        c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\u000C'
 
     private fun findRefLabelClose(input: String, start: Int): Int {
         var i = start
@@ -970,8 +972,20 @@ internal class InlineParser(
     companion object {
         private const val MAX_INLINE_DEPTH: Int = 64
 
+        /** CommonMark §6.5 email autolink grammar. */
+        private val EMAIL_AUTOLINK_REGEX =
+            Regex(
+                "^[a-zA-Z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?(?:\\.[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?)*$"
+            )
+
+        /** CommonMark §2.1 Unicode whitespace: category Zs (including NBSP U+00A0) or ASCII tab/LF/FF/CR. */
         internal fun isUnicodeWhitespaceCodePoint(cp: Int): Boolean =
-            cp == ' '.code || cp == '\t'.code || cp == '\n'.code || cp == '\r'.code || Character.isWhitespace(cp)
+            cp == ' '.code ||
+                cp == '\t'.code ||
+                cp == '\n'.code ||
+                cp == '\r'.code ||
+                cp == '\u000C'.code ||
+                Character.getType(cp) == Character.SPACE_SEPARATOR.toInt()
 
         internal fun isUnicodePunctuationCodePoint(cp: Int): Boolean {
             if (cp < 128 && HtmlEntities.isAsciiPunctuation(cp.toChar())) return true

@@ -65,13 +65,7 @@ class CommonMarkSpecTest {
             )
 
         /** CommonMark 0.31.2 known one-shot failures (example -> one-line reason). */
-        private val COMMONMARK_KNOWN_FAILURES: Map<Int, String> =
-            mapOf(
-                353 to "Emphasis: NBSP (U+00A0) not treated as Unicode whitespace in flanking check",
-                507 to "Links: NBSP (U+00A0) treated as ASCII whitespace between destination and title",
-                540 to "Links: reference label normalization uses lowercaseChar() instead of Unicode case folding (ẞ -> ss)",
-                606 to "Autolinks: backslash accepted inside email autolink local-part",
-            )
+        private val COMMONMARK_KNOWN_FAILURES: Map<Int, String> = emptyMap()
 
         /** CommonMark 0.31.2 known 1-char streaming-only failures (example -> one-line reason). */
         private val COMMONMARK_STREAMING_KNOWN_FAILURES: Map<Int, String> = emptyMap()

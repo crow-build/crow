@@ -1083,7 +1083,7 @@ internal class BlockParser(
                     pos += 2
                     continue
                 }
-                if (c.isWhitespace() || c.code < 0x20) break
+                if (c.code <= 0x20 || c.code == 0x7F) break
                 if (c == '(') parens++
                 else if (c == ')') {
                     if (parens == 0) break
