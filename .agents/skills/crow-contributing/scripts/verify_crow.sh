@@ -63,7 +63,7 @@ case "$MODE" in
       crow-signals|crow-runtime|crow-runtime-test|crow-image|crow-query|crow-state|crow-color|crow-schema|crow-motion|crow-inject|crow-router|crow-compiler|crow-live|crow-build)
         TASK=":${MODULE}:test"
         ;;
-      crow-store|crow-ui|crow-ui-test|crow-live-android|crow-guide|crow-markdown|crow-media|crow-material3|crow-lens|crow-symbols)
+      crow-store|crow-ui|crow-agent-bridge|crow-agent-ui|crow-ui-test|crow-live-android|crow-guide|crow-markdown|crow-media|crow-material3|crow-lens|crow-lens-agent|crow-symbols|crow-system)
         TASK=":${MODULE}:testReleaseUnitTest"
         ;;
       benchmarks:e1)
@@ -98,6 +98,8 @@ case "$MODE" in
       :crow-live:test \
       :crow-build:test \
       :crow-ui:testReleaseUnitTest \
+      :crow-agent-bridge:testReleaseUnitTest \
+      :crow-agent-ui:testReleaseUnitTest \
       :crow-ui-test:testReleaseUnitTest \
       :crow-live-android:testReleaseUnitTest \
       :crow-guide:testReleaseUnitTest \
@@ -105,6 +107,7 @@ case "$MODE" in
       :crow-media:testReleaseUnitTest \
       :crow-material3:testReleaseUnitTest \
       :crow-lens:testReleaseUnitTest \
+      :crow-lens-agent:testReleaseUnitTest \
       :crow-symbols:testReleaseUnitTest \
       :crow-system:testReleaseUnitTest \
       :benchmarks:e1:testGapDebugUnitTest \

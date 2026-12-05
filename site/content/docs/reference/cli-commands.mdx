@@ -319,7 +319,7 @@ crow upgrade [version | project] [options]
 
 - `crow upgrade` installs the newest release: a stable install takes only stable releases, an rc install also takes newer rcs. Neither goes to an older version.
 - `crow upgrade 0.2.0-rc.1` installs that version.
-- `crow upgrade project` sets the project's `"crow"` version to the installed one, with the `kotlin-test` version its compiler needs (and `https://maven.crow.build` in `repositories` for an rc). When `build.gradle.kts` / `settings.gradle.kts` are present, it also bumps pinned `build.crow.app` / `build.crow.routes` plugin versions and adds `https://maven.crow.build` for an rc. Comments and layout stay. A project on a newer Crow than the installed one is never moved back; upgrade `crow` instead.
+- `crow upgrade project` sets the project's `"crow"` version to the installed one, with the `kotlin-test` version its compiler needs (and prepends `https://maven.crow.build` if the manifest overrides `repositories` without it; default manifests include `https://maven.crow.build` automatically). When `build.gradle.kts` / `settings.gradle.kts` are present, it also bumps pinned `build.crow.app` / `build.crow.routes` plugin versions and ensures `maven("https://maven.crow.build")` is configured. Comments and layout stay. A project on a newer Crow than the installed one is never moved back; upgrade `crow` instead.
 
 The archive is checked against the release's `SHA256SUMS.txt`, and the old install is restored if any step fails.
 

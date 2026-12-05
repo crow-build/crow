@@ -223,8 +223,7 @@ internal object ProjectVersion {
         if (
             repos != null &&
                 src[repos.start] == '[' &&
-                !src.substring(repos.start, repos.end).contains("\"$repo\"") &&
-                !src.substring(repos.start, repos.end).contains("\"crow\"")
+                !hasCrowMavenRepo(src.substring(repos.start, repos.end), repo)
         ) {
             val first = skipWhitespaceAndComments(src, repos.start + 1, repos.end - 1)
             val separator = if (first >= repos.end - 1) "" else ", "
@@ -305,11 +304,7 @@ internal object ProjectVersion {
         // manifests omitting `repositories` automatically inherit RepositorySpec.DEFAULTS.
         val repo = ProjectScaffolder.CROW_MAVEN_REPOSITORY
         val reposLine = rootReposLine
-        if (
-            reposLine != null &&
-                !reposLine.second.contains("\"$repo\"") &&
-                !reposLine.second.contains("\"crow\"")
-        ) {
+        if (reposLine != null && !hasCrowMavenRepo(reposLine.second, repo)) {
             val bracket = reposLine.second.indexOf('[')
             if (bracket >= 0) {
                 val rest = reposLine.second.substring(bracket + 1).trimStart()
@@ -401,6 +396,14 @@ internal object ProjectVersion {
         if (edits.isEmpty()) return src to emptyList()
         return applyEdits(src, edits) to
             listOf(ManifestVersionChange("settings.gradle.kts (repositories)", "", repo))
+    }
+
+    private fun hasCrowMavenRepo(snippet: String, repoUrl: String): Boolean {
+        val lower = snippet.lowercase()
+        return lower.contains("\"${repoUrl.lowercase()}\"") ||
+            lower.contains("\"crow\"") ||
+            lower.contains("\"crowmaven\"") ||
+            lower.contains("\"crow-maven\"")
     }
 
     private fun applyEdits(src: String, edits: List<Edit>): String {

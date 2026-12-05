@@ -100,8 +100,8 @@ public data class LensAgentMarkdownStyle(
 )
 
 /**
- * Default Lens styling tokens and body slot hook prepared for Raven R4 (`crow-markdown`)
- * integration without coupling R3 to a markdown parser.
+ * Default Lens styling tokens and `crow-markdown` [MarkdownStyle] adapter for streaming agent
+ * responses (`RAVEN.md` §6.1, slice R4).
  */
 public object LensAgentMarkdownDefaults {
     /** Live color tokens derived from the active [Lens.colors]. Tracked when read in a reactive scope. */

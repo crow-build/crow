@@ -48,10 +48,11 @@ cd ../Crow-<task>
      :crow-query:test :crow-store:testReleaseUnitTest :crow-state:test :crow-color:test \
      :crow-schema:test :crow-inject:test :crow-motion:test :crow-compiler:test \
      :crow-agent:test :crow-live:test :crow-build:test \
-     :crow-ui:testReleaseUnitTest :crow-agent-bridge:testReleaseUnitTest :crow-ui-test:testReleaseUnitTest \
-     :crow-live-android:testReleaseUnitTest :crow-guide:testReleaseUnitTest :crow-markdown:testReleaseUnitTest \
-     :crow-media:testReleaseUnitTest :crow-material3:testReleaseUnitTest \
-     :crow-lens:testReleaseUnitTest :crow-symbols:testReleaseUnitTest :crow-system:testReleaseUnitTest \
+     :crow-ui:testReleaseUnitTest :crow-agent-bridge:testReleaseUnitTest :crow-agent-ui:testReleaseUnitTest \
+     :crow-ui-test:testReleaseUnitTest :crow-live-android:testReleaseUnitTest :crow-guide:testReleaseUnitTest \
+     :crow-markdown:testReleaseUnitTest :crow-media:testReleaseUnitTest :crow-material3:testReleaseUnitTest \
+     :crow-lens:testReleaseUnitTest :crow-lens-agent:testReleaseUnitTest :crow-symbols:testReleaseUnitTest \
+     :crow-system:testReleaseUnitTest \
      :benchmarks:e1:testGapDebugUnitTest \
      checkCorePurity checkCoreIndependence checkDesignSystemHygiene checkApi
    gradle :benchmarks:e1:assembleGapRelease :benchmarks:pokedex-crow:assembleRelease

@@ -246,7 +246,7 @@ internal class InlineParser(
                     }
                 }
 
-                // GFM bare email autolinks (local@domain.tld)
+                // GFM bare email autolinks (user@example.com)
                 options.enableGfm && ch == '@' -> {
                     val emailResult = tryExtractBareEmail(input, i, tokens)
                     if (emailResult != null) {
@@ -822,7 +822,7 @@ internal class InlineParser(
     }
 
     /**
-     * GFM §6.9 bare email autolink (`local@domain.tld`). Peeks back into the preceding [Token.TextBuf]
+     * GFM §6.9 bare email autolink (`user@example.com`). Peeks back into the preceding [Token.TextBuf]
      * for the local-part and scans forward for the domain-part in O(email length).
      */
     private fun tryExtractBareEmail(

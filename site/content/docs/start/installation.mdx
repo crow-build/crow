@@ -63,15 +63,16 @@ Crow supports two build paths from one [`crow.jsonc`](/docs/start/project-layout
   </Tab>
 
   <Tab value="Gradle">
-    Crow publishes libraries and Gradle plugins to Maven Central under group `build.crow`, version `0.1.2`. The Gradle plugin bundles Kotlin `2.5.0` (which matches `crow-compiler`) and targets Android Gradle Plugin `9.5.3`.
+    Crow publishes all libraries and Gradle plugins to Crow's Maven repository (`https://maven.crow.build`, with monthly milestones also mirrored to Maven Central) under group `build.crow`, version `0.1.2`. The Gradle plugin bundles Kotlin `2.5.0` (which matches `crow-compiler`) and targets Android Gradle Plugin `9.5.3`.
 
     ### 1. Configure plugin repositories
 
-    Add Maven Central and Google's Maven repository in `settings.gradle.kts`:
+    Add Crow's Maven repository alongside Google's Maven repository and Maven Central in `settings.gradle.kts`:
 
     ```kts title="settings.gradle.kts"
     pluginManagement {
         repositories {
+            maven("https://maven.crow.build")
             google()
             mavenCentral()
             gradlePluginPortal()
@@ -81,6 +82,7 @@ Crow supports two build paths from one [`crow.jsonc`](/docs/start/project-layout
     dependencyResolutionManagement {
         repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
         repositories {
+            maven("https://maven.crow.build")
             google()
             mavenCentral()
         }

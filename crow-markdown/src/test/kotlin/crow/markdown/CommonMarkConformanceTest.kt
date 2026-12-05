@@ -175,7 +175,7 @@ class CommonMarkConformanceTest {
             """
             Use `` `code` `` and ` a ` and `   `.
             [link](https://example.com/a(b) "t") ![alt *em*](https://img.dev/x.png "cap")
-            <https://auto.dev> <hi@crow.build>
+            <https://auto.dev> <hi@example.com>
             \*literal\* &amp; &#65; &#x42; &#0;
             line1  
             line2\
@@ -191,7 +191,7 @@ class CommonMarkConformanceTest {
         assertEquals("https://example.com/a(b)", links[0].destination)
         assertEquals("t", links[0].title)
         assertEquals("https://auto.dev", links[1].destination)
-        assertEquals("mailto:hi@crow.build", links[2].destination)
+        assertEquals("mailto:hi@example.com", links[2].destination)
 
         val img = para.inlines.filterIsInstance<MarkdownInline.Image>().single()
         assertEquals("https://img.dev/x.png", img.url)
@@ -502,11 +502,11 @@ class CommonMarkConformanceTest {
         assertEquals("visit https://inner.dev today", outerLink.children.toPlainText())
 
         // GFM bare email autolink
-        val emailDoc = MarkdownParser.parse("Email dev@crow.build for help.")
+        val emailDoc = MarkdownParser.parse("Email dev@example.com for help.")
         val emp = assertIs<MarkdownBlock.Paragraph>(emailDoc.blocks[0])
         val mail = emp.inlines.filterIsInstance<MarkdownInline.Link>().single()
-        assertEquals("mailto:dev@crow.build", mail.destination)
-        assertEquals("dev@crow.build", mail.children.toPlainText())
+        assertEquals("mailto:dev@example.com", mail.destination)
+        assertEquals("dev@example.com", mail.children.toPlainText())
     }
 
     @Test
