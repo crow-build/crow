@@ -1753,7 +1753,7 @@ internal class InjectLowering(
             }
     }
 
-    /** A screen graph's [CrowGraph] members: scope, parent, owner, resolve, overrides, close. */
+    /** A screen graph's `CrowGraph` members: scope, parent, owner, resolve, overrides, close. */
     private fun addScreenGraphOverrides(
         cls: IrClass,
         routeKey: BindingKey?,
