@@ -138,6 +138,18 @@ public class CrowDaemonServer(private val config: CrowDaemonConfig = CrowDaemonC
         Tier2HotReloadService().apply { graphCache = resolvedGraphCache }
 
     /** Internal test seams for `live/dev` session tests (null in production). */
+    internal var devRunOnDeviceWithOptionsOverride:
+        ((
+            projectDir: File,
+            release: Boolean,
+            device: String?,
+            flavor: String?,
+            versionCodeOverride: Int?,
+            versionNameOverride: String?,
+            env: Map<String, String>?,
+            emitProgress: (BuildProgressEvent) -> Unit,
+        ) -> ConfigNode.ObjectNode)? =
+        null
     internal var devRunOnDeviceOverride:
         ((
             projectDir: File,
@@ -854,6 +866,7 @@ public class CrowDaemonServer(private val config: CrowDaemonConfig = CrowDaemonC
                             val filter = strParam(params, "filter")
                             val locked = boolParam(params, "locked") ?: false
                             val sdkDir = strParam(params, "androidSdkDir")?.let(::File)
+                            val clientEnv = envParam(params)
                             emitDaemonLog(
                                 "daemon pid=${ProcessHandle.current().pid()} build/test project=${projectDir.absolutePath}" +
                                     (filter?.let { " filter=$it" }.orEmpty())
@@ -868,6 +881,7 @@ public class CrowDaemonServer(private val config: CrowDaemonConfig = CrowDaemonC
                                                 locked = locked,
                                                 androidSdkDir = sdkDir,
                                                 cacheDir = File(config.crowHome, "cache"),
+                                                env = clientEnv,
                                             ),
                                         onProgress = ::emitProgress,
                                     )
@@ -965,6 +979,7 @@ public class CrowDaemonServer(private val config: CrowDaemonConfig = CrowDaemonC
                             val dumpTree = boolParam(params, "dump") ?: false
                             val locked = boolParam(params, "locked") ?: false
                             val sdkDir = strParam(params, "androidSdkDir")?.let(::File)
+                            val clientEnv = envParam(params)
                             emitDaemonLog(
                                 "daemon pid=${ProcessHandle.current().pid()} build/preview project=${projectDir.absolutePath} outDir=${outDir.absolutePath}" +
                                     (filter?.let { " filter=$it" }.orEmpty())
@@ -982,6 +997,7 @@ public class CrowDaemonServer(private val config: CrowDaemonConfig = CrowDaemonC
                                                 locked = locked,
                                                 androidSdkDir = sdkDir,
                                                 cacheDir = File(config.crowHome, "cache"),
+                                                env = clientEnv,
                                             ),
                                         onProgress = ::emitProgress,
                                     )
@@ -1539,24 +1555,30 @@ public class CrowDaemonServer(private val config: CrowDaemonConfig = CrowDaemonC
                                     status = BuildProgressEvent.STATUS_RUNNING,
                                 )
                             )
-                            val mainFiles = SourceLayout(projectDir, manifest, flavor = flavor).mainSources()
-                            val lintSources =
-                                mainFiles.map { file ->
-                                    val rel =
-                                        runCatching { file.canonicalFile.relativeTo(projectDir).path }
-                                            .getOrElse { file.path }
-                                            .replace(File.separatorChar, '/')
-                                    LintSource(path = rel, text = file.readText())
-                                }
                             val archResult =
-                                CrowLinter.lint(
-                                    sources = lintSources,
-                                    options =
-                                        LintOptions(
-                                            maxLines = maxLines,
-                                            rootPackage = manifest.packageName,
-                                        ),
-                                )
+                                try {
+                                    CrowLinter.lintProject(
+                                        projectDir = projectDir,
+                                        manifest = manifest,
+                                        flavor = flavor,
+                                        options =
+                                            LintOptions(
+                                                maxLines = maxLines,
+                                                rootPackage = manifest.packageName,
+                                            ),
+                                    )
+                                } catch (t: Throwable) {
+                                    val elapsedMs = (System.nanoTime() - lintStartNs) / 1_000_000L
+                                    val manifestDiags =
+                                        ManifestDiagnostics.fromThrowable(t, projectDir)
+                                    if (manifestDiags.isNotEmpty()) {
+                                        return rpcSuccess(
+                                            idNode,
+                                            manifestFailureResult(t, manifestDiags, elapsedMs),
+                                        )
+                                    }
+                                    throw t
+                                }
                             emitProgress(
                                 BuildProgressEvent(
                                     phase = "lint",
@@ -2083,7 +2105,17 @@ public class CrowDaemonServer(private val config: CrowDaemonConfig = CrowDaemonC
         versionNameOverride: String? = null,
         env: Map<String, String>? = null,
     ): ConfigNode.ObjectNode =
-        devRunOnDeviceOverride?.invoke(projectDir, release, device, emitProgress)
+        devRunOnDeviceWithOptionsOverride?.invoke(
+            projectDir,
+            release,
+            device,
+            flavor,
+            versionCodeOverride,
+            versionNameOverride,
+            env,
+            emitProgress,
+        )
+            ?: devRunOnDeviceOverride?.invoke(projectDir, release, device, emitProgress)
             ?: runOnDevice(
                 projectDir = projectDir,
                 release = release,
@@ -2775,6 +2807,10 @@ public class CrowDaemonServer(private val config: CrowDaemonConfig = CrowDaemonC
                     release = false,
                     device = device,
                     emitProgress = emitProgress,
+                    flavor = reloadOptions.flavor,
+                    versionCodeOverride = reloadOptions.versionCodeOverride,
+                    versionNameOverride = reloadOptions.versionNameOverride,
+                    env = reloadOptions.env,
                 )
             }
         if ((run.entries["ok"] as? ConfigNode.BoolNode)?.value != true) {

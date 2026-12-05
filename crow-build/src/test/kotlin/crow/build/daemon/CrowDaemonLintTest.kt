@@ -251,6 +251,22 @@ class CrowDaemonLintTest {
                         ),
                     ) as ConfigNode.ObjectNode
                 assertFalse((strictRes.entries["ok"] as ConfigNode.BoolNode).value, strictRes.toString())
+
+                // 4. Unknown --flavor fails loudly even with skipCompiler=true.
+                val badFlavor =
+                    client.callRpc(
+                        "project/lint",
+                        mapOf(
+                            "projectDir" to ConfigNode.StringNode(projDir.absolutePath),
+                            "flavor" to ConfigNode.StringNode("nonexistent"),
+                            "skipCompiler" to ConfigNode.BoolNode(true),
+                        ),
+                    ) as ConfigNode.ObjectNode
+                assertFalse((badFlavor.entries["ok"] as ConfigNode.BoolNode).value, badFlavor.toString())
+                assertTrue(
+                    "nonexistent" in ((badFlavor.entries["output"] as? ConfigNode.StringNode)?.value.orEmpty()),
+                    badFlavor.toString(),
+                )
             }
         } finally {
             server.close()
@@ -352,11 +368,15 @@ class CrowDaemonLintTest {
             val observedVersionCodes = CopyOnWriteArrayList<Int?>()
             val observedVersionNames = CopyOnWriteArrayList<String?>()
             val observedEnvKeys = CopyOnWriteArrayList<String?>()
+            val runInvocations = CopyOnWriteArrayList<List<Any?>>()
             val watching = CountDownLatch(1)
             val reloadDone = CountDownLatch(1)
+            val restartDone = CountDownLatch(2)
 
             CrowDaemonServer(CrowDaemonConfig(crowHome = File(base, "home"), forceTcp = true)).use { srv ->
-                srv.devRunOnDeviceOverride = { _, _, _, _ ->
+                srv.devRunOnDeviceWithOptionsOverride = { _, _, _, flavor, vc, vn, env, _ ->
+                    runInvocations += listOf(flavor, vc, vn, env?.get("DEV_CLIENT_KEY"))
+                    restartDone.countDown()
                     ConfigNode.ObjectNode(
                         linkedMapOf(
                             "device" to ConfigNode.StringNode("emulator-5554"),
@@ -377,9 +397,10 @@ class CrowDaemonLintTest {
                     observedVersionCodes += options.versionCodeOverride
                     observedVersionNames += options.versionNameOverride
                     observedEnvKeys += options.env?.get("DEV_CLIENT_KEY")
+                    val firstEdit = reloadDone.count > 0
                     reloadDone.countDown()
                     HotReloadOutcome(
-                        ok = true,
+                        ok = firstEdit,
                         skippedNoOp = false,
                         incremental = true,
                         compileMs = 3,
@@ -391,6 +412,7 @@ class CrowDaemonLintTest {
                         changedClassCount = 1,
                         dexBytes = 128,
                         reloadedKeys = emptyList(),
+                        restartReason = if (firstEdit) null else "added a method signature",
                     )
                 }
                 val info = srv.startAsync()
@@ -443,6 +465,21 @@ class CrowDaemonLintTest {
                 assertEquals(listOf<Int?>(42), observedVersionCodes.toList())
                 assertEquals(listOf<String?>("2.0.0-dev"), observedVersionNames.toList())
                 assertEquals(listOf<String?>("live-secret"), observedEnvKeys.toList())
+
+                // Second edit triggers a structural restart (`restartForEdit`): must preserve
+                // flavor, version overrides, and caller env!
+                Thread.sleep(200)
+                proKt.writeText("fun proTag() = \"v3\"\nfun extraMethod() = 1\n")
+                assertTrue(
+                    restartDone.await(10, TimeUnit.SECONDS),
+                    "Structural edit did not trigger restartForEdit",
+                )
+                val expectedRun = listOf<Any?>("pro", 42, "2.0.0-dev", "live-secret")
+                assertEquals(
+                    listOf(expectedRun, expectedRun),
+                    runInvocations.toList(),
+                    "Both initial launch and restartForEdit must forward flavor/overrides/env",
+                )
 
                 srv.close()
                 runCatching { devFuture.get(5, TimeUnit.SECONDS) }

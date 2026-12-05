@@ -2,6 +2,8 @@ package crow.codegen.lint
 
 import crow.codegen.app.CrowSourceLayout
 import crow.codegen.manifest.CrowManifest
+import crow.codegen.manifest.ManifestValidationException
+import crow.codegen.manifest.ManifestValidationIssue
 import java.io.File
 
 /** Severity level of a [LintFinding] reported by [CrowLinter]. */
@@ -158,8 +160,41 @@ public object CrowLinter {
         flavor: String? = null,
         options: LintOptions = LintOptions(rootPackage = manifest.packageName),
     ): LintResult {
+        val explicitFlavor = flavor?.trim()?.takeIf { it.isNotEmpty() }
+        if (explicitFlavor != null) {
+            if (manifest.flavors.isEmpty()) {
+                val msg =
+                    "Unknown flavor '$explicitFlavor': this project does not define any flavors in crow.jsonc"
+                throw ManifestValidationException(
+                    errors = listOf(msg),
+                    issues =
+                        listOf(
+                            ManifestValidationIssue(
+                                path = listOf("flavors"),
+                                code = "unknown_flavor",
+                                message = msg,
+                            )
+                        ),
+                )
+            }
+            if (explicitFlavor !in manifest.flavors) {
+                val msg =
+                    "Unknown flavor '$explicitFlavor'. Available flavors: ${manifest.flavors.keys.sorted().joinToString(", ")}"
+                throw ManifestValidationException(
+                    errors = listOf(msg),
+                    issues =
+                        listOf(
+                            ManifestValidationIssue(
+                                path = listOf("flavors"),
+                                code = "unknown_flavor",
+                                message = msg,
+                            )
+                        ),
+                )
+            }
+        }
         val canonicalProject = projectDir.canonicalFile
-        val layout = CrowSourceLayout(canonicalProject, manifest, flavor)
+        val layout = CrowSourceLayout(canonicalProject, manifest, explicitFlavor)
         val effectiveOptions =
             if (options.rootPackage.isNullOrBlank()) {
                 options.copy(rootPackage = manifest.packageName)

@@ -2,6 +2,7 @@ package crow.build.headless
 
 import crow.build.android.AndroidSdkLocator
 import crow.build.android.BuildCancellation
+import crow.build.android.clientEnvLookup
 import crow.build.android.BuildCancelledException
 import crow.build.android.BuildProgressEvent
 import crow.build.android.K2BuildCompiler
@@ -117,6 +118,7 @@ public class PreviewRunner(private val k2Compiler: K2BuildCompiler = K2BuildComp
         public val cacheDir: File = MavenResolver.defaultCacheDir(),
         public val crowCompilerPluginJar: File? = K2BuildCompiler.findCrowCompilerPluginJar(),
         public val extraClasspath: List<File> = emptyList(),
+        public val env: Map<String, String>? = null,
     )
 
     /** Compiles [projectDir] and renders matched `@Preview` functions into [Options.outDir]. */
@@ -310,7 +312,8 @@ public class PreviewRunner(private val k2Compiler: K2BuildCompiler = K2BuildComp
                     if (exists()) deleteRecursively()
                     mkdirs()
                 }
-            val generatedMain = generateMainSources(canonicalDir, manifest, mainSources, genDir)
+            val generatedMain =
+                generateMainSources(canonicalDir, manifest, mainSources, genDir, options.env)
             val allMainSources = mainSources + generatedMain
 
             val orderedRuntimeLibsWithoutAndroidJar =
@@ -566,12 +569,17 @@ public class PreviewRunner(private val k2Compiler: K2BuildCompiler = K2BuildComp
         manifest: CrowManifest,
         mainSources: List<File>,
         genDir: File,
+        env: Map<String, String>? = null,
     ): List<File> {
         val generated = ArrayList<File>()
         // Not wrapped in runCatching: a missing `${env:...}` for the active flavor must surface
         // as a manifest error instead of silently dropping CrowConfig from the compile.
         run {
-            val resolvedFlavor = manifest.resolveFlavor()
+            val resolvedFlavor =
+                manifest.resolveFlavor(
+                    envLookup = clientEnvLookup(env),
+                    includeReleaseSigning = false,
+                )
             val cfgPkg = resolvedFlavor.manifest.packageName.ifBlank { resolvedFlavor.applicationId }
             val cfgOut = File(genDir, "config/${cfgPkg.replace('.', '/')}/CrowConfig.kt")
             cfgOut.parentFile.mkdirs()

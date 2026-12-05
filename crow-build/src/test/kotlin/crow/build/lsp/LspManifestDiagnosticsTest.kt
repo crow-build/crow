@@ -273,4 +273,92 @@ class LspManifestDiagnosticsTest {
             ws.deleteRecursively()
         }
     }
+
+    @Test
+    fun publishesManifestWarningsWithLspWarningSeverity() {
+        val ws = Files.createTempDirectory("crow-lsp-warn-").toFile()
+        try {
+            val manifestFile = File(ws, "crow.jsonc")
+            val warnJsonc =
+                """
+                {
+                  "name": "warn-app",
+                  "package": "com.example.warnapp",
+                  "flavors": {
+                    "free": { "applicationIdSuffix": ".free" },
+                    "pro": {
+                      "applicationIdSuffix": ".pro",
+                      "config": { "PRO_ONLY_KEY": "x" }
+                    }
+                  }
+                }
+                """
+                    .trimIndent()
+            manifestFile.writeText(warnJsonc)
+            val uri = manifestFile.toURI().toString()
+            val reqs = ByteArrayOutputStream()
+            reqs.write(
+                frame(
+                    ConfigNode.ObjectNode(
+                        linkedMapOf(
+                            "jsonrpc" to ConfigNode.StringNode("2.0"),
+                            "id" to ConfigNode.IntNode(1),
+                            "method" to ConfigNode.StringNode("initialize"),
+                            "params" to
+                                ConfigNode.ObjectNode(
+                                    linkedMapOf("rootUri" to ConfigNode.StringNode(ws.toURI().toString()))
+                                ),
+                        )
+                    ).toCanonicalJson()
+                )
+            )
+            reqs.write(
+                frame(
+                    ConfigNode.ObjectNode(
+                        linkedMapOf(
+                            "jsonrpc" to ConfigNode.StringNode("2.0"),
+                            "method" to ConfigNode.StringNode("textDocument/didOpen"),
+                            "params" to
+                                ConfigNode.ObjectNode(
+                                    linkedMapOf(
+                                        "textDocument" to
+                                            ConfigNode.ObjectNode(
+                                                linkedMapOf(
+                                                    "uri" to ConfigNode.StringNode(uri),
+                                                    "languageId" to ConfigNode.StringNode("jsonc"),
+                                                    "version" to ConfigNode.IntNode(1),
+                                                    "text" to ConfigNode.StringNode(warnJsonc),
+                                                )
+                                            )
+                                    )
+                                ),
+                        )
+                    ).toCanonicalJson()
+                )
+            )
+            reqs.write(frame("""{"jsonrpc":"2.0","id":2,"method":"shutdown"}"""))
+            reqs.write(frame("""{"jsonrpc":"2.0","method":"exit"}"""))
+
+            val out = ByteArrayOutputStream()
+            CrowLspServer(defaultWorkspaceDir = ws, asyncDiagnostics = false).use { server ->
+                assertEquals(0, server.serve(ByteArrayInputStream(reqs.toByteArray()), out))
+            }
+            val messages = parseFrames(out.toByteArray())
+            val diagNotif =
+                messages.first {
+                    (it.entries["method"] as? ConfigNode.StringNode)?.value ==
+                        "textDocument/publishDiagnostics"
+                }
+            val diags =
+                ((diagNotif.entries["params"] as ConfigNode.ObjectNode).entries["diagnostics"]
+                        as ConfigNode.ArrayNode)
+                    .elements
+                    .map { it as ConfigNode.ObjectNode }
+            val partialWarn =
+                diags.first { (it.entries["code"] as? ConfigNode.StringNode)?.value == "partial_flavor_config" }
+            assertEquals(2L, (partialWarn.entries["severity"] as ConfigNode.IntNode).value, partialWarn.toString())
+        } finally {
+            ws.deleteRecursively()
+        }
+    }
 }

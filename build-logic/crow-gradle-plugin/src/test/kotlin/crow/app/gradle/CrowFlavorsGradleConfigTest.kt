@@ -1,5 +1,6 @@
 package crow.app.gradle
 
+import com.android.build.api.dsl.ApplicationExtension
 import crow.codegen.app.CrowConfigGenerator
 import crow.codegen.manifest.AndroidSigningConfig
 import crow.codegen.manifest.ConfigValue
@@ -331,6 +332,73 @@ class CrowFlavorsGradleConfigTest {
             proManifestTask.generate()
             val manifestXml = proManifestTask.outputFile.get().asFile.readText()
             assertTrue("android:icon=\"@mipmap/ic_launcher\"" in manifestXml, manifestXml)
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun perFlavorSigningNotClobberedWhenBothBaseAndFlavorKeystoresExist() {
+        val dir = Files.createTempDirectory("crow-gradle-both-signing-").toFile()
+        try {
+            val baseKeystore = File(dir, "base.keystore").apply { writeText("base") }
+            val proKeystore = File(dir, "pro.keystore").apply { writeText("pro") }
+            File(dir, "keystore.properties")
+                .writeText(
+                    """
+                    storeFile=${baseKeystore.name}
+                    storePassword=base-pass
+                    keyAlias=base-alias
+                    keyPassword=base-key-pass
+                    """
+                        .trimIndent()
+                )
+            File(dir, "keystore.pro.properties")
+                .writeText(
+                    """
+                    storeFile=${proKeystore.name}
+                    storePassword=pro-pass
+                    keyAlias=pro-alias
+                    keyPassword=pro-key-pass
+                    """
+                        .trimIndent()
+                )
+            File(dir, "crow.jsonc")
+                .writeText(
+                    """
+                    {
+                      "name": "dual-sign-app",
+                      "package": "com.example.dualsign",
+                      "defaultFlavor": "free",
+                      "flavors": {
+                        "free": { "applicationIdSuffix": ".free" },
+                        "pro": {
+                          "applicationIdSuffix": ".pro",
+                          "android": { "signingEnvPrefix": "CROW_RELEASE_PRO" }
+                        }
+                      }
+                    }
+                    """
+                        .trimIndent()
+                )
+            val project = ProjectBuilder.builder().withProjectDir(dir).withName("dual-sign-app").build()
+            project.plugins.apply(CrowAppPlugin::class.java)
+            (project as ProjectInternal).evaluate()
+
+            val android = project.extensions.getByType(ApplicationExtension::class.java)
+            // release buildType must NOT set signingConfig when any flavor overrides signing,
+            // otherwise AGP's buildType.signingConfig silently overrides productFlavor.signingConfig.
+            assertEquals(null, android.buildTypes.getByName("release").signingConfig)
+            assertEquals(
+                baseKeystore.canonicalFile,
+                android.productFlavors.getByName("free").signingConfig?.storeFile?.canonicalFile,
+            )
+            assertEquals(
+                proKeystore.canonicalFile,
+                android.productFlavors.getByName("pro").signingConfig?.storeFile?.canonicalFile,
+            )
+            // Debug buildType retains its own debug signing config (which overrides productFlavor).
+            assertNotNull(android.buildTypes.getByName("debug").signingConfig)
         } finally {
             dir.deleteRecursively()
         }

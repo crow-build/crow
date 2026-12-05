@@ -994,6 +994,8 @@ public class CrowAppPlugin : Plugin<Project> {
                 propertiesText = propsText,
                 manifestSigning = baseSigning,
             )
+        val hasPerFlavorSigning = flavorVerifyTasks.isNotEmpty()
+        var baseSigningConfig: com.android.build.api.dsl.ApkSigningConfig? = null
         when (resolution) {
             is ReleaseSigningResolution.Configured -> {
                 val signing = dsl.signingConfigs.maybeCreate(CROW_RELEASE_SIGNING_CONFIG_NAME)
@@ -1001,7 +1003,14 @@ public class CrowAppPlugin : Plugin<Project> {
                 signing.storePassword = resolution.storePassword
                 signing.keyAlias = resolution.keyAlias
                 signing.keyPassword = resolution.keyPassword
-                releaseBuildType.signingConfig = signing
+                baseSigningConfig = signing
+                // In AGP, `buildType.signingConfig` takes precedence over `productFlavor.signingConfig`.
+                // When any flavor defines its own signing override, assign signing per-flavor instead
+                // of on `releaseBuildType` so flavor overrides are never silently clobbered by base
+                // signing (debug builds still use AGP's default `debug` buildType signingConfig).
+                if (!hasPerFlavorSigning) {
+                    releaseBuildType.signingConfig = signing
+                }
 
                 verifyTask.configure {
                     failureMessage.set(null as String?)
@@ -1019,7 +1028,13 @@ public class CrowAppPlugin : Plugin<Project> {
         // `flavors.<name>.android.signing` is set. Each such flavor gets its own verification task
         // so building that flavor never fails just because base signing credentials are absent.
         for (flavorPlan in flavors) {
-            val flavorVerifyTask = flavorVerifyTasks[flavorPlan.name] ?: continue
+            val flavorVerifyTask = flavorVerifyTasks[flavorPlan.name]
+            if (flavorVerifyTask == null) {
+                if (hasPerFlavorSigning && baseSigningConfig != null) {
+                    dsl.productFlavors.findByName(flavorPlan.name)?.signingConfig = baseSigningConfig
+                }
+                continue
+            }
             val prefix = flavorPlan.signingEnvPrefix ?: "CROW_RELEASE"
             val flavorPropsFileName = "keystore.${flavorPlan.name}.properties"
             val flavorPropsFile = project.layout.projectDirectory.file(flavorPropsFileName)

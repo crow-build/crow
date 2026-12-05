@@ -3,6 +3,8 @@ package crow.build.lsp
 import crow.build.android.AndroidSdkLocator
 import crow.build.android.K2BuildCompiler
 import crow.build.android.SourceLayout
+import crow.build.android.androidBuildRoot
+import crow.build.android.defaultFlavorOf
 import crow.build.resolve.CrowLock
 import crow.build.resolve.MavenResolver
 import crow.build.resolve.ResolutionQuery
@@ -15,6 +17,7 @@ import crow.codegen.app.generateCrowApplicationKotlin
 import crow.codegen.manifest.ConfigNode
 import crow.codegen.manifest.JsoncParser
 import crow.codegen.manifest.ManifestFormat
+import crow.codegen.manifest.ManifestIssueSeverity
 import crow.codegen.manifest.ManifestLoader
 import crow.codegen.manifest.ManifestParseException
 import crow.codegen.manifest.ManifestValidationException
@@ -523,7 +526,8 @@ public class CrowLspServer(
             )
         return issues.map { issue ->
             CompileDiagnostic(
-                severity = "error",
+                severity =
+                    if (issue.severity == ManifestIssueSeverity.WARNING) "warning" else "error",
                 file = targetFile.canonicalPath,
                 line = issue.span?.line ?: 1,
                 column = issue.span?.column ?: 1,
@@ -819,9 +823,10 @@ public class CrowLspServer(
                 }
             cached.androidJar?.takeIf { it.isFile }?.let { cp.add(it) }
 
+            val defaultFlavor = defaultFlavorOf(manifest)
             listOf(
-                    File(projectRoot, ".crow/build/android/debug/r-classes.jar"),
-                    File(projectRoot, ".crow/build/android/release/r-classes.jar"),
+                    File(androidBuildRoot(projectRoot, defaultFlavor, "debug"), "r-classes.jar"),
+                    File(androidBuildRoot(projectRoot, defaultFlavor, "release"), "r-classes.jar"),
                 )
                 .firstOrNull { it.isFile }
                 ?.let { cp.add(it) }

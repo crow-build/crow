@@ -544,6 +544,7 @@ where
                 .opt_str_field("filter", filter.as_deref())
                 .bool_field("locked", locked)
                 .bool_field("json", json)
+                .field("env", build_client_env_node())
                 .build();
             route_to_daemon("build/test", params, json, false, crow_home, cwd, caps, out, err)
         }
@@ -567,7 +568,8 @@ where
                 .opt_str_field("filter", filter.as_deref())
                 .bool_field("dump", dump)
                 .bool_field("locked", locked)
-                .bool_field("json", json);
+                .bool_field("json", json)
+                .field("env", build_client_env_node());
             if let Some(d) = density {
                 b = b.field("density", JsonValue::Float(d));
             }
