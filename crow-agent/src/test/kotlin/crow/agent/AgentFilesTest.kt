@@ -10,6 +10,7 @@ import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeoutOrNull
 
 /** Agents as open files (RAVEN.md §3, R5): homes, the directory, workspace tools, the prompt. */
 class AgentFilesTest {
@@ -98,6 +99,21 @@ class AgentFilesTest {
         assertFalse(dir.home("alpha").root.exists())
         assertEquals("agent", AgentDirectory.slug("!!!"))
         assertFailsWith<IllegalArgumentException> { dir.home("../etc") }
+        // The person edits USER.md directly; a cleared one is empty, not a blank line.
+        dir.writeUser("  - Name: Ada  \n\n")
+        assertEquals("- Name: Ada\n", dir.userFile.readText())
+        assertEquals("- Name: Ada", dir.readUser())
+        dir.writeUser("  ")
+        assertEquals("", dir.userFile.readText())
+        // Long names still give valid ids, suffix included; writes leave no temporary files.
+        val long = "A very long raven name that goes on and on and on"
+        val ids = List(3) { dir.create(profile(long)).id }
+        assertTrue(ids.all { AgentDirectory.isValidId(it) } && ids.toSet().size == 3, ids.toString())
+        assertTrue(dir.root.walkTopDown().none { it.name.endsWith(".tmp") })
+        // A write that can't land (a folder is in the way) fails and leaves no temporary file.
+        val blocked = File(dir.root, "blocked").apply { mkdirs(); File(this, "x").writeText("x") }
+        assertFailsWith<java.io.IOException> { writeAtomically(blocked, "text") }
+        assertTrue(dir.root.listFiles().orEmpty().none { it.name.endsWith(".tmp") })
     }
 
     // --- workspace confinement ----------------------------------------------------------------
@@ -180,6 +196,10 @@ class AgentFilesTest {
         Files.createSymbolicLink(File(root, "link").toPath(), outside.toPath())
         assertEquals("memory/INDEX.md\nmemory/likes.md\ntodo.md", tools.call("glob", """{"pattern":"**/*.md"}""").output)
         assertEquals("memory/likes.md:1: pizza\ntodo.md:1: buy pizza", tools.call("grep", """{"pattern":"pizza"}""").output)
+        // Nor is a symlinked file pointing outside.
+        Files.createSymbolicLink(File(root, "leak.md").toPath(), File(outside, "secret.md").toPath())
+        assertEquals("memory/INDEX.md\nmemory/likes.md\ntodo.md", tools.call("glob", """{"pattern":"**/*.md"}""").output)
+        assertEquals("memory/likes.md:1: pizza\ntodo.md:1: buy pizza", tools.call("grep", """{"pattern":"pizza"}""").output)
     }
 
     @Test
@@ -192,6 +212,13 @@ class AgentFilesTest {
         assertTrue(refused.isError && "primary" in refused.output, refused.output)
         val primary = WorkspaceTools(File(base, "huginn"), userFile = user, canWriteUser = true)
         assertFalse(primary.call("edit", """{"path":"USER.md","old":"Ada","new":"Ada Lovelace"}""").isError)
+        assertEquals("Name: Ada Lovelace\n", user.readText())
+        // However the path is spelled, USER.md is the shared file: never a copy in the workspace.
+        for (spelling in listOf("./USER.md", "././USER.md", "notes/../USER.md")) {
+            assertEquals("1: Name: Ada Lovelace\n", other.call("read", """{"path":"$spelling"}""").output, spelling)
+            assertTrue(other.call("write", """{"path":"$spelling","content":"Name: Eve"}""").isError, spelling)
+        }
+        assertFalse(File(base, "shop/USER.md").exists())
         assertEquals("Name: Ada Lovelace\n", user.readText())
     }
 
@@ -211,6 +238,24 @@ class AgentFilesTest {
         assertTrue(slow.isError && "stopped after 1 s" in slow.output, slow.output)
         // Stopped, not waited out.
         assertTrue(System.nanoTime() - started < 10_000_000_000L, "the command wasn't stopped")
+        // Cancelling the run (Stop) kills the command instead of waiting for its timeout.
+        val patient = WorkspaceTools(root, shell = true, shellTimeoutMillis = 60_000)
+        val tool = patient.all().single { it.name == "sh" }
+        val marker = File(root, "done.txt")
+        val cancelledAt = System.nanoTime()
+        runBlocking {
+            @Suppress("UNCHECKED_CAST") // The registry holds each tool under its own argument type.
+            val any = tool as AgentTool<Any?>
+            val registry = AgentToolRegistry(listOf(tool))
+            val result =
+                withTimeoutOrNull(300) {
+                    registry.validateAndExecute(any, """{"command":"sleep 3; echo x > done.txt"}""", context)
+                }
+            assertEquals(null, result)
+        }
+        assertTrue(System.nanoTime() - cancelledAt < 2_000_000_000L, "cancelling waited for the command")
+        Thread.sleep(3_500)
+        assertFalse(marker.exists(), "the cancelled command kept running")
     }
 
     // --- the prompt ---------------------------------------------------------------------------
@@ -227,6 +272,10 @@ class AgentFilesTest {
         val other = AgentPrompt.compose(shop, user = "", memoryIndex = "")
         assertFalse("You keep USER.md" in other)
         assertTrue("(nothing yet)" in other && "(empty)" in other, other)
+        // A host without the file tools never tells the model about them.
+        val noTools = AgentPrompt.compose(primary, "Name: Ada", "- likes.md: food", listOf(shop), workspaceTools = false)
+        assertFalse("# Your workspace" in noTools || "You keep USER.md" in noTools, noTools)
+        assertTrue("Name: Ada" in noTools && "- likes.md: food" in noTools && "- Shopping (shopping)" in noTools, noTools)
     }
 
     // A memory written in one run is in the next run's prompt.

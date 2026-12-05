@@ -6,6 +6,7 @@ import java.io.File
 import java.nio.file.FileSystems
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.withContext
 
 /**
@@ -14,11 +15,16 @@ import kotlinx.coroutines.withContext
  * (`memory/INDEX.md` and the notes it lists), so these tools are also its memory tools.
  *
  * Paths are relative to [root]; one that leaves it (`..`, an absolute path, a symlink pointing out)
- * is refused. `USER.md` names the person's shared [userFile] instead, which every agent can read and
- * only one with [canWriteUser] (the primary) can change.
+ * is refused, and `glob` and `grep` skip files and folders whose links point out. `USER.md`
+ * (however the path is spelled) names the person's shared [userFile] instead, which every agent can
+ * read and only one with [canWriteUser] (the primary) can change.
  *
- * Trust: what `read`, `glob`, `grep` and `sh` return is [Provenance.Untrusted] (a file may hold text
- * that came from outside), so a run that read files needs approval for its next side effect.
+ * `sh` is not confined: it runs a real shell on the device, starting in [root], which is why it
+ * always asks. A command that outlives [shellTimeoutMillis], or whose run is cancelled, is killed;
+ * processes it started in the background may outlive it.
+ *
+ * Trust: what `read`, `glob`, `grep` and `sh` return is [Provenance.Untrusted] (a file may hold
+ * text that came from outside), so a run that read files needs approval for its next side effect.
  * `write` and `edit` are [ToolRisk.SideEffect]; `sh` is [ToolRisk.Destructive] and always asks.
  */
 public class WorkspaceTools(
@@ -29,6 +35,7 @@ public class WorkspaceTools(
     private val shellTimeoutMillis: Long = 30_000,
 ) {
     private val rootPath: String by lazy { root.apply { mkdirs() }.canonicalPath }
+    private val userPath: String? by lazy { userFile?.canonicalPath }
 
     /** The tools, in the order models see them. */
     public fun all(): List<AgentTool<*>> = buildList {
@@ -45,23 +52,27 @@ public class WorkspaceTools(
      * [IllegalArgumentException] (shown to the model as a tool error) for a path outside [root].
      */
     public fun resolve(path: String): File {
-        val clean = path.trim().removePrefix("./")
-        if (clean == USER_FILE && userFile != null) return userFile
+        val clean = path.trim()
         require(clean.isNotEmpty()) { "Give a path relative to your workspace" }
         require(!File(clean).isAbsolute && !clean.startsWith("~")) {
             "'$path' is outside your workspace: use a path relative to it"
         }
         val file = File(root, clean).canonicalFile
+        // `USER.md`, `./USER.md` and `a/../USER.md` all name the shared file, never a copy here.
+        if (userFile != null && file.path == File(rootPath, USER_FILE).path) return userFile
         val inside = file.path == rootPath || file.path.startsWith(rootPath + File.separator)
         require(inside) { "'$path' is outside your workspace" }
         return file
     }
 
     private fun relative(file: File): String =
-        file.canonicalPath.removePrefix(rootPath).removePrefix(File.separator).replace(File.separatorChar, '/')
+        file.canonicalPath
+            .removePrefix(rootPath)
+            .removePrefix(File.separator)
+            .replace(File.separatorChar, '/')
 
     private fun checkWritable(file: File) {
-        if (userFile != null && file == userFile)
+        if (userPath != null && file.canonicalPath == userPath)
             require(canWriteUser) { "USER.md is kept by the primary agent: ask it to change it" }
     }
 
@@ -74,15 +85,22 @@ public class WorkspaceTools(
         override val description =
             "Reads a text file from your workspace (or USER.md), with line numbers. " +
                 "offset is the first line (from 1), limit the number of lines."
-        override val parameters: Schema<ReadArgs> =
-            Schemas.objectOf {
-                field("path", ReadArgs::path, Schemas.string().nonBlank())
-                field("offset", ReadArgs::offset, Schemas.int().default(1), required = false)
-                field("limit", ReadArgs::limit, Schemas.int().default(DEFAULT_READ_LINES), required = false)
-                construct { m -> ReadArgs(m["path"] as String, m["offset"] as Int, m["limit"] as Int) }
-            }
+        override val parameters: Schema<ReadArgs> = Schemas.objectOf {
+            field("path", ReadArgs::path, Schemas.string().nonBlank())
+            field("offset", ReadArgs::offset, Schemas.int().default(1), required = false)
+            field(
+                "limit",
+                ReadArgs::limit,
+                Schemas.int().default(DEFAULT_READ_LINES),
+                required = false,
+            )
+            construct { m -> ReadArgs(m["path"] as String, m["offset"] as Int, m["limit"] as Int) }
+        }
 
-        override suspend fun execute(args: ReadArgs, context: ToolCallContext): ToolExecutionResult =
+        override suspend fun execute(
+            args: ReadArgs,
+            context: ToolCallContext,
+        ): ToolExecutionResult =
             withContext(Dispatchers.IO) {
                 val file = resolve(args.path)
                 require(file.isFile) { "No file '${args.path}'" }
@@ -90,9 +108,12 @@ public class WorkspaceTools(
                 val from = args.offset.coerceAtLeast(1)
                 val shown = lines.drop(from - 1).take(args.limit.coerceIn(1, MAX_READ_LINES))
                 val text = buildString {
-                    shown.forEachIndexed { i, line -> append(from + i).append(": ").appendLine(line) }
+                    shown.forEachIndexed { i, line ->
+                        append(from + i).append(": ").appendLine(line)
+                    }
                     val after = lines.size - (from - 1) - shown.size
-                    if (after > 0) append("…$after more lines (read on with offset ${from + shown.size})")
+                    if (after > 0)
+                        append("…$after more lines (read on with offset ${from + shown.size})")
                 }
                 ToolExecutionResult(text.capOutput().ifEmpty { "(empty file)" })
             }
@@ -108,14 +129,16 @@ public class WorkspaceTools(
             "Writes a text file in your workspace, replacing it if it exists (folders are made as " +
                 "needed). Keep memory notes in memory/ and list each in memory/INDEX.md."
         override val risk = ToolRisk.SideEffect
-        override val parameters: Schema<WriteArgs> =
-            Schemas.objectOf {
-                field("path", WriteArgs::path, Schemas.string().nonBlank())
-                field("content", WriteArgs::content, Schemas.string())
-                construct { m -> WriteArgs(m["path"] as String, m["content"] as String) }
-            }
+        override val parameters: Schema<WriteArgs> = Schemas.objectOf {
+            field("path", WriteArgs::path, Schemas.string().nonBlank())
+            field("content", WriteArgs::content, Schemas.string())
+            construct { m -> WriteArgs(m["path"] as String, m["content"] as String) }
+        }
 
-        override suspend fun execute(args: WriteArgs, context: ToolCallContext): ToolExecutionResult =
+        override suspend fun execute(
+            args: WriteArgs,
+            context: ToolCallContext,
+        ): ToolExecutionResult =
             withContext(Dispatchers.IO) {
                 val file = resolve(args.path)
                 checkWritable(file)
@@ -130,7 +153,12 @@ public class WorkspaceTools(
 
     // --- edit ---------------------------------------------------------------------------------
 
-    private data class EditArgs(val path: String, val old: String, val new: String, val all: Boolean)
+    private data class EditArgs(
+        val path: String,
+        val old: String,
+        val new: String,
+        val all: Boolean,
+    )
 
     private inner class EditTool : AgentTool<EditArgs> {
         override val name = "edit"
@@ -138,18 +166,25 @@ public class WorkspaceTools(
             "Replaces exact text in a workspace file. old must appear exactly once unless all is " +
                 "true; include enough surrounding text to make it unique."
         override val risk = ToolRisk.SideEffect
-        override val parameters: Schema<EditArgs> =
-            Schemas.objectOf {
-                field("path", EditArgs::path, Schemas.string().nonBlank())
-                field("old", EditArgs::old, Schemas.string().nonBlank())
-                field("new", EditArgs::new, Schemas.string())
-                field("all", EditArgs::all, Schemas.boolean().default(false), required = false)
-                construct { m ->
-                    EditArgs(m["path"] as String, m["old"] as String, m["new"] as String, m["all"] as Boolean)
-                }
+        override val parameters: Schema<EditArgs> = Schemas.objectOf {
+            field("path", EditArgs::path, Schemas.string().nonBlank())
+            field("old", EditArgs::old, Schemas.string().nonBlank())
+            field("new", EditArgs::new, Schemas.string())
+            field("all", EditArgs::all, Schemas.boolean().default(false), required = false)
+            construct { m ->
+                EditArgs(
+                    m["path"] as String,
+                    m["old"] as String,
+                    m["new"] as String,
+                    m["all"] as Boolean,
+                )
             }
+        }
 
-        override suspend fun execute(args: EditArgs, context: ToolCallContext): ToolExecutionResult =
+        override suspend fun execute(
+            args: EditArgs,
+            context: ToolCallContext,
+        ): ToolExecutionResult =
             withContext(Dispatchers.IO) {
                 val file = resolve(args.path)
                 checkWritable(file)
@@ -177,13 +212,15 @@ public class WorkspaceTools(
         override val name = "glob"
         override val description =
             "Lists workspace files matching a glob such as **/*.md or memory/*, sorted by path."
-        override val parameters: Schema<GlobArgs> =
-            Schemas.objectOf {
-                field("pattern", GlobArgs::pattern, Schemas.string().nonBlank())
-                construct { m -> GlobArgs(m["pattern"] as String) }
-            }
+        override val parameters: Schema<GlobArgs> = Schemas.objectOf {
+            field("pattern", GlobArgs::pattern, Schemas.string().nonBlank())
+            construct { m -> GlobArgs(m["pattern"] as String) }
+        }
 
-        override suspend fun execute(args: GlobArgs, context: ToolCallContext): ToolExecutionResult =
+        override suspend fun execute(
+            args: GlobArgs,
+            context: ToolCallContext,
+        ): ToolExecutionResult =
             withContext(Dispatchers.IO) {
                 val matches = files(args.pattern).map(::relative)
                 val text =
@@ -202,14 +239,21 @@ public class WorkspaceTools(
         override val description =
             "Searches workspace text files for a regular expression; prints path:line: text. " +
                 "glob narrows the files (default: all)."
-        override val parameters: Schema<GrepArgs> =
-            Schemas.objectOf {
-                field("pattern", GrepArgs::pattern, Schemas.string().nonBlank())
-                field("glob", GrepArgs::glob, Schemas.string().nonBlank().default("**"), required = false)
-                construct { m -> GrepArgs(m["pattern"] as String, m["glob"] as String) }
-            }
+        override val parameters: Schema<GrepArgs> = Schemas.objectOf {
+            field("pattern", GrepArgs::pattern, Schemas.string().nonBlank())
+            field(
+                "glob",
+                GrepArgs::glob,
+                Schemas.string().nonBlank().default("**"),
+                required = false,
+            )
+            construct { m -> GrepArgs(m["pattern"] as String, m["glob"] as String) }
+        }
 
-        override suspend fun execute(args: GrepArgs, context: ToolCallContext): ToolExecutionResult =
+        override suspend fun execute(
+            args: GrepArgs,
+            context: ToolCallContext,
+        ): ToolExecutionResult =
             withContext(Dispatchers.IO) {
                 val regex =
                     try {
@@ -225,12 +269,15 @@ public class WorkspaceTools(
                         lines.forEachIndexed { i, line ->
                             if (regex.containsMatchIn(line)) {
                                 total++
-                                if (hits.size < MAX_MATCHES) hits += "${relative(file)}:${i + 1}: ${line.take(300)}"
+                                if (hits.size < MAX_MATCHES)
+                                    hits += "${relative(file)}:${i + 1}: ${line.take(300)}"
                             }
                         }
                     }
                 }
-                val text = if (hits.isEmpty()) "No matches for ${args.pattern}" else hits.joinToString("\n") + more(total)
+                val text =
+                    if (hits.isEmpty()) "No matches for ${args.pattern}"
+                    else hits.joinToString("\n") + more(total)
                 ToolExecutionResult(text.capOutput())
             }
     }
@@ -242,17 +289,20 @@ public class WorkspaceTools(
     private inner class ShellTool : AgentTool<ShellArgs> {
         override val name = "sh"
         override val description =
-            "Runs a command with the system shell in your workspace (always asks the person first). " +
-                "Prints its output and exit code."
+            "Runs a command with the device's shell, starting in your workspace (always asks the " +
+                "person first). Prints its output and exit code."
         override val risk = ToolRisk.Destructive
-        override val approvalReason = "Run a shell command in this raven's workspace"
-        override val parameters: Schema<ShellArgs> =
-            Schemas.objectOf {
-                field("command", ShellArgs::command, Schemas.string().nonBlank())
-                construct { m -> ShellArgs(m["command"] as String) }
-            }
+        override val approvalReason =
+            "Run a shell command on this device (it starts in this raven's workspace)"
+        override val parameters: Schema<ShellArgs> = Schemas.objectOf {
+            field("command", ShellArgs::command, Schemas.string().nonBlank())
+            construct { m -> ShellArgs(m["command"] as String) }
+        }
 
-        override suspend fun execute(args: ShellArgs, context: ToolCallContext): ToolExecutionResult =
+        override suspend fun execute(
+            args: ShellArgs,
+            context: ToolCallContext,
+        ): ToolExecutionResult =
             withContext(Dispatchers.IO) {
                 val process =
                     ProcessBuilder("sh", "-c", args.command)
@@ -267,13 +317,23 @@ public class WorkspaceTools(
                         while (true) {
                             val n = r.read(buf)
                             if (n < 0) break
-                            synchronized(output) { if (output.length < MAX_OUTPUT_CHARS * 2) output.append(buf, 0, n) }
+                            synchronized(output) {
+                                if (output.length < MAX_OUTPUT_CHARS * 2) output.append(buf, 0, n)
+                            }
                         }
                     }
                 }
                 reader.start()
-                val finished = process.waitFor(shellTimeoutMillis, TimeUnit.MILLISECONDS)
-                if (!finished) process.destroyForcibly().waitFor()
+                val finished =
+                    try {
+                        // Interruptible, so cancelling the run (Stop) stops the command too.
+                        runInterruptible {
+                            process.waitFor(shellTimeoutMillis, TimeUnit.MILLISECONDS)
+                        }
+                    } finally {
+                        if (process.isAlive) process.destroyForcibly()
+                    }
+                if (!finished) process.waitFor()
                 reader.join(1_000)
                 val text = synchronized(output) { output.toString() }.capOutput()
                 val status =
@@ -291,18 +351,26 @@ public class WorkspaceTools(
     /** Files under [root] matching [pattern] (a glob relative to it), sorted by path. */
     private fun files(pattern: String): List<File> {
         val clean = pattern.trim().removePrefix("./")
-        require(!File(clean).isAbsolute && ".." !in clean.split('/')) { "Globs stay inside your workspace" }
+        require(!File(clean).isAbsolute && ".." !in clean.split('/')) {
+            "Globs stay inside your workspace"
+        }
         val matcher = FileSystems.getDefault().getPathMatcher("glob:$clean")
         val base = File(rootPath)
-        return base.walkTopDown()
-            .onEnter { dir -> dir == base || dir.canonicalPath.startsWith(rootPath + File.separator) }
+        return base
+            .walkTopDown()
+            .onEnter { dir ->
+                dir == base || dir.canonicalPath.startsWith(rootPath + File.separator)
+            }
             .filter { it.isFile && !it.name.startsWith(".") }
+            // A file whose link points out of the workspace is not the workspace's.
+            .filter { it.canonicalPath.startsWith(rootPath + File.separator) }
             .filter { file ->
                 val rel = relative(file)
                 matcher.matches(java.nio.file.Paths.get(rel)) ||
                     // `**/*.md` should match top-level files too, as people expect.
                     (clean.startsWith("**/") &&
-                        FileSystems.getDefault().getPathMatcher("glob:${clean.removePrefix("**/")}")
+                        FileSystems.getDefault()
+                            .getPathMatcher("glob:${clean.removePrefix("**/")}")
                             .matches(java.nio.file.Paths.get(rel)))
             }
             .sortedBy { relative(it) }

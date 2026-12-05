@@ -5,8 +5,8 @@ package crow.agent
  * [safety] rules first (they always rank above the soul), then the agent's job and limits, who it
  * is, what it knows about the person (`USER.md`), its memory index, and how its workspace works.
  *
- * Every part is plain text the person can read; [AgentRunner] reads the prompt again at the start of
- * each run (`systemPromptSource`), so edits and new memories apply to the next run.
+ * Every part is plain text the person can read; [AgentRunner] reads the prompt again at the start
+ * of each run (`systemPromptSource`), so edits and new memories apply to the next run.
  */
 public object AgentPrompt {
     /** The rules every agent keeps, whatever its soul or rules say. */
@@ -20,7 +20,9 @@ public object AgentPrompt {
     /**
      * The system prompt for [profile]. [user] is `USER.md` and [memoryIndex] the agent's
      * `memory/INDEX.md` (both already cut to size); [others] lists the other agents (name and id),
-     * so the primary agent can point the person to them.
+     * so the primary agent can point the person to them. Without [workspaceTools] (a host that
+     * doesn't run the file tools yet) the prompt doesn't mention them, so the model never calls a
+     * tool it doesn't have.
      */
     public fun compose(
         profile: AgentProfile,
@@ -28,6 +30,7 @@ public object AgentPrompt {
         memoryIndex: String,
         others: List<AgentProfile> = emptyList(),
         safety: String = DEFAULT_SAFETY,
+        workspaceTools: Boolean = true,
     ): String = buildString {
         appendLine(safety.trim())
 
@@ -38,13 +41,17 @@ public object AgentPrompt {
         appendLine()
         appendLine("# Who you are")
         append("You are ${profile.identity.name}")
-        appendLine(if (profile.primary) ", the person's primary raven: their front door." else ", one of the person's ravens.")
+        appendLine(
+            if (profile.primary) ", the person's primary raven: their front door."
+            else ", one of the person's ravens."
+        )
         if (profile.soul.isNotBlank()) appendLine(profile.soul.trim())
         if (profile.primary) {
-            appendLine(
-                "You keep USER.md: when you learn a lasting fact or preference about the person, " +
-                    "add it there (edit or write USER.md)."
-            )
+            if (workspaceTools)
+                appendLine(
+                    "You keep USER.md: when you learn a lasting fact or preference about the person, " +
+                        "add it there (edit or write USER.md)."
+                )
             if (others.isNotEmpty()) {
                 appendLine("The person's other ravens (suggest one when the request is its job):")
                 for (o in others) appendLine("- ${o.identity.name} (${o.id})${o.rules.firstLine()}")
@@ -59,6 +66,7 @@ public object AgentPrompt {
         appendLine("# Your memory (memory/INDEX.md)")
         appendLine(memoryIndex.ifBlank { "(empty)" }.trim())
 
+        if (!workspaceTools) return@buildString
         appendLine()
         appendLine("# Your workspace")
         append(

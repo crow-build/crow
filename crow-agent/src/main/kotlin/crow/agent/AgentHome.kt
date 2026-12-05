@@ -1,6 +1,10 @@
 package crow.agent
 
 import java.io.File
+import java.io.FileOutputStream
+import java.nio.file.AtomicMoveNotSupportedException
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
 
 /**
  * Who an agent is (`RAVEN.md` §3): its [name], an [avatar] (one emoji or letter) and a [color]
@@ -30,10 +34,10 @@ public data class AgentProfile(
 )
 
 /**
- * One agent's files under [root]: `IDENTITY.md` (`key: value` lines), `SOUL.md`, `RULES.md`, and its
- * [workspace], where its [memory] lives (`memory/INDEX.md` is the short index every run loads).
- * Writes are atomic (a temporary file renamed over the old one), so a crash never leaves half a
- * file.
+ * One agent's files under [root]: `IDENTITY.md` (`key: value` lines), `SOUL.md`, `RULES.md`, and
+ * its [workspace], where its [memory] lives (`memory/INDEX.md` is the short index every run loads).
+ * Writes are atomic (a synced temporary file moved over the old one), so a crash never leaves half
+ * a file; `IDENTITY.md` is written last, so a profile that [exists] is complete.
  */
 public class AgentHome(public val root: File) {
     /** The folder the agent's workspace tools are confined to. */
@@ -77,7 +81,9 @@ public class AgentHome(public val root: File) {
         )
     }
 
-    /** Writes [profile] (its id must be this folder's) and creates the workspace and memory index. */
+    /**
+     * Writes [profile] (its id must be this folder's) and creates the workspace and memory index.
+     */
     public fun writeProfile(profile: AgentProfile) {
         require(profile.id == id) { "Profile ${profile.id} doesn't belong in $root" }
         root.mkdirs()
@@ -89,10 +95,10 @@ public class AgentHome(public val root: File) {
             profile.model?.let { appendLine("model: ${it.oneLine()}") }
             if (profile.primary) appendLine("primary: true")
         }
-        writeAtomically(identityFile, identity)
         writeAtomically(soulFile, profile.soul.trim() + "\n")
         writeAtomically(rulesFile, profile.rules.trim() + "\n")
         if (!memoryIndex.exists()) writeAtomically(memoryIndex, "")
+        writeAtomically(identityFile, identity)
     }
 
     /** The memory index, cut to [maxChars] so a growing index never crowds out the conversation. */
@@ -160,7 +166,10 @@ public class AgentDirectory(public val root: File) {
         val base = slug(profile.identity.name)
         var id = base
         var n = 2
-        while (home(id).exists()) id = "$base-${n++}"
+        while (home(id).exists()) {
+            check(n < 1000) { "Too many agents named '${profile.identity.name}'" }
+            id = "$base-${n++}"
+        }
         val created = profile.copy(id = id)
         home(id).writeProfile(created)
         return created
@@ -183,21 +192,34 @@ public class AgentDirectory(public val root: File) {
         home.root.deleteRecursively()
     }
 
+    /** Replaces `USER.md` with [text] (the person editing what their agents know about them). */
+    public fun writeUser(text: String) {
+        writeAtomically(userFile, text.trim().let { if (it.isEmpty()) "" else it + "\n" })
+    }
+
     /** `USER.md`, cut to [maxChars]. */
-    public fun readUser(maxChars: Int = USER_LIMIT): String = userFile.readTextOrEmpty().trim().cap(maxChars)
+    public fun readUser(maxChars: Int = USER_LIMIT): String =
+        userFile.readTextOrEmpty().trim().cap(maxChars)
 
     public companion object {
         /** How much of `USER.md` a run's prompt carries. */
         public const val USER_LIMIT: Int = 4_000
 
-        /** Lowercase letters, digits and dashes, starting with a letter or digit, at most 40 long. */
+        /**
+         * Lowercase letters, digits and dashes, starting with a letter or digit, at most 40 long.
+         */
         public fun isValidId(id: String): Boolean = ID.matches(id)
 
-        /** An id made from [name]: `"Shopping Raven"` → `shopping-raven`; `agent` when nothing's left. */
+        /**
+         * An id made from [name]: `"Shopping Raven"` → `shopping-raven`; `agent` when nothing's
+         * left.
+         */
         public fun slug(name: String): String =
-            name.lowercase()
+            name
+                .lowercase()
                 .replace(Regex("[^a-z0-9]+"), "-")
                 .trim('-')
+                // Room for a `-999` suffix within the 40-character id.
                 .take(36)
                 .trim('-')
                 .ifEmpty { "agent" }
@@ -207,7 +229,8 @@ public class AgentDirectory(public val root: File) {
 }
 
 private fun parseFields(text: String): Map<String, String> =
-    text.lineSequence()
+    text
+        .lineSequence()
         .mapNotNull { line ->
             val colon = line.indexOf(':')
             if (colon <= 0) null
@@ -218,18 +241,36 @@ private fun parseFields(text: String): Map<String, String> =
 private fun String.oneLine(): String = replace(Regex("\\s*[\\r\\n]+\\s*"), " ").trim()
 
 private fun String.cap(maxChars: Int): String =
-    if (length <= maxChars) this else take(maxChars).trimEnd() + "\n…(cut; read the file for the rest)"
+    if (length <= maxChars) this
+    else take(maxChars).trimEnd() + "\n…(cut here: the rest is too long)"
 
 internal fun File.readTextOrEmpty(): String = if (isFile) readText() else ""
 
-/** Writes [text] to a sibling temporary file and renames it over [file]. */
+/**
+ * Writes [text] to a uniquely named sibling temporary file, syncs it to disk, and moves it over
+ * [file] in one step: a crash or power loss leaves the old file or the new one, never an empty or
+ * half one, and two writers never share a temporary file.
+ */
 internal fun writeAtomically(file: File, text: String) {
-    file.parentFile?.mkdirs()
-    val tmp = File(file.parentFile, ".${file.name}.tmp")
-    tmp.writeText(text)
-    if (!tmp.renameTo(file)) {
-        // Some file systems won't rename over an existing file.
-        file.delete()
-        check(tmp.renameTo(file)) { "Couldn't write $file" }
+    val dir = checkNotNull(file.absoluteFile.parentFile) { "No folder for $file" }
+    dir.mkdirs()
+    val tmp = File.createTempFile(".${file.name}.", ".tmp", dir)
+    try {
+        FileOutputStream(tmp).use { out ->
+            out.write(text.toByteArray(Charsets.UTF_8))
+            out.fd.sync()
+        }
+        try {
+            Files.move(
+                tmp.toPath(),
+                file.toPath(),
+                StandardCopyOption.ATOMIC_MOVE,
+                StandardCopyOption.REPLACE_EXISTING,
+            )
+        } catch (_: AtomicMoveNotSupportedException) {
+            Files.move(tmp.toPath(), file.toPath(), StandardCopyOption.REPLACE_EXISTING)
+        }
+    } finally {
+        tmp.delete()
     }
 }

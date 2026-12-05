@@ -42,6 +42,7 @@ public final class crow/agent/AgentDirectory {
 	public final fun readUser (I)Ljava/lang/String;
 	public static synthetic fun readUser$default (Lcrow/agent/AgentDirectory;IILjava/lang/Object;)Ljava/lang/String;
 	public final fun update (Lcrow/agent/AgentProfile;)V
+	public final fun writeUser (Ljava/lang/String;)V
 }
 
 public final class crow/agent/AgentDirectory$Companion {
@@ -371,8 +372,8 @@ public final class crow/agent/AgentProfile {
 public final class crow/agent/AgentPrompt {
 	public static final field DEFAULT_SAFETY Ljava/lang/String;
 	public static final field INSTANCE Lcrow/agent/AgentPrompt;
-	public final fun compose (Lcrow/agent/AgentProfile;Ljava/lang/String;Ljava/lang/String;Ljava/util/List;Ljava/lang/String;)Ljava/lang/String;
-	public static synthetic fun compose$default (Lcrow/agent/AgentPrompt;Lcrow/agent/AgentProfile;Ljava/lang/String;Ljava/lang/String;Ljava/util/List;Ljava/lang/String;ILjava/lang/Object;)Ljava/lang/String;
+	public final fun compose (Lcrow/agent/AgentProfile;Ljava/lang/String;Ljava/lang/String;Ljava/util/List;Ljava/lang/String;Z)Ljava/lang/String;
+	public static synthetic fun compose$default (Lcrow/agent/AgentPrompt;Lcrow/agent/AgentProfile;Ljava/lang/String;Ljava/lang/String;Ljava/util/List;Ljava/lang/String;ZILjava/lang/Object;)Ljava/lang/String;
 }
 
 public final class crow/agent/AgentReplay {
