@@ -26,6 +26,7 @@ dependencies {
         api(project(":crow-ui"))
         api(project(":crow-agent"))
         api(project(":crow-agent-bridge"))
+        api(project(":crow-agent-ui"))
         api(project(":crow-ui-test"))
         api(project(":crow-build"))
         api(project(":crow-live"))
@@ -35,6 +36,7 @@ dependencies {
         api(project(":crow-system"))
         api(project(":crow-material3"))
         api(project(":crow-lens"))
+        api(project(":crow-lens-agent"))
         api(project(":crow-symbols"))
     }
 }

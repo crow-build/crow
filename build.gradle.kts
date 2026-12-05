@@ -97,6 +97,7 @@ val coreModules =
             "crow-compiler",
             "crow-ui",
             "crow-agent-bridge",
+            "crow-agent-ui",
             "crow-ui-test",
             "crow-guide",
             "crow-media",
@@ -109,7 +110,10 @@ val checkDesignSystemHygiene =
         description =
             "Fails if a design-system skin reaches into Crow UI's internals or casts around the compiler"
         val base = rootDir
-        val roots = listOf("crow-material3", "crow-lens", "crow-guide").map { File(base, it) }
+        val roots =
+            listOf("crow-material3", "crow-lens", "crow-lens-agent", "crow-guide").map {
+                File(base, it)
+            }
         val sourceDirs = roots.map { File(it, "src/main") }.filter { it.isDirectory }
         inputs.files(sourceDirs)
         doLast {
@@ -193,6 +197,7 @@ val publishedModules =
         "crow-ui",
         "crow-agent",
         "crow-agent-bridge",
+        "crow-agent-ui",
         "crow-ui-test",
         "crow-build",
         "crow-live",
@@ -202,6 +207,7 @@ val publishedModules =
         "crow-system",
         "crow-material3",
         "crow-lens",
+        "crow-lens-agent",
         "crow-symbols",
     )
 

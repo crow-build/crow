@@ -312,4 +312,51 @@ class ConversationStateTest {
         )
         assertEquals("a\n\nb", turns.single().text)
     }
+
+    @Test
+    fun isUserMessageSeenStaysFalseOnMissingKeyAndNetworkFailureAndTurnsTrueOnResponse() {
+        val fake = FakeBackend(synchronous = true)
+        val noKey = TestChat(chat = fake, backend = BackendMode.OpenRouter)
+        noKey.send("Hello without key")
+        val missingKeyUser = noKey.state.messages.peek().first()
+        assertFalse(
+            noKey.state.isUserMessageSeen(missingKeyUser.id),
+            "MissingKey preflight failure must keep user message Sent, not Seen",
+        )
+
+        val backend = ManualBackend()
+        val chat = TestChat(chat = backend)
+        chat.send("Waiting for response")
+        val pendingUser = chat.state.messages.peek().first()
+        assertFalse(
+            chat.state.isUserMessageSeen(pendingUser.id),
+            "Before any model token/thinking arrives, user message is Sent, not Seen",
+        )
+        assertNotNull(backend.emit)(ChatStreamEvent.ThinkingDelta("Thinking..."))
+        flush()
+        assertTrue(
+            chat.state.isUserMessageSeen(pendingUser.id),
+            "Once thinking streams from the model, user message becomes Seen",
+        )
+    }
+
+    @Test
+    fun stoppingMidThoughtPreservesMeasuredThinkingDuration() {
+        var nowMs = 10_000L
+        val backend = ManualBackend()
+        val chat = TestChat(chat = backend, customClock = { nowMs })
+        chat.send("Think carefully")
+        assertNotNull(backend.emit)(ChatStreamEvent.ThinkingDelta("Considering step 1..."))
+        flush()
+        nowMs += 4_000L
+        chat.state.stop()
+        flush()
+        val stopped = chat.state.messages.peek().last()
+        assertEquals(MessageStatus.Stopped, stopped.status.peek())
+        assertEquals(
+            4,
+            stopped.thinkingDurationSeconds.peek(),
+            "stopping mid-thought must preserve measured thinking duration",
+        )
+    }
 }

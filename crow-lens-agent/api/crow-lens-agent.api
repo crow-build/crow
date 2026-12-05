@@ -1,0 +1,137 @@
+public final class crow/lens/agent/AgentMessageKt {
+	public static final fun AgentActionButton (Lcrow/ui/Symbol;Ljava/lang/String;Lkotlin/jvm/functions/Function0;Lcrow/ui/Modifier;ZLcrow/style/Interaction;Lcrow/signals/Prop;Lcrow/signals/Prop;Lcrow/signals/BooleanProp;Lcrow/runtime/UiScope;)V
+	public static synthetic fun AgentActionButton$default (Lcrow/ui/Symbol;Ljava/lang/String;Lkotlin/jvm/functions/Function0;Lcrow/ui/Modifier;ZLcrow/style/Interaction;Lcrow/signals/Prop;Lcrow/signals/Prop;Lcrow/signals/BooleanProp;Lcrow/runtime/UiScope;ILjava/lang/Object;)V
+	public static final fun AgentMessage (Lcrow/agent/ui/MessageRole;Lcrow/agent/ui/MessageStatus;Lcrow/ui/Modifier;ZZZZZLkotlin/jvm/functions/Function0;Lkotlin/jvm/functions/Function0;Lkotlin/jvm/functions/Function0;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function3;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;Lcrow/signals/Prop;Lcrow/signals/BooleanProp;Lcrow/signals/BooleanProp;Lcrow/signals/BooleanProp;Lcrow/signals/BooleanProp;Lcrow/runtime/UiScope;)V
+	public static synthetic fun AgentMessage$default (Lcrow/agent/ui/MessageRole;Lcrow/agent/ui/MessageStatus;Lcrow/ui/Modifier;ZZZZZLkotlin/jvm/functions/Function0;Lkotlin/jvm/functions/Function0;Lkotlin/jvm/functions/Function0;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function3;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;Lcrow/signals/Prop;Lcrow/signals/BooleanProp;Lcrow/signals/BooleanProp;Lcrow/signals/BooleanProp;Lcrow/signals/BooleanProp;Lcrow/runtime/UiScope;ILjava/lang/Object;)V
+	public static final fun CopyActionButton (Lkotlin/jvm/functions/Function0;Lcrow/ui/Modifier;ZLcrow/signals/BooleanProp;Lcrow/runtime/UiScope;)V
+	public static synthetic fun CopyActionButton$default (Lkotlin/jvm/functions/Function0;Lcrow/ui/Modifier;ZLcrow/signals/BooleanProp;Lcrow/runtime/UiScope;ILjava/lang/Object;)V
+	public static final fun EditActionButton (Lkotlin/jvm/functions/Function0;Lcrow/ui/Modifier;ZLcrow/signals/BooleanProp;Lcrow/runtime/UiScope;)V
+	public static synthetic fun EditActionButton$default (Lkotlin/jvm/functions/Function0;Lcrow/ui/Modifier;ZLcrow/signals/BooleanProp;Lcrow/runtime/UiScope;ILjava/lang/Object;)V
+	public static final fun RetryActionButton (Lkotlin/jvm/functions/Function0;Lcrow/ui/Modifier;ZLcrow/signals/BooleanProp;Lcrow/runtime/UiScope;)V
+	public static synthetic fun RetryActionButton$default (Lkotlin/jvm/functions/Function0;Lcrow/ui/Modifier;ZLcrow/signals/BooleanProp;Lcrow/runtime/UiScope;ILjava/lang/Object;)V
+}
+
+public final class crow/lens/agent/ApprovalCardKt {
+	public static final fun ApprovalCard (Ljava/lang/String;Ljava/lang/String;Lkotlin/jvm/functions/Function0;Lkotlin/jvm/functions/Function0;Lcrow/ui/Modifier;Lcrow/agent/ui/ApprovalDecision;Lcrow/agent/Provenance;ZLkotlin/jvm/functions/Function0;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Lkotlin/jvm/functions/Function1;Lcrow/signals/Prop;Lcrow/signals/Prop;Lcrow/signals/Prop;Lcrow/signals/Prop;Lcrow/signals/BooleanProp;Lcrow/runtime/UiScope;)V
+	public static synthetic fun ApprovalCard$default (Ljava/lang/String;Ljava/lang/String;Lkotlin/jvm/functions/Function0;Lkotlin/jvm/functions/Function0;Lcrow/ui/Modifier;Lcrow/agent/ui/ApprovalDecision;Lcrow/agent/Provenance;ZLkotlin/jvm/functions/Function0;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Lkotlin/jvm/functions/Function1;Lcrow/signals/Prop;Lcrow/signals/Prop;Lcrow/signals/Prop;Lcrow/signals/Prop;Lcrow/signals/BooleanProp;Lcrow/runtime/UiScope;ILjava/lang/Object;)V
+}
+
+public final class crow/lens/agent/LensAgentMarkdownColors {
+	public fun <init> (IIIIIIIIII)V
+	public final fun component1 ()I
+	public final fun component10 ()I
+	public final fun component2 ()I
+	public final fun component3 ()I
+	public final fun component4 ()I
+	public final fun component5 ()I
+	public final fun component6 ()I
+	public final fun component7 ()I
+	public final fun component8 ()I
+	public final fun component9 ()I
+	public final fun copy (IIIIIIIIII)Lcrow/lens/agent/LensAgentMarkdownColors;
+	public static synthetic fun copy$default (Lcrow/lens/agent/LensAgentMarkdownColors;IIIIIIIIIIILjava/lang/Object;)Lcrow/lens/agent/LensAgentMarkdownColors;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getBlockquoteRail ()I
+	public final fun getCodeBlockBackground ()I
+	public final fun getCodeBlockBorder ()I
+	public final fun getCodeBlockHeaderBackground ()I
+	public final fun getDivider ()I
+	public final fun getInlineCodeBackground ()I
+	public final fun getInlineCodeText ()I
+	public final fun getLink ()I
+	public final fun getMutedText ()I
+	public final fun getText ()I
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class crow/lens/agent/LensAgentMarkdownDefaults {
+	public static final field INSTANCE Lcrow/lens/agent/LensAgentMarkdownDefaults;
+	public final fun colors ()Lcrow/lens/agent/LensAgentMarkdownColors;
+	public final fun getSpacing ()Lcrow/lens/agent/LensAgentMarkdownSpacing;
+	public final fun style ()Lcrow/lens/agent/LensAgentMarkdownStyle;
+	public final fun typography ()Lcrow/lens/agent/LensAgentMarkdownTypography;
+}
+
+public final class crow/lens/agent/LensAgentMarkdownSpacing {
+	public fun <init> ()V
+	public synthetic fun <init> (FFFFFILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public synthetic fun <init> (FFFFFLkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1-r2nrmko ()F
+	public final fun component2-r2nrmko ()F
+	public final fun component3-r2nrmko ()F
+	public final fun component4-r2nrmko ()F
+	public final fun component5-r2nrmko ()F
+	public final fun copy-d9EV868 (FFFFF)Lcrow/lens/agent/LensAgentMarkdownSpacing;
+	public static synthetic fun copy-d9EV868$default (Lcrow/lens/agent/LensAgentMarkdownSpacing;FFFFFILjava/lang/Object;)Lcrow/lens/agent/LensAgentMarkdownSpacing;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getBlockGap-r2nrmko ()F
+	public final fun getBlockquoteRailWidth-r2nrmko ()F
+	public final fun getCodeBlockCornerRadius-r2nrmko ()F
+	public final fun getListIndent-r2nrmko ()F
+	public final fun getListItemGap-r2nrmko ()F
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class crow/lens/agent/LensAgentMarkdownStyle {
+	public fun <init> (Lcrow/lens/agent/LensAgentMarkdownColors;Lcrow/lens/agent/LensAgentMarkdownTypography;Lcrow/lens/agent/LensAgentMarkdownSpacing;)V
+	public synthetic fun <init> (Lcrow/lens/agent/LensAgentMarkdownColors;Lcrow/lens/agent/LensAgentMarkdownTypography;Lcrow/lens/agent/LensAgentMarkdownSpacing;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()Lcrow/lens/agent/LensAgentMarkdownColors;
+	public final fun component2 ()Lcrow/lens/agent/LensAgentMarkdownTypography;
+	public final fun component3 ()Lcrow/lens/agent/LensAgentMarkdownSpacing;
+	public final fun copy (Lcrow/lens/agent/LensAgentMarkdownColors;Lcrow/lens/agent/LensAgentMarkdownTypography;Lcrow/lens/agent/LensAgentMarkdownSpacing;)Lcrow/lens/agent/LensAgentMarkdownStyle;
+	public static synthetic fun copy$default (Lcrow/lens/agent/LensAgentMarkdownStyle;Lcrow/lens/agent/LensAgentMarkdownColors;Lcrow/lens/agent/LensAgentMarkdownTypography;Lcrow/lens/agent/LensAgentMarkdownSpacing;ILjava/lang/Object;)Lcrow/lens/agent/LensAgentMarkdownStyle;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getColors ()Lcrow/lens/agent/LensAgentMarkdownColors;
+	public final fun getSpacing ()Lcrow/lens/agent/LensAgentMarkdownSpacing;
+	public final fun getTypography ()Lcrow/lens/agent/LensAgentMarkdownTypography;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class crow/lens/agent/LensAgentMarkdownTypography {
+	public fun <init> (Lcrow/ui/TextStyle;Lcrow/ui/TextStyle;Lcrow/ui/TextStyle;Lcrow/ui/TextStyle;Lcrow/ui/TextStyle;Lcrow/ui/TextStyle;)V
+	public final fun component1 ()Lcrow/ui/TextStyle;
+	public final fun component2 ()Lcrow/ui/TextStyle;
+	public final fun component3 ()Lcrow/ui/TextStyle;
+	public final fun component4 ()Lcrow/ui/TextStyle;
+	public final fun component5 ()Lcrow/ui/TextStyle;
+	public final fun component6 ()Lcrow/ui/TextStyle;
+	public final fun copy (Lcrow/ui/TextStyle;Lcrow/ui/TextStyle;Lcrow/ui/TextStyle;Lcrow/ui/TextStyle;Lcrow/ui/TextStyle;Lcrow/ui/TextStyle;)Lcrow/lens/agent/LensAgentMarkdownTypography;
+	public static synthetic fun copy$default (Lcrow/lens/agent/LensAgentMarkdownTypography;Lcrow/ui/TextStyle;Lcrow/ui/TextStyle;Lcrow/ui/TextStyle;Lcrow/ui/TextStyle;Lcrow/ui/TextStyle;Lcrow/ui/TextStyle;ILjava/lang/Object;)Lcrow/lens/agent/LensAgentMarkdownTypography;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getBody ()Lcrow/ui/TextStyle;
+	public final fun getCaption ()Lcrow/ui/TextStyle;
+	public final fun getCode ()Lcrow/ui/TextStyle;
+	public final fun getHeading1 ()Lcrow/ui/TextStyle;
+	public final fun getHeading2 ()Lcrow/ui/TextStyle;
+	public final fun getHeading3 ()Lcrow/ui/TextStyle;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class crow/lens/agent/MarkdownDefaultsKt {
+	public static final fun AgentMessageText (Ljava/lang/String;Lcrow/ui/Modifier;ZLkotlin/jvm/functions/Function5;Lcrow/signals/Prop;Lcrow/signals/BooleanProp;Lcrow/runtime/UiScope;)V
+	public static synthetic fun AgentMessageText$default (Ljava/lang/String;Lcrow/ui/Modifier;ZLkotlin/jvm/functions/Function5;Lcrow/signals/Prop;Lcrow/signals/BooleanProp;Lcrow/runtime/UiScope;ILjava/lang/Object;)V
+}
+
+public final class crow/lens/agent/MessageStatusIndicatorKt {
+	public static final fun MessageStatusIndicator (Lcrow/agent/ui/MessageStatus;Lcrow/ui/Modifier;Ljava/lang/String;ZLkotlin/jvm/functions/Function0;Lcrow/signals/Prop;Lcrow/signals/Prop;Lcrow/runtime/UiScope;)V
+	public static synthetic fun MessageStatusIndicator$default (Lcrow/agent/ui/MessageStatus;Lcrow/ui/Modifier;Ljava/lang/String;ZLkotlin/jvm/functions/Function0;Lcrow/signals/Prop;Lcrow/signals/Prop;Lcrow/runtime/UiScope;ILjava/lang/Object;)V
+}
+
+public final class crow/lens/agent/TaskCardKt {
+	public static final fun TaskCard (Ljava/lang/String;Lcrow/agent/ui/TaskStatus;Lcrow/ui/Modifier;Ljava/lang/String;Ljava/lang/Float;Ljava/util/List;Lcrow/agent/ui/TraceState;Lcrow/style/Interaction;Lcrow/ui/VisibilityTransition;Lkotlin/jvm/functions/Function1;Lcrow/signals/Prop;Lcrow/signals/Prop;Lcrow/signals/Prop;Lcrow/signals/Prop;Lcrow/signals/Prop;Lcrow/runtime/UiScope;)V
+	public static synthetic fun TaskCard$default (Ljava/lang/String;Lcrow/agent/ui/TaskStatus;Lcrow/ui/Modifier;Ljava/lang/String;Ljava/lang/Float;Ljava/util/List;Lcrow/agent/ui/TraceState;Lcrow/style/Interaction;Lcrow/ui/VisibilityTransition;Lkotlin/jvm/functions/Function1;Lcrow/signals/Prop;Lcrow/signals/Prop;Lcrow/signals/Prop;Lcrow/signals/Prop;Lcrow/signals/Prop;Lcrow/runtime/UiScope;ILjava/lang/Object;)V
+}
+
+public final class crow/lens/agent/TraceRowKt {
+	public static final fun ReasoningBlock (Ljava/lang/String;ZLcrow/ui/Modifier;Ljava/lang/Integer;ZLcrow/agent/ui/TraceState;Lcrow/style/Interaction;Lcrow/ui/VisibilityTransition;Ljava/lang/String;Ljava/lang/String;Lkotlin/jvm/functions/Function0;Lcrow/signals/Prop;Lcrow/signals/BooleanProp;Lcrow/signals/Prop;Lcrow/signals/BooleanProp;Lcrow/runtime/UiScope;)V
+	public static synthetic fun ReasoningBlock$default (Ljava/lang/String;ZLcrow/ui/Modifier;Ljava/lang/Integer;ZLcrow/agent/ui/TraceState;Lcrow/style/Interaction;Lcrow/ui/VisibilityTransition;Ljava/lang/String;Ljava/lang/String;Lkotlin/jvm/functions/Function0;Lcrow/signals/Prop;Lcrow/signals/BooleanProp;Lcrow/signals/Prop;Lcrow/signals/BooleanProp;Lcrow/runtime/UiScope;ILjava/lang/Object;)V
+	public static final fun ToolCallRow (Ljava/lang/String;Lcrow/agent/ui/TraceStatus;Lcrow/ui/Modifier;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Lcrow/agent/ui/TraceState;Lcrow/style/Interaction;Lcrow/ui/VisibilityTransition;Lkotlin/jvm/functions/Function3;Lcrow/signals/Prop;Lcrow/signals/Prop;Lcrow/signals/Prop;Lcrow/signals/Prop;Lcrow/signals/Prop;Lcrow/runtime/UiScope;)V
+	public static synthetic fun ToolCallRow$default (Ljava/lang/String;Lcrow/agent/ui/TraceStatus;Lcrow/ui/Modifier;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Lcrow/agent/ui/TraceState;Lcrow/style/Interaction;Lcrow/ui/VisibilityTransition;Lkotlin/jvm/functions/Function3;Lcrow/signals/Prop;Lcrow/signals/Prop;Lcrow/signals/Prop;Lcrow/signals/Prop;Lcrow/signals/Prop;Lcrow/runtime/UiScope;ILjava/lang/Object;)V
+	public static final fun TraceRow (Ljava/lang/String;Lcrow/agent/ui/TraceStatus;Lcrow/ui/Modifier;Ljava/lang/String;ZLcrow/agent/ui/TraceState;Lcrow/style/Interaction;Lcrow/ui/VisibilityTransition;Lkotlin/jvm/functions/Function3;Lkotlin/jvm/functions/Function1;Lcrow/signals/Prop;Lcrow/signals/Prop;Lcrow/signals/Prop;Lcrow/signals/BooleanProp;Lcrow/runtime/UiScope;)V
+	public static synthetic fun TraceRow$default (Ljava/lang/String;Lcrow/agent/ui/TraceStatus;Lcrow/ui/Modifier;Ljava/lang/String;ZLcrow/agent/ui/TraceState;Lcrow/style/Interaction;Lcrow/ui/VisibilityTransition;Lkotlin/jvm/functions/Function3;Lkotlin/jvm/functions/Function1;Lcrow/signals/Prop;Lcrow/signals/Prop;Lcrow/signals/Prop;Lcrow/signals/BooleanProp;Lcrow/runtime/UiScope;ILjava/lang/Object;)V
+}
+

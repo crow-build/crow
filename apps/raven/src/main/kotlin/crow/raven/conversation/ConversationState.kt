@@ -1,5 +1,6 @@
 package crow.raven.conversation
 
+import crow.raven.data.ChatErrorKind
 import crow.raven.data.ChatMessage
 import crow.raven.data.Conversation
 import crow.raven.data.ConversationRepository
@@ -106,6 +107,39 @@ public class ConversationState(
     /** Stops the streaming reply, keeping what arrived. */
     public fun stop() {
         runner.stop()
+    }
+
+    /**
+     * Returns `true` when [userMessageId] has actually been absorbed by the model (i.e. its
+     * following assistant reply completed, was refused, or already started streaming tokens /
+     * thinking / an image tool call), rather than failing locally before reaching the model
+     * (`MissingKey`, `Network`, `InvalidRequest`, `Auth`). Tracked.
+     */
+    public fun isUserMessageSeen(userMessageId: String): Boolean {
+        val current = messages.value
+        val idx = current.indexOfFirst { it.id == userMessageId }
+        if (idx < 0) return false
+        val next = current.getOrNull(idx + 1) ?: return false
+        if (next.role != MessageRole.Assistant) return false
+        return when (next.status.value) {
+            MessageStatus.Complete,
+            MessageStatus.Refused -> true
+            MessageStatus.Streaming,
+            MessageStatus.Stopped ->
+                next.text.value.isNotEmpty() ||
+                    next.thinking.value.isNotEmpty() ||
+                    next.imagePrompt.value != null
+            MessageStatus.Error -> {
+                val kind = next.errorKind.value
+                val preflightOrTransportFailure =
+                    kind == ChatErrorKind.MissingKey ||
+                        kind == ChatErrorKind.Network ||
+                        kind == ChatErrorKind.InvalidRequest ||
+                        kind == ChatErrorKind.Auth
+                !preflightOrTransportFailure &&
+                    (next.text.value.isNotEmpty() || next.thinking.value.isNotEmpty())
+            }
+        }
     }
 
     /**
