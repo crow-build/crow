@@ -108,6 +108,16 @@ public sealed interface AgentEvent {
         override val timestampMillis: Long,
     ) : AgentEvent
 
+    /**
+     * Marks a run stopped by the person ([AgentRunner.stop]): it ends here and never resumes.
+     * [partialText] is what the model had streamed of its reply when it was stopped.
+     */
+    public data class RunStopped(
+        val runId: String,
+        val partialText: String,
+        override val timestampMillis: Long,
+    ) : AgentEvent
+
     /** Marks a run failed with [message]. */
     public data class RunFailed(
         val runId: String,
@@ -468,6 +478,13 @@ internal object AgentJsonCodec {
                         "finalText" to str(event.finalText),
                         "ts" to num(event.timestampMillis),
                     )
+                is AgentEvent.RunStopped ->
+                    obj(
+                        "type" to str("run_stopped"),
+                        "runId" to str(event.runId),
+                        "partialText" to str(event.partialText),
+                        "ts" to num(event.timestampMillis),
+                    )
                 is AgentEvent.RunFailed ->
                     obj(
                         "type" to str("run_failed"),
@@ -575,6 +592,12 @@ internal object AgentJsonCodec {
                 AgentEvent.RunFinished(
                     runId = o.reqString("runId"),
                     finalText = o.reqString("finalText"),
+                    timestampMillis = ts,
+                )
+            "run_stopped" ->
+                AgentEvent.RunStopped(
+                    runId = o.reqString("runId"),
+                    partialText = o.reqString("partialText"),
                     timestampMillis = ts,
                 )
             "run_failed" ->

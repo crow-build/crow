@@ -4,8 +4,11 @@ import crow.signals.Read
 import crow.signals.externalSignal
 import java.util.concurrent.atomic.AtomicLong
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
@@ -25,6 +28,9 @@ public enum class AgentRunStatus {
 
     /** Most recent run terminated with an unrecoverable error. */
     Failed,
+
+    /** Most recent run was stopped by the person ([AgentRunner.stop]). */
+    Stopped,
 }
 
 /** Pending deferred approval paused mid-tool-call (`RAVEN.md` §2). */
@@ -108,6 +114,45 @@ public data class AgentReplayState(
  * and privacy receipts from an [AgentEventLog] without performing any I/O or tool execution.
  */
 public object AgentReplay {
+    /** The result a tool call gets when the person stopped the run before it ran. */
+    public const val STOPPED_TOOL_RESULT: String = "Not run: the person stopped this run."
+
+    /** The result a tool call gets when its run failed before the call ran. */
+    public const val FAILED_TOOL_RESULT: String = "Not run: this run failed first."
+
+    /**
+     * The latest [exchanges] of [messages] that fit in [maxChars] (`RAVEN-R5C.md` §2). An exchange
+     * starts at an incoming message (the person's, a timer's or an outside event's, all
+     * [ModelRole.User]; back-to-back ones count as one) and runs to the next one. Cutting only there
+     * never separates a tool call from its result, since replay never places an incoming message
+     * between them, and the window always starts with an incoming message. The latest exchange is
+     * always kept whole, even past [maxChars]: the model must see what it's answering.
+     */
+    public fun window(
+        messages: List<ModelMessage>,
+        exchanges: Int,
+        maxChars: Int = Int.MAX_VALUE,
+    ): List<ModelMessage> {
+        require(exchanges > 0) { "A window needs at least one exchange" }
+        var seen = 0
+        var chars = 0L
+        var start = messages.size
+        for (i in messages.indices.reversed()) {
+            chars += messages[i].size()
+            val startsExchange =
+                messages[i].role == ModelRole.User && messages.getOrNull(i - 1)?.role != ModelRole.User
+            if (!startsExchange) continue
+            if (seen > 0 && chars > maxChars) break
+            start = i
+            if (++seen == exchanges) break
+        }
+        // Before the first incoming message (a log that starts mid-run) there's no cut point.
+        return if (seen == 0) messages else messages.subList(start, messages.size)
+    }
+
+    private fun ModelMessage.size(): Long =
+        content.length.toLong() + toolCalls.sumOf { it.argumentsJson.length.toLong() + it.name.length }
+
     /** Replays every event in [log] into an [AgentReplayState]. */
     public fun replay(log: AgentEventLog): AgentReplayState = replay(log.readFrom(0L))
 
@@ -137,6 +182,25 @@ public object AgentReplay {
                 messages.addAll(deferredUserMessages)
                 deferredUserMessages.clear()
             }
+        }
+
+        // A run that ends with tool calls still open (stopped or failed) answers each one, so the
+        // history stays valid for providers (every call answered) and the model knows they never
+        // ran; their approvals are dropped.
+        fun answerCutOffCalls(result: String) {
+            for (call in requestedCalls.values) {
+                completedCallKeys += "$currentTurnSeq:${call.callId}"
+                messages +=
+                    ModelMessage(
+                        role = ModelRole.Tool,
+                        content = result,
+                        toolCallId = call.callId,
+                        toolName = call.toolName,
+                    )
+            }
+            requestedCalls.clear()
+            pendingApprovals.clear()
+            flushDeferredIfReady()
         }
 
         for (entry in entries) {
@@ -243,15 +307,20 @@ public object AgentReplay {
                     pendingApprovals.clear()
                     flushDeferredIfReady()
                 }
+                is AgentEvent.RunStopped -> {
+                    activeRunId = null
+                    status = AgentRunStatus.Stopped
+                    answerCutOffCalls(STOPPED_TOOL_RESULT)
+                    if (e.partialText.isNotBlank()) {
+                        messages += ModelMessage(role = ModelRole.Assistant, content = e.partialText)
+                    }
+                }
                 is AgentEvent.RunFailed -> {
                     activeRunId = null
                     status = AgentRunStatus.Failed
                     lastError = e.message
-                    // Clear dead run's unfinished tool calls and approvals so later runs never
-                    // resurrect stale work from a failed run.
-                    requestedCalls.clear()
-                    pendingApprovals.clear()
-                    flushDeferredIfReady()
+                    // A dead run's unfinished calls never run, and later runs never resurrect them.
+                    answerCutOffCalls(FAILED_TOOL_RESULT)
                 }
             }
         }
@@ -329,8 +398,27 @@ public class AgentRunner(
      * files and new memories reach the next run ([AgentPrompt.compose]).
      */
     private val systemPromptSource: (() -> String)? = null,
+    /**
+     * How many of the latest exchanges each model request carries ([AgentReplay.window]): the log
+     * keeps everything, the model sees the recent conversation, and memory carries the rest.
+     */
+    private val contextExchanges: Int = DEFAULT_CONTEXT_EXCHANGES,
+    /**
+     * A size cap on the same window, in characters of message text and tool arguments: older
+     * exchanges drop first, the latest is always kept ([AgentReplay.window]).
+     */
+    private val contextChars: Int = DEFAULT_CONTEXT_CHARS,
 ) {
+    init {
+        require(contextExchanges > 0) { "contextExchanges must be at least 1" }
+        require(contextChars > 0) { "contextChars must be at least 1" }
+    }
+
     private val runMutex = Mutex()
+    @Volatile private var activeJob: Job? = null
+    @Volatile private var stopRequested = false
+    /** What the model has streamed of the reply in progress, kept for [stop]. */
+    private val streamed = StringBuilder()
     private val messageCounter = AtomicLong(0L)
     private val statusSignal = externalSignal(AgentReplay.replay(eventLog).status)
 
@@ -368,6 +456,30 @@ public class AgentRunner(
             )
         )
 
+    /**
+     * Stops the run in progress for good (the person's Stop), unlike a cancelled or killed process,
+     * which resumes on the next wake-up. A running [runPending] is cancelled and the log gets
+     * [AgentEvent.RunStopped] with what had streamed; a run paused for approval ends the same way.
+     * Messages that arrive later start a new run. Does nothing when no run is open.
+     */
+    public fun stop() {
+        val job = activeJob
+        if (job != null) {
+            stopRequested = true
+            job.cancel(CancellationException("Stopped by the person"))
+            return
+        }
+        // No wake-up running: end a run paused for approval, if there is one.
+        if (!runMutex.tryLock()) return
+        try {
+            val runId = AgentReplay.replay(eventLog).activeRunId ?: return
+            eventLog.append(AgentEvent.RunStopped(runId, "", clock.nowMillis()))
+            statusSignal.value = AgentRunStatus.Stopped
+        } finally {
+            runMutex.unlock()
+        }
+    }
+
     /** Replays [eventLog] deterministically without performing any network or tool calls. */
     public fun replayState(): AgentReplayState = AgentReplay.replay(eventLog)
 
@@ -393,6 +505,22 @@ public class AgentRunner(
                     status = state.status,
                     finalText = state.lastFinalText,
                     pendingApproval = state.pendingApproval,
+                    error = state.lastError,
+                )
+            }
+
+            // Approval decisions alone never start a run: with no run open (it was stopped or
+            // failed), they answer nothing.
+            if (
+                state.activeRunId == null &&
+                    pendingInbox.all { it.event is InboxEvent.ApprovalDecision }
+            ) {
+                inbox.acknowledgeUpTo(pendingInbox.last().seq)
+                statusSignal.value = state.status
+                return@withLock AgentRunResult(
+                    runId = "",
+                    status = state.status,
+                    finalText = state.lastFinalText,
                     error = state.lastError,
                 )
             }
@@ -424,6 +552,12 @@ public class AgentRunner(
             var turnsExecuted = 0
 
             statusSignal.value = AgentRunStatus.Running
+            stopRequested = false
+            activeJob = currentCoroutineContext()[Job]
+            val streamTo: (ModelStreamEvent) -> Unit = { event ->
+                if (event is ModelStreamEvent.TextDelta) synchronized(streamed) { streamed.append(event.text) }
+                onStream?.invoke(event)
+            }
             try {
                 // 1. Absorb pending inbox entries into the durable log (idempotent by ID), then ack.
                 if (pendingInbox.isNotEmpty()) {
@@ -579,7 +713,7 @@ public class AgentRunner(
                         if (safeSystemPrompt.isNotBlank()) {
                             add(ModelMessage(role = ModelRole.System, content = safeSystemPrompt))
                         }
-                        addAll(state.messages)
+                        addAll(AgentReplay.window(state.messages, contextExchanges, contextChars))
                     }
                     val request =
                         ModelRequest(
@@ -606,7 +740,10 @@ public class AgentRunner(
                     eventLog.append(AgentEvent.PrivacyReceiptRecorded(receipt, receipt.timestampMillis))
                     runReceipts += receipt
 
-                    val response = provider.complete(request, onStream)
+                    synchronized(streamed) { streamed.clear() }
+                    val response = provider.complete(request, streamTo)
+                    // Logged below as the assistant message: no longer partial.
+                    synchronized(streamed) { streamed.clear() }
                     turnsExecuted++
 
                     val safeText =
@@ -668,8 +805,18 @@ public class AgentRunner(
                 @Suppress("UNREACHABLE_CODE")
                 error("Unreachable")
             } catch (ce: CancellationException) {
-                // Leave durable log clean for exact resume on next wake-up!
-                statusSignal.value = AgentReplay.replay(eventLog).status
+                if (stopRequested) {
+                    // The person's Stop: end the run for good, keeping what streamed.
+                    withContext(NonCancellable) {
+                        val partial = synchronized(streamed) { streamed.toString().also { streamed.clear() } }
+                        val safePartial = VaultPlaceholders.redactSecrets(partial, vault.knownSecretValues())
+                        eventLog.append(AgentEvent.RunStopped(runId, safePartial, clock.nowMillis()))
+                    }
+                    statusSignal.value = AgentRunStatus.Stopped
+                } else {
+                    // Anything else (the process shutting down) leaves the log for exact resume.
+                    statusSignal.value = AgentReplay.replay(eventLog).status
+                }
                 throw ce
             } catch (e: Exception) {
                 val safeErr =
@@ -686,8 +833,19 @@ public class AgentRunner(
                     receipts = runReceipts,
                     turnsExecuted = turnsExecuted,
                 )
+            } finally {
+                activeJob = null
+                stopRequested = false
             }
         }
+
+    public companion object {
+        /** About twenty back-and-forths with their tool calls ([AgentRunner] `contextExchanges`). */
+        public const val DEFAULT_CONTEXT_EXCHANGES: Int = 40
+
+        /** About 50k tokens of English: room for the system prompt and a reply in most models. */
+        public const val DEFAULT_CONTEXT_CHARS: Int = 200_000
+    }
 
     private suspend fun processPendingToolCalls(
         runId: String,
