@@ -9,6 +9,7 @@ import android.text.style.AbsoluteSizeSpan
 import android.text.style.BackgroundColorSpan
 import android.text.style.ForegroundColorSpan
 import android.text.style.MetricAffectingSpan
+import android.text.style.RelativeSizeSpan
 import android.text.style.StrikethroughSpan
 import android.text.style.UnderlineSpan
 import crow.runtime.Once
@@ -56,7 +57,35 @@ public data class SpanStyle(
     public val strikethrough: Boolean = false,
     /** Additional letter spacing in sp, or [Float.NaN] to inherit. */
     public val letterSpacingSp: Float = Float.NaN,
+    /**
+     * Raises or lowers this span off the line's baseline, for superscripts and subscripts that stay
+     * in the text flow (math, footnote marks, chemical formulas). `null` keeps the baseline.
+     */
+    public val baselineShift: BaselineShift? = null,
+    /**
+     * Font size relative to the surrounding text (`0.7f` is 70%), or [Float.NaN] to inherit. Unlike
+     * [fontSizeSp] it needs no knowledge of the base size, so the same span reads right in a heading
+     * and in body text; nested scales multiply. Applied after [fontSizeSp].
+     */
+    public val fontSizeScale: Float = Float.NaN,
 )
+
+/**
+ * Vertical offset of a [SpanStyle] as a fraction of the span's own font ascent: positive raises,
+ * negative lowers. Shifts of nested spans add up, so a superscript inside a superscript climbs
+ * further (`e^{x^2}`).
+ */
+@JvmInline
+public value class BaselineShift(public val multiplier: Float) {
+    /** Common shifts. */
+    public companion object {
+        /** Half the ascent up: a superscript or exponent. */
+        public val Superscript: BaselineShift = BaselineShift(0.5f)
+
+        /** Half the ascent down: a subscript or index. */
+        public val Subscript: BaselineShift = BaselineShift(-0.5f)
+    }
+}
 
 /** Associates [item] with the half-open character range `[start, end)` in an [AnnotatedText]. */
 public data class SpanRange<out T>(
@@ -182,6 +211,14 @@ public data class AnnotatedText(
                     Spanned.SPAN_EXCLUSIVE_EXCLUSIVE,
                 )
             }
+            if (!st.fontSizeScale.isNaN() && st.fontSizeScale > 0f && st.fontSizeScale != 1f) {
+                builder.setSpan(RelativeSizeSpan(st.fontSizeScale), s, e, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            }
+            val shift = st.baselineShift
+            if (shift != null && shift.multiplier != 0f) {
+                // Set after the size spans on the same range, so the ascent is the span's own.
+                builder.setSpan(BaselineShiftSpan(shift.multiplier), s, e, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            }
         }
         return builder
     }
@@ -204,6 +241,21 @@ private class LetterSpacingSpan(private val spacingPx: Float) : MetricAffectingS
     override fun updateMeasureState(tp: TextPaint) {
         if (tp.textSize > 0f) tp.letterSpacing = spacingPx / tp.textSize
     }
+}
+
+/**
+ * Moves glyphs off the baseline by [multiplier] × the paint's ascent (the platform
+ * `SuperscriptSpan` hard-codes ½ and ignores direction; this one takes any fraction).
+ */
+internal class BaselineShiftSpan(val multiplier: Float) : MetricAffectingSpan() {
+    // TextPaint.ascent() is negative (above the baseline) and a negative baselineShift raises.
+    private fun apply(tp: TextPaint) {
+        tp.baselineShift += kotlin.math.ceil(tp.ascent() * multiplier).toInt()
+    }
+
+    override fun updateDrawState(tp: TextPaint) = apply(tp)
+
+    override fun updateMeasureState(tp: TextPaint) = apply(tp)
 }
 
 /**

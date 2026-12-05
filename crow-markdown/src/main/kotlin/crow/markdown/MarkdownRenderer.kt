@@ -1881,11 +1881,10 @@ private fun appendInlinesToBuilder(
             MarkdownInline.SoftBreak -> builder.append(' ')
             MarkdownInline.HardBreak -> builder.append('\n')
             is MarkdownInline.InlineMath -> {
-                val rendered = node.ast.toInlineDisplayString()
-                val display = if (isRtlContext) isolateLtr(rendered) else rendered
-                builder.withStyle(SpanStyle(italic = true)) {
-                    append(display)
-                }
+                // Math reads left to right even inside an RTL paragraph.
+                if (isRtlContext) builder.append(LRI)
+                builder.appendInlineMath(node.ast.nodes)
+                if (isRtlContext) builder.append(PDI)
             }
             is MarkdownInline.Citation -> {
                 val label = components.formatCitationLabel(node)

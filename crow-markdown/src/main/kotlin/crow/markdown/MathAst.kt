@@ -835,17 +835,19 @@ internal fun appendMathNode(node: MathNode, out: StringBuilder, unicodeScripts: 
         }
         is MathNode.Accent -> {
             appendMathNode(node.body, out, unicodeScripts)
-            val combining =
-                when (node.kind) {
-                    "hat", "widehat" -> "\u0302"
-                    "bar", "overline" -> "\u0304"
-                    "vec" -> "\u20D7"
-                    "tilde", "widetilde" -> "\u0303"
-                    "dot" -> "\u0307"
-                    "ddot" -> "\u0308"
-                    else -> ""
-                }
-            out.append(combining)
+            out.append(accentMark(node.kind))
         }
     }
 }
+
+/** The combining mark an [MathNode.Accent] of [kind] puts over its body, or `""` if none. */
+internal fun accentMark(kind: String): String =
+    when (kind) {
+        "hat", "widehat" -> "\u0302"
+        "bar", "overline" -> "\u0304"
+        "vec" -> "\u20D7"
+        "tilde", "widetilde" -> "\u0303"
+        "dot" -> "\u0307"
+        "ddot" -> "\u0308"
+        else -> ""
+    }

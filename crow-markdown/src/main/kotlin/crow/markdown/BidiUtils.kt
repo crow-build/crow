@@ -2,8 +2,8 @@ package crow.markdown
 
 import crow.runtime.LayoutDirection
 
-private const val LRI: Char = '\u2066'
-private const val PDI: Char = '\u2069'
+internal const val LRI: Char = '\u2066'
+internal const val PDI: Char = '\u2069'
 
 /**
  * Detects the strong paragraph direction of [text] per Unicode UAX #9 (first strong directional

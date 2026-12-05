@@ -34,6 +34,69 @@ import org.robolectric.RobolectricTestRunner
  */
 @RunWith(RobolectricTestRunner::class)
 class AnnotatedTextAndSelectionTest {
+    @Test
+    fun baselineShiftRaisesSuperscriptsLowersSubscriptsAndNestedShiftsAddUp() {
+        val annotated = buildAnnotatedText {
+            append("e")
+            withStyle(SpanStyle(fontSizeSp = 10f, baselineShift = BaselineShift.Superscript)) {
+                append("x")
+                withStyle(SpanStyle(baselineShift = BaselineShift.Superscript)) { append("2") }
+            }
+            withStyle(SpanStyle(baselineShift = BaselineShift.Subscript)) { append("i") }
+            withStyle(SpanStyle(baselineShift = BaselineShift(0f))) { append(" ") }
+        }
+        val spanned = annotated.toSpanned(scaledDensity = 2f)
+        val shifts = spanned.getSpans(0, spanned.length, BaselineShiftSpan::class.java)
+        assertEquals(3, shifts.size, "A zero shift adds no span")
+
+        fun shiftAt(offset: Int): Int {
+            val tp = TextPaint().apply { textSize = 40f }
+            for (span in spanned.getSpans(offset, offset + 1, android.text.style.MetricAffectingSpan::class.java)) {
+                span.updateMeasureState(tp)
+            }
+            return tp.baselineShift
+        }
+        val sup = shiftAt(1)
+        val nested = shiftAt(2)
+        val sub = shiftAt(3)
+        assertTrue(sup < 0, "A superscript is raised (negative shift), got $sup")
+        assertTrue(nested < sup, "A superscript inside a superscript climbs further: $nested vs $sup")
+        assertTrue(sub > 0, "A subscript is lowered (positive shift), got $sub")
+        assertEquals(0, shiftAt(0), "Unstyled text stays on the baseline")
+        // The shift is half of the span's own (20px) ascent, not the 40px base paint's.
+        val ownAscent = TextPaint().apply { textSize = 20f }.ascent()
+        assertEquals(kotlin.math.ceil(ownAscent * 0.5f).toInt(), sup)
+    }
+
+    @Test
+    fun fontSizeScaleIsRelativeToTheSurroundingSizeAndNestedScalesMultiply() {
+        val annotated = buildAnnotatedText {
+            append("a")
+            withStyle(SpanStyle(fontSizeScale = 0.5f, baselineShift = BaselineShift.Superscript)) {
+                append("b")
+                withStyle(SpanStyle(fontSizeScale = 0.5f)) { append("c") }
+            }
+            withStyle(SpanStyle(fontSizeScale = 1f)) { append("d") }
+        }
+        val spanned = annotated.toSpanned(scaledDensity = 2f)
+        assertEquals(2, spanned.getSpans(0, spanned.length, android.text.style.RelativeSizeSpan::class.java).size)
+
+        fun paintAt(offset: Int): TextPaint {
+            val tp = TextPaint().apply { textSize = 40f }
+            for (span in spanned.getSpans(offset, offset + 1, android.text.style.MetricAffectingSpan::class.java)) {
+                span.updateMeasureState(tp)
+            }
+            return tp
+        }
+        assertEquals(40f, paintAt(0).textSize)
+        assertEquals(20f, paintAt(1).textSize)
+        assertEquals(10f, paintAt(2).textSize)
+        assertEquals(40f, paintAt(3).textSize)
+        // The shift uses the scaled (20px) ascent.
+        val ownAscent = TextPaint().apply { textSize = 20f }.ascent()
+        assertEquals(kotlin.math.ceil(ownAscent * 0.5f).toInt(), paintAt(1).baselineShift)
+    }
+
 
     private fun findTextNode(root: LNode): TextNode {
         if (root is TextNode) return root
