@@ -378,7 +378,9 @@ jobs:
           SIGNING_PASSWORD: ${{ secrets.SIGNING_PASSWORD }}
         run: |
           gradle cleanLocalStaging
-          gradle bundleCentralPortal -Pcrow.version="${{ needs.verify.outputs.version }}" -Pcrow.requireSigning=true
+          # Central's monthly file/size budget applies only when this run uploads to Central.
+          gradle bundleCentralPortal -Pcrow.version="${{ needs.verify.outputs.version }}" -Pcrow.requireSigning=true \
+            -Pcrow.centralBudget="${{ needs.verify.outputs.publish_central }}"
 
       - name: Download CLI archives for preflight layout verification
         uses: actions/download-artifact@v7
