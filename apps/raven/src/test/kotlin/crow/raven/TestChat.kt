@@ -6,6 +6,7 @@ import crow.raven.backend.FakeBackend
 import crow.raven.backend.FakeImageBackend
 import crow.raven.backend.ImageBackend
 import crow.raven.conversation.ConversationState
+import crow.raven.conversation.ReplyContext
 import crow.raven.conversation.TurnRunner
 import crow.raven.data.BackendMode
 import crow.raven.data.ChatKeys
@@ -32,6 +33,7 @@ internal class TestChat(
     openRouterKey: String = "",
     falKey: String = "",
     customClock: (() -> Long)? = null,
+    replyContext: (String) -> ReplyContext = { ReplyContext() },
 ) {
     private val owner = detachedRoot { checkNotNull(currentOwner()) }
     private var now = 1_000L
@@ -57,7 +59,7 @@ internal class TestChat(
             clock,
             ids,
         )
-    val state = ConversationState(repository, runner, clock, ids)
+    val state = ConversationState(repository, runner, replyContext, clock, ids)
 
     /** Sends [text] and lets the reply's queued work run. */
     fun send(text: String): Boolean = state.send(text).also { flush() }

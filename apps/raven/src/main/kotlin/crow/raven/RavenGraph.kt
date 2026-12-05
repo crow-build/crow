@@ -1,5 +1,6 @@
 package crow.raven
 
+import crow.agent.AgentDirectory
 import crow.inject.App
 import crow.inject.AppGraph
 import crow.inject.Provides
@@ -20,6 +21,7 @@ import crow.raven.data.SecretApiKeyStore
 import crow.raven.data.openChatStore
 import crow.raven.models.ModelCatalog
 import crow.raven.models.OpenRouterModelSource
+import crow.raven.ravens.Ravens
 import crow.runtime.CrowApplication
 import crow.runtime.ProcessHost
 import crow.signals.effect
@@ -41,6 +43,7 @@ public interface RavenGraph {
     public val images: ImageStore
     public val conversation: ConversationState
     public val models: ModelCatalog
+    public val ravens: Ravens
 }
 
 /**
@@ -104,11 +107,18 @@ public fun turnRunner(
     process: ProcessHost,
 ): TurnRunner = TurnRunner(settings, keys, backends, images, process.owner.coroutineScope)
 
+/** The ravens are open files in `files/raven/ravens/` (`RAVEN.md` §3), backed up with the chats. */
+@Provides(App::class)
+public fun ravens(process: ProcessHost): Ravens =
+    Ravens(AgentDirectory(File(chatDir(process), "ravens")))
+
+/** A raven's conversation sends its prompt with every reply. */
 @Provides(App::class)
 public fun conversationState(
     repository: ConversationRepository,
     runner: TurnRunner,
-): ConversationState = ConversationState(repository, runner)
+    ravens: Ravens,
+): ConversationState = ConversationState(repository, runner, replyContext = ravens::replyContext)
 
 /**
  * The model list refreshes on the process's scope: leaving the picker doesn't drop a fetch halfway.

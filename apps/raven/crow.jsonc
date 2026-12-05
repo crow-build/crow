@@ -32,6 +32,7 @@
   },
   "dependencies": {
     "crow-ui": "bom",
+    "crow-agent": "bom",
     "crow-agent-ui": "bom",
     "crow-lens": "bom",
     "crow-lens-agent": "bom",

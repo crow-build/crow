@@ -1,5 +1,6 @@
 package crow.raven.conversation
 
+import crow.agent.AgentProfile
 import crow.lens.Button
 import crow.lens.ButtonSize
 import crow.lens.ButtonVariant
@@ -11,6 +12,8 @@ import crow.raven.data.BackendMode
 import crow.raven.data.ChatKeys
 import crow.raven.data.ChatSettings
 import crow.raven.data.MediaItem
+import crow.raven.ravens.RavenAvatar
+import crow.raven.ravens.Ravens
 import crow.runtime.Once
 import crow.runtime.TextState
 import crow.runtime.Ui
@@ -18,7 +21,6 @@ import crow.signals.derived
 import crow.signals.renderEffect
 import crow.signals.signal
 import crow.symbols.Symbols
-import crow.symbols.rounded.Add
 import crow.symbols.rounded.KeyboardArrowDown
 import crow.symbols.rounded.Menu
 import crow.symbols.rounded.PhotoLibrary
@@ -68,9 +70,10 @@ import crow.ui.windowInsets
 @Ui
 internal fun ConversationScreen(
     @Once state: ConversationState,
+    @Once ravens: Ravens,
     @Once settings: ChatSettings,
     @Once keys: ChatKeys,
-    @Once onOpenThreads: () -> Unit,
+    @Once onOpenRavens: () -> Unit,
     @Once onOpenMedia: () -> Unit,
     @Once onOpenSettings: () -> Unit,
     @Once onOpenImage: (MediaItem) -> Unit,
@@ -100,8 +103,12 @@ internal fun ConversationScreen(
                     get() = (composerHeightPx.value / density + 8f).dp
             }
 
+    // The raven whose conversation this is; null for a chat from before ravens.
+    val raven = derived {
+        state.activeConversationId.value?.let(Ravens::ravenIdOf)?.let(ravens::byId)
+    }
     val headerTitle = derived {
-        state.currentConversation()?.title ?: Turns.DEFAULT_TITLE
+        raven.value?.identity?.name ?: state.currentConversation()?.title ?: Turns.DEFAULT_TITLE
     }
     val isEmpty = derived { state.messages.value.isEmpty() }
 
@@ -147,6 +154,7 @@ internal fun ConversationScreen(
 
         if (isEmpty.value) {
             EmptyConversationPrompt(
+                raven = raven.value,
                 settings = settings,
                 keys = keys,
                 onOpenSettings = onOpenSettings,
@@ -190,7 +198,8 @@ internal fun ConversationScreen(
             }
         }
 
-        // Floating glass top chrome. A fresh, empty chat shows only the way out (threads, media).
+        // Floating glass top chrome: the way to the ravens with the raven's name, and media. A
+        // raven has one conversation, so there's no new-chat button.
         Row(
             Modifier.fillMaxWidth()
                 .align(Alignment.TopCenter)
@@ -199,32 +208,14 @@ internal fun ConversationScreen(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            // Threads and the title share one pill (the menu belongs to the title); it takes what's
-            // left and no more, so the buttons stay at the edge. A fresh chat has no title yet.
+            // The ravens button and the title share one pill (the menu belongs to the title); it
+            // takes what's left and no more, so the media button stays at the edge.
             Box(Modifier.weight(1f)) {
-                if (isEmpty.value) {
-                    GlassIconButton(
-                        symbol = Symbols.Rounded.Menu,
-                        contentDescription = "Threads",
-                        onClick = onOpenThreads,
-                    )
-                } else {
-                    GlassActionPill(
-                        symbol = Symbols.Rounded.Menu,
-                        contentDescription = "Threads",
-                        title = headerTitle.value,
-                        onClick = onOpenThreads,
-                    )
-                }
-            }
-            if (!isEmpty.value) {
-                GlassIconButton(
-                    symbol = Symbols.Rounded.Add,
-                    contentDescription = "New chat",
-                    onClick = {
-                        state.startNew()
-                        composer.setText("")
-                    },
+                GlassActionPill(
+                    symbol = Symbols.Rounded.Menu,
+                    contentDescription = "Ravens",
+                    title = headerTitle.value,
+                    onClick = onOpenRavens,
                 )
             }
             GlassIconButton(
@@ -236,9 +227,13 @@ internal fun ConversationScreen(
     }
 }
 
-/** A fresh chat: one greeting, and a way to the key when there isn't one yet. */
+/**
+ * A conversation with no messages yet: the raven says hello (a chat from before ravens just asks),
+ * with a way to the key when there isn't one yet.
+ */
 @Ui
 private fun EmptyConversationPrompt(
+    raven: AgentProfile?,
     @Once settings: ChatSettings,
     @Once keys: ChatKeys,
     @Once onOpenSettings: () -> Unit,
@@ -249,10 +244,21 @@ private fun EmptyConversationPrompt(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
+            if (raven != null) {
+                RavenAvatar(identity = raven.identity, sizeDp = 72f)
+                Text(
+                    text = "Hi, I'm ${raven.identity.name}.",
+                    style = Lens.typography.title2.copy(textAlign = TextAlign.Center),
+                    color = Lens.colors.foreground,
+                )
+            }
             Text(
                 text = "What can I help with?",
-                style = Lens.typography.title2.copy(textAlign = TextAlign.Center),
-                color = Lens.colors.foreground,
+                style =
+                    (if (raven != null) Lens.typography.body else Lens.typography.title2).copy(
+                        textAlign = TextAlign.Center
+                    ),
+                color = if (raven != null) Lens.colors.mutedForeground else Lens.colors.foreground,
             )
             if (settings.backend.value == BackendMode.OpenRouter && !keys.openRouter.hasKey.value) {
                 Text(

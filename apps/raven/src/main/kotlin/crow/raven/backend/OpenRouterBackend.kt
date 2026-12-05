@@ -168,7 +168,7 @@ public class OpenRouterBackend(
                     JSONObject(payload)
                 } catch (_: JSONException) {
                     return // The SSE spec says to tolerate a malformed event rather than fail the
-                           // reply.
+                    // reply.
                 }
             val error = chunk.optJSONObject("error")
             if (error != null) {
@@ -325,6 +325,11 @@ public class OpenRouterBackend(
         /** The JSON body for [request]. Exposed for tests; makes no network call. */
         internal fun buildRequestBody(request: ChatRequest): String {
             val messages = JSONArray()
+            request.system
+                ?.takeIf { it.isNotBlank() }
+                ?.let {
+                    messages.put(JSONObject().put("role", "system").put("content", it))
+                }
             for (turn in request.messages) {
                 messages.put(
                     JSONObject()

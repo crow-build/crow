@@ -18,6 +18,8 @@ import java.util.UUID
 public class ConversationState(
     private val repository: ConversationRepository,
     private val runner: TurnRunner,
+    /** What replies in a conversation are sent with: a raven's conversation gets its prompt. */
+    private val replyContext: (conversationId: String) -> ReplyContext = { ReplyContext() },
     private val clock: () -> Long = System::currentTimeMillis,
     private val ids: () -> String = { UUID.randomUUID().toString() },
 ) {
@@ -160,7 +162,9 @@ public class ConversationState(
                 initialStatus = MessageStatus.Streaming,
             )
         messages.value = after + reply
-        runner.start(reply, history = after) { settled -> save(settled) }
+        runner.start(reply, history = after, context = replyContext(convId)) { settled ->
+            save(settled)
+        }
     }
 
     /** Creates or refreshes the open conversation for a new turn led by [preview]. */

@@ -10,8 +10,12 @@ import crow.raven.data.ThemeMode
 import crow.raven.media.ImageViewer
 import crow.raven.media.MediaScreen
 import crow.raven.models.ModelPickerScreen
+import crow.raven.ravens.AboutYouScreen
+import crow.raven.ravens.OnboardingScreen
+import crow.raven.ravens.RavenEditorScreen
+import crow.raven.ravens.Ravens
+import crow.raven.ravens.RavensScreen
 import crow.raven.settings.SettingsScreen
-import crow.raven.threads.ThreadsScreen
 import crow.runtime.BackStack
 import crow.runtime.CrowApp
 import crow.runtime.NavHost
@@ -19,6 +23,7 @@ import crow.runtime.Once
 import crow.runtime.Ui
 import crow.runtime.onBack
 import crow.signals.currentCoroutineScope
+import crow.signals.effect
 import crow.signals.renderEffect
 import crow.ui.Box
 import crow.ui.CupertinoSlideTransition
@@ -42,8 +47,14 @@ import kotlinx.coroutines.launch
 
 /** Top-level navigation destinations in Raven. */
 public sealed interface ChatRoute {
-    /** The three-page home: threads, chat, media. */
+    /** The three-page home: ravens, the open raven's conversation, media. */
     public data object Home : ChatRoute
+
+    /** Makes a raven ([ravenId] `null`) or edits one. */
+    public data class EditRaven(val ravenId: String?) : ChatRoute
+
+    /** `USER.md`: what every raven knows about the person. */
+    public data object AboutYou : ChatRoute
 
     public data object Settings : ChatRoute
 
@@ -77,7 +88,7 @@ internal val ViewerTransition: SpatialNavTransition =
 
 /** Pages of the home pager. The app opens on [CHAT]. */
 internal object HomePage {
-    const val THREADS: Int = 0
+    const val RAVENS: Int = 0
     const val CHAT: Int = 1
     const val MEDIA: Int = 2
     const val COUNT: Int = 3
@@ -104,6 +115,14 @@ public fun RavenRoot(
 
     val settings = graph.settings
     val conversation = graph.conversation
+    val ravens = graph.ravens
+    // The open raven's conversation shows whenever no other is open: at launch, right after
+    // onboarding, and after the open chat or raven is deleted.
+    effect({ ravens.selectedId.value to (conversation.activeConversationId.value == null) }) {
+        (id, none),
+        _ ->
+        if (id != null && none) conversation.open(Ravens.conversationId(id))
+    }
     SystemBars(darkIcons = settings.theme.value == ThemeMode.Light)
 
     val wallpaper = wallpaperColor()
@@ -124,72 +143,120 @@ public fun RavenRoot(
                         cooperateWithScroll = true,
                     )
             )
-        Box(Modifier.fillMaxSize()) {
-            NavHost(
-                stack = stack,
-                transition = navTransition,
-                transitionFor = { from, to ->
-                    if (from is ChatRoute.Viewer || to is ChatRoute.Viewer) ViewerTransition
-                    else null
-                },
-            ) { route ->
-                when (route) {
-                    ChatRoute.Home ->
-                        HomePager(
-                            graph = graph,
-                            pager = pager,
-                            onOpenSettings = { stack.push(ChatRoute.Settings) },
-                            onOpenImage = { item -> stack.push(ChatRoute.Viewer(item.id)) },
-                        )
-                    ChatRoute.Settings ->
-                        Box(Modifier.fillMaxSize().interactiveNavGesture(navTransition)) {
-                            SettingsScreen(
-                                settings = settings,
-                                keys = graph.keys,
-                                models = graph.models,
-                                onOpenModels = { stack.push(ChatRoute.Models) },
-                                onBack = { stack.pop() },
+        // Until onboarding has made the primary raven there's nothing else to show.
+        if (ravens.primary() == null) {
+            OnboardingScreen(ravens)
+        } else
+            Box(Modifier.fillMaxSize()) {
+                NavHost(
+                    stack = stack,
+                    transition = navTransition,
+                    transitionFor = { from, to ->
+                        if (from is ChatRoute.Viewer || to is ChatRoute.Viewer) ViewerTransition
+                        else null
+                    },
+                ) { route ->
+                    when (route) {
+                        ChatRoute.Home ->
+                            HomePager(
+                                graph = graph,
+                                pager = pager,
+                                onOpenSettings = { stack.push(ChatRoute.Settings) },
+                                onOpenImage = { item -> stack.push(ChatRoute.Viewer(item.id)) },
+                                onEditRaven = { id -> stack.push(ChatRoute.EditRaven(id)) },
+                                onAboutYou = { stack.push(ChatRoute.AboutYou) },
                             )
-                        }
-                    ChatRoute.Models ->
-                        Box(Modifier.fillMaxSize().interactiveNavGesture(navTransition)) {
-                            ModelPickerScreen(
-                                catalog = graph.models,
-                                selected = settings.modelId,
-                                onBack = { stack.pop() },
-                            )
-                        }
-                    is ChatRoute.Viewer ->
-                        Box(Modifier.fillMaxSize().interactiveNavGesture(ViewerTransition)) {
-                            ImageViewer(
-                                item =
-                                    graph.images.media.items.peek().firstOrNull {
-                                        it.id == route.mediaId
-                                    },
-                                onClose = { stack.pop() },
-                                onOpenThread = { item ->
-                                    // Show the thread under the viewer first, then close it once
-                                    // the
-                                    // chat has laid the image out, so the image flies into its
-                                    // bubble.
-                                    conversation.open(item.threadId)
-                                    pager.scrollToPage(HomePage.CHAT)
-                                    scope.launch {
-                                        delay(OPEN_THREAD_SETTLE_MS)
+                        is ChatRoute.EditRaven ->
+                            Box(Modifier.fillMaxSize().interactiveNavGesture(navTransition)) {
+                                RavenEditorScreen(
+                                    ravens = ravens,
+                                    existing =
+                                        route.ravenId?.let {
+                                            ravens.list.peek().firstOrNull { r -> r.id == it }
+                                        },
+                                    onBack = { stack.pop() },
+                                    onCreated = { raven ->
                                         stack.pop()
-                                    }
-                                },
-                            )
-                        }
+                                        openRaven(graph, raven.id)
+                                        pager.scrollToPage(HomePage.CHAT)
+                                    },
+                                    onDelete = { raven ->
+                                        stack.pop()
+                                        deleteRaven(graph, raven.id)
+                                    },
+                                )
+                            }
+                        ChatRoute.AboutYou ->
+                            Box(Modifier.fillMaxSize().interactiveNavGesture(navTransition)) {
+                                AboutYouScreen(ravens = ravens, onBack = { stack.pop() })
+                            }
+                        ChatRoute.Settings ->
+                            Box(Modifier.fillMaxSize().interactiveNavGesture(navTransition)) {
+                                SettingsScreen(
+                                    settings = settings,
+                                    keys = graph.keys,
+                                    models = graph.models,
+                                    onOpenModels = { stack.push(ChatRoute.Models) },
+                                    onBack = { stack.pop() },
+                                )
+                            }
+                        ChatRoute.Models ->
+                            Box(Modifier.fillMaxSize().interactiveNavGesture(navTransition)) {
+                                ModelPickerScreen(
+                                    catalog = graph.models,
+                                    selected = settings.modelId,
+                                    onBack = { stack.pop() },
+                                )
+                            }
+                        is ChatRoute.Viewer ->
+                            Box(Modifier.fillMaxSize().interactiveNavGesture(ViewerTransition)) {
+                                ImageViewer(
+                                    item =
+                                        graph.images.media.items.peek().firstOrNull {
+                                            it.id == route.mediaId
+                                        },
+                                    onClose = { stack.pop() },
+                                    onOpenThread = { item ->
+                                        // Show the thread under the viewer first, then close it
+                                        // once
+                                        // the
+                                        // chat has laid the image out, so the image flies into its
+                                        // bubble.
+                                        conversation.open(item.threadId)
+                                        pager.scrollToPage(HomePage.CHAT)
+                                        scope.launch {
+                                            delay(OPEN_THREAD_SETTLE_MS)
+                                            stack.pop()
+                                        }
+                                    },
+                                )
+                            }
+                    }
                 }
             }
-        }
     }
 }
 
+/** Opens raven [ravenId]'s conversation. */
+internal fun openRaven(graph: RavenGraph, ravenId: String) {
+    graph.ravens.selectedId.value = ravenId
+    graph.conversation.open(Ravens.conversationId(ravenId))
+}
+
 /**
- * Threads, chat and media side by side. Every cold start shows the chat page; back from a side page
- * returns to it (predictive back scrubs the pager); leaving the chat hides the keyboard.
+ * Deletes raven [ravenId] with its files, conversation and images, together, so a later raven given
+ * the same id never inherits them. If it was open, the selection moves to the primary and the
+ * conversation closes; [RavenRoot]'s effect then opens the primary's.
+ */
+internal fun deleteRaven(graph: RavenGraph, ravenId: String) {
+    graph.ravens.delete(ravenId)
+    graph.conversation.delete(Ravens.conversationId(ravenId))
+}
+
+/**
+ * Ravens, the open conversation and media side by side. Every cold start shows the chat page; back
+ * from a side page returns to it (predictive back scrubs the pager); leaving the chat hides the
+ * keyboard.
  */
 @Ui
 internal fun HomePager(
@@ -197,6 +264,8 @@ internal fun HomePager(
     @Once pager: PagerState,
     @Once onOpenSettings: () -> Unit,
     @Once onOpenImage: (MediaItem) -> Unit,
+    @Once onEditRaven: (String?) -> Unit,
+    @Once onAboutYou: () -> Unit,
 ) {
     val focus = focusController()
     val state = graph.conversation
@@ -212,15 +281,17 @@ internal fun HomePager(
     }
 
     HorizontalPager(state = pager, modifier = Modifier.fillMaxSize()) { page ->
-        if (page == HomePage.THREADS) {
-            ThreadsScreen(
+        if (page == HomePage.RAVENS) {
+            RavensScreen(
+                ravens = graph.ravens,
                 state = state,
-                settings = graph.settings,
-                keys = graph.keys,
-                onNewChat = {
-                    state.startNew()
+                onOpenRaven = { id ->
+                    openRaven(graph, id)
                     pager.animateScrollToPage(HomePage.CHAT)
                 },
+                onEditRaven = onEditRaven,
+                onNewRaven = { onEditRaven(null) },
+                onAboutYou = onAboutYou,
                 onOpenConversation = { id ->
                     state.open(id)
                     pager.animateScrollToPage(HomePage.CHAT)
@@ -230,9 +301,10 @@ internal fun HomePager(
         } else if (page == HomePage.CHAT) {
             ConversationScreen(
                 state = state,
+                ravens = graph.ravens,
                 settings = graph.settings,
                 keys = graph.keys,
-                onOpenThreads = { pager.animateScrollToPage(HomePage.THREADS) },
+                onOpenRavens = { pager.animateScrollToPage(HomePage.RAVENS) },
                 onOpenMedia = { pager.animateScrollToPage(HomePage.MEDIA) },
                 onOpenSettings = onOpenSettings,
                 onOpenImage = onOpenImage,

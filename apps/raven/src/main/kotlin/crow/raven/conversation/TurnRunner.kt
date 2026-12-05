@@ -29,6 +29,19 @@ import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.launch
 
 /**
+ * What a reply is sent with besides the conversation: the [system] message (a raven's identity,
+ * soul, rules and memory) and at most [maxTurns] of the latest turns.
+ */
+public data class ReplyContext(
+    val system: String? = null,
+    val maxTurns: Int = Int.MAX_VALUE,
+) {
+    init {
+        require(maxTurns > 0) { "A reply needs at least one turn" }
+    }
+}
+
+/**
  * Runs one reply at a time: streams it from the chosen backend and, when the model asks for an
  * image (its `generate_image` tool), makes the image. Events arrive on backend threads and are
  * applied on the graph thread; stopping cancels the job, so nothing from a stopped turn lands.
@@ -57,10 +70,12 @@ public class TurnRunner(
     /**
      * Streams [reply] (status `Streaming`) as the answer to [history], calling [persist] with it
      * once it settles: completed, refused, failed or stopped. A running turn is stopped first.
+     * [context] adds the system message and caps how much history is sent.
      */
     public fun start(
         reply: LiveMessage,
         history: List<LiveMessage>,
+        context: ReplyContext = ReplyContext(),
         persist: (LiveMessage) -> Unit,
     ) {
         stop()
@@ -71,7 +86,7 @@ public class TurnRunner(
         val started =
             scope.launch(start = CoroutineStart.LAZY) {
                 try {
-                    run(reply, history)
+                    run(reply, history, context)
                 } finally {
                     // stop() settles a stopped turn itself (and clears `job`), so it never settles
                     // twice;
@@ -107,7 +122,11 @@ public class TurnRunner(
         save?.invoke(settled)
     }
 
-    private suspend fun run(reply: LiveMessage, history: List<LiveMessage>) {
+    private suspend fun run(
+        reply: LiveMessage,
+        history: List<LiveMessage>,
+        context: ReplyContext,
+    ) {
         val mode = settings.backend.peek()
         val key = keys.openRouter.getKey()
         if (mode == BackendMode.OpenRouter && key.isBlank()) {
@@ -117,7 +136,7 @@ public class TurnRunner(
             )
             return
         }
-        val turns = Turns.requestTurns(history)
+        val turns = Turns.requestTurns(history, context.maxTurns)
         if (turns.isEmpty()) {
             reply.fail(ChatErrorKind.InvalidRequest, "Nothing to send yet.")
             return
@@ -129,6 +148,7 @@ public class TurnRunner(
                 effort = settings.effort.peek(),
                 messages = turns,
                 imageTool = images != null,
+                system = context.system,
             )
         val backend = if (mode == BackendMode.Fake) backends.fakeChat else backends.chat
         var imagePrompt: String? = null

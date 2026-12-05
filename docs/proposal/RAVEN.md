@@ -165,6 +165,21 @@ Raven pulls these into Crow. Each is built to Crow's bar: explicit API, KDoc, te
 | R10 | Generative UI: `crow-genui` | R3 |
 | R11 | Manual export and import | R2 |
 
+**R5 in three parts (2026-12-05):**
+
+- **R5a, `crow-agent` (done):** a raven is a folder of open files (`IDENTITY.md` as `key: value` lines, `SOUL.md`, `RULES.md`, `workspace/memory/INDEX.md`) in an `AgentDirectory`, with the shared `USER.md` beside them; ids are slugs of the name, there is one primary and it can't be deleted. `WorkspaceTools` (`read`, `write`, `edit`, `glob`, `grep`, `sh`) are confined to the workspace by canonical path (no `..` or symlink escape; `USER.md` maps to the shared file and only the primary writes it; `sh` always asks). `AgentPrompt.compose` orders the prompt safety → job (rules) → who you are (identity, soul) → `USER.md` → memory index → workspace, so safety ranks above the soul. `AgentRunner` reads its system prompt per run, so a memory written in one run is in the next.
+- **R5b, the app on the current reply path (done):** onboarding makes the primary (name, avatar, color, the person's name into `USER.md`); page 0 is the ravens page (each raven with its last message, "About you" to edit `USER.md`, chats from before ravens, a button for a new raven); each raven has one conversation (`raven:<id>`) on page 1, the primary's on launch; the raven editor (name, avatar, color, soul, rules; delete for all but the primary, which takes its conversation and images with it). Replies send the raven's composed prompt and only the latest 40 turns. The reply path (`TurnRunner`) has no tool loop, so the prompt leaves out the file tools (`workspaceTools = false`) and nothing writes memory yet: R5b is a step toward R5c, not something to use daily without it. Ravens' files back up with the chats (Android Auto Backup, as `crow.jsonc` already allows).
+- **R5c, replies on `crow-agent`** (from Gemini's R5 review, 2026-12-05): a raven's conversation runs on `AgentRunner` with its durable log, `OpenRouterProvider` and the workspace tools, so memory and `USER.md` writes become real; `TurnRunner`, `ReplyContext` and the turn cap go. Before that works:
+  1. **Taint per run:** `AgentReplay` keeps `tainted` for the whole log, so one `read` of a memory note would make every later write ask. Scope it to the run (and decide whether the raven's own notes count as untrusted).
+  2. **A history window in `AgentRunner`:** it sends the whole log; keep the latest turns without splitting a tool call from its result.
+  3. **Provider parity with `OpenRouterBackend`:** reasoning text (and echoing `reasoning_details` across tool turns), `content_filter` and 403 refusals, a stream cut off before `finish_reason`, typed errors (auth, credits, rate limit with `Retry-After`), `max_tokens`, the 180 s read timeout.
+  4. **Stop:** cancelling `runPending` leaves the run Running, so the next message resumes it; Stop needs a `RunStopped` event that keeps what streamed.
+  5. **Live trace rows:** tool started, tool result and approval callbacks next to the text stream.
+  6. **Images as a tool** with queue progress and a media item tied to the message; retry after a failed run without repeating the person's message.
+  7. **Migration:** an idempotent import of each `raven:<id>` conversation into its event log; earlier chats stay readable.
+  8. **Per-raven model** (`AgentProfile.model`) and a soul or rules change the raven proposes, shown as a diff the person approves.
+  9. **Later (R6):** `sh` children can outlive a timeout (Android has no process-tree kill); directory writes need a lock once a background service also writes.
+
 Each slice is reviewed line by line, gets targeted mutants, passes the suite, and goes on the user's phone before the next one starts on the same files.
 
 **Version 1 is done when:** the user runs Raven daily on their phone; a raven survives `kill -9` and reboot mid-run and resumes exactly; an injected instruction in a notification or web page can't trigger an unapproved action (a test suite of injections); markdown passes the CommonMark suite and the chunking property test; streaming frame times are measured on a device and committed under `docs/benchmarks/`.

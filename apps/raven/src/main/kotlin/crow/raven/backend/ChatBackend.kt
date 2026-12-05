@@ -19,6 +19,8 @@ public data class ChatRequest(
     public val maxTokens: Long = DEFAULT_MAX_TOKENS,
     /** Offer the model the `generate_image` tool: it decides when a reply should be an image. */
     public val imageTool: Boolean = false,
+    /** Sent first as the system message: a raven's identity, soul, rules and memory. */
+    public val system: String? = null,
 ) {
     public companion object {
         public const val DEFAULT_MAX_TOKENS: Long = 64_000L
