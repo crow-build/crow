@@ -114,7 +114,7 @@ NavHost(stack = stack, keepAlive = 2, hold = 150.milliseconds) { route ->
     // On submit/cancel: entry.finish(picked) or entry.finish(null)
     ```
   - Ephemeral coroutine: `val result = stack.pushForResult(Route.RateModal(id))`.
-- **Dormancy & hold:** Up to `keepAlive` covered entries stay mounted & dormant (`owner.isActive == false`); deeper ones unmount and remount with their `savedState` values (and, under `InjectedNavHost`, the same screen `StateHolder`s). Unready pushed screens hold the previous screen (inert) for up to `hold` (`150.milliseconds`) before revealing.
+- **Dormancy & hold:** Up to `keepAlive` covered entries stay mounted & dormant (`owner.isActive == false`); deeper ones unmount and remount with their `savedState` values (and, under `InjectHost`, the same screen `StateHolder`s, for `NavHost` screens and `RouterHost` pages too). Unready pushed screens hold the previous screen (inert) for up to `hold` (`150.milliseconds`) before revealing.
 
 ## Transitions, Shared Elements & Predictive Back (`crow.ui`, `crow.runtime`)
 

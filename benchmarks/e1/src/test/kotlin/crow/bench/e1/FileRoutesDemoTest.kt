@@ -70,6 +70,28 @@ class FileRoutesDemoTest {
         app.sees("Welcome")
     }
 
+    // SCREEN-SCOPE: a page's Screen holder lives as long as the page stays open, across tab
+    // switches and pages pushed over it; reopening the page starts a new one.
+    @Test
+    fun aUserPageKeepsItsScreenHolderWhileItStaysOpen() = demo { app ->
+        app.go("Ada's profile")
+        app.go("Follow")
+        app.sees("Following")
+        app.go("Search")
+        app.go("Home")
+        app.sees("Following") // the tab kept the page and its holder
+        app.go("All posts by 1")
+        app.sees("Posts by 1")
+        app.back()
+        app.settle()
+        app.sees("Following")
+        app.back()
+        app.settle()
+        app.go("Ada's profile")
+        app.sees("Follow") // a new page: a new holder
+        app.doesntSee("Following")
+    }
+
     @Test
     fun queriesUpdateTheScreenInPlace() = demo { app ->
         app.go("Search")

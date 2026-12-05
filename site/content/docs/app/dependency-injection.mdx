@@ -122,9 +122,38 @@ fun createRootGraph(process: ProcessHost): AppRoot = createGraph<AppRoot>(proces
 }
 ```
 
-<Callout type="info">
-Only `InjectedNavHost` creates per-entry `Screen` graphs. Under `NavHost` or `RouterHost`, read bindings from the enclosing `InjectHost` using `inject<T>()` or `injectQualified<T, Q>()`.
-</Callout>
+### Screen holders under `NavHost` and file routes
+
+Under `InjectHost`, every `NavHost` screen and every file-route page (`RouterHost`) gets its own `Screen` graph too, kept with its back-stack entry like an `InjectedNavHost` screen's. Read holders with `inject<T>()`; a holder that takes a route gets the screen's route:
+
+```kotlin
+import crow.inject.Inject // hide
+import crow.inject.Scoped // hide
+import crow.inject.Screen // hide
+import crow.inject.StateHolder // hide
+import crow.inject.inject // hide
+import crow.runtime.Once // hide
+import crow.runtime.Ui // hide
+import crow.runtime.saved // hide
+import crow.signals.* // hide
+import crow.ui.Text // hide
+data class UserRoute(val id: Long)
+
+@Inject @Scoped(Screen::class)
+class UserState(val route: UserRoute) : StateHolder() {
+    var following by saved(false)
+}
+
+@Ui fun UserScreen(@Once id: Long) {
+    val state = inject<UserState>()
+    Text(if (state.following) "Following ${state.route.id}" else "Follow")
+}
+```
+
+- **What counts as the route:** a dependency of a `Screen` holder that nothing binds is the screen's route only if its type implements `crow.router.Route` (every file route does), matches an `@Inject @Ui` screen's route, or the parameter is named `route`. Anything else is a forgotten binding (`CR2001`). A holder takes at most one route.
+- **Wrong screen:** injecting `UserState` on a screen whose route isn't a `UserRoute` throws, naming the holder, the route it takes, and the route the screen shows.
+- **File routes:** a page's holders get the route the page opened with; query changes in place (`updateQuery`) don't rebuild them. Tabs layouts and not-found pages get no `Screen` graph. Without `InjectHost`, nothing is wrapped.
+- **Previews and tests:** `ScreenScope(route) { ... }` gives any UI a `Screen` graph for `route`.
 
 ## Keyed scopes (`@KeyedScope` + `ScopeHost`)
 

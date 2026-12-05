@@ -70,6 +70,7 @@ configurations
 
 dependencies {
     implementation(project(":crow-ui"))
+    implementation(project(":crow-inject")) // the file-routes demo's Screen holder
     implementation(project(":crow-material3")) // the optional design system, for the demo
     implementation(project(":crow-lens")) // the optional Liquid Glass design system, for the demo
     implementation(project(":crow-symbols"))

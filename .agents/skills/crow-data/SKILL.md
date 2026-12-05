@@ -36,7 +36,7 @@ metadata:
 | Async work that yields no value (streams, debounce, polling), cancelled with its owner | `StateHolder.holderScope`, or `currentCoroutineScope()` captured at mount; never a hand-made `CoroutineScope` | `crow.inject` / `crow.signals` |
 | Durable local documents, preferences, O(1) indexed queries | `ReactiveStore` (`openFileStore` / `InMemoryStoreBackend`), `StoreCollection`, `StoreIndex` | `crow.store` |
 | Type-safe validation, coercion, JSON Schema, reactive forms | `Schemas.*`, `FormState`, `FieldState` | `crow.schema` |
-| Compile-time DI & injected screens (App → Host → Screen / `@KeyedScope`) | `@AppGraph`, `@Inject`, `@Scoped`, `@Provides`, `@ContributesBinding`, `@KeyedScope`, `StateHolder`, `InjectHost`, `ScopeHost`, `Overrides`, `InjectedNavHost` | `crow.inject` |
+| Compile-time DI & injected screens (App → Host → Screen / `@KeyedScope`) | `@AppGraph`, `@Inject`, `@Scoped`, `@Provides`, `@ContributesBinding`, `@KeyedScope`, `StateHolder`, `InjectHost` (a `Screen` graph per `NavHost` screen and file-route page), `ScopeHost`, `Overrides`, `InjectedNavHost`, `ScreenScope` | `crow.inject` |
 | Explicit statecharts, guarded transitions, undo/redo, time-travel | `stateMachine`, `parallelStateMachine`, `toMermaid()`, `StateStore`, `UndoHistory`, `TimeTravelController`, `TestMachineClock` | `crow.state` |
 
 ## Core Patterns at a Glance

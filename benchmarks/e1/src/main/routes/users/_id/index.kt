@@ -3,8 +3,10 @@ package crow.bench.e1.files.users
 import crow.bench.e1.files.Body
 import crow.bench.e1.files.LinkText
 import crow.bench.e1.files.PageTitle
+import crow.bench.e1.UserState
 import crow.bench.e1.files.home.UserTab
 import crow.bench.e1.routes.Routes
+import crow.inject.inject
 import crow.router.Page
 import crow.router.RouteStack
 import crow.router.routeConfig
@@ -30,8 +32,15 @@ val userConfig =
 @Ui
 fun UserScreen(id: Long, tab: UserTab = UserTab.Posts) {
     val router = router()
+    val state = inject<UserState>()
     Column(Modifier.padding(24.dp)) {
         Text("User $id", style = PageTitle)
+        Text(
+            if (state.following) "Following" else "Follow",
+            style = LinkText,
+            modifier =
+                Modifier.padding(vertical = 10.dp).clickable { state.following = !state.following },
+        )
         Text(
             "Showing ${tab.name.lowercase()}",
             style = Body,
