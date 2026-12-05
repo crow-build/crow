@@ -1,0 +1,131 @@
+public final class crow/agent/ui/ApprovalActions {
+	public final fun getApprove ()Lkotlin/jvm/functions/Function0;
+	public final fun getDeny ()Lkotlin/jvm/functions/Function0;
+	public final fun getEdit ()Lkotlin/jvm/functions/Function0;
+}
+
+public final class crow/agent/ui/ApprovalCardKt {
+	public static final fun ApprovalCardBase-gsGFrnE (Ljava/lang/String;Ljava/lang/String;Lkotlin/jvm/functions/Function0;Lkotlin/jvm/functions/Function0;Lcrow/ui/Modifier;Lcrow/agent/ui/ApprovalDecision;Lcrow/agent/Provenance;ZLkotlin/jvm/functions/Function0;Lcrow/style/Style;Lcrow/style/Interaction;FLkotlin/jvm/functions/Function7;Lkotlin/jvm/functions/Function3;Lkotlin/jvm/functions/Function3;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function6;Lcrow/signals/Prop;Lcrow/signals/Prop;Lcrow/signals/Prop;Lcrow/signals/Prop;Lcrow/signals/BooleanProp;Lcrow/runtime/UiScope;)V
+	public static synthetic fun ApprovalCardBase-gsGFrnE$default (Ljava/lang/String;Ljava/lang/String;Lkotlin/jvm/functions/Function0;Lkotlin/jvm/functions/Function0;Lcrow/ui/Modifier;Lcrow/agent/ui/ApprovalDecision;Lcrow/agent/Provenance;ZLkotlin/jvm/functions/Function0;Lcrow/style/Style;Lcrow/style/Interaction;FLkotlin/jvm/functions/Function7;Lkotlin/jvm/functions/Function3;Lkotlin/jvm/functions/Function3;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function6;Lcrow/signals/Prop;Lcrow/signals/Prop;Lcrow/signals/Prop;Lcrow/signals/Prop;Lcrow/signals/BooleanProp;Lcrow/runtime/UiScope;ILjava/lang/Object;)V
+	public static final fun defaultAccessibilityLabel (Lcrow/agent/ui/ApprovalDecision;)Ljava/lang/String;
+	public static final fun provenance (Lcrow/agent/AgentEvent$ApprovalRequested;)Lcrow/agent/Provenance;
+}
+
+public final class crow/agent/ui/ApprovalDecision : java/lang/Enum {
+	public static final field Approved Lcrow/agent/ui/ApprovalDecision;
+	public static final field Denied Lcrow/agent/ui/ApprovalDecision;
+	public static final field Pending Lcrow/agent/ui/ApprovalDecision;
+	public static fun getEntries ()Lkotlin/enums/EnumEntries;
+	public static fun valueOf (Ljava/lang/String;)Lcrow/agent/ui/ApprovalDecision;
+	public static fun values ()[Lcrow/agent/ui/ApprovalDecision;
+}
+
+public final class crow/agent/ui/MessageKt {
+	public static final fun MessageBase-7JTi81g (Lcrow/agent/ui/MessageRole;Lcrow/agent/ui/MessageStatus;Lcrow/ui/Modifier;Lcrow/style/Style;Lcrow/style/Interaction;FLcrow/ui/Alignment$Horizontal;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function3;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;Lcrow/signals/Prop;Lcrow/runtime/UiScope;)V
+	public static synthetic fun MessageBase-7JTi81g$default (Lcrow/agent/ui/MessageRole;Lcrow/agent/ui/MessageStatus;Lcrow/ui/Modifier;Lcrow/style/Style;Lcrow/style/Interaction;FLcrow/ui/Alignment$Horizontal;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function3;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;Lcrow/signals/Prop;Lcrow/runtime/UiScope;ILjava/lang/Object;)V
+	public static final fun MessageStatusBadgeBase (Lcrow/agent/ui/MessageStatus;Lcrow/ui/Modifier;Ljava/lang/String;Lkotlin/jvm/functions/Function0;Lkotlin/jvm/functions/Function5;Lcrow/signals/Prop;Lcrow/signals/Prop;Lcrow/runtime/UiScope;)V
+	public static synthetic fun MessageStatusBadgeBase$default (Lcrow/agent/ui/MessageStatus;Lcrow/ui/Modifier;Ljava/lang/String;Lkotlin/jvm/functions/Function0;Lkotlin/jvm/functions/Function5;Lcrow/signals/Prop;Lcrow/signals/Prop;Lcrow/runtime/UiScope;ILjava/lang/Object;)V
+	public static final fun defaultAccessibilityLabel (Lcrow/agent/ui/MessageRole;)Ljava/lang/String;
+	public static final fun defaultAccessibilityLabel (Lcrow/agent/ui/MessageStatus;Ljava/lang/String;)Ljava/lang/String;
+	public static synthetic fun defaultAccessibilityLabel$default (Lcrow/agent/ui/MessageStatus;Ljava/lang/String;ILjava/lang/Object;)Ljava/lang/String;
+}
+
+public final class crow/agent/ui/MessageRole : java/lang/Enum {
+	public static final field Assistant Lcrow/agent/ui/MessageRole;
+	public static final field System Lcrow/agent/ui/MessageRole;
+	public static final field User Lcrow/agent/ui/MessageRole;
+	public static fun getEntries ()Lkotlin/enums/EnumEntries;
+	public static fun valueOf (Ljava/lang/String;)Lcrow/agent/ui/MessageRole;
+	public static fun values ()[Lcrow/agent/ui/MessageRole;
+}
+
+public final class crow/agent/ui/MessageStatus : java/lang/Enum {
+	public static final field Failed Lcrow/agent/ui/MessageStatus;
+	public static final field Seen Lcrow/agent/ui/MessageStatus;
+	public static final field Sending Lcrow/agent/ui/MessageStatus;
+	public static final field Sent Lcrow/agent/ui/MessageStatus;
+	public static final field Stopped Lcrow/agent/ui/MessageStatus;
+	public static final field WaitingForNetwork Lcrow/agent/ui/MessageStatus;
+	public static final field Working Lcrow/agent/ui/MessageStatus;
+	public static fun getEntries ()Lkotlin/enums/EnumEntries;
+	public static fun valueOf (Ljava/lang/String;)Lcrow/agent/ui/MessageStatus;
+	public static fun values ()[Lcrow/agent/ui/MessageStatus;
+}
+
+public final class crow/agent/ui/ReasoningBlockKt {
+	public static final fun ReasoningBlockBase-q9BBMcY (Ljava/lang/String;ZLcrow/ui/Modifier;Ljava/lang/Integer;ZLcrow/agent/ui/TraceState;Lcrow/style/Style;Lcrow/style/Interaction;FFLcrow/ui/VisibilityTransition;Ljava/lang/String;Ljava/lang/String;Lkotlin/jvm/functions/Function0;Lkotlin/jvm/functions/Function3;Lkotlin/jvm/functions/Function5;Lkotlin/jvm/functions/Function3;Lkotlin/jvm/functions/Function3;Lcrow/signals/Prop;Lcrow/signals/BooleanProp;Lcrow/signals/Prop;Lcrow/signals/BooleanProp;Lcrow/runtime/UiScope;)V
+	public static synthetic fun ReasoningBlockBase-q9BBMcY$default (Ljava/lang/String;ZLcrow/ui/Modifier;Ljava/lang/Integer;ZLcrow/agent/ui/TraceState;Lcrow/style/Style;Lcrow/style/Interaction;FFLcrow/ui/VisibilityTransition;Ljava/lang/String;Ljava/lang/String;Lkotlin/jvm/functions/Function0;Lkotlin/jvm/functions/Function3;Lkotlin/jvm/functions/Function5;Lkotlin/jvm/functions/Function3;Lkotlin/jvm/functions/Function3;Lcrow/signals/Prop;Lcrow/signals/BooleanProp;Lcrow/signals/Prop;Lcrow/signals/BooleanProp;Lcrow/runtime/UiScope;ILjava/lang/Object;)V
+	public static final fun formatReasoningTitle (ZLjava/lang/Integer;Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;
+	public static synthetic fun formatReasoningTitle$default (ZLjava/lang/Integer;Ljava/lang/String;Ljava/lang/String;ILjava/lang/Object;)Ljava/lang/String;
+}
+
+public final class crow/agent/ui/TaskCardKt {
+	public static final fun TaskCardBase-oTaaWCo (Ljava/lang/String;Lcrow/agent/ui/TaskStatus;Lcrow/ui/Modifier;Ljava/lang/String;Ljava/lang/Float;Ljava/util/List;Lcrow/agent/ui/TraceState;Lcrow/style/Style;Lcrow/style/Style;Lcrow/style/Interaction;FLcrow/ui/VisibilityTransition;Lkotlin/jvm/functions/Function3;Lkotlin/jvm/functions/Function5;Lkotlin/jvm/functions/Function3;Lkotlin/jvm/functions/Function5;Lkotlin/jvm/functions/Function3;Lkotlin/jvm/functions/Function3;Lkotlin/jvm/functions/Function1;Lcrow/signals/Prop;Lcrow/signals/Prop;Lcrow/signals/Prop;Lcrow/signals/Prop;Lcrow/signals/Prop;Lcrow/runtime/UiScope;)V
+	public static synthetic fun TaskCardBase-oTaaWCo$default (Ljava/lang/String;Lcrow/agent/ui/TaskStatus;Lcrow/ui/Modifier;Ljava/lang/String;Ljava/lang/Float;Ljava/util/List;Lcrow/agent/ui/TraceState;Lcrow/style/Style;Lcrow/style/Style;Lcrow/style/Interaction;FLcrow/ui/VisibilityTransition;Lkotlin/jvm/functions/Function3;Lkotlin/jvm/functions/Function5;Lkotlin/jvm/functions/Function3;Lkotlin/jvm/functions/Function5;Lkotlin/jvm/functions/Function3;Lkotlin/jvm/functions/Function3;Lkotlin/jvm/functions/Function1;Lcrow/signals/Prop;Lcrow/signals/Prop;Lcrow/signals/Prop;Lcrow/signals/Prop;Lcrow/signals/Prop;Lcrow/runtime/UiScope;ILjava/lang/Object;)V
+	public static final fun defaultAccessibilityLabel (Lcrow/agent/ui/TaskStatus;)Ljava/lang/String;
+}
+
+public final class crow/agent/ui/TaskStatus : java/lang/Enum {
+	public static final field Cancelled Lcrow/agent/ui/TaskStatus;
+	public static final field Completed Lcrow/agent/ui/TaskStatus;
+	public static final field Failed Lcrow/agent/ui/TaskStatus;
+	public static final field Paused Lcrow/agent/ui/TaskStatus;
+	public static final field Pending Lcrow/agent/ui/TaskStatus;
+	public static final field Running Lcrow/agent/ui/TaskStatus;
+	public static fun getEntries ()Lkotlin/enums/EnumEntries;
+	public static fun valueOf (Ljava/lang/String;)Lcrow/agent/ui/TaskStatus;
+	public static fun values ()[Lcrow/agent/ui/TaskStatus;
+}
+
+public final class crow/agent/ui/TaskStep {
+	public fun <init> (Ljava/lang/String;Ljava/lang/String;Lcrow/agent/ui/TraceStatus;Ljava/lang/String;)V
+	public synthetic fun <init> (Ljava/lang/String;Ljava/lang/String;Lcrow/agent/ui/TraceStatus;Ljava/lang/String;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun component2 ()Ljava/lang/String;
+	public final fun component3 ()Lcrow/agent/ui/TraceStatus;
+	public final fun component4 ()Ljava/lang/String;
+	public final fun copy (Ljava/lang/String;Ljava/lang/String;Lcrow/agent/ui/TraceStatus;Ljava/lang/String;)Lcrow/agent/ui/TaskStep;
+	public static synthetic fun copy$default (Lcrow/agent/ui/TaskStep;Ljava/lang/String;Ljava/lang/String;Lcrow/agent/ui/TraceStatus;Ljava/lang/String;ILjava/lang/Object;)Lcrow/agent/ui/TaskStep;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getDetail ()Ljava/lang/String;
+	public final fun getId ()Ljava/lang/String;
+	public final fun getLabel ()Ljava/lang/String;
+	public final fun getStatus ()Lcrow/agent/ui/TraceStatus;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class crow/agent/ui/ToolCallRowKt {
+	public static final fun ToolCallRowBase-FSrb4NQ (Ljava/lang/String;Lcrow/agent/ui/TraceStatus;Lcrow/ui/Modifier;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Lcrow/agent/ui/TraceState;Lcrow/style/Style;Lcrow/style/Interaction;FFLcrow/ui/VisibilityTransition;Lkotlin/jvm/functions/Function3;Lkotlin/jvm/functions/Function5;Lkotlin/jvm/functions/Function3;Lkotlin/jvm/functions/Function3;Lkotlin/jvm/functions/Function5;Lcrow/signals/Prop;Lcrow/signals/Prop;Lcrow/signals/Prop;Lcrow/signals/Prop;Lcrow/signals/Prop;Lcrow/runtime/UiScope;)V
+	public static synthetic fun ToolCallRowBase-FSrb4NQ$default (Ljava/lang/String;Lcrow/agent/ui/TraceStatus;Lcrow/ui/Modifier;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Lcrow/agent/ui/TraceState;Lcrow/style/Style;Lcrow/style/Interaction;FFLcrow/ui/VisibilityTransition;Lkotlin/jvm/functions/Function3;Lkotlin/jvm/functions/Function5;Lkotlin/jvm/functions/Function3;Lkotlin/jvm/functions/Function3;Lkotlin/jvm/functions/Function5;Lcrow/signals/Prop;Lcrow/signals/Prop;Lcrow/signals/Prop;Lcrow/signals/Prop;Lcrow/signals/Prop;Lcrow/runtime/UiScope;ILjava/lang/Object;)V
+}
+
+public final class crow/agent/ui/TraceRowKt {
+	public static final fun TraceRowBase-KdPsfvw (Ljava/lang/String;Lcrow/agent/ui/TraceStatus;Lcrow/ui/Modifier;Ljava/lang/String;ZLcrow/agent/ui/TraceState;Lcrow/style/Style;Lcrow/style/Interaction;FFLcrow/ui/VisibilityTransition;Lkotlin/jvm/functions/Function3;Lkotlin/jvm/functions/Function5;Lkotlin/jvm/functions/Function3;Lkotlin/jvm/functions/Function3;Lkotlin/jvm/functions/Function1;Lcrow/signals/Prop;Lcrow/signals/Prop;Lcrow/signals/Prop;Lcrow/signals/BooleanProp;Lcrow/runtime/UiScope;)V
+	public static synthetic fun TraceRowBase-KdPsfvw$default (Ljava/lang/String;Lcrow/agent/ui/TraceStatus;Lcrow/ui/Modifier;Ljava/lang/String;ZLcrow/agent/ui/TraceState;Lcrow/style/Style;Lcrow/style/Interaction;FFLcrow/ui/VisibilityTransition;Lkotlin/jvm/functions/Function3;Lkotlin/jvm/functions/Function5;Lkotlin/jvm/functions/Function3;Lkotlin/jvm/functions/Function3;Lkotlin/jvm/functions/Function1;Lcrow/signals/Prop;Lcrow/signals/Prop;Lcrow/signals/Prop;Lcrow/signals/BooleanProp;Lcrow/runtime/UiScope;ILjava/lang/Object;)V
+	public static final fun defaultAccessibilityLabel (Lcrow/agent/ui/TraceStatus;)Ljava/lang/String;
+}
+
+public final class crow/agent/ui/TraceState {
+	public fun <init> ()V
+	public fun <init> (Z)V
+	public synthetic fun <init> (ZILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun autoCollapse ()V
+	public final fun autoExpand ()V
+	public final fun collapse ()V
+	public final fun expand ()V
+	public final fun isExpanded ()Z
+	public final fun isUserOverridden ()Z
+	public final fun resetUserOverride ()V
+	public final fun toggle ()V
+}
+
+public final class crow/agent/ui/TraceStatus : java/lang/Enum {
+	public static final field Completed Lcrow/agent/ui/TraceStatus;
+	public static final field Error Lcrow/agent/ui/TraceStatus;
+	public static final field Running Lcrow/agent/ui/TraceStatus;
+	public static fun getEntries ()Lkotlin/enums/EnumEntries;
+	public static fun valueOf (Ljava/lang/String;)Lcrow/agent/ui/TraceStatus;
+	public static fun values ()[Lcrow/agent/ui/TraceStatus;
+}
+

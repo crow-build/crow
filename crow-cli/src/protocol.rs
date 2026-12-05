@@ -4,7 +4,6 @@
 //! `[u32be payloadLen][u8 channelKind][u32be streamId][payloadBytes]`
 //! - `channelKind = 0`: `HELLO` (`[u32be protocolVersion][utf8 token]`, reply `[u32be protocolVersion]`)
 //! - `channelKind = 1`: `RPC` (UTF-8 JSON-RPC 2.0 requests, notifications, and responses)
-//! - `channelKind = 2`: `LIVE_BINARY` (`LiveProtocol` v2 binary frames)
 
 use std::fmt;
 use std::io::{self, Read, Write};
@@ -25,9 +24,6 @@ pub const CHANNEL_HELLO: u8 = 0;
 
 /// JSON-RPC 2.0 channel.
 pub const CHANNEL_RPC: u8 = 1;
-
-/// Binary `LiveProtocol` v2 channel.
-pub const CHANNEL_LIVE_BINARY: u8 = 2;
 
 /// A single framed message on a `crow-daemon` v1 connection.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -407,7 +403,13 @@ fn call_rpc_inner<S: Read + Write>(
                 .get("exitCode")
                 .and_then(JsonValue::as_i64)
                 .and_then(|v| i32::try_from(v).ok())
-                .unwrap_or(0);
+                .unwrap_or_else(|| {
+                    if result.get("ok").and_then(JsonValue::as_bool) == Some(false) {
+                        1
+                    } else {
+                        0
+                    }
+                });
             let output = result
                 .get("output")
                 .and_then(JsonValue::as_str)

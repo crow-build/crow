@@ -12,6 +12,6 @@ fn main() -> ExitCode {
     let args: Vec<String> = env::args().skip(1).collect();
     let mut stdout = io::stdout();
     let mut stderr = io::stderr();
-    let code = crow_cli::run(&args, &mut stdout, &mut stderr);
+    let code = crow_cli::run_process(&args, &mut stdout, &mut stderr);
     ExitCode::from(u8::try_from(code).unwrap_or(1))
 }

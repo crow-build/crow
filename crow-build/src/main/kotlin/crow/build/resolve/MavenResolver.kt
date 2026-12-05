@@ -1475,19 +1475,18 @@ public class MavenResolver(
     private data class AbsentMarker(val memKey: String, val diskFile: File)
 
     /**
-     * Reorders ONLY known public repositories relative to each other to avoid guaranteed 404 probes
-     * while preserving custom/local repositories in their exact declared order and keeping every
-     * repository as fallback:
+     * Orders the declared repositories for one [group], preserving custom/local repositories in
+     * their exact declared order:
      * - For `androidx.*` and `com.android.*`, tries Google Maven before Maven Central (Maven
      *   Central does not host AndroidX/Android tools).
-     * - For non-`build.crow` groups, tries Maven Central / Google Maven before `maven.crow.build`
-     *   (which only hosts Crow pre-releases).
+     * - `maven.crow.build` is asked only for `build.crow` groups: it hosts nothing else, so any
+     *   other answer from it would be a wasted request at best and, at worst, an artifact that
+     *   shadows the real one (the same rule as the `content` filter in generated Gradle settings).
      */
     internal fun orderRepositoriesForGroup(
         repositories: List<RepositorySpec>,
         group: String,
     ): List<RepositorySpec> {
-        if (repositories.size <= 1) return repositories
         var ordered = repositories
 
         val isGoogleOnlyGroup =
@@ -1515,24 +1514,7 @@ public class MavenResolver(
 
         val isCrowGroup = group == "build.crow" || group.startsWith("build.crow.")
         if (!isCrowGroup) {
-            val crowIdx =
-                ordered.indexOfFirst {
-                    it.url.trimEnd('/').equals(CROW_MAVEN_URL, ignoreCase = true)
-                }
-            if (crowIdx >= 0) {
-                val lastPublicIdx =
-                    ordered.indexOfLast {
-                        val u = it.url.trimEnd('/')
-                        u.equals(RepositorySpec.MAVEN_CENTRAL.url, ignoreCase = true) ||
-                            u.equals(RepositorySpec.GOOGLE.url, ignoreCase = true)
-                    }
-                if (lastPublicIdx > crowIdx) {
-                    val copy = ArrayList(ordered)
-                    val crowRepo = copy.removeAt(crowIdx)
-                    copy.add(lastPublicIdx, crowRepo)
-                    ordered = copy
-                }
-            }
+            ordered = ordered.filterNot { it.url.trimEnd('/').equals(CROW_MAVEN_URL, ignoreCase = true) }
         }
         return ordered
     }
@@ -2378,7 +2360,7 @@ public class MavenResolver(
 
         private const val DEFAULT_RACY_CLEAN_WINDOW_MS: Long = 2_000L
 
-        private const val CROW_MAVEN_URL: String = "https://maven.crow.build"
+        private val CROW_MAVEN_URL: String = RepositorySpec.CROW_MAVEN.url
 
         /** Wait briefly before streaming intermediate resolution lines so warm runs stay quiet. */
         private const val PROGRESS_INITIAL_DELAY_MS: Long = 100L

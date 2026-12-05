@@ -3,15 +3,22 @@ package crow.app.gradle
 import com.android.build.api.dsl.ApplicationExtension
 import com.android.build.api.variant.ApplicationAndroidComponentsExtension
 import crow.codegen.app.CrowBackupResources
+import crow.codegen.app.CrowConfigGenerator
 import crow.codegen.app.CrowThemeConfig
 import crow.codegen.app.CrowThemeResources
 import crow.codegen.app.SymbolKeepChecker
+import crow.codegen.lint.CrowLinter
+import crow.codegen.lint.LintOptions
+import crow.codegen.lint.LintSeverity
 import crow.codegen.app.buildSourceManifestOverlayModel
 import crow.codegen.app.checkSourceManifestTheme
 import crow.codegen.app.renderCrowManifest
 import crow.codegen.manifest.AndroidBackupConfig
+import crow.codegen.manifest.AndroidSigningConfig
+import crow.codegen.manifest.ConfigValue
 import crow.codegen.manifest.CrowToolchainConfig
 import crow.codegen.manifest.LoadedManifest
+import crow.codegen.manifest.ManifestEnvExpander
 import crow.codegen.manifest.ManifestLoader
 import crow.codegen.manifest.ManifestParseException
 import crow.codegen.manifest.ManifestValidationException
@@ -29,6 +36,7 @@ import org.gradle.api.artifacts.ProjectDependency
 import org.gradle.api.file.DirectoryProperty
 import org.gradle.api.file.RegularFileProperty
 import org.gradle.api.provider.ListProperty
+import org.gradle.api.provider.MapProperty
 import org.gradle.api.provider.Property
 import org.gradle.api.tasks.CacheableTask
 import org.gradle.api.tasks.Input
@@ -40,6 +48,8 @@ import org.gradle.api.tasks.OutputFile
 import org.gradle.api.tasks.PathSensitive
 import org.gradle.api.tasks.PathSensitivity
 import org.gradle.api.tasks.TaskAction
+import org.gradle.api.tasks.TaskProvider
+import org.gradle.work.DisableCachingByDefault
 import org.jetbrains.kotlin.gradle.dsl.KotlinBaseExtension
 import org.jetbrains.kotlin.gradle.plugin.KotlinBasePlugin
 import org.jetbrains.kotlin.gradle.plugin.getKotlinPluginVersion
@@ -124,11 +134,36 @@ public class CrowAppPlugin : Plugin<Project> {
             }
 
         val crowGroup = project.providers.gradleProperty("crow.group").orElse("build.crow").get()
+        val versionCodeOverride =
+            project.providers
+                .gradleProperty("crow.versionCode")
+                .orNull
+                ?.trim()
+                ?.takeIf { it.isNotEmpty() }
+                ?.let { raw ->
+                    raw.toIntOrNull()
+                        ?: throw GradleException(
+                            "Invalid -Pcrow.versionCode='$raw': expected a positive integer"
+                        )
+                }
+        val versionNameOverride =
+            project.providers
+                .gradleProperty("crow.versionName")
+                .orNull
+                ?.trim()
+                ?.takeIf { it.isNotEmpty() }
+        val envLookup: (String) -> String? = { name ->
+            project.providers.environmentVariable(name).orNull
+        }
         val manifestPlan: CrowManifestGradlePlan? = loadedManifest?.let { loaded ->
             buildManifestGradlePlan(
                 loaded = loaded,
                 crowGroup = crowGroup,
                 hasSiblingProject = { path -> project.rootProject.findProject(path) != null },
+                versionCodeOverride = versionCodeOverride,
+                versionNameOverride = versionNameOverride,
+                envLookup = envLookup,
+                expandConfig = false,
             )
         }
 
@@ -248,6 +283,25 @@ public class CrowAppPlugin : Plugin<Project> {
                 } else {
                     null
                 }
+            val flavorVerifyReleaseSigning =
+                LinkedHashMap<String, TaskProvider<VerifyCrowReleaseSigningTask>>()
+            if (manifestPlan != null) {
+                for (flavorPlan in manifestPlan.flavors) {
+                    if (flavorPlan.signingEnvPrefix != null || flavorPlan.signing != null) {
+                        val flavorCap = flavorPlan.name.replaceFirstChar { it.uppercaseChar() }
+                        flavorVerifyReleaseSigning[flavorPlan.name] =
+                            project.tasks.register(
+                                "verifyCrow${flavorCap}ReleaseSigning",
+                                VerifyCrowReleaseSigningTask::class.java,
+                            ) {
+                                group = "verification"
+                                description =
+                                    "Verifies release signing credentials and keystore file for flavor '${flavorPlan.name}'."
+                                outputs.upToDateWhen { false }
+                            }
+                    }
+                }
+            }
 
             components.finalizeDsl { dsl ->
                 if (manifestPlan != null) {
@@ -267,6 +321,9 @@ public class CrowAppPlugin : Plugin<Project> {
                                 project = project,
                                 dsl = dsl,
                                 verifyTask = verifyReleaseSigning,
+                                baseSigning = manifestPlan.signing,
+                                flavors = manifestPlan.flavors,
+                                flavorVerifyTasks = flavorVerifyReleaseSigning,
                             )
                     }
                 } else {
@@ -325,17 +382,85 @@ public class CrowAppPlugin : Plugin<Project> {
                 }
 
                 val cap = variant.name.replaceFirstChar { it.uppercaseChar() }
+                val activeFlavorName = variant.productFlavors.firstOrNull()?.second
+                val flavorPlan =
+                    manifestPlan?.flavors?.firstOrNull { it.name == activeFlavorName }
+                val flavorResDir =
+                    activeFlavorName?.let { fname ->
+                        project.layout.projectDirectory
+                            .dir("src/$fname/res")
+                            .takeIf { it.asFile.isDirectory }
+                    }
+                val verifyTaskForVariant =
+                    activeFlavorName?.let { flavorVerifyReleaseSigning[it] } ?: verifyReleaseSigning
                 if (
                     releaseSigningActive &&
-                        verifyReleaseSigning != null &&
+                        verifyTaskForVariant != null &&
                         variant.buildType == "release"
                 ) {
                     val guardedTasks = releaseSigningGuardedTaskNames(cap)
                     project.tasks
                         .matching { it.name in guardedTasks }
                         .configureEach {
-                            dependsOn(verifyReleaseSigning)
+                            dependsOn(verifyTaskForVariant)
                         }
+                }
+                if (manifestPlan != null) {
+                    val resolvedForVariant =
+                        flavorPlan?.resolvedManifest
+                            ?: manifestPlan.manifest.resolveFlavor(
+                                flavorName = null,
+                                versionCodeOverride = manifestPlan.versionCodeOverride,
+                                versionNameOverride = manifestPlan.versionNameOverride,
+                                envLookup = envLookup,
+                                includeReleaseSigning = false,
+                                expandConfig = false,
+                            )
+                    val isDebugVariant = variant.buildType != "release"
+                    val configPkg =
+                        resolvedForVariant.manifest.packageName.ifBlank {
+                            resolvedForVariant.applicationId
+                        }
+                    val encodedEntries =
+                        resolvedForVariant.config.entries.map { (k, v) ->
+                            encodeRawConfigEntry(k, v)
+                        }
+                    val referencedVars = LinkedHashSet<String>()
+                    for (value in resolvedForVariant.config.values) {
+                        if (value is ConfigValue.StringValue) {
+                            referencedVars += ManifestEnvExpander.referencedVariables(value.value)
+                        }
+                    }
+                    val genConfig =
+                        project.tasks.register(
+                            "generateCrowConfig$cap",
+                            GenerateCrowConfigKotlin::class.java,
+                        ) {
+                            group = "build"
+                            description = "Generates typed CrowConfig object from crow.jsonc ($cap)"
+                            packageName.set(configPkg)
+                            applicationId.set(resolvedForVariant.applicationId)
+                            versionName.set(resolvedForVariant.versionName)
+                            versionCode.set(resolvedForVariant.versionCode)
+                            flavorName.set(resolvedForVariant.flavorName)
+                            debugBuild.set(isDebugVariant)
+                            rawConfigEntries.set(encodedEntries)
+                            for (varName in referencedVars) {
+                                envValues.put(
+                                    varName,
+                                    project.providers.environmentVariable(varName).orElse(""),
+                                )
+                            }
+                            outputDir.set(
+                                project.layout.buildDirectory.dir(
+                                    "generated/crow/config/${variant.name}/kotlin"
+                                )
+                            )
+                        }
+                    variant.sources.kotlin?.addGeneratedSourceDirectory(
+                        genConfig,
+                        GenerateCrowConfigKotlin::outputDir,
+                    )
                 }
                 val genKotlin =
                     project.tasks.register(
@@ -358,6 +483,7 @@ public class CrowAppPlugin : Plugin<Project> {
                             )
                         )
                     }
+                val variantAndroid = flavorPlan?.resolvedManifest?.manifest?.android
                 val genManifest =
                     project.tasks.register(
                         "generateCrowApp${cap}Manifest",
@@ -370,14 +496,23 @@ public class CrowAppPlugin : Plugin<Project> {
                         packageName.set(extension.packageName.orElse(variant.namespace))
                         applicationName.set(extension.applicationName)
                         accessor.set(extension.accessor)
-                        label.set(extension.label)
-                        theme.set(extension.theme)
-                        icon.set(extension.icon)
-                        roundIcon.set(extension.roundIcon)
+                        if (variantAndroid != null) {
+                            variantAndroid.label?.let { label.set(it) } ?: label.set(extension.label)
+                            theme.set(variantAndroid.theme)
+                            variantAndroid.icon?.let { icon.set(it) } ?: icon.set(extension.icon)
+                            variantAndroid.roundIcon?.let { roundIcon.set(it) }
+                                ?: roundIcon.set(extension.roundIcon)
+                            permissions.set(variantAndroid.permissions)
+                        } else {
+                            label.set(extension.label)
+                            theme.set(extension.theme)
+                            icon.set(extension.icon)
+                            roundIcon.set(extension.roundIcon)
+                            permissions.set(extension.permissions)
+                        }
                         supportsRtl.set(extension.supportsRtl)
                         allowBackup.set(extension.allowBackup)
                         backupRules.set(manifestPlan?.backup != null)
-                        permissions.set(extension.permissions)
                         mediaBackgroundAudio.set(mediaExtension.backgroundAudio)
                         mediaPictureInPicture.set(mediaExtension.pictureInPicture)
                         systemExactAlarms.set(systemExtension.exactAlarms)
@@ -386,7 +521,12 @@ public class CrowAppPlugin : Plugin<Project> {
                         if (mainManifest.asFile.exists()) {
                             sourceManifest.set(mainManifest)
                         }
-                        if (mainResDir.asFile.exists()) {
+                        if (flavorResDir != null) {
+                            resDir.set(flavorResDir)
+                            if (mainResDir.asFile.exists()) {
+                                fallbackResDir.set(mainResDir)
+                            }
+                        } else if (mainResDir.asFile.exists()) {
                             resDir.set(mainResDir)
                         }
                         outputFile.set(
@@ -402,14 +542,33 @@ public class CrowAppPlugin : Plugin<Project> {
                     ) {
                         group = "build"
                         description = "Generates Crow.Theme (window and splash) resources ($cap)"
-                        theme.set(extension.theme)
-                        background.set(extension.background)
-                        backgroundDark.set(extension.backgroundDark)
-                        splashEnabled.set(extension.splash.enabled)
-                        splashIcon.set(extension.splash.icon)
-                        splashIconBackground.set(extension.splash.iconBackground)
-                        appIcon.set(extension.icon)
-                        if (mainResDir.asFile.exists()) {
+                        if (variantAndroid != null) {
+                            theme.set(variantAndroid.theme)
+                            background.set(variantAndroid.background)
+                            variantAndroid.backgroundDark?.let { backgroundDark.set(it) }
+                                ?: backgroundDark.set(extension.backgroundDark)
+                            splashEnabled.set(variantAndroid.splash != null)
+                            variantAndroid.splash?.icon?.let { splashIcon.set(it) }
+                            variantAndroid.splash?.iconBackground?.let {
+                                splashIconBackground.set(it)
+                            }
+                            variantAndroid.icon?.let { appIcon.set(it) }
+                                ?: appIcon.set(extension.icon)
+                        } else {
+                            theme.set(extension.theme)
+                            background.set(extension.background)
+                            backgroundDark.set(extension.backgroundDark)
+                            splashEnabled.set(extension.splash.enabled)
+                            splashIcon.set(extension.splash.icon)
+                            splashIconBackground.set(extension.splash.iconBackground)
+                            appIcon.set(extension.icon)
+                        }
+                        if (flavorResDir != null) {
+                            resDir.set(flavorResDir)
+                            if (mainResDir.asFile.exists()) {
+                                fallbackResDir.set(mainResDir)
+                            }
+                        } else if (mainResDir.asFile.exists()) {
                             resDir.set(mainResDir)
                         }
                         outputDir.set(
@@ -453,6 +612,56 @@ public class CrowAppPlugin : Plugin<Project> {
                     GenerateCrowAppManifest::outputFile,
                 )
             }
+        }
+
+        project.tasks.register("crowLint", CrowLintTask::class.java) {
+            group = "verification"
+            description =
+                "Runs Crow architecture and code-health lint checks (CL1001–CL1004) over project Kotlin sources."
+            projectRootDir.set(project.layout.projectDirectory)
+            if (loadedManifest != null) {
+                manifestFile.set(loadedManifest.file)
+            }
+            flavor.set(
+                project.providers
+                    .gradleProperty("crow.lint.flavor")
+                    .map { it.trim() }
+                    .map { it.ifEmpty { "" } }
+            )
+            sourceDirs.set(
+                project.provider {
+                    val dirs = ArrayList<File>()
+                    val mainDir = extension.sourceDir.asFile.get()
+                    if (mainDir.isDirectory) dirs += mainDir
+                    manifestPlan?.routesDir?.let { rd ->
+                        val f = project.file(rd)
+                        if (f.isDirectory) dirs += f
+                    }
+                    dirs.distinctBy { it.canonicalPath }
+                }
+            )
+            rootPackage.set(
+                extension.packageName.orElse(
+                    project.provider { manifestPlan?.namespace }
+                )
+            )
+            maxLines.set(
+                project.providers
+                    .gradleProperty("crow.lint.maxLines")
+                    .map { raw ->
+                        raw.trim().toIntOrNull()?.takeIf { it > 0 }
+                            ?: throw GradleException(
+                                "Invalid -Pcrow.lint.maxLines='$raw': must be a positive integer"
+                            )
+                    }
+                    .orElse(LintOptions.DEFAULT_MAX_LINES)
+            )
+            strict.set(
+                project.providers
+                    .gradleProperty("crow.lint.strict")
+                    .map { it.toBoolean() }
+                    .orElse(false)
+            )
         }
 
         if (
@@ -554,6 +763,8 @@ public class CrowAppPlugin : Plugin<Project> {
                 declaredMainDependencyCoordinates = mainDepCoords,
                 declaredTestDependencyCoordinates = testDepCoords,
                 symbolFontsKeepSet = symbolFontsKeepSet,
+                productFlavorsDeclared = dsl.productFlavors.names.toSet(),
+                flavorDimensionsDeclared = dsl.flavorDimensions.toSet(),
             )
 
         checkNoManifestGradleConflicts(plan, snapshot)
@@ -582,6 +793,63 @@ public class CrowAppPlugin : Plugin<Project> {
         if (plan.proguardFiles.isNotEmpty()) {
             val releaseType = dsl.buildTypes.getByName("release")
             releaseType.proguardFiles(*plan.proguardFiles.map { project.file(it) }.toTypedArray())
+        }
+
+        // 1b. Product flavors (single dimension "crow")
+        val allProjectDirs =
+            project.rootProject.allprojects.associate { it.projectDir.canonicalFile to it.path }
+        if (plan.flavors.isNotEmpty()) {
+            if ("crow" !in dsl.flavorDimensions) {
+                dsl.flavorDimensions += "crow"
+            }
+            for (flavorPlan in plan.flavors) {
+                dsl.productFlavors.maybeCreate(flavorPlan.name).apply {
+                    dimension = "crow"
+                    if (flavorPlan.isDefault) {
+                        isDefault = true
+                    }
+                    flavorPlan.applicationId?.let { applicationId = it }
+                    flavorPlan.applicationIdSuffix?.let { applicationIdSuffix = it }
+                    flavorPlan.versionNameSuffix?.let { versionNameSuffix = it }
+                    flavorPlan.minSdk?.let { minSdk = it }
+                    flavorPlan.targetSdk?.let { targetSdk = it }
+                    if (flavorPlan.proguardFiles.isNotEmpty()) {
+                        proguardFiles(
+                            *flavorPlan.proguardFiles.map { project.file(it) }.toTypedArray()
+                        )
+                    }
+                }
+                val flavorKotlinDir = project.file("src/${flavorPlan.name}/kotlin")
+                val flavorResDir = project.file("src/${flavorPlan.name}/res")
+                val flavorAssetsDir = project.file("src/${flavorPlan.name}/assets")
+                val sourceSet = dsl.sourceSets.maybeCreate(flavorPlan.name)
+                if (flavorKotlinDir.isDirectory) {
+                    sourceSet.kotlin.directories.add("src/${flavorPlan.name}/kotlin")
+                }
+                if (flavorResDir.isDirectory) {
+                    sourceSet.res.directories.add("src/${flavorPlan.name}/res")
+                }
+                if (flavorAssetsDir.isDirectory) {
+                    sourceSet.assets.directories.add("src/${flavorPlan.name}/assets")
+                }
+                if (flavorPlan.implementationDependencies.isNotEmpty()) {
+                    val cfgName = "${flavorPlan.name}Implementation"
+                    if (project.configurations.findByName(cfgName) == null) {
+                        throw GradleException(
+                            "Flavor '${flavorPlan.name}' declares dependencies in " +
+                                "${plan.manifestFileName}, but Gradle configuration '$cfgName' " +
+                                "was not created by AGP."
+                        )
+                    }
+                    addResolvedDependencies(
+                        project,
+                        cfgName,
+                        flavorPlan.implementationDependencies,
+                        allProjectDirs,
+                        plan.manifestFileName,
+                    )
+                }
+            }
         }
 
         // 2. CrowApp / CrowMedia manifest overlay properties
@@ -628,8 +896,6 @@ public class CrowAppPlugin : Plugin<Project> {
         }
 
         // 5. Dependencies & testDependencies
-        val allProjectDirs =
-            project.rootProject.allprojects.associate { it.projectDir.canonicalFile to it.path }
         addResolvedDependencies(
             project,
             "implementation",
@@ -704,7 +970,10 @@ public class CrowAppPlugin : Plugin<Project> {
     private fun configureReleaseSigning(
         project: Project,
         dsl: ApplicationExtension,
-        verifyTask: org.gradle.api.tasks.TaskProvider<VerifyCrowReleaseSigningTask>,
+        verifyTask: TaskProvider<VerifyCrowReleaseSigningTask>,
+        baseSigning: AndroidSigningConfig? = null,
+        flavors: List<ResolvedFlavorGradlePlan> = emptyList(),
+        flavorVerifyTasks: Map<String, TaskProvider<VerifyCrowReleaseSigningTask>> = emptyMap(),
     ): Boolean {
         val releaseBuildType = dsl.buildTypes.getByName("release")
         if (releaseBuildType.signingConfig != null) {
@@ -712,15 +981,21 @@ public class CrowAppPlugin : Plugin<Project> {
             return false
         }
 
+        val envLookup: (String) -> String? = { envName ->
+            project.providers.environmentVariable(envName).orNull
+        }
         val propsFile = project.layout.projectDirectory.file(KEYSTORE_PROPERTIES_FILE)
         val propsText = project.providers.fileContents(propsFile).asText.orNull
         val resolution =
             resolveReleaseSigning(
                 projectPath = project.path,
                 projectDir = project.projectDir,
-                envLookup = { envName -> project.providers.environmentVariable(envName).orNull },
+                envLookup = envLookup,
                 propertiesText = propsText,
+                manifestSigning = baseSigning,
             )
+        val hasPerFlavorSigning = flavorVerifyTasks.isNotEmpty()
+        var baseSigningConfig: com.android.build.api.dsl.ApkSigningConfig? = null
         when (resolution) {
             is ReleaseSigningResolution.Configured -> {
                 val signing = dsl.signingConfigs.maybeCreate(CROW_RELEASE_SIGNING_CONFIG_NAME)
@@ -728,7 +1003,14 @@ public class CrowAppPlugin : Plugin<Project> {
                 signing.storePassword = resolution.storePassword
                 signing.keyAlias = resolution.keyAlias
                 signing.keyPassword = resolution.keyPassword
-                releaseBuildType.signingConfig = signing
+                baseSigningConfig = signing
+                // In AGP, `buildType.signingConfig` takes precedence over `productFlavor.signingConfig`.
+                // When any flavor defines its own signing override, assign signing per-flavor instead
+                // of on `releaseBuildType` so flavor overrides are never silently clobbered by base
+                // signing (debug builds still use AGP's default `debug` buildType signingConfig).
+                if (!hasPerFlavorSigning) {
+                    releaseBuildType.signingConfig = signing
+                }
 
                 verifyTask.configure {
                     failureMessage.set(null as String?)
@@ -739,6 +1021,54 @@ public class CrowAppPlugin : Plugin<Project> {
                 verifyTask.configure {
                     failureMessage.set(resolution.errorMessage)
                     keystoreFilePath.set(null as String?)
+                }
+            }
+        }
+        // Per-flavor release signing override when `flavors.<name>.android.signingEnvPrefix` or
+        // `flavors.<name>.android.signing` is set. Each such flavor gets its own verification task
+        // so building that flavor never fails just because base signing credentials are absent.
+        for (flavorPlan in flavors) {
+            val flavorVerifyTask = flavorVerifyTasks[flavorPlan.name]
+            if (flavorVerifyTask == null) {
+                if (hasPerFlavorSigning && baseSigningConfig != null) {
+                    dsl.productFlavors.findByName(flavorPlan.name)?.signingConfig = baseSigningConfig
+                }
+                continue
+            }
+            val prefix = flavorPlan.signingEnvPrefix ?: "CROW_RELEASE"
+            val flavorPropsFileName = "keystore.${flavorPlan.name}.properties"
+            val flavorPropsFile = project.layout.projectDirectory.file(flavorPropsFileName)
+            val flavorPropsText = project.providers.fileContents(flavorPropsFile).asText.orNull
+            val flavorRes =
+                resolveReleaseSigning(
+                    projectPath = "${project.path} (flavor '${flavorPlan.name}')",
+                    projectDir = project.projectDir,
+                    envLookup = envLookup,
+                    propertiesText = flavorPropsText,
+                    envPrefix = prefix,
+                    propertiesFileName = flavorPropsFileName,
+                    manifestSigning = flavorPlan.signing ?: baseSigning,
+                )
+            when (flavorRes) {
+                is ReleaseSigningResolution.Configured -> {
+                    val cfgName =
+                        "${CROW_RELEASE_SIGNING_CONFIG_NAME}${flavorPlan.name.replaceFirstChar { it.uppercaseChar() }}"
+                    val signing = dsl.signingConfigs.maybeCreate(cfgName)
+                    signing.storeFile = flavorRes.storeFile
+                    signing.storePassword = flavorRes.storePassword
+                    signing.keyAlias = flavorRes.keyAlias
+                    signing.keyPassword = flavorRes.keyPassword
+                    dsl.productFlavors.findByName(flavorPlan.name)?.signingConfig = signing
+                    flavorVerifyTask.configure {
+                        failureMessage.set(null as String?)
+                        keystoreFilePath.set(flavorRes.storeFile.absolutePath)
+                    }
+                }
+                is ReleaseSigningResolution.Missing -> {
+                    flavorVerifyTask.configure {
+                        failureMessage.set(flavorRes.errorMessage)
+                        keystoreFilePath.set(null as String?)
+                    }
                 }
             }
         }
@@ -1103,6 +1433,11 @@ public abstract class GenerateCrowThemeResources : DefaultTask() {
     @get:PathSensitive(PathSensitivity.RELATIVE)
     public abstract val resDir: DirectoryProperty
 
+    @get:InputDirectory
+    @get:Optional
+    @get:PathSensitive(PathSensitivity.RELATIVE)
+    public abstract val fallbackResDir: DirectoryProperty
+
     @get:OutputDirectory public abstract val outputDir: DirectoryProperty
 
     @TaskAction
@@ -1113,13 +1448,22 @@ public abstract class GenerateCrowThemeResources : DefaultTask() {
         if (enabled && configuredTheme != CrowThemeResources.THEME) {
             throw GradleException(CrowThemeResources.CUSTOM_THEME_WITH_SPLASH_ERROR)
         }
+        val primaryRes = resDir.orNull?.asFile
+        val fallbackRes = fallbackResDir.orNull?.asFile
         val resolvedSplashIcon =
             if (enabled) {
                 splashIcon.orNull
                     ?: appIcon.orNull
-                    ?: detectLauncherIcons(resDir.orNull?.asFile).first
+                    ?: detectLauncherIcons(primaryRes).first
+                    ?: detectLauncherIcons(fallbackRes).first
             } else {
                 null
+            }
+        val effectiveSplashResDir =
+            if (primaryRes != null && hasDrawableResource(primaryRes, resolvedSplashIcon)) {
+                primaryRes
+            } else {
+                fallbackRes ?: primaryRes
             }
         val config =
             CrowThemeConfig(
@@ -1130,7 +1474,7 @@ public abstract class GenerateCrowThemeResources : DefaultTask() {
                 splashIconBackground = if (enabled) splashIconBackground.orNull else null,
                 splashIconAnimated =
                     CrowThemeResources.isAnimatedVectorIcon(
-                        resDir.orNull?.asFile,
+                        effectiveSplashResDir,
                         resolvedSplashIcon,
                     ),
             )
@@ -1217,6 +1561,11 @@ public abstract class GenerateCrowAppManifest : DefaultTask() {
     @get:PathSensitive(PathSensitivity.RELATIVE)
     public abstract val resDir: DirectoryProperty
 
+    @get:InputDirectory
+    @get:Optional
+    @get:PathSensitive(PathSensitivity.RELATIVE)
+    public abstract val fallbackResDir: DirectoryProperty
+
     @get:OutputFile public abstract val outputFile: RegularFileProperty
 
     @TaskAction
@@ -1301,7 +1650,10 @@ public abstract class GenerateCrowAppManifest : DefaultTask() {
             }
         }
         val existingAttrs = parseSourceManifestApplicationAttributes(manifestXml)
-        val (detectedIcon, detectedRoundIcon) = detectLauncherIcons(resDir.orNull?.asFile)
+        val (primaryIcon, primaryRoundIcon) = detectLauncherIcons(resDir.orNull?.asFile)
+        val (fallbackIcon, fallbackRoundIcon) = detectLauncherIcons(fallbackResDir.orNull?.asFile)
+        val detectedIcon = primaryIcon ?: fallbackIcon
+        val detectedRoundIcon = primaryRoundIcon ?: fallbackRoundIcon
         val options =
             CrowManifestOptions(
                 label = label.orNull,
@@ -1324,4 +1676,195 @@ public abstract class GenerateCrowAppManifest : DefaultTask() {
         file.parentFile.mkdirs()
         file.writeText(xml)
     }
+}
+
+/**
+ * Gradle task registered as `crowLint` by `build.crow.app` running [CrowLinter] over the project's
+ * Kotlin sources (`docs/APP-STRUCTURE.md` §2, §10).
+ */
+public abstract class CrowLintTask : DefaultTask() {
+    @get:org.gradle.api.tasks.Internal public abstract val projectRootDir: DirectoryProperty
+
+    @get:InputFile
+    @get:Optional
+    @get:PathSensitive(PathSensitivity.RELATIVE)
+    public abstract val manifestFile: RegularFileProperty
+
+    @get:Input @get:Optional public abstract val flavor: Property<String>
+
+    @get:org.gradle.api.tasks.Internal public abstract val sourceDirs: ListProperty<File>
+
+    @get:Input @get:Optional public abstract val rootPackage: Property<String>
+
+    @get:Input public abstract val maxLines: Property<Int>
+
+    @get:Input public abstract val strict: Property<Boolean>
+
+    @TaskAction
+    public fun runLint() {
+        val options =
+            LintOptions(
+                maxLines = maxLines.getOrElse(LintOptions.DEFAULT_MAX_LINES),
+                rootPackage = rootPackage.orNull?.takeIf { it.isNotBlank() },
+            )
+        val manifestOnDisk = manifestFile.orNull?.asFile?.takeIf { it.isFile }
+        val result =
+            if (manifestOnDisk != null) {
+                val loaded =
+                    try {
+                        ManifestLoader.loadFile(manifestOnDisk)
+                    } catch (e: ManifestParseException) {
+                        throw GradleException(
+                            "Failed to parse ${manifestOnDisk.name}: ${e.message}",
+                            e,
+                        )
+                    } catch (e: ManifestValidationException) {
+                        throw GradleException(
+                            "Invalid ${manifestOnDisk.name}:\n${e.message}",
+                            e,
+                        )
+                    }
+                CrowLinter.lintProject(
+                    projectDir = projectRootDir.get().asFile,
+                    manifest = loaded.manifest,
+                    flavor = flavor.orNull?.takeIf { it.isNotBlank() },
+                    options = options,
+                )
+            } else {
+                CrowLinter.lintDirectories(
+                    projectDir = projectRootDir.get().asFile,
+                    sourceRoots = sourceDirs.getOrElse(emptyList()),
+                    options = options,
+                )
+            }
+        for (f in result.findings) {
+            if (f.severity == LintSeverity.ERROR) {
+                logger.error(f.format())
+            } else {
+                logger.warn(f.format())
+            }
+        }
+        val isStrict = strict.getOrElse(false)
+        if (result.hasErrors || (isStrict && result.warningCount > 0)) {
+            val summary =
+                result.findings.joinToString("\n") { "  ${it.format()}" }
+            throw GradleException(
+                "crowLint failed with ${result.errorCount} error(s) and ${result.warningCount} warning(s):\n$summary"
+            )
+        }
+        logger.lifecycle(
+            "crowLint passed: scanned ${result.filesScanned} file(s), ${result.warningCount} warning(s)."
+        )
+    }
+}
+
+/**
+ * Generates `<package>.CrowConfig` (`CrowConfig.kt`) for one Android variant, matching
+ * `crow-build`'s `CrowConfigGenerator` output byte-for-byte (`docs/proposal/FLAVORS.md` §4).
+ *
+ * Caching is disabled because `CrowConfig` may contain expanded `${env:...}` secrets.
+ */
+@DisableCachingByDefault(
+    because = "Generated CrowConfig may contain expanded environment secrets and must not be stored in build caches"
+)
+public abstract class GenerateCrowConfigKotlin : DefaultTask() {
+    @get:Input public abstract val packageName: Property<String>
+
+    @get:Input public abstract val applicationId: Property<String>
+
+    @get:Input public abstract val versionName: Property<String>
+
+    @get:Input public abstract val versionCode: Property<Int>
+
+    @get:Input public abstract val flavorName: Property<String>
+
+    @get:Input public abstract val debugBuild: Property<Boolean>
+
+    @get:Input public abstract val rawConfigEntries: ListProperty<String>
+
+    @get:Input public abstract val envValues: MapProperty<String, String>
+
+    @get:OutputDirectory public abstract val outputDir: DirectoryProperty
+
+    @TaskAction
+    public fun generate() {
+        val envMap = envValues.getOrElse(emptyMap())
+        val envLookup: (String) -> String? = { name -> envMap[name]?.takeIf { it.isNotEmpty() } }
+        val config = LinkedHashMap<String, ConfigValue>()
+        for (encoded in rawConfigEntries.getOrElse(emptyList())) {
+            val parts = encoded.split('\u0000', limit = 3)
+            if (parts.size != 3) continue
+            val kind = parts[0]
+            val key = parts[1]
+            val raw = parts[2]
+            config[key] =
+                when (kind) {
+                    "string" -> {
+                        val expanded =
+                            try {
+                                ManifestEnvExpander.expand(raw, envLookup)
+                            } catch (e: ManifestValidationException) {
+                                throw GradleException(
+                                    "Failed to expand CrowConfig key '$key': ${e.message}",
+                                    e,
+                                )
+                            }
+                        ConfigValue.StringValue(expanded)
+                    }
+                    "boolean" -> ConfigValue.BoolValue(raw.toBooleanStrict())
+                    "int" -> ConfigValue.IntValue(raw.toInt())
+                    "long" -> ConfigValue.LongValue(raw.toLong())
+                    "double" -> ConfigValue.DoubleValue(raw.toDouble())
+                    else -> throw GradleException("Unsupported CrowConfig value kind '$kind'")
+                }
+        }
+        val pkg = packageName.get()
+        val source =
+            try {
+                CrowConfigGenerator.generate(
+                    packageName = pkg,
+                    applicationId = applicationId.get(),
+                    versionName = versionName.get(),
+                    versionCode = versionCode.get(),
+                    flavor = flavorName.get(),
+                    isDebug = debugBuild.get(),
+                    config = config,
+                )
+            } catch (e: IllegalArgumentException) {
+                throw GradleException("Failed to generate CrowConfig: ${e.message}", e)
+            }
+        val root = outputDir.get().asFile
+        root.deleteRecursively()
+        val pkgPath = pkg.replace('.', '/')
+        val outFile =
+            if (pkgPath.isNotEmpty()) File(root, "$pkgPath/CrowConfig.kt")
+            else File(root, "CrowConfig.kt")
+        outFile.parentFile.mkdirs()
+        outFile.writeText(source)
+    }
+}
+
+private fun encodeRawConfigEntry(key: String, value: ConfigValue): String {
+    val raw =
+        when (value) {
+            is ConfigValue.StringValue -> value.value
+            is ConfigValue.BoolValue -> value.value.toString()
+            is ConfigValue.IntValue -> value.value.toString()
+            is ConfigValue.LongValue -> value.value.toString()
+            is ConfigValue.DoubleValue -> value.value.toString()
+        }
+    return "${value.kind}\u0000$key\u0000$raw"
+}
+
+private fun hasDrawableResource(resDir: File, iconRef: String?): Boolean {
+    if (iconRef == null || !iconRef.startsWith("@drawable/")) return false
+    val name = iconRef.removePrefix("@drawable/")
+    return resDir
+        .listFiles()
+        .orEmpty()
+        .any { dir ->
+            dir.isDirectory &&
+                (dir.name == "drawable" || dir.name.startsWith("drawable-")) &&
+                dir.listFiles().orEmpty().any { it.isFile && it.nameWithoutExtension == name }
+        }
 }

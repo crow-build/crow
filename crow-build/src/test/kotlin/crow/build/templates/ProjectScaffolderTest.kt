@@ -22,6 +22,10 @@ import kotlin.test.assertTrue
  * the daemon (Kotlin from the manifest default), and Kotlin keywords never become a package.
  */
 class ProjectScaffolderTest {
+    /** Literal on purpose: maven.crow.build must serve Crow's own groups only (not a copy of the constant). */
+    private val CROW_MAVEN_FILTERED =
+        """maven("https://maven.crow.build") { content { includeGroupAndSubgroups("build.crow") } }"""
+
     private companion object {
         const val TEST_CROW_VERSION = "0.1.0"
     }
@@ -220,7 +224,7 @@ class ProjectScaffolderTest {
     }
 
     @Test
-    fun aPreReleaseCliPointsNewProjectsAtCrowsOwnRepositoryAndAStableOneDoesNot() {
+    fun newProjectsResolveFromCrowMavenByDefaultForBothStableAndPreRelease() {
         val work = tempDir("prerelease")
         try {
             fun repos(name: String, version: String, toml: Boolean): List<String> {
@@ -231,12 +235,15 @@ class ProjectScaffolderTest {
                 return ManifestLoader.load(File(work, name)).manifest.repositories.map { it.url }
             }
             val defaults =
-                listOf("https://repo1.maven.org/maven2", "https://dl.google.com/dl/android/maven2")
+                listOf(
+                    "https://maven.crow.build",
+                    "https://repo1.maven.org/maven2",
+                    "https://dl.google.com/dl/android/maven2",
+                )
             assertEquals(defaults, repos("stable-jsonc", "0.1.0", toml = false))
             assertEquals(defaults, repos("stable-toml", "0.1.0", toml = true))
-            val withCrowRepo = listOf("https://maven.crow.build") + defaults
-            assertEquals(withCrowRepo, repos("rc-jsonc", "0.1.0-rc.1", toml = false))
-            assertEquals(withCrowRepo, repos("rc-toml", "0.1.0-rc.1", toml = true))
+            assertEquals(defaults, repos("rc-jsonc", "0.1.0-rc.1", toml = false))
+            assertEquals(defaults, repos("rc-toml", "0.1.0-rc.1", toml = true))
         } finally {
             work.deleteRecursively()
         }
@@ -549,7 +556,11 @@ class ProjectScaffolderTest {
             assertTrue("mavenCentral()" in settings, settings)
             assertTrue("gradlePluginPortal()" in settings, settings)
             assertTrue("""rootProject.name = "gradle-app"""" in settings, settings)
-            assertFalse("maven.crow.build" in settings, "Stable release must not add rc repo:\n$settings")
+            assertEquals(
+                2,
+                Regex(Regex.escape(CROW_MAVEN_FILTERED)).findAll(settings).count(),
+                "Stable Gradle projects must include maven.crow.build in both pluginManagement and dependencyResolutionManagement:\n$settings",
+            )
 
             val props = File(res.projectDir, "gradle.properties").readText()
             assertTrue("org.gradle.jvmargs=" in props, props)
@@ -593,7 +604,7 @@ class ProjectScaffolderTest {
             assertTrue("""id("build.crow.app") version "0.2.0-rc.1"""" in buildGradle, buildGradle)
 
             val settings = File(res.projectDir, "settings.gradle.kts").readText()
-            val repoCount = Regex("""maven\("https://maven\.crow\.build"\)""").findAll(settings).count()
+            val repoCount = Regex(Regex.escape(CROW_MAVEN_FILTERED)).findAll(settings).count()
             assertEquals(
                 2,
                 repoCount,

@@ -114,6 +114,8 @@ val parityTest =
             "crow.parity.repo",
             rootProject.layout.buildDirectory.dir("local-maven-repo").get().asFile.absolutePath,
         )
+        systemProperty("crow.version", crowVersion)
+        systemProperty("crow.repo.root", rootProject.projectDir.absolutePath)
         outputs.upToDateWhen { false } // a check of other projects' outputs: always run it
         maxHeapSize = "4g" // a full in-process K2 compile and D8 of showcase
     }

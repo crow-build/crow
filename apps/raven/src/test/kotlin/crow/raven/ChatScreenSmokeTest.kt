@@ -7,10 +7,17 @@ import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityNodeProvider
 import crow.inject.createGraph
 import crow.raven.backend.ChatBackends
+import crow.raven.backend.ChatError
+import crow.raven.backend.ChatStreamEvent
 import crow.raven.backend.FakeBackend
 import crow.raven.backend.FakeImageBackend
+import crow.raven.backend.ImageBackend
+import crow.raven.backend.ImageEvent
+import crow.raven.backend.ImageRequest
+import crow.raven.backend.StreamHandle
 import crow.raven.data.BackendMode
 import crow.raven.data.ChatAccent
+import crow.raven.data.ChatErrorKind
 import crow.raven.data.ChatKeys
 import crow.raven.data.ChatSettings
 import crow.raven.data.GlassLook
@@ -159,7 +166,20 @@ class ChatScreenSmokeTest {
                     onScreen("Hello from Raven"),
                     "Streamed FakeBackend reply must appear",
                 )
-                assertNotNull(onScreen("Thinking summary"), "Summarized thinking block must appear")
+                assertNotNull(onScreen("Thought for"), "Collapsed reasoning trace row must appear")
+                // Tapping the collapsed reasoning row expands it to show reasoning text.
+                val reasoningSnippet =
+                    state.messages.peek().last().thinking.peek().lineSequence().first()
+                assertNull(onScreen(reasoningSnippet), "Completed reasoning starts auto-collapsed")
+                tapVisible("Thought for")
+                app.settle()
+                assertNotNull(
+                    onScreen(reasoningSnippet),
+                    "Tapping reasoning row expands its reasoning text",
+                )
+                tapVisible("Thought for")
+                app.settle()
+                assertNull(onScreen(reasoningSnippet), "Tapping reasoning row again collapses it")
                 assertNotNull(onScreen("New chat"), "a chat with messages offers a new one")
                 assertNotNull(
                     visibleBounds(app) { label, info ->
@@ -176,6 +196,17 @@ class ChatScreenSmokeTest {
                 app.settle()
                 assertNotNull(onScreen("Copied"))
 
+                // Tapping the user bubble reveals its own Copy action; tapping again hides it.
+                tapVisible("Hello Crow")
+                app.settle()
+                assertNotNull(
+                    onScreen("Copy"),
+                    "tapping user bubble reveals its Copy action",
+                )
+                tapVisible("Hello Crow")
+                app.settle()
+                assertNull(onScreen("Copy"), "tapping user bubble again hides its Copy action")
+
                 // Threads page: the saved chat is listed; back returns to the chat.
                 tapVisible("Threads")
                 app.settle()
@@ -183,7 +214,7 @@ class ChatScreenSmokeTest {
                     onScreen("New thread"),
                     "threads page (with its new-thread button) is on screen",
                 )
-                assertNull(onScreen("Thinking summary"), "the chat page is off screen")
+                assertNull(onScreen("Thought for"), "the chat page is off screen")
                 assertTrue(app.back(), "back from the threads page is handled")
                 app.settle()
                 assertNotNull(onScreen("Hello from Raven"), "back returns to the chat page")
@@ -268,6 +299,124 @@ class ChatScreenSmokeTest {
         graph.close()
         process.close()
         mediaDir.deleteRecursively()
+    }
+
+    @Test
+    fun imageTurnUsesTraceRowAndFailedPreflightKeepsUserMessageUnseen() {
+        val store = ReactiveStore(InMemoryStoreBackend())
+        val fake = FakeBackend(synchronous = true)
+        // Avoid background-thread BitmapFactory decoding under Robolectric Native Graphics by
+        // completing with a virtual file path; this still mounts ImageReply's TraceRow and frame.
+        val stubImages =
+            object : ImageBackend {
+                override fun generate(
+                    request: ImageRequest,
+                    onEvent: (ImageEvent) -> Unit,
+                ): StreamHandle {
+                    onEvent(ImageEvent.Completed(request.outputFile, 512, 512))
+                    return StreamHandle {}
+                }
+            }
+        val mediaDir = Files.createTempDirectory("raven-r3-smoke").toFile()
+        val process = TestProcessHost()
+        val graph =
+            createGraph<RavenGraph>(process) {
+                replace<ReactiveStore>(store)
+                replace<ChatSettings>(ChatSettings(store, BackendMode.Fake))
+                replace<ChatKeys>(ChatKeys(InMemoryApiKeyStore(), InMemoryApiKeyStore()))
+                replace<ChatBackends>(ChatBackends(fake, fake, stubImages, stubImages))
+                replace<ImageStore>(ImageStore(MediaRepository(store), mediaDir))
+            }
+
+        try {
+            // 1. Image reply renders "Generated image" TraceRow and expands its prompt on tap.
+            fake.scriptedResponses.addLast(
+                listOf(
+                    ChatStreamEvent.ImageRequested("a raven perched on cedar"),
+                    ChatStreamEvent.Completed("tool_calls"),
+                )
+            )
+            headless(widthDp = 411, heightDp = 891, density = 1f, processHost = process) {
+                    RavenRoot(graph)
+                }
+                .use { app ->
+                    app.settle()
+                    fun onScreen(text: String): Rect? =
+                        visibleBounds(app) { label, _ -> label != null && text in label }
+                    fun tapVisible(text: String) {
+                        val r = checkNotNull(onScreen(text)) { "\"$text\" isn't on screen" }
+                        tap(app, r)
+                    }
+
+                    graph.conversation.send("Draw a raven")
+                    app.settle()
+                    assertNotNull(onScreen("Generated image"), "ImageReply must render TraceRow")
+                    fun promptTextOnScreen(): Rect? =
+                        visibleBounds(app) { _, info ->
+                            info.text?.toString()?.contains("a raven perched on cedar") == true
+                        }
+                    assertNull(
+                        promptTextOnScreen(),
+                        "image prompt text stays collapsed until TraceRow is tapped",
+                    )
+                    tapVisible("Generated image")
+                    app.settle()
+                    assertNotNull(
+                        promptTextOnScreen(),
+                        "tapping Generated image TraceRow reveals the prompt text",
+                    )
+
+                    // 2. Network failure keeps the user message Sent (not Seen).
+                    fake.scriptedResponses.addLast(
+                        listOf(
+                            ChatStreamEvent.Failed(
+                                ChatError(ChatErrorKind.Network, "No internet connection")
+                            )
+                        )
+                    )
+                    graph.conversation.send("Are you online?")
+                    app.settle()
+                    val failedUserMsg = graph.conversation.messages.peek().dropLast(1).last()
+                    assertEquals(
+                        false,
+                        graph.conversation.isUserMessageSeen(failedUserMsg.id),
+                        "Network-failed turn must not mark the user message Seen",
+                    )
+                    // Error turn shows exactly one Retry button (inside InlineMessageNotice, not duplicated in footer).
+                    val retryCount = countVisible(app) { label, info ->
+                        info.isClickable && label != null && "Retry" in label
+                    }
+                    assertEquals(1, retryCount, "Error turn must not duplicate Retry button")
+                }
+        } finally {
+            graph.close()
+            process.close()
+            mediaDir.deleteRecursively()
+        }
+    }
+
+    private fun countVisible(
+        app: HeadlessApp,
+        matches: (label: String?, info: AccessibilityNodeInfo) -> Boolean,
+    ): Int {
+        val provider = checkNotNull(app.host.accessibilityNodeProvider)
+        val getChildId =
+            AccessibilityNodeInfo::class.java.getMethod("getChildId", Int::class.javaPrimitiveType)
+        var count = 0
+        fun walk(virtualId: Int) {
+            val info = provider.createAccessibilityNodeInfo(virtualId) ?: return
+            val label =
+                listOfNotNull(info.contentDescription, info.text).joinToString(" ").ifEmpty { null }
+            if (virtualId != AccessibilityNodeProvider.HOST_VIEW_ID && matches(label, info)) {
+                count++
+            }
+            for (i in 0 until info.childCount) {
+                val childId = ((getChildId.invoke(info, i) as Long) shr 32).toInt()
+                if (childId != AccessibilityNodeProvider.HOST_VIEW_ID) walk(childId)
+            }
+        }
+        walk(AccessibilityNodeProvider.HOST_VIEW_ID)
+        return count
     }
 
     /**

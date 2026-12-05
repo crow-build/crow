@@ -26,15 +26,18 @@ dependencies {
         api(project(":crow-ui"))
         api(project(":crow-agent"))
         api(project(":crow-agent-bridge"))
+        api(project(":crow-agent-ui"))
         api(project(":crow-ui-test"))
         api(project(":crow-build"))
         api(project(":crow-live"))
         api(project(":crow-live-android"))
         api(project(":crow-guide"))
+        api(project(":crow-markdown"))
         api(project(":crow-media"))
         api(project(":crow-system"))
         api(project(":crow-material3"))
         api(project(":crow-lens"))
+        api(project(":crow-lens-agent"))
         api(project(":crow-symbols"))
     }
 }

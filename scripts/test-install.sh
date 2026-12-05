@@ -198,4 +198,70 @@ printf '%s\n' "$OUT_SPEC2" | grep -q "PATH already configured"
 COUNT_SPEC=$(grep -F -c 'special/bin' "$FAKE_HOME_SPEC/.zshrc")
 test "$COUNT_SPEC" -eq 1
 
+# 8. Side-by-side preview channel: CROW_CHANNEL=preview installs into $HOME/.crow-preview,
+# resolves the newest non-draft rc or stable release, writes crow-preview launcher without
+# clobbering stable $HOME/.crow/bin/crow, and isolates CROW_HOME on execution.
+FAKE_BIN_PREVIEW="$TMP_ROOT/fake-crow-preview"
+cat > "$FAKE_BIN_PREVIEW" <<'EOF'
+#!/bin/sh
+if [ "${1:-}" = "daemon" ] && [ "${2:-}" = "stop" ]; then
+    exit 0
+fi
+printf 'crow-preview-bin home=%s args=%s\n' "${CROW_HOME:-}" "$*"
+EOF
+chmod 755 "$FAKE_BIN_PREVIEW"
+
+PREVIEW_DIST="$TMP_ROOT/preview-dist"
+"$REPO_ROOT/scripts/package-cli.sh" 0.2.0-rc.10 "$PLATFORM" "$FAKE_BIN_PREVIEW" "$FAKE_LIB" "$PREVIEW_DIST"
+
+RELEASES_JSON="$TMP_ROOT/releases.json"
+cat > "$RELEASES_JSON" <<'EOF'
+[
+  {"tag_name": "v0.3.0-rc.1", "draft": true, "prerelease": true, "assets": [{"name": "a"}]},
+  {"tag_name": "v0.2.0-dryrun.99", "draft": false, "prerelease": true},
+  {"tag_name": "v0.2.0-rc.2", "draft": false, "prerelease": true},
+  {"tag_name": "v0.2.0-rc.10", "draft": false, "prerelease": true},
+  {"tag_name": "v0.1.1", "draft": false, "prerelease": false}
+]
+EOF
+
+FAKE_HOME_SIDE="$TMP_ROOT/home-side-by-side"
+mkdir -p "$FAKE_HOME_SIDE"
+# First install stable into $HOME/.crow
+HOME="$FAKE_HOME_SIDE" CROW_VERSION="0.1.0" CROW_RELEASE_BASE_URL="file://$DIST_DIR" SHELL="/bin/zsh" PATH="/usr/bin:/bin" \
+    sh "$REPO_ROOT/site/public/install.sh" >/dev/null
+test -x "$FAKE_HOME_SIDE/.crow/bin/crow"
+test ! -e "$FAKE_HOME_SIDE/.crow-preview"
+
+# Now install preview alongside stable using CROW_CHANNEL=preview and mocked Releases API
+OUT_PREV=$(HOME="$FAKE_HOME_SIDE" CROW_CHANNEL="preview" CROW_RELEASES_API_URL="file://$RELEASES_JSON" \
+    CROW_RELEASE_BASE_URL="file://$PREVIEW_DIST" SHELL="/bin/zsh" PATH="/usr/bin:/bin" \
+    sh "$REPO_ROOT/site/public/install.sh")
+printf '%s\n' "$OUT_PREV" | grep -q "Installed crow preview v0.2.0-rc.10 to .*\.crow-preview"
+test -x "$FAKE_HOME_SIDE/.crow-preview/bin/crow"
+test -x "$FAKE_HOME_SIDE/.crow-preview/bin/crow-preview"
+test -x "$FAKE_HOME_SIDE/.crow/bin/crow-preview"
+test -x "$FAKE_HOME_SIDE/.crow/bin/crow"
+# Stable skills stay 0.1.0; preview skills are 0.2.0-rc.10
+grep -q 'version: "0\.1\.0"' "$FAKE_HOME_SIDE/.crow/skills/crow-core/SKILL.md"
+grep -q 'version: "0\.2\.0-rc\.10"' "$FAKE_HOME_SIDE/.crow-preview/skills/crow-core/SKILL.md"
+# PATH must point at ~/.crow/bin, never ~/.crow-preview/bin (so preview never shadows stable crow)
+if grep -F -q ".crow-preview/bin" "$FAKE_HOME_SIDE/.zshrc"; then
+    printf 'FAIL: preview install must not add .crow-preview/bin to PATH\n' >&2
+    exit 1
+fi
+# Running stable crow vs crow-preview exercises completely separate binaries and CROW_HOME
+STABLE_OUT=$("$FAKE_HOME_SIDE/.crow/bin/crow" --version)
+test "$STABLE_OUT" = "crow 0.1.0"
+PREV_OUT=$("$FAKE_HOME_SIDE/.crow/bin/crow-preview" build --release)
+test "$PREV_OUT" = "crow-preview-bin home=$FAKE_HOME_SIDE/.crow-preview args=build --release"
+
+# 9. Unsupported CROW_CHANNEL must fail cleanly
+if HOME="$FAKE_HOME_SIDE" CROW_CHANNEL="nightly" CROW_VERSION="0.1.0" CROW_RELEASE_BASE_URL="file://$DIST_DIR" \
+    sh "$REPO_ROOT/site/public/install.sh" >/dev/null 2>"$TMP_ROOT/bad-channel.err"; then
+    printf 'FAIL: install.sh succeeded despite unsupported CROW_CHANNEL\n' >&2
+    exit 1
+fi
+grep -q "unsupported CROW_CHANNEL" "$TMP_ROOT/bad-channel.err"
+
 printf 'All install.sh and package-cli.sh tests passed.\n'

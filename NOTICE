@@ -25,3 +25,13 @@ Backdrop (https://github.com/Kyant0/AndroidLiquidGlass)
   Licensed under the Apache License, Version 2.0
   The rounded-rectangle normal radius in the HooshOne glass shader
   (benchmarks/glass-lab/src/hooshone/kotlin/one/hoosh/glass/GlassShader.kt) follows Backdrop's shader.
+
+CommonMark 0.31.2 Spec Test Suite (crow-markdown/src/test/resources/spec/commonmark-0.31.2.json)
+  Copyright John MacFarlane and CommonMark contributors
+  Source: https://spec.commonmark.org/0.31.2/spec.json
+  Licensed under the Creative Commons Attribution-ShareAlike 4.0 International License (CC-BY-SA 4.0)
+
+GitHub Flavored Markdown Spec & Extension Examples (crow-markdown/src/test/resources/spec/gfm-extensions.json)
+  Copyright GitHub, Inc. and CommonMark contributors
+  Source: https://github.com/github/cmark-gfm (tag 0.29.0.gfm.14, test/spec.txt and test/extensions.txt)
+  Licensed under the Creative Commons Attribution-ShareAlike 4.0 International License (CC-BY-SA 4.0)

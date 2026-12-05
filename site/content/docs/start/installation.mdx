@@ -30,6 +30,14 @@ Crow supports two build paths from one [`crow.jsonc`](/docs/start/project-layout
     | `CROW_VERSION` | Pin a specific version (for example `0.1.2`) | Latest GitHub release |
     | `CROW_RELEASE_BASE_URL` | Mirror or offline archive URL (requires `CROW_VERSION`) | GitHub releases |
     | `CROW_NO_MODIFY_PATH` | Set to `1` to skip editing your shell profile | `0` |
+    | `CROW_CHANNEL` | `stable`, or `preview` for the newest release including release candidates | `stable` |
+
+    To try release candidates without touching your stable install, install the preview channel next to it. It goes to `~/.crow-preview` and adds a `crow-preview` command; `crow +preview <command>` runs it too, and `crow` stays on stable:
+
+    ```bash
+    curl -fsSL https://crow.build/install.sh | CROW_CHANNEL=preview sh
+    crow-preview doctor
+    ```
 
     Open a new terminal (or `source` the shell profile printed by the installer), then set up or verify your environment:
 
@@ -63,15 +71,16 @@ Crow supports two build paths from one [`crow.jsonc`](/docs/start/project-layout
   </Tab>
 
   <Tab value="Gradle">
-    Crow publishes libraries and Gradle plugins to Maven Central under group `build.crow`, version `0.1.2`. The Gradle plugin bundles Kotlin `2.5.0` (which matches `crow-compiler`) and targets Android Gradle Plugin `9.5.3`.
+    Crow publishes all libraries and Gradle plugins to Crow's Maven repository (`https://maven.crow.build`, with milestone releases also mirrored to Maven Central) under group `build.crow`, version `0.1.2`. The Gradle plugin bundles Kotlin `2.5.0` (which matches `crow-compiler`) and targets Android Gradle Plugin `9.5.3`.
 
     ### 1. Configure plugin repositories
 
-    Add Maven Central and Google's Maven repository in `settings.gradle.kts`:
+    Add Crow's Maven repository alongside Google's Maven repository and Maven Central in `settings.gradle.kts`. The `content` filter keeps Gradle from asking Crow's repository for anything but Crow's own artifacts:
 
     ```kts title="settings.gradle.kts"
     pluginManagement {
         repositories {
+            maven("https://maven.crow.build") { content { includeGroupAndSubgroups("build.crow") } }
             google()
             mavenCentral()
             gradlePluginPortal()
@@ -81,6 +90,7 @@ Crow supports two build paths from one [`crow.jsonc`](/docs/start/project-layout
     dependencyResolutionManagement {
         repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
         repositories {
+            maven("https://maven.crow.build") { content { includeGroupAndSubgroups("build.crow") } }
             google()
             mavenCentral()
         }
@@ -186,6 +196,9 @@ All libraries share version `0.1.2` and are aligned by `build.crow:crow-bom:0.1.
 | `build.crow:crow-guide` | Contextual tips, balloons, and guided tours |
 | `build.crow:crow-agent-bridge` | In-process semantic agent bridge with policy gating, secret redaction, and animation settling |
 | `build.crow:crow-agent` | Pure-JVM durable agent harness (event log, inbox, schema-typed tools, OpenRouter, replay, archives) |
+| `build.crow:crow-agent-ui` | Unstyled agent chat behaviors: messages, reasoning, tool calls, approvals, task cards |
+| `build.crow:crow-lens-agent` | Lens-styled agent chat components and streaming `AgentMarkdown` |
+| `build.crow:crow-markdown` | CommonMark + GFM Markdown with math, Mermaid, highlighted code and token-by-token streaming |
 | `build.crow:crow-runtime-test` | Pure-JVM test harnesses (`TestProcessHost`, `TestAppHost`, `TestNavRuntime`) for `crow test` |
 | `build.crow:crow-ui-test` | Headless Android UI testing on the JVM (Robolectric; re-exports `crow-runtime-test`) |
 

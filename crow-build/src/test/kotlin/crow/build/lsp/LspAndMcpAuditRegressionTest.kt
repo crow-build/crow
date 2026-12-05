@@ -21,6 +21,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /** Regression & security tests for Batch C (`crow-build/lsp` and `crow-build/mcp`). */
@@ -1143,6 +1144,15 @@ class LspAndMcpAuditRegressionTest {
                 "/secret" in labels,
                 "LSP must not traverse routes.dir outside projectRoot; got $labels",
             )
+            // Verify workspace symbol completion (id=3) also succeeded cleanly over the symlink
+            // cycle (lsp-mcp #16).
+            val symResp = frames.first { (it.entries["id"] as? ConfigNode.IntNode)?.value == 3L }
+            assertNull(symResp.entries["error"], "Symlink cycle completion must not error: $symResp")
+            val symResult = symResp.entries["result"] as? ConfigNode.ObjectNode
+            assertNotNull(symResult, "Expected completion result for id=3: $symResp")
+            val symItems = symResult.entries["items"] as? ConfigNode.ArrayNode
+            assertNotNull(symItems, "Expected completion items array for id=3: $symResp")
+            assertTrue(symItems.elements.isNotEmpty(), "Expected non-empty completions for id=3")
         } finally {
             base.deleteRecursively()
         }
@@ -1174,61 +1184,84 @@ class LspAndMcpAuditRegressionTest {
             }
 
         try {
-            val mcp = CrowMcpServer(defaultProjectDir = dir, defaultPort = mockSock.localPort)
+            fun assertRpcErrorCode(expectedCode: Long, raw: String?) {
+                val resp = assertNotNull(raw, "Expected JSON-RPC error response")
+                val errObj =
+                    assertNotNull(
+                        JsoncParser.parseObject(resp).entries["error"] as? ConfigNode.ObjectNode,
+                        "Expected 'error' object in $resp",
+                    )
+                assertEquals(
+                    expectedCode,
+                    (errObj.entries["code"] as? ConfigNode.IntNode)?.value,
+                    "Unexpected error code in $resp",
+                )
+            }
 
-            // DS-26: non-object params -> -32602
-            val badParams =
-                mcp.handleMessage("""{"jsonrpc":"2.0","id":1,"method":"ping","params":[1,2]}""")!!
-            assertTrue("-32602" in badParams, "Non-object params must return -32602: $badParams")
+            CrowMcpServer(defaultProjectDir = dir, defaultPort = mockSock.localPort).use { mcp ->
+                // DS-26: non-object params -> -32602
+                assertRpcErrorCode(
+                    -32602L,
+                    mcp.handleMessage(
+                        """{"jsonrpc":"2.0","id":1,"method":"ping","params":[1,2]}"""
+                    ),
+                )
 
-            // DS-26: non-object arguments -> -32602
-            val badArgs =
-                mcp.handleMessage(
-                    """{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"crow_diagnostics","arguments":"bad"}}"""
-                )!!
-            assertTrue("-32602" in badArgs, "Non-object arguments must return -32602: $badArgs")
+                // DS-26: non-object arguments -> -32602
+                assertRpcErrorCode(
+                    -32602L,
+                    mcp.handleMessage(
+                        """{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"crow_diagnostics","arguments":"bad"}}"""
+                    ),
+                )
 
-            // DS-26: crow_act missing required 'action' -> -32602
-            val missingAction =
-                mcp.handleMessage(
-                    """{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"crow_act","arguments":{}}}"""
-                )!!
-            assertTrue(
-                "-32602" in missingAction,
-                "crow_act without 'action' must return -32602: $missingAction",
-            )
+                // DS-26: crow_act missing required 'action' -> -32602
+                assertRpcErrorCode(
+                    -32602L,
+                    mcp.handleMessage(
+                        """{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"crow_act","arguments":{}}}"""
+                    ),
+                )
 
-            // DS-07: out-of-range / overflowing port -> -32602
-            val badPort =
-                mcp.handleMessage(
-                    """{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"crow_snapshot","arguments":{"port":4294987172}}}"""
-                )!!
-            assertTrue("-32602" in badPort, "Overflowing port must return -32602: $badPort")
+                // DS-07: out-of-range / overflowing port -> -32602
+                assertRpcErrorCode(
+                    -32602L,
+                    mcp.handleMessage(
+                        """{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"crow_snapshot","arguments":{"port":4294987172}}}"""
+                    ),
+                )
 
-            // DS-09: wrong LiveProtocol opcode must fail with 'Unexpected LiveProtocol event'
-            // BEFORE reading 30 MiB!
-            val wrongEvt =
-                mcp.handleMessage(
-                    """{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"crow_snapshot","arguments":{}}}"""
-                )!!
-            assertTrue(
-                "Unexpected LiveProtocol event" in wrongEvt,
-                "Expected opcode check before body read/alloc; got: $wrongEvt",
-            )
+                // DS-09: wrong LiveProtocol opcode must fail with 'Unexpected LiveProtocol event'
+                // BEFORE reading 30 MiB!
+                val wrongEvt =
+                    assertNotNull(
+                        mcp.handleMessage(
+                            """{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"crow_snapshot","arguments":{}}}"""
+                        )
+                    )
+                assertTrue(
+                    "Unexpected LiveProtocol event" in wrongEvt,
+                    "Expected opcode check before body read/alloc; got: $wrongEvt",
+                )
 
-            // DS-06: oversized line (>16 MiB) in serve() must be rejected cleanly with -32600
-            // rather than parsed unbounded.
-            val oversized =
-                "{\"jsonrpc\":\"2.0\",\"id\":6,\"method\":\"ping\",\"x\":\"" +
-                    "a".repeat(16 * 1024 * 1024 + 64) +
-                    "\"}\n"
-            val outWriter = StringWriter()
-            mcp.serve(StringReader(oversized), outWriter)
-            val respLine = outWriter.toString().trim()
-            assertTrue(
-                "-32600" in respLine && "too large" in respLine.lowercase(),
-                "Oversized MCP line must return -32600 error; got: $respLine",
-            )
+                // DS-06 + lsp-mcp #16: oversized line (>16 MiB) in serve() must be rejected cleanly
+                // with -32600 AND the stream must recover to answer subsequent valid messages.
+                val oversizedThenPing =
+                    "{\"jsonrpc\":\"2.0\",\"id\":6,\"method\":\"ping\",\"x\":\"" +
+                        "a".repeat(16 * 1024 * 1024 + 64) +
+                        "\"}\n" +
+                        "{\"jsonrpc\":\"2.0\",\"id\":7,\"method\":\"ping\",\"params\":{}}\n"
+                val outWriter = StringWriter()
+                mcp.serve(StringReader(oversizedThenPing), outWriter)
+                val outLines = outWriter.toString().lines().filter { it.isNotBlank() }
+                assertEquals(2, outLines.size, "Expected error + recovered ping: $outLines")
+                assertRpcErrorCode(-32600L, outLines[0])
+                assertTrue("too large" in outLines[0].lowercase(), outLines[0])
+                val pingReply = JsoncParser.parseObject(outLines[1])
+                assertEquals(7L, (pingReply.entries["id"] as? ConfigNode.IntNode)?.value)
+                assertNull(pingReply.entries["error"], "Ping after oversized line must succeed")
+                assertNotNull(pingReply.entries["result"])
+            }
         } finally {
             runCatching { mockSock.close() }
             mockThread.join(2_000)

@@ -26,6 +26,8 @@ public class LiveMessage(
 ) {
     public val text: Signal<String> = signal(initialText)
     public val thinking: Signal<String> = signal(initialThinking)
+    /** Measured thinking duration in whole seconds once answering starts, or `null` if unmeasured. */
+    public val thinkingDurationSeconds: Signal<Int?> = signal(null)
     public val status: Signal<MessageStatus> = signal(initialStatus)
     public val errorMessage: Signal<String?> = signal(initialErrorMessage)
     public val errorKind: Signal<ChatErrorKind?> = signal(initialErrorKind)

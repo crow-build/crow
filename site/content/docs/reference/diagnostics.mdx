@@ -1,9 +1,9 @@
 ---
 title: "Compiler diagnostics"
-description: "Every Crow K2 compiler diagnostic code (CR1001–CR1005, CR2001–CR2007): what triggers it, why it exists, and how to fix it."
+description: "Every Crow K2 compiler diagnostic (CR1001–CR1005, CR2001–CR2007, CR3001–CR3005) and crow lint rule (CL1001–CL1004): what triggers it, why it exists, and how to fix it."
 ---
 
-Look up every compile-time error emitted by the Crow K2 compiler plugin, why the check exists, and how to fix the code. Reactivity checks (`CR1001`–`CR1005`) guard Crow's run-once UI model; dependency injection checks (`CR2001`–`CR2007`) validate `crow-inject` graphs before your app ever runs.
+Look up every compile-time error and warning emitted by the Crow K2 compiler plugin, why the check exists, and how to fix the code. Reactivity checks (`CR1001`–`CR1005`) guard Crow's run-once UI model; dependency injection checks (`CR2001`–`CR2007`) validate `crow-inject` graphs before your app ever runs; correctness warnings (`CR3001`–`CR3005`) flag common Crow pitfalls without failing compilation. The `crow lint` rules (`CL1001`–`CL1004`) at the end check how the app is layered.
 
 For the mental model behind reactivity checks, see [The compiler and its diagnostics](/docs/concepts/compiler). For wiring DI graphs, see [Dependency injection](/docs/app/dependency-injection).
 
@@ -418,6 +418,88 @@ Fix by declaring `@AppGraph` on an `interface`:
 import crow.inject.AppGraph // hide
 @AppGraph interface RootGraph
 ```
+
+## Correctness warnings (`CR3001`–`CR3005`)
+
+These diagnostics are emitted as compiler **warnings** so they surface in `crow build`, `crow lint`, `crow lsp`, and `crow mcp` without breaking compilation. Suppress intentionally with `@Suppress("CR3001")` (or the full diagnostic name).
+
+### CR3001
+
+**Reactive read inside a `for` loop or `.forEach` in `@Ui`.**
+
+- **What triggers it:** Reading a signal, derived value, or live `@Ui` parameter inside a Kotlin `for` loop iterator or `.forEach`/`.forEachIndexed` call inside a `@Ui` body.
+- **Why it exists:** A `@Ui` function runs once at mount, so iterating over reactive state with `for` or `.forEach` freezes the mounted children and never adds or removes items when the signal updates.
+- **How to fix it:** Use `For(...)` or `LazyColumn` for dynamic lists, or wrap an intentional mount-time snapshot in `untrack { ... }`.
+
+### CR3002
+
+**Context lookup inside an event or callback handler.**
+
+- **What triggers it:** Calling `router()`, `windowInsets()`, `appContext()`, `processHost()`, `hapticFeedback()`, `focusController()`, `layoutDirection()`, or reading `Local*.current` (`Context.current`) inside a non-`@Ui` event handler lambda (such as `onClick = { ... }`) nested in a `@Ui` function.
+- **Why it exists:** Event handlers run after mount when no UI owner is active, so context lookups either throw or fall back to defaults.
+- **How to fix it:** Capture the context value once in the enclosing `@Ui` body (for example `val r = router()`) and use that captured reference inside the handler.
+
+### CR3003
+
+**Signal written inside a reactive derivation.**
+
+- **What triggers it:** Writing to a signal (`.value = ...`, delegated assignment, `.set(...)`, or `.update { ... }`) inside `val x by { ... }` or `derived { ... }`.
+- **Why it exists:** Derivations are pure tracked computations; mutating signals inside them throws `ReactiveWriteInOwnedScopeException` at runtime or creates hidden feedback loops.
+- **How to fix it:** Keep derivations pure and move state writes into event handlers, `action { ... }`, or an `effect`'s `run` block.
+
+### CR3004
+
+**`createGraph(...)` called inside a `@Ui` function.**
+
+- **What triggers it:** Calling `crow.inject.createGraph(...)` inside a `@Ui` function or `@Ui` lambda.
+- **Why it exists:** Activity recreation re-runs `@Ui fun App()`, which would rebuild the entire `@AppGraph` and drop process-scoped state.
+- **How to fix it:** Create the graph in a `@CrowApplication` function (or a test host) and pass it into your root `@Ui` function as an `@Once` parameter.
+
+### CR3005
+
+**Unowned `postDelayed(...)` or listener/subscription registered in `@Ui`.**
+
+- **What triggers it:** Calling `postDelayed(...)`, `addListener(...)`, `add*Listener(...)`, `registerReceiver(...)`, `registerCallback(...)`, `registerListener(...)`, `registerNetworkCallback(...)`, `registerContentObserver(...)`, or `subscribe(...)` inside a `@Ui` function that has no `onCleanup` or `currentCoroutineScope()` call.
+- **Why it exists:** Unowned timers and listeners outlive the mounted component, leak references, and can fire into a disposed UI.
+- **How to fix it:** Cancel or unregister the timer/listener in `onCleanup { ... }`, or run delayed work on `currentCoroutineScope()`.
+
+## Lint rules (`CL1001`–`CL1004`)
+
+`crow lint` (and the `crowLint` Gradle task) checks how an app is put together, following the layering in [App structure](/docs/app/structure). These rules read imports and file sizes, not types, so they run in milliseconds without compiling. Errors fail `crow lint`; `CL1004` is a warning and fails only under `--strict`.
+
+Suppress a finding on purpose with a comment on the same line or the line above (`// crow-lint:disable CL1001`, several rules separated by commas or spaces, or `ALL`), or for a whole file with `// crow-lint:disable-file CL1004` at the top.
+
+### CL1001
+
+**Cross-feature internal import (error).**
+
+- **What triggers it:** A file in one feature package imports from another feature's `internal` package (`com.example.app.chat` importing `com.example.app.settings.internal.Prefs`). Only your app's own packages count; a library's `.internal.` package is left alone.
+- **Why it exists:** `<feature>.internal` is the part of a feature nobody else may depend on. Reaching into it couples features so neither can change alone.
+- **How to fix it:** Import the feature's public surface instead, or move the shared code to `data/` or `chrome/`.
+
+### CL1002
+
+**UI file imports a network or storage backend (error).**
+
+- **What triggers it:** A file with `@Ui` functions imports `java.net.HttpURLConnection`, `javax.net.ssl.HttpsURLConnection`, `okhttp3.*`, `java.sql.*`, or `android.database.sqlite.*`.
+- **Why it exists:** UI that talks to the network or a database directly can't be previewed or tested with fakes.
+- **How to fix it:** Put the I/O behind a repository or interface and pass it in (or inject it with `crow-inject`).
+
+### CL1003
+
+**State or data file imports Android or UI (error).**
+
+- **What triggers it:** A file under a `data`, `state`, or `model` package with no `@Ui` functions imports `android.*`, `crow.ui.*`, `crow.lens.*`, or `crow.material3.*`.
+- **Why it exists:** State and data stay plain JVM so they run in fast unit tests and outlive any one screen or design system.
+- **How to fix it:** Keep Android and UI types at the edges: convert them in the UI layer or behind an interface.
+
+### CL1004
+
+**File too long (warning).**
+
+- **What triggers it:** A Kotlin file longer than 600 lines (change it with `--max-lines`).
+- **Why it exists:** Very long files are usually a god object or several screens in one, which slows people and agents down alike.
+- **How to fix it:** Split it along feature or responsibility lines, or suppress the rule for a file that is long on purpose (generated tables, test corpora).
 
 ## Next
 

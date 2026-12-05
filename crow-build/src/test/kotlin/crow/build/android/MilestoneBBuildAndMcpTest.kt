@@ -33,7 +33,7 @@ import kotlin.test.assertTrue
  * - Zero-Gradle headless JVM [TestRunner] (`crow test`) including `@BeforeTest`, `@AfterTest`,
  *   `@Ignore`, JUnit 4 `@Test(expected = ...)`, inherited hooks/tests, and filtering
  * - Fast [AndroidBuildPipeline.checkDiagnostics]
- * - First-class stdio [CrowMcpServer] (`crow mcp`) covering all 8 MCP tools + JSON-RPC
+ * - First-class stdio [CrowMcpServer] (`crow mcp`) covering all 10 MCP tools + JSON-RPC
  *   error/notification spec
  * - [CrowDaemonServer] RPC handlers for `build/test`, `build/diagnostics`, and `live/act`
  */
@@ -455,111 +455,145 @@ class MilestoneBBuildAndMcpTest {
                 )
             }
 
-            val mcp =
-                CrowMcpServer(
+            CrowMcpServer(
                     defaultProjectDir = projectDir,
                     defaultHost = "127.0.0.1",
                     defaultPort = mockPort,
                 )
-
-            // Protocol edge cases: any notification without "id" returns null; parse/method/params
-            // error codes match JSON-RPC 2.0.
-            assertNull(
-                mcp.handleMessage(
-                    """{"jsonrpc":"2.0","method":"$/cancelRequest","params":{"id":99}}"""
-                )
-            )
-            val parseErr = mcp.handleMessage("{not valid json")!!
-            assertTrue("-32700" in parseErr, parseErr)
-            val unknownMethod =
-                mcp.handleMessage(
-                    """{"jsonrpc":"2.0","id":10,"method":"unknown/foo","params":{}}"""
-                )!!
-            assertTrue("-32601" in unknownMethod, unknownMethod)
-            val unknownTool =
-                mcp.handleMessage(
-                    """{"jsonrpc":"2.0","id":11,"method":"tools/call","params":{"name":"does_not_exist","arguments":{}}}"""
-                )!!
-            assertTrue("-32602" in unknownTool, unknownTool)
-
-            // Unreachable CrowDevAgent returns an MCP tool result with isError:true (not a -32000
-            // protocol crash).
-            val unreachable =
-                mcp.handleMessage(
-                    """{"jsonrpc":"2.0","id":12,"method":"tools/call","params":{"name":"crow_snapshot","arguments":{"port":1}}}"""
-                )!!
-            assertTrue("\"isError\":true" in unreachable, unreachable)
-
-            val sessionIn =
-                listOf(
-                        """{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"9999-01-01"}}""",
-                        """{"jsonrpc":"2.0","method":"notifications/initialized","params":{}}""",
-                        """{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}""",
-                        """{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"crow_diagnostics","arguments":{}}}""",
-                        """{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"crow_test","arguments":{}}}""",
-                        """{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"crow_snapshot","arguments":{}}}""",
-                        """{"jsonrpc":"2.0","id":6,"method":"tools/call","params":{"name":"crow_act","arguments":{"action":"tap","nodeId":"0"}}}""",
-                        """{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"crow_act","arguments":{"action":"failme"}}}""",
-                        """{"jsonrpc":"2.0","id":8,"method":"tools/call","params":{"name":"crow_inspect_signals","arguments":{}}}""",
-                        """{"jsonrpc":"2.0","id":9,"method":"tools/call","params":{"name":"crow_trace","arguments":{"durationMs":0}}}""",
-                        """{"jsonrpc":"2.0","id":10,"method":"tools/call","params":{"name":"crow_screenshot","arguments":{"out":"shot.png"}}}""",
+                .use { mcp ->
+                    // Protocol edge cases: any notification without "id" returns null;
+                    // parse/method/params error codes match JSON-RPC 2.0.
+                    assertNull(
+                        mcp.handleMessage(
+                            """{"jsonrpc":"2.0","method":"$/cancelRequest","params":{"id":99}}"""
+                        )
                     )
-                    .joinToString("\n") + "\n"
+                    val parseErr = assertNotNull(mcp.handleMessage("{not valid json"))
+                    assertEquals(
+                        -32700L,
+                        ((JsoncParser.parseObject(parseErr).entries["error"]
+                                as ConfigNode.ObjectNode)
+                            .entries["code"] as ConfigNode.IntNode)
+                            .value,
+                    )
+                    val unknownMethod =
+                        assertNotNull(
+                            mcp.handleMessage(
+                                """{"jsonrpc":"2.0","id":10,"method":"unknown/foo","params":{}}"""
+                            )
+                        )
+                    assertEquals(
+                        -32601L,
+                        ((JsoncParser.parseObject(unknownMethod).entries["error"]
+                                as ConfigNode.ObjectNode)
+                            .entries["code"] as ConfigNode.IntNode)
+                            .value,
+                    )
+                    val unknownTool =
+                        assertNotNull(
+                            mcp.handleMessage(
+                                """{"jsonrpc":"2.0","id":11,"method":"tools/call","params":{"name":"does_not_exist","arguments":{}}}"""
+                            )
+                        )
+                    assertEquals(
+                        -32602L,
+                        ((JsoncParser.parseObject(unknownTool).entries["error"]
+                                as ConfigNode.ObjectNode)
+                            .entries["code"] as ConfigNode.IntNode)
+                            .value,
+                    )
 
-            val outWriter = StringWriter()
-            mcp.serve(StringReader(sessionIn), outWriter)
+                    // Unreachable CrowDevAgent returns an MCP tool result with isError:true (not a
+                    // -32603 protocol crash).
+                    val unreachable =
+                        assertNotNull(
+                            mcp.handleMessage(
+                                """{"jsonrpc":"2.0","id":12,"method":"tools/call","params":{"name":"crow_snapshot","arguments":{"port":1}}}"""
+                            )
+                        )
+                    val unreachableResult =
+                        JsoncParser.parseObject(unreachable).entries["result"]
+                            as ConfigNode.ObjectNode
+                    assertEquals(
+                        true,
+                        (unreachableResult.entries["isError"] as ConfigNode.BoolNode).value,
+                    )
 
-            val lines = outWriter.toString().trim().lines()
-            assertEquals(10, lines.size, "Expected 10 MCP responses, got:\n$outWriter")
+                    val sessionIn =
+                        listOf(
+                                """{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"9999-01-01"}}""",
+                                """{"jsonrpc":"2.0","method":"notifications/initialized","params":{}}""",
+                                """{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}""",
+                                """{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"crow_diagnostics","arguments":{}}}""",
+                                """{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"crow_test","arguments":{}}}""",
+                                """{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"crow_snapshot","arguments":{}}}""",
+                                """{"jsonrpc":"2.0","id":6,"method":"tools/call","params":{"name":"crow_act","arguments":{"action":"tap","nodeId":"0"}}}""",
+                                """{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"crow_act","arguments":{"action":"failme"}}}""",
+                                """{"jsonrpc":"2.0","id":8,"method":"tools/call","params":{"name":"crow_inspect_signals","arguments":{}}}""",
+                                """{"jsonrpc":"2.0","id":9,"method":"tools/call","params":{"name":"crow_trace","arguments":{"durationMs":0}}}""",
+                                """{"jsonrpc":"2.0","id":10,"method":"tools/call","params":{"name":"crow_screenshot","arguments":{"out":"shot.png"}}}""",
+                            )
+                            .joinToString("\n") + "\n"
 
-            // Unsupported protocolVersion falls back to CrowMcpServer.PROTOCOL_VERSION.
-            val initObj = JsoncParser.parse(lines[0], "<r1>") as ConfigNode.ObjectNode
-            val initResult = initObj.entries["result"] as ConfigNode.ObjectNode
-            assertEquals(
-                CrowMcpServer.PROTOCOL_VERSION,
-                (initResult.entries["protocolVersion"] as ConfigNode.StringNode).value,
-            )
+                    val outWriter = StringWriter()
+                    mcp.serve(StringReader(sessionIn), outWriter)
 
-            val listObj = JsoncParser.parse(lines[1], "<r2>") as ConfigNode.ObjectNode
-            val tools =
-                ((listObj.entries["result"] as ConfigNode.ObjectNode).entries["tools"]
-                        as ConfigNode.ArrayNode)
-                    .elements
-            val toolNames =
-                tools
-                    .map {
-                        ((it as ConfigNode.ObjectNode).entries["name"] as ConfigNode.StringNode)
-                            .value
-                    }
-                    .toSet()
-            assertEquals(
-                setOf(
-                    "crow_build",
-                    "crow_test",
-                    "crow_preview",
-                    "crow_diagnostics",
-                    "crow_hot_reload",
-                    "crow_snapshot",
-                    "crow_act",
-                    "crow_inspect_signals",
-                    "crow_trace",
-                    "crow_screenshot",
-                ),
-                toolNames,
-            )
+                    val lines = outWriter.toString().trim().lines()
+                    assertEquals(10, lines.size, "Expected 10 MCP responses, got:\n$outWriter")
 
-            // crow_diagnostics and crow_test succeed cleanly.
-            assertTrue("\"isError\":false" in lines[2], lines[2])
-            assertTrue("\"isError\":false" in lines[3], lines[3])
-            assertTrue("nodeCount" in lines[4], lines[4])
-            assertTrue("\"isError\":false" in lines[5] && "tap" in lines[5], lines[5])
-            assertTrue("\"isError\":true" in lines[6] && "simulated failure" in lines[6], lines[6])
-            assertTrue("count" in lines[7], lines[7])
-            assertTrue("crow-trace" in lines[8], lines[8])
+                    // Unsupported protocolVersion falls back to CrowMcpServer.PROTOCOL_VERSION.
+                    val initObj = JsoncParser.parse(lines[0], "<r1>") as ConfigNode.ObjectNode
+                    val initResult = initObj.entries["result"] as ConfigNode.ObjectNode
+                    assertEquals(
+                        CrowMcpServer.PROTOCOL_VERSION,
+                        (initResult.entries["protocolVersion"] as ConfigNode.StringNode).value,
+                    )
 
-            val expectedB64 = Base64.getEncoder().encodeToString(fakePng)
-            assertTrue(expectedB64 in lines[9], lines[9])
-            assertTrue(File(projectDir, "shot.png").readBytes().contentEquals(fakePng))
+                    val listObj = JsoncParser.parse(lines[1], "<r2>") as ConfigNode.ObjectNode
+                    val tools =
+                        ((listObj.entries["result"] as ConfigNode.ObjectNode).entries["tools"]
+                                as ConfigNode.ArrayNode)
+                            .elements
+                    val toolNames =
+                        tools
+                            .map {
+                                ((it as ConfigNode.ObjectNode).entries["name"]
+                                        as ConfigNode.StringNode)
+                                    .value
+                            }
+                            .toSet()
+                    assertEquals(
+                        setOf(
+                            "crow_build",
+                            "crow_test",
+                            "crow_preview",
+                            "crow_diagnostics",
+                            "crow_hot_reload",
+                            "crow_snapshot",
+                            "crow_act",
+                            "crow_inspect_signals",
+                            "crow_trace",
+                            "crow_screenshot",
+                        ),
+                        toolNames,
+                    )
+
+                    // crow_diagnostics and crow_test succeed cleanly.
+                    assertTrue("\"isError\":false" in lines[2], lines[2])
+                    assertTrue("\"isError\":false" in lines[3], lines[3])
+                    assertTrue("nodeCount" in lines[4], lines[4])
+                    assertTrue("\"isError\":false" in lines[5] && "tap" in lines[5], lines[5])
+                    assertTrue(
+                        "\"isError\":true" in lines[6] && "simulated failure" in lines[6],
+                        lines[6],
+                    )
+                    assertTrue("count" in lines[7], lines[7])
+                    assertTrue("crow-trace" in lines[8], lines[8])
+
+                    val expectedB64 = Base64.getEncoder().encodeToString(fakePng)
+                    assertTrue(expectedB64 in lines[9], lines[9])
+                    assertTrue(File(projectDir, "shot.png").readBytes().contentEquals(fakePng))
+                }
 
             // Verify CrowDaemonServer RPCs: build/diagnostics, build/test, live/act.
             CrowDaemonServer(CrowDaemonConfig(crowHome = daemonHome, forceTcp = true)).use { daemon

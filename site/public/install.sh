@@ -3,10 +3,12 @@
 #   curl -fsSL https://crow.build/install.sh | sh
 #
 # Environment overrides:
-#   CROW_HOME              Install directory (default: $HOME/.crow)
-#   CROW_VERSION           Pin a release version, e.g. 0.1.0 (default: latest GitHub Release)
+#   CROW_CHANNEL           Release channel: 'stable' (default) or 'preview' (newest stable or rc)
+#   CROW_HOME              Install directory (default: $HOME/.crow, or $HOME/.crow-preview for preview)
+#   CROW_VERSION           Pin a release version, e.g. 0.1.0 (default: latest for selected channel)
 #   CROW_RELEASE_BASE_URL  Override archive base URL (mirrors / offline / local testing)
-#   CROW_NO_MODIFY_PATH    Set to 1 to skip adding $CROW_HOME/bin to your shell profile
+#   CROW_RELEASES_API_URL  Override GitHub Releases API URL (testing preview channel resolution)
+#   CROW_NO_MODIFY_PATH    Set to 1 to skip adding the bin directory to your shell profile
 
 set -eu
 
@@ -60,13 +62,119 @@ case "$ARCH_RAW" in
     *)             fail "unsupported CPU architecture '$ARCH_RAW' (supported: arm64, x64)" ;;
 esac
 
+CHANNEL="${CROW_CHANNEL:-stable}"
+case "$CHANNEL" in
+    stable|preview) ;;
+    *) fail "unsupported CROW_CHANNEL '${CHANNEL}' (expected 'stable' or 'preview')" ;;
+esac
+
+# Picks the newest non-draft vX.Y.Z or vX.Y.Z-rc.N release version from GitHub Releases JSON.
+pick_newest_preview_version() {
+    awk '
+    function is_better(maj, min, pat, stab, rc) {
+        if (!have_best) return 1
+        if (maj != best_maj) return maj > best_maj
+        if (min != best_min) return min > best_min
+        if (pat != best_pat) return pat > best_pat
+        if (stab != best_stab) return stab > best_stab
+        return rc > best_rc
+    }
+    function consider_obj(obj,   tag, ver, base, pre, n, parts, maj, min, pat, stab, rc) {
+        if (obj ~ /"draft"[[:space:]]*:[[:space:]]*true/) return
+        if (!match(obj, /"tag_name"[[:space:]]*:[[:space:]]*"[^"]*"/)) return
+        tag = substr(obj, RSTART, RLENGTH)
+        sub(/^"tag_name"[[:space:]]*:[[:space:]]*"/, "", tag)
+        sub(/"$/, "", tag)
+        if (tag !~ /^v[0-9]+\.[0-9]+\.[0-9]+(-rc\.[0-9]+)?$/) return
+        ver = substr(tag, 2)
+        if (index(ver, "-rc.") > 0) {
+            base = ver
+            sub(/-rc\.[0-9]+$/, "", base)
+            pre = ver
+            sub(/^.*-rc\./, "", pre)
+            stab = 0
+            rc = pre + 0
+        } else {
+            base = ver
+            stab = 1
+            rc = 0
+        }
+        n = split(base, parts, ".")
+        if (n != 3) return
+        maj = parts[1] + 0
+        min = parts[2] + 0
+        pat = parts[3] + 0
+        if (is_better(maj, min, pat, stab, rc)) {
+            have_best = 1
+            best_maj = maj
+            best_min = min
+            best_pat = pat
+            best_stab = stab
+            best_rc = rc
+            best_ver = ver
+        }
+    }
+    BEGIN {
+        have_best = 0
+        depth = 0
+        in_str = 0
+        esc = 0
+        buf = ""
+    }
+    {
+        line = $0
+        len = length(line)
+        for (i = 1; i <= len; i++) {
+            c = substr(line, i, 1)
+            if (depth == 1) {
+                buf = buf c
+            }
+            if (in_str) {
+                if (esc) {
+                    esc = 0
+                } else if (c == "\\") {
+                    esc = 1
+                } else if (c == "\"") {
+                    in_str = 0
+                }
+            } else {
+                if (c == "\"") {
+                    in_str = 1
+                } else if (c == "{") {
+                    depth++
+                    if (depth == 1) buf = "{"
+                } else if (c == "}") {
+                    if (depth == 1) {
+                        consider_obj(buf)
+                        buf = ""
+                    }
+                    if (depth > 0) depth--
+                }
+            }
+        }
+        if (depth == 1) buf = buf "\n"
+    }
+    END {
+        if (have_best) print best_ver
+    }
+    '
+}
+
 if [ -n "${CROW_VERSION:-}" ]; then
     VERSION="${CROW_VERSION#v}"
+elif [ "$CHANNEL" = "preview" ] && { [ -z "${CROW_RELEASE_BASE_URL:-}" ] || [ -n "${CROW_RELEASES_API_URL:-}" ]; }; then
+    RELEASES_API_URL="${CROW_RELEASES_API_URL:-https://api.github.com/repos/${REPO}/releases?per_page=50}"
+    RELEASES_JSON=$(curl -fsSL -H 'Accept: application/vnd.github+json' "$RELEASES_API_URL") \
+        || fail "could not query Crow releases from ${RELEASES_API_URL} (set CROW_VERSION explicitly)"
+    VERSION=$(printf '%s\n' "$RELEASES_JSON" | pick_newest_preview_version)
+    if [ -z "$VERSION" ]; then
+        fail "no Crow stable or rc release found at ${RELEASES_API_URL} (set CROW_VERSION explicitly)"
+    fi
 elif [ -n "${CROW_RELEASE_BASE_URL:-}" ]; then
     fail "CROW_VERSION must be set when CROW_RELEASE_BASE_URL is overridden"
 else
     LATEST_URL=$(curl -fsSL -o /dev/null -w '%{url_effective}' "https://github.com/${REPO}/releases/latest") \
-        || fail "no stable Crow release found on GitHub yet; to install a pre-release, set CROW_VERSION (see https://github.com/${REPO}/releases)"
+        || fail "no stable Crow release found on GitHub yet; to install a pre-release, set CROW_CHANNEL=preview or CROW_VERSION (see https://github.com/${REPO}/releases)"
     TAG="${LATEST_URL##*/}"
     case "$TAG" in
         v?*) VERSION="${TAG#v}" ;;
@@ -85,7 +193,15 @@ else
 fi
 
 ARCHIVE="crow-v${VERSION}-${OS}-${ARCH}.tar.gz"
-INSTALL_ROOT="${CROW_HOME:-${HOME}/.crow}"
+EXPLICIT_CROW_HOME=0
+if [ -n "${CROW_HOME:-}" ]; then
+    EXPLICIT_CROW_HOME=1
+    INSTALL_ROOT="$CROW_HOME"
+elif [ "$CHANNEL" = "preview" ]; then
+    INSTALL_ROOT="${HOME}/.crow-preview"
+else
+    INSTALL_ROOT="${HOME}/.crow"
+fi
 BIN_DIR="${INSTALL_ROOT}/bin"
 LIB_DIR="${INSTALL_ROOT}/lib"
 SKILLS_DIR="${INSTALL_ROOT}/skills"
@@ -152,6 +268,41 @@ cp "${EXTRACT_DIR}/bin/crow" "$BIN_NEW"
 chmod 755 "$BIN_NEW"
 mv "$BIN_NEW" "${BIN_DIR}/crow"
 
+escape_posix_sq() {
+    printf '%s' "$1" | sed "s/'/'\\\\''/g"
+}
+
+write_preview_launcher() {
+    launcher_target="$1"
+    launcher_dir=$(dirname "$launcher_target")
+    mkdir -p "$launcher_dir"
+    escaped_root=$(escape_posix_sq "$INSTALL_ROOT")
+    escaped_bin=$(escape_posix_sq "${BIN_DIR}/crow")
+    launcher_tmp="${launcher_target}.new.$$"
+    cat > "$launcher_tmp" <<EOF
+#!/bin/sh
+# Launcher for the side-by-side Crow preview channel (CROW_CHANNEL=preview).
+export CROW_CHANNEL='preview'
+export CROW_HOME='${escaped_root}'
+exec '${escaped_bin}' "\$@"
+EOF
+    chmod 755 "$launcher_tmp"
+    mv "$launcher_tmp" "$launcher_target"
+}
+
+PATH_BIN_DIR="$BIN_DIR"
+if [ "$CHANNEL" = "preview" ]; then
+    write_preview_launcher "${BIN_DIR}/crow-preview"
+    if [ "$EXPLICIT_CROW_HOME" = "0" ] && [ -n "${HOME:-}" ]; then
+        STABLE_BIN_DIR="${HOME}/.crow/bin"
+        if [ "$STABLE_BIN_DIR" != "$BIN_DIR" ]; then
+            write_preview_launcher "${STABLE_BIN_DIR}/crow-preview"
+            # Expose crow-preview via ~/.crow/bin so ~/.crow-preview/bin/crow never shadows stable crow.
+            PATH_BIN_DIR="$STABLE_BIN_DIR"
+        fi
+    fi
+fi
+
 if [ -f "${EXTRACT_DIR}/LICENSE" ]; then
     cp "${EXTRACT_DIR}/LICENSE" "${INSTALL_ROOT}/LICENSE"
 fi
@@ -159,7 +310,11 @@ if [ -f "${EXTRACT_DIR}/NOTICE" ]; then
     cp "${EXTRACT_DIR}/NOTICE" "${INSTALL_ROOT}/NOTICE"
 fi
 
-printf 'Installed crow v%s to %s\n' "$VERSION" "$INSTALL_ROOT"
+if [ "$CHANNEL" = "preview" ]; then
+    printf 'Installed crow preview v%s to %s\n' "$VERSION" "$INSTALL_ROOT"
+else
+    printf 'Installed crow v%s to %s\n' "$VERSION" "$INSTALL_ROOT"
+fi
 
 escape_posix_dq() {
     # shellcheck disable=SC2016
@@ -174,11 +329,11 @@ add_to_path_profile() {
     shell_name=$(basename "${SHELL:-sh}")
     case "$shell_name" in
         fish)
-            escaped_bin=$(escape_fish_dq "$BIN_DIR")
+            escaped_bin=$(escape_fish_dq "$PATH_BIN_DIR")
             path_line="fish_add_path \"${escaped_bin}\""
             ;;
         *)
-            escaped_bin=$(escape_posix_dq "$BIN_DIR")
+            escaped_bin=$(escape_posix_dq "$PATH_BIN_DIR")
             path_line="export PATH=\"${escaped_bin}:\$PATH\""
             ;;
     esac
@@ -240,7 +395,7 @@ add_to_path_profile() {
     esac
 
     if [ -f "$profile_file" ] && {
-        grep -v '^[[:space:]]*#' "$profile_file" 2>/dev/null | grep -F -q -- "$BIN_DIR" ||
+        grep -v '^[[:space:]]*#' "$profile_file" 2>/dev/null | grep -F -q -- "$PATH_BIN_DIR" ||
         grep -v '^[[:space:]]*#' "$profile_file" 2>/dev/null | grep -F -q -- "$escaped_bin"
     }; then
         printf '\nPATH already configured in %s.\n' "$profile_file"
@@ -252,7 +407,7 @@ add_to_path_profile() {
     if mkdir -p "$profile_dir" 2>/dev/null && {
         printf '\n# Crow CLI\n%s\n' "$path_line" >> "$profile_file"
     } 2>/dev/null; then
-        printf '\nAdded %s to PATH in %s.\n' "$BIN_DIR" "$profile_file"
+        printf '\nAdded %s to PATH in %s.\n' "$PATH_BIN_DIR" "$profile_file"
         printf 'Start a new terminal or run: %s\n' "$reload_cmd"
     else
         printf '\nCould not update %s automatically. Add Crow to your PATH:\n  %s\n' "$profile_file" "$path_line"
@@ -260,12 +415,17 @@ add_to_path_profile() {
 }
 
 case ":${PATH:-}:" in
-    *":${BIN_DIR}:"*)
+    *":${PATH_BIN_DIR}:"*)
         ;;
     *)
         add_to_path_profile
         ;;
 esac
 
-printf '\nNext: run '\''crow setup'\'' to install or verify the Android SDK, or '\''crow doctor'\'' to inspect your environment.\n'
-printf 'Tab completion: '\''crow completions --help'\'' shows how to install it for bash, zsh or fish.\n'
+if [ "$CHANNEL" = "preview" ]; then
+    printf '\nNext: run '\''crow-preview setup'\'' (or '\''crow +preview setup'\'') to verify the Android SDK, or '\''crow-preview doctor'\''.\n'
+    printf 'Your stable '\''crow'\'' install (~/.crow) is untouched; daemons, lib/, skills, and caches stay separate.\n'
+else
+    printf '\nNext: run '\''crow setup'\'' to install or verify the Android SDK, or '\''crow doctor'\'' to inspect your environment.\n'
+    printf 'Tab completion: '\''crow completions --help'\'' shows how to install it for bash, zsh or fish.\n'
+fi

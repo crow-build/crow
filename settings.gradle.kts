@@ -57,6 +57,8 @@ include(":crow-agent")
 
 include(":crow-agent-bridge")
 
+include(":crow-agent-ui")
+
 include(":crow-ui-test")
 
 include(":crow-build")
@@ -67,6 +69,8 @@ include(":crow-live-android")
 
 include(":crow-guide")
 
+include(":crow-markdown")
+
 include(":crow-media")
 
 include(":crow-system")
@@ -74,6 +78,8 @@ include(":crow-system")
 include(":crow-material3")
 
 include(":crow-lens")
+
+include(":crow-lens-agent")
 
 include(":crow-symbols")
 

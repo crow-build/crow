@@ -3,31 +3,30 @@ package crow.build.mcp
 import crow.build.android.AndroidBuildOptions
 import crow.build.android.AndroidBuildPipeline
 import crow.build.android.K2BuildCompiler
+import crow.build.android.SourceLayout
 import crow.build.android.TestRunner
 import crow.build.headless.PreviewRunner
+import crow.build.live.DevAgentClient
 import crow.build.live.LoopbackHostValidator
 import crow.build.live.Tier2HotReloadOptions
 import crow.build.live.Tier2HotReloadService
 import crow.codegen.CrowVersion
+import crow.codegen.lint.CrowLinter
+import crow.codegen.lint.LintOptions
+import crow.codegen.lint.LintSeverity
+import crow.codegen.lint.LintSource
 import crow.codegen.manifest.ConfigNode
 import crow.codegen.manifest.DependencySpec
 import crow.codegen.manifest.JsoncParser
 import crow.codegen.manifest.ManifestLoader
 import crow.codegen.manifest.toCanonicalJson
-import crow.live.LiveProtocol
-import java.io.BufferedInputStream
-import java.io.BufferedOutputStream
 import java.io.BufferedReader
-import java.io.DataInputStream
-import java.io.DataOutputStream
 import java.io.File
 import java.io.InputStreamReader
 import java.io.OutputStreamWriter
 import java.io.PrintWriter
 import java.io.Reader
 import java.io.Writer
-import java.net.InetSocketAddress
-import java.net.Socket
 import java.nio.file.Files
 import java.nio.file.LinkOption
 import java.nio.file.Path
@@ -49,6 +48,14 @@ import java.util.Base64
  * - `crow_inspect_signals`: live reactive signal graph snapshot
  * - `crow_trace`: `.crow-trace` frame & reactive timing capture
  * - `crow_screenshot`: live PNG screenshot capture (returned as MCP image + optional file path)
+ *
+ * @param defaultProjectDir Confinement root for every project-scoped tool (`--project`).
+ * @param defaultHost Default loopback host (`127.0.0.1`, `::1`, or `localhost`) for DevAgent tools.
+ * @param defaultPort Default TCP port (`1..65535`) for DevAgent tools.
+ * @param sharedCompiler Shared warm [K2BuildCompiler] used across build, test, and preview tools.
+ * @param buildPipeline Android APK build and diagnostics pipeline instance.
+ * @param testRunner Zero-Gradle JVM and headless Robolectric test runner instance.
+ * @param hotReloadService Tier-2 incremental delta-DEX hot reload service instance.
  */
 public class CrowMcpServer(
     private val defaultProjectDir: File = File("."),
@@ -68,13 +75,14 @@ public class CrowMcpServer(
     /** Runs the blocking stdio JSON-RPC loop until EOF on [input]. */
     public fun serve(input: Reader, output: Writer) {
         val reader = if (input is BufferedReader) input else BufferedReader(input)
-        val writer = if (output is PrintWriter) output else PrintWriter(output, true)
+        val writer = if (output is PrintWriter) output else PrintWriter(output, false)
         while (true) {
             val lineResult = readBoundedLine(reader, MAX_LINE_CHARS) ?: break
             if (lineResult.oversized) {
-                writer.println(
+                writer.write(
                     rpcError(null, -32600, "MCP message too large (exceeds $MAX_LINE_CHARS chars)")
                 )
+                writer.write("\n")
                 writer.flush()
                 continue
             }
@@ -82,7 +90,8 @@ public class CrowMcpServer(
             if (trimmed.isEmpty()) continue
             val reply = handleMessage(trimmed)
             if (reply != null) {
-                writer.println(reply)
+                writer.write(reply)
+                writer.write("\n")
                 writer.flush()
             }
         }
@@ -124,11 +133,13 @@ public class CrowMcpServer(
      */
     public fun serveStdio() {
         val protocolOut = System.out
-        val protocolWriter = PrintWriter(OutputStreamWriter(protocolOut, Charsets.UTF_8), true)
+        val protocolWriter = PrintWriter(OutputStreamWriter(protocolOut, Charsets.UTF_8), false)
         System.setOut(System.err)
         try {
             serve(InputStreamReader(System.`in`, Charsets.UTF_8), protocolWriter)
         } finally {
+            close()
+            protocolWriter.flush()
             System.setOut(protocolOut)
         }
     }
@@ -144,8 +155,8 @@ public class CrowMcpServer(
         val parsed =
             try {
                 JsoncParser.parse(rawJson, "<mcp>")
-            } catch (t: Throwable) {
-                return rpcError(null, -32700, "Parse error: ${t.message}")
+            } catch (e: Exception) {
+                return rpcError(null, -32700, "Parse error: ${e.message}")
             }
         return when (parsed) {
             is ConfigNode.ArrayNode -> handleBatch(parsed)
@@ -157,6 +168,9 @@ public class CrowMcpServer(
     private fun handleObject(obj: ConfigNode.ObjectNode): String? {
         val isNotification = "id" !in obj.entries
         val idNode = obj.entries["id"]
+        if (!isNotification && !isValidRpcId(idNode)) {
+            return rpcError(null, -32600, "Invalid Request: 'id' must be a string, integer, or null")
+        }
         // Without a method it's no request and no notification either: an invalid request,
         // answered even when there's no id to answer to (JSON-RPC 2.0 §5).
         val method =
@@ -190,8 +204,8 @@ public class CrowMcpServer(
             rpcSuccess(idNode, result)
         } catch (e: InvalidParamsException) {
             rpcError(idNode, -32602, e.message ?: "Invalid params")
-        } catch (t: Throwable) {
-            rpcError(idNode, -32000, t.message ?: t::class.simpleName ?: "Internal MCP error")
+        } catch (e: Exception) {
+            rpcError(idNode, -32603, e.message ?: e::class.simpleName ?: "Internal MCP error")
         }
     }
 
@@ -315,7 +329,7 @@ public class CrowMcpServer(
                 toolDef(
                     name = "crow_diagnostics",
                     description =
-                        "Run a fast Kotlin K2 + crow-compiler (CR1001-CR2007) typecheck without packaging an APK.",
+                        "Run a fast Kotlin K2 + crow-compiler (CR1001-CR3005) typecheck and CrowLinter architecture/size checks (CL1001-CL1004) without packaging an APK.",
                     properties =
                         linkedMapOf(
                             "projectDir" to prop("string", "Path to the Crow project directory.")
@@ -342,7 +356,7 @@ public class CrowMcpServer(
                                     "items" to obj("type" to ConfigNode.StringNode("string")),
                                     "type" to ConfigNode.StringNode("array"),
                                 ),
-                            "host" to prop("string", "CrowDevAgent host (default: 127.0.0.1)."),
+                            "host" to prop("string", LOOPBACK_HOST_DESCRIPTION),
                             "port" to prop("integer", "CrowDevAgent TCP port (default: 19876)."),
                             "minSdk" to
                                 prop("integer", "Optional Android minSdk override for delta D8."),
@@ -354,7 +368,7 @@ public class CrowMcpServer(
                         "Capture the live Crow UI LNode tree from a running Android app via CrowDevAgent.",
                     properties =
                         linkedMapOf(
-                            "host" to prop("string", "CrowDevAgent host (default: 127.0.0.1)."),
+                            "host" to prop("string", LOOPBACK_HOST_DESCRIPTION),
                             "port" to prop("integer", "CrowDevAgent TCP port (default: 19876)."),
                             "filter" to
                                 prop(
@@ -398,7 +412,7 @@ public class CrowMcpServer(
                                     "number",
                                     "Vertical drag delta in px for 'scroll' (negative scrolls down).",
                                 ),
-                            "host" to prop("string", "CrowDevAgent host (default: 127.0.0.1)."),
+                            "host" to prop("string", LOOPBACK_HOST_DESCRIPTION),
                             "port" to prop("integer", "CrowDevAgent TCP port (default: 19876)."),
                         ),
                     required = listOf("action"),
@@ -409,7 +423,7 @@ public class CrowMcpServer(
                         "Inspect the live reactive signal dependency graph of a running Android Crow app.",
                     properties =
                         linkedMapOf(
-                            "host" to prop("string", "CrowDevAgent host (default: 127.0.0.1)."),
+                            "host" to prop("string", LOOPBACK_HOST_DESCRIPTION),
                             "port" to prop("integer", "CrowDevAgent TCP port (default: 19876)."),
                             "filter" to
                                 prop("string", "Optional case-insensitive signal name filter."),
@@ -421,7 +435,7 @@ public class CrowMcpServer(
                         "Capture a .crow-trace reactive and frame timing JSON snapshot from a running Android Crow app.",
                     properties =
                         linkedMapOf(
-                            "host" to prop("string", "CrowDevAgent host (default: 127.0.0.1)."),
+                            "host" to prop("string", LOOPBACK_HOST_DESCRIPTION),
                             "port" to prop("integer", "CrowDevAgent TCP port (default: 19876)."),
                             "durationMs" to
                                 prop(
@@ -436,11 +450,7 @@ public class CrowMcpServer(
                         "Capture a live PNG screenshot from a running Android Crow app (returns an MCP image block and saves inside the project directory).",
                     properties =
                         linkedMapOf(
-                            "host" to
-                                prop(
-                                    "string",
-                                    "CrowDevAgent loopback host: 127.0.0.1, ::1, or localhost (default: 127.0.0.1).",
-                                ),
+                            "host" to prop("string", LOOPBACK_HOST_DESCRIPTION),
                             "port" to prop("integer", "CrowDevAgent TCP port (default: 19876)."),
                             "out" to
                                 prop(
@@ -568,6 +578,51 @@ public class CrowMcpServer(
             }
             "crow_diagnostics" -> {
                 val res = buildPipeline.checkDiagnostics(projectDir = projectDir)
+                val lintFindings =
+                    try {
+                        val manifest = ManifestLoader.load(projectDir).manifest
+                        val canonicalDir = projectDir.canonicalFile
+                        val lintSources =
+                            SourceLayout(canonicalDir, manifest).mainSources().map { file ->
+                                val rel =
+                                    runCatching { file.canonicalFile.relativeTo(canonicalDir).path }
+                                        .getOrElse { file.path }
+                                        .replace(File.separatorChar, '/')
+                                LintSource(path = rel, text = file.readText())
+                            }
+                        CrowLinter.lint(
+                                lintSources,
+                                LintOptions(rootPackage = manifest.packageName),
+                            )
+                            .findings
+                    } catch (e: Exception) {
+                        listOf(
+                            crow.codegen.lint.LintFinding(
+                                rule = "CL0000",
+                                severity = LintSeverity.ERROR,
+                                file = ManifestLoader.findManifestFile(projectDir)?.name ?: "crow.jsonc",
+                                line = 1,
+                                column = 1,
+                                message = "Crow linter failed: ${e.message ?: e::class.simpleName}",
+                            )
+                        )
+                    }
+                val lintNode =
+                    ConfigNode.ArrayNode(
+                        lintFindings.map { f ->
+                            obj(
+                                "column" to ConfigNode.IntNode(f.column.toLong()),
+                                "file" to ConfigNode.StringNode(f.file),
+                                "line" to ConfigNode.IntNode(f.line.toLong()),
+                                "message" to ConfigNode.StringNode(f.message),
+                                "rule" to ConfigNode.StringNode(f.rule),
+                                "severity" to
+                                    ConfigNode.StringNode(
+                                        if (f.severity == LintSeverity.ERROR) "error" else "warning"
+                                    ),
+                            )
+                        }
+                    )
                 val payload =
                     obj(
                             "diagnostics" to encodeDiagnostics(res.diagnostics),
@@ -575,6 +630,7 @@ public class CrowMcpServer(
                             "error" to
                                 (res.errorMessage?.let(ConfigNode::StringNode)
                                     ?: ConfigNode.NullNode()),
+                            "lint" to lintNode,
                             "ok" to ConfigNode.BoolNode(res.ok),
                         )
                         .withPluginWarning()
@@ -635,16 +691,8 @@ public class CrowMcpServer(
                 val host = requireLoopbackHost(args, defaultHost)
                 runDevAgentTool(host, port) {
                     val filter = str(args, "filter")
-                    val json =
-                        devAgentExchange(host, port) { out, inp ->
-                            out.writeInt(LiveProtocol.CMD_INSPECT_TREE)
-                            val fb = filter?.encodeToByteArray() ?: ByteArray(0)
-                            out.writeInt(fb.size)
-                            if (fb.isNotEmpty()) out.write(fb)
-                            out.flush()
-                            readExpectedBytes(inp, LiveProtocol.EVT_INSPECT_TREE).decodeToString()
-                        }
-                    toolResultText(json, isError = false)
+                    val json = DevAgentClient.inspectTree(host, port, filter)
+                    toolResultText(json, isError = !parseTopLevelOkOrDefault(json, default = true))
                 }
             }
             "crow_act" -> {
@@ -665,16 +713,8 @@ public class CrowMcpServer(
                             it != "host" && it != "port" && it != "projectDir"
                         }
                     val actionJson = ConfigNode.ObjectNode(filteredEntries).toCanonicalJson()
-                    val json =
-                        devAgentExchange(host, port) { out, inp ->
-                            out.writeInt(LiveProtocol.CMD_ACT)
-                            val payload = actionJson.encodeToByteArray()
-                            out.writeInt(payload.size)
-                            out.write(payload)
-                            out.flush()
-                            readExpectedBytes(inp, LiveProtocol.EVT_ACT_RESULT).decodeToString()
-                        }
-                    val ok = parseTopLevelOk(json)
+                    val json = DevAgentClient.act(host, port, actionJson)
+                    val ok = parseTopLevelOkOrDefault(json, default = false)
                     toolResultText(json, isError = !ok)
                 }
             }
@@ -682,30 +722,16 @@ public class CrowMcpServer(
                 val host = requireLoopbackHost(args, defaultHost)
                 runDevAgentTool(host, port) {
                     val filter = str(args, "filter")
-                    val json =
-                        devAgentExchange(host, port) { out, inp ->
-                            out.writeInt(LiveProtocol.CMD_INSPECT_GRAPH)
-                            val fb = filter?.encodeToByteArray() ?: ByteArray(0)
-                            out.writeInt(fb.size)
-                            if (fb.isNotEmpty()) out.write(fb)
-                            out.flush()
-                            readExpectedBytes(inp, LiveProtocol.EVT_INSPECT_GRAPH).decodeToString()
-                        }
-                    toolResultText(json, isError = false)
+                    val json = DevAgentClient.inspectGraph(host, port, filter)
+                    toolResultText(json, isError = !parseTopLevelOkOrDefault(json, default = true))
                 }
             }
             "crow_trace" -> {
                 val host = requireLoopbackHost(args, defaultHost)
                 runDevAgentTool(host, port) {
                     val durationMs = (int(args, "durationMs") ?: 0).coerceIn(0, 10_000)
-                    val json =
-                        devAgentExchange(host, port) { out, inp ->
-                            out.writeInt(LiveProtocol.CMD_TRACE_CAPTURE)
-                            out.writeInt(durationMs)
-                            out.flush()
-                            readExpectedBytes(inp, LiveProtocol.EVT_TRACE_DATA).decodeToString()
-                        }
-                    toolResultText(json, isError = false)
+                    val json = DevAgentClient.captureTrace(host, port, durationMs)
+                    toolResultText(json, isError = !parseTopLevelOkOrDefault(json, default = true))
                 }
             }
             "crow_screenshot" -> {
@@ -728,13 +754,7 @@ public class CrowMcpServer(
                         return toolResultText(errPayload.toCanonicalJson(), isError = true)
                     }
                 runDevAgentTool(host, port) {
-                    val pngBytes =
-                        devAgentExchange(host, port) { out, inp ->
-                            out.writeInt(LiveProtocol.CMD_SNAPSHOT_PNG)
-                            out.writeInt(0)
-                            out.flush()
-                            readExpectedBytes(inp, LiveProtocol.EVT_SNAPSHOT_OK)
-                        }
+                    val pngBytes = DevAgentClient.snapshotPng(host, port)
                     if (pngBytes.isEmpty()) {
                         return@runDevAgentTool toolResultText(
                             """{"ok":false,"error":"Target returned empty PNG payload"}""",
@@ -782,58 +802,27 @@ public class CrowMcpServer(
         } catch (e: InvalidParamsException) {
             // A malformed argument is the client's mistake, not the agent's: answer -32602.
             throw e
-        } catch (t: Throwable) {
+        } catch (e: Exception) {
             val errPayload =
                 obj(
                     "error" to
                         ConfigNode.StringNode(
-                            "CrowDevAgent at $host:$port failed: ${t.message ?: t::class.simpleName}"
+                            "CrowDevAgent at $host:$port failed: ${e.message ?: e::class.simpleName}"
                         ),
                     "ok" to ConfigNode.BoolNode(false),
                 )
             toolResultText(errPayload.toCanonicalJson(), isError = true)
         }
 
-    private fun parseTopLevelOk(json: String): Boolean {
+    private fun parseTopLevelOkOrDefault(json: String, default: Boolean): Boolean {
         val parsed =
             runCatching { JsoncParser.parse(json, "<dev-agent>") }.getOrNull()
-                as? ConfigNode.ObjectNode ?: return false
-        return (parsed.entries["ok"] as? ConfigNode.BoolNode)?.value ?: false
+                as? ConfigNode.ObjectNode ?: return default
+        return (parsed.entries["ok"] as? ConfigNode.BoolNode)?.value ?: default
     }
 
-    private fun <T> devAgentExchange(
-        host: String,
-        port: Int,
-        block: (DataOutputStream, DataInputStream) -> T,
-    ): T {
-        Socket().use { sock ->
-            sock.connect(InetSocketAddress(host, port), 3_000)
-            sock.soTimeout = 15_000
-            sock.tcpNoDelay = true
-            val out = DataOutputStream(BufferedOutputStream(sock.getOutputStream()))
-            val inp = DataInputStream(BufferedInputStream(sock.getInputStream()))
-            return try {
-                block(out, inp)
-            } finally {
-                runCatching {
-                    out.writeInt(LiveProtocol.CMD_QUIT)
-                    out.flush()
-                }
-            }
-        }
-    }
-
-    private fun readExpectedBytes(inp: DataInputStream, expectedEvent: Int): ByteArray {
-        val evt = inp.readInt()
-        val len = inp.readInt()
-        require(evt == expectedEvent) {
-            "Unexpected LiveProtocol event $evt (expected $expectedEvent)"
-        }
-        require(len in 0..MAX_FRAME_BYTES) { "Invalid LiveProtocol frame size: $len" }
-        val payload = ByteArray(len)
-        if (len > 0) inp.readFully(payload)
-        return payload
-    }
+    private fun isValidRpcId(node: ConfigNode?): Boolean =
+        node is ConfigNode.StringNode || node is ConfigNode.IntNode || node is ConfigNode.NullNode
 
     private fun encodeDiagnostics(diags: List<crow.live.CompileDiagnostic>): ConfigNode.ArrayNode =
         ConfigNode.ArrayNode(
@@ -1162,7 +1151,8 @@ public class CrowMcpServer(
                 "2025-06-18",
             )
 
-        private const val MAX_FRAME_BYTES: Int = 32 * 1024 * 1024
+        private const val LOOPBACK_HOST_DESCRIPTION: String =
+            "CrowDevAgent loopback host: 127.0.0.1, ::1, or localhost (default: 127.0.0.1)."
         private const val MAX_LINE_CHARS: Int = 16 * 1024 * 1024
         private const val MAX_BATCH: Int = 64
 

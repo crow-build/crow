@@ -31,14 +31,17 @@ internal class TestChat(
     imageBackend: ImageBackend = FakeImageBackend(synchronous = true),
     openRouterKey: String = "",
     falKey: String = "",
+    customClock: (() -> Long)? = null,
 ) {
     private val owner = detachedRoot { checkNotNull(currentOwner()) }
     private var now = 1_000L
     private var nextId = 1
-    private val clock: () -> Long = {
-        now += 10L
-        now
-    }
+    private val clock: () -> Long =
+        customClock
+            ?: {
+                now += 10L
+                now
+            }
     private val ids: () -> String = { "id-${nextId++}" }
 
     val repository = ConversationRepository(store)

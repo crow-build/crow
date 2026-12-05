@@ -532,6 +532,26 @@ public final class crow/ui/BalloonState {
 	public final fun toggle ()V
 }
 
+public final class crow/ui/BaselineShift {
+	public static final field Companion Lcrow/ui/BaselineShift$Companion;
+	public static final synthetic fun box-impl (F)Lcrow/ui/BaselineShift;
+	public static fun constructor-impl (F)F
+	public fun equals (Ljava/lang/Object;)Z
+	public static fun equals-impl (FLjava/lang/Object;)Z
+	public static final fun equals-impl0 (FF)Z
+	public final fun getMultiplier ()F
+	public fun hashCode ()I
+	public static fun hashCode-impl (F)I
+	public fun toString ()Ljava/lang/String;
+	public static fun toString-impl (F)Ljava/lang/String;
+	public final synthetic fun unbox-impl ()F
+}
+
+public final class crow/ui/BaselineShift$Companion {
+	public final fun getSubscript-22wgosA ()F
+	public final fun getSuperscript-22wgosA ()F
+}
+
 public final class crow/ui/BringIntoViewRequester {
 	public fun <init> ()V
 	public final fun bringIntoView ()V
@@ -2981,9 +3001,11 @@ public final class crow/ui/SpanRange {
 
 public final class crow/ui/SpanStyle {
 	public fun <init> ()V
-	public synthetic fun <init> (IIFLcrow/ui/FontWeight;ZZZZFILkotlin/jvm/internal/DefaultConstructorMarker;)V
-	public synthetic fun <init> (IIFLcrow/ui/FontWeight;ZZZZFLkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public synthetic fun <init> (IIFLcrow/ui/FontWeight;ZZZZFLcrow/ui/BaselineShift;FILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public synthetic fun <init> (IIFLcrow/ui/FontWeight;ZZZZFLcrow/ui/BaselineShift;FLkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public final fun component1 ()I
+	public final fun component10-Irpp-qA ()Lcrow/ui/BaselineShift;
+	public final fun component11 ()F
 	public final fun component2 ()I
 	public final fun component3 ()F
 	public final fun component4-_7-KJ74 ()Lcrow/ui/FontWeight;
@@ -2992,11 +3014,13 @@ public final class crow/ui/SpanStyle {
 	public final fun component7 ()Z
 	public final fun component8 ()Z
 	public final fun component9 ()F
-	public final fun copy-PuLNBSw (IIFLcrow/ui/FontWeight;ZZZZF)Lcrow/ui/SpanStyle;
-	public static synthetic fun copy-PuLNBSw$default (Lcrow/ui/SpanStyle;IIFLcrow/ui/FontWeight;ZZZZFILjava/lang/Object;)Lcrow/ui/SpanStyle;
+	public final fun copy-HZeyXto (IIFLcrow/ui/FontWeight;ZZZZFLcrow/ui/BaselineShift;F)Lcrow/ui/SpanStyle;
+	public static synthetic fun copy-HZeyXto$default (Lcrow/ui/SpanStyle;IIFLcrow/ui/FontWeight;ZZZZFLcrow/ui/BaselineShift;FILjava/lang/Object;)Lcrow/ui/SpanStyle;
 	public fun equals (Ljava/lang/Object;)Z
 	public final fun getBackground ()I
+	public final fun getBaselineShift-Irpp-qA ()Lcrow/ui/BaselineShift;
 	public final fun getColor ()I
+	public final fun getFontSizeScale ()F
 	public final fun getFontSizeSp ()F
 	public final fun getFontWeight-_7-KJ74 ()Lcrow/ui/FontWeight;
 	public final fun getItalic ()Z

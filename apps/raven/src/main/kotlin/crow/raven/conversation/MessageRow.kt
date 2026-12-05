@@ -1,10 +1,16 @@
 package crow.raven.conversation
 
+import crow.agent.ui.MessageRole as AgentMessageRole
+import crow.agent.ui.MessageStatus as AgentMessageStatus
 import crow.lens.Button
 import crow.lens.ButtonSize
 import crow.lens.ButtonVariant
 import crow.lens.Lens
 import crow.lens.LensRadius
+import crow.lens.agent.AgentMarkdown
+import crow.lens.agent.AgentMessage
+import crow.lens.agent.MessageStatusIndicator
+import crow.lens.agent.ReasoningBlock
 import crow.raven.data.ChatErrorKind
 import crow.raven.data.MediaItem
 import crow.raven.data.MessageRole
@@ -12,34 +18,24 @@ import crow.raven.data.MessageStatus
 import crow.runtime.Once
 import crow.runtime.Ui
 import crow.signals.getValue
-import crow.signals.onCleanup
 import crow.signals.provideDelegate
-import crow.signals.signal
 import crow.symbols.Symbols
-import crow.symbols.rounded.Check
-import crow.symbols.rounded.ContentCopy
 import crow.symbols.rounded.Error
 import crow.symbols.rounded.Refresh
 import crow.ui.Alignment
 import crow.ui.Arrangement
-import crow.ui.Box
 import crow.ui.Column
 import crow.ui.FontWeight
 import crow.ui.Icon
 import crow.ui.Modifier
 import crow.ui.RoundedCornerShape
 import crow.ui.Row
-import crow.ui.Symbol
 import crow.ui.Text
-import crow.ui.UiThread
 import crow.ui.background
 import crow.ui.border
-import crow.ui.clickable
-import crow.ui.contentDescription
 import crow.ui.dp
 import crow.ui.fillMaxWidth
 import crow.ui.padding
-import crow.ui.size
 
 @Ui
 internal fun MessageRow(
@@ -47,84 +43,78 @@ internal fun MessageRow(
     isStreaming: Boolean,
     /** Only the last reply can be retried, and not while one streams (RAVEN.md R1: one log). */
     canRetry: Boolean,
+    /** Whether a subsequent reply has already absorbed this user message (`✓✓` seen vs `✓` sent). */
+    isSeen: Boolean = false,
     @Once onRetry: () -> Unit,
     @Once onCopy: () -> Unit,
     @Once onOpenSettings: () -> Unit,
     @Once onOpenImage: (MediaItem) -> Unit,
 ) {
     if (message.role == MessageRole.User) {
-        // Tapping the bubble shows its actions; tapping again hides them.
-        val showActions = signal(false)
-        val bubbleShape = RoundedCornerShape(18.dp)
-        Column(
-            Modifier.fillMaxWidth().padding(start = 48.dp, bottom = 12.dp),
-            horizontalAlignment = Alignment.End,
-            verticalArrangement = Arrangement.spacedBy(4.dp),
+        val userStatus by {
+            if (isSeen) AgentMessageStatus.Seen else AgentMessageStatus.Sent
+        }
+        AgentMessage(
+            role = AgentMessageRole.User,
+            status = userStatus,
+            onCopy = onCopy,
+            showUserActionsOnTap = true,
+            statusSlot = { s -> MessageStatusIndicator(status = s) },
         ) {
-            Box(
-                Modifier.background(Lens.colors.secondaryBackground, bubbleShape)
-                    .clickable { showActions.value = !showActions.peek() }
-                    .padding(horizontal = 14.dp, vertical = 10.dp)
-            ) {
-                Text(
-                    text = message.text.value,
-                    style = Lens.typography.body,
-                    color = Lens.colors.foreground,
-                )
-            }
-            if (showActions.value) {
-                CopyAction(onCopy = onCopy)
-            }
+            Text(
+                text = message.text.value,
+                style = Lens.typography.body,
+                color = Lens.colors.foreground,
+            )
         }
     } else {
-        Column(
-            Modifier.fillMaxWidth().padding(end = 20.dp, bottom = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-            // Adaptive thinking progress / summary line (slice B replaces it with a trace row).
-            // Once
-            // the model has chosen to draw, the image row says what's happening instead.
-            val thinkingLive by {
-                message.status.value == MessageStatus.Streaming &&
-                    message.text.value.isEmpty() &&
-                    message.imagePrompt.value == null
+        val thinkingLive by {
+            message.status.value == MessageStatus.Streaming &&
+                message.text.value.isEmpty() &&
+                message.imagePrompt.value == null
+        }
+        val agentStatus by {
+            when (message.status.value) {
+                MessageStatus.Streaming -> AgentMessageStatus.Working
+                MessageStatus.Complete -> AgentMessageStatus.Sent
+                MessageStatus.Stopped -> AgentMessageStatus.Stopped
+                MessageStatus.Refused,
+                MessageStatus.Error -> AgentMessageStatus.Failed
             }
-            if (message.thinking.value.isNotEmpty() || thinkingLive) {
-                val thinkingShape = RoundedCornerShape(LensRadius.md)
-                Column(
-                    Modifier.fillMaxWidth()
-                        .background(Lens.colors.secondaryBackground, thinkingShape)
-                        .border(1.dp, Lens.colors.border, thinkingShape)
-                        .padding(horizontal = 12.dp, vertical = 8.dp),
-                    verticalArrangement = Arrangement.spacedBy(3.dp),
-                ) {
-                    Text(
-                        text =
-                            if (thinkingLive) {
-                                "Thinking…"
-                            } else {
-                                "Thinking summary"
-                            },
-                        style = Lens.typography.caption1.copy(fontWeight = FontWeight.SemiBold),
-                        color = Lens.colors.mutedForeground,
+        }
+        AgentMessage(
+            role = AgentMessageRole.Assistant,
+            status = agentStatus,
+            showFooter = message.status.value != MessageStatus.Streaming,
+            showCopy = message.text.value.isNotEmpty(),
+            // Error and Refused turns already offer Retry inside InlineMessageNotice; keep the
+            // footer Retry action for Stopped turns so two Retry buttons never appear together.
+            showRetry = canRetry && message.status.value == MessageStatus.Stopped,
+            canRetry = !isStreaming,
+            onCopy = onCopy,
+            onRetry = onRetry,
+            traces = {
+                // Reasoning trace row: shimmering "Thinking" (no chevron before text), auto-opens
+                // while reasoning streams, then "Thought for Ns" and auto-closes unless toggled.
+                if (message.thinking.value.isNotEmpty() || thinkingLive) {
+                    ReasoningBlock(
+                        reasoning = message.thinking.value,
+                        isStreaming = thinkingLive,
+                        durationSeconds = message.thinkingDurationSeconds.value,
+                        isError =
+                            message.status.value == MessageStatus.Error ||
+                                message.status.value == MessageStatus.Refused,
                     )
-                    if (message.thinking.value.isNotEmpty()) {
-                        Text(
-                            text = message.thinking.value,
-                            style = Lens.typography.footnote,
-                            color = Lens.colors.mutedForeground,
-                        )
-                    }
                 }
-            }
-
-            // Streaming assistant text: binds directly to message.text.value so every token delta
-            // updates ONLY this TextNode with zero sibling updates.
+            },
+        ) {
+            // Streaming assistant reply: renders incremental CommonMark + GFM + syntax-highlighted
+            // code + math + Mermaid via crow-markdown with Lens theming; committed blocks never
+            // re-render as new tokens stream into the tail.
             if (message.text.value.isNotEmpty()) {
-                Text(
+                AgentMarkdown(
                     text = message.text.value,
-                    style = Lens.typography.body,
-                    color = Lens.colors.foreground,
+                    isStreaming = message.status.value == MessageStatus.Streaming,
                 )
             }
 
@@ -132,11 +122,7 @@ internal fun MessageRow(
             if (message.imagePrompt.value != null) ImageReply(message, onOpenImage)
 
             if (message.status.value == MessageStatus.Stopped) {
-                Text(
-                    text = "Stopped",
-                    style = Lens.typography.caption1,
-                    color = Lens.colors.mutedForeground,
-                )
+                MessageStatusIndicator(status = AgentMessageStatus.Stopped)
             }
 
             if (
@@ -154,76 +140,9 @@ internal fun MessageRow(
                     onOpenSettings = onOpenSettings,
                 )
             }
-
-            // Once the reply is done: copy, and retry when it didn't complete (the conversation is
-            // one
-            // log, so a complete reply is never regenerated; RAVEN.md R1).
-            if (message.status.value != MessageStatus.Streaming) {
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(2.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    if (message.text.value.isNotEmpty()) CopyAction(onCopy = onCopy)
-                    if (canRetry && message.status.value != MessageStatus.Complete) {
-                        ActionIcon(
-                            Symbols.Rounded.Refresh,
-                            "Retry",
-                            enabled = !isStreaming,
-                            onClick = onRetry,
-                        )
-                    }
-                }
-            }
         }
     }
 }
-
-/** Copy, which turns into a check for two seconds. */
-@Ui
-private fun CopyAction(@Once onCopy: () -> Unit) {
-    val copied = signal(false)
-    var cancelReset: (() -> Unit)? = null
-    onCleanup { cancelReset?.invoke() }
-    ActionIcon(
-        symbol = if (copied.value) Symbols.Rounded.Check else Symbols.Rounded.ContentCopy,
-        label = if (copied.value) "Copied" else "Copy",
-        enabled = true,
-        onClick = {
-            onCopy()
-            copied.value = true
-            cancelReset?.invoke()
-            cancelReset = UiThread.postDelayed(COPIED_MS) { copied.value = false }
-        },
-    )
-}
-
-/**
- * A message action: Lens's small ghost icon button with a muted 20 dp glyph (48 dp touch target).
- */
-@Ui
-private fun ActionIcon(
-    symbol: Symbol,
-    label: String,
-    enabled: Boolean,
-    @Once onClick: () -> Unit,
-) {
-    Button(
-        onClick = onClick,
-        modifier = Modifier.contentDescription(label),
-        variant = ButtonVariant.Ghost,
-        size = ButtonSize.IconSm,
-        enabled = enabled,
-    ) {
-        Icon(
-            symbol = symbol,
-            size = 20.dp,
-            tint = Lens.colors.mutedForeground,
-            contentDescription = null,
-        )
-    }
-}
-
-private const val COPIED_MS = 2_000L
 
 @Ui
 private fun InlineMessageNotice(

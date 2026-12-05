@@ -1,12 +1,15 @@
 package crow.app.gradle
 
 import crow.codegen.manifest.AndroidBackupConfig
+import crow.codegen.manifest.AndroidSigningConfig
 import crow.codegen.manifest.AndroidSplashConfig
 import crow.codegen.manifest.ConfigNode
 import crow.codegen.manifest.CrowManifest
 import crow.codegen.manifest.DependencySpec
 import crow.codegen.manifest.LoadedManifest
+import crow.codegen.manifest.ManifestEnvExpander
 import crow.codegen.manifest.ManifestLoader
+import crow.codegen.manifest.ResolvedFlavorManifest
 import java.io.File
 import org.gradle.api.GradleException
 
@@ -58,9 +61,26 @@ internal sealed interface ResolvedCompilerPlugin {
     data class External(val notation: String) : ResolvedCompilerPlugin
 }
 
+/** Resolved per-flavor AGP & Gradle plan derived from `flavors.<name>` in `crow.jsonc`. */
+internal data class ResolvedFlavorGradlePlan(
+    val name: String,
+    val isDefault: Boolean,
+    val applicationId: String?,
+    val applicationIdSuffix: String?,
+    val versionNameSuffix: String?,
+    val minSdk: Int?,
+    val targetSdk: Int?,
+    val proguardFiles: List<String>,
+    val signing: AndroidSigningConfig? = null,
+    val signingEnvPrefix: String?,
+    val implementationDependencies: List<ResolvedGradleDependency>,
+    val resolvedManifest: ResolvedFlavorManifest,
+)
+
 /** Complete AGP + Gradle configuration plan derived from a [LoadedManifest]. */
 internal data class CrowManifestGradlePlan(
     val manifestFileName: String,
+    val manifest: CrowManifest,
     /** [CrowManifest.kotlinModuleName]: the module name `crow-build` compiles the app with. */
     val kotlinModuleName: String,
     val namespace: String,
@@ -71,6 +91,8 @@ internal data class CrowManifestGradlePlan(
     val targetSdk: Int,
     val versionCode: Int,
     val versionName: String,
+    val versionCodeOverride: Int? = null,
+    val versionNameOverride: String? = null,
     val jvmTarget: Int,
     val kotlinVersion: String,
     val permissions: List<String>,
@@ -100,6 +122,9 @@ internal data class CrowManifestGradlePlan(
     val testDependencies: List<ResolvedGradleDependency>,
     val compilerPlugin: ResolvedCompilerPlugin,
     val proguardFiles: List<String>,
+    val signing: AndroidSigningConfig? = null,
+    val defaultFlavor: String? = null,
+    val flavors: List<ResolvedFlavorGradlePlan> = emptyList(),
 )
 
 /**
@@ -141,6 +166,8 @@ internal data class GradleBuildScriptSnapshot(
     val declaredMainDependencyCoordinates: Set<String> = emptySet(),
     val declaredTestDependencyCoordinates: Set<String> = emptySet(),
     val symbolFontsKeepSet: Boolean = false,
+    val productFlavorsDeclared: Set<String> = emptySet(),
+    val flavorDimensionsDeclared: Set<String> = emptySet(),
 )
 
 /** A single configuration conflict between `crow.jsonc`/`crow.toml` and `build.gradle.kts`. */
@@ -154,9 +181,18 @@ internal data class ManifestGradleConflict(
 internal fun buildManifestGradlePlan(
     loaded: LoadedManifest,
     crowGroup: String = "build.crow",
+    versionCodeOverride: Int? = null,
+    versionNameOverride: String? = null,
+    envLookup: (String) -> String? = System::getenv,
+    expandConfig: Boolean = true,
     hasSiblingProject: (String) -> Boolean,
 ): CrowManifestGradlePlan {
     val m: CrowManifest = loaded.manifest
+    if (versionCodeOverride != null && versionCodeOverride <= 0) {
+        throw GradleException(
+            "Invalid -Pcrow.versionCode=$versionCodeOverride: must be greater than 0"
+        )
+    }
     val rawCrow = loaded.rawAst.entries["crow"] as? ConfigNode.ObjectNode
     val routesExplicit =
         "routes" in loaded.rawAst.entries || (rawCrow != null && "routes" in rawCrow.entries)
@@ -179,29 +215,86 @@ internal fun buildManifestGradlePlan(
     val hasCrowSymbols =
         m.dependencies.keys.any {
             it == "$crowGroup:crow-symbols" || it == "build.crow:crow-symbols"
+        } ||
+            m.flavors.values.any { fl ->
+                fl.dependencies.keys.any {
+                    it == "$crowGroup:crow-symbols" || it == "build.crow:crow-symbols"
+                }
+            }
+
+    val defaultFlavorName = m.defaultFlavor ?: m.flavors.keys.firstOrNull()
+    val resolvedFlavors =
+        m.flavors.entries.map { (fname, fcfg) ->
+            val resolved =
+                m.resolveFlavor(
+                    flavorName = fname,
+                    versionCodeOverride = versionCodeOverride,
+                    versionNameOverride = versionNameOverride,
+                    envLookup = envLookup,
+                    includeReleaseSigning = false,
+                    expandConfig = expandConfig,
+                )
+            val flavorDeps =
+                fcfg.dependencies.entries.map { (coord, spec) ->
+                    resolveManifestDependency(
+                        coord,
+                        spec,
+                        m.crow.version,
+                        crowGroup,
+                        hasSiblingProject,
+                    )
+                }
+            ResolvedFlavorGradlePlan(
+                name = fname,
+                isDefault = fname == defaultFlavorName,
+                applicationId = fcfg.applicationId?.let { ManifestEnvExpander.expand(it, envLookup) },
+                applicationIdSuffix =
+                    fcfg.applicationIdSuffix?.let { ManifestEnvExpander.expand(it, envLookup) },
+                versionNameSuffix =
+                    if (versionNameOverride != null) null
+                    else fcfg.versionNameSuffix?.let { ManifestEnvExpander.expand(it, envLookup) },
+                minSdk = fcfg.android?.minSdk,
+                targetSdk = fcfg.android?.targetSdk,
+                proguardFiles = fcfg.android?.proguardFiles.orEmpty(),
+                signing = fcfg.android?.signing,
+                signingEnvPrefix = resolved.signingEnvPrefix,
+                implementationDependencies = flavorDeps,
+                resolvedManifest = resolved,
+            )
         }
+
+    val baseApplicationId = ManifestEnvExpander.expand(m.resolvedApplicationId, envLookup)
+    val baseVersionName =
+        versionNameOverride?.takeIf { it.isNotBlank() }
+            ?: ManifestEnvExpander.expand(m.resolvedVersionName, envLookup)
+    val baseVersionCode = versionCodeOverride ?: m.android.versionCode
+    val baseLabel = m.android.label?.let { ManifestEnvExpander.expand(it, envLookup) }
 
     return CrowManifestGradlePlan(
         manifestFileName = loaded.file.name,
+        manifest = m,
         kotlinModuleName = m.kotlinModuleName,
         namespace = m.packageName,
-        applicationId = m.resolvedApplicationId,
+        applicationId = baseApplicationId,
         compileSdk = m.android.compileSdk,
         compileSdkMinor = m.android.compileSdkMinor,
         minSdk = m.android.minSdk,
         targetSdk = m.android.targetSdk,
-        versionCode = m.android.versionCode,
-        versionName = m.resolvedVersionName,
+        versionCode = baseVersionCode,
+        versionName = baseVersionName,
+        versionCodeOverride = versionCodeOverride,
+        versionNameOverride = versionNameOverride,
         jvmTarget = m.crow.jvmTarget,
         kotlinVersion = m.crow.kotlinVersion,
         permissions = m.android.permissions,
-        label = m.android.label,
+        label = baseLabel,
         theme = m.android.theme,
-        background = m.android.background,
-        backgroundDark = m.android.backgroundDark,
+        background = ManifestEnvExpander.expand(m.android.background, envLookup),
+        backgroundDark =
+            m.android.backgroundDark?.let { ManifestEnvExpander.expand(it, envLookup) },
         splash = m.android.splash,
-        icon = m.android.icon,
-        roundIcon = m.android.roundIcon,
+        icon = m.android.icon?.let { ManifestEnvExpander.expand(it, envLookup) },
+        roundIcon = m.android.roundIcon?.let { ManifestEnvExpander.expand(it, envLookup) },
         supportsRtl = m.android.supportsRtl,
         allowBackup = m.android.allowBackup,
         backup = m.android.backup,
@@ -220,6 +313,9 @@ internal fun buildManifestGradlePlan(
         testDependencies = testDeps,
         compilerPlugin = compilerPlugin,
         proguardFiles = m.android.proguardFiles,
+        signing = m.android.signing,
+        defaultFlavor = defaultFlavorName,
+        flavors = resolvedFlavors,
     )
 }
 
@@ -459,6 +555,24 @@ internal fun detectManifestGradleConflicts(
     }
     if (snapshot.symbolFontsKeepSet && plan.symbolKeep.isNotEmpty()) {
         conflicts += ManifestGradleConflict("symbols.keep", "symbols.keep", "symbolFonts.keep")
+    }
+    if (plan.flavors.isNotEmpty()) {
+        for (flavorName in snapshot.productFlavorsDeclared.sorted()) {
+            conflicts +=
+                ManifestGradleConflict(
+                    setting = "productFlavor '$flavorName'",
+                    manifestKey = "flavors",
+                    gradleDslPath = "android.productFlavors",
+                )
+        }
+        if (snapshot.flavorDimensionsDeclared.isNotEmpty()) {
+            conflicts +=
+                ManifestGradleConflict(
+                    setting = "flavorDimensions",
+                    manifestKey = "flavors",
+                    gradleDslPath = "android.flavorDimensions",
+                )
+        }
     }
 
     for (dep in plan.implementationDependencies) {

@@ -44,4 +44,5 @@ Crow is a clean-slate framework, but almost none of its ideas are new. These pro
 - [Vercel Labs](https://vercel.com/labs) and Anthropic's [Building always-on agents](https://claude.com/blog/building-always-on-agents): Raven's agent design.
 - [Robolectric](https://robolectric.org): headless Android tests (`crow-ui-test`).
 - [Fumadocs](https://fumadocs.dev) and Fumapress: the documentation site.
+- [CommonMark](https://spec.commonmark.org) and [cmark-gfm](https://github.com/github/cmark-gfm): the Markdown specification and conformance test suites in `crow-markdown` (see `NOTICE`).
 - [skydoves/pokedex-compose](https://github.com/skydoves/pokedex-compose) and [skydoves/Pokedex](https://github.com/skydoves/Pokedex): the real-world app behind the Pokédex benchmark, which Crow rebuilds screen for screen.

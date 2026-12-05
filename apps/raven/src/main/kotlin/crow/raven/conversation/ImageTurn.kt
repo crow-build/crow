@@ -1,8 +1,10 @@
 package crow.raven.conversation
 
+import crow.agent.ui.TraceStatus
 import crow.lens.Lens
 import crow.lens.LensRadius
 import crow.lens.Skeleton
+import crow.lens.agent.TraceRow
 import crow.raven.chrome.imageKey
 import crow.raven.data.MediaItem
 import crow.raven.data.MessageStatus
@@ -14,12 +16,10 @@ import crow.signals.signal
 import crow.signals.untrack
 import crow.symbols.Symbols
 import crow.symbols.rounded.BrokenImage
-import crow.symbols.rounded.Image
 import crow.ui.Alignment
 import crow.ui.Arrangement
 import crow.ui.Column
 import crow.ui.ContentScale
-import crow.ui.FontWeight
 import crow.ui.Icon
 import crow.ui.Image
 import crow.ui.Modifier
@@ -35,7 +35,6 @@ import crow.ui.dp
 import crow.ui.fillMaxWidth
 import crow.ui.padding
 import crow.ui.sharedElement
-import crow.ui.shimmer
 import crow.ui.widthIn
 import java.io.File
 
@@ -59,7 +58,18 @@ internal fun ImageReply(
         val image = untrack { message.image.value }
         if (image != null) {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                TraceLabel("Generated image", detail = null, shimmering = false)
+                TraceRow(
+                    title = "Generated image",
+                    status = TraceStatus.Completed,
+                    hasDetails = image.prompt.isNotEmpty(),
+                    details = {
+                        Text(
+                            text = image.prompt,
+                            style = Lens.typography.footnote,
+                            color = Lens.colors.mutedForeground,
+                        )
+                    },
+                )
                 GeneratedImage(image, onClick = { onOpenImage(image) })
             }
         }
@@ -85,10 +95,18 @@ private fun GeneratingImage(@Once message: LiveMessage) {
     onCleanup { cancel?.invoke() }
 
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        TraceLabel(
-            "Generating image",
-            detail = progressDetail(message.imageQueuePosition.value, seconds.value),
-            shimmering = true,
+        TraceRow(
+            title = "Generating image",
+            status = TraceStatus.Running,
+            description = progressDetail(message.imageQueuePosition.value, seconds.value),
+            hasDetails = !message.imagePrompt.value.isNullOrEmpty(),
+            details = {
+                Text(
+                    text = message.imagePrompt.value.orEmpty(),
+                    style = Lens.typography.footnote,
+                    color = Lens.colors.mutedForeground,
+                )
+            },
         )
         Skeleton(
             modifier = Modifier.widthIn(max = ImageMaxWidth).fillMaxWidth().aspectRatio(1f),
@@ -104,35 +122,6 @@ internal fun progressDetail(queuePosition: Int?, seconds: Int): String =
         0 -> "next in line"
         else -> "$queuePosition ahead"
     }
-
-/** An image glyph, a label, and a muted detail ("3 ahead", "12s"), the way the trace rows read. */
-@Ui
-private fun TraceLabel(@Once label: String, detail: String?, @Once shimmering: Boolean) {
-    Row(
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Icon(
-            symbol = Symbols.Rounded.Image,
-            size = 16.dp,
-            tint = Lens.colors.mutedForeground,
-            contentDescription = null,
-        )
-        Text(
-            text = label,
-            style = Lens.typography.subheadline.copy(fontWeight = FontWeight.SemiBold),
-            color = Lens.colors.mutedForeground,
-            modifier = Modifier.shimmer(enabled = shimmering),
-        )
-        if (detail != null) {
-            Text(
-                text = detail,
-                style = Lens.typography.subheadline,
-                color = Lens.colors.tertiaryLabel,
-            )
-        }
-    }
-}
 
 /**
  * [item] at its real shape. The file can be missing: chats come back from a cloud restore, but
