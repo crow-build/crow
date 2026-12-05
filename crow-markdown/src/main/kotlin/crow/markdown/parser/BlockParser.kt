@@ -89,7 +89,7 @@ internal class BlockParser(
     fun parseRawBlocks(text: String): List<RawBlock> {
         val normalized = normalizeInput(text)
         if (normalized.isEmpty()) return emptyList()
-        val lines = splitLines(normalized)
+        val lines = splitLines(normalized).map { SourceLine(it) }
         return parseLines(lines, 0, lines.size, depth = 0)
     }
 
@@ -225,13 +225,13 @@ internal class BlockParser(
         }
     }
 
-    private fun parseLines(lines: List<String>, start: Int, end: Int, depth: Int): List<RawBlock> {
+    private fun parseLines(lines: List<SourceLine>, start: Int, end: Int, depth: Int): List<RawBlock> {
         if (start >= end) return emptyList()
         if (depth >= MAX_BLOCK_DEPTH) {
             val text =
                 lines
                     .subList(start, end)
-                    .map { it.trimStart(' ', '\t') }
+                    .map { it.text.trimStart(' ', '\t') }
                     .filter { it.isNotEmpty() }
                     .joinToString("\n")
                     .trimEnd(' ', '\t')
@@ -242,14 +242,16 @@ internal class BlockParser(
         var i = start
 
         while (i < end) {
-            val line = lines[i]
+            val sl = lines[i]
+            val line = sl.text
+            val colOff = sl.colOffset
             if (isBlankLine(line)) {
                 i++
                 continue
             }
 
             // 1. Indented code block (4+ columns, not interrupting a paragraph)
-            if (leadingColumns(line) >= 4) {
+            if (leadingColumns(line, colOff) >= 4) {
                 val (codeBlock, nextIdx) = parseIndentedCodeBlock(lines, i, end)
                 blocks.add(codeBlock)
                 i = nextIdx
@@ -257,7 +259,7 @@ internal class BlockParser(
             }
 
             // 2. Fenced code block (``` or ~~~, including Mermaid)
-            val fence = matchFenceOpen(line)
+            val fence = matchFenceOpen(line, colOff)
             if (fence != null) {
                 val (block, nextIdx) = parseFencedCodeBlock(lines, i, end, fence)
                 blocks.add(block)
@@ -266,7 +268,7 @@ internal class BlockParser(
             }
 
             // 3. Block math ($$...$$)
-            if (options.enableMath && isMathBlockOpen(line)) {
+            if (options.enableMath && isMathBlockOpen(line, colOff)) {
                 val (mathBlocks, nextIdx) = parseMathBlock(lines, i, end)
                 blocks.addAll(mathBlocks)
                 i = nextIdx
@@ -274,7 +276,7 @@ internal class BlockParser(
             }
 
             // 4. Collapsible <details> section
-            if (options.enableDetails && isDetailsOpen(line)) {
+            if (options.enableDetails && isDetailsOpen(line, colOff)) {
                 val (detailsBlocks, nextIdx) = parseDetailsBlock(lines, i, end, depth)
                 blocks.addAll(detailsBlocks)
                 i = nextIdx
@@ -282,7 +284,7 @@ internal class BlockParser(
             }
 
             // 5. ATX Heading
-            val atx = matchAtxHeading(line)
+            val atx = matchAtxHeading(line, colOff)
             if (atx != null) {
                 blocks.add(RawBlock.Heading(atx.first, atx.second))
                 i++
@@ -290,14 +292,14 @@ internal class BlockParser(
             }
 
             // 6. Thematic Break (---, ***, ___)
-            if (isThematicBreak(line)) {
+            if (isThematicBreak(line, colOff)) {
                 blocks.add(RawBlock.ThematicBreak)
                 i++
                 continue
             }
 
             // 7. Blockquote
-            if (isBlockQuoteLine(line)) {
+            if (isBlockQuoteLine(line, colOff)) {
                 val (quote, nextIdx) = parseBlockQuote(lines, i, end, depth)
                 blocks.add(quote)
                 i = nextIdx
@@ -306,7 +308,7 @@ internal class BlockParser(
 
             // 8. GFM Footnote definition (`[^label]: ...`)
             if (options.enableGfm) {
-                val fnMatch = matchFootnoteDefinition(line)
+                val fnMatch = matchFootnoteDefinition(line, colOff)
                 if (fnMatch != null) {
                     val (fnBlock, nextIdx) = parseFootnoteDefinition(lines, i, end, fnMatch, depth)
                     blocks.add(fnBlock)
@@ -323,7 +325,7 @@ internal class BlockParser(
             }
 
             // 10. List (Bullet or Ordered)
-            val listMarker = matchListMarker(line, interruptingParagraph = false)
+            val listMarker = matchListMarker(line, interruptingParagraph = false, startCol = colOff)
             if (listMarker != null) {
                 val (listBlock, nextIdx) = parseList(lines, i, end, listMarker, depth)
                 blocks.add(listBlock)
@@ -351,19 +353,20 @@ internal class BlockParser(
     }
 
     private fun parseIndentedCodeBlock(
-        lines: List<String>,
+        lines: List<SourceLine>,
         start: Int,
         end: Int,
     ): Pair<RawBlock.CodeBlock, Int> {
         val raw = ArrayList<String>()
         var i = start
         while (i < end) {
-            val line = lines[i]
+            val sl = lines[i]
+            val line = sl.text
             if (isBlankLine(line)) {
-                raw.add(stripUpToColumns(line, 4))
+                raw.add(stripUpToColumns(line, 4, sl.colOffset))
                 i++
-            } else if (leadingColumns(line) >= 4) {
-                raw.add(stripUpToColumns(line, 4))
+            } else if (leadingColumns(line, sl.colOffset) >= 4) {
+                raw.add(stripUpToColumns(line, 4, sl.colOffset))
                 i++
             } else {
                 break
@@ -384,7 +387,7 @@ internal class BlockParser(
     }
 
     private fun parseFencedCodeBlock(
-        lines: List<String>,
+        lines: List<SourceLine>,
         start: Int,
         end: Int,
         fence: FenceOpen,
@@ -393,13 +396,13 @@ internal class BlockParser(
         var i = start + 1
         var closed = false
         while (i < end) {
-            val line = lines[i]
-            if (isFenceClose(line, fence.char, fence.length)) {
+            val sl = lines[i]
+            if (isFenceClose(sl.text, fence.char, fence.length, sl.colOffset)) {
                 closed = true
                 i++
                 break
             }
-            codeLines.add(stripUpToColumns(line, fence.indent))
+            codeLines.add(stripUpToColumns(sl.text, fence.indent, sl.colOffset))
             i++
         }
         val code = codeLines.joinToString("\n")
@@ -421,11 +424,11 @@ internal class BlockParser(
     }
 
     private fun parseMathBlock(
-        lines: List<String>,
+        lines: List<SourceLine>,
         start: Int,
         end: Int,
     ): Pair<List<RawBlock>, Int> {
-        val firstTrimmed = lines[start].trim()
+        val firstTrimmed = lines[start].text.trim()
         // Single-line `$$ expr $$` (optionally followed by trailing prose on the same line)
         val closeIdx = firstTrimmed.indexOf("$$", startIndex = 2)
         if (closeIdx >= 2) {
@@ -444,7 +447,7 @@ internal class BlockParser(
         var i = start + 1
         var closed = false
         while (i < end) {
-            val line = lines[i]
+            val line = lines[i].text
             val trimmed = line.trim()
             if (trimmed == "$$") {
                 closed = true
@@ -465,12 +468,12 @@ internal class BlockParser(
     }
 
     private fun parseDetailsBlock(
-        lines: List<String>,
+        lines: List<SourceLine>,
         start: Int,
         end: Int,
         depth: Int,
     ): Pair<List<RawBlock>, Int> {
-        val openLine = lines[start]
+        val openLine = lines[start].text
         val firstTagStart = findDetailsOpenTagIndex(openLine, 0).coerceAtLeast(0)
         val openTagEnd = openLine.indexOf('>', firstTagStart)
         val openTag =
@@ -499,7 +502,7 @@ internal class BlockParser(
 
         var i = start + 1
         while (i < end && !closed) {
-            val line = lines[i]
+            val line = lines[i].text
             val fence = innerFence
             if (fence != null) {
                 if (isFenceClose(line, fence.char, fence.length)) {
@@ -534,7 +537,7 @@ internal class BlockParser(
 
         // Extract optional `<summary>...</summary>`
         var summaryText = "Details"
-        val bodyLines = ArrayList<String>()
+        val bodyLines = ArrayList<SourceLine>()
         var extractedSummary = false
         var idx = 0
         while (idx < collected.size) {
@@ -547,7 +550,7 @@ internal class BlockParser(
                     if (sumEnd >= 0) {
                         summaryText = afterOpen.substring(0, sumEnd).trim().ifEmpty { "Details" }
                         val tail = afterOpen.substring(sumEnd + 10)
-                        if (tail.isNotBlank()) bodyLines.add(tail)
+                        if (tail.isNotBlank()) bodyLines.add(SourceLine(tail))
                         extractedSummary = true
                         idx++
                         continue
@@ -560,7 +563,7 @@ internal class BlockParser(
                             if (closeEnd >= 0) {
                                 sb.append(' ').append(nextL.substring(0, closeEnd))
                                 val tail = nextL.substring(closeEnd + 10)
-                                if (tail.isNotBlank()) bodyLines.add(tail)
+                                if (tail.isNotBlank()) bodyLines.add(SourceLine(tail))
                                 idx++
                                 break
                             }
@@ -573,7 +576,7 @@ internal class BlockParser(
                     }
                 }
             }
-            bodyLines.add(l)
+            bodyLines.add(SourceLine(l))
             idx++
         }
 
@@ -594,26 +597,26 @@ internal class BlockParser(
     }
 
     private fun parseBlockQuote(
-        lines: List<String>,
+        lines: List<SourceLine>,
         start: Int,
         end: Int,
         depth: Int,
     ): Pair<RawBlock.BlockQuote, Int> {
-        val innerLines = ArrayList<String>()
+        val innerLines = ArrayList<SourceLine>()
         var i = start
         while (i < end) {
-            val line = lines[i]
-            val stripped = stripBlockQuotePrefix(line)
+            val sl = lines[i]
+            val stripped = stripBlockQuotePrefix(sl)
             if (stripped != null) {
                 innerLines.add(stripped)
                 i++
-            } else if (!isBlankLine(line) &&
+            } else if (!isBlankLine(sl.text) &&
                 innerLines.isNotEmpty() &&
-                !isBlankLine(innerLines.last()) &&
-                canLazyContinue(line) &&
+                !isBlankLine(innerLines.last().text) &&
+                canLazyContinue(sl) &&
                 !isSpecialNonLazyBlock(innerLines)
             ) {
-                innerLines.add(line)
+                innerLines.add(sl)
                 i++
             } else {
                 break
@@ -623,38 +626,39 @@ internal class BlockParser(
         return RawBlock.BlockQuote(children) to i
     }
 
-    private fun isSpecialNonLazyBlock(innerLines: List<String>): Boolean {
+    private fun isSpecialNonLazyBlock(innerLines: List<SourceLine>): Boolean {
         val last = innerLines.lastOrNull() ?: return true
-        if (matchAtxHeading(last) != null) return true
-        if (isThematicBreak(last)) return true
-        if (matchFenceOpen(last) != null) return true
+        if (matchAtxHeading(last.text, last.colOffset) != null) return true
+        if (isThematicBreak(last.text, last.colOffset)) return true
+        if (matchFenceOpen(last.text, last.colOffset) != null) return true
         return false
     }
 
     private fun parseFootnoteDefinition(
-        lines: List<String>,
+        lines: List<SourceLine>,
         start: Int,
         end: Int,
         match: Pair<String, String>,
         depth: Int,
     ): Pair<RawBlock.FootnoteDefinitionBlock, Int> {
         val (label, firstLineRest) = match
-        val bodyLines = ArrayList<String>()
-        if (firstLineRest.isNotEmpty()) bodyLines.add(firstLineRest)
+        val bodyLines = ArrayList<SourceLine>()
+        if (firstLineRest.isNotEmpty()) bodyLines.add(SourceLine(firstLineRest))
         var i = start + 1
         while (i < end) {
-            val line = lines[i]
+            val sl = lines[i]
+            val line = sl.text
             if (isBlankLine(line)) {
                 var peek = i + 1
-                while (peek < end && isBlankLine(lines[peek])) peek++
-                if (peek < end && leadingColumns(lines[peek]) >= 2) {
-                    bodyLines.add("")
+                while (peek < end && isBlankLine(lines[peek].text)) peek++
+                if (peek < end && leadingColumns(lines[peek].text, lines[peek].colOffset) >= 2) {
+                    bodyLines.add(SourceLine(""))
                     i++
                 } else {
                     break
                 }
-            } else if (leadingColumns(line) >= 2) {
-                bodyLines.add(stripUpToColumns(line, 4))
+            } else if (leadingColumns(line, sl.colOffset) >= 2) {
+                bodyLines.add(stripSourceLineColumns(sl, 4))
                 i++
             } else {
                 break
@@ -670,7 +674,7 @@ internal class BlockParser(
     }
 
     private fun parseList(
-        lines: List<String>,
+        lines: List<SourceLine>,
         start: Int,
         end: Int,
         firstMarker: ListMarker,
@@ -683,7 +687,7 @@ internal class BlockParser(
         while (i < end) {
             var blankCount = 0
             var scan = i
-            while (scan < end && isBlankLine(lines[scan])) {
+            while (scan < end && isBlankLine(lines[scan].text)) {
                 blankCount++
                 scan++
             }
@@ -691,7 +695,8 @@ internal class BlockParser(
                 i = scan
                 break
             }
-            val nextMarker = matchListMarker(lines[scan], interruptingParagraph = false)
+            val nextMarker =
+                matchListMarker(lines[scan].text, interruptingParagraph = false, startCol = lines[scan].colOffset)
             if (nextMarker == null || !markersMatch(firstMarker, nextMarker)) {
                 break
             }
@@ -700,17 +705,19 @@ internal class BlockParser(
             }
             i = scan
 
-            val itemLines = ArrayList<String>()
+            val itemLines = ArrayList<SourceLine>()
             var firstContent = nextMarker.rest
+            var firstColOffset = nextMarker.restColOffset
             var taskChecked: Boolean? = null
             if (options.enableGfm && !firstMarker.ordered) {
                 val task = matchTaskCheckbox(firstContent)
                 if (task != null) {
                     taskChecked = task.first
                     firstContent = task.second
+                    firstColOffset = 0
                 }
             }
-            itemLines.add(firstContent)
+            itemLines.add(SourceLine(firstContent, firstColOffset))
             val contentIndent = nextMarker.contentIndent
             i++
 
@@ -718,34 +725,35 @@ internal class BlockParser(
             var itemHasBlankBetweenBlocks = false
 
             while (i < end) {
-                val line = lines[i]
+                val sl = lines[i]
+                val line = sl.text
                 if (isBlankLine(line)) {
                     var peek = i + 1
-                    while (peek < end && isBlankLine(lines[peek])) peek++
-                    if (peek < end && leadingColumns(lines[peek]) >= contentIndent) {
-                        itemLines.add("")
+                    while (peek < end && isBlankLine(lines[peek].text)) peek++
+                    if (peek < end && leadingColumns(lines[peek].text, lines[peek].colOffset) >= contentIndent) {
+                        itemLines.add(SourceLine(""))
                         hadInternalBlank = true
                         i++
                         continue
                     }
                     break
                 }
-                val col = leadingColumns(line)
+                val col = leadingColumns(line, sl.colOffset)
                 if (col >= contentIndent) {
                     if (hadInternalBlank) {
                         itemHasBlankBetweenBlocks = true
                         hadInternalBlank = false
                     }
-                    itemLines.add(stripUpToColumns(line, contentIndent))
+                    itemLines.add(stripSourceLineColumns(sl, contentIndent))
                     i++
                 } else {
-                    if (matchListMarker(line, interruptingParagraph = false) != null ||
-                        !canLazyContinue(line) ||
-                        itemLines.lastOrNull()?.let { isBlankLine(it) } == true
+                    if (matchListMarker(line, interruptingParagraph = false, startCol = sl.colOffset) != null ||
+                        !canLazyContinue(sl) ||
+                        itemLines.lastOrNull()?.let { isBlankLine(it.text) } == true
                     ) {
                         break
                     }
-                    itemLines.add(line.trimStart())
+                    itemLines.add(SourceLine(line.trimStart()))
                     i++
                 }
             }
@@ -776,12 +784,12 @@ internal class BlockParser(
     }
 
     private fun tryParseTable(
-        lines: List<String>,
+        lines: List<SourceLine>,
         start: Int,
         end: Int,
     ): Pair<RawBlock.Table, Int>? {
-        val headerLine = lines[start]
-        val delimLine = lines[start + 1]
+        val headerLine = lines[start].text
+        val delimLine = lines[start + 1].text
         if ('|' !in headerLine || '|' !in delimLine) return null
         val headerCells = splitTableRow(headerLine)
         val alignments = parseTableDelimiterRow(delimLine) ?: return null
@@ -791,15 +799,17 @@ internal class BlockParser(
         val rows = ArrayList<List<String>>()
         var i = start + 2
         while (i < end) {
-            val line = lines[i]
+            val sl = lines[i]
+            val line = sl.text
+            val colOff = sl.colOffset
             if (isBlankLine(line)) break
-            if (matchAtxHeading(line) != null ||
-                isThematicBreak(line) ||
-                isBlockQuoteLine(line) ||
-                matchFenceOpen(line) != null ||
-                (options.enableMath && isMathBlockOpen(line)) ||
-                (options.enableDetails && isDetailsOpen(line)) ||
-                matchListMarker(line, interruptingParagraph = true) != null
+            if (matchAtxHeading(line, colOff) != null ||
+                isThematicBreak(line, colOff) ||
+                isBlockQuoteLine(line, colOff) ||
+                matchFenceOpen(line, colOff) != null ||
+                (options.enableMath && isMathBlockOpen(line, colOff)) ||
+                (options.enableDetails && isDetailsOpen(line, colOff)) ||
+                matchListMarker(line, interruptingParagraph = true, startCol = colOff) != null
             ) {
                 break
             }
@@ -814,34 +824,36 @@ internal class BlockParser(
     }
 
     private fun parseParagraphOrSetext(
-        lines: List<String>,
+        lines: List<SourceLine>,
         start: Int,
         end: Int,
     ): Pair<RawBlock, Int> {
         val paraLines = ArrayList<String>()
         // Per CommonMark §4.8, strip leading spaces/tabs on every line, preserving trailing spaces
         // on internal lines so two-space hard line breaks (`  \n`) survive into inline parsing.
-        paraLines.add(lines[start].trimStart(' ', '\t'))
+        paraLines.add(lines[start].text.trimStart(' ', '\t'))
         var i = start + 1
         while (i < end) {
-            val line = lines[i]
+            val sl = lines[i]
+            val line = sl.text
+            val colOff = sl.colOffset
             if (isBlankLine(line)) break
 
             // Setext heading underline (=== or ---)
-            val setextLevel = matchSetextUnderline(line)
+            val setextLevel = matchSetextUnderline(line, colOff)
             if (setextLevel != null) {
                 return RawBlock.Heading(setextLevel, paraLines.joinToString("\n").trimEnd(' ', '\t')) to (i + 1)
             }
 
             // Interrupting blocks per CommonMark
-            if (matchAtxHeading(line) != null ||
-                isThematicBreak(line) ||
-                isBlockQuoteLine(line) ||
-                matchFenceOpen(line) != null ||
-                (options.enableMath && isMathBlockOpen(line)) ||
-                (options.enableDetails && isDetailsOpen(line)) ||
-                matchListMarker(line, interruptingParagraph = true) != null ||
-                (options.enableGfm && matchFootnoteDefinition(line) != null)
+            if (matchAtxHeading(line, colOff) != null ||
+                isThematicBreak(line, colOff) ||
+                isBlockQuoteLine(line, colOff) ||
+                matchFenceOpen(line, colOff) != null ||
+                (options.enableMath && isMathBlockOpen(line, colOff)) ||
+                (options.enableDetails && isDetailsOpen(line, colOff)) ||
+                matchListMarker(line, interruptingParagraph = true, startCol = colOff) != null ||
+                (options.enableGfm && matchFootnoteDefinition(line, colOff) != null)
             ) {
                 break
             }
@@ -852,9 +864,9 @@ internal class BlockParser(
         return RawBlock.Paragraph(paraLines.joinToString("\n").trimEnd(' ', '\t')) to i
     }
 
-    private fun tryParseLinkReferenceDefinition(lines: List<String>, start: Int, end: Int): Int {
-        val firstLine = lines[start]
-        val indent = leadingColumns(firstLine)
+    private fun tryParseLinkReferenceDefinition(lines: List<SourceLine>, start: Int, end: Int): Int {
+        val firstLine = lines[start].text
+        val indent = leadingColumns(firstLine, lines[start].colOffset)
         if (indent > 3) return start
         val trimmed = firstLine.trimStart()
         if (!trimmed.startsWith('[')) return start
@@ -864,10 +876,10 @@ internal class BlockParser(
         var lineIdx = start
         while (lineIdx < end && lineIdx < start + LINK_REF_MAX_LINES) {
             if (lineIdx > start) {
-                if (isBlankLine(lines[lineIdx])) break
+                if (isBlankLine(lines[lineIdx].text)) break
                 joined.append('\n')
             }
-            joined.append(lines[lineIdx])
+            joined.append(lines[lineIdx].text)
             lineIdx++
         }
         val text = joined.toString()
@@ -995,18 +1007,26 @@ internal class BlockParser(
         return p
     }
 
-    private fun canLazyContinue(line: String): Boolean {
+    private fun canLazyContinue(sl: SourceLine): Boolean {
+        val line = sl.text
+        val colOff = sl.colOffset
         if (isBlankLine(line)) return false
-        if (matchAtxHeading(line) != null) return false
-        if (matchSetextUnderline(line) != null) return false
-        if (isThematicBreak(line)) return false
-        if (isBlockQuoteLine(line)) return false
-        if (matchFenceOpen(line) != null) return false
-        if (options.enableMath && isMathBlockOpen(line)) return false
-        if (options.enableDetails && isDetailsOpen(line)) return false
-        if (matchListMarker(line, interruptingParagraph = true) != null) return false
+        if (matchAtxHeading(line, colOff) != null) return false
+        if (matchSetextUnderline(line, colOff) != null) return false
+        if (isThematicBreak(line, colOff)) return false
+        if (isBlockQuoteLine(line, colOff)) return false
+        if (matchFenceOpen(line, colOff) != null) return false
+        if (options.enableMath && isMathBlockOpen(line, colOff)) return false
+        if (options.enableDetails && isDetailsOpen(line, colOff)) return false
+        if (matchListMarker(line, interruptingParagraph = true, startCol = colOff) != null) return false
         return true
     }
+
+    internal data class SourceLine(
+        val text: String,
+        val colOffset: Int = 0,
+        val isLazy: Boolean = false,
+    )
 
     internal data class FenceOpen(
         val char: Char,
@@ -1021,6 +1041,7 @@ internal class BlockParser(
         val delimiter: Char,
         val contentIndent: Int,
         val rest: String,
+        val restColOffset: Int = 0,
     )
 
     internal data class DetailsTagScan(
@@ -1068,34 +1089,36 @@ internal class BlockParser(
             return true
         }
 
-        fun leadingColumns(line: String): Int {
-            var cols = 0
+        fun leadingColumns(line: String, startCol: Int = 0): Int {
+            var col = startCol
             for (ch in line) {
                 when (ch) {
-                    ' ' -> cols++
-                    '\t' -> cols += 4 - (cols % 4)
-                    else -> return cols
+                    ' ' -> col++
+                    '\t' -> col += 4 - (col % 4)
+                    else -> return col - startCol
                 }
             }
-            return cols
+            return col - startCol
         }
 
-        fun stripUpToColumns(line: String, maxColumns: Int): String {
-            var cols = 0
+        fun stripUpToColumns(line: String, maxColumns: Int, startCol: Int = 0): String {
+            if (maxColumns <= 0) return line
+            var col = startCol
+            val target = startCol + maxColumns
             var idx = 0
-            while (idx < line.length && cols < maxColumns) {
+            while (idx < line.length && col < target) {
                 when (line[idx]) {
                     ' ' -> {
-                        cols++
+                        col++
                         idx++
                     }
                     '\t' -> {
-                        val nextCols = cols + (4 - (cols % 4))
-                        if (nextCols > maxColumns) {
-                            val remainingSpaces = nextCols - maxColumns
+                        val nextCol = col + (4 - (col % 4))
+                        if (nextCol > target) {
+                            val remainingSpaces = nextCol - target
                             return " ".repeat(remainingSpaces) + line.substring(idx + 1)
                         }
-                        cols = nextCols
+                        col = nextCol
                         idx++
                     }
                     else -> break
@@ -1104,8 +1127,39 @@ internal class BlockParser(
             return line.substring(idx)
         }
 
-        fun matchAtxHeading(line: String): Pair<Int, String>? {
-            val indent = leadingColumns(line)
+        internal fun stripSourceLineColumns(sl: SourceLine, maxColumns: Int): SourceLine {
+            if (maxColumns <= 0) return sl
+            val line = sl.text
+            var col = sl.colOffset
+            val target = sl.colOffset + maxColumns
+            var idx = 0
+            while (idx < line.length && col < target) {
+                when (line[idx]) {
+                    ' ' -> {
+                        col++
+                        idx++
+                    }
+                    '\t' -> {
+                        val nextCol = col + (4 - (col % 4))
+                        if (nextCol > target) {
+                            val remainingSpaces = nextCol - target
+                            return SourceLine(
+                                text = " ".repeat(remainingSpaces) + line.substring(idx + 1),
+                                colOffset = target,
+                                isLazy = sl.isLazy,
+                            )
+                        }
+                        col = nextCol
+                        idx++
+                    }
+                    else -> break
+                }
+            }
+            return SourceLine(line.substring(idx), colOffset = col, isLazy = sl.isLazy)
+        }
+
+        fun matchAtxHeading(line: String, startCol: Int = 0): Pair<Int, String>? {
+            val indent = leadingColumns(line, startCol)
             if (indent > 3) return null
             val s = line.trimStart(' ', '\t')
             if (!s.startsWith('#')) return null
@@ -1126,8 +1180,8 @@ internal class BlockParser(
             return hashes to content
         }
 
-        fun matchSetextUnderline(line: String): Int? {
-            if (leadingColumns(line) > 3) return null
+        fun matchSetextUnderline(line: String, startCol: Int = 0): Int? {
+            if (leadingColumns(line, startCol) > 3) return null
             val s = line.trim(' ', '\t')
             if (s.isEmpty()) return null
             val ch = s[0]
@@ -1136,8 +1190,8 @@ internal class BlockParser(
             return if (ch == '=') 1 else 2
         }
 
-        fun isThematicBreak(line: String): Boolean {
-            if (leadingColumns(line) > 3) return false
+        fun isThematicBreak(line: String, startCol: Int = 0): Boolean {
+            if (leadingColumns(line, startCol) > 3) return false
             val s = line.trim(' ', '\t')
             if (s.length < 3) return false
             val ch = s[0]
@@ -1153,8 +1207,8 @@ internal class BlockParser(
             return count >= 3
         }
 
-        fun matchFenceOpen(line: String): FenceOpen? {
-            val indent = leadingColumns(line)
+        fun matchFenceOpen(line: String, startCol: Int = 0): FenceOpen? {
+            val indent = leadingColumns(line, startCol)
             if (indent > 3) return null
             val s = line.trimStart(' ', '\t')
             if (s.length < 3) return null
@@ -1169,8 +1223,8 @@ internal class BlockParser(
             return FenceOpen(ch, len, indent, info)
         }
 
-        fun isFenceClose(line: String, char: Char, minLen: Int): Boolean {
-            if (leadingColumns(line) > 3) return false
+        fun isFenceClose(line: String, char: Char, minLen: Int, startCol: Int = 0): Boolean {
+            if (leadingColumns(line, startCol) > 3) return false
             val s = line.trim(' ', '\t')
             if (s.length < minLen) return false
             return s.all { it == char }
@@ -1180,8 +1234,8 @@ internal class BlockParser(
          * Matches either a standalone multi-line `$$` opener (containing only `$$` + whitespace)
          * or a single-line closed `$$...$$` math block (which may have trailing text).
          */
-        fun isMathBlockOpen(line: String): Boolean {
-            if (leadingColumns(line) > 3) return false
+        fun isMathBlockOpen(line: String, startCol: Int = 0): Boolean {
+            if (leadingColumns(line, startCol) > 3) return false
             val s = line.trim(' ', '\t')
             if (!s.startsWith("$$")) return false
             if (s.length == 2) return true
@@ -1194,8 +1248,8 @@ internal class BlockParser(
             return s.startsWith("$$") && s.indexOf("$$", startIndex = 2) >= 2
         }
 
-        fun isDetailsOpen(line: String): Boolean {
-            if (leadingColumns(line) > 3) return false
+        fun isDetailsOpen(line: String, startCol: Int = 0): Boolean {
+            if (leadingColumns(line, startCol) > 3) return false
             val s = line.trimStart(' ', '\t')
             return s.startsWith("<details>", ignoreCase = true) ||
                 s.startsWith("<details ", ignoreCase = true)
@@ -1249,50 +1303,58 @@ internal class BlockParser(
             return DetailsTagScan(depth, -1, -1)
         }
 
-        fun isBlockQuoteLine(line: String): Boolean {
-            if (leadingColumns(line) > 3) return false
+        fun isBlockQuoteLine(line: String, startCol: Int = 0): Boolean {
+            if (leadingColumns(line, startCol) > 3) return false
             return line.trimStart(' ', '\t').startsWith('>')
         }
 
         /**
          * Strips the blockquote `>` marker and optional single space (expanding a following tab
-         * per CommonMark §5.1 tab-stop rules).
+         * per CommonMark §5.1 tab-stop rules while preserving the line's original column offset).
          */
-        fun stripBlockQuotePrefix(line: String): String? {
-            var cols = 0
+        internal fun stripBlockQuotePrefix(sl: SourceLine): SourceLine? {
+            val line = sl.text
+            var col = sl.colOffset
             var idx = 0
             while (idx < line.length) {
                 when (line[idx]) {
                     ' ' -> {
-                        cols++
+                        col++
                         idx++
                     }
                     '\t' -> {
-                        cols += 4 - (cols % 4)
+                        col += 4 - (col % 4)
                         idx++
                     }
                     else -> break
                 }
             }
-            if (cols > 3 || idx >= line.length || line[idx] != '>') return null
-            cols++ // consume '>'
+            if (col - sl.colOffset > 3 || idx >= line.length || line[idx] != '>') return null
+            col++ // consume '>'
             idx++
             if (idx < line.length) {
                 when (line[idx]) {
-                    ' ' -> idx++
+                    ' ' -> {
+                        col++
+                        idx++
+                    }
                     '\t' -> {
-                        val tabWidth = 4 - (cols % 4)
+                        val tabEnd = col + (4 - (col % 4))
                         // One column is consumed as the optional blockquote space; remaining spaces stay.
-                        val remainingSpaces = (tabWidth - 1).coerceAtLeast(0)
-                        return " ".repeat(remainingSpaces) + line.substring(idx + 1)
+                        val target = col + 1
+                        val remainingSpaces = (tabEnd - target).coerceAtLeast(0)
+                        return SourceLine(
+                            text = " ".repeat(remainingSpaces) + line.substring(idx + 1),
+                            colOffset = target,
+                        )
                     }
                 }
             }
-            return line.substring(idx)
+            return SourceLine(line.substring(idx), colOffset = col)
         }
 
-        fun matchFootnoteDefinition(line: String): Pair<String, String>? {
-            if (leadingColumns(line) > 3) return null
+        fun matchFootnoteDefinition(line: String, startCol: Int = 0): Pair<String, String>? {
+            if (leadingColumns(line, startCol) > 3) return null
             val s = line.trimStart(' ', '\t')
             if (!s.startsWith("[^")) return null
             val close = s.indexOf("]:", 2)
@@ -1303,26 +1365,35 @@ internal class BlockParser(
             return label to rest
         }
 
-        fun matchListMarker(line: String, interruptingParagraph: Boolean): ListMarker? {
-            val indent = leadingColumns(line)
+        fun matchListMarker(line: String, interruptingParagraph: Boolean, startCol: Int = 0): ListMarker? {
+            val indent = leadingColumns(line, startCol)
             if (indent > 3) return null
-            val s = stripUpToColumns(line, indent)
+            val s = stripUpToColumns(line, indent, startCol)
             if (s.isEmpty()) return null
+            val markerCol = startCol + indent
 
             val c0 = s[0]
             if (c0 == '-' || c0 == '*' || c0 == '+') {
                 if (s.length == 1) {
                     if (interruptingParagraph) return null
-                    return ListMarker(false, 1, c0, indent + 2, "")
+                    return ListMarker(false, 1, c0, indent + 2, "", restColOffset = markerCol + 2)
                 }
                 if (s[1] != ' ' && s[1] != '\t') return null
                 val afterMarker = s.substring(1)
-                val spacesAfter = leadingColumns(afterMarker)
+                val afterMarkerCol = markerCol + 1
+                val spacesAfter = leadingColumns(afterMarker, afterMarkerCol)
                 val blankAfter = isBlankLine(afterMarker)
                 if (interruptingParagraph && blankAfter) return null
                 val effectiveSpace = if (blankAfter || spacesAfter > 4) 1 else spacesAfter
-                val rest = stripUpToColumns(afterMarker, effectiveSpace)
-                return ListMarker(false, 1, c0, indent + 1 + effectiveSpace, rest)
+                val rest = stripUpToColumns(afterMarker, effectiveSpace, afterMarkerCol)
+                return ListMarker(
+                    ordered = false,
+                    startNumber = 1,
+                    delimiter = c0,
+                    contentIndent = indent + 1 + effectiveSpace,
+                    rest = rest,
+                    restColOffset = afterMarkerCol + effectiveSpace,
+                )
             }
 
             var digits = 0
@@ -1335,16 +1406,24 @@ internal class BlockParser(
             val afterPos = digits + 1
             if (afterPos == s.length) {
                 if (interruptingParagraph) return null
-                return ListMarker(true, number, delim, indent + afterPos + 1, "")
+                return ListMarker(true, number, delim, indent + afterPos + 1, "", restColOffset = markerCol + afterPos + 1)
             }
             if (s[afterPos] != ' ' && s[afterPos] != '\t') return null
             val afterMarker = s.substring(afterPos)
-            val spacesAfter = leadingColumns(afterMarker)
+            val afterMarkerCol = markerCol + afterPos
+            val spacesAfter = leadingColumns(afterMarker, afterMarkerCol)
             val blankAfter = isBlankLine(afterMarker)
             if (interruptingParagraph && blankAfter) return null
             val effectiveSpace = if (blankAfter || spacesAfter > 4) 1 else spacesAfter
-            val rest = stripUpToColumns(afterMarker, effectiveSpace)
-            return ListMarker(true, number, delim, indent + afterPos + effectiveSpace, rest)
+            val rest = stripUpToColumns(afterMarker, effectiveSpace, afterMarkerCol)
+            return ListMarker(
+                ordered = true,
+                startNumber = number,
+                delimiter = delim,
+                contentIndent = indent + afterPos + effectiveSpace,
+                rest = rest,
+                restColOffset = afterMarkerCol + effectiveSpace,
+            )
         }
 
         fun markersMatch(a: ListMarker, b: ListMarker): Boolean =

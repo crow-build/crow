@@ -67,9 +67,6 @@ class CommonMarkSpecTest {
         /** CommonMark 0.31.2 known one-shot failures (example -> one-line reason). */
         private val COMMONMARK_KNOWN_FAILURES: Map<Int, String> =
             mapOf(
-                5 to "Tabs: partial tab split after list marker resets column alignment for indented code",
-                6 to "Tabs: partial tab split after blockquote marker resets column alignment for indented code",
-                7 to "Tabs: partial tab split after list marker on first line resets column alignment",
                 60 to "Thematic breaks: `* * *` inside list parsed as nested list item instead of thematic break",
                 93 to "Setext headings: `===` after lazy blockquote continuation breaks out instead of continuing paragraph",
                 236 to "Block quotes: indented code line lazily continues indented code inside blockquote",
