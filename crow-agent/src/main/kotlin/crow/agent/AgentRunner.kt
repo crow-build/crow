@@ -67,6 +67,10 @@ public data class AgentRunResult(
     val receipts: List<PrivacyReceipt> = emptyList(),
     /** Number of model turns executed during this wake-up. */
     val turnsExecuted: Int = 0,
+    /** Why the run failed, when the model call failed ([ModelProviderException.kind]). */
+    val errorKind: ModelErrorKind? = null,
+    /** How long the provider asked to wait before a retry, when it said. */
+    val retryAfterSeconds: Long? = null,
 )
 
 /**
@@ -102,6 +106,8 @@ public data class AgentReplayState(
     val runCount: Int,
     /** Sequence number of the latest [AgentEvent.AssistantMessage] turn, or `0L` if none. */
     val currentTurnSeq: Long = 0L,
+    /** Why the most recent run failed ([AgentEvent.RunFailed.kind]), or `null`. */
+    val lastErrorKind: ModelErrorKind? = null,
 ) {
     /** Returns the turn-scoped key identifying [callId] within [currentTurnSeq]. */
     public fun turnCallKey(callId: String): String = "$currentTurnSeq:$callId"
@@ -175,6 +181,7 @@ public object AgentReplay {
         var tainted = false
         var lastFinalText: String? = null
         var lastError: String? = null
+        var lastErrorKind: ModelErrorKind? = null
         var runCount = 0
 
         fun flushDeferredIfReady() {
@@ -232,6 +239,7 @@ public object AgentReplay {
                             role = ModelRole.Assistant,
                             content = e.text,
                             toolCalls = e.toolCalls,
+                            reasoningDetailsJson = e.reasoningDetailsJson,
                         )
                     // Ensure tool calls declared on AssistantMessage are tracked even if a crash
                     // occurred before individual ToolCallRequested events were appended.
@@ -319,6 +327,7 @@ public object AgentReplay {
                     activeRunId = null
                     status = AgentRunStatus.Failed
                     lastError = e.message
+                    lastErrorKind = e.kind
                     // A dead run's unfinished calls never run, and later runs never resurrect them.
                     answerCutOffCalls(FAILED_TOOL_RESULT)
                 }
@@ -344,6 +353,7 @@ public object AgentReplay {
             receipts = receipts,
             lastFinalText = lastFinalText,
             lastError = lastError,
+            lastErrorKind = lastErrorKind,
             absorbedEventIds = absorbedIds,
             completedToolCallIds = completedCallKeys,
             runCount = runCount,
@@ -391,6 +401,8 @@ public class AgentRunner(
     private val clock: AgentClock = SystemAgentClock,
     /** Optional reasoning effort passed to [ModelRequest.reasoningEffort]. */
     private val reasoningEffort: String? = null,
+    /** Optional reply budget passed to [ModelRequest.maxTokens]. */
+    private val maxTokens: Long? = null,
     /** Maximum model turns per wake-up run to bound runaway loops. */
     private val maxTurnsPerRun: Int = 16,
     /**
@@ -506,6 +518,7 @@ public class AgentRunner(
                     finalText = state.lastFinalText,
                     pendingApproval = state.pendingApproval,
                     error = state.lastError,
+                    errorKind = state.lastErrorKind,
                 )
             }
 
@@ -522,6 +535,7 @@ public class AgentRunner(
                     status = state.status,
                     finalText = state.lastFinalText,
                     error = state.lastError,
+                    errorKind = state.lastErrorKind,
                 )
             }
 
@@ -721,6 +735,7 @@ public class AgentRunner(
                             messages = modelMessages,
                             tools = tools.definitions(scope),
                             reasoningEffort = reasoningEffort,
+                            maxTokens = maxTokens,
                         )
                     val redactedPayload =
                         VaultPlaceholders.redactSecrets(
@@ -750,6 +765,12 @@ public class AgentRunner(
                         VaultPlaceholders.redactSecrets(response.text, vault.knownSecretValues())
                     val safeReasoning =
                         VaultPlaceholders.redactSecrets(response.reasoning, vault.knownSecretValues())
+                    // Signed or encrypted blocks can't be redacted: if one holds a secret, drop them
+                    // all (the model loses its thread of reasoning, never the secret).
+                    val safeDetails =
+                        response.reasoningDetailsJson?.takeIf {
+                            VaultPlaceholders.redactSecrets(it, vault.knownSecretValues()) == it
+                        }
                     val safeCalls =
                         response.toolCalls.map { tc ->
                             tc.copy(
@@ -767,6 +788,7 @@ public class AgentRunner(
                             text = safeText,
                             reasoning = safeReasoning,
                             toolCalls = safeCalls,
+                            reasoningDetailsJson = safeDetails,
                             timestampMillis = clock.nowMillis(),
                         )
                     )
@@ -824,7 +846,8 @@ public class AgentRunner(
                         e.message ?: e::class.simpleName ?: "Agent run failed",
                         vault.knownSecretValues(),
                     )
-                eventLog.append(AgentEvent.RunFailed(runId, safeErr, clock.nowMillis()))
+                val failure = e as? ModelProviderException
+                eventLog.append(AgentEvent.RunFailed(runId, safeErr, clock.nowMillis(), failure?.kind))
                 statusSignal.value = AgentRunStatus.Failed
                 return@withLock AgentRunResult(
                     runId = runId,
@@ -832,6 +855,8 @@ public class AgentRunner(
                     error = safeErr,
                     receipts = runReceipts,
                     turnsExecuted = turnsExecuted,
+                    errorKind = failure?.kind,
+                    retryAfterSeconds = failure?.retryAfterSeconds,
                 )
             } finally {
                 activeJob = null

@@ -50,6 +50,12 @@ public data class ModelMessage(
     val toolCallId: String? = null,
     /** Tool name on a [ModelRole.Tool] message. */
     val toolName: String? = null,
+    /**
+     * The provider's reasoning blocks for an [ModelRole.Assistant] turn, as the raw JSON array it
+     * sent ([ModelResponse.reasoningDetailsJson]). Echoed back unchanged so a model that reasons
+     * between tool calls (signed or encrypted thinking) continues from its own reasoning.
+     */
+    val reasoningDetailsJson: String? = null,
 )
 
 /** Complete outbound chat-completion request sent to a [ModelProvider]. */
@@ -62,6 +68,8 @@ public data class ModelRequest(
     val tools: List<ModelToolDefinition> = emptyList(),
     /** Optional reasoning effort hint (`"low"`, `"medium"`, `"high"`). */
     val reasoningEffort: String? = null,
+    /** The most tokens the reply (reasoning included) may use, or `null` for the provider's default. */
+    val maxTokens: Long? = null,
 )
 
 /** Completed assistant turn returned by [ModelProvider.complete]. */
@@ -74,7 +82,36 @@ public data class ModelResponse(
     val toolCalls: List<ModelToolCall> = emptyList(),
     /** Provider finish reason (`"stop"`, `"tool_calls"`, `"length"`, etc.), or `null`. */
     val finishReason: String? = null,
+    /**
+     * The provider's structured reasoning blocks as a raw JSON array, or `null` when it sent none.
+     * Kept opaque: some are signed or encrypted and must go back exactly as received.
+     */
+    val reasoningDetailsJson: String? = null,
 )
+
+/** Why a [ModelProvider] call failed, so a client can say what to do ([ModelProviderException]). */
+public enum class ModelErrorKind {
+    /** The key is missing, wrong or not allowed: fix it in settings. */
+    Auth,
+
+    /** The account is out of credits. */
+    Credits,
+
+    /** Too many requests: retry later ([ModelProviderException.retryAfterSeconds]). */
+    RateLimit,
+
+    /** The request itself is wrong (unknown model, too long, a budget used up thinking). */
+    InvalidRequest,
+
+    /** The provider or model failed; retrying may work. */
+    Server,
+
+    /** The network failed or the connection closed mid-reply; retrying may work. */
+    Network,
+
+    /** The model or a moderation check declined the request. */
+    Refused,
+}
 
 /** Incremental streaming notification emitted during [ModelProvider.complete]. */
 public sealed interface ModelStreamEvent {

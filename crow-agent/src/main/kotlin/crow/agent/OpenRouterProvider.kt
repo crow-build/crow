@@ -5,6 +5,7 @@ import crow.schema.JsonValue
 import crow.schema.ParseResult
 import java.io.BufferedReader
 import java.io.IOException
+import java.net.SocketTimeoutException
 import java.io.InputStream
 import java.net.HttpURLConnection
 import java.net.URI
@@ -16,14 +17,18 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 
 /**
- * Error thrown by [OpenRouterProvider] (or another [ModelProvider]) on HTTP or transport failure.
- * Never includes the caller's API key.
+ * Error thrown by [OpenRouterProvider] (or another [ModelProvider]) when a call fails. Its message
+ * is written for the person and never includes the caller's API key.
  */
 public class ModelProviderException(
     message: String,
     /** HTTP status code if an HTTP response was received, else `null`. */
     public val httpStatus: Int? = null,
     cause: Throwable? = null,
+    /** What went wrong, so a client can offer the right fix. */
+    public val kind: ModelErrorKind = ModelErrorKind.Server,
+    /** How long the provider asked to wait before retrying (`Retry-After`), if it said. */
+    public val retryAfterSeconds: Long? = null,
 ) : RuntimeException(message, cause)
 
 /**
@@ -32,6 +37,15 @@ public class ModelProviderException(
  *
  * Supports SSE streaming for text deltas, reasoning deltas, and streamed function `tool_calls`
  * assembly, as well as non-streaming JSON responses when a proxy returns `application/json`.
+ *
+ * - Reasoning: `delta.reasoning` (else the readable text of `delta.reasoning_details`) streams as
+ *   [ModelStreamEvent.ReasoningDelta]. The `reasoning_details` blocks are kept whole in
+ *   [ModelResponse.reasoningDetailsJson] and sent back on that assistant message, which OpenRouter
+ *   asks for inside tool-calling loops.
+ * - Failures throw [ModelProviderException] with a [ModelErrorKind]: an HTTP status before the
+ *   stream, an `error` chunk inside it, `finish_reason` `error` or `content_filter`, a 403 flagged
+ *   by moderation ([ModelErrorKind.Refused]), a budget spent entirely on reasoning, or a stream that
+ *   ends before any `finish_reason` (cut off, not finished).
  */
 public class OpenRouterProvider(
     /** Supplies the OpenRouter API key at call time (typically from a vault or key store). */
@@ -39,7 +53,7 @@ public class OpenRouterProvider(
     override val endpoint: String = DEFAULT_ENDPOINT,
     private val appTitle: String = "Raven",
     private val connectTimeoutMs: Int = 15_000,
-    private val readTimeoutMs: Int = 60_000,
+    private val readTimeoutMs: Int = DEFAULT_READ_TIMEOUT_MS,
 ) : ModelProvider {
     override val providerId: String = "openrouter"
 
@@ -83,8 +97,11 @@ public class OpenRouterProvider(
                 val status = connection.responseCode
                 if (status !in 200..299) {
                     val errBody = connection.errorStream?.use(::readAllText).orEmpty()
-                    val safeMsg = extractErrorMessage(errBody, status, apiKey)
-                    throw ModelProviderException(safeMsg, httpStatus = status)
+                    val retryAfter = connection.getHeaderField("Retry-After")?.trim()?.toLongOrNull()
+                    val error = (JsonParser.parse(errBody) as? ParseResult.Success)?.value?.let {
+                        (it as? JsonValue.Obj)?.fields?.get("error") as? JsonValue.Obj
+                    }
+                    throw failure(status, error, retryAfter, request.model)
                 }
                 val contentType = connection.contentType.orEmpty().lowercase()
                 val ctx = currentCoroutineContext()
@@ -94,11 +111,12 @@ public class OpenRouterProvider(
                         parseNonStreamingResponse(body, onStream)
                     } else {
                         connection.inputStream.bufferedReader(Charsets.UTF_8).use { reader ->
-                            readSseStream(reader, onStream) {
+                            readSseStream(reader, onStream, request.model) {
                                 ctx.ensureActive()
                             }
                         }
                     }
+                checkFinished(response)
                 onStream?.invoke(ModelStreamEvent.Completed(response))
                 response
             } catch (ce: CancellationException) {
@@ -107,10 +125,19 @@ public class OpenRouterProvider(
             } catch (mpe: ModelProviderException) {
                 val safeMsg = VaultPlaceholders.redactSecrets(mpe.message ?: "Provider error", listOf(apiKey))
                 if (safeMsg == mpe.message) throw mpe
-                throw ModelProviderException(safeMsg, httpStatus = mpe.httpStatus, cause = mpe.cause)
+                throw ModelProviderException(safeMsg, mpe.httpStatus, mpe.cause, mpe.kind, mpe.retryAfterSeconds)
+            } catch (timeout: SocketTimeoutException) {
+                throw ModelProviderException(
+                    "The connection timed out. Check your network and retry.",
+                    cause = timeout,
+                    kind = ModelErrorKind.Network,
+                )
             } catch (io: IOException) {
-                val safe = VaultPlaceholders.redactSecrets(io.message ?: "Network error", listOf(apiKey))
-                throw ModelProviderException("OpenRouter network error: $safe", cause = io)
+                throw ModelProviderException(
+                    "Couldn't reach OpenRouter. Check your connection and retry.",
+                    cause = io,
+                    kind = ModelErrorKind.Network,
+                )
             } finally {
                 cancelHook?.dispose()
                 connection?.disconnect()
@@ -119,6 +146,108 @@ public class OpenRouterProvider(
 
     internal companion object {
         public const val DEFAULT_ENDPOINT: String = "https://openrouter.ai/api/v1/chat/completions"
+
+        /** High-effort reasoning can be silent for minutes; OpenRouter sends keep-alive comments. */
+        const val DEFAULT_READ_TIMEOUT_MS: Int = 180_000
+
+        private const val MAX_SERVER_MESSAGE = 240
+
+        /**
+         * Throws when [response] isn't a finished reply: cut off (no `finish_reason`), failed
+         * (`error`), refused (`content_filter`), or out of budget before saying anything.
+         */
+        fun checkFinished(response: ModelResponse) {
+            when (response.finishReason) {
+                null ->
+                    throw ModelProviderException(
+                        "The connection closed before the reply finished. Please retry.",
+                        kind = ModelErrorKind.Network,
+                    )
+                "error" ->
+                    throw ModelProviderException(
+                        "The model failed while replying. Please retry.",
+                        kind = ModelErrorKind.Server,
+                    )
+                "content_filter" ->
+                    throw ModelProviderException(
+                        "The model declined to answer (content_filter).",
+                        kind = ModelErrorKind.Refused,
+                    )
+                "length" ->
+                    if (response.text.isEmpty() && response.toolCalls.isEmpty()) {
+                        throw ModelProviderException(
+                            "The model spent its whole token budget thinking. Try a lower effort.",
+                            kind = ModelErrorKind.InvalidRequest,
+                        )
+                    }
+            }
+        }
+
+        /**
+         * The exception for an OpenRouter error: an HTTP [status], or `error.code` inside the stream.
+         * A 403 flagged by moderation is a refusal; everything else is classified by status.
+         */
+        fun failure(
+            status: Int,
+            error: JsonValue.Obj?,
+            retryAfterSeconds: Long?,
+            model: String,
+        ): ModelProviderException {
+            val serverMessage = (error?.fields?.get("message") as? JsonValue.Str)?.value?.let(::oneLine)
+            val metadata = error?.fields?.get("metadata") as? JsonValue.Obj
+            if (status == 403 && metadata != null && ("reasons" in metadata.fields || "flagged_input" in metadata.fields)) {
+                val reasons =
+                    (metadata.fields["reasons"] as? JsonValue.Arr)?.elements.orEmpty()
+                        .mapNotNull { (it as? JsonValue.Str)?.value?.takeIf(String::isNotBlank) }
+                        .joinToString(", ")
+                        .ifEmpty { "moderation" }
+                return ModelProviderException(
+                    "The request was declined ($reasons)" + serverMessage?.let { ": $it" }.orEmpty(),
+                    httpStatus = status,
+                    kind = ModelErrorKind.Refused,
+                )
+            }
+            val detail = serverMessage?.let { " ($it)" }.orEmpty()
+            val (kind, message) =
+                when (status) {
+                    401 -> ModelErrorKind.Auth to "OpenRouter rejected the API key. Check your key in Settings."
+                    402 ->
+                        ModelErrorKind.Credits to
+                            "Your OpenRouter account or key is out of credits. Add credits at openrouter.ai, then retry."
+                    403 -> ModelErrorKind.Auth to "OpenRouter refused this request for your key$detail."
+                    404 -> ModelErrorKind.InvalidRequest to "Model '$model' isn't available on OpenRouter$detail."
+                    408,
+                    524 -> ModelErrorKind.Network to "The request timed out. Please retry."
+                    429 ->
+                        ModelErrorKind.RateLimit to
+                            if (retryAfterSeconds != null && retryAfterSeconds > 0L) {
+                                "Rate limit reached. Try again in ${retryAfterSeconds}s."
+                            } else {
+                                "Rate limit reached. Please wait a moment and retry."
+                            }
+                    400,
+                    413,
+                    422 -> ModelErrorKind.InvalidRequest to "OpenRouter rejected the request$detail."
+                    502 -> ModelErrorKind.Server to "The model is down or sent an invalid response. Please retry."
+                    503 -> ModelErrorKind.Server to "No provider is available for this model right now. Please retry."
+                    else ->
+                        ModelErrorKind.Server to
+                            if (status > 0) "OpenRouter error (HTTP $status). Please retry."
+                            else "OpenRouter error$detail. Please retry."
+                }
+            return ModelProviderException(
+                message,
+                httpStatus = status.takeIf { it > 0 },
+                kind = kind,
+                retryAfterSeconds = retryAfterSeconds,
+            )
+        }
+
+        /** A server message on one line, trimmed for display. */
+        private fun oneLine(message: String): String {
+            val line = message.replace(Regex("\\s+"), " ").trim()
+            return if (line.length <= MAX_SERVER_MESSAGE) line else line.take(MAX_SERVER_MESSAGE - 1) + "…"
+        }
 
         /** Builds the OpenRouter chat-completions JSON body for [request]. */
         fun buildRequestJson(request: ModelRequest, stream: Boolean): String {
@@ -157,6 +286,12 @@ public class OpenRouterProvider(
                                     }
                                 )
                         }
+                        msg.reasoningDetailsJson?.let { raw ->
+                            // Stored as the provider sent it; skip it rather than send broken JSON.
+                            (JsonParser.parse(raw) as? ParseResult.Success)?.value?.let {
+                                if (it is JsonValue.Arr) m["reasoning_details"] = it
+                            }
+                        }
                         JsonValue.Obj(m)
                     }
                 )
@@ -186,6 +321,7 @@ public class OpenRouterProvider(
                         }
                     )
             }
+            request.maxTokens?.let { fields["max_tokens"] = JsonValue.Number(it.toString()) }
             if (!request.reasoningEffort.isNullOrBlank()) {
                 fields["reasoning"] =
                     JsonValue.Obj(linkedMapOf("effort" to JsonValue.Str(request.reasoningEffort)))
@@ -203,10 +339,12 @@ public class OpenRouterProvider(
         fun readSseStream(
             reader: BufferedReader,
             onStream: ((ModelStreamEvent) -> Unit)? = null,
+            model: String = "",
             checkActive: () -> Unit = {},
         ): ModelResponse {
             val text = StringBuilder()
             val reasoning = StringBuilder()
+            val details = ReasoningDetails()
             val toolCalls = LinkedHashMap<Int, ToolCallAccumulator>()
             var finishReason: String? = null
             val dataLines = ArrayList<String>()
@@ -222,8 +360,8 @@ public class OpenRouterProvider(
 
                 // Check for inline error chunk.
                 (root.fields["error"] as? JsonValue.Obj)?.let { err ->
-                    val msg = (err.fields["message"] as? JsonValue.Str)?.value ?: "Stream error"
-                    throw ModelProviderException("OpenRouter stream error: $msg")
+                    val code = (err.fields["code"] as? JsonValue.Number)?.asIntOrNull() ?: 0
+                    throw failure(code, err, retryAfterSeconds = null, model = model)
                 }
 
                 val choices = (root.fields["choices"] as? JsonValue.Arr)?.elements ?: return false
@@ -237,11 +375,15 @@ public class OpenRouterProvider(
                         onStream?.invoke(ModelStreamEvent.TextDelta(chunk))
                     }
                 }
-                (delta.fields["reasoning"] as? JsonValue.Str)?.value?.let { chunk ->
-                    if (chunk.isNotEmpty()) {
-                        reasoning.append(chunk)
-                        onStream?.invoke(ModelStreamEvent.ReasoningDelta(chunk))
-                    }
+                val detailChunks = (delta.fields["reasoning_details"] as? JsonValue.Arr)?.elements.orEmpty()
+                detailChunks.forEach(details::add)
+                // Some models send only reasoning_details; show their readable text instead.
+                val thinking =
+                    (delta.fields["reasoning"] as? JsonValue.Str)?.value?.takeIf { it.isNotEmpty() }
+                        ?: ReasoningDetails.readableText(detailChunks)
+                if (thinking.isNotEmpty()) {
+                    reasoning.append(thinking)
+                    onStream?.invoke(ModelStreamEvent.ReasoningDelta(thinking))
                 }
                 (delta.fields["tool_calls"] as? JsonValue.Arr)?.elements?.forEach { elem ->
                     val tcObj = elem as? JsonValue.Obj ?: return@forEach
@@ -285,6 +427,7 @@ public class OpenRouterProvider(
                 reasoning = reasoning.toString(),
                 toolCalls = assembledCalls,
                 finishReason = finishReason,
+                reasoningDetailsJson = details.toJsonOrNull(),
             )
         }
 
@@ -304,7 +447,10 @@ public class OpenRouterProvider(
             val finishReason = (first.fields["finish_reason"] as? JsonValue.Str)?.value
             val message = first.fields["message"] as? JsonValue.Obj ?: JsonValue.Obj(emptyMap())
             val text = (message.fields["content"] as? JsonValue.Str)?.value ?: ""
-            val reasoning = (message.fields["reasoning"] as? JsonValue.Str)?.value ?: ""
+            val detailList = (message.fields["reasoning_details"] as? JsonValue.Arr)?.elements.orEmpty()
+            val reasoning =
+                (message.fields["reasoning"] as? JsonValue.Str)?.value?.takeIf { it.isNotEmpty() }
+                    ?: ReasoningDetails.readableText(detailList)
             val toolCalls =
                 (message.fields["tool_calls"] as? JsonValue.Arr)?.elements.orEmpty().mapIndexedNotNull { i, elem ->
                     val tc = elem as? JsonValue.Obj ?: return@mapIndexedNotNull null
@@ -322,22 +468,62 @@ public class OpenRouterProvider(
                 reasoning = reasoning,
                 toolCalls = toolCalls,
                 finishReason = finishReason,
+                reasoningDetailsJson = detailList.takeIf { it.isNotEmpty() }?.let { JsonValue.Arr(it).toJsonString() },
             )
         }
 
         private fun readAllText(stream: InputStream): String =
             stream.bufferedReader(Charsets.UTF_8).readText()
+    }
+}
 
-        private fun extractErrorMessage(body: String, status: Int, apiKey: String): String {
-            val parsed = JsonParser.parse(body)
-            val raw =
-                if (parsed is ParseResult.Success && parsed.value is JsonValue.Obj) {
-                    val err = (parsed.value as JsonValue.Obj).fields["error"] as? JsonValue.Obj
-                    (err?.fields?.get("message") as? JsonValue.Str)?.value ?: "HTTP $status"
-                } else {
-                    "HTTP $status"
+/**
+ * Streamed `reasoning_details` put back together: chunks with the same `index` and `type` are one
+ * block arriving in parts (their `text`, `summary` and `data` concatenate; other fields such as
+ * `signature`, `id` and `format` take the latest non-null value). Chunks without an `index` are
+ * whole blocks.
+ */
+internal class ReasoningDetails {
+    private val blocks = ArrayList<LinkedHashMap<String, JsonValue>>()
+
+    fun add(chunk: JsonValue) {
+        val fields = (chunk as? JsonValue.Obj)?.fields ?: return
+        val index = fields["index"]
+        val type = fields["type"]
+        val block =
+            blocks.lastOrNull { index != null && index != JsonValue.Null && it["index"] == index && it["type"] == type }
+        if (block == null) {
+            blocks += LinkedHashMap(fields)
+            return
+        }
+        for ((key, value) in fields) {
+            val old = block[key]
+            block[key] =
+                when {
+                    key in CONCATENATED && old is JsonValue.Str && value is JsonValue.Str ->
+                        JsonValue.Str(old.value + value.value)
+                    value == JsonValue.Null && old != null -> old
+                    else -> value
                 }
-            return "OpenRouter request failed ($status): ${VaultPlaceholders.redactSecrets(raw, listOf(apiKey))}"
+        }
+    }
+
+    fun toJsonOrNull(): String? =
+        blocks.takeIf { it.isNotEmpty() }?.let { list -> JsonValue.Arr(list.map { JsonValue.Obj(it) }).toJsonString() }
+
+    companion object {
+        private val CONCATENATED = setOf("text", "summary", "data")
+
+        /** The readable part of [details]: `reasoning.text` text and `reasoning.summary` summaries. */
+        fun readableText(details: List<JsonValue>): String = buildString {
+            for (detail in details) {
+                val fields = (detail as? JsonValue.Obj)?.fields ?: continue
+                when ((fields["type"] as? JsonValue.Str)?.value) {
+                    "reasoning.text" -> append((fields["text"] as? JsonValue.Str)?.value.orEmpty())
+                    "reasoning.summary" -> append((fields["summary"] as? JsonValue.Str)?.value.orEmpty())
+                // reasoning.encrypted is opaque: nothing to show.
+                }
+            }
         }
     }
 }

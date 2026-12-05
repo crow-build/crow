@@ -37,6 +37,8 @@ public sealed interface AgentEvent {
         val reasoning: String = "",
         val toolCalls: List<ModelToolCall> = emptyList(),
         override val timestampMillis: Long,
+        /** The provider's reasoning blocks, echoed back on later turns ([ModelMessage.reasoningDetailsJson]). */
+        val reasoningDetailsJson: String? = null,
     ) : AgentEvent
 
     /** Recorded request to execute a specific tool call (written before execution starts). */
@@ -118,11 +120,12 @@ public sealed interface AgentEvent {
         override val timestampMillis: Long,
     ) : AgentEvent
 
-    /** Marks a run failed with [message]. */
+    /** Marks a run failed with [message]; [kind] says why when the model call failed. */
     public data class RunFailed(
         val runId: String,
         val message: String,
         override val timestampMillis: Long,
+        val kind: ModelErrorKind? = null,
     ) : AgentEvent
 
     /** System or timer note appended to the conversation timeline. */
@@ -407,6 +410,7 @@ internal object AgentJsonCodec {
                         "text" to str(event.text),
                         "reasoning" to str(event.reasoning),
                         "toolCalls" to arr(event.toolCalls.map(::encodeToolCall)),
+                        "reasoningDetails" to strOrNull(event.reasoningDetailsJson),
                         "ts" to num(event.timestampMillis),
                     )
                 is AgentEvent.ToolCallRequested ->
@@ -490,6 +494,7 @@ internal object AgentJsonCodec {
                         "type" to str("run_failed"),
                         "runId" to str(event.runId),
                         "message" to str(event.message),
+                        "kind" to strOrNull(event.kind?.name),
                         "ts" to num(event.timestampMillis),
                     )
                 is AgentEvent.SystemNote ->
@@ -528,6 +533,7 @@ internal object AgentJsonCodec {
                             decodeToolCall(tcObj)
                         },
                     timestampMillis = ts,
+                    reasoningDetailsJson = o.optString("reasoningDetails"),
                 )
             "tool_call_requested" ->
                 AgentEvent.ToolCallRequested(
@@ -605,6 +611,8 @@ internal object AgentJsonCodec {
                     runId = o.reqString("runId"),
                     message = o.reqString("message"),
                     timestampMillis = ts,
+                    // A kind this version doesn't know reads as unknown, not as a corrupt log.
+                    kind = o.optString("kind")?.let { name -> ModelErrorKind.entries.firstOrNull { it.name == name } },
                 )
             "system_note" ->
                 AgentEvent.SystemNote(
