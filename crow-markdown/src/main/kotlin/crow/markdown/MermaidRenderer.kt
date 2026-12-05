@@ -34,11 +34,14 @@ import crow.ui.background
 import crow.ui.border
 import crow.ui.clip
 import crow.ui.copyToClipboard
+import crow.ui.displayDensity
 import crow.ui.dp
 import crow.ui.fillMaxWidth
+import crow.ui.onSizeChanged
 import crow.ui.padding
 import crow.ui.semantics
 import crow.ui.size
+import crow.ui.width
 import kotlin.math.PI
 import kotlin.math.atan2
 import kotlin.math.cos
@@ -182,6 +185,31 @@ internal fun MermaidBlockView(
     }
 }
 
+/**
+ * Hosts a diagram canvas: one wider than its card scrolls horizontally, one narrower is centered
+ * in the card instead of hugging its start edge. Centering is symmetric, so it holds in RTL too.
+ */
+@Ui
+private fun DiagramFrame(
+    @Once padding: Float,
+    @Once contentWidthDp: () -> Float,
+    content: @Ui () -> Unit,
+) {
+    val density = displayDensity()
+    var cardWidthPx by signal(0)
+    val frameWidth by {
+        diagramFrameWidthDp(cardWidthPx / density, contentWidthDp() + padding * 2f).dp
+    }
+    HorizontalScroll(Modifier.fillMaxWidth().onSizeChanged { w, _ -> cardWidthPx = w }) {
+        Box(Modifier.width { frameWidth }, contentAlignment = Alignment.TopCenter) {
+            Box(Modifier.padding(padding.dp)) { content() }
+        }
+    }
+}
+
+/** The scrolled frame is as wide as the card, or as the diagram when the diagram is wider. */
+internal fun diagramFrameWidthDp(cardDp: Float, diagramDp: Float): Float = max(cardDp, diagramDp)
+
 private data class BoxRect(val x: Float, val y: Float, val w: Float, val h: Float) {
     val cx: Float get() = x + w * 0.5f
     val cy: Float get() = y + h * 0.5f
@@ -198,96 +226,94 @@ private fun FlowchartCanvas(
     val textPaint = createLabelPaint(style.mermaidTextColor, 12f)
     val edgeLabelPaint = createLabelPaint(style.mutedTextColor, 10.5f)
 
-    HorizontalScroll(Modifier.fillMaxWidth()) {
-        val wDp by { layout.widthDp.dp }
-        val hDp by { layout.heightDp.dp }
-        Box(Modifier.padding(12.dp)) {
-            Canvas(Modifier.size({ wDp }, { hDp })) {
-                val plan = layout
-                val d = density
-                val borderStroke = Stroke(1.5f * d)
-                val edgePath = DrawPath()
-                val shapePath = DrawPath()
-                textPaint.textSize = 12f * d
-                edgeLabelPaint.textSize = 10.5f * d
+    val wDp by { layout.widthDp.dp }
+    val hDp by { layout.heightDp.dp }
+    DiagramFrame(padding = 12f, contentWidthDp = { layout.widthDp }) {
+        Canvas(Modifier.size({ wDp }, { hDp })) {
+            val plan = layout
+            val d = density
+            val borderStroke = Stroke(1.5f * d)
+            val edgePath = DrawPath()
+            val shapePath = DrawPath()
+            textPaint.textSize = 12f * d
+            edgeLabelPaint.textSize = 10.5f * d
 
-                for (edge in diagram.edges) {
-                    val from = plan.rects[edge.from] ?: continue
-                    val to = plan.rects[edge.to] ?: continue
-                    val strokeW =
-                        when (edge.style) {
-                            FlowEdgeStyle.Thick -> 2.5f * d
-                            else -> 1.5f * d
-                        }
-                    val (sx, sy, ex, ey) = edgeEndpoints(from, to, diagram.direction)
-                    val sxPx = sx * d
-                    val syPx = sy * d
-                    val exPx = ex * d
-                    val eyPx = ey * d
+            for (edge in diagram.edges) {
+                val from = plan.rects[edge.from] ?: continue
+                val to = plan.rects[edge.to] ?: continue
+                val strokeW =
+                    when (edge.style) {
+                        FlowEdgeStyle.Thick -> 2.5f * d
+                        else -> 1.5f * d
+                    }
+                val (sx, sy, ex, ey) = edgeEndpoints(from, to, diagram.direction)
+                val sxPx = sx * d
+                val syPx = sy * d
+                val exPx = ex * d
+                val eyPx = ey * d
 
-                    if (edge.style == FlowEdgeStyle.Dotted) {
-                        drawDashedLine(style.mermaidEdgeColor, sxPx, syPx, exPx, eyPx, strokeW, 5f * d, 4f * d)
-                    } else {
-                        drawLine(style.mermaidEdgeColor, sxPx, syPx, exPx, eyPx, strokeW, StrokeCap.Round)
+                if (edge.style == FlowEdgeStyle.Dotted) {
+                    drawDashedLine(style.mermaidEdgeColor, sxPx, syPx, exPx, eyPx, strokeW, 5f * d, 4f * d)
+                } else {
+                    drawLine(style.mermaidEdgeColor, sxPx, syPx, exPx, eyPx, strokeW, StrokeCap.Round)
+                }
+                if (edge.hasArrow) {
+                    drawArrowHead(edgePath, style.mermaidEdgeColor, sxPx, syPx, exPx, eyPx, 7f * d)
+                }
+                if (!edge.label.isNullOrEmpty()) {
+                    val mx = (sxPx + exPx) * 0.5f
+                    val my = (syPx + eyPx) * 0.5f - 4f * d
+                    drawCenteredText(ellipsizeLabel(edge.label, edgeLabelPaint, 110f * d), mx, my, edgeLabelPaint)
+                }
+            }
+
+            for (node in diagram.nodes) {
+                val r = plan.rects[node.id] ?: continue
+                val left = r.x * d
+                val top = r.y * d
+                val right = r.right * d
+                val bottom = r.bottom * d
+                val cx = r.cx * d
+                val cy = r.cy * d
+
+                when (node.shape) {
+                    FlowNodeShape.Rectangle -> {
+                        drawRoundRect(style.mermaidNodeFill, 3f * d, left, top, right, bottom, Fill)
+                        drawRoundRect(style.mermaidNodeBorder, 3f * d, left, top, right, bottom, borderStroke)
                     }
-                    if (edge.hasArrow) {
-                        drawArrowHead(edgePath, style.mermaidEdgeColor, sxPx, syPx, exPx, eyPx, 7f * d)
+                    FlowNodeShape.Rounded -> {
+                        drawRoundRect(style.mermaidNodeFill, 10f * d, left, top, right, bottom, Fill)
+                        drawRoundRect(style.mermaidNodeBorder, 10f * d, left, top, right, bottom, borderStroke)
                     }
-                    if (!edge.label.isNullOrEmpty()) {
-                        val mx = (sxPx + exPx) * 0.5f
-                        val my = (syPx + eyPx) * 0.5f - 4f * d
-                        drawCenteredText(ellipsizeLabel(edge.label, edgeLabelPaint, 110f * d), mx, my, edgeLabelPaint)
+                    FlowNodeShape.Stadium -> {
+                        val rad = (bottom - top) * 0.5f
+                        drawRoundRect(style.mermaidNodeFill, rad, left, top, right, bottom, Fill)
+                        drawRoundRect(style.mermaidNodeBorder, rad, left, top, right, bottom, borderStroke)
+                    }
+                    FlowNodeShape.Circle -> {
+                        val rad = min(right - left, bottom - top) * 0.5f
+                        drawCircle(style.mermaidNodeFill, rad, cx, cy, Fill)
+                        drawCircle(style.mermaidNodeBorder, rad, cx, cy, borderStroke)
+                    }
+                    FlowNodeShape.Diamond -> {
+                        shapePath.reset()
+                        shapePath.moveTo(cx, top)
+                        shapePath.lineTo(right, cy)
+                        shapePath.lineTo(cx, bottom)
+                        shapePath.lineTo(left, cy)
+                        shapePath.close()
+                        drawPath(shapePath, style.mermaidNodeFill, Fill)
+                        drawPath(shapePath, style.mermaidNodeBorder, borderStroke)
+                    }
+                    FlowNodeShape.Cylinder -> {
+                        drawRoundRect(style.mermaidNodeFill, 6f * d, left, top + 4f * d, right, bottom - 2f * d, Fill)
+                        drawRoundRect(style.mermaidNodeBorder, 6f * d, left, top + 4f * d, right, bottom - 2f * d, borderStroke)
+                        drawOval(style.mermaidNodeFill, left, top, right, top + 10f * d, Fill)
+                        drawOval(style.mermaidNodeBorder, left, top, right, top + 10f * d, borderStroke)
                     }
                 }
-
-                for (node in diagram.nodes) {
-                    val r = plan.rects[node.id] ?: continue
-                    val left = r.x * d
-                    val top = r.y * d
-                    val right = r.right * d
-                    val bottom = r.bottom * d
-                    val cx = r.cx * d
-                    val cy = r.cy * d
-
-                    when (node.shape) {
-                        FlowNodeShape.Rectangle -> {
-                            drawRoundRect(style.mermaidNodeFill, 3f * d, left, top, right, bottom, Fill)
-                            drawRoundRect(style.mermaidNodeBorder, 3f * d, left, top, right, bottom, borderStroke)
-                        }
-                        FlowNodeShape.Rounded -> {
-                            drawRoundRect(style.mermaidNodeFill, 10f * d, left, top, right, bottom, Fill)
-                            drawRoundRect(style.mermaidNodeBorder, 10f * d, left, top, right, bottom, borderStroke)
-                        }
-                        FlowNodeShape.Stadium -> {
-                            val rad = (bottom - top) * 0.5f
-                            drawRoundRect(style.mermaidNodeFill, rad, left, top, right, bottom, Fill)
-                            drawRoundRect(style.mermaidNodeBorder, rad, left, top, right, bottom, borderStroke)
-                        }
-                        FlowNodeShape.Circle -> {
-                            val rad = min(right - left, bottom - top) * 0.5f
-                            drawCircle(style.mermaidNodeFill, rad, cx, cy, Fill)
-                            drawCircle(style.mermaidNodeBorder, rad, cx, cy, borderStroke)
-                        }
-                        FlowNodeShape.Diamond -> {
-                            shapePath.reset()
-                            shapePath.moveTo(cx, top)
-                            shapePath.lineTo(right, cy)
-                            shapePath.lineTo(cx, bottom)
-                            shapePath.lineTo(left, cy)
-                            shapePath.close()
-                            drawPath(shapePath, style.mermaidNodeFill, Fill)
-                            drawPath(shapePath, style.mermaidNodeBorder, borderStroke)
-                        }
-                        FlowNodeShape.Cylinder -> {
-                            drawRoundRect(style.mermaidNodeFill, 6f * d, left, top + 4f * d, right, bottom - 2f * d, Fill)
-                            drawRoundRect(style.mermaidNodeBorder, 6f * d, left, top + 4f * d, right, bottom - 2f * d, borderStroke)
-                            drawOval(style.mermaidNodeFill, left, top, right, top + 10f * d, Fill)
-                            drawOval(style.mermaidNodeBorder, left, top, right, top + 10f * d, borderStroke)
-                        }
-                    }
-                    val maxLabelPx = ((r.w - 14f) * d).coerceAtLeast(16f * d)
-                    drawCenteredText(ellipsizeLabel(node.label, textPaint, maxLabelPx), cx, cy, textPaint)
-                }
+                val maxLabelPx = ((r.w - 14f) * d).coerceAtLeast(16f * d)
+                drawCenteredText(ellipsizeLabel(node.label, textPaint, maxLabelPx), cx, cy, textPaint)
             }
         }
     }
@@ -430,84 +456,82 @@ private fun SequenceCanvas(
     val labelPaint = createLabelPaint(style.mermaidTextColor, 11.5f)
     val msgPaint = createLabelPaint(style.mutedTextColor, 10.5f)
 
-    HorizontalScroll(Modifier.fillMaxWidth()) {
-        Box(Modifier.padding(10.dp)) {
-            Canvas(Modifier.size({ totalWDp }, { totalHDp })) {
-                val participants = diagram.participants
-                val messages = diagram.messages
-                val totalH = margin * 2f + headerH + 18f + max(1, messages.size) * rowH + 16f
-                val d = density
-                val borderStroke = Stroke(1.5f * d)
-                val arrowPath = DrawPath()
-                labelPaint.textSize = 11.5f * d
-                msgPaint.textSize = 10.5f * d
+    DiagramFrame(padding = 10f, contentWidthDp = { totalWDp.value }) {
+        Canvas(Modifier.size({ totalWDp }, { totalHDp })) {
+            val participants = diagram.participants
+            val messages = diagram.messages
+            val totalH = margin * 2f + headerH + 18f + max(1, messages.size) * rowH + 16f
+            val d = density
+            val borderStroke = Stroke(1.5f * d)
+            val arrowPath = DrawPath()
+            labelPaint.textSize = 11.5f * d
+            msgPaint.textSize = 10.5f * d
 
-                val colCenters = LinkedHashMap<String, Float>()
-                val topBoxBottom = (margin + headerH) * d
-                val lifelineBottom = (totalH - margin) * d
+            val colCenters = LinkedHashMap<String, Float>()
+            val topBoxBottom = (margin + headerH) * d
+            val lifelineBottom = (totalH - margin) * d
 
-                participants.forEachIndexed { idx, p ->
-                    val cxDp = margin + idx * colWidth + colWidth * 0.5f
-                    val cx = cxDp * d
-                    colCenters[p.id] = cx
-                    val boxW = (colWidth - 18f) * d
-                    val left = cx - boxW * 0.5f
-                    val right = cx + boxW * 0.5f
-                    val top = margin * d
-                    drawRoundRect(style.mermaidNodeFill, 6f * d, left, top, right, topBoxBottom, Fill)
-                    drawRoundRect(style.mermaidNodeBorder, 6f * d, left, top, right, topBoxBottom, borderStroke)
+            participants.forEachIndexed { idx, p ->
+                val cxDp = margin + idx * colWidth + colWidth * 0.5f
+                val cx = cxDp * d
+                colCenters[p.id] = cx
+                val boxW = (colWidth - 18f) * d
+                val left = cx - boxW * 0.5f
+                val right = cx + boxW * 0.5f
+                val top = margin * d
+                drawRoundRect(style.mermaidNodeFill, 6f * d, left, top, right, topBoxBottom, Fill)
+                drawRoundRect(style.mermaidNodeBorder, 6f * d, left, top, right, topBoxBottom, borderStroke)
+                drawCenteredText(
+                    ellipsizeLabel(p.label, labelPaint, (boxW - 10f * d).coerceAtLeast(24f * d)),
+                    cx,
+                    (top + topBoxBottom) * 0.5f,
+                    labelPaint,
+                )
+                drawDashedLine(style.mermaidEdgeColor, cx, topBoxBottom, cx, lifelineBottom, 1f * d, 4f * d, 4f * d)
+            }
+
+            messages.forEachIndexed { idx, msg ->
+                val fx = colCenters[msg.from] ?: return@forEachIndexed
+                val tx = colCenters[msg.to] ?: return@forEachIndexed
+                val y = (margin + headerH + 24f + idx * rowH) * d
+                val dotted =
+                    msg.arrow == SequenceArrow.DottedArrow ||
+                        msg.arrow == SequenceArrow.DottedLine ||
+                        msg.arrow == SequenceArrow.DottedCross
+
+                if (fx == tx) {
+                    val loopW = 28f * d
+                    val loopH = 14f * d
+                    drawLine(style.mermaidEdgeColor, fx, y, fx + loopW, y, 1.5f * d)
+                    drawLine(style.mermaidEdgeColor, fx + loopW, y, fx + loopW, y + loopH, 1.5f * d)
+                    drawLine(style.mermaidEdgeColor, fx + loopW, y + loopH, fx, y + loopH, 1.5f * d)
+                    drawArrowHead(arrowPath, style.mermaidEdgeColor, fx + loopW, y + loopH, fx, y + loopH, 6f * d)
                     drawCenteredText(
-                        ellipsizeLabel(p.label, labelPaint, (boxW - 10f * d).coerceAtLeast(24f * d)),
-                        cx,
-                        (top + topBoxBottom) * 0.5f,
-                        labelPaint,
+                        ellipsizeLabel(msg.text, msgPaint, (colWidth - 12f) * d),
+                        fx + loopW * 0.5f + 8f * d,
+                        y - 6f * d,
+                        msgPaint,
                     )
-                    drawDashedLine(style.mermaidEdgeColor, cx, topBoxBottom, cx, lifelineBottom, 1f * d, 4f * d, 4f * d)
-                }
-
-                messages.forEachIndexed { idx, msg ->
-                    val fx = colCenters[msg.from] ?: return@forEachIndexed
-                    val tx = colCenters[msg.to] ?: return@forEachIndexed
-                    val y = (margin + headerH + 24f + idx * rowH) * d
-                    val dotted =
-                        msg.arrow == SequenceArrow.DottedArrow ||
-                            msg.arrow == SequenceArrow.DottedLine ||
-                            msg.arrow == SequenceArrow.DottedCross
-
-                    if (fx == tx) {
-                        val loopW = 28f * d
-                        val loopH = 14f * d
-                        drawLine(style.mermaidEdgeColor, fx, y, fx + loopW, y, 1.5f * d)
-                        drawLine(style.mermaidEdgeColor, fx + loopW, y, fx + loopW, y + loopH, 1.5f * d)
-                        drawLine(style.mermaidEdgeColor, fx + loopW, y + loopH, fx, y + loopH, 1.5f * d)
-                        drawArrowHead(arrowPath, style.mermaidEdgeColor, fx + loopW, y + loopH, fx, y + loopH, 6f * d)
-                        drawCenteredText(
-                            ellipsizeLabel(msg.text, msgPaint, (colWidth - 12f) * d),
-                            fx + loopW * 0.5f + 8f * d,
-                            y - 6f * d,
-                            msgPaint,
-                        )
+                } else {
+                    if (dotted) {
+                        drawDashedLine(style.mermaidEdgeColor, fx, y, tx, y, 1.5f * d, 5f * d, 4f * d)
                     } else {
-                        if (dotted) {
-                            drawDashedLine(style.mermaidEdgeColor, fx, y, tx, y, 1.5f * d, 5f * d, 4f * d)
-                        } else {
-                            drawLine(style.mermaidEdgeColor, fx, y, tx, y, 1.5f * d)
-                        }
-                        when (msg.arrow) {
-                            SequenceArrow.SolidArrow, SequenceArrow.DottedArrow ->
-                                drawArrowHead(arrowPath, style.mermaidEdgeColor, fx, y, tx, y, 7f * d)
-                            SequenceArrow.SolidCross, SequenceArrow.DottedCross ->
-                                drawCrossEnd(style.mermaidEdgeColor, tx, y, 5f * d, 1.6f * d)
-                            SequenceArrow.SolidLine, SequenceArrow.DottedLine -> Unit
-                        }
-                        val spanPx = (kotlin.math.abs(tx - fx) - 12f * d).coerceAtLeast(48f * d)
-                        drawCenteredText(
-                            ellipsizeLabel(msg.text, msgPaint, spanPx),
-                            (fx + tx) * 0.5f,
-                            y - 7f * d,
-                            msgPaint,
-                        )
+                        drawLine(style.mermaidEdgeColor, fx, y, tx, y, 1.5f * d)
                     }
+                    when (msg.arrow) {
+                        SequenceArrow.SolidArrow, SequenceArrow.DottedArrow ->
+                            drawArrowHead(arrowPath, style.mermaidEdgeColor, fx, y, tx, y, 7f * d)
+                        SequenceArrow.SolidCross, SequenceArrow.DottedCross ->
+                            drawCrossEnd(style.mermaidEdgeColor, tx, y, 5f * d, 1.6f * d)
+                        SequenceArrow.SolidLine, SequenceArrow.DottedLine -> Unit
+                    }
+                    val spanPx = (kotlin.math.abs(tx - fx) - 12f * d).coerceAtLeast(48f * d)
+                    drawCenteredText(
+                        ellipsizeLabel(msg.text, msgPaint, spanPx),
+                        (fx + tx) * 0.5f,
+                        y - 7f * d,
+                        msgPaint,
+                    )
                 }
             }
         }
@@ -555,60 +579,58 @@ private fun PieChartCanvas(
     }
     val widthDp = (chartDiameter + 190f).dp
 
-    HorizontalScroll(Modifier.fillMaxWidth()) {
-        Box(Modifier.padding(12.dp)) {
-            Canvas(Modifier.size({ widthDp }, { heightDp })) {
-                val slices = diagram.slices
-                val total = slices.sumOf { it.value }
-                if (!total.isFinite() || total <= 0.0) return@Canvas
-                val titleH = if (diagram.title != null) 28f else 0f
-                val d = density
-                titlePaint.textSize = 13f * d
-                legendPaint.textSize = 11.5f * d
+    DiagramFrame(padding = 12f, contentWidthDp = { widthDp.value }) {
+        Canvas(Modifier.size({ widthDp }, { heightDp })) {
+            val slices = diagram.slices
+            val total = slices.sumOf { it.value }
+            if (!total.isFinite() || total <= 0.0) return@Canvas
+            val titleH = if (diagram.title != null) 28f else 0f
+            val d = density
+            titlePaint.textSize = 13f * d
+            legendPaint.textSize = 11.5f * d
 
-                val title = diagram.title
-                if (!title.isNullOrEmpty()) {
-                    drawCenteredText(
-                        ellipsizeLabel(title, titlePaint, (width - 16f * d).coerceAtLeast(40f * d)),
-                        width * 0.5f,
-                        14f * d,
-                        titlePaint,
-                    )
-                }
+            val title = diagram.title
+            if (!title.isNullOrEmpty()) {
+                drawCenteredText(
+                    ellipsizeLabel(title, titlePaint, (width - 16f * d).coerceAtLeast(40f * d)),
+                    width * 0.5f,
+                    14f * d,
+                    titlePaint,
+                )
+            }
 
-                val topOffset = (titleH + 12f) * d
-                val pieLeft = 12f * d
-                val pieSize = chartDiameter * d
-                var startAngle = -90f
+            val topOffset = (titleH + 12f) * d
+            val pieLeft = 12f * d
+            val pieSize = chartDiameter * d
+            var startAngle = -90f
 
-                slices.forEachIndexed { idx, slice ->
-                    if (!slice.value.isFinite() || slice.value <= 0.0) return@forEachIndexed
-                    val sweep = (slice.value / total * 360.0).toFloat()
-                    if (!sweep.isFinite()) return@forEachIndexed
-                    val color = palette[idx % palette.size]
-                    drawArc(
-                        color = color,
-                        startAngle = startAngle,
-                        sweepAngle = sweep,
-                        useCenter = true,
-                        left = pieLeft,
-                        top = topOffset,
-                        right = pieLeft + pieSize,
-                        bottom = topOffset + pieSize,
-                        style = Fill,
-                    )
-                    startAngle += sweep
+            slices.forEachIndexed { idx, slice ->
+                if (!slice.value.isFinite() || slice.value <= 0.0) return@forEachIndexed
+                val sweep = (slice.value / total * 360.0).toFloat()
+                if (!sweep.isFinite()) return@forEachIndexed
+                val color = palette[idx % palette.size]
+                drawArc(
+                    color = color,
+                    startAngle = startAngle,
+                    sweepAngle = sweep,
+                    useCenter = true,
+                    left = pieLeft,
+                    top = topOffset,
+                    right = pieLeft + pieSize,
+                    bottom = topOffset + pieSize,
+                    style = Fill,
+                )
+                startAngle += sweep
 
-                    val lx = pieLeft + pieSize + 20f * d
-                    val ly = topOffset + 8f * d + idx * legendRowH * d
-                    drawRoundRect(color, 3f * d, lx, ly, lx + 12f * d, ly + 12f * d, Fill)
-                    val pct = (slice.value / total * 100.0).roundToInt()
-                    val fm = legendPaint.fontMetrics
-                    val baseline = ly + 6f * d - (fm.ascent + fm.descent) * 0.5f
-                    val maxLegendPx = (width - (lx + 20f * d)).coerceAtLeast(40f * d)
-                    val text = ellipsizeLabel("${slice.label} ($pct%)", legendPaint, maxLegendPx)
-                    canvas.drawText(text, lx + 18f * d, baseline, legendPaint)
-                }
+                val lx = pieLeft + pieSize + 20f * d
+                val ly = topOffset + 8f * d + idx * legendRowH * d
+                drawRoundRect(color, 3f * d, lx, ly, lx + 12f * d, ly + 12f * d, Fill)
+                val pct = (slice.value / total * 100.0).roundToInt()
+                val fm = legendPaint.fontMetrics
+                val baseline = ly + 6f * d - (fm.ascent + fm.descent) * 0.5f
+                val maxLegendPx = (width - (lx + 20f * d)).coerceAtLeast(40f * d)
+                val text = ellipsizeLabel("${slice.label} ($pct%)", legendPaint, maxLegendPx)
+                canvas.drawText(text, lx + 18f * d, baseline, legendPaint)
             }
         }
     }

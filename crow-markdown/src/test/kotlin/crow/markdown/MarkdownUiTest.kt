@@ -606,6 +606,94 @@ class MarkdownUiTest {
     }
 
     @Test
+    fun aNarrowTableFillsItsCardAndAWideOneStillScrolls() {
+        val narrow =
+            """
+            | A | B |
+            | --- | ---: |
+            | 1 | 2 |
+            """.trimIndent()
+        val wideRow = (1..8).joinToString(" | ") { "column number $it" }
+        val wide =
+            "| $wideRow |\n|" + " --- |".repeat(8) + "\n| $wideRow |"
+
+        fun dividerWidths(md: String): Pair<Int, List<Int>> {
+            headless(widthDp = 400, heightDp = 800, density = 2f) {
+                Markdown(content = md, modifier = Modifier.fillMaxWidth().padding(10.dp))
+            }.use { app ->
+                app.settle()
+                val bars =
+                    collectLNodes(app.root) {
+                        it.childCount == 0 && it !is TextNode && it.measuredHeight in 1..4
+                    }
+                // Card = root width minus 10dp padding on each side, at density 2.
+                return (app.root.measuredWidth - 40) to bars.map { it.measuredWidth }
+            }
+        }
+
+        val (card, narrowBars) = dividerWidths(narrow)
+        assertEquals(1, narrowBars.size)
+        assertTrue(
+            narrowBars.single() in (card - 4)..card,
+            "A two-column table must stretch to its ${card}px card, divider was ${narrowBars.single()}px",
+        )
+
+        val (_, wideBars) = dividerWidths(wide)
+        assertTrue(
+            wideBars.single() > card,
+            "A table wider than its card keeps its natural width and scrolls, got ${wideBars.single()}px",
+        )
+    }
+
+    @Test
+    fun fittingColumnWidthsScalesUpProportionallyButNeverShrinks() {
+        assertEquals(listOf(100f, 300f), fitTableColumnWidths(listOf(50f, 150f), 400f))
+        assertEquals(listOf(300f, 200f), fitTableColumnWidths(listOf(300f, 200f), 400f))
+        assertEquals(emptyList(), fitTableColumnWidths(emptyList(), 400f))
+        // Before the card is measured, the natural widths stand.
+        assertEquals(listOf(80f), fitTableColumnWidths(listOf(80f), 0f))
+    }
+
+    @Test
+    fun aNarrowMermaidDiagramIsCenteredAndAWideOneStillScrolls() {
+        fun canvasIn(md: String, rtl: Boolean): Triple<Int, Int, Int> {
+            headless(
+                widthDp = 400,
+                heightDp = 900,
+                density = 2f,
+                layoutDirection = if (rtl) LayoutDirection.Rtl else LayoutDirection.Ltr,
+            ) {
+                Markdown(content = md, modifier = Modifier.fillMaxWidth().padding(10.dp))
+            }.use { app ->
+                app.settle()
+                // The diagram canvas is the largest leaf that is not text.
+                val canvas =
+                    collectLNodes(app.root) { it.childCount == 0 && it !is TextNode }
+                        .maxBy { it.measuredWidth.toLong() * it.measuredHeight }
+                val pos = IntArray(2)
+                canvas.positionInRoot(pos)
+                val cardLeft = 20
+                val cardRight = app.root.measuredWidth - 20
+                return Triple(pos[0] - cardLeft, cardRight - (pos[0] + canvas.measuredWidth), canvas.measuredWidth)
+            }
+        }
+
+        val pie = "```mermaid\npie title Pets\n  \"Dogs\" : 3\n  \"Cats\" : 2\n```"
+        for (rtl in listOf(false, true)) {
+            val (startGap, endGap, _) = canvasIn(pie, rtl)
+            assertTrue(startGap > 40, "The pie must not hug the card's start edge (rtl=$rtl), gap was $startGap")
+            assertTrue(
+                kotlin.math.abs(startGap - endGap) <= 2,
+                "A narrow diagram is centered (rtl=$rtl): start gap $startGap, end gap $endGap",
+            )
+        }
+
+        val chain = (1..12).joinToString(" --> ") { "N$it[Step number $it]" }
+        val (_, _, wideWidth) = canvasIn("```mermaid\nflowchart LR\n  $chain\n```", rtl = false)
+        assertTrue(wideWidth > 760, "A diagram wider than its card keeps its width and scrolls, got $wideWidth")
+    }
+
+    @Test
     fun codeBlockAndMermaidCopyFeedbackResetsAndCancelsOnUnmount() {
         var mounted by signal(true)
         val md =

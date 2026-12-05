@@ -54,12 +54,14 @@ import crow.ui.border
 import crow.ui.clickable
 import crow.ui.clip
 import crow.ui.copyToClipboard
+import crow.ui.displayDensity
 import crow.ui.dp
 import crow.ui.drawBehind
 import crow.ui.fillMaxWidth
 import crow.ui.height
 import crow.ui.heightIn
 import crow.ui.layoutDirection
+import crow.ui.onSizeChanged
 import crow.ui.padding
 import crow.ui.semantics
 import crow.ui.verticalScroll
@@ -1365,7 +1367,12 @@ private fun TableBlockView(
     @Once selectable: Boolean,
     isRtl: Boolean,
 ) {
-    val colWidths by { computeTableColumnWidths(table) }
+    val density = displayDensity()
+    // Measured card width: a table narrower than its card stretches to fill it, a wider one scrolls.
+    var availableWidthPx by signal(0)
+    val colWidths by {
+        fitTableColumnWidths(computeTableColumnWidths(table), availableWidthPx / density)
+    }
     val totalWidthDp by { colWidths.sum().coerceAtLeast(76f).dp }
     val shape = RoundedCornerShape(style.cornerRadius)
     val hScroll = ScrollState()
@@ -1377,6 +1384,7 @@ private fun TableBlockView(
     Column(
         modifier =
             Modifier.fillMaxWidth()
+                .onSizeChanged { w, _ -> availableWidthPx = w }
                 .clip(shape)
                 .border(1.dp, style.tableBorderColor, shape)
                 .semantics {
@@ -1557,6 +1565,17 @@ private fun TableCellView(
             },
         )
     }
+}
+
+/**
+ * Widens [natural] column widths (dp) proportionally so they fill [availableDp] when the table is
+ * narrower than its container; a table already as wide or wider keeps its widths and scrolls.
+ */
+internal fun fitTableColumnWidths(natural: List<Float>, availableDp: Float): List<Float> {
+    val sum = natural.sum()
+    if (natural.isEmpty() || sum <= 0f || availableDp <= sum) return natural
+    val scale = availableDp / sum
+    return natural.map { it * scale }
 }
 
 private fun computeTableColumnWidths(table: MarkdownBlock.Table): List<Float> {
