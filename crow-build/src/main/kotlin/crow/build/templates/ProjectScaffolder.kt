@@ -77,11 +77,14 @@ internal object ProjectScaffolder {
     private val KOTLIN_TEST_VERSION: String = CrowToolchainConfig().kotlinVersion
 
     /**
-     * Where pre-release (`X.Y.Z-rc.N`) Crow libraries are published. Only stable releases go to
-     * Maven Central (its monthly limits count every release), so a project made by an rc CLI must
-     * list this repository to resolve its own Crow version.
+     * Primary Maven repository for all Crow libraries and Gradle plugins (stable releases and
+     * release candidates alike). Included by default in [RepositorySpec.DEFAULTS] for `crow-build`
+     * and generated in `settings.gradle.kts` for `crow new --gradle`.
      */
-    internal const val PRE_RELEASE_REPOSITORY: String = "https://maven.crow.build"
+    internal const val CROW_MAVEN_REPOSITORY: String = "https://maven.crow.build"
+
+    /** Compatibility alias for [CROW_MAVEN_REPOSITORY]. */
+    internal const val PRE_RELEASE_REPOSITORY: String = CROW_MAVEN_REPOSITORY
 
     /**
      * A version with a pre-release suffix (`0.1.0-rc.1`, `0.1.0-dryrun.2`), not a stable `X.Y.Z`.
@@ -301,14 +304,6 @@ internal object ProjectScaffolder {
         appendLine("""  // Crow toolchain & BOM alignment""")
         appendLine("""  "crow": "$crowVersion",""")
         appendLine("""  "targets": ["android"],""")
-        if (isPreRelease(crowVersion)) {
-            appendLine(
-                """  // Pre-release Crow libraries come from Crow's own repository; stable ones from Maven Central."""
-            )
-            appendLine(
-                """  "repositories": ["$PRE_RELEASE_REPOSITORY", "mavenCentral", "google"],"""
-            )
-        }
         appendLine()
         appendLine("""  "android": {""")
         appendLine("""    "applicationId": "$packageName",""")
@@ -365,12 +360,6 @@ internal object ProjectScaffolder {
         appendLine("""package = "$packageName"""")
         appendLine("""crow = "$crowVersion"""")
         appendLine("""targets = ["android"]""")
-        if (isPreRelease(crowVersion)) {
-            appendLine(
-                "# Pre-release Crow libraries come from Crow's own repository; stable ones from Maven Central."
-            )
-            appendLine("""repositories = ["$PRE_RELEASE_REPOSITORY", "mavenCentral", "google"]""")
-        }
         appendLine()
         appendLine("[android]")
         appendLine("""applicationId = "$packageName"""")
@@ -851,19 +840,14 @@ internal object ProjectScaffolder {
         }
 
     /**
-     * Gradle settings pointing at Google Maven, Maven Central, and Gradle Plugin Portal (plus
-     * `https://maven.crow.build` first for pre-release Crow versions).
+     * Gradle settings pointing at `https://maven.crow.build` (Crow's primary repository for both
+     * stable releases and pre-releases), Google Maven, Maven Central, and Gradle Plugin Portal.
      */
     private fun renderSettingsGradleKts(name: String, crowVersion: String): String = buildString {
-        val preRelease = isPreRelease(crowVersion)
         appendLine("pluginManagement {")
         appendLine("    repositories {")
-        if (preRelease) {
-            appendLine(
-                "        // Pre-release Crow plugins and libraries come from Crow's own repository."
-            )
-            appendLine("""        maven("$PRE_RELEASE_REPOSITORY")""")
-        }
+        appendLine("        // Crow plugins and libraries (all releases and pre-releases).")
+        appendLine("""        maven("$CROW_MAVEN_REPOSITORY")""")
         appendLine("        google()")
         appendLine("        mavenCentral()")
         appendLine("        gradlePluginPortal()")
@@ -873,9 +857,7 @@ internal object ProjectScaffolder {
         appendLine("dependencyResolutionManagement {")
         appendLine("    repositoriesMode = RepositoriesMode.FAIL_ON_PROJECT_REPOS")
         appendLine("    repositories {")
-        if (preRelease) {
-            appendLine("""        maven("$PRE_RELEASE_REPOSITORY")""")
-        }
+        appendLine("""        maven("$CROW_MAVEN_REPOSITORY")""")
         appendLine("        google()")
         appendLine("        mavenCentral()")
         appendLine("    }")

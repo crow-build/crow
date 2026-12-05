@@ -1481,7 +1481,7 @@ public class MavenResolver(
      * - For `androidx.*` and `com.android.*`, tries Google Maven before Maven Central (Maven
      *   Central does not host AndroidX/Android tools).
      * - For non-`build.crow` groups, tries Maven Central / Google Maven before `maven.crow.build`
-     *   (which only hosts Crow pre-releases).
+     *   (which only hosts `build.crow.*` artifacts).
      */
     internal fun orderRepositoriesForGroup(
         repositories: List<RepositorySpec>,
@@ -2378,7 +2378,7 @@ public class MavenResolver(
 
         private const val DEFAULT_RACY_CLEAN_WINDOW_MS: Long = 2_000L
 
-        private const val CROW_MAVEN_URL: String = "https://maven.crow.build"
+        private val CROW_MAVEN_URL: String = RepositorySpec.CROW_MAVEN.url
 
         /** Wait briefly before streaming intermediate resolution lines so warm runs stay quiet. */
         private const val PROGRESS_INITIAL_DELAY_MS: Long = 100L

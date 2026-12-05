@@ -14,6 +14,10 @@ on:
         description: 'Resume steps 8-9 (undraft + site + smoke) for an already-published tag — dispatch from that tag ref (--ref vX.Y.Z or vX.Y.Z-rc.N)'
         type: string
         default: ''
+      publish-central:
+        description: 'Opt-in: mirror a stable tag (vX.Y.Z) to Maven Central Portal (monthly milestone releases only; default publishes to maven.crow.build)'
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -33,6 +37,7 @@ jobs:
       base_version: ${{ steps.resolve.outputs.base_version }}
       tag: ${{ steps.resolve.outputs.tag }}
       resume_channel: ${{ steps.resolve.outputs.resume_channel }}
+      publish_central: ${{ steps.resolve.outputs.publish_central }}
     steps:
       - name: Checkout
         uses: actions/checkout@v5
@@ -57,10 +62,12 @@ jobs:
 
           DRY_RUN="${{ inputs.dry-run }}"
           RESUME="${{ inputs.resume }}"
+          PUBLISH_CENTRAL="${{ inputs.publish-central }}"
           CHANNEL=""
           VERSION=""
           TAG=""
           RESUME_CHANNEL=""
+          USE_CENTRAL="false"
 
           if [[ "${{ github.event_name }}" == "workflow_dispatch" ]]; then
             if [[ -n "$DRY_RUN" && -n "$RESUME" ]]; then
@@ -74,6 +81,7 @@ jobs:
               fi
               CHANNEL="dry-run"
               TAG="v${VERSION}"
+              USE_CENTRAL="$PUBLISH_CENTRAL"
             elif [[ -n "$RESUME" ]]; then
               TAG="$RESUME"
               VERSION="${TAG#v}"
@@ -86,8 +94,18 @@ jobs:
                 exit 1
               fi
               CHANNEL="resume"
+              USE_CENTRAL="$PUBLISH_CENTRAL"
+            elif [[ "$PUBLISH_CENTRAL" == "true" ]]; then
+              TAG="$GITHUB_REF_NAME"
+              VERSION="${TAG#v}"
+              if [[ ! "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+                echo "error: publish-central=true must be dispatched from a stable tag ref (--ref vX.Y.Z, got '$TAG')" >&2
+                exit 1
+              fi
+              CHANNEL="stable"
+              USE_CENTRAL="true"
             else
-              echo "error: workflow_dispatch requires either 'dry-run' or 'resume'" >&2
+              echo "error: workflow_dispatch requires 'dry-run', 'resume', or 'publish-central=true' (on a stable tag ref)" >&2
               exit 1
             fi
           else
@@ -134,6 +152,7 @@ jobs:
             echo "base_version=$BASE_VER"
             echo "tag=$TAG"
             echo "resume_channel=$RESUME_CHANNEL"
+            echo "publish_central=$USE_CENTRAL"
           } >> "$GITHUB_OUTPUT"
 
       - name: Check public repository tree hygiene
@@ -385,7 +404,7 @@ jobs:
           path: build/central-portal/crow-*-central-bundle.zip
           if-no-files-found: error
 
-      - name: Upload signed Maven repository (rc goes to maven.crow.build)
+      - name: Upload signed Maven repository (published to maven.crow.build)
         uses: actions/upload-artifact@v6
         with:
           name: maven-repo
@@ -393,7 +412,7 @@ jobs:
           if-no-files-found: error
 
   upload-and-draft:
-    name: Upload USER_MANAGED to Central & create draft GitHub Release
+    name: Create draft GitHub Release (& optional Central Portal upload)
     needs: [verify, build-cli, build-bundle]
     if: needs.verify.outputs.channel != 'resume'
     runs-on: ubuntu-latest
@@ -460,8 +479,10 @@ jobs:
 
       - name: Upload bundle to Central Portal (USER_MANAGED -> VALIDATED)
         id: upload
-        # rcs don't go to Maven Central (its monthly limits); they go to maven.crow.build after the stranger test.
-        if: needs.verify.outputs.channel != 'rc'
+        # Default releases (rc and stable) publish to maven.crow.build (Cloudflare R2).
+        # Maven Central Portal is opt-in (publish-central=true) for monthly milestone releases
+        # so Crow stays within Sonatype's 1,000 files/month free tier.
+        if: needs.verify.outputs.publish_central == 'true'
         env:
           MAVEN_CENTRAL_USERNAME: ${{ secrets.MAVEN_CENTRAL_USERNAME }}
           MAVEN_CENTRAL_PASSWORD: ${{ secrets.MAVEN_CENTRAL_PASSWORD }}
@@ -514,6 +535,10 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
+          if gh release view "${{ needs.verify.outputs.tag }}" >/dev/null 2>&1; then
+            echo "GitHub Release ${{ needs.verify.outputs.tag }} already exists; skipping draft creation."
+            exit 0
+          fi
           PRERELEASE_FLAG=""
           if [[ "${{ needs.verify.outputs.channel }}" != "stable" ]]; then
             PRERELEASE_FLAG="--prerelease"
@@ -526,7 +551,7 @@ jobs:
             --notes-file release-notes.md
 
   stranger-test:
-    name: Stranger test against VALIDATED Central (${{ matrix.os }})
+    name: Stranger test against built Maven repo / Central (${{ matrix.os }})
     needs: [verify, upload-and-draft]
     if: needs.verify.outputs.channel != 'resume'
     runs-on: ${{ matrix.os }}
@@ -581,15 +606,15 @@ jobs:
           name: release-assets
           path: dist
 
-      - name: Download signed Maven repository (rc)
-        if: needs.verify.outputs.channel == 'rc'
+      - name: Download signed Maven repository (maven.crow.build path)
+        if: needs.verify.outputs.publish_central != 'true'
         uses: actions/download-artifact@v7
         with:
           name: maven-repo
           path: maven-repo
 
-      - name: Run stranger test against draft CLI + built Maven repository (rc)
-        if: needs.verify.outputs.channel == 'rc'
+      - name: Run stranger test against draft CLI + built Maven repository
+        if: needs.verify.outputs.publish_central != 'true'
         run: |
           ./scripts/stranger-test.sh \
             --version "${{ needs.verify.outputs.version }}" \
@@ -597,7 +622,7 @@ jobs:
             --maven-repo-dir "$PWD/maven-repo"
 
       - name: Run stranger test against draft CLI + VALIDATED Central deployment
-        if: needs.verify.outputs.channel != 'rc'
+        if: needs.verify.outputs.publish_central == 'true'
         env:
           MAVEN_CENTRAL_USERNAME: ${{ secrets.MAVEN_CENTRAL_USERNAME }}
           MAVEN_CENTRAL_PASSWORD: ${{ secrets.MAVEN_CENTRAL_PASSWORD }}
@@ -783,7 +808,7 @@ jobs:
           npx wrangler deploy -c wrangler.jsonc --env rc
 
   publish-stable:
-    name: Publish Stable to Central, undraft latest release, deploy crow.build
+    name: Publish Stable to maven.crow.build (+ optional Central), undraft latest release, deploy crow.build
     needs: [verify, upload-and-draft, stranger-test]
     if: needs.verify.outputs.channel == 'stable'
     runs-on: ubuntu-latest
@@ -817,7 +842,42 @@ jobs:
           grep -qxF 'org.gradle.java.installations.fromEnv=JAVA_HOME_17_X64,JAVA_HOME_21_X64' "$HOME/.gradle/gradle.properties" 2>/dev/null \
             || echo 'org.gradle.java.installations.fromEnv=JAVA_HOME_17_X64,JAVA_HOME_21_X64' >> "$HOME/.gradle/gradle.properties"
 
-      - name: Publish stable deployment and wait for repo1.maven.org (45 min cap)
+      - name: Download signed Maven repository
+        uses: actions/download-artifact@v7
+        with:
+          name: maven-repo
+          path: maven-repo
+
+      - name: Upload Stable to maven.crow.build (never overwriting a published version)
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          AWS_DEFAULT_REGION: auto
+          R2_ENDPOINT: https://${{ secrets.CLOUDFLARE_ACCOUNT_ID }}.r2.cloudflarestorage.com
+          VERSION: ${{ needs.verify.outputs.version }}
+          PUBLISH_CENTRAL: ${{ needs.verify.outputs.publish_central }}
+        run: |
+          BOM="https://maven.crow.build/build/crow/crow-bom/${VERSION}/crow-bom-${VERSION}.pom"
+          CODE="$(curl -s -o /dev/null -w '%{http_code}' "$BOM")"
+          if [[ "$CODE" == "200" && "$PUBLISH_CENTRAL" == "true" ]]; then
+            echo "$VERSION is already live on maven.crow.build; skipping R2 upload and mirroring to Maven Central."
+            exit 0
+          fi
+          if [[ "$CODE" != "404" ]]; then
+            echo "error: $VERSION is already on maven.crow.build (HTTP $CODE); published versions are never replaced" >&2
+            exit 1
+          fi
+          aws s3 cp maven-repo/ s3://crow-maven/ --recursive --endpoint-url "$R2_ENDPOINT" \
+            --exclude "*maven-metadata.xml*" --only-show-errors
+          for pom in "$BOM" \
+            "https://maven.crow.build/build/crow/app/build.crow.app.gradle.plugin/${VERSION}/build.crow.app.gradle.plugin-${VERSION}.pom" \
+            "https://maven.crow.build/build/crow/crow-ui/${VERSION}/crow-ui-${VERSION}.pom"; do
+            curl -fsS -o /dev/null "$pom"
+          done
+          echo "Published $VERSION to https://maven.crow.build"
+
+      - name: Publish opt-in milestone deployment to Maven Central (45 min cap)
+        if: needs.verify.outputs.publish_central == 'true'
         env:
           MAVEN_CENTRAL_USERNAME: ${{ secrets.MAVEN_CENTRAL_USERNAME }}
           MAVEN_CENTRAL_PASSWORD: ${{ secrets.MAVEN_CENTRAL_PASSWORD }}
@@ -891,8 +951,14 @@ jobs:
           grep -qxF 'org.gradle.java.installations.fromEnv=JAVA_HOME_17_X64,JAVA_HOME_21_X64' "$HOME/.gradle/gradle.properties" 2>/dev/null \
             || echo 'org.gradle.java.installations.fromEnv=JAVA_HOME_17_X64,JAVA_HOME_21_X64' >> "$HOME/.gradle/gradle.properties"
 
-      - name: Confirm every artifact is live on repo1.maven.org (45 min cap)
-        if: needs.verify.outputs.resume_channel == 'stable'
+      - name: Confirm artifacts are live on maven.crow.build
+        run: |
+          VERSION="${{ needs.verify.outputs.version }}"
+          curl -fsS -o /dev/null "https://maven.crow.build/build/crow/crow-bom/${VERSION}/crow-bom-${VERSION}.pom"
+          curl -fsS -o /dev/null "https://maven.crow.build/build/crow/crow-ui/${VERSION}/crow-ui-${VERSION}.pom"
+
+      - name: Confirm every artifact is live on repo1.maven.org (opt-in Central mirror)
+        if: needs.verify.outputs.resume_channel == 'stable' && needs.verify.outputs.publish_central == 'true'
         run: gradle awaitRepo1Artifacts -Pcrow.version="${{ needs.verify.outputs.version }}"
 
       - name: Undraft GitHub Release
@@ -933,7 +999,7 @@ jobs:
           fi
 
   post-release-smoke:
-    name: Post-release public smoke (crow.build/install.sh + Maven Central)
+    name: Post-release public smoke (crow.build/install.sh + maven.crow.build)
     needs: [verify, publish-rc, publish-stable, resume-release]
     if: >-
       always() && (

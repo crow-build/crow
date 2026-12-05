@@ -96,18 +96,19 @@ class ProjectVersionTest {
     }
 
     @Test
-    fun aPreReleaseAddsCrowsRepositoryOnce() {
+    fun defaultRepositoriesAutomaticallyIncludeCrowMavenOnUpgrade() {
         val (text, changes) =
             ProjectVersion.align(jsonc, ManifestFormat.Jsonc, "0.2.0-rc.1", "2.5.0")
-        assertTrue(
-            "\"crow\": \"0.2.0-rc.1\", // pinned by crow new\n  \"repositories\": [\"$repo\", \"mavenCentral\", \"google\"],\n  \"targets\"" in
-                text,
-            text,
+        assertEquals(
+            listOf(
+                "crow",
+                "org.jetbrains.kotlin:kotlin-test-junit",
+                "org.jetbrains.kotlin:kotlin-test-common",
+            ),
+            changes.map { it.key },
         )
-        assertEquals(ManifestVersionChange("repositories", "", repo), changes.last())
         val manifest = ManifestLoader.parseString(text, ManifestFormat.Jsonc, "crow.jsonc")
         assertEquals(repo, manifest.repositories.first().url)
-        // Already there (an rc project moving to the next rc): only the version changes.
         val (again, againChanges) =
             ProjectVersion.align(text, ManifestFormat.Jsonc, "0.2.0-rc.2", "2.5.0")
         assertEquals(text.replace("0.2.0-rc.1", "0.2.0-rc.2"), again)
@@ -115,13 +116,14 @@ class ProjectVersionTest {
     }
 
     @Test
-    fun aPreReleaseJoinsAnExistingRepositoryList() {
+    fun explicitRepositoryListGetsCrowMavenPrependedOnUpgrade() {
         val src = """{ "name": "a", "package": "a.b", "crow": "0.1.0", "repositories": ["mavenCentral"] }"""
-        val (text, _) = ProjectVersion.align(src, ManifestFormat.Jsonc, "0.2.0-rc.1", "2.5.0")
+        val (text, changes) = ProjectVersion.align(src, ManifestFormat.Jsonc, "0.2.0", "2.5.0")
         assertEquals(
-            """{ "name": "a", "package": "a.b", "crow": "0.2.0-rc.1", "repositories": ["$repo", "mavenCentral"] }""",
+            """{ "name": "a", "package": "a.b", "crow": "0.2.0", "repositories": ["$repo", "mavenCentral"] }""",
             text,
         )
+        assertEquals(listOf("crow", "repositories"), changes.map { it.key })
     }
 
     @Test
@@ -132,13 +134,12 @@ class ProjectVersionTest {
                 "crow",
                 "org.jetbrains.kotlin:kotlin-test-junit",
                 "org.jetbrains.kotlin:kotlin-test-common",
-                "repositories",
             ),
             changes.map { it.key },
         )
         val expected =
             toml
-                .replace("crow = \"0.1.0\"", "crow = \"0.2.0-rc.1\"\nrepositories = [\"$repo\", \"mavenCentral\", \"google\"]")
+                .replace("crow = \"0.1.0\"", "crow = \"0.2.0-rc.1\"")
                 .replace("kotlin-test-junit\" = \"2.4.21\"", "kotlin-test-junit\" = \"2.5.0\"")
                 .replace("{ version = \"2.4.21\" }", "{ version = \"2.5.0\" }")
         assertEquals(expected, text)
@@ -226,11 +227,11 @@ class ProjectVersionTest {
                     )
                 }
 
-            // 1. Upgrading to an RC updates crow.jsonc, build.gradle.kts, and adds maven.crow.build to settings.gradle.kts.
-            val rcStatus = ProjectVersion.status(dir, toolchainVersion = "0.2.0-rc.1", kotlinVersion = "2.5.0")
+            // 1. Upgrading to a stable release updates crow.jsonc, build.gradle.kts, and adds maven.crow.build to settings.gradle.kts.
+            val rcStatus = ProjectVersion.status(dir, toolchainVersion = "0.2.0", kotlinVersion = "2.5.0")
             assertEquals(ProjectVersion.Relation.Older, rcStatus.relation)
             assertTrue(
-                rcStatus.changes.any { it.key == "build.gradle.kts (build.crow.app)" && it.from == "0.1.0" && it.to == "0.2.0-rc.1" },
+                rcStatus.changes.any { it.key == "build.gradle.kts (build.crow.app)" && it.from == "0.1.0" && it.to == "0.2.0" },
                 rcStatus.changes.toString(),
             )
             assertTrue(
@@ -238,13 +239,13 @@ class ProjectVersionTest {
                 rcStatus.changes.toString(),
             )
 
-            val updated = ProjectVersion.update(dir, toolchainVersion = "0.2.0-rc.1", kotlinVersion = "2.5.0")
+            val updated = ProjectVersion.update(dir, toolchainVersion = "0.2.0", kotlinVersion = "2.5.0")
             assertEquals(rcStatus.changes, updated.changes)
 
             val buildAfterRc = buildGradle.readText()
             assertTrue("""// id("build.crow.app") version "0.0.1"""" in buildAfterRc, "Comment must stay intact:\n$buildAfterRc")
             assertTrue("""id("com.android.application") version "9.5.3"""" in buildAfterRc, buildAfterRc)
-            assertTrue("""id("build.crow.app") version "0.2.0-rc.1"""" in buildAfterRc, buildAfterRc)
+            assertTrue("""id("build.crow.app") version "0.2.0"""" in buildAfterRc, buildAfterRc)
 
             val settingsAfterRc = settingsGradle.readText()
             assertEquals(
@@ -253,13 +254,13 @@ class ProjectVersionTest {
                 settingsAfterRc,
             )
 
-            // 2. Upgrading to a newer RC bumps build.gradle.kts without duplicating maven.crow.build in settings.gradle.kts.
-            val rc2 = ProjectVersion.update(dir, toolchainVersion = "0.2.0-rc.2", kotlinVersion = "2.5.0")
+            // 2. Upgrading further bumps build.gradle.kts without duplicating maven.crow.build in settings.gradle.kts.
+            val rc2 = ProjectVersion.update(dir, toolchainVersion = "0.2.1", kotlinVersion = "2.5.0")
             assertTrue(
                 rc2.changes.none { it.key == "settings.gradle.kts (repositories)" },
                 "Must not duplicate maven.crow.build:\n${rc2.changes}",
             )
-            assertTrue("""id("build.crow.app") version "0.2.0-rc.2"""" in buildGradle.readText())
+            assertTrue("""id("build.crow.app") version "0.2.1"""" in buildGradle.readText())
             assertEquals(
                 2,
                 Regex("""maven\("https://maven\.crow\.build"\)""").findAll(settingsGradle.readText()).count(),
@@ -268,7 +269,7 @@ class ProjectVersionTest {
             // 3. Never downgrades build.gradle.kts when toolchain is older.
             val downgrade = ProjectVersion.update(dir, toolchainVersion = "0.1.1", kotlinVersion = "2.5.0")
             assertEquals(ProjectVersion.Relation.Newer, downgrade.relation)
-            assertTrue("""id("build.crow.app") version "0.2.0-rc.2"""" in buildGradle.readText())
+            assertTrue("""id("build.crow.app") version "0.2.1"""" in buildGradle.readText())
         } finally {
             dir.deleteRecursively()
         }

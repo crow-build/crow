@@ -617,10 +617,20 @@ class ManifestParserAndValidatorTest {
                 ManifestFormat.Jsonc,
             )
         assertEquals(
-            listOf(RepositorySpec.MAVEN_CENTRAL, RepositorySpec.GOOGLE),
+            listOf(RepositorySpec.CROW_MAVEN, RepositorySpec.MAVEN_CENTRAL, RepositorySpec.GOOGLE),
             manifest.repositories,
         )
         assertTrue(manifest.repositories.none { it == RepositorySpec.MAVEN_LOCAL })
+
+        val explicitShorthand =
+            ManifestLoader.parseString(
+                """{"name": "hello", "package": "com.example.hello", "repositories": ["crow", "mavenCentral"]}""",
+                ManifestFormat.Jsonc,
+            )
+        assertEquals(
+            listOf(RepositorySpec.CROW_MAVEN, RepositorySpec.MAVEN_CENTRAL),
+            explicitShorthand.repositories,
+        )
     }
 
     @Test

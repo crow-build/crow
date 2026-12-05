@@ -5,12 +5,13 @@
 #   2. Pre-publish Central deployment (--version <ver> --cli-dist-dir <dir> --central-deployment-url <url>):
 #      installs CLI from <dir>, proxies Central's authenticated VALIDATED deployment URL over a
 #      localhost HTTP proxy adding `Authorization: Bearer base64(user:pass)`, and runs crow + Gradle.
-#   2b. Pre-publish rc (--version <ver> --cli-dist-dir <dir> --maven-repo-dir <dir>): same, but
-#      libraries come from the built Maven repository directory that will be uploaded to
-#      maven.crow.build (rcs don't go to Maven Central).
+#   2b. Pre-publish maven-repo (--version <ver> --cli-dist-dir <dir> --maven-repo-dir <dir>): same,
+#      but libraries come from the built Maven repository directory that will be uploaded to
+#      maven.crow.build (default path for both RC and stable releases).
 #   3. Post-release public smoke (--public --version <ver>):
 #      installs from https://crow.build/install.sh (default latest for stable; CROW_VERSION for rc)
-#      and resolves exclusively from public Maven Central + Google Maven (unmodified crow.jsonc).
+#      and resolves exclusively from public https://maven.crow.build + Maven Central + Google Maven
+#      (unmodified crow.jsonc).
 
 set -euo pipefail
 
@@ -100,7 +101,8 @@ trap cleanup EXIT INT TERM
 
 EXTRA_MAVEN_URI=""
 ALLOW_INSECURE_GRADLE=0
-# Gradle needs Crow's own repository for a pre-release; crow new already writes it into crow.jsonc.
+# Gradle resolves Crow plugins/libraries from https://maven.crow.build in public mode (which
+# `crow new --gradle` writes automatically; here we test a plain `crow new` project + Gradle).
 GRADLE_EXTRA_URI=""
 
 if [[ "$PUBLIC_MODE" -eq 1 ]]; then
@@ -326,12 +328,8 @@ fi
 GRADLE_DIR="$WORK_DIR/projects/hello-gradle"
 cp -R "$HELLO_DIR" "$GRADLE_DIR"
 
-if [[ "$PUBLIC_MODE" -eq 1 && "$VERSION" == *-* ]]; then
+if [[ "$PUBLIC_MODE" -eq 1 ]]; then
     GRADLE_EXTRA_URI="https://maven.crow.build"
-    if ! grep -q '"https://maven.crow.build"' "$HELLO_DIR/crow.jsonc"; then
-        echo "error: crow new from a pre-release CLI must add https://maven.crow.build to crow.jsonc" >&2
-        exit 1
-    fi
 fi
 
 if [[ -n "$EXTRA_MAVEN_URI" ]]; then

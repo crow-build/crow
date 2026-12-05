@@ -175,14 +175,20 @@ public data class RepositorySpec(
     public val url: String,
 ) {
     public companion object {
+        public val CROW_MAVEN: RepositorySpec =
+            RepositorySpec("crow", "https://maven.crow.build")
         public val MAVEN_CENTRAL: RepositorySpec =
             RepositorySpec("mavenCentral", "https://repo1.maven.org/maven2")
         public val GOOGLE: RepositorySpec =
             RepositorySpec("google", "https://dl.google.com/dl/android/maven2")
         public val MAVEN_LOCAL: RepositorySpec = RepositorySpec("mavenLocal", "mavenLocal")
 
-        /** Default ordered repository list for Crow projects (Maven Central, then Google Maven). */
-        public val DEFAULTS: List<RepositorySpec> = listOf(MAVEN_CENTRAL, GOOGLE)
+        /**
+         * Default ordered repository list for Crow projects: Crow's primary repository
+         * (`https://maven.crow.build`, hosting all Crow releases and RCs), Maven Central, and
+         * Google Maven.
+         */
+        public val DEFAULTS: List<RepositorySpec> = listOf(CROW_MAVEN, MAVEN_CENTRAL, GOOGLE)
     }
 }
 
@@ -1732,6 +1738,9 @@ public object ManifestLoader {
 
     private fun repoFromToken(raw: String): RepositorySpec =
         when (raw.trim().lowercase()) {
+            "crow",
+            "crowmaven",
+            "crow-maven" -> RepositorySpec.CROW_MAVEN
             "mavencentral",
             "maven-central",
             "central" -> RepositorySpec.MAVEN_CENTRAL

@@ -218,36 +218,18 @@ internal object ProjectVersion {
             inner(span)?.get("version")?.let { setString(it, coordinate, kotlin) }
         }
 
-        val repo = ProjectScaffolder.PRE_RELEASE_REPOSITORY
-        if (ProjectScaffolder.isPreRelease(crow) && !src.contains("\"$repo\"")) {
-            val repos = root["repositories"]
-            if (repos != null && src[repos.start] == '[') {
-                val first = skipWhitespaceAndComments(src, repos.start + 1, repos.end - 1)
-                val separator = if (first >= repos.end - 1) "" else ", "
-                edits += Edit(repos.start + 1, repos.start + 1, quoteJson(repo) + separator)
-            } else if (repos == null) {
-                // Crow's default list is Maven Central then Google; the pre-release repository goes
-                // first, as `crow new` writes it for a pre-release.
-                val line =
-                    "\n  \"repositories\": [${quoteJson(repo)}, \"mavenCentral\", \"google\"],"
-                val crowSpan = root["crow"]
-                val afterCrow =
-                    crowSpan?.let { skipWhitespaceAndComments(src, it.end, rootClose) }
-                if (afterCrow != null && afterCrow < rootClose && src[afterCrow] == ',') {
-                    // After the whole `"crow"` line, so a trailing comment stays with it.
-                    val newline = src.indexOf('\n', afterCrow).takeIf { it in 0 until rootClose }
-                    val rest = newline?.let { src.substring(afterCrow + 1, it).trim() }
-                    val at =
-                        if (rest != null && (rest.isEmpty() || rest.startsWith("//"))) newline
-                        else afterCrow + 1
-                    edits += Edit(at, at, line)
-                } else {
-                    edits += Edit(rootOpen + 1, rootOpen + 1, line)
-                }
-            }
-            if (repos == null || src[repos.start] == '[') {
-                changes += ManifestVersionChange("repositories", "", repo)
-            }
+        val repo = ProjectScaffolder.CROW_MAVEN_REPOSITORY
+        val repos = root["repositories"]
+        if (
+            repos != null &&
+                src[repos.start] == '[' &&
+                !src.substring(repos.start, repos.end).contains("\"$repo\"") &&
+                !src.substring(repos.start, repos.end).contains("\"crow\"")
+        ) {
+            val first = skipWhitespaceAndComments(src, repos.start + 1, repos.end - 1)
+            val separator = if (first >= repos.end - 1) "" else ", "
+            edits += Edit(repos.start + 1, repos.start + 1, quoteJson(repo) + separator)
+            changes += ManifestVersionChange("repositories", "", repo)
         }
         return applyEdits(src, edits) to changes
     }
@@ -319,22 +301,21 @@ internal object ProjectVersion {
         }
 
         // `repositories = [...]` arrays in TOML use JSON string syntax in Crow's manifests.
-        val repo = ProjectScaffolder.PRE_RELEASE_REPOSITORY
-        if (ProjectScaffolder.isPreRelease(crow) && !src.contains("\"$repo\"")) {
-            val reposLine = rootReposLine
-            if (reposLine != null) {
-                val bracket = reposLine.second.indexOf('[')
-                if (bracket >= 0) {
-                    val rest = reposLine.second.substring(bracket + 1).trimStart()
-                    val separator = if (rest.startsWith("]")) "" else ", "
-                    val at = reposLine.first + bracket + 1
-                    edits += Edit(at, at, quoteJson(repo) + separator)
-                    changes += ManifestVersionChange("repositories", "", repo)
-                }
-            } else {
-                val at = rootCrowLineEnd ?: 0
-                val text = "repositories = [${quoteJson(repo)}, \"mavenCentral\", \"google\"]"
-                edits += if (rootCrowLineEnd != null) Edit(at, at, "\n$text") else Edit(0, 0, "$text\n")
+        // Only modify when an explicit `repositories` override exists without maven.crow.build;
+        // manifests omitting `repositories` automatically inherit RepositorySpec.DEFAULTS.
+        val repo = ProjectScaffolder.CROW_MAVEN_REPOSITORY
+        val reposLine = rootReposLine
+        if (
+            reposLine != null &&
+                !reposLine.second.contains("\"$repo\"") &&
+                !reposLine.second.contains("\"crow\"")
+        ) {
+            val bracket = reposLine.second.indexOf('[')
+            if (bracket >= 0) {
+                val rest = reposLine.second.substring(bracket + 1).trimStart()
+                val separator = if (rest.startsWith("]")) "" else ", "
+                val at = reposLine.first + bracket + 1
+                edits += Edit(at, at, quoteJson(repo) + separator)
                 changes += ManifestVersionChange("repositories", "", repo)
             }
         }
@@ -385,18 +366,15 @@ internal object ProjectVersion {
     }
 
     /**
-     * For a pre-release [crow], adds `maven("https://maven.crow.build")` to `pluginManagement` and
+     * Ensures `maven("https://maven.crow.build")` is present in `pluginManagement` and
      * `dependencyResolutionManagement` `repositories { ... }` blocks in `settings.gradle.kts` when
-     * not already present.
+     * upgrading to any Crow version (stable or pre-release).
      */
     internal fun alignGradleSettings(
         src: String,
-        crow: String,
+        @Suppress("UNUSED_PARAMETER") crow: String,
     ): Pair<String, List<ManifestVersionChange>> {
-        val repo = ProjectScaffolder.PRE_RELEASE_REPOSITORY
-        if (!ProjectScaffolder.isPreRelease(crow)) {
-            return src to emptyList()
-        }
+        val repo = ProjectScaffolder.CROW_MAVEN_REPOSITORY
         val edits = mutableListOf<Edit>()
         for (sectionName in listOf("pluginManagement", "dependencyResolutionManagement")) {
             val sectionRegex = Regex("""\b$sectionName\s*\{""")
