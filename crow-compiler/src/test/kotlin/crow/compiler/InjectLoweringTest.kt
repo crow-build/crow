@@ -966,6 +966,414 @@ class InjectLoweringTest {
         assertEquals(listOf(true, true, 7, true), out)
     }
 
+    // SCREEN-SCOPE §2: under InjectHost, every plain NavHost screen gets its own Screen graph, kept
+    // with its entry like an injected screen's, below ScopeHost and Overrides; a holder whose route
+    // doesn't match the screen fails with a message naming both.
+    @Test
+    fun navHostScreensUnderInjectHostGetEntryScopedScreenGraphs() {
+        val result =
+            TestCompiler.compile(
+                    "inject-navhost-screens",
+                    mapOf(
+                        "App.kt" to
+                            """
+                            package test.navscreen
+                            import crow.inject.*
+                            import crow.runtime.*
+                            import crow.signals.*
+
+                            val log = ArrayList<String>()
+                            var nextModel = 1
+
+                            data object Home
+                            data class Details(val id: Int)
+
+                            @Provides fun label(): String = "real"
+                            @Inject @Scoped(App::class) class Repo
+                            @Inject @Scoped(Screen::class)
+                            class DetailsModel(val route: Details, val repo: Repo, val label: String) : StateHolder() {
+                                val n = nextModel++
+                                var draft by saved("")
+                                override fun onCleared() { log += "cleared:${'$'}{route.id}#${'$'}n" }
+                            }
+                            @Inject class Presenter(val model: DetailsModel)
+
+                            @KeyedScope(parent = App::class) object Session
+                            @ScopeKey(Session::class) fun sessionKey(): String = "ada"
+                            @Inject @Scoped(Session::class) class Token
+                            @InScope(Session::class) @Inject @Scoped(Screen::class) class Feed(val token: Token) : StateHolder()
+
+                            @Ui fun DetailsScreen(@Once id: Int) {
+                                val model = inject<DetailsModel>()
+                                val wired = inject<Presenter>().model === model &&
+                                    inject<Details>().id == id &&
+                                    inject<Feed>().token === inject<Token>()
+                                log += "mount:${'$'}id#${'$'}{model.n}:${'$'}{untrack { model.draft }}:${'$'}wired:${'$'}{model.label}"
+                                if (untrack { model.draft }.isEmpty()) model.draft = "d${'$'}id"
+                                onCleanup { log += "uiGone:${'$'}id" }
+                            }
+
+                            @Ui fun HomeScreen() {
+                                val error = runCatching { inject<DetailsModel>() }.exceptionOrNull()?.message.orEmpty()
+                                log += "home:" + error.startsWith(
+                                    "test.navscreen.DetailsModel takes the route test.navscreen.Details, " +
+                                        "but this screen's route is test.navscreen.Home"
+                                )
+                            }
+
+                            @AppGraph interface Graph
+
+                            private open class FakeTree : UiScope {
+                                override fun openRegion(): UiRegion = FakeNode()
+                            }
+                            private class FakeNode : FakeTree(), UiRegion {
+                                override val scope: UiScope get() = this
+                                override fun clear() {}
+                                override fun setRevealed(revealed: Boolean) {}
+                                override fun setDormant(dormant: Boolean) {}
+                                override fun setInert(inert: Boolean) {}
+                                override fun openChild(before: UiRegion?): UiRegion = FakeNode()
+                                override fun moveChild(child: UiRegion, before: UiRegion?) {}
+                                override fun removeChild(child: UiRegion) {}
+                            }
+
+                            fun run(): List<String> {
+                                Reactivity.scheduler = Scheduler.Manual
+                                log.clear()
+                                nextModel = 1
+                                val g = createGraph<Graph>()
+                                val registry = SavedStateRegistry()
+                                root { dispose ->
+                                    LocalSavedState(registry) {
+                                        val stack = BackStack<Any>(Home, maxForwardHistory = 1)
+                                        invokeUi({
+                                            InjectHost(g) {
+                                                Overrides({ replace<String>("fake") }) {
+                                                    ScopeHost(Session::class) {
+                                                        NavHost(stack, keepAlive = 0, hold = kotlin.time.Duration.ZERO) { route ->
+                                                            when (route) {
+                                                                is Details -> DetailsScreen(route.id)
+                                                                else -> HomeScreen()
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }, FakeTree())
+                                        flush()
+                                        stack.push(Details(1)); flush()
+                                        stack.push(Details(2)); flush() // Details(1) unmounted below keepAlive
+                                        stack.pop(); flush()            // Details(2) into forward history
+                                        stack.goForward(); flush()
+                                        stack.pop(); flush()
+                                        stack.push(Details(3)); flush() // forward history cleared
+                                        stack.set(listOf(Home)); flush()
+                                    }
+                                    dispose()
+                                }
+                                log += "disposed"
+                                g.close()
+                                return log
+                            }
+                            """
+                                .trimIndent()
+                    ),
+                )
+                .assertOk()
+
+        @Suppress("UNCHECKED_CAST")
+        val out = result.call("test.navscreen.AppKt", "run") as List<String>
+        assertEquals(
+            listOf(
+                "home:true",
+                "mount:1#1::true:fake",
+                "mount:2#2::true:fake",
+                "uiGone:1",
+                "uiGone:2",
+                "mount:1#1:d1:true:fake",
+                "mount:2#2:d2:true:fake",
+                "uiGone:1",
+                "uiGone:2",
+                "mount:1#1:d1:true:fake",
+                "cleared:2#2",
+                "mount:3#3::true:fake",
+                "uiGone:1",
+                "cleared:1#1",
+                "uiGone:3",
+                "cleared:3#3",
+                "home:true",
+                "disposed",
+            ),
+            out,
+        )
+    }
+
+    // SCREEN-SCOPE slice 3: file-route pages under RouterHost + InjectHost hold Screen holders for
+    // their entry (across tabs, keepAlive and query updates), share them with their _error page,
+    // and RouterHost without InjectHost wraps nothing.
+    @Test
+    fun routerHostPagesUnderInjectHostHoldScreenHoldersForTheirEntry() {
+        val result =
+            TestCompiler.compile(
+                    "inject-router-pages",
+                    mapOf(
+                        "App.kt" to
+                            """
+                            package test.routerscreen
+                            import crow.inject.*
+                            import crow.router.*
+                            import crow.runtime.*
+                            import crow.signals.*
+
+                            val log = ArrayList<String>()
+                            var nextN = 1
+
+                            data object Home : Route { override val url = "/home" }
+                            data object Inbox : Route { override val url = "/inbox" }
+                            data class Msg(val id: Int, val view: String = "thread") : Route {
+                                override val url get() = "/inbox/${'$'}Did" + if (view == "thread") "" else "?view=${'$'}Dview"
+                            }
+                            data object Boom : Route { override val url = "/boom" }
+
+                            @Inject @Scoped(Screen::class)
+                            class MsgState(val route: Msg) : StateHolder() {
+                                val n = nextN++
+                                override fun onCleared() { log += "cleared:msg${'$'}D{route.id}#${'$'}Dn" }
+                            }
+                            @Inject @Scoped(Screen::class)
+                            class PageState : StateHolder() {
+                                val n = nextN++
+                                override fun onCleared() { log += "cleared:page#${'$'}Dn" }
+                            }
+
+                            @Ui fun HomePage() {
+                                val n = if (LocalCrowGraph.current == null) null else inject<PageState>().n
+                                log += "home#${'$'}Dn"
+                            }
+                            @Ui fun InboxPage() { log += "inbox" }
+                            @Ui fun MsgPage() {
+                                val s = inject<MsgState>()
+                                log += "msg${'$'}D{s.route.id}#${'$'}D{s.n}:${'$'}D{s.route.view}"
+                                onCleanup { log += "-msg${'$'}D{s.route.id}" }
+                            }
+                            @Ui fun BoomPage() {
+                                log += "boom#${'$'}D{inject<PageState>().n}"
+                                throw IllegalStateException("boom")
+                            }
+                            @Ui fun BoomError() { log += "error#${'$'}D{inject<PageState>().n}" }
+
+                            @AppGraph interface Graph
+
+                            private open class FakeTree : UiScope {
+                                override fun openRegion(): UiRegion = FakeNode()
+                            }
+                            private class FakeNode : FakeTree(), UiRegion {
+                                override val scope: UiScope get() = this
+                                override fun clear() {}
+                                override fun setRevealed(revealed: Boolean) {}
+                                override fun setDormant(dormant: Boolean) {}
+                                override fun setInert(inert: Boolean) {}
+                                override fun openChild(before: UiRegion?): UiRegion = FakeNode()
+                                override fun moveChild(child: UiRegion, before: UiRegion?) {}
+                                override fun removeChild(child: UiRegion) {}
+                            }
+
+                            fun table(): RouteTable {
+                                fun <R : Route> page(
+                                    pattern: String,
+                                    type: kotlin.reflect.KClass<R>,
+                                    chain: List<TabStep> = emptyList(),
+                                    identity: (R) -> Any = { Unit },
+                                    error: ((Throwable, () -> Unit, UiScope) -> Unit)? = null,
+                                    body: @Ui () -> Unit,
+                                    decode: (Map<String, String>, Map<String, String>, List<String>) -> R?,
+                                ) = RouteSpec(pattern, pattern, type, chain, error = error, decode = decode, identity = identity,
+                                    render = { _, scope -> invokeUi(body, scope) })
+                                val tabs = TabsSpec("_group_main", listOf(TabSpec("home", Home), TabSpec("inbox", Inbox)),
+                                    render = { t, scope -> invokeUi({ SelectedTab(t) }, scope) })
+                                return RouteTable(
+                                    pages = listOf(
+                                        page("/home", Home::class, listOf(TabStep("_group_main", 0)), body = { HomePage() }) { _, _, _ -> Home },
+                                        page("/inbox", Inbox::class, listOf(TabStep("_group_main", 1)), body = { InboxPage() }) { _, _, _ -> Inbox },
+                                        page("/inbox/{id}", Msg::class, listOf(TabStep("_group_main", 1)), identity = { it.id }, body = { MsgPage() }) { p, q, _ ->
+                                            Msg(RouteCodec.int(p["id"]) ?: return@page null, q["view"] ?: "thread")
+                                        },
+                                        page("/boom", Boom::class, error = { _, _, scope -> invokeUi({ BoomError() }, scope) }, body = { BoomPage() }) { _, _, _ -> Boom },
+                                    ),
+                                    tabs = listOf(tabs),
+                                    initial = Home,
+                                )
+                            }
+
+                            fun run(withGraph: Boolean): List<String> {
+                                Reactivity.scheduler = Scheduler.Manual
+                                log.clear()
+                                nextN = 1
+                                val g = createGraph<Graph>()
+                                root { dispose ->
+                                    LocalBack(BackDispatcher()) { LocalSavedState(SavedStateRegistry()) {
+                                        val router = Router(table())
+                                        invokeUi({
+                                            if (withGraph) InjectHost(g) { RouterHost(router) } else RouterHost(router)
+                                        }, FakeTree())
+                                        flush()
+                                        if (withGraph) {
+                                            router.navigate(Msg(7)); flush()               // the inbox tab, then Msg(7)
+                                            router.navigate(Msg(7, "raw")); flush()        // same page: query in place
+                                            log += "pushing"
+                                            router.push(Msg(8)); flush()
+                                            router.push(Msg(9)); flush()
+                                            router.push(Msg(10)); flush()                  // Msg(7) unmounted below keepAlive
+                                            log += "tabs"
+                                            router.navigate(Home); flush()                 // home tab: dormant, not remounted
+                                            router.navigate(Msg(10)); flush()              // back to the inbox tab, in place
+                                            log += "popping"
+                                            router.back(); flush()                         // Msg(7) remounts: same holder
+                                            router.back(); flush()
+                                            router.back(); flush()
+                                            router.back(); flush()                         // Msg(7) leaves
+                                            log += "boom"
+                                            router.navigate(Boom); flush()
+                                        }
+                                    } }
+                                    dispose()
+                                }
+                                log += "disposed"
+                                g.close()
+                                return ArrayList(log)
+                            }
+                            fun withGraph() = run(true)
+                            fun withoutGraph() = run(false)
+                            """
+                                .replace("${'$'}D", "${'$'}")
+                                .trimIndent()
+                    ),
+                )
+                .assertOk()
+
+        @Suppress("UNCHECKED_CAST")
+        val out = result.call("test.routerscreen.AppKt", "withGraph") as List<String>
+        assertEquals(
+            listOf(
+                "home#1",
+                // The query update in place keeps Msg(7)'s holder and the route it opened with.
+                "msg7#2:thread",
+                "pushing",
+                "msg8#3:thread",
+                "msg9#4:thread",
+                "msg10#5:thread",
+                "-msg7", // unmounted below keepAlive: its holder stays
+                // The home tab goes dormant and comes back without remounting or a new holder.
+                "tabs",
+                "popping",
+                "-msg10",
+                "cleared:msg10#5",
+                "-msg9",
+                "cleared:msg9#4",
+                "-msg8",
+                "cleared:msg8#3",
+                "msg7#2:thread", // remounted: the same holder
+                "-msg7",
+                "cleared:msg7#2",
+                "inbox",
+                // The _error page shares the failed page's Screen graph; the tabs layout has none.
+                "boom",
+                "boom#6",
+                "error#6",
+                "cleared:page#1",
+                "cleared:page#6",
+                "disposed",
+            ),
+            out,
+        )
+        @Suppress("UNCHECKED_CAST")
+        val without = result.call("test.routerscreen.AppKt", "withoutGraph") as List<String>
+        assertEquals(listOf("home#null", "disposed"), without)
+    }
+
+    // ScreenScope (previews, tests, custom navigators): a Screen graph for a route outside any
+    // navigator, closed with its UI; inside a screen that already has one, a graph of its own.
+    @Test
+    fun screenScopeGivesARouteItsOwnScreenGraph() {
+        val result =
+            TestCompiler.compile(
+                    "inject-screen-scope",
+                    mapOf(
+                        "App.kt" to
+                            """
+                            package test.screenscope
+                            import crow.inject.*
+                            import crow.runtime.*
+                            import crow.signals.*
+
+                            val log = ArrayList<String>()
+                            var nextN = 1
+
+                            data class Details(val id: Int)
+                            @Inject @Scoped(Screen::class)
+                            class Model(val route: Details) : StateHolder() {
+                                val n = nextN++
+                                override fun onCleared() { log += "cleared:${'$'}{route.id}#${'$'}n" }
+                            }
+
+                            @Ui fun Show() {
+                                val m = inject<Model>()
+                                log += "show:${'$'}{m.route.id}#${'$'}{m.n}"
+                            }
+
+                            @AppGraph interface Graph
+
+                            private open class FakeTree : UiScope {
+                                override fun openRegion(): UiRegion = FakeNode()
+                            }
+                            private class FakeNode : FakeTree(), UiRegion {
+                                override val scope: UiScope get() = this
+                                override fun clear() {}
+                                override fun setRevealed(revealed: Boolean) {}
+                                override fun setDormant(dormant: Boolean) {}
+                                override fun setInert(inert: Boolean) {}
+                                override fun openChild(before: UiRegion?): UiRegion = FakeNode()
+                                override fun moveChild(child: UiRegion, before: UiRegion?) {}
+                                override fun removeChild(child: UiRegion) {}
+                            }
+
+                            fun run(): List<String> {
+                                Reactivity.scheduler = Scheduler.Manual
+                                log.clear()
+                                nextN = 1
+                                val g = createGraph<Graph>()
+                                root { dispose ->
+                                    val stack = BackStack<Any>(Details(1))
+                                    invokeUi({
+                                        InjectHost(g) {
+                                            ScreenScope(Details(9)) { Show() }
+                                            NavHost(stack) { _ ->
+                                                Show()
+                                                ScreenScope(Details(2)) { Show() }
+                                            }
+                                        }
+                                    }, FakeTree())
+                                    flush()
+                                    log += "unmount"
+                                    dispose()
+                                }
+                                g.close()
+                                return log
+                            }
+                            """
+                                .trimIndent()
+                    ),
+                )
+                .assertOk()
+
+        @Suppress("UNCHECKED_CAST")
+        val out = result.call("test.screenscope.AppKt", "run") as List<String>
+        assertEquals(
+            listOf("show:9#1", "show:1#2", "show:2#3", "unmount", "cleared:2#3", "cleared:1#2", "cleared:9#1"),
+            out,
+        )
+    }
+
     // A screen holder lives as long as its back-stack entry (docs/proposal/INJECT.md §3), not as
     // long as the screen is mounted: navHost unmounts entries below keepAlive, and coming back must
     // find the same holder. It closes once the entry has left the stack and its UI is gone.

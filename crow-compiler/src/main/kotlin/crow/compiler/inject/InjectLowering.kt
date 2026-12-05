@@ -154,6 +154,8 @@ internal class InjectLowering(
     private val closeSlotsFn = refFn(InjectIds.closeSlots)
     private val mountInjectedScreenFn = refFn(InjectIds.mountInjectedScreen)
     private val obtainScreenGraphFn = refFn(InjectIds.obtainScreenGraph)
+    private val screenRouteMismatchFn = refFn(InjectIds.screenRouteMismatch)
+    private val screenRouteKeyFn = refFn(InjectIds.screenRouteKey)
     private val injectByKeyFn = refFn(InjectIds.injectByKey)
     private val invokeUiFn = refFn(InjectIds.invokeUi)
     private val currentOwnerFn =
@@ -591,6 +593,24 @@ internal class InjectLowering(
                 null
             }
 
+        // 4b. The route-agnostic screen graph every NavHost screen and file-route page gets under
+        // InjectHost (createScreenGraph); none when nothing is Screen-scoped.
+        val dynamicScreenGraphClass: IrClass? =
+            if (plan.bindings.values.any { it.scope == InjectIds.Screen }) {
+                buildScreenGraphClass(
+                        implClass = implClass,
+                        plan = plan,
+                        screen = null,
+                        screenIndex = 0,
+                        rootGetters = rootGetters,
+                        replacementsField = replacementsField,
+                        hasReplacementsField = hasReplacementsField,
+                    )
+                    .also { implClass.declarations += it }
+            } else {
+                null
+            }
+
         // 5. Populate bodies of all rootGetters now that all getter symbols exist.
         for (b in rootBindings) {
             val getter = rootGetters[b.key]!!
@@ -657,6 +677,7 @@ internal class InjectLowering(
             rootSlotFields = rootSlotFields,
             rootGetters = rootGetters,
             keyedGraphClasses = keyedGraphClasses,
+            dynamicScreenGraphClass = dynamicScreenGraphClass,
         )
 
         implClass.patchDeclarationParents()
@@ -756,6 +777,7 @@ internal class InjectLowering(
         rootSlotFields: Map<BindingKey, IrField>,
         rootGetters: Map<BindingKey, IrSimpleFunction>,
         keyedGraphClasses: Map<ClassId, IrClass>,
+        dynamicScreenGraphClass: IrClass?,
     ) {
         val rootScopeSymbol = finder.findClass(plan.rootScope) ?: appScopeObj!!
 
@@ -790,7 +812,8 @@ internal class InjectLowering(
                 }
         }
 
-        // Functions: resolve, canOverrideInSubtree, createKeyedScope, readScopeKey, close, and
+        // Functions: resolve, canOverrideInSubtree, createKeyedScope, createScreenGraph,
+        // readScopeKey, close, and
         // user-declared funs
         for (fn in implClass.functions) {
             if (fn.name.asString().startsWith("get\$")) continue
@@ -871,6 +894,27 @@ internal class InjectLowering(
                                     )
                                 )
                             +irReturn(irWhen(crowGraphCls!!.defaultType, branches))
+                        }
+                }
+                "createScreenGraph" -> {
+                    val routeParam = fn.parameters[1]
+                    val ownerParam = fn.parameters[2]
+                    val uiParentParam = fn.parameters[3]
+                    fn.body =
+                        DeclarationIrBuilder(pluginContext, fn.symbol).irBlockBody {
+                            if (dynamicScreenGraphClass == null) {
+                                +irReturn(irNull())
+                            } else {
+                                val ctor = dynamicScreenGraphClass.primaryConstructor!!
+                                +irReturn(
+                                    irCallConstructor(ctor.symbol, emptyList()).apply {
+                                        arguments[0] = irGet(uiParentParam)
+                                        arguments[1] = irGet(thisParam)
+                                        arguments[2] = irGet(routeParam)
+                                        arguments[3] = irGet(ownerParam)
+                                    }
+                                )
+                            }
                         }
                 }
                 "readScopeKey" -> {
@@ -1394,7 +1438,7 @@ internal class InjectLowering(
     private fun buildScreenGraphClass(
         implClass: IrClass,
         plan: GraphPlan,
-        screen: IrScreenDef,
+        screen: IrScreenDef?,
         screenIndex: Int,
         rootGetters: Map<BindingKey, IrSimpleFunction>,
         replacementsField: IrField,
@@ -1402,7 +1446,9 @@ internal class InjectLowering(
     ): IrClass {
         val cls =
             pluginContext.irFactory.buildClass {
-                name = Name.identifier("ScreenImpl\$${screen.fn.name.asString()}\$$screenIndex")
+                name =
+                    if (screen == null) Name.identifier("ScreenImpl\$any")
+                    else Name.identifier("ScreenImpl\$${screen.fn.name.asString()}\$$screenIndex")
                 kind = ClassKind.CLASS
                 visibility = DescriptorVisibilities.INTERNAL
                 modality = Modality.FINAL
@@ -1413,7 +1459,10 @@ internal class InjectLowering(
 
         val parentField = cls.addPrivateField("_parent", crowGraphCls.defaultType)
         val rootField = cls.addPrivateField("_root", implClass.defaultType)
-        val routeField = cls.addPrivateField("_route", screen.routeType)
+        // A dynamic graph (screen == null) takes any route; its route deps are checked at run time.
+        val routeType = screen?.routeType ?: irBuiltIns.anyType
+        val routeKey = screen?.routeKey
+        val routeField = cls.addPrivateField("_route", routeType)
         val ownerField = cls.addPrivateField("_owner", ownerCls!!.defaultType)
         val lockField = cls.addPrivateField("_lock", injectLockCls!!.defaultType)
         val closedField = cls.addPrivateField("_closed", irBuiltIns.booleanType, isFinal = false)
@@ -1421,14 +1470,15 @@ internal class InjectLowering(
         // Collect all Screen-scoped (and Unscoped) bindings reachable from this screen.
         val reachable = LinkedHashSet<BindingKey>()
         fun collectReachable(depKey: BindingKey) {
-            if (depKey == screen.routeKey) return
+            if (depKey == routeKey) return
             if (!reachable.add(depKey)) return
             val b = plan.bindings[depKey] ?: return
             if (b.scope == InjectIds.Screen || b.scope == InjectIds.Unscoped) {
                 for (d in b.deps) collectReachable(d.key)
             }
         }
-        for (d in screen.deps) collectReachable(d.key)
+        if (screen != null) for (d in screen.deps) collectReachable(d.key)
+        val rootUnscoped = if (screen == null) rootResolvableUnscoped(plan) else emptySet()
 
         // Screen-local bindings: all Screen-scoped bindings reachable from this screen (plus any
         // Screen-scoped bindings
@@ -1436,10 +1486,18 @@ internal class InjectLowering(
         // works too!).
         val screenLocalBindings = ArrayList<IrBinding>()
         for (b in plan.bindings.values) {
-            if (b.scope == InjectIds.Screen) {
+            if (screen == null) {
+                // Every Screen binding, and every unscoped one the root can't build (it needs a
+                // Screen or keyed binding, or the route).
+                if (
+                    b.scope == InjectIds.Screen ||
+                        (b.scope == InjectIds.Unscoped && b.key !in rootUnscoped)
+                )
+                    screenLocalBindings += b
+            } else if (b.scope == InjectIds.Screen) {
                 val allDepsSatisfied =
                     b.deps.all { d ->
-                        d.hasDefault || d.key == screen.routeKey || d.key in plan.bindings
+                        d.hasDefault || d.key == routeKey || d.key in plan.bindings
                     }
                 if (b.key in reachable || allDepsSatisfied) {
                     screenLocalBindings += b
@@ -1480,7 +1538,7 @@ internal class InjectLowering(
         }
         val pParent = ctor.addValueParameter("parent", crowGraphCls.defaultType)
         val pRoot = ctor.addValueParameter("root", implClass.defaultType)
-        val pRoute = ctor.addValueParameter("route", screen.routeType)
+        val pRoute = ctor.addValueParameter("route", routeType)
         val pOwner = ctor.addValueParameter("owner", ownerCls.defaultType)
         val lockCtor = injectLockCls.owner.primaryConstructor!!
 
@@ -1511,8 +1569,9 @@ internal class InjectLowering(
             key: BindingKey,
             targetType: IrType,
             hasDefault: Boolean,
+            bindingName: String,
         ): IrExpression {
-            if (key == screen.routeKey) return irGetField(irGet(thisParam), routeField)
+            if (key == routeKey) return irGetField(irGet(thisParam), routeField)
             val local = getters[key]
             if (local != null)
                 return irCall(local.symbol, targetType).apply {
@@ -1530,6 +1589,27 @@ internal class InjectLowering(
             if (b == null && hasDefault) {
                 error(
                     "Crow inject IR: optional screen dependency $key uses Kotlin default parameter value"
+                )
+            }
+            if (b == null && screen == null) {
+                // The checker allows an unbound dependency of a Screen binding only as its
+                // route: `route as? T ?: screenRouteMismatch(route, "T", "Binding")`.
+                val route = irGetField(irGet(thisParam), routeField)
+                return irWhen(
+                    targetType,
+                    listOf(
+                        irBranch(
+                            irIs(route, targetType),
+                            irCast(irGetField(irGet(thisParam), routeField), targetType),
+                        ),
+                        irElseBranch(
+                            irCall(screenRouteMismatchFn!!).apply {
+                                arguments[0] = irGetField(irGet(thisParam), routeField)
+                                arguments[1] = irString(key.canonical)
+                                arguments[2] = irString(bindingName)
+                            }
+                        ),
+                    ),
                 )
             }
             // KeyedScope or parent-provided binding (or Overrides wrapper)
@@ -1565,12 +1645,46 @@ internal class InjectLowering(
                 uiParentExpr = { irGetField(irGet(thisParam), parentField) },
                 resolveDepExpr = { dep, enclosingFn ->
                     buildDepExpr(dep, enclosingFn) { k, t ->
-                        resolveScreenDep(thisParam, k, t, dep.hasDefault)
+                        resolveScreenDep(thisParam, k, t, dep.hasDefault, b.key.canonical)
                     }
                 },
             )
         }
 
+        if (screen != null) addInvokeScreen(cls, plan, screen, routeField, getters) { p, k, t, d ->
+            resolveScreenDep(p, k, t, d, screen.fn.name.asString())
+        }
+
+        // CrowGraph overrides
+        addScreenGraphOverrides(
+            cls = cls,
+            routeKey = routeKey,
+            routeField = routeField,
+            parentField = parentField,
+            ownerField = ownerField,
+            lockField = lockField,
+            closedField = closedField,
+            getters = getters,
+            slotFields = slotFields,
+            screenLocalBindings = screenLocalBindings,
+            plan = plan,
+        )
+        return cls
+    }
+
+    /**
+     * `@Ui internal fun invokeScreen()` on a screen's own graph: calls the `@Inject @Ui` screen
+     * function with its route and dependencies.
+     */
+    private fun addInvokeScreen(
+        cls: IrClass,
+        plan: GraphPlan,
+        screen: IrScreenDef,
+        routeField: IrField,
+        getters: Map<BindingKey, IrSimpleFunction>,
+        resolveScreenDep:
+            IrBuilderWithScope.(IrValueParameter, BindingKey, IrType, Boolean) -> IrExpression,
+    ) {
         // `@Ui internal fun invokeScreen()` — calls the actual `@Inject @Ui` screen function!
         // Annotated with `@Ui` so UiScopeLowering (running right after InjectLowering)
         // automatically
@@ -1603,8 +1717,24 @@ internal class InjectLowering(
                     }
                 }
             }
+    }
 
-        // CrowGraph overrides
+    /** A screen graph's [CrowGraph] members: scope, parent, owner, resolve, overrides, close. */
+    private fun addScreenGraphOverrides(
+        cls: IrClass,
+        routeKey: BindingKey?,
+        routeField: IrField,
+        parentField: IrField,
+        ownerField: IrField,
+        lockField: IrField,
+        closedField: IrField,
+        getters: Map<BindingKey, IrSimpleFunction>,
+        slotFields: Map<BindingKey, IrField>,
+        screenLocalBindings: List<IrBinding>,
+        plan: GraphPlan,
+    ) {
+        val crowGraphCls = crowGraphCls!!
+        val ownerCls = ownerCls!!
         addCrowGraphPropertyOverride(cls, "scope", scopeCls!!.defaultType) { _ ->
             irGetObject(screenScopeObj!!)
         }
@@ -1629,9 +1759,18 @@ internal class InjectLowering(
         resolveFn.body =
             DeclarationIrBuilder(pluginContext, resolveFn.symbol).irBlockBody {
                 val branches = ArrayList<IrBranch>()
+                // The route answers its own type key: the screen's route type, or for a dynamic
+                // graph whatever route it was made with.
                 branches +=
                     irBranch(
-                        irEquals(irGet(resKey), irString(screen.routeKey.canonical)),
+                        irEquals(
+                            irGet(resKey),
+                            if (routeKey != null) irString(routeKey.canonical)
+                            else
+                                irCall(screenRouteKeyFn!!).apply {
+                                    arguments[0] = irGetField(irGet(resThis), routeField)
+                                },
+                        ),
                         irGetField(irGet(resThis), routeField),
                     )
                 for ((bk, g) in getters) {
@@ -1665,7 +1804,7 @@ internal class InjectLowering(
         canOverrideFn.body =
             DeclarationIrBuilder(pluginContext, canOverrideFn.symbol).irBlockBody {
                 val forbidden =
-                    listOf(screen.routeKey.canonical) +
+                    listOfNotNull(routeKey?.canonical) +
                         screenLocalBindings
                             .filter { it.scope == InjectIds.Screen }
                             .map { it.key.canonical }
@@ -1700,8 +1839,6 @@ internal class InjectLowering(
             ownerField,
             closeOrder.mapNotNull { slotFields[it] },
         )
-
-        return cls
     }
 
     // --- Shared getter & close body builders ---------------------------------------------------

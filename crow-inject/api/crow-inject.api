@@ -15,6 +15,7 @@ public abstract interface annotation class crow/inject/ContributesBinding : java
 public abstract interface class crow/inject/CrowGraph : java/lang/AutoCloseable {
 	public fun canOverrideInSubtree (Ljava/lang/String;)Z
 	public fun createKeyedScope (Ljava/lang/String;Lcrow/signals/Owner;Lcrow/inject/CrowGraph;)Lcrow/inject/CrowGraph;
+	public fun createScreenGraph (Ljava/lang/Object;Lcrow/signals/Owner;Lcrow/inject/CrowGraph;)Lcrow/inject/CrowGraph;
 	public abstract fun getOwner ()Lcrow/signals/Owner;
 	public abstract fun getParent ()Lcrow/inject/CrowGraph;
 	public fun getRoutes ()Lcrow/inject/RouteScreenRegistry;
@@ -27,6 +28,7 @@ public abstract interface class crow/inject/CrowGraph : java/lang/AutoCloseable 
 public final class crow/inject/CrowGraph$DefaultImpls {
 	public static fun canOverrideInSubtree (Lcrow/inject/CrowGraph;Ljava/lang/String;)Z
 	public static fun createKeyedScope (Lcrow/inject/CrowGraph;Ljava/lang/String;Lcrow/signals/Owner;Lcrow/inject/CrowGraph;)Lcrow/inject/CrowGraph;
+	public static fun createScreenGraph (Lcrow/inject/CrowGraph;Ljava/lang/Object;Lcrow/signals/Owner;Lcrow/inject/CrowGraph;)Lcrow/inject/CrowGraph;
 	public static fun getRoutes (Lcrow/inject/CrowGraph;)Lcrow/inject/RouteScreenRegistry;
 	public static fun readScopeKey (Lcrow/inject/CrowGraph;Ljava/lang/String;)Ljava/lang/Object;
 	public static fun subtreeOverride (Lcrow/inject/CrowGraph;Ljava/lang/String;)Ljava/lang/Object;
@@ -37,6 +39,7 @@ public final class crow/inject/CrowGraphKt {
 	public static final fun InjectedNavHost-WPi__2c (Lcrow/runtime/BackStack;IJLcrow/runtime/NavTransition;Lkotlin/jvm/functions/Function2;Lcrow/runtime/UiScope;)V
 	public static synthetic fun InjectedNavHost-WPi__2c$default (Lcrow/runtime/BackStack;IJLcrow/runtime/NavTransition;Lkotlin/jvm/functions/Function2;Lcrow/runtime/UiScope;ILjava/lang/Object;)V
 	public static final fun ScopeHost (Lkotlin/reflect/KClass;Lkotlin/jvm/functions/Function1;Lcrow/runtime/UiScope;)V
+	public static final fun ScreenScope (Ljava/lang/Object;Lkotlin/jvm/functions/Function1;Lcrow/runtime/UiScope;)V
 	public static final fun async (Lkotlin/jvm/functions/Function1;)Lcrow/signals/Resource;
 	public static final fun checkGraphOpen (ZLjava/lang/String;)V
 	public static final fun closeSlots (Lcrow/signals/Owner;[Ljava/lang/Object;)V
@@ -48,6 +51,8 @@ public final class crow/inject/CrowGraphKt {
 	public static final fun injectByKey (Ljava/lang/String;)Ljava/lang/Object;
 	public static final fun mountInjectedScreen (Lcrow/inject/CrowGraph;Lcrow/runtime/UiScope;Lkotlin/jvm/functions/Function1;)V
 	public static final fun obtainScreenGraph (Lkotlin/jvm/functions/Function0;)Lcrow/inject/CrowGraph;
+	public static final fun screenRouteKey (Ljava/lang/Object;)Ljava/lang/String;
+	public static final fun screenRouteMismatch (Ljava/lang/Object;Ljava/lang/String;Ljava/lang/String;)Ljava/lang/Void;
 }
 
 public final class crow/inject/Flow : crow/inject/Scope {

@@ -2,6 +2,7 @@ package crow.inject
 
 import crow.runtime.BackStack
 import crow.runtime.CurrentEntry
+import crow.runtime.LocalEntryScope
 import crow.runtime.LocalNavTransition
 import crow.runtime.NavEntry
 import crow.runtime.NavTransition
@@ -170,6 +171,15 @@ public interface CrowGraph : AutoCloseable {
             ?: throw IllegalStateException("No @KeyedScope '$scopeId' registered in $this")
 
     /**
+     * Creates the `Screen` graph of a navigator entry showing [route], owned by [owner], under
+     * [uiParent] (the graph the entry is mounted in: a keyed scope or an [Overrides] boundary below
+     * the root counts). Null when the app has no `Screen` bindings, so screens cost nothing.
+     * Called by [InjectHost] for every `NavHost` screen and file-route page, and by [ScreenScope].
+     */
+    public fun createScreenGraph(route: Any, owner: Owner, uiParent: CrowGraph): CrowGraph? =
+        parent?.createScreenGraph(route, owner, uiParent)
+
+    /**
      * Evaluates the reactive `@ScopeKey` provider for the `@KeyedScope` identified by [scopeId].
      */
     public fun readScopeKey(scopeId: String): Any? =
@@ -232,10 +242,62 @@ public fun <T> injectByKey(key: String): T {
  */
 public fun <T> async(block: suspend () -> T): Async<T> = resource { block() }
 
-/** Gives [content] the compiler-generated [graph] (typically an `@AppGraph` created at startup). */
+/**
+ * Gives [content] the compiler-generated [graph] (typically an `@AppGraph` created at startup).
+ *
+ * Every `NavHost` screen and file-route page below gets its own `Screen` graph (see [ScreenScope]),
+ * so `inject<T>()` there returns that entry's `@Scoped(Screen::class)` holders, kept as long as the
+ * entry stays on its stack.
+ */
 @Ui
 public fun InjectHost(@Once graph: CrowGraph, content: @Ui () -> Unit) {
-    LocalCrowGraph(graph) { content() }
+    LocalCrowGraph(graph) { LocalEntryScope(::mountScreenScope) { content() } }
+}
+
+/**
+ * Gives [content] a `Screen` graph for [route]: `inject<T>()` below returns `@Scoped(Screen::class)`
+ * bindings made for this screen, and a binding that takes the route gets [route]. [InjectHost] does
+ * this for every navigator entry; call it yourself for previews, tests and custom navigators.
+ *
+ * Inside a navigator entry (and not already inside the entry's own screen graph) the graph is kept
+ * with the entry, like [crow.runtime.retainedInEntry]; elsewhere it's made here and closed when
+ * this UI unmounts.
+ */
+@Ui
+public fun ScreenScope(@Once route: Any, @Once content: @Ui () -> Unit) {
+    mountScreenScope(route, currentUiScope()) { inner -> invokeUi(content, inner) }
+}
+
+/** The key an entry's [ScreenScope] graph is kept under ([retainedInEntry]). */
+private object EntryScopeGraphKey
+
+/** The navigator entry whose [ScreenScope] graph [LocalCrowGraph] already holds. */
+private val LocalEntryScopeOf: Context<NavEntry<*>?> = contextOf(null)
+
+/** Keeps a nullable graph with an entry ([retainedInEntry] keeps only values). */
+private class EntryGraph(val graph: CrowGraph?) : AutoCloseable {
+    override fun close() {
+        graph?.close()
+    }
+}
+
+/** [LocalEntryScope]'s implementation: mounts [mount] under a `Screen` graph for [route]. */
+private fun mountScreenScope(route: Any, scope: UiScope, mount: (UiScope) -> Unit) {
+    val parent = untrack { LocalCrowGraph.current }
+    if (parent == null) {
+        mount(scope)
+        return
+    }
+    val entry = untrack { CurrentEntry.current }
+    val create = { parent.createScreenGraph(route, checkNotNull(currentOwner()), parent) }
+    val graph =
+        if (entry != null && untrack { LocalEntryScopeOf.current } !== entry) {
+            retainedInEntry(EntryScopeGraphKey) { EntryGraph(create()) }.graph
+        } else {
+            create()?.also { g -> onCleanup { g.close() } }
+        }
+    if (graph == null) mount(scope)
+    else LocalEntryScopeOf(entry) { LocalCrowGraph(graph) { mount(scope) } }
 }
 
 /**
@@ -340,6 +402,23 @@ public fun obtainScreenGraph(create: () -> CrowGraph): CrowGraph {
  * Sentinel marking an uninitialized lazy slot in a generated graph (distinguishes `null` values).
  */
 public object UninitializedSlot
+
+/**
+ * The type key a screen's route answers in its `Screen` graph (so `inject<Routes.Users.Id>()` on
+ * that page returns the route).
+ */
+public fun screenRouteKey(route: Any): String = route::class.qualifiedName ?: ""
+
+/**
+ * Thrown by a `Screen` graph when [binding] takes a route of type [expected] but the screen shows
+ * [route]: the holder was injected on a screen it wasn't written for.
+ */
+public fun screenRouteMismatch(route: Any, expected: String, binding: String): Nothing =
+    throw IllegalStateException(
+        "$binding takes the route $expected, but this screen's route is " +
+            "${route::class.qualifiedName ?: route::class}: $route. Inject $binding only on " +
+            "$expected screens."
+    )
 
 /** Creates a detached [Owner] for an `@AppGraph` root (disposed when the graph closes). */
 public fun createDetachedGraphOwner(): Owner = detachedRoot { currentOwner()!! }

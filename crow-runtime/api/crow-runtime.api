@@ -424,6 +424,7 @@ public final class crow/runtime/NavigationKt {
 	public static synthetic fun NavHost-SYHnMyU$default (Lcrow/runtime/BackStack;IJLcrow/runtime/NavTransition;Lkotlin/jvm/functions/Function2;Lkotlin/jvm/functions/Function2;Lcrow/runtime/UiScope;ILjava/lang/Object;)V
 	public static final fun currentEntry ()Lcrow/runtime/NavEntry;
 	public static final fun getCurrentEntry ()Lcrow/signals/Context;
+	public static final fun getLocalEntryScope ()Lcrow/signals/Context;
 	public static final fun getLocalNavDepth ()Lcrow/signals/Context;
 	public static final fun getLocalNavTransition ()Lcrow/signals/Context;
 	public static final fun getLocalRouteVisibility ()Lcrow/signals/Context;

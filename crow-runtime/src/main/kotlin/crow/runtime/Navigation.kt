@@ -1386,6 +1386,20 @@ internal class EntryRetention(private val stack: BackStack<*>, private val hostO
 internal val LocalEntryRetention: crow.signals.Context<EntryRetention?> = contextOf(null)
 
 /**
+ * Wraps each navigator entry's content: [NavHost] calls it around every screen, and a file router
+ * around every page, with the entry's route and scope; it must call `mount` once with the scope to
+ * build the screen in. A DI host (crow-inject's `InjectHost`) installs it to give every screen its
+ * own `Screen`-scoped graph, so navigators don't depend on any DI library. Null (the default) wraps
+ * nothing.
+ *
+ * The value is read once, when the navigator mounts; it runs inside the entry (under
+ * [CurrentEntry]), so [retainedInEntry] keeps per-entry values there.
+ */
+public val LocalEntryScope:
+    crow.signals.Context<((route: Any, scope: UiScope, mount: (UiScope) -> Unit) -> Unit)?> =
+    contextOf(null)
+
+/**
  * A value kept for the current back-stack entry of any navigator (`NavHost`, a DI host's, a file
  * router's): [create] runs on first use; later calls with the same [key] return the same value
  * while the entry stays on the stack, sits dormant below `keepAlive`, or waits in forward history.
@@ -1453,13 +1467,10 @@ public fun <R : Any> NavHost(
     @Once transitionFor: ((from: R?, to: R) -> NavTransition?)? = null,
     content: @Ui (route: @Once R) -> Unit,
 ) {
+    val entryScope = untrack { LocalEntryScope.current }
     navHost(currentUiScope(), stack, keepAlive, hold, transition, transitionFor) { entry, scope ->
-        invokeUi(
-            {
-                val route = entry.route
-                content(route)
-            },
-            scope,
-        )
+        val route = entry.route
+        if (entryScope == null) invokeUi({ content(route) }, scope)
+        else entryScope(route, scope) { inner -> invokeUi({ content(route) }, inner) }
     }
 }
