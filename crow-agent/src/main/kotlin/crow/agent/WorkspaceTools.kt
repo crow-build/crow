@@ -23,9 +23,12 @@ import kotlinx.coroutines.withContext
  * always asks. A command that outlives [shellTimeoutMillis], or whose run is cancelled, is killed;
  * processes it started in the background may outlive it.
  *
- * Trust: what `read`, `glob`, `grep` and `sh` return is [Provenance.Untrusted] (a file may hold
- * text that came from outside), so a run that read files needs approval for its next side effect.
- * `write` and `edit` are [ToolRisk.SideEffect]; `sh` is [ToolRisk.Destructive] and always asks.
+ * Trust (`RAVEN-R5C.md` §3.3): with [trust] (for the workspace) and [userTrust] (for `USER.md`),
+ * `write` and `edit` record what a clean run wrote, and `read`, `glob` and `grep` return
+ * [Provenance.Trusted] when everything they show is recorded clean: so a raven reads its own memory
+ * without tainting itself, and a note written while tainted stays untrusted until the person saves
+ * it. Without them, and always for `sh`, results are [Provenance.Untrusted]. `write` and `edit` are
+ * [ToolRisk.SideEffect]; `sh` is [ToolRisk.Destructive] and always asks.
  */
 public class WorkspaceTools(
     public val root: File,
@@ -33,6 +36,8 @@ public class WorkspaceTools(
     private val canWriteUser: Boolean = false,
     private val shell: Boolean = false,
     private val shellTimeoutMillis: Long = 30_000,
+    private val trust: FileTrust? = null,
+    private val userTrust: FileTrust? = null,
 ) {
     private val rootPath: String by lazy { root.apply { mkdirs() }.canonicalPath }
     private val userPath: String? by lazy { userFile?.canonicalPath }
@@ -54,12 +59,15 @@ public class WorkspaceTools(
     public fun resolve(path: String): File {
         val clean = path.trim()
         requireArgument(clean.isNotEmpty()) { "Give a path relative to your workspace" }
+        requireArgument(clean.none { it.isISOControl() }) { "Paths can't hold control characters" }
         requireArgument(!File(clean).isAbsolute && !clean.startsWith("~")) {
             "'$path' is outside your workspace: use a path relative to it"
         }
-        val file = File(root, clean).canonicalFile
         // `USER.md`, `./USER.md` and `a/../USER.md` all name the shared file, never a copy here.
-        if (userFile != null && file.path == File(rootPath, USER_FILE).path) return userFile
+        // Matched as written, before links resolve, so a link can't stand in for it.
+        val lexical = File(rootPath, clean).toPath().normalize()
+        if (userFile != null && lexical == File(rootPath, USER_FILE).toPath()) return userFile
+        val file = File(root, clean).canonicalFile
         val inside = file.path == rootPath || file.path.startsWith(rootPath + File.separator)
         requireArgument(inside) { "'$path' is outside your workspace" }
         return file
@@ -70,6 +78,19 @@ public class WorkspaceTools(
             .removePrefix(rootPath)
             .removePrefix(File.separator)
             .replace(File.separatorChar, '/')
+
+    /** The record that covers [file], if any. */
+    private fun trustOf(file: File): FileTrust? = if (file == userFile) userTrust else trust
+
+    /** The provenance of [bytes] just read from [file]. */
+    private fun provenanceOf(file: File, bytes: ByteArray): Provenance =
+        trustOf(file)?.provenanceOf(file, bytes) ?: Provenance.Untrusted
+
+    /** Records what a write left in [file]: trusted only from a clean request and [stillClean]. */
+    private fun recordWrite(file: File, bytes: ByteArray, context: ToolCallContext, stillClean: Boolean = true) {
+        val record = trustOf(file) ?: return
+        if (!context.tainted && stillClean) record.trust(file, bytes) else record.distrust(file)
+    }
 
     private fun checkWritable(file: File) {
         if (userPath != null && file.canonicalPath == userPath)
@@ -104,7 +125,9 @@ public class WorkspaceTools(
             withContext(Dispatchers.IO) {
                 val file = resolve(args.path)
                 requireArgument(file.isFile) { "No file '${args.path}'" }
-                val lines = file.readLines()
+                // One read: the text shown and its trust come from the same bytes.
+                val bytes = file.readBytes()
+                val lines = bytes.toString(Charsets.UTF_8).reader().readLines()
                 val from = args.offset.coerceAtLeast(1)
                 val shown = lines.drop(from - 1).take(args.limit.coerceIn(1, MAX_READ_LINES))
                 val text = buildString {
@@ -115,7 +138,10 @@ public class WorkspaceTools(
                     if (after > 0)
                         append("…$after more lines (read on with offset ${from + shown.size})")
                 }
-                ToolExecutionResult(text.capOutput().ifEmpty { "(empty file)" })
+                ToolExecutionResult(
+                    text.capOutput().ifEmpty { "(empty file)" },
+                    provenance = provenanceOf(file, bytes),
+                )
             }
     }
 
@@ -143,7 +169,9 @@ public class WorkspaceTools(
                 val file = resolve(args.path)
                 checkWritable(file)
                 requireArgument(!file.isDirectory) { "'${args.path}' is a folder" }
-                writeAtomically(file, args.content)
+                val bytes = args.content.toByteArray(Charsets.UTF_8)
+                writeAtomically(file, bytes)
+                recordWrite(file, bytes, context)
                 ToolExecutionResult(
                     "Wrote ${args.content.length} characters to ${args.path}",
                     provenance = Provenance.Trusted,
@@ -189,14 +217,18 @@ public class WorkspaceTools(
                 val file = resolve(args.path)
                 checkWritable(file)
                 requireArgument(file.isFile) { "No file '${args.path}'" }
-                val text = file.readText()
+                val before = file.readBytes()
+                val text = before.toString(Charsets.UTF_8)
                 val count = text.occurrences(args.old)
                 requireArgument(count > 0) { "The text to replace isn't in ${args.path}" }
                 requireArgument(count == 1 || args.all) {
                     "The text to replace appears $count times in ${args.path}: add surrounding text " +
                         "to pick one, or set all to replace every one"
                 }
-                writeAtomically(file, text.replace(args.old, args.new))
+                val after = text.replace(args.old, args.new).toByteArray(Charsets.UTF_8)
+                writeAtomically(file, after)
+                // The rest of the file stays: an edit never makes untrusted text trusted.
+                recordWrite(file, after, context, stillClean = provenanceOf(file, before) == Provenance.Trusted)
                 ToolExecutionResult(
                     "Replaced $count place${if (count == 1) "" else "s"} in ${args.path}",
                     provenance = Provenance.Trusted,
@@ -222,11 +254,16 @@ public class WorkspaceTools(
             context: ToolCallContext,
         ): ToolExecutionResult =
             withContext(Dispatchers.IO) {
-                val matches = files(args.pattern).map(::relative)
+                val found = files(args.pattern)
+                val matches = found.map(::relative)
                 val text =
                     if (matches.isEmpty()) "No files match ${args.pattern}"
                     else matches.take(MAX_MATCHES).joinToString("\n") + more(matches.size)
-                ToolExecutionResult(text)
+                // Names are content too: trusted only if a clean run or the person made every one,
+                // counted ones past the cap included.
+                val named = trust
+                val clean = named != null && found.all(named::nameTrusted)
+                ToolExecutionResult(text, provenance = if (clean) Provenance.Trusted else Provenance.Untrusted)
             }
     }
 
@@ -263,22 +300,25 @@ public class WorkspaceTools(
                     }
                 val hits = ArrayList<String>()
                 var total = 0
+                // Only files with a hit put text in front of the model.
+                var clean = true
                 for (file in files(args.glob)) {
                     if (file.length() > MAX_GREP_FILE_BYTES) continue
-                    file.useLines { lines ->
-                        lines.forEachIndexed { i, line ->
-                            if (regex.containsMatchIn(line)) {
-                                total++
-                                if (hits.size < MAX_MATCHES)
-                                    hits += "${relative(file)}:${i + 1}: ${line.take(300)}"
-                            }
+                    val bytes = file.readBytes()
+                    var hit = false
+                    bytes.toString(Charsets.UTF_8).reader().readLines().forEachIndexed { i, line ->
+                        if (regex.containsMatchIn(line)) {
+                            hit = true
+                            total++
+                            if (hits.size < MAX_MATCHES) hits += "${relative(file)}:${i + 1}: ${line.take(300)}"
                         }
                     }
+                    if (hit && provenanceOf(file, bytes) == Provenance.Untrusted) clean = false
                 }
                 val text =
                     if (hits.isEmpty()) "No matches for ${args.pattern}"
                     else hits.joinToString("\n") + more(total)
-                ToolExecutionResult(text.capOutput())
+                ToolExecutionResult(text.capOutput(), provenance = if (clean) Provenance.Trusted else Provenance.Untrusted)
             }
     }
 

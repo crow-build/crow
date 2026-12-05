@@ -1,6 +1,6 @@
 # Raven R5c core: what the model sees, what's tainted, and Stop
 
-Status: maintainer design, 2026-12-05. v1 was reviewed by Gemini the same day; §§2 and 4 are built (commit `26ad0f46`), and §3 is rewritten here (v2) from that review, for a second look before it's built. Part of [RAVEN.md](RAVEN.md) R5c (replies on `crow-agent`). It covers the `crow-agent` changes the app needs before a raven's conversation can run on `AgentRunner`. The app wiring (provider parity, trace rows, images, migration) comes after and isn't covered here.
+Status: maintainer design, 2026-12-05. Gemini reviewed v1 and v2 the same day. §§2 and 4 are built (`26ad0f46`, with v2's Stop fixes in `3ac0b52c`); §3 is v3, with v2's review folded in (§3.5), and is being built. Part of [RAVEN.md](RAVEN.md) R5c (replies on `crow-agent`). It covers the `crow-agent` changes the app needs before a raven's conversation can run on `AgentRunner`. The app wiring (provider parity, trace rows, images, migration) comes after and isn't covered here.
 
 ## 1. The problem
 
@@ -30,7 +30,7 @@ And the system prompt is from outside when `USER.md` or the memory index it quot
 
 Because a tainted request's reply is tainted, and the reply sits in the next request's window, taint carries from exchange to exchange for as long as the window holds the chain. In practice that's for the rest of the conversation. That's deliberate and sound: nothing the person says afterwards proves the model forgot the injected text.
 
-The boundary is explicit: **Start fresh**. `AgentRunner.startFresh()` appends `ContextCleared`; the window never reaches back past it, so the next request sees only the system prompt and what comes after. The log keeps everything (replay, export and the person's scrollback are unchanged). What should survive goes through memory, whose trust is tracked per file below. The app offers Start fresh in the conversation menu, and the approval sheet for a tainted request says why it asks ("It read something from outside in this conversation. Start fresh to stop asking.").
+The boundary is explicit: **Start fresh**. `AgentRunner.startFresh()` stops any run in progress or paused (as Stop does, under the run lock) and then appends `ContextCleared`; the window never reaches back past it, so the next request sees only the system prompt and what comes after. The log keeps everything (replay, export and the person's scrollback are unchanged). What should survive goes through memory, whose trust is tracked per file below. The app offers Start fresh in the conversation menu, and the approval sheet for a tainted request says why it asks ("It read something from outside in this conversation. Start fresh to stop asking.").
 
 A quarantined reader (an isolated model call that turns untrusted text into checked, typed values, CaMeL's Q-LLM) would let a raven use outside text without tainting its main context. It's R7, not this step.
 
@@ -38,9 +38,11 @@ A quarantined reader (an isolated model call that turns untrusted text into chec
 
 Memory is useful only if a raven can read its own notes without tainting itself. So each file the tools can reach has a provenance record:
 
-- **Where:** `AgentHome/provenance` for workspace files and `AgentDirectory/provenance` for `USER.md`. Both are outside `workspace/`, so no tool (`read`, `write`, `glob`, `grep`, `sh`, which all start in or are confined to the workspace) can see or change them. v1's dotfile inside the workspace was reachable by `sh` and broke `./USER.md` (finding 4).
-- **What:** one line per trusted file: its sha256 and its path relative to the root. A file is trusted only when its current content hashes to its recorded sum. Anything that changes a file outside the tracked path (`sh mv`, `sh` appending, another process, a crash between the write and the record) breaks the sum, and the file reads as untrusted. The failure mode is "asks too often", never "trusts too much".
-- **Updates:** under a per-root lock, written atomically (temp file, `fsync`, atomic move), after the file itself is written.
+- **Where:** `AgentHome/provenance` for workspace files and `AgentDirectory/provenance` for `USER.md`. Both are outside `workspace/`, so no file tool can see or change them. v1's dotfile inside the workspace broke `./USER.md` (finding 4).
+- **What:** a JSON object from each trusted file's path (relative to its root, canonical) to the sha256 of its bytes. A file is trusted only when the bytes just read hash to its recorded sum. Anything that changes a file outside the tracked path (another process, a crash between the write and the record) breaks the sum, and the file reads as untrusted. The failure mode is "asks too often", never "trusts too much". An empty or missing file is trusted: no bytes carry no injection, so a new raven's empty memory index doesn't taint it.
+- **One read:** `read`, `edit` and the prompt read a file's bytes once and use those bytes for both the text and the check; `write` and `edit` record the sum of the bytes they wrote, never a re-read (finding v2-4).
+- **Updates:** under a lock per record file (shared by every object in the process that touches it: the app's About you save, the primary's tools, every raven's prompt), written atomically (temp file, `fsync`, atomic move), after the file itself is written.
+- **No `sh` in R5c.** `sh` runs as the app's own user, unconfined: it could rewrite the records, the profile files and other ravens' files, and a child can outlive its timeout. Records an unconfined process can't forge need a key it can't read (an HMAC from an Android Keystore key), which comes with `sh` in R6. Until then ravens get the file tools without `sh` (v2 review, finding 1).
 
 Who makes a file trusted:
 
@@ -55,19 +57,25 @@ Who makes a file trusted:
 What reads return:
 
 - `read`: `Trusted` when the file is trusted.
-- `glob`: `Trusted` when every listed file is trusted (names are content too: a tainted write can choose a file name).
-- `grep`: `Trusted` when every file it searched is trusted.
-- `sh`: always `Untrusted`.
+- `glob`: `Trusted` when every matching file is trusted, including matches past the listing cap (names are content too: a tainted write can choose a file name).
+- `grep`: `Trusted` when every file with a hit is trusted. A file without a hit puts nothing in the window.
+- Paths with control characters are refused, and `USER.md` is recognized by its plain path before symlinks resolve, so a link in the workspace can't stand in for it (finding v2-4).
+- A tool's own error text is trusted only for argument errors (`ToolArgumentException`); any other exception's message may quote outside data and is untrusted (finding v2-2, built in `3ac0b52c`).
 
 So a raven that only talked with its person reads and writes its memory freely. One that read a web page asks before each write until the person starts fresh, and notes it wrote in that state stay untrusted until the person looks at them and saves them. Text copied from outside never becomes trusted without that look. This is the memory-poisoning defense: an injection can't plant a note that later runs treat as the raven's own.
 
-### 3.4 API
+### 3.4 What the person sees
+
+The approval sheet says why a tainted request asks: "It read something from outside in this conversation" with Start fresh, or "USER.md (or its memory index) has text you haven't reviewed" with a link to review and save it. A primary that writes `USER.md` while tainted makes it untrusted for every raven until the person saves it; that's the cost of sharing it, and the sheet says so.
+
+### 3.5 API
 
 - `AgentEvent.AssistantMessage.tainted: Boolean` and `AgentEvent.RunStopped.tainted: Boolean`. A log written before this field reads it as `true` (fail closed). The only logs with `AgentRunner` today are tests and the demo; ravens still run on `TurnRunner`.
 - `AgentEvent.ContextCleared` and `AgentRunner.startFresh()`.
 - `AgentReplayState` gains per-message taint (a list aligned with `messages`) and the index of the last `ContextCleared`; `tainted` (whole-log) is replaced by `requestTainted(window)`.
-- `AgentRunner.systemPromptSource` returns `AgentPrompt.Composed(text, provenance)` instead of a string; `AgentPrompt.compose` reads provenance from the records above.
-- `WorkspaceTools` takes the records, and `AgentDirectory.writeUser` records the person's save.
+- `AgentRunner.systemPromptSource` returns `TrustedText(text, provenance)` instead of a string; `AgentDirectory.prompt(id)` composes it from the files with their records.
+- `FileTrust(root, record)` holds the records; `AgentHome.trust` and `AgentDirectory.userTrust` are the two. `WorkspaceTools` takes them, and `AgentDirectory.writeUser` records the person's save.
+- Crash recovery that rebuilds a tool call from its assistant message takes that message's taint (finding v2-7).
 
 ## 4. Stop (built)
 
@@ -90,7 +98,9 @@ So a raven that only talked with its person reads and writes its memory freely. 
   - a property test: random sequences of reads, writes, edits, `sh` changes, person saves, tainted and clean requests, and Start fresh, checked against a reference model of the table in §3.3.
 - Crash chaos tests keep passing (a crash is not a Stop: it still resumes).
 
-## 6. Open questions for review
+## 6. Open questions (answered in review)
+
+The v2 review answered all three: Start fresh is the right boundary until a quarantined reader (R7), if the sheet says how to clear each kind of taint; a reply is tainted by its window whatever the new input; `glob` checks all matches, and `grep` only files with hits. The original questions:
 
 1. Is Start fresh the right boundary, or too blunt for daily use (a raven that read one web page asks before every memory write until then)?
 2. Should a tainted request's reply be tainted even when the request made no tool call and the person's message was the only new input? (Yes in this draft: the window, not the new input, decides.)

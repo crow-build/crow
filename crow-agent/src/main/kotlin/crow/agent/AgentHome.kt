@@ -49,6 +49,9 @@ public class AgentHome(public val root: File) {
     /** The memory index loaded into every run's prompt. */
     public val memoryIndex: File = File(memory, "INDEX.md")
 
+    /** Which workspace files hold only clean text; kept outside the workspace ([FileTrust]). */
+    public val trust: FileTrust = FileTrust(workspace, File(root, "provenance"))
+
     private val identityFile = File(root, "IDENTITY.md")
     private val soulFile = File(root, "SOUL.md")
     private val rulesFile = File(root, "RULES.md")
@@ -97,13 +100,26 @@ public class AgentHome(public val root: File) {
         }
         writeAtomically(soulFile, profile.soul.trim() + "\n")
         writeAtomically(rulesFile, profile.rules.trim() + "\n")
-        if (!memoryIndex.exists()) writeAtomically(memoryIndex, "")
+        if (!memoryIndex.exists()) {
+            writeAtomically(memoryIndex, "")
+            trust.trust(memoryIndex, ByteArray(0))
+        }
         writeAtomically(identityFile, identity)
     }
 
     /** The memory index, cut to [maxChars] so a growing index never crowds out the conversation. */
-    public fun readMemoryIndex(maxChars: Int = MEMORY_INDEX_LIMIT): String =
-        memoryIndex.readTextOrEmpty().trim().cap(maxChars)
+    public fun readMemoryIndex(maxChars: Int = MEMORY_INDEX_LIMIT): String = memoryIndexText(maxChars).text
+
+    /** [readMemoryIndex] with whether it can be trusted, from one read ([FileTrust.read]). */
+    public fun memoryIndexText(maxChars: Int = MEMORY_INDEX_LIMIT): TrustedText {
+        val index = trust.read(memoryIndex)
+        // The app names the index, so its name is always clean; one made before records existed
+        // (R5b) gets a record here. Its content is still checked against the recorded sum.
+        if (memoryIndex.isFile && !trust.nameTrusted(memoryIndex)) {
+            trust.trust(memoryIndex, ByteArray(0))
+        }
+        return index.copy(text = index.text.trim().cap(maxChars))
+    }
 
     public companion object {
         /** The avatar of an agent whose identity names none. */
@@ -136,6 +152,9 @@ public class AgentHome(public val root: File) {
 public class AgentDirectory(public val root: File) {
     /** `USER.md`: facts and preferences about the person, shared by every agent. */
     public val userFile: File = File(root, "USER.md")
+
+    /** Whether `USER.md` holds only text the person saved or a clean run wrote ([FileTrust]). */
+    public val userTrust: FileTrust = FileTrust(root, File(root, "provenance"))
 
     private val agentsDir = File(root, "agents")
 
@@ -194,12 +213,40 @@ public class AgentDirectory(public val root: File) {
 
     /** Replaces `USER.md` with [text] (the person editing what their agents know about them). */
     public fun writeUser(text: String) {
-        writeAtomically(userFile, text.trim().let { if (it.isEmpty()) "" else it + "\n" })
+        val bytes = text.trim().let { if (it.isEmpty()) "" else it + "\n" }.toByteArray(Charsets.UTF_8)
+        writeAtomically(userFile, bytes)
+        // The person wrote or reviewed every word of it.
+        userTrust.trust(userFile, bytes)
     }
 
     /** `USER.md`, cut to [maxChars]. */
-    public fun readUser(maxChars: Int = USER_LIMIT): String =
-        userFile.readTextOrEmpty().trim().cap(maxChars)
+    public fun readUser(maxChars: Int = USER_LIMIT): String = userText(maxChars).text
+
+    /** [readUser] with whether it can be trusted, from one read ([FileTrust.read]). */
+    public fun userText(maxChars: Int = USER_LIMIT): TrustedText =
+        userTrust.read(userFile).let { it.copy(text = it.text.trim().cap(maxChars)) }
+
+    /**
+     * The system prompt for agent [id] ([AgentPrompt.compose]) with its provenance: untrusted when
+     * `USER.md` or the agent's memory index is. The profile files are written only by the app from
+     * the person's input, so they're trusted. Each agent hears about the others.
+     */
+    public fun prompt(id: String, workspaceTools: Boolean = true): TrustedText {
+        val home = home(id)
+        val profile = home.readProfile()
+        val user = userText()
+        val index = home.memoryIndexText()
+        val text =
+            AgentPrompt.compose(
+                profile = profile,
+                user = user.text,
+                memoryIndex = index.text,
+                others = list().filter { it.id != id },
+                workspaceTools = workspaceTools,
+            )
+        val untrusted = user.untrusted || index.untrusted
+        return TrustedText(text, if (untrusted) Provenance.Untrusted else Provenance.Trusted)
+    }
 
     public companion object {
         /** How much of `USER.md` a run's prompt carries. */
@@ -252,12 +299,17 @@ internal fun File.readTextOrEmpty(): String = if (isFile) readText() else ""
  * half one, and two writers never share a temporary file.
  */
 internal fun writeAtomically(file: File, text: String) {
+    writeAtomically(file, text.toByteArray(Charsets.UTF_8))
+}
+
+/** [writeAtomically] for raw [bytes]. */
+internal fun writeAtomically(file: File, bytes: ByteArray) {
     val dir = checkNotNull(file.absoluteFile.parentFile) { "No folder for $file" }
     dir.mkdirs()
     val tmp = File.createTempFile(".${file.name}.", ".tmp", dir)
     try {
         FileOutputStream(tmp).use { out ->
-            out.write(text.toByteArray(Charsets.UTF_8))
+            out.write(bytes)
             out.fd.sync()
         }
         try {

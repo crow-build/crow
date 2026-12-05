@@ -374,7 +374,7 @@ class AgentWindowAndStopTest {
                 inbox = InMemoryAgentInbox(),
                 clock = TestAgentClock(),
                 // The second run is stopped before it calls the model.
-                systemPromptSource = { "You are Huginn.".also { if (++runs == 2) agent.stop() } },
+                systemPromptSource = { TrustedText("You are Huginn.").also { if (++runs == 2) agent.stop() } },
             )
         agent.sendUserMessage("One")
         assertEquals(AgentRunStatus.Failed, agent.runPending().status)

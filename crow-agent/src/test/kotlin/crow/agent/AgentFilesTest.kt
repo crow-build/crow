@@ -301,12 +301,20 @@ class AgentFilesTest {
                 model = "fake",
                 systemPrompt = "",
                 provider = provider,
-                tools = AgentToolRegistry(WorkspaceTools(home.workspace, dir.userFile, canWriteUser = true).all()),
+                tools =
+                    AgentToolRegistry(
+                        WorkspaceTools(
+                                home.workspace,
+                                dir.userFile,
+                                canWriteUser = true,
+                                trust = home.trust,
+                                userTrust = dir.userTrust,
+                            )
+                            .all()
+                    ),
                 eventLog = InMemoryAgentEventLog(),
                 inbox = InMemoryAgentInbox(),
-                systemPromptSource = {
-                    AgentPrompt.compose(home.readProfile(), dir.readUser(), home.readMemoryIndex())
-                },
+                systemPromptSource = { dir.prompt(p.id) },
             )
         runner.sendUserMessage("I like tea")
         assertEquals(AgentRunStatus.Completed, runner.runPending().status)
