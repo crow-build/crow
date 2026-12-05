@@ -167,6 +167,32 @@ class CentralPortalTasksTest {
         }
     }
 
+    // Releases go to maven.crow.build; only a run that uploads to Central keeps its budget.
+    @Test
+    fun anOverBudgetBundleFailsOnlyWhenTheBudgetIsEnforced() {
+        val dir = Files.createTempDirectory("crow-budget").toFile()
+        try {
+            val staging = File(dir, "staging/build/crow/lib/1.0").apply { mkdirs() }
+            repeat(CentralPortalBundler.MAX_BUNDLE_FILES + 1) { File(staging, "f$it.txt").writeText("x") }
+            val project = org.gradle.testfixtures.ProjectBuilder.builder().withProjectDir(dir).build()
+            fun bundle(enforce: Boolean?) =
+                project.tasks
+                    .register("bundle${enforce}", BundleCentralPortalTask::class.java) {
+                        stagingDir.set(File(dir, "staging"))
+                        outputZip.set(File(dir, "out-$enforce.zip"))
+                        if (enforce != null) enforceBudget.set(enforce)
+                    }
+                    .get()
+            bundle(enforce = false).bundle()
+            assertTrue(File(dir, "out-false.zip").isFile)
+            assertFailsWith<org.gradle.api.GradleException> { bundle(enforce = true).bundle() }
+            // Enforced unless a run says otherwise.
+            assertFailsWith<org.gradle.api.GradleException> { bundle(enforce = null).bundle() }
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
     @Test
     fun bundleBudgetFlagsTooManyFilesOrTooManyBytes() {
         assertEquals(emptyList(), CentralPortalBundler.budgetViolations(516, 15L * 1024 * 1024))

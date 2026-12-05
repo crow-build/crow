@@ -314,6 +314,11 @@ val bundleCentralPortal =
         outputZip.set(
             layout.buildDirectory.file("central-portal/crow-$crowVersion-central-bundle.zip")
         )
+        // The release workflow passes -Pcrow.centralBudget=false when the run doesn't upload to
+        // Central (rcs and stable releases go to maven.crow.build).
+        enforceBudget.set(
+            providers.gradleProperty("crow.centralBudget").map { it.toBoolean() }.orElse(true)
+        )
     }
 
 val centralUsername =

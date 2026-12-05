@@ -747,6 +747,16 @@ public abstract class BundleCentralPortalTask : DefaultTask() {
 
     @get:OutputFile public abstract val outputZip: RegularFileProperty
 
+    /**
+     * Fail when the bundle is over Central's monthly budget. Only a run that uploads to Central
+     * needs it: releases go to maven.crow.build, and Central gets hand-picked milestones.
+     */
+    @get:Input public abstract val enforceBudget: Property<Boolean>
+
+    init {
+        enforceBudget.convention(true)
+    }
+
     @TaskAction
     public fun bundle() {
         val out = outputZip.get().asFile
@@ -756,7 +766,12 @@ public abstract class BundleCentralPortalTask : DefaultTask() {
             "Created Central Portal bundle ${out.absolutePath} ($count files, ${bytes / 1024} KiB)."
         )
         val over = CentralPortalBundler.budgetViolations(count, bytes)
-        if (over.isNotEmpty()) {
+        if (over.isNotEmpty() && !enforceBudget.get()) {
+            logger.warn(
+                "Release bundle is over Central's budget (${over.joinToString()}); fine for " +
+                    "maven.crow.build, but it can't go to Central as is."
+            )
+        } else if (over.isNotEmpty()) {
             throw GradleException(
                 "Release bundle is over its size budget: ${over.joinToString()}. Central limits files and " +
                     "size per month; find what grew before releasing."
