@@ -324,6 +324,11 @@ public class AgentRunner(
     private val reasoningEffort: String? = null,
     /** Maximum model turns per wake-up run to bound runaway loops. */
     private val maxTurnsPerRun: Int = 16,
+    /**
+     * When set, read at the start of every run instead of [systemPrompt], so edits to the agent's
+     * files and new memories reach the next run ([AgentPrompt.compose]).
+     */
+    private val systemPromptSource: (() -> String)? = null,
 ) {
     private val runMutex = Mutex()
     private val messageCounter = AtomicLong(0L)
@@ -412,6 +417,7 @@ public class AgentRunner(
                 }
             }
 
+            val runSystemPrompt = systemPromptSource?.invoke() ?: systemPrompt
             val runId = state.activeRunId ?: "run_${state.runCount + 1}"
             val isNewRun = state.activeRunId == null
             val runReceipts = ArrayList<PrivacyReceipt>()
@@ -568,7 +574,7 @@ public class AgentRunner(
                     // 2c. Build redacted ModelRequest + PrivacyReceipt and call provider.
                     val secretValues = vault.knownSecretValues()
                     val safeSystemPrompt =
-                        VaultPlaceholders.redactSecrets(systemPrompt, secretValues)
+                        VaultPlaceholders.redactSecrets(runSystemPrompt, secretValues)
                     val modelMessages = buildList {
                         if (safeSystemPrompt.isNotBlank()) {
                             add(ModelMessage(role = ModelRole.System, content = safeSystemPrompt))

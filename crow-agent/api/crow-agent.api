@@ -28,6 +28,27 @@ public abstract interface class crow/agent/AgentClock {
 	public abstract fun nowMillis ()J
 }
 
+public final class crow/agent/AgentDirectory {
+	public static final field Companion Lcrow/agent/AgentDirectory$Companion;
+	public static final field USER_LIMIT I
+	public fun <init> (Ljava/io/File;)V
+	public final fun create (Lcrow/agent/AgentProfile;)Lcrow/agent/AgentProfile;
+	public final fun delete (Ljava/lang/String;)V
+	public final fun getRoot ()Ljava/io/File;
+	public final fun getUserFile ()Ljava/io/File;
+	public final fun home (Ljava/lang/String;)Lcrow/agent/AgentHome;
+	public final fun list ()Ljava/util/List;
+	public final fun primary ()Lcrow/agent/AgentProfile;
+	public final fun readUser (I)Ljava/lang/String;
+	public static synthetic fun readUser$default (Lcrow/agent/AgentDirectory;IILjava/lang/Object;)Ljava/lang/String;
+	public final fun update (Lcrow/agent/AgentProfile;)V
+}
+
+public final class crow/agent/AgentDirectory$Companion {
+	public final fun isValidId (Ljava/lang/String;)Z
+	public final fun slug (Ljava/lang/String;)Ljava/lang/String;
+}
+
 public abstract interface class crow/agent/AgentEvent {
 	public abstract fun getTimestampMillis ()J
 }
@@ -275,6 +296,44 @@ public final class crow/agent/AgentEventLog$DefaultImpls {
 	public static synthetic fun readFrom$default (Lcrow/agent/AgentEventLog;JILjava/lang/Object;)Ljava/util/List;
 }
 
+public final class crow/agent/AgentHome {
+	public static final field Companion Lcrow/agent/AgentHome$Companion;
+	public static final field DEFAULT_AVATAR Ljava/lang/String;
+	public static final field DEFAULT_COLOR I
+	public static final field MEMORY_INDEX_LIMIT I
+	public fun <init> (Ljava/io/File;)V
+	public final fun exists ()Z
+	public final fun getId ()Ljava/lang/String;
+	public final fun getMemory ()Ljava/io/File;
+	public final fun getMemoryIndex ()Ljava/io/File;
+	public final fun getRoot ()Ljava/io/File;
+	public final fun getWorkspace ()Ljava/io/File;
+	public final fun readMemoryIndex (I)Ljava/lang/String;
+	public static synthetic fun readMemoryIndex$default (Lcrow/agent/AgentHome;IILjava/lang/Object;)Ljava/lang/String;
+	public final fun readProfile ()Lcrow/agent/AgentProfile;
+	public final fun writeProfile (Lcrow/agent/AgentProfile;)V
+}
+
+public final class crow/agent/AgentHome$Companion {
+	public final fun formatColor (I)Ljava/lang/String;
+	public final fun parseColor (Ljava/lang/String;)Ljava/lang/Integer;
+}
+
+public final class crow/agent/AgentIdentity {
+	public fun <init> (Ljava/lang/String;Ljava/lang/String;I)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun component2 ()Ljava/lang/String;
+	public final fun component3 ()I
+	public final fun copy (Ljava/lang/String;Ljava/lang/String;I)Lcrow/agent/AgentIdentity;
+	public static synthetic fun copy$default (Lcrow/agent/AgentIdentity;Ljava/lang/String;Ljava/lang/String;IILjava/lang/Object;)Lcrow/agent/AgentIdentity;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getAvatar ()Ljava/lang/String;
+	public final fun getColor ()I
+	public final fun getName ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
 public abstract interface class crow/agent/AgentInbox : java/io/Closeable {
 	public abstract fun acknowledgeUpTo (J)V
 	public fun close ()V
@@ -285,6 +344,35 @@ public abstract interface class crow/agent/AgentInbox : java/io/Closeable {
 
 public final class crow/agent/AgentInbox$DefaultImpls {
 	public static fun close (Lcrow/agent/AgentInbox;)V
+}
+
+public final class crow/agent/AgentProfile {
+	public fun <init> (Ljava/lang/String;Lcrow/agent/AgentIdentity;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Z)V
+	public synthetic fun <init> (Ljava/lang/String;Lcrow/agent/AgentIdentity;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;ZILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun component2 ()Lcrow/agent/AgentIdentity;
+	public final fun component3 ()Ljava/lang/String;
+	public final fun component4 ()Ljava/lang/String;
+	public final fun component5 ()Ljava/lang/String;
+	public final fun component6 ()Z
+	public final fun copy (Ljava/lang/String;Lcrow/agent/AgentIdentity;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Z)Lcrow/agent/AgentProfile;
+	public static synthetic fun copy$default (Lcrow/agent/AgentProfile;Ljava/lang/String;Lcrow/agent/AgentIdentity;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;ZILjava/lang/Object;)Lcrow/agent/AgentProfile;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getId ()Ljava/lang/String;
+	public final fun getIdentity ()Lcrow/agent/AgentIdentity;
+	public final fun getModel ()Ljava/lang/String;
+	public final fun getPrimary ()Z
+	public final fun getRules ()Ljava/lang/String;
+	public final fun getSoul ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class crow/agent/AgentPrompt {
+	public static final field DEFAULT_SAFETY Ljava/lang/String;
+	public static final field INSTANCE Lcrow/agent/AgentPrompt;
+	public final fun compose (Lcrow/agent/AgentProfile;Ljava/lang/String;Ljava/lang/String;Ljava/util/List;Ljava/lang/String;)Ljava/lang/String;
+	public static synthetic fun compose$default (Lcrow/agent/AgentPrompt;Lcrow/agent/AgentProfile;Ljava/lang/String;Ljava/lang/String;Ljava/util/List;Ljava/lang/String;ILjava/lang/Object;)Ljava/lang/String;
 }
 
 public final class crow/agent/AgentReplay {
@@ -368,8 +456,8 @@ public final class crow/agent/AgentRunStatus : java/lang/Enum {
 }
 
 public final class crow/agent/AgentRunner {
-	public fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Lcrow/agent/ModelProvider;Lcrow/agent/AgentToolRegistry;Lcrow/agent/AgentEventLog;Lcrow/agent/AgentInbox;Lcrow/agent/SecretVault;Lcrow/agent/AgentScope;Lcrow/agent/AgentClock;Ljava/lang/String;I)V
-	public synthetic fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Lcrow/agent/ModelProvider;Lcrow/agent/AgentToolRegistry;Lcrow/agent/AgentEventLog;Lcrow/agent/AgentInbox;Lcrow/agent/SecretVault;Lcrow/agent/AgentScope;Lcrow/agent/AgentClock;Ljava/lang/String;IILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Lcrow/agent/ModelProvider;Lcrow/agent/AgentToolRegistry;Lcrow/agent/AgentEventLog;Lcrow/agent/AgentInbox;Lcrow/agent/SecretVault;Lcrow/agent/AgentScope;Lcrow/agent/AgentClock;Ljava/lang/String;ILkotlin/jvm/functions/Function0;)V
+	public synthetic fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Lcrow/agent/ModelProvider;Lcrow/agent/AgentToolRegistry;Lcrow/agent/AgentEventLog;Lcrow/agent/AgentInbox;Lcrow/agent/SecretVault;Lcrow/agent/AgentScope;Lcrow/agent/AgentClock;Ljava/lang/String;ILkotlin/jvm/functions/Function0;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public final fun getAgentId ()Ljava/lang/String;
 	public final fun getEventLog ()Lcrow/agent/AgentEventLog;
 	public final fun getInbox ()Lcrow/agent/AgentInbox;
@@ -908,5 +996,18 @@ public final class crow/agent/VaultSubstitutionResult {
 	public final fun getSecretNames ()Ljava/util/List;
 	public fun hashCode ()I
 	public fun toString ()Ljava/lang/String;
+}
+
+public final class crow/agent/WorkspaceTools {
+	public static final field Companion Lcrow/agent/WorkspaceTools$Companion;
+	public static final field USER_FILE Ljava/lang/String;
+	public fun <init> (Ljava/io/File;Ljava/io/File;ZZJ)V
+	public synthetic fun <init> (Ljava/io/File;Ljava/io/File;ZZJILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun all ()Ljava/util/List;
+	public final fun getRoot ()Ljava/io/File;
+	public final fun resolve (Ljava/lang/String;)Ljava/io/File;
+}
+
+public final class crow/agent/WorkspaceTools$Companion {
 }
 
