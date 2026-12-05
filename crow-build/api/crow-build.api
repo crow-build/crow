@@ -50,11 +50,15 @@ public final class crow/build/android/AdbRunner {
 
 public final class crow/build/android/AndroidBuildOptions {
 	public fun <init> ()V
-	public fun <init> (ZZZLjava/io/File;Ljava/io/File;Ljava/io/File;Ljava/util/List;Ljava/io/File;ZLjava/util/List;Z)V
-	public synthetic fun <init> (ZZZLjava/io/File;Ljava/io/File;Ljava/io/File;Ljava/util/List;Ljava/io/File;ZLjava/util/List;ZILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public fun <init> (ZZZLjava/io/File;Ljava/io/File;Ljava/io/File;Ljava/util/List;Ljava/io/File;ZLjava/util/List;ZLjava/lang/String;Ljava/lang/Integer;Ljava/lang/String;Ljava/util/Map;)V
+	public synthetic fun <init> (ZZZLjava/io/File;Ljava/io/File;Ljava/io/File;Ljava/util/List;Ljava/io/File;ZLjava/util/List;ZLjava/lang/String;Ljava/lang/Integer;Ljava/lang/String;Ljava/util/Map;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public final fun component1 ()Z
 	public final fun component10 ()Ljava/util/List;
 	public final fun component11 ()Z
+	public final fun component12 ()Ljava/lang/String;
+	public final fun component13 ()Ljava/lang/Integer;
+	public final fun component14 ()Ljava/lang/String;
+	public final fun component15 ()Ljava/util/Map;
 	public final fun component2 ()Z
 	public final fun component3 ()Z
 	public final fun component4 ()Ljava/io/File;
@@ -63,19 +67,24 @@ public final class crow/build/android/AndroidBuildOptions {
 	public final fun component7 ()Ljava/util/List;
 	public final fun component8 ()Ljava/io/File;
 	public final fun component9 ()Z
-	public final fun copy (ZZZLjava/io/File;Ljava/io/File;Ljava/io/File;Ljava/util/List;Ljava/io/File;ZLjava/util/List;Z)Lcrow/build/android/AndroidBuildOptions;
-	public static synthetic fun copy$default (Lcrow/build/android/AndroidBuildOptions;ZZZLjava/io/File;Ljava/io/File;Ljava/io/File;Ljava/util/List;Ljava/io/File;ZLjava/util/List;ZILjava/lang/Object;)Lcrow/build/android/AndroidBuildOptions;
+	public final fun copy (ZZZLjava/io/File;Ljava/io/File;Ljava/io/File;Ljava/util/List;Ljava/io/File;ZLjava/util/List;ZLjava/lang/String;Ljava/lang/Integer;Ljava/lang/String;Ljava/util/Map;)Lcrow/build/android/AndroidBuildOptions;
+	public static synthetic fun copy$default (Lcrow/build/android/AndroidBuildOptions;ZZZLjava/io/File;Ljava/io/File;Ljava/io/File;Ljava/util/List;Ljava/io/File;ZLjava/util/List;ZLjava/lang/String;Ljava/lang/Integer;Ljava/lang/String;Ljava/util/Map;ILjava/lang/Object;)Lcrow/build/android/AndroidBuildOptions;
+	public final fun envLookup ()Lkotlin/jvm/functions/Function1;
 	public fun equals (Ljava/lang/Object;)Z
 	public final fun getAndroidSdkDir ()Ljava/io/File;
 	public final fun getCacheDir ()Ljava/io/File;
 	public final fun getCrowCompilerPluginJar ()Ljava/io/File;
+	public final fun getEnv ()Ljava/util/Map;
 	public final fun getExtraClasspath ()Ljava/util/List;
 	public final fun getExtraRepositories ()Ljava/util/List;
+	public final fun getFlavor ()Ljava/lang/String;
 	public final fun getHotReload ()Z
 	public final fun getKeystoreFile ()Ljava/io/File;
 	public final fun getLocked ()Z
 	public final fun getMinify ()Z
 	public final fun getRelease ()Z
+	public final fun getVersionCodeOverride ()Ljava/lang/Integer;
+	public final fun getVersionNameOverride ()Ljava/lang/String;
 	public final fun getWriteLockfile ()Z
 	public fun hashCode ()I
 	public fun toString ()Ljava/lang/String;
@@ -89,6 +98,11 @@ public final class crow/build/android/AndroidBuildPipeline {
 	public static synthetic fun build$default (Lcrow/build/android/AndroidBuildPipeline;Ljava/io/File;Lcrow/build/android/AndroidBuildOptions;Lkotlin/jvm/functions/Function1;ILjava/lang/Object;)Lcrow/build/android/AndroidBuildResult;
 	public final fun checkDiagnostics (Ljava/io/File;Lcrow/build/android/AndroidBuildOptions;)Lcrow/build/android/DiagnosticsResult;
 	public static synthetic fun checkDiagnostics$default (Lcrow/build/android/AndroidBuildPipeline;Ljava/io/File;Lcrow/build/android/AndroidBuildOptions;ILjava/lang/Object;)Lcrow/build/android/DiagnosticsResult;
+}
+
+public final class crow/build/android/AndroidBuildPipelineKt {
+	public static final fun androidBuildRoot (Ljava/io/File;Ljava/lang/String;Ljava/lang/String;)Ljava/io/File;
+	public static final fun clientEnvLookup (Ljava/util/Map;)Lkotlin/jvm/functions/Function1;
 }
 
 public final class crow/build/android/AndroidBuildResult {
@@ -470,20 +484,22 @@ public final class crow/build/android/TestRunner {
 
 public final class crow/build/android/TestRunner$Options {
 	public fun <init> ()V
-	public fun <init> (Ljava/lang/String;ZLjava/io/File;Ljava/io/File;Ljava/io/File;Ljava/util/List;)V
-	public synthetic fun <init> (Ljava/lang/String;ZLjava/io/File;Ljava/io/File;Ljava/io/File;Ljava/util/List;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public fun <init> (Ljava/lang/String;ZLjava/io/File;Ljava/io/File;Ljava/io/File;Ljava/util/List;Ljava/util/Map;)V
+	public synthetic fun <init> (Ljava/lang/String;ZLjava/io/File;Ljava/io/File;Ljava/io/File;Ljava/util/List;Ljava/util/Map;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public final fun component1 ()Ljava/lang/String;
 	public final fun component2 ()Z
 	public final fun component3 ()Ljava/io/File;
 	public final fun component4 ()Ljava/io/File;
 	public final fun component5 ()Ljava/io/File;
 	public final fun component6 ()Ljava/util/List;
-	public final fun copy (Ljava/lang/String;ZLjava/io/File;Ljava/io/File;Ljava/io/File;Ljava/util/List;)Lcrow/build/android/TestRunner$Options;
-	public static synthetic fun copy$default (Lcrow/build/android/TestRunner$Options;Ljava/lang/String;ZLjava/io/File;Ljava/io/File;Ljava/io/File;Ljava/util/List;ILjava/lang/Object;)Lcrow/build/android/TestRunner$Options;
+	public final fun component7 ()Ljava/util/Map;
+	public final fun copy (Ljava/lang/String;ZLjava/io/File;Ljava/io/File;Ljava/io/File;Ljava/util/List;Ljava/util/Map;)Lcrow/build/android/TestRunner$Options;
+	public static synthetic fun copy$default (Lcrow/build/android/TestRunner$Options;Ljava/lang/String;ZLjava/io/File;Ljava/io/File;Ljava/io/File;Ljava/util/List;Ljava/util/Map;ILjava/lang/Object;)Lcrow/build/android/TestRunner$Options;
 	public fun equals (Ljava/lang/Object;)Z
 	public final fun getAndroidSdkDir ()Ljava/io/File;
 	public final fun getCacheDir ()Ljava/io/File;
 	public final fun getCrowCompilerPluginJar ()Ljava/io/File;
+	public final fun getEnv ()Ljava/util/Map;
 	public final fun getExtraClasspath ()Ljava/util/List;
 	public final fun getFilter ()Ljava/lang/String;
 	public final fun getLocked ()Z
@@ -780,9 +796,10 @@ public final class crow/build/headless/PreviewRunner$Companion {
 }
 
 public final class crow/build/headless/PreviewRunner$Options {
-	public fun <init> (Ljava/io/File;Ljava/lang/String;FZZLjava/io/File;Ljava/io/File;Ljava/io/File;Ljava/util/List;)V
-	public synthetic fun <init> (Ljava/io/File;Ljava/lang/String;FZZLjava/io/File;Ljava/io/File;Ljava/io/File;Ljava/util/List;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public fun <init> (Ljava/io/File;Ljava/lang/String;FZZLjava/io/File;Ljava/io/File;Ljava/io/File;Ljava/util/List;Ljava/util/Map;)V
+	public synthetic fun <init> (Ljava/io/File;Ljava/lang/String;FZZLjava/io/File;Ljava/io/File;Ljava/io/File;Ljava/util/List;Ljava/util/Map;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public final fun component1 ()Ljava/io/File;
+	public final fun component10 ()Ljava/util/Map;
 	public final fun component2 ()Ljava/lang/String;
 	public final fun component3 ()F
 	public final fun component4 ()Z
@@ -791,14 +808,15 @@ public final class crow/build/headless/PreviewRunner$Options {
 	public final fun component7 ()Ljava/io/File;
 	public final fun component8 ()Ljava/io/File;
 	public final fun component9 ()Ljava/util/List;
-	public final fun copy (Ljava/io/File;Ljava/lang/String;FZZLjava/io/File;Ljava/io/File;Ljava/io/File;Ljava/util/List;)Lcrow/build/headless/PreviewRunner$Options;
-	public static synthetic fun copy$default (Lcrow/build/headless/PreviewRunner$Options;Ljava/io/File;Ljava/lang/String;FZZLjava/io/File;Ljava/io/File;Ljava/io/File;Ljava/util/List;ILjava/lang/Object;)Lcrow/build/headless/PreviewRunner$Options;
+	public final fun copy (Ljava/io/File;Ljava/lang/String;FZZLjava/io/File;Ljava/io/File;Ljava/io/File;Ljava/util/List;Ljava/util/Map;)Lcrow/build/headless/PreviewRunner$Options;
+	public static synthetic fun copy$default (Lcrow/build/headless/PreviewRunner$Options;Ljava/io/File;Ljava/lang/String;FZZLjava/io/File;Ljava/io/File;Ljava/io/File;Ljava/util/List;Ljava/util/Map;ILjava/lang/Object;)Lcrow/build/headless/PreviewRunner$Options;
 	public fun equals (Ljava/lang/Object;)Z
 	public final fun getAndroidSdkDir ()Ljava/io/File;
 	public final fun getCacheDir ()Ljava/io/File;
 	public final fun getCrowCompilerPluginJar ()Ljava/io/File;
 	public final fun getDensity ()F
 	public final fun getDumpTree ()Z
+	public final fun getEnv ()Ljava/util/Map;
 	public final fun getExtraClasspath ()Ljava/util/List;
 	public final fun getFilter ()Ljava/lang/String;
 	public final fun getLocked ()Z
@@ -998,10 +1016,14 @@ public final class crow/build/headless/WorkerTestOutcome {
 
 public final class crow/build/live/Tier2HotReloadOptions {
 	public fun <init> ()V
-	public fun <init> (Ljava/util/List;Ljava/lang/String;ILjava/lang/Integer;Ljava/io/File;Ljava/io/File;Ljava/io/File;Ljava/util/List;ZLkotlin/jvm/functions/Function3;)V
-	public synthetic fun <init> (Ljava/util/List;Ljava/lang/String;ILjava/lang/Integer;Ljava/io/File;Ljava/io/File;Ljava/io/File;Ljava/util/List;ZLkotlin/jvm/functions/Function3;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public fun <init> (Ljava/util/List;Ljava/lang/String;ILjava/lang/Integer;Ljava/io/File;Ljava/io/File;Ljava/io/File;Ljava/util/List;ZLkotlin/jvm/functions/Function3;Ljava/lang/String;Ljava/lang/Integer;Ljava/lang/String;Ljava/util/Map;)V
+	public synthetic fun <init> (Ljava/util/List;Ljava/lang/String;ILjava/lang/Integer;Ljava/io/File;Ljava/io/File;Ljava/io/File;Ljava/util/List;ZLkotlin/jvm/functions/Function3;Ljava/lang/String;Ljava/lang/Integer;Ljava/lang/String;Ljava/util/Map;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public final fun component1 ()Ljava/util/List;
 	public final fun component10 ()Lkotlin/jvm/functions/Function3;
+	public final fun component11 ()Ljava/lang/String;
+	public final fun component12 ()Ljava/lang/Integer;
+	public final fun component13 ()Ljava/lang/String;
+	public final fun component14 ()Ljava/util/Map;
 	public final fun component2 ()Ljava/lang/String;
 	public final fun component3 ()I
 	public final fun component4 ()Ljava/lang/Integer;
@@ -1010,19 +1032,23 @@ public final class crow/build/live/Tier2HotReloadOptions {
 	public final fun component7 ()Ljava/io/File;
 	public final fun component8 ()Ljava/util/List;
 	public final fun component9 ()Z
-	public final fun copy (Ljava/util/List;Ljava/lang/String;ILjava/lang/Integer;Ljava/io/File;Ljava/io/File;Ljava/io/File;Ljava/util/List;ZLkotlin/jvm/functions/Function3;)Lcrow/build/live/Tier2HotReloadOptions;
-	public static synthetic fun copy$default (Lcrow/build/live/Tier2HotReloadOptions;Ljava/util/List;Ljava/lang/String;ILjava/lang/Integer;Ljava/io/File;Ljava/io/File;Ljava/io/File;Ljava/util/List;ZLkotlin/jvm/functions/Function3;ILjava/lang/Object;)Lcrow/build/live/Tier2HotReloadOptions;
+	public final fun copy (Ljava/util/List;Ljava/lang/String;ILjava/lang/Integer;Ljava/io/File;Ljava/io/File;Ljava/io/File;Ljava/util/List;ZLkotlin/jvm/functions/Function3;Ljava/lang/String;Ljava/lang/Integer;Ljava/lang/String;Ljava/util/Map;)Lcrow/build/live/Tier2HotReloadOptions;
+	public static synthetic fun copy$default (Lcrow/build/live/Tier2HotReloadOptions;Ljava/util/List;Ljava/lang/String;ILjava/lang/Integer;Ljava/io/File;Ljava/io/File;Ljava/io/File;Ljava/util/List;ZLkotlin/jvm/functions/Function3;Ljava/lang/String;Ljava/lang/Integer;Ljava/lang/String;Ljava/util/Map;ILjava/lang/Object;)Lcrow/build/live/Tier2HotReloadOptions;
 	public fun equals (Ljava/lang/Object;)Z
 	public final fun getAndroidSdkDir ()Ljava/io/File;
 	public final fun getCacheDir ()Ljava/io/File;
 	public final fun getChangedFiles ()Ljava/util/List;
 	public final fun getCrowCompilerPluginJar ()Ljava/io/File;
 	public final fun getDexCompilerOverride ()Lkotlin/jvm/functions/Function3;
+	public final fun getEnv ()Ljava/util/Map;
 	public final fun getExtraClasspath ()Ljava/util/List;
+	public final fun getFlavor ()Ljava/lang/String;
 	public final fun getHost ()Ljava/lang/String;
 	public final fun getKeepAlive ()Z
 	public final fun getMinSdk ()Ljava/lang/Integer;
 	public final fun getPort ()I
+	public final fun getVersionCodeOverride ()Ljava/lang/Integer;
+	public final fun getVersionNameOverride ()Ljava/lang/String;
 	public fun hashCode ()I
 	public fun toString ()Ljava/lang/String;
 }

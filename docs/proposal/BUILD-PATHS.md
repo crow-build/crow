@@ -31,8 +31,8 @@ And the hot-reload path is wired halfway on both sides: the Gradle `crow.hotRelo
 
 ## 3. One config: `crow.jsonc` is the source of truth
 
-- The **`crow.app` Gradle plugin reads `crow.jsonc`** and configures AGP from it, with the same parser `crow-build` uses. The parser (`crow.build.manifest`) moves from `:crow-build` into `crow-codegen/`, which `build-logic/` already depends on; it configures: `applicationId`, `namespace`, SDK levels, version, permissions, dependencies (`"bom"` → the Crow BOM), the Crow compiler plugin, routes, symbols subsetting.
-- **`build.gradle.kts` keeps only what `crow.jsonc` can't say**: release signing secrets, flavors, custom tasks. Setting a value both places is a build error naming both files, never a silent winner.
+- The **`crow.app` Gradle plugin reads `crow.jsonc`** and configures AGP from it, with the same parser `crow-build` uses. The parser (`crow.build.manifest`) moves from `:crow-build` into `crow-codegen/`, which `build-logic/` already depends on; it configures: `applicationId`, `namespace`, SDK levels, version, permissions, dependencies (`"bom"` → the Crow BOM), the Crow compiler plugin, routes, symbols subsetting, product flavors (`flavors` / `defaultFlavor`), and typed `CrowConfig` (`config`).
+- **`build.gradle.kts` keeps only what `crow.jsonc` can't say**: release signing secrets, custom tasks, and any extra AGP DSL outside the manifest. Setting a manifest-owned value in both places (including declaring `productFlavors`/`flavorDimensions` in `build.gradle.kts` when `crow.jsonc` declares `flavors`) is a build error naming both files, never a silent winner.
 - A new app's `build.gradle.kts` is three lines: `plugins { id("crow.app") }`.
 
 ## 4. Parity test

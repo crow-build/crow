@@ -3,6 +3,7 @@ package crow.build.mcp
 import crow.build.android.AndroidBuildOptions
 import crow.build.android.AndroidBuildPipeline
 import crow.build.android.K2BuildCompiler
+import crow.build.android.SourceLayout
 import crow.build.android.TestRunner
 import crow.build.headless.PreviewRunner
 import crow.build.live.DevAgentClient
@@ -10,6 +11,10 @@ import crow.build.live.LoopbackHostValidator
 import crow.build.live.Tier2HotReloadOptions
 import crow.build.live.Tier2HotReloadService
 import crow.codegen.CrowVersion
+import crow.codegen.lint.CrowLinter
+import crow.codegen.lint.LintOptions
+import crow.codegen.lint.LintSeverity
+import crow.codegen.lint.LintSource
 import crow.codegen.manifest.ConfigNode
 import crow.codegen.manifest.DependencySpec
 import crow.codegen.manifest.JsoncParser
@@ -324,7 +329,7 @@ public class CrowMcpServer(
                 toolDef(
                     name = "crow_diagnostics",
                     description =
-                        "Run a fast Kotlin K2 + crow-compiler (CR1001-CR2007) typecheck without packaging an APK.",
+                        "Run a fast Kotlin K2 + crow-compiler (CR1001-CR3005) typecheck and CrowLinter architecture/size checks (CL1001-CL1004) without packaging an APK.",
                     properties =
                         linkedMapOf(
                             "projectDir" to prop("string", "Path to the Crow project directory.")
@@ -573,6 +578,51 @@ public class CrowMcpServer(
             }
             "crow_diagnostics" -> {
                 val res = buildPipeline.checkDiagnostics(projectDir = projectDir)
+                val lintFindings =
+                    try {
+                        val manifest = ManifestLoader.load(projectDir).manifest
+                        val canonicalDir = projectDir.canonicalFile
+                        val lintSources =
+                            SourceLayout(canonicalDir, manifest).mainSources().map { file ->
+                                val rel =
+                                    runCatching { file.canonicalFile.relativeTo(canonicalDir).path }
+                                        .getOrElse { file.path }
+                                        .replace(File.separatorChar, '/')
+                                LintSource(path = rel, text = file.readText())
+                            }
+                        CrowLinter.lint(
+                                lintSources,
+                                LintOptions(rootPackage = manifest.packageName),
+                            )
+                            .findings
+                    } catch (e: Exception) {
+                        listOf(
+                            crow.codegen.lint.LintFinding(
+                                rule = "CL0000",
+                                severity = LintSeverity.ERROR,
+                                file = ManifestLoader.findManifestFile(projectDir)?.name ?: "crow.jsonc",
+                                line = 1,
+                                column = 1,
+                                message = "Crow linter failed: ${e.message ?: e::class.simpleName}",
+                            )
+                        )
+                    }
+                val lintNode =
+                    ConfigNode.ArrayNode(
+                        lintFindings.map { f ->
+                            obj(
+                                "column" to ConfigNode.IntNode(f.column.toLong()),
+                                "file" to ConfigNode.StringNode(f.file),
+                                "line" to ConfigNode.IntNode(f.line.toLong()),
+                                "message" to ConfigNode.StringNode(f.message),
+                                "rule" to ConfigNode.StringNode(f.rule),
+                                "severity" to
+                                    ConfigNode.StringNode(
+                                        if (f.severity == LintSeverity.ERROR) "error" else "warning"
+                                    ),
+                            )
+                        }
+                    )
                 val payload =
                     obj(
                             "diagnostics" to encodeDiagnostics(res.diagnostics),
@@ -580,6 +630,7 @@ public class CrowMcpServer(
                             "error" to
                                 (res.errorMessage?.let(ConfigNode::StringNode)
                                     ?: ConfigNode.NullNode()),
+                            "lint" to lintNode,
                             "ok" to ConfigNode.BoolNode(res.ok),
                         )
                         .withPluginWarning()

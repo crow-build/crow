@@ -33,8 +33,11 @@ Every manifest must define `name` and `package`, either at the top level or insi
 | `$schema` | `string \| null` | No | Optional JSON Schema URI for IDE autocomplete (excluded from crow.lock manifestHash). minLength `1` |
 | `android` | `object` | No | Android APK & manifest build settings |
 | `app` | `object` | No | Optional app identity table (alternative to top-level name/version/package) |
+| `config` | `map<string, string \| boolean \| integer \| number>` | No | Typed key-value config entries emitted onto &lt;package&gt;.CrowConfig. key pattern `^[A-Za-z_][A-Za-z0-9_]*$` |
 | `crow` | `string \| object` | No | Crow BOM and compiler plugin version |
+| `defaultFlavor` | `string \| null` | No | Default product flavor selected when --flavor is omitted. minLength `1` |
 | `dependencies` | `map<string, string \| object>` | No | Map of Maven coordinates ('group:artifact') or 'crow-*' shorthands to version, 'bom', or local path specs. key pattern `^[A-Za-z0-9_.-]+(:[A-Za-z0-9_.-]+)?$` |
+| `flavors` | `map<string, object>` | No | Single-dimension product flavors (free, pro, staging, prod). key pattern `^[a-z][a-zA-Z0-9]*$` |
 | `jvmTarget` | `integer` | No | JVM bytecode target version. range `11..25` |
 | `kotlin` | `string` | No | Kotlin K2 compiler version. minLength `1` |
 | `name` | `string` | No | Project name. minLength `1`; pattern `^[A-Za-z][A-Za-z0-9_.-]*$` |

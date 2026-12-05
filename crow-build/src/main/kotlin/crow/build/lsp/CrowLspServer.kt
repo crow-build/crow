@@ -3,17 +3,26 @@ package crow.build.lsp
 import crow.build.android.AndroidSdkLocator
 import crow.build.android.K2BuildCompiler
 import crow.build.android.SourceLayout
+import crow.build.android.androidBuildRoot
+import crow.build.android.defaultFlavorOf
 import crow.build.resolve.CrowLock
 import crow.build.resolve.MavenResolver
 import crow.build.resolve.ResolutionQuery
 import crow.codegen.CrowVersion
 import crow.codegen.app.AppSource
+import crow.codegen.app.CrowConfigGenerator
 import crow.codegen.app.findCrowAppPlan
 import crow.codegen.app.generateCrowActivityKotlin
 import crow.codegen.app.generateCrowApplicationKotlin
 import crow.codegen.manifest.ConfigNode
 import crow.codegen.manifest.JsoncParser
+import crow.codegen.manifest.ManifestFormat
+import crow.codegen.manifest.ManifestIssueSeverity
 import crow.codegen.manifest.ManifestLoader
+import crow.codegen.manifest.ManifestParseException
+import crow.codegen.manifest.ManifestValidationException
+import crow.codegen.manifest.ManifestValidator
+import crow.codegen.manifest.TomlParser
 import crow.codegen.manifest.toCanonicalJson
 import crow.codegen.routes.RouteSource
 import crow.codegen.routes.RoutesException
@@ -493,16 +502,124 @@ public class CrowLspServer(
         }
     }
 
+    private fun isManifestDocument(targetFile: File?): Boolean =
+        targetFile != null &&
+            (targetFile.name == ManifestLoader.JSONC_FILENAME ||
+                targetFile.name == ManifestLoader.TOML_FILENAME)
+
+    /**
+     * Parses and validates an open `crow.jsonc` or `crow.toml` buffer in memory using
+     * [JsoncParser]/[TomlParser] + [ManifestLoader.decode] + [ManifestValidator.validate],
+     * publishing located diagnostics as the user types (`docs/proposal/FLAVORS.md` §1).
+     */
+    private fun analyzeManifestDiagnostics(
+        doc: OpenDocument,
+        targetFile: File,
+    ): List<CompileDiagnostic> =
+        try {
+            analyzeManifestDiagnosticsInner(doc, targetFile)
+        } catch (e: Exception) {
+            listOf(
+                CompileDiagnostic(
+                    severity = "error",
+                    file = targetFile.canonicalPath,
+                    line = 1,
+                    column = 1,
+                    message = e.message ?: "Internal manifest analysis error",
+                    code = "manifest_internal",
+                )
+            )
+        }
+
+    private fun analyzeManifestDiagnosticsInner(
+        doc: OpenDocument,
+        targetFile: File,
+    ): List<CompileDiagnostic> {
+        val format =
+            if (targetFile.name == ManifestLoader.TOML_FILENAME) ManifestFormat.Toml
+            else ManifestFormat.Jsonc
+        val ast =
+            try {
+                when (format) {
+                    ManifestFormat.Jsonc -> JsoncParser.parseObject(doc.text, targetFile.name)
+                    ManifestFormat.Toml -> TomlParser.parse(doc.text, targetFile.name)
+                }
+            } catch (e: ManifestParseException) {
+                return listOf(
+                    CompileDiagnostic(
+                        severity = "error",
+                        file = targetFile.canonicalPath,
+                        line = e.span?.line ?: 1,
+                        column = e.span?.column ?: 1,
+                        message = e.message ?: "Manifest syntax error",
+                        code = "manifest_syntax",
+                    )
+                )
+            }
+        val manifest =
+            try {
+                ManifestLoader.decode(ast)
+            } catch (e: ManifestValidationException) {
+                return if (e.issues.isNotEmpty()) {
+                    e.issues.map { issue ->
+                        CompileDiagnostic(
+                            severity = "error",
+                            file = targetFile.canonicalPath,
+                            line = issue.span?.line ?: 1,
+                            column = issue.span?.column ?: 1,
+                            message =
+                                if (issue.pathString.isEmpty()) issue.message
+                                else "${issue.pathString}: ${issue.message}",
+                            code = issue.code,
+                        )
+                    }
+                } else {
+                    e.errors.map { msg ->
+                        CompileDiagnostic(
+                            severity = "error",
+                            file = targetFile.canonicalPath,
+                            line = 1,
+                            column = 1,
+                            message = msg,
+                            code = "manifest_invalid",
+                        )
+                    }
+                }
+            }
+        val issues =
+            ManifestValidator.validate(
+                manifest = manifest,
+                rawAst = ast,
+                projectDir = targetFile.parentFile,
+            )
+        return issues.map { issue ->
+            CompileDiagnostic(
+                severity =
+                    if (issue.severity == ManifestIssueSeverity.WARNING) "warning" else "error",
+                file = targetFile.canonicalPath,
+                line = issue.span?.line ?: 1,
+                column = issue.span?.column ?: 1,
+                message =
+                    if (issue.pathString.isEmpty()) issue.message
+                    else "${issue.pathString}: ${issue.message}",
+                code = issue.code,
+            )
+        }
+    }
+
     private fun analyzeDocumentDiagnostics(doc: OpenDocument): List<CompileDiagnostic> {
         val targetFile = doc.file?.canonicalFile
+        // A file outside the workspace has no project: no manifest, no dependency resolution, no
+        // compile.
+        if (targetFile != null && !isInWorkspace(targetFile)) return emptyList()
+        if (targetFile != null && isManifestDocument(targetFile)) {
+            return analyzeManifestDiagnostics(doc, targetFile)
+        }
         if (targetFile != null && targetFile.extension != "kt") return emptyList()
         // An untitled buffer has no extension to go by: only one the editor calls Kotlin is.
         if (targetFile == null && doc.languageId?.equals("kotlin", ignoreCase = true) == false) {
             return emptyList()
         }
-        // A file outside the workspace has no project: no manifest, no dependency resolution, no
-        // compile.
-        if (targetFile != null && !isInWorkspace(targetFile)) return emptyList()
         val projectRoot = findProjectRoot(doc.file) ?: workspaceDir
 
         val tempRoot = Files.createTempDirectory("crow-lsp-overlay-").toFile()
@@ -597,6 +714,45 @@ public class CrowLspServer(
                 }
             }
             if (manifest != null) {
+                try {
+                    val resolvedFlavor = manifest.resolveFlavor(includeReleaseSigning = false)
+                    val cfgPkg =
+                        resolvedFlavor.manifest.packageName.ifBlank { resolvedFlavor.applicationId }
+                    val cfgOut =
+                        File(genDir, "config/${cfgPkg.replace('.', '/')}/CrowConfig.kt")
+                    cfgOut.parentFile.mkdirs()
+                    cfgOut.writeText(CrowConfigGenerator.generate(resolvedFlavor, isDebug = true))
+                    generated.add(cfgOut)
+                } catch (e: ManifestValidationException) {
+                    val mFile = ManifestLoader.findManifestFile(projectRoot)
+                    if (mFile != null) {
+                        val issues =
+                            if (e.issues.isNotEmpty()) e.issues
+                            else
+                                e.errors.map {
+                                    crow.codegen.manifest.ManifestValidationIssue(
+                                        path = emptyList(),
+                                        code = "manifest_invalid",
+                                        message = it,
+                                    )
+                                }
+                        for (issue in issues) {
+                            routeErrors +=
+                                CompileDiagnostic(
+                                    severity = "error",
+                                    file = targetFile?.canonicalPath ?: mFile.canonicalPath,
+                                    line = 1,
+                                    column = 1,
+                                    message =
+                                        if (issue.pathString.isEmpty()) issue.message
+                                        else "${issue.pathString}: ${issue.message}",
+                                    code = issue.code,
+                                )
+                        }
+                    }
+                } catch (_: Exception) {
+                    // Best-effort CrowConfig generation; fall through to K2 analysis.
+                }
                 val appSources = compileSources.map { f ->
                     val origPath = overlayPathMap[f.canonicalPath] ?: f.canonicalPath
                     val rel = runCatching {
@@ -735,9 +891,10 @@ public class CrowLspServer(
                 }
             cached.androidJar?.takeIf { it.isFile }?.let { cp.add(it) }
 
+            val defaultFlavor = defaultFlavorOf(manifest)
             listOf(
-                    File(projectRoot, ".crow/build/android/debug/r-classes.jar"),
-                    File(projectRoot, ".crow/build/android/release/r-classes.jar"),
+                    File(androidBuildRoot(projectRoot, defaultFlavor, "debug"), "r-classes.jar"),
+                    File(androidBuildRoot(projectRoot, defaultFlavor, "release"), "r-classes.jar"),
                 )
                 .firstOrNull { it.isFile }
                 ?.let { cp.add(it) }

@@ -143,6 +143,9 @@ pub enum Command {
         release: bool,
         minify: bool,
         locked: bool,
+        flavor: Option<String>,
+        version_code: Option<i64>,
+        version_name: Option<String>,
         project_dir: String,
         out: Option<String>,
         json: bool,
@@ -150,6 +153,9 @@ pub enum Command {
     Run {
         release: bool,
         device: Option<String>,
+        flavor: Option<String>,
+        version_code: Option<i64>,
+        version_name: Option<String>,
         project_dir: String,
         json: bool,
     },
@@ -169,6 +175,9 @@ pub enum Command {
         project_dir: String,
         port: u16,
         device: Option<String>,
+        flavor: Option<String>,
+        version_code: Option<i64>,
+        version_name: Option<String>,
         json: bool,
     },
     Inspect {
@@ -201,6 +210,13 @@ pub enum Command {
     Format {
         paths: Vec<String>,
         check: bool,
+        project_dir: String,
+        json: bool,
+    },
+    Lint {
+        strict: bool,
+        max_lines: Option<i64>,
+        flavor: Option<String>,
         project_dir: String,
         json: bool,
     },
@@ -1044,20 +1060,38 @@ fn build_typed_command(
                 json,
             })
         }
-        "build" => Ok(Command::Build {
-            release: m.bool_flags.remove("release").unwrap_or(false),
-            minify: m.bool_flags.remove("minify").unwrap_or(false),
-            locked: m.bool_flags.remove("locked").unwrap_or(false),
-            project_dir: project_or_dot(),
-            out: m.value_flags.remove("out"),
-            json,
-        }),
-        "run" => Ok(Command::Run {
-            release: m.bool_flags.remove("release").unwrap_or(false),
-            device: m.value_flags.remove("device"),
-            project_dir: project_or_dot(),
-            json,
-        }),
+        "build" => {
+            let version_code = match m.value_flags.remove("version-code") {
+                Some(raw) => Some(parse_version_code(&raw)?),
+                None => None,
+            };
+            Ok(Command::Build {
+                release: m.bool_flags.remove("release").unwrap_or(false),
+                minify: m.bool_flags.remove("minify").unwrap_or(false),
+                locked: m.bool_flags.remove("locked").unwrap_or(false),
+                flavor: m.value_flags.remove("flavor"),
+                version_code,
+                version_name: m.value_flags.remove("version-name"),
+                project_dir: project_or_dot(),
+                out: m.value_flags.remove("out"),
+                json,
+            })
+        }
+        "run" => {
+            let version_code = match m.value_flags.remove("version-code") {
+                Some(raw) => Some(parse_version_code(&raw)?),
+                None => None,
+            };
+            Ok(Command::Run {
+                release: m.bool_flags.remove("release").unwrap_or(false),
+                device: m.value_flags.remove("device"),
+                flavor: m.value_flags.remove("flavor"),
+                version_code,
+                version_name: m.value_flags.remove("version-name"),
+                project_dir: project_or_dot(),
+                json,
+            })
+        }
         "add" => {
             let raw = m.positionals.into_iter().next().ok_or_else(|| {
                 CliError::usage("Missing dependency coordinate <coord> for 'crow add'")
@@ -1083,10 +1117,17 @@ fn build_typed_command(
                 Some(raw) => parse_port(&raw)?,
                 None => 19876,
             };
+            let version_code = match m.value_flags.remove("version-code") {
+                Some(raw) => Some(parse_version_code(&raw)?),
+                None => None,
+            };
             Ok(Command::Dev {
                 project_dir: project_or_dot(),
                 port,
                 device: m.value_flags.remove("device"),
+                flavor: m.value_flags.remove("flavor"),
+                version_code,
+                version_name: m.value_flags.remove("version-name"),
                 json,
             })
         }
@@ -1174,6 +1215,19 @@ fn build_typed_command(
             project_dir: project_or_dot(),
             json,
         }),
+        "lint" => {
+            let max_lines = match m.value_flags.remove("max-lines") {
+                Some(raw) => Some(parse_positive_i32("--max-lines", &raw)?),
+                None => None,
+            };
+            Ok(Command::Lint {
+                strict: m.bool_flags.remove("strict").unwrap_or(false),
+                max_lines,
+                flavor: m.value_flags.remove("flavor"),
+                project_dir: project_or_dot(),
+                json,
+            })
+        }
         "mcp" => {
             let port = match m.value_flags.remove("port") {
                 Some(raw) => parse_port(&raw)?,
@@ -1272,6 +1326,23 @@ fn validate_loopback_host(raw: &str) -> Result<String, CliError> {
         ))
         .with_help("CrowDevAgent is reached over local adb port forwarding on loopback"))
     }
+}
+
+fn parse_version_code(raw: &str) -> Result<i64, CliError> {
+    parse_positive_i32("--version-code", raw)
+}
+
+fn parse_positive_i32(flag: &str, raw: &str) -> Result<i64, CliError> {
+    let v: i64 = raw.parse().map_err(|_| {
+        CliError::usage(format!("Invalid {flag} '{raw}' (expected a positive integer)"))
+    })?;
+    if v <= 0 || v > i64::from(i32::MAX) {
+        return Err(CliError::usage(format!(
+            "Invalid {flag} '{raw}' (expected 1..={})",
+            i32::MAX
+        )));
+    }
+    Ok(v)
 }
 
 fn parse_port(raw: &str) -> Result<u16, CliError> {
@@ -1489,11 +1560,38 @@ mod tests {
                 release: true,
                 minify: false,
                 locked: true,
+                flavor: None,
+                version_code: None,
+                version_name: None,
                 project_dir: ".".into(),
                 out: None,
                 json: false,
             }
         );
+        assert_eq!(
+            cmd(&[
+                "build",
+                "--flavor",
+                "pro",
+                "--version-code",
+                "42",
+                "--version-name",
+                "2.0.0-rc1",
+            ]),
+            Command::Build {
+                release: false,
+                minify: false,
+                locked: false,
+                flavor: Some("pro".into()),
+                version_code: Some(42),
+                version_name: Some("2.0.0-rc1".into()),
+                project_dir: ".".into(),
+                out: None,
+                json: false,
+            }
+        );
+        assert!(parse_args(&["build", "--version-code", "0"]).is_err());
+        assert!(parse_args(&["build", "--version-code", "abc"]).is_err());
         // Crow is Android-only: --target and `-- <extra>` are gone (CLI.md command fixes).
         assert!(parse_args(&["build", "--target", "android"]).is_err());
         assert!(parse_args(&["run", "-t", "android"]).is_err());
@@ -1503,6 +1601,9 @@ mod tests {
             Command::Run {
                 release: false,
                 device: Some("emulator-5554".into()),
+                flavor: None,
+                version_code: None,
+                version_name: None,
                 project_dir: ".".into(),
                 json: false,
             }
@@ -1562,6 +1663,9 @@ mod tests {
                 project_dir: ".".into(),
                 port: 19999,
                 device: None,
+                flavor: None,
+                version_code: None,
+                version_name: None,
                 json: false,
             }
         );
@@ -1634,6 +1738,38 @@ mod tests {
                 paths: vec!["-weird.kt".into()],
                 check: false,
                 project_dir: ".".into(),
+                json: true,
+            }
+        );
+
+        assert_eq!(
+            cmd(&["lint"]),
+            Command::Lint {
+                strict: false,
+                max_lines: None,
+                flavor: None,
+                project_dir: ".".into(),
+                json: false,
+            }
+        );
+
+        assert_eq!(
+            cmd(&[
+                "lint",
+                "--strict",
+                "--max-lines",
+                "400",
+                "--flavor",
+                "pro",
+                "--json",
+                "-C",
+                "/tmp/app"
+            ]),
+            Command::Lint {
+                strict: true,
+                max_lines: Some(400),
+                flavor: Some("pro".into()),
+                project_dir: "/tmp/app".into(),
                 json: true,
             }
         );

@@ -1,4 +1,5 @@
 {
+  "$schema": "https://crow.build/schemas/crow.v1.schema.json",
   // Crow Interactive Showcase — single source of truth for Gradle + crow-build
   "name": "crow-showcase",
   "package": "crow.showcase",

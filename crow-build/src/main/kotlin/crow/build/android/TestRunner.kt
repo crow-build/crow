@@ -10,6 +10,7 @@ import crow.build.resolve.MavenResolver
 import crow.build.resolve.ResolutionQuery
 import crow.build.resolve.ResolvedGraphCache
 import crow.codegen.app.AppSource
+import crow.codegen.app.CrowConfigGenerator
 import crow.codegen.app.findCrowAppPlanOrNull
 import crow.codegen.app.generateCrowActivityKotlin
 import crow.codegen.app.generateCrowApplicationKotlin
@@ -76,6 +77,7 @@ public class TestRunner(private val k2Compiler: K2BuildCompiler = K2BuildCompile
         public val cacheDir: File = MavenResolver.defaultCacheDir(),
         public val crowCompilerPluginJar: File? = K2BuildCompiler.findCrowCompilerPluginJar(),
         public val extraClasspath: List<File> = emptyList(),
+        public val env: Map<String, String>? = null,
     )
 
     private data class MethodMeta(
@@ -273,8 +275,8 @@ public class TestRunner(private val k2Compiler: K2BuildCompiler = K2BuildCompile
             var testResourcesBundle: TestResourcesBundle? = null
             val cachedRJar =
                 listOf(
-                        File(canonicalDir, ".crow/build/android/debug/r-classes.jar"),
-                        File(canonicalDir, ".crow/build/android/release/r-classes.jar"),
+                        File(androidBuildRoot(canonicalDir, defaultFlavorOf(manifest), "debug"), "r-classes.jar"),
+                        File(androidBuildRoot(canonicalDir, defaultFlavorOf(manifest), "release"), "r-classes.jar"),
                     )
                     .firstOrNull { it.isFile }
                     ?: run {
@@ -325,7 +327,8 @@ public class TestRunner(private val k2Compiler: K2BuildCompiler = K2BuildCompile
                     if (exists()) deleteRecursively()
                     mkdirs()
                 }
-            val generatedMain = generateMainSources(canonicalDir, manifest, mainSources, genDir)
+            val generatedMain =
+                generateMainSources(canonicalDir, manifest, mainSources, genDir, options.env)
             val allMainSources = mainSources + generatedMain
 
             val mainClassesDir = File(buildRoot, "main-classes")
@@ -1029,8 +1032,23 @@ public class TestRunner(private val k2Compiler: K2BuildCompiler = K2BuildCompile
         manifest: CrowManifest,
         mainSources: List<File>,
         genDir: File,
+        env: Map<String, String>? = null,
     ): List<File> {
         val generated = ArrayList<File>()
+        // Not wrapped in runCatching: a missing `${env:...}` for the active flavor must surface
+        // as a manifest error instead of silently dropping CrowConfig from the compile.
+        run {
+            val resolvedFlavor =
+                manifest.resolveFlavor(
+                    envLookup = clientEnvLookup(env),
+                    includeReleaseSigning = false,
+                )
+            val cfgPkg = resolvedFlavor.manifest.packageName.ifBlank { resolvedFlavor.applicationId }
+            val cfgOut = File(genDir, "config/${cfgPkg.replace('.', '/')}/CrowConfig.kt")
+            cfgOut.parentFile.mkdirs()
+            cfgOut.writeText(CrowConfigGenerator.generate(resolvedFlavor, isDebug = true))
+            generated += cfgOut
+        }
         if (manifest.routes.enabled || manifest.crow.routes) {
             val routesDir = resolveRoutesDir(canonicalDir, manifest)
             if (routesDir != null && routesDir.isDirectory) {

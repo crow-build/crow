@@ -1,4 +1,5 @@
 {
+  "$schema": "https://crow.build/schemas/crow.v1.schema.json",
   // Raven — flagship native AI chat client (single source of truth for Gradle + crow-build)
   "name": "raven",
   "package": "crow.raven",

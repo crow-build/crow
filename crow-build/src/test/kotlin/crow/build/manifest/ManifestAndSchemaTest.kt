@@ -1029,6 +1029,18 @@ class ManifestAndSchemaTest {
         checkSingle("sourceRoots", sourceRootsObj)
         checkSingle("repositories[]", repoItemObj)
 
+        val flavorsMapObj = rootProps.entries["flavors"] as ConfigNode.ObjectNode
+        val flavorObj = flavorsMapObj.entries["additionalProperties"] as ConfigNode.ObjectNode
+        val flavorProps = flavorObj.entries["properties"] as ConfigNode.ObjectNode
+        val flavorAndroidObj =
+            ((flavorProps.entries["android"] as ConfigNode.ObjectNode).entries["anyOf"]
+                    as ConfigNode.ArrayNode)
+                .elements
+                .map { it as ConfigNode.ObjectNode }
+                .first { (it.entries["type"] as? ConfigNode.StringNode)?.value == "object" }
+        checkSingle("flavors.*", flavorObj)
+        checkSingle("flavors.*.android", flavorAndroidObj)
+
         // Dependency object branches must each close additionalProperties=false, and their union of
         // keys
         // must equal ManifestLoader.allowedKeysByObject["dependencies.*"].
@@ -1051,12 +1063,15 @@ class ManifestAndSchemaTest {
         )
 
         // User-keyed maps must NOT set additionalProperties=false.
+        val configMapObj = rootProps.entries["config"] as ConfigNode.ObjectNode
         for ((name, mapObj) in
             listOf(
                 "dependencies" to depsMapObj,
                 "testDependencies" to testDepsMapObj,
                 "overrides" to overridesMapObj,
                 "repositories(table)" to repoMapObj,
+                "config" to configMapObj,
+                "flavors" to flavorsMapObj,
             )) {
             assertTrue(
                 mapObj.entries["additionalProperties"] is ConfigNode.ObjectNode,

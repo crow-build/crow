@@ -1,5 +1,7 @@
 package crow.app.gradle
 
+import crow.codegen.manifest.AndroidSigningConfig
+import crow.codegen.manifest.ManifestEnvExpander
 import java.io.File
 import java.io.StringReader
 import java.util.Properties
@@ -96,8 +98,11 @@ internal fun resolveReleaseSigning(
     projectDir: File,
     envLookup: (String) -> String?,
     propertiesText: String?,
+    envPrefix: String = "CROW_RELEASE",
+    propertiesFileName: String = KEYSTORE_PROPERTIES_FILE,
+    manifestSigning: AndroidSigningConfig? = null,
 ): ReleaseSigningResolution {
-    val propsFile = File(projectDir, KEYSTORE_PROPERTIES_FILE)
+    val propsFile = File(projectDir, propertiesFileName)
     val props = Properties()
     if (propertiesText != null) {
         try {
@@ -107,9 +112,47 @@ internal fun resolveReleaseSigning(
         }
     }
 
-    fun read(field: ReleaseSigningField): String? =
-        envLookup(field.envVar)?.takeIf { it.isNotBlank() }
-            ?: props.getProperty(field.propertyKey)?.takeIf { it.isNotBlank() }
+    fun envName(field: ReleaseSigningField): String =
+        when (field) {
+            ReleaseSigningField.StoreFile -> "${envPrefix}_STORE_FILE"
+            ReleaseSigningField.StorePassword -> "${envPrefix}_STORE_PASSWORD"
+            ReleaseSigningField.KeyAlias -> "${envPrefix}_KEY_ALIAS"
+            ReleaseSigningField.KeyPassword -> "${envPrefix}_KEY_PASSWORD"
+        }
+
+    fun expandSigningRef(raw: String?): String? {
+        val trimmed = raw?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+        if (!ManifestEnvExpander.containsEnvRef(trimmed)) return trimmed
+        return runCatching { ManifestEnvExpander.expand(trimmed, envLookup) }
+            .getOrNull()
+            ?.takeIf { it.isNotBlank() }
+    }
+
+    val expandedManifestStoreFile = expandSigningRef(manifestSigning?.storeFile)
+    val expandedManifestKeyAlias = expandSigningRef(manifestSigning?.keyAlias)
+    val expandedStorePassEnvName = expandSigningRef(manifestSigning?.storePasswordEnv)
+    val expandedKeyPassEnvName = expandSigningRef(manifestSigning?.keyPasswordEnv)
+    val manifestStorePass = expandedStorePassEnvName?.let { envLookup(it)?.takeIf { v -> v.isNotBlank() } }
+    val manifestKeyPass =
+        when {
+            expandedKeyPassEnvName != null ->
+                envLookup(expandedKeyPassEnvName)?.takeIf { it.isNotBlank() }
+            manifestStorePass != null -> manifestStorePass
+            else -> null
+        }
+
+    fun read(field: ReleaseSigningField): String? {
+        val fromEnv = envLookup(envName(field))?.takeIf { it.isNotBlank() }
+        if (fromEnv != null) return fromEnv
+        val fromProps = props.getProperty(field.propertyKey)?.takeIf { it.isNotBlank() }
+        if (fromProps != null) return fromProps
+        return when (field) {
+            ReleaseSigningField.StoreFile -> expandedManifestStoreFile
+            ReleaseSigningField.StorePassword -> manifestStorePass
+            ReleaseSigningField.KeyAlias -> expandedManifestKeyAlias
+            ReleaseSigningField.KeyPassword -> manifestKeyPass
+        }
+    }
 
     val storeFileValue = read(ReleaseSigningField.StoreFile)
     val storePassword = read(ReleaseSigningField.StorePassword)
@@ -131,6 +174,8 @@ internal fun resolveReleaseSigning(
                 formatMissingReleaseSigningMessage(
                     projectPath = projectPath,
                     propsFile = propsFile,
+                    propertiesFileName = propertiesFileName,
+                    envNameFor = ::envName,
                     missing = missing,
                     propertiesFileExists = propertiesText != null,
                 ),
@@ -182,6 +227,8 @@ internal fun releaseSigningGuardedTaskNames(variantCap: String): Set<String> =
 private fun formatMissingReleaseSigningMessage(
     projectPath: String,
     propsFile: File,
+    propertiesFileName: String,
+    envNameFor: (ReleaseSigningField) -> String,
     missing: List<ReleaseSigningField>,
     propertiesFileExists: Boolean,
 ): String = buildString {
@@ -193,11 +240,11 @@ private fun formatMissingReleaseSigningMessage(
         append("  - ")
         append(field.propertyKey)
         append(": set env ")
-        append(field.envVar)
+        append(envNameFor(field))
         append(" or '")
         append(field.propertyKey)
         append("' in ")
-        append(KEYSTORE_PROPERTIES_FILE)
+        append(propertiesFileName)
         append('\n')
     }
     if (propertiesFileExists) {
