@@ -523,7 +523,6 @@ public class IncrementalMarkdownParser(
                         state = TopState.Idle
                     } else if (!BlockParser.isBlockQuoteLine(line) &&
                         (isDefinitiveTopLevelInterrupt(line) ||
-                            BlockParser.matchSetextUnderline(line) != null ||
                             BlockParser.isThematicBreak(line) ||
                             BlockParser.matchListMarker(line, interruptingParagraph = true) != null)
                     ) {
@@ -565,6 +564,12 @@ public class IncrementalMarkdownParser(
                         // and must NOT overwrite the outer item's listMarker.
                         val continuesItem = cur != null && BlockParser.leadingColumns(line) >= cur.contentIndent
                         if (!continuesItem) {
+                            if (BlockParser.isThematicBreak(line)) {
+                                safeOffset = lineStart
+                                state = TopState.Idle
+                                listMarker = null
+                                continue
+                            }
                             val lm = BlockParser.matchListMarker(line, interruptingParagraph = false)
                             if (lm != null && cur != null) {
                                 if (BlockParser.markersMatch(cur, lm)) {
@@ -594,6 +599,11 @@ public class IncrementalMarkdownParser(
                         val continuesItem = cur != null && BlockParser.leadingColumns(line) >= cur.contentIndent
                         if (continuesItem) {
                             state = TopState.ListBlock
+                        } else if (BlockParser.isThematicBreak(line)) {
+                            safeOffset = lineStart
+                            state = TopState.Idle
+                            listMarker = null
+                            continue
                         } else {
                             val lm = BlockParser.matchListMarker(line, interruptingParagraph = false)
                             if (lm != null && cur != null && BlockParser.markersMatch(cur, lm)) {

@@ -67,9 +67,6 @@ class CommonMarkSpecTest {
         /** CommonMark 0.31.2 known one-shot failures (example -> one-line reason). */
         private val COMMONMARK_KNOWN_FAILURES: Map<Int, String> =
             mapOf(
-                60 to "Thematic breaks: `* * *` inside list parsed as nested list item instead of thematic break",
-                93 to "Setext headings: `===` after lazy blockquote continuation breaks out instead of continuing paragraph",
-                236 to "Block quotes: indented code line lazily continues indented code inside blockquote",
                 280 to "List items: empty list item followed by blank line consumes indented paragraph",
                 307 to "Lists: blank line inside nested list wrongly marks ancestor lists loose",
                 312 to "Lists: 4-space indented `- e` lazily continues item d as nested list instead of paragraph text",

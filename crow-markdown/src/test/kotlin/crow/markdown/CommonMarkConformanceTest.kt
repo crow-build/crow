@@ -516,11 +516,13 @@ class CommonMarkConformanceTest {
         val bq = assertIs<MarkdownBlock.BlockQuote>(quotedTab.blocks[0])
         assertIs<MarkdownBlock.CodeBlock>(bq.children[0])
 
-        // `===` does NOT lazily continue a blockquote paragraph
-        val nonLazy = MarkdownParser.parse("> quote line\n===")
-        assertEquals(2, nonLazy.blocks.size)
-        assertIs<MarkdownBlock.BlockQuote>(nonLazy.blocks[0])
-        assertIs<MarkdownBlock.Paragraph>(nonLazy.blocks[1])
+        // Per CommonMark §4.3 (Example 93), `===` cannot form a Setext heading across a lazy
+        // blockquote continuation, so it stays literal paragraph text inside the blockquote.
+        val lazySetext = MarkdownParser.parse("> quote line\n===")
+        assertEquals(1, lazySetext.blocks.size)
+        val lazyQuote = assertIs<MarkdownBlock.BlockQuote>(lazySetext.blocks[0])
+        val lazyPara = assertIs<MarkdownBlock.Paragraph>(lazyQuote.children.single())
+        assertEquals("quote line ===", lazyPara.inlines.toPlainText())
 
         // Table `\\|` is an escaped backslash followed by a real cell boundary, and multi-backtick spans protect pipes
         val tbl =

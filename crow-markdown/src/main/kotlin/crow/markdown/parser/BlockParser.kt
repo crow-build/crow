@@ -612,11 +612,10 @@ internal class BlockParser(
                 i++
             } else if (!isBlankLine(sl.text) &&
                 innerLines.isNotEmpty() &&
-                !isBlankLine(innerLines.last().text) &&
                 canLazyContinue(sl) &&
-                !isSpecialNonLazyBlock(innerLines)
+                endsWithOpenParagraph(innerLines)
             ) {
-                innerLines.add(sl)
+                innerLines.add(sl.copy(isLazy = true))
                 i++
             } else {
                 break
@@ -626,12 +625,111 @@ internal class BlockParser(
         return RawBlock.BlockQuote(children) to i
     }
 
-    private fun isSpecialNonLazyBlock(innerLines: List<SourceLine>): Boolean {
-        val last = innerLines.lastOrNull() ?: return true
-        if (matchAtxHeading(last.text, last.colOffset) != null) return true
-        if (isThematicBreak(last.text, last.colOffset)) return true
-        if (matchFenceOpen(last.text, last.colOffset) != null) return true
-        return false
+    /**
+     * Returns `true` iff the collected inner lines of a container currently end inside an open
+     * paragraph (so a following non-prefixed line may lazily continue it per CommonMark §5.1).
+     */
+    private fun endsWithOpenParagraph(innerLines: List<SourceLine>): Boolean {
+        var openFence: FenceOpen? = null
+        var inParagraph = false
+        for (rawLine in innerLines) {
+            var cur = rawLine
+            // Unwrap nested blockquote prefixes when inspecting the active leaf block.
+            while (openFence == null) {
+                val unwrapped = stripBlockQuotePrefix(cur) ?: break
+                cur = unwrapped
+            }
+            val text = cur.text
+            val colOff = cur.colOffset
+            val fence = openFence
+            if (fence != null) {
+                if (isFenceClose(text, fence.char, fence.length, colOff)) {
+                    openFence = null
+                }
+                inParagraph = false
+                continue
+            }
+            if (isBlankLine(text)) {
+                inParagraph = false
+                continue
+            }
+            if (cur.isLazy) {
+                inParagraph = true
+                continue
+            }
+            if (!inParagraph) {
+                if (leadingColumns(text, colOff) >= 4) {
+                    inParagraph = false
+                    continue
+                }
+                val maybeFence = matchFenceOpen(text, colOff)
+                if (maybeFence != null) {
+                    openFence = maybeFence
+                    inParagraph = false
+                    continue
+                }
+                if (matchAtxHeading(text, colOff) != null || isThematicBreak(text, colOff)) {
+                    inParagraph = false
+                    continue
+                }
+                val lm = matchListMarker(text, interruptingParagraph = false, startCol = colOff)
+                if (lm != null) {
+                    // Unwrap nested list item first line to see if it opens a paragraph
+                    var rest = SourceLine(lm.rest, lm.restColOffset)
+                    while (true) {
+                        val bq = stripBlockQuotePrefix(rest)
+                        if (bq != null) {
+                            rest = bq
+                            continue
+                        }
+                        if (isThematicBreak(rest.text, rest.colOffset)) {
+                            inParagraph = false
+                            break
+                        }
+                        val nestedLm = matchListMarker(rest.text, interruptingParagraph = false, startCol = rest.colOffset)
+                        if (nestedLm != null) {
+                            rest = SourceLine(nestedLm.rest, nestedLm.restColOffset)
+                            continue
+                        }
+                        inParagraph =
+                            !isBlankLine(rest.text) &&
+                                leadingColumns(rest.text, rest.colOffset) < 4 &&
+                                matchFenceOpen(rest.text, rest.colOffset) == null &&
+                                matchAtxHeading(rest.text, rest.colOffset) == null
+                        break
+                    }
+                    continue
+                }
+                inParagraph = true
+            } else {
+                // Currently inside a paragraph: check whether this line closes or interrupts it
+                if (matchSetextUnderline(text, colOff) != null ||
+                    matchAtxHeading(text, colOff) != null ||
+                    isThematicBreak(text, colOff)
+                ) {
+                    inParagraph = false
+                    continue
+                }
+                val maybeFence = matchFenceOpen(text, colOff)
+                if (maybeFence != null) {
+                    openFence = maybeFence
+                    inParagraph = false
+                    continue
+                }
+                val lm = matchListMarker(text, interruptingParagraph = true, startCol = colOff)
+                if (lm != null) {
+                    inParagraph =
+                        !isBlankLine(lm.rest) &&
+                            leadingColumns(lm.rest, lm.restColOffset) < 4 &&
+                            matchFenceOpen(lm.rest, lm.restColOffset) == null &&
+                            matchAtxHeading(lm.rest, lm.restColOffset) == null &&
+                            !isThematicBreak(lm.rest, lm.restColOffset)
+                    continue
+                }
+                inParagraph = true
+            }
+        }
+        return inParagraph
     }
 
     private fun parseFootnoteDefinition(
@@ -693,6 +791,10 @@ internal class BlockParser(
             }
             if (scan >= end) {
                 i = scan
+                break
+            }
+            // Per CommonMark §4.1, thematic breaks take precedence over list items (e.g. `* * *`).
+            if (isThematicBreak(lines[scan].text, lines[scan].colOffset)) {
                 break
             }
             val nextMarker =
@@ -838,6 +940,14 @@ internal class BlockParser(
             val line = sl.text
             val colOff = sl.colOffset
             if (isBlankLine(line)) break
+
+            // Per CommonMark §4.3 & §5.1, a lazy continuation line cannot be a setext heading
+            // underline or start a nested block; it always continues the open paragraph verbatim.
+            if (sl.isLazy) {
+                paraLines.add(line.trimStart(' ', '\t'))
+                i++
+                continue
+            }
 
             // Setext heading underline (=== or ---)
             val setextLevel = matchSetextUnderline(line, colOff)
@@ -1012,7 +1122,6 @@ internal class BlockParser(
         val colOff = sl.colOffset
         if (isBlankLine(line)) return false
         if (matchAtxHeading(line, colOff) != null) return false
-        if (matchSetextUnderline(line, colOff) != null) return false
         if (isThematicBreak(line, colOff)) return false
         if (isBlockQuoteLine(line, colOff)) return false
         if (matchFenceOpen(line, colOff) != null) return false
