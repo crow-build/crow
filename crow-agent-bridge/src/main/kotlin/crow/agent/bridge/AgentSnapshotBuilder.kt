@@ -289,26 +289,30 @@ internal object AgentSnapshotBuilder {
                 else -> node.fieldLabel ?: node.contentDescription ?: node.text
             }
 
+        // Mutable node properties don't smart-cast: read each once.
+        val rangeStart = node.rangeBoundsStart
+        val rangeValue = node.rangeValue
+        val pagerPage = node.pagerCurrentPage
+        val stateDescription = node.stateDescription
         val value: AgentValue? =
             when {
                 secret && node.nodeKind == SemanticNodeKind.TextField -> AgentValue.Text(REDACTED_TEXT)
                 secret -> AgentValue.Text(REDACTED_TEXT)
                 node.nodeKind == SemanticNodeKind.TextField -> AgentValue.Text(node.text ?: "")
-                kind == AgentKind.RangeSlider && node.rangeBoundsStart != null ->
-                    AgentValue.Number(node.rangeBoundsStart!!.toDouble())
-                (kind == AgentKind.Slider || kind == AgentKind.Progress) && node.rangeValue != null ->
-                    AgentValue.Number(node.rangeValue!!.toDouble())
-                kind == AgentKind.Pager && node.pagerCurrentPage != null -> {
-                    val idx = node.pagerCurrentPage!!
-                    val lbl = node.pagerLabels?.getOrNull(idx)
-                    if (lbl != null) AgentValue.Text(lbl) else AgentValue.Number(idx.toDouble())
+                kind == AgentKind.RangeSlider && rangeStart != null ->
+                    AgentValue.Number(rangeStart.toDouble())
+                (kind == AgentKind.Slider || kind == AgentKind.Progress) && rangeValue != null ->
+                    AgentValue.Number(rangeValue.toDouble())
+                kind == AgentKind.Pager && pagerPage != null -> {
+                    val lbl = node.pagerLabels?.getOrNull(pagerPage)
+                    if (lbl != null) AgentValue.Text(lbl) else AgentValue.Number(pagerPage.toDouble())
                 }
                 kind == AgentKind.Dialog || kind == AgentKind.Sheet ->
                     collectDialogBodyText(node)?.let { AgentValue.Text(it) }
-                node.stateDescription != null &&
+                stateDescription != null &&
                     kind != AgentKind.Disclosure &&
                     kind != AgentKind.Pager ->
-                    AgentValue.Text(node.stateDescription!!)
+                    AgentValue.Text(stateDescription)
                 else -> null
             }
 
@@ -341,12 +345,10 @@ internal object AgentSnapshotBuilder {
                 collectItems(node, kind)
             }
 
+        val visibleFirst = node.visibleFirstIndex
+        val visibleLast = node.visibleLastIndex
         val visibleRange: IntRange? =
-            if (node.visibleFirstIndex != null && node.visibleLastIndex != null) {
-                node.visibleFirstIndex!!..node.visibleLastIndex!!
-            } else {
-                null
-            }
+            if (visibleFirst != null && visibleLast != null) visibleFirst..visibleLast else null
 
         val actions = buildActionNames(node, kind)
 
@@ -481,8 +483,9 @@ internal object AgentSnapshotBuilder {
         val parts = ArrayList<String>(3)
         fun collect(n: SemanticNode) {
             if (n.isAgentHidden || n.isAgentSecret || n.isPassword || n.isInert) return
-            if (n.nodeKind == SemanticNodeKind.Text && !n.text.isNullOrBlank()) {
-                parts += n.text!!
+            val text = n.text
+            if (n.nodeKind == SemanticNodeKind.Text && !text.isNullOrBlank()) {
+                parts += text
             } else if (n.children.isEmpty() && n.nodeKind != SemanticNodeKind.TextField) {
                 val t = n.text ?: n.contentDescription
                 if (!t.isNullOrBlank()) parts += t
@@ -497,8 +500,9 @@ internal object AgentSnapshotBuilder {
         val parts = ArrayList<String>(2)
         fun collect(n: SemanticNode) {
             if (n.isAgentHidden || n.isAgentSecret || n.isInert) return
-            if (n.nodeKind == SemanticNodeKind.Text && !n.text.isNullOrBlank()) {
-                parts += n.text!!
+            val text = n.text
+            if (n.nodeKind == SemanticNodeKind.Text && !text.isNullOrBlank()) {
+                parts += text
             }
             for (c in n.children) {
                 if (classifyKind(c) == null || c.nodeKind == SemanticNodeKind.Container) {
