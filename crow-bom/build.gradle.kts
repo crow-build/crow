@@ -32,6 +32,7 @@ dependencies {
         api(project(":crow-live"))
         api(project(":crow-live-android"))
         api(project(":crow-guide"))
+        api(project(":crow-markdown"))
         api(project(":crow-media"))
         api(project(":crow-system"))
         api(project(":crow-material3"))

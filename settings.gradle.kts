@@ -69,6 +69,8 @@ include(":crow-live-android")
 
 include(":crow-guide")
 
+include(":crow-markdown")
+
 include(":crow-media")
 
 include(":crow-system")
