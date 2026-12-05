@@ -960,7 +960,6 @@ internal class BlockParser(
             ) {
                 break
             }
-            if ('|' !in line) break
             val cells = splitTableRow(line)
             val normalizedRow =
                 List(colCount) { c -> if (c < cells.size) cells[c] else "" }
@@ -1618,22 +1617,27 @@ internal class BlockParser(
             var codeTickLen = 0
             while (i < end) {
                 val c = trimmed[i]
-                if (c == '\\' && codeTickLen == 0) {
+                if (c == '\\') {
                     // Count consecutive backslashes before a potential `|`
                     val bsStart = i
                     while (i < end && trimmed[i] == '\\') i++
                     val bsCount = i - bsStart
                     if (i < end && trimmed[i] == '|') {
                         if (bsCount % 2 == 1) {
-                            // Odd backslashes: last `\` escapes `|`; preserve preceding pairs for inline parser
+                            // Odd backslashes: last `\` escapes `|` even inside code spans per GFM §4.10.
                             repeat(bsCount - 1) { current.append('\\') }
                             current.append('|')
                             i++
-                        } else {
-                            // Even backslashes: `|` is an unescaped cell separator!
+                        } else if (codeTickLen == 0) {
+                            // Even backslashes outside code span: `|` is an unescaped cell separator.
                             repeat(bsCount) { current.append('\\') }
                             cells.add(current.toString().trim())
                             current.setLength(0)
+                            i++
+                        } else {
+                            // Even backslashes inside code span: keep literal backslashes and pipe.
+                            repeat(bsCount) { current.append('\\') }
+                            current.append('|')
                             i++
                         }
                     } else {

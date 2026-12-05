@@ -71,14 +71,7 @@ class CommonMarkSpecTest {
         private val COMMONMARK_STREAMING_KNOWN_FAILURES: Map<Int, String> = emptyMap()
 
         /** GFM extension known one-shot failures (example -> one-line reason). */
-        private val GFM_KNOWN_FAILURES: Map<Int, String> =
-            mapOf(
-                200 to "Tables: escaped pipe `\\|` inside inline code span not unescaped during table row splitting",
-                202 to "Tables: body row without pipe character terminates table prematurely",
-                626 to "Autolinks: trailing HTML entity-like `&hl;` not excluded from bare URL autolink",
-                628 to "Autolinks: `ftp://` bare URL scheme not recognized by GFM extended autolink",
-                1001 to "Footnotes: `![^1]` treated as failed image opener instead of `!` + footnote reference",
-            )
+        private val GFM_KNOWN_FAILURES: Map<Int, String> = emptyMap()
 
         /** GFM extension known 1-char streaming-only failures (example -> one-line reason). */
         private val GFM_STREAMING_KNOWN_FAILURES: Map<Int, String> = emptyMap()

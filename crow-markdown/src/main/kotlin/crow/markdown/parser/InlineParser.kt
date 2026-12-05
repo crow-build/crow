@@ -234,8 +234,8 @@ internal class InlineParser(
                     }
                 }
 
-                // GFM bare URL autolinks (https://..., http://..., www....)
-                options.enableGfm && (ch == 'h' || ch == 'w') && isBoundaryBefore(input, i) -> {
+                // GFM bare URL autolinks (https://..., http://..., ftp://..., www....)
+                options.enableGfm && (ch == 'h' || ch == 'w' || ch == 'f') && isBoundaryBefore(input, i) -> {
                     val auto = parseGfmBareUrl(input, i)
                     if (auto != null) {
                         tokens.add(Token.Node(auto.first))
@@ -268,7 +268,7 @@ internal class InlineParser(
                             (c == '~' && options.enableGfm) ||
                             (c == '$' && options.enableMath) ||
                             (options.enableGfm && c == '@') ||
-                            (options.enableGfm && (c == 'h' || c == 'w') && isBoundaryBefore(input, i))
+                            (options.enableGfm && (c == 'h' || c == 'w' || c == 'f') && isBoundaryBefore(input, i))
                         ) {
                             break
                         }
@@ -356,7 +356,6 @@ internal class InlineParser(
 
         // 4. GFM footnote reference `[^label]` (only when not followed by `(` or `[` and GFM+citations enabled)
         if (!matched &&
-            !opener.isImage &&
             options.enableGfm &&
             options.enableCitations &&
             !followedByLinkSyntax &&
@@ -366,6 +365,10 @@ internal class InlineParser(
         ) {
             val fnKey = rawLabel.substring(1)
             tokens.subList(bracketPos, tokens.size).clear()
+            if (opener.isImage) {
+                // Preserve literal `!` before a footnote reference (e.g. `This is text![^1]`).
+                tokens.add(Token.Node(MarkdownInline.Text("!")))
+            }
             tokens.add(
                 Token.Node(
                     MarkdownInline.Citation(
@@ -784,24 +787,43 @@ internal class InlineParser(
         }
 
     private fun parseGfmBareUrl(input: String, start: Int): Pair<MarkdownInline.Link, Int>? {
-        val isHttp = input.regionMatches(start, "https://", 0, 8) || input.regionMatches(start, "http://", 0, 7)
-        val isWww = !isHttp && input.regionMatches(start, "www.", 0, 4)
-        if (!isHttp && !isWww) return null
+        val isScheme =
+            input.regionMatches(start, "https://", 0, 8) ||
+                input.regionMatches(start, "http://", 0, 7) ||
+                input.regionMatches(start, "ftp://", 0, 6)
+        val isWww = !isScheme && input.regionMatches(start, "www.", 0, 4)
+        if (!isScheme && !isWww) return null
         var end = start
         val n = input.length
         while (end < n && !input[end].isWhitespace() && input[end] != '<') end++
-        // Trim trailing punctuation per GFM §6.9
-        while (end > start && input[end - 1] in "?!.,:*_~'\"") end--
-        if (end > start && input[end - 1] == ')') {
-            var openP = 0
-            var closeP = 0
-            for (k in start until end) {
-                if (input[k] == '(') openP++
-                else if (input[k] == ')') closeP++
-            }
-            while (end > start && input[end - 1] == ')' && closeP > openP) {
+        // Trim trailing punctuation, unbalanced `)`, and entity-like `&...;` per GFM §6.9.
+        var changed = true
+        while (changed && end > start) {
+            changed = false
+            while (end > start && input[end - 1] in "?!.,:*_~'\"") {
                 end--
-                closeP--
+                changed = true
+            }
+            if (end > start && input[end - 1] == ')') {
+                var openP = 0
+                var closeP = 0
+                for (k in start until end) {
+                    if (input[k] == '(') openP++
+                    else if (input[k] == ')') closeP++
+                }
+                while (end > start && input[end - 1] == ')' && closeP > openP) {
+                    end--
+                    closeP--
+                    changed = true
+                }
+            }
+            if (end > start && input[end - 1] == ';') {
+                var amp = end - 2
+                while (amp >= start && input[amp].isLetterOrDigit()) amp--
+                if (amp >= start && input[amp] == '&' && amp < end - 2) {
+                    end = amp
+                    changed = true
+                }
             }
         }
         val raw = input.substring(start, end)
@@ -809,6 +831,7 @@ internal class InlineParser(
             when {
                 raw.startsWith("https://") -> raw.removePrefix("https://")
                 raw.startsWith("http://") -> raw.removePrefix("http://")
+                raw.startsWith("ftp://") -> raw.removePrefix("ftp://")
                 else -> raw
             }
         if ('.' !in hostPart || hostPart.length < 3) return null
