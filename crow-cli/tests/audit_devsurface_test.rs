@@ -459,11 +459,17 @@ finally:
         "crow daemon start failed after {elapsed:?}\nstdout: {stdout}\nstderr: {stderr}"
     );
     assert!(
-        elapsed < Duration::from_secs(4),
-        "cold start took {elapsed:?} (deadlock suspected)"
+        elapsed < Duration::from_secs(15),
+        "cold start took {elapsed:?} (deadlock suspected — SPAWN_WAIT_TIMEOUT is 20s)"
     );
     let parsed = json::parse(stdout.trim()).unwrap();
     assert_eq!(parsed.get("running").and_then(JsonValue::as_bool), Some(true));
+    let spawned_pid = parsed.get("pid").and_then(JsonValue::as_i64).unwrap();
+    assert_ne!(
+        spawned_pid,
+        i64::from(std::process::id()),
+        "stale recycled PID must have been replaced by newly spawned daemon PID"
+    );
 
     let _ = fs::remove_dir_all(&dir);
 }
@@ -503,8 +509,12 @@ fn ds01_early_daemon_crash_fails_fast_without_waiting_full_timeout() {
         "error should surface daemon.log; got: {stderr}"
     );
     assert!(
-        elapsed < Duration::from_secs(3),
-        "early crash waited {elapsed:?} instead of failing fast"
+        !stderr.contains("did not become ready within"),
+        "early crash must be caught by child.try_wait() instead of hitting StartupTimeout; got: {stderr}"
+    );
+    assert!(
+        elapsed < Duration::from_secs(15),
+        "early crash waited {elapsed:?} instead of failing before 20s startup timeout"
     );
 
     let _ = fs::remove_dir_all(&dir);

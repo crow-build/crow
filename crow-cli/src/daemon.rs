@@ -34,6 +34,9 @@ const MAX_LOG_TAIL_BYTES: u64 = 256 * 1024;
 /// Timeout used for short control RPCs (`HELLO`, `daemon/ping`, `daemon/shutdown`).
 const CONTROL_TIMEOUT: Duration = Duration::from_secs(2);
 
+/// Extended retry timeout when a live daemon is slow to answer `HELLO` under heavy load.
+const SLOW_HELLO_RETRY_TIMEOUT: Duration = Duration::from_secs(5);
+
 /// Bounded timeout for delivering `build/cancel {jobId}` on a separate connection after Ctrl-C.
 const CANCEL_TIMEOUT: Duration = Duration::from_millis(1500);
 
@@ -195,8 +198,22 @@ pub fn cancel_job(info: &DaemonInfo, job_id: &str) -> bool {
     )
 }
 
-/// Sends `daemon/shutdown` to a running `crow-daemon` (never spawns a JVM).
+/// Sends `daemon/shutdown` to a running `crow-daemon` (never spawns a JVM), serialized under
+/// `daemon-spawn.lock` so it cannot race a concurrent auto-spawn.
 pub fn stop_daemon(crow_home: &Path) -> Result<StopOutcome, DaemonError> {
+    let lock_path = discovery::daemon_spawn_lock_path(crow_home);
+    let _lock = DaemonLock::acquire(&lock_path, Duration::from_secs(10)).map_err(|e| {
+        if e.kind() == io::ErrorKind::Interrupted {
+            DaemonError::Interrupted
+        } else {
+            DaemonError::LockFailed(format!("failed to acquire daemon lock: {e}"))
+        }
+    })?;
+    stop_daemon_locked(crow_home)
+}
+
+/// Sends `daemon/shutdown` assuming the caller already holds `daemon-spawn.lock`.
+pub(crate) fn stop_daemon_locked(crow_home: &Path) -> Result<StopOutcome, DaemonError> {
     let json_path = discovery::daemon_json_path(crow_home);
     let info = match discovery::read_daemon_info(&json_path) {
         Ok(Some(info)) => info,
@@ -222,6 +239,30 @@ pub fn stop_daemon(crow_home: &Path) -> Result<StopOutcome, DaemonError> {
 
     let mut stream = match transport::connect_and_handshake(&info, CONTROL_TIMEOUT) {
         Ok(s) => s,
+        Err(ProtocolError::Io(ref e))
+            if matches!(e.kind(), io::ErrorKind::TimedOut | io::ErrorKind::WouldBlock)
+                && discovery::is_pid_alive(info.pid) =>
+        {
+            let log_path = discovery::daemon_log_path(crow_home);
+            return Err(DaemonError::StartupTimeout(format!(
+                "crow-daemon (pid {}) is alive but timed out during HELLO; leaving socket intact. Check {}",
+                info.pid,
+                log_path.display()
+            )));
+        }
+        Err(ProtocolError::HandshakeRejected(msg)) if discovery::is_pid_alive(info.pid) => {
+            let log_path = discovery::daemon_log_path(crow_home);
+            return Err(DaemonError::Protocol(ProtocolError::HandshakeRejected(
+                format!(
+                    "{msg} (crow-daemon pid {} is alive; leaving socket intact; check {})",
+                    info.pid,
+                    log_path.display()
+                ),
+            )));
+        }
+        Err(e @ ProtocolError::InvalidFrame(_)) if discovery::is_pid_alive(info.pid) => {
+            return Err(DaemonError::Protocol(e));
+        }
         Err(e) => {
             cleanup_stale_files(crow_home, Some(&info));
             return Ok(StopOutcome::AlreadyStopped {
@@ -249,13 +290,115 @@ pub fn stop_daemon(crow_home: &Path) -> Result<StopOutcome, DaemonError> {
 }
 
 /// Polls until `pid` exits or `timeout` elapses (used by `crow daemon restart`).
-pub(crate) fn wait_for_pid_exit(pid: u32, timeout: Duration) {
+/// Returns `true` when the process has exited, `false` if it is still alive.
+pub(crate) fn wait_for_pid_exit(pid: u32, timeout: Duration) -> bool {
     let deadline = Instant::now() + timeout;
     while discovery::is_pid_alive(pid)
         && Instant::now() < deadline
         && !crate::term::is_interrupted()
     {
         thread::sleep(Duration::from_millis(25));
+    }
+    !discovery::is_pid_alive(pid)
+}
+
+/// Stops any running `crow-daemon` and starts a fresh one under a single `daemon-spawn.lock`
+/// acquisition so stop and start cannot race another CLI invocation.
+pub fn restart_daemon_with_caps<Err: Write>(
+    crow_home: &Path,
+    caps: &TermCaps,
+    err: &mut Err,
+) -> Result<(DaemonInfo, DaemonStream), DaemonError> {
+    let json_path = discovery::daemon_json_path(crow_home);
+    let cold_start = Instant::now();
+    let mut spinner = StepSpinner::for_caps(caps);
+    if let Some(sp) = &spinner {
+        sp.set_step("Restarting crow-daemon");
+    }
+
+    let lock_path = discovery::daemon_spawn_lock_path(crow_home);
+    let _lock = DaemonLock::acquire_with_wait(
+        &lock_path,
+        SPAWN_WAIT_TIMEOUT + Duration::from_secs(2),
+        || {
+            if let Some(sp) = &spinner {
+                sp.set_step("Waiting for another crow command…");
+            } else if !caps.json && !caps.quiet {
+                let _ = writeln!(err, "Waiting for another crow command…");
+                let _ = err.flush();
+            }
+        },
+    )
+    .map_err(|e| {
+        if let Some(sp) = spinner.take() {
+            sp.finish();
+        }
+        if e.kind() == io::ErrorKind::Interrupted {
+            DaemonError::Interrupted
+        } else {
+            DaemonError::LockFailed(format!("failed to acquire daemon lock: {e}"))
+        }
+    })?;
+
+    if let Some(sp) = &spinner {
+        sp.set_step("Restarting crow-daemon");
+    }
+
+    match stop_daemon_locked(crow_home) {
+        Ok(StopOutcome::Stopped { pid }) => {
+            if !wait_for_pid_exit(pid, Duration::from_secs(5)) {
+                if let Some(sp) = spinner.take() {
+                    sp.finish();
+                }
+                let log_path = discovery::daemon_log_path(crow_home);
+                return Err(DaemonError::StartupTimeout(format!(
+                    "crow-daemon (pid {pid}) did not exit within 5s after shutdown request. Check {}",
+                    log_path.display()
+                )));
+            }
+        }
+        Ok(StopOutcome::AlreadyStopped { .. }) => {}
+        Err(e) => {
+            if let Some(sp) = spinner.take() {
+                sp.finish();
+            }
+            return Err(e);
+        }
+    }
+
+    let res = spawn_and_wait_locked(crow_home, &json_path);
+    match res {
+        Ok((info, stream)) => {
+            let elapsed_ms = cold_start.elapsed().as_millis() as u64;
+            if let Some(sp) = spinner.take() {
+                let line = progress::render_settled_step(
+                    StepStatus::Done,
+                    "Restarted crow-daemon",
+                    Some(elapsed_ms),
+                    false,
+                    caps.stderr_profile(),
+                );
+                sp.print_settled(&line);
+                sp.finish();
+            } else if !caps.json && !caps.quiet {
+                let line = progress::render_settled_step(
+                    StepStatus::Done,
+                    "Restarted crow-daemon",
+                    Some(elapsed_ms),
+                    false,
+                    caps.stderr_profile(),
+                );
+                let _ = writeln!(err, "{line}");
+                let _ = err.flush();
+            }
+            Ok((info, stream))
+        }
+        Err(e) => {
+            if let Some(sp) = spinner.take() {
+                sp.finish();
+            }
+            Err(e)
+        }
     }
 }
 
@@ -416,13 +559,6 @@ where
     W: FnMut(),
     S: FnMut(),
 {
-    if restarted {
-        if let Ok(Some(info)) = discovery::read_daemon_info(json_path) {
-            let _ = stop_daemon(crow_home);
-            wait_for_pid_exit(info.pid, Duration::from_secs(5));
-        }
-    }
-
     // 2. Acquire advisory CLI spawn lock (`daemon-spawn.lock`) so parallel `crow` invocations
     // never double-spawn and never deadlock against `CrowDaemonServer`'s `daemon.lock`.
     let lock_path = discovery::daemon_spawn_lock_path(crow_home);
@@ -439,16 +575,71 @@ where
         }
     })?;
 
-    // 3. Double-check discovery after acquiring the lock, and clean stale files before spawning.
+    if restarted && daemon_is_outdated(crow_home, json_path) {
+        if let Ok(StopOutcome::Stopped { pid }) = stop_daemon_locked(crow_home) {
+            if !wait_for_pid_exit(pid, Duration::from_secs(5)) {
+                let log_path = discovery::daemon_log_path(crow_home);
+                return Err(DaemonError::StartupTimeout(format!(
+                    "outdated crow-daemon (pid {pid}) did not exit within 5s; check {}",
+                    log_path.display()
+                )));
+            }
+        }
+    }
+
+    // 3. Double-check discovery after acquiring the lock, and clean stale files ONLY when the
+    // daemon is genuinely dead or unreachable (never unlink a live daemon that is slow to HELLO).
     match discovery::read_daemon_info(json_path) {
         Ok(Some(info)) => {
             if discovery::is_pid_alive(info.pid) {
-                if let Ok(mut stream) = transport::connect_and_handshake(&info, CONTROL_TIMEOUT) {
-                    let _ = stream.set_read_timeout(None);
-                    return Ok((info, stream, false));
+                match transport::connect_and_handshake(&info, CONTROL_TIMEOUT) {
+                    Ok(mut stream) => {
+                        let _ = stream.set_read_timeout(None);
+                        return Ok((info, stream, false));
+                    }
+                    Err(ProtocolError::Io(ref e))
+                        if matches!(
+                            e.kind(),
+                            io::ErrorKind::TimedOut | io::ErrorKind::WouldBlock
+                        ) =>
+                    {
+                        // Busy live daemon: retry once with a longer deadline before failing.
+                        if let Ok(mut stream) =
+                            transport::connect_and_handshake(&info, SLOW_HELLO_RETRY_TIMEOUT)
+                        {
+                            let _ = stream.set_read_timeout(None);
+                            return Ok((info, stream, false));
+                        }
+                        if discovery::is_pid_alive(info.pid) {
+                            let log_path = discovery::daemon_log_path(crow_home);
+                            return Err(DaemonError::StartupTimeout(format!(
+                                "crow-daemon (pid {}) is alive but timed out answering HELLO; leaving socket intact. Check {}",
+                                info.pid,
+                                log_path.display()
+                            )));
+                        }
+                        cleanup_stale_files(crow_home, Some(&info));
+                    }
+                    Err(ProtocolError::HandshakeRejected(msg)) => {
+                        if discovery::is_pid_alive(info.pid) {
+                            let log_path = discovery::daemon_log_path(crow_home);
+                            return Err(DaemonError::Protocol(ProtocolError::HandshakeRejected(
+                                format!(
+                                    "{msg} (crow-daemon pid {} is alive; leaving socket intact; check {})",
+                                    info.pid,
+                                    log_path.display()
+                                ),
+                            )));
+                        }
+                        cleanup_stale_files(crow_home, Some(&info));
+                    }
+                    Err(_) => {
+                        cleanup_stale_files(crow_home, Some(&info));
+                    }
                 }
+            } else {
+                cleanup_stale_files(crow_home, Some(&info));
             }
-            cleanup_stale_files(crow_home, Some(&info));
         }
         Err(_) => {
             cleanup_stale_files(crow_home, None);
@@ -458,6 +649,14 @@ where
 
     // 4. Spawn `crow-daemon` detached in background.
     on_spawning();
+    let (info, stream) = spawn_and_wait_locked(crow_home, json_path)?;
+    Ok((info, stream, true))
+}
+
+fn spawn_and_wait_locked(
+    crow_home: &Path,
+    json_path: &Path,
+) -> Result<(DaemonInfo, DaemonStream), DaemonError> {
     let mut child = spawn_daemon_detached(crow_home)?;
 
     // 5. Poll `daemon.json` until `HELLO` + `daemon/ping` succeeds or the spawned child exits.
@@ -465,6 +664,8 @@ where
     let mut last_err = String::from("waiting for daemon.json to appear");
     while Instant::now() < deadline {
         if crate::term::is_interrupted() {
+            let _ = child.kill();
+            let _ = child.wait();
             return Err(DaemonError::Interrupted);
         }
         if let Ok(Some(info)) = discovery::read_daemon_info(json_path) {
@@ -472,7 +673,7 @@ where
                 match connect_and_ping(&info) {
                     Ok(mut stream) => {
                         let _ = stream.set_read_timeout(None);
-                        return Ok((info, stream, true));
+                        return Ok((info, stream));
                     }
                     Err(e) => {
                         last_err = e.to_string();
@@ -486,7 +687,7 @@ where
                 if discovery::is_pid_alive(info.pid) {
                     if let Ok(mut stream) = connect_and_ping(&info) {
                         let _ = stream.set_read_timeout(None);
-                        return Ok((info, stream, true));
+                        return Ok((info, stream));
                     }
                 }
             }
@@ -504,6 +705,10 @@ where
         }
         thread::sleep(Duration::from_millis(50));
     }
+
+    // Kill and reap the timed-out child so no orphan JVM lingers and overwrites daemon.json later.
+    let _ = child.kill();
+    let _ = child.wait();
 
     let log_path = discovery::daemon_log_path(crow_home);
     let tail = read_log_tail(&log_path, 12);

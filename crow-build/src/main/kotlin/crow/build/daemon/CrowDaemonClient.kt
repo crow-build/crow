@@ -19,8 +19,8 @@ public class DaemonRpcException(
 
 /**
  * Connected client speaking the unified `crow-daemon` v1 9-byte framed protocol over `AF_UNIX`
- * (macOS/Linux) or loopback TCP (Windows), supporting both Channel 1 JSON-RPC 2.0 and Channel 2 raw
- * binary `LiveProtocol` v2.1 frames (`BUILD.md §4.2`).
+ * (macOS/Linux) or loopback TCP (Windows), supporting Channel 0 `HELLO` authentication and
+ * Channel 1 UTF-8 JSON-RPC 2.0 (`BUILD.md §4.2`).
  */
 public class CrowDaemonClient private constructor(private val channel: SocketChannel) :
     AutoCloseable {
@@ -101,43 +101,6 @@ public class CrowDaemonClient private constructor(private val channel: SocketCha
             }
         }
     }
-
-    /**
-     * Sends a raw Channel 2 (`ch=2`) `LiveProtocol` v2.1 packet (`[i32be opcode][payload]`) on
-     * [streamId] and reads [expectedReplies] raw binary event packets back.
-     */
-    public fun exchangeLiveBinary(
-        streamId: Int,
-        packet: ByteArray,
-        expectedReplies: Int = 1,
-    ): List<ByteArray> =
-        synchronized(ioLock) {
-            DaemonFraming.writeFrame(
-                channel,
-                DaemonFrame(
-                    channelKind = DaemonFraming.CHANNEL_LIVE_BINARY,
-                    streamId = streamId,
-                    payload = packet,
-                ),
-            )
-            val out = ArrayList<ByteArray>(expectedReplies)
-            repeat(expectedReplies) {
-                val frame =
-                    DaemonFraming.readFrame(channel)
-                        ?: throw DaemonRpcException(
-                            -32001,
-                            "Daemon closed connection while awaiting Channel 2 reply",
-                        )
-                check(
-                    frame.channelKind == DaemonFraming.CHANNEL_LIVE_BINARY &&
-                        frame.streamId == streamId
-                ) {
-                    "Unexpected frame ch=${frame.channelKind} stream=${frame.streamId} (expected ch=2 stream=$streamId)"
-                }
-                out += frame.payload
-            }
-            out
-        }
 
     override fun close() {
         runCatching { channel.close() }

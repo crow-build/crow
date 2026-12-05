@@ -405,6 +405,8 @@ mod unix_mock_daemon_tests {
         ];
 
         let expected_methods: Vec<String> = cases.iter().map(|(_, m)| (*m).to_string()).collect();
+        let captured_requests = std::sync::Arc::new(std::sync::Mutex::new(Vec::<(String, JsonValue)>::new()));
+        let captured_for_server = std::sync::Arc::clone(&captured_requests);
         let server = thread::spawn(move || {
             for expected in expected_methods {
                 let (mut conn, _) = listener.accept().unwrap();
@@ -425,6 +427,8 @@ mod unix_mock_daemon_tests {
                     parsed.get("method").and_then(JsonValue::as_str),
                     Some(expected.as_str())
                 );
+                let params = parsed.get("params").cloned().unwrap_or(JsonValue::Null);
+                captured_for_server.lock().unwrap().push((expected.clone(), params));
                 let id = parsed.get("id").and_then(JsonValue::as_i64).unwrap();
                 let resp = JsonObjectBuilder::new()
                     .str_field("jsonrpc", "2.0")
@@ -487,6 +491,47 @@ mod unix_mock_daemon_tests {
         }
 
         server.join().unwrap();
+
+        // Assert serialized params for every routed subcommand (cli-showcase #13).
+        let recorded = captured_requests.lock().unwrap();
+        assert_eq!(recorded.len(), 11);
+        // 0: new my-app --design-system lens --routes
+        assert_eq!(recorded[0].1.get("name").and_then(JsonValue::as_str), Some("my-app"));
+        assert_eq!(recorded[0].1.get("designSystem").and_then(JsonValue::as_str), Some("lens"));
+        assert_eq!(recorded[0].1.get("routes").and_then(JsonValue::as_bool), Some(true));
+        // 1: new toml-app --toml
+        assert_eq!(recorded[1].1.get("toml").and_then(JsonValue::as_bool), Some(true));
+        // 2: new gradle-app --gradle
+        assert_eq!(recorded[2].1.get("gradle").and_then(JsonValue::as_bool), Some(true));
+        // 4: build --release --minify
+        assert_eq!(recorded[4].1.get("release").and_then(JsonValue::as_bool), Some(true));
+        assert_eq!(recorded[4].1.get("minify").and_then(JsonValue::as_bool), Some(true));
+        // 5: test --filter Calc
+        assert_eq!(recorded[5].1.get("filter").and_then(JsonValue::as_str), Some("Calc"));
+        // 6: format --check src/App.kt
+        assert_eq!(recorded[6].1.get("check").and_then(JsonValue::as_bool), Some(true));
+        assert_eq!(
+            recorded[6]
+                .1
+                .get("paths")
+                .and_then(JsonValue::as_array)
+                .and_then(|a| a.first())
+                .and_then(JsonValue::as_str),
+            Some("src/App.kt")
+        );
+        // 7: run --device emulator-5554
+        assert_eq!(recorded[7].1.get("device").and_then(JsonValue::as_str), Some("emulator-5554"));
+        // 8: add build.crow:crow-query
+        assert_eq!(
+            recorded[8].1.get("coordinate").and_then(JsonValue::as_str),
+            Some("build.crow:crow-query")
+        );
+        // 9: dev --device emulator-5554
+        assert_eq!(recorded[9].1.get("device").and_then(JsonValue::as_str), Some("emulator-5554"));
+        // 10: inspect tree --json
+        assert_eq!(recorded[10].1.get("target").and_then(JsonValue::as_str), Some("tree"));
+        assert_eq!(recorded[10].1.get("json").and_then(JsonValue::as_bool), Some(true));
+
         let _ = fs::remove_dir_all(&dir);
     }
 }

@@ -34,6 +34,7 @@ import java.nio.file.SimpleFileVisitor
 import java.nio.file.attribute.BasicFileAttributes
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
+import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.TimeUnit
 
 /**
@@ -51,6 +52,15 @@ import java.util.concurrent.TimeUnit
  *   `CR1002`
  * - Crow-aware `textDocument/hover`, `textDocument/completion`, and `textDocument/definition`
  *   (including `@Ui` components, `@Page` file-based routes, and `@Inject`/`@Provides` bindings).
+ *
+ * @param defaultWorkspaceDir Fallback workspace root used before `initialize` supplies `rootUri` or
+ *   `workspaceFolders` (and the confinement boundary for manifest/file reads).
+ * @param compiler Warm [K2BuildCompiler] instance reused across diagnostics analyses.
+ * @param extraClasspath Additional classpath entries appended to the project analysis classpath
+ *   (primarily for tests or custom toolchains).
+ * @param crowCompilerPluginJar Explicit path to `crow-compiler*.jar`; auto-discovered when `null`.
+ * @param asyncDiagnostics When `true`, runs K2 diagnostics on a dedicated background thread so
+ *   hover/completion stay responsive during compiles.
  */
 public class CrowLspServer(
     private val defaultWorkspaceDir: File = File("."),
@@ -193,10 +203,19 @@ public class CrowLspServer(
 
             val method = (parsed.entries["method"] as? ConfigNode.StringNode)?.value
             val hasId = "id" in parsed.entries
-            val idNode = parsed.entries["id"] ?: ConfigNode.NullNode()
-            val params =
-                (parsed.entries["params"] as? ConfigNode.ObjectNode)
-                    ?: ConfigNode.ObjectNode(emptyMap())
+            val rawId = parsed.entries["id"]
+            if (hasId && !isValidRpcId(rawId)) {
+                writeFramedMessage(
+                    output,
+                    rpcError(
+                        ConfigNode.NullNode(),
+                        -32600,
+                        "Invalid Request: 'id' must be a string, integer, or null",
+                    ),
+                )
+                continue
+            }
+            val idNode = rawId ?: ConfigNode.NullNode()
 
             if (method == null) {
                 if (hasId) {
@@ -208,13 +227,40 @@ public class CrowLspServer(
                 continue
             }
 
+            val rawParams = parsed.entries["params"]
+            val params =
+                when (rawParams) {
+                    null,
+                    is ConfigNode.NullNode -> ConfigNode.ObjectNode(emptyMap())
+                    is ConfigNode.ObjectNode -> rawParams
+                    else -> {
+                        if (hasId) {
+                            writeFramedMessage(
+                                output,
+                                rpcError(
+                                    idNode,
+                                    -32602,
+                                    "Invalid params: expected JSON object or null",
+                                ),
+                            )
+                        }
+                        continue
+                    }
+                }
+
             if (method == "exit") {
                 return if (shutdownRequested) 0 else 1
             }
 
             if (!hasId) {
                 if (initialized && !shutdownRequested) {
-                    handleNotification(method, params, output)
+                    try {
+                        handleNotification(method, params, output)
+                    } catch (e: Exception) {
+                        System.err.println(
+                            "crow-lsp notification error ($method): ${e.message ?: e::class.simpleName}"
+                        )
+                    }
                 }
                 continue
             }
@@ -228,11 +274,11 @@ public class CrowLspServer(
                     } else {
                         handleRequest(idNode, method, params)
                     }
-                } catch (t: Throwable) {
+                } catch (e: Exception) {
                     rpcError(
                         idNode,
                         -32603,
-                        t.message ?: t::class.simpleName ?: "Internal LSP error",
+                        e.message ?: e::class.simpleName ?: "Internal LSP error",
                     )
                 }
             writeFramedMessage(output, response)
@@ -240,6 +286,7 @@ public class CrowLspServer(
         return if (shutdownRequested) 0 else 1
     }
 
+    /** Stops the background diagnostics executor (when `asyncDiagnostics = true`). */
     override fun close() {
         diagExecutor?.shutdownNow()
         diagExecutor?.awaitTermination(2, TimeUnit.SECONDS)
@@ -252,7 +299,12 @@ public class CrowLspServer(
     ): ConfigNode.ObjectNode {
         val result: ConfigNode =
             when (method) {
-                "initialize" -> handleInitialize(params)
+                "initialize" -> {
+                    if (initialized) {
+                        return rpcError(idNode, -32600, "Server already initialized")
+                    }
+                    handleInitialize(params)
+                }
                 "shutdown" -> {
                     shutdownRequested = true
                     ConfigNode.NullNode()
@@ -299,20 +351,32 @@ public class CrowLspServer(
             "textDocument/didChange" -> {
                 val td = params.entries["textDocument"] as? ConfigNode.ObjectNode ?: return
                 val uri = str(td, "uri") ?: return
-                val version = int(td, "version") ?: ((openDocuments[uri]?.version ?: 0) + 1)
+                val prev = openDocuments[uri]
+                val version = int(td, "version") ?: ((prev?.version ?: 0) + 1)
                 val changes =
                     (params.entries["contentChanges"] as? ConfigNode.ArrayNode)?.elements.orEmpty()
-                val latestText =
-                    changes
-                        .mapNotNull { (it as? ConfigNode.ObjectNode)?.let { c -> str(c, "text") } }
-                        .lastOrNull() ?: return
-                val prev = openDocuments[uri]
+                if (changes.isEmpty()) return
+                var updatedText = prev?.text.orEmpty()
+                var appliedAny = false
+                for (el in changes) {
+                    val changeObj = el as? ConfigNode.ObjectNode ?: continue
+                    val changeText = str(changeObj, "text") ?: continue
+                    val rangeObj = changeObj.entries["range"] as? ConfigNode.ObjectNode
+                    updatedText =
+                        if (rangeObj != null) {
+                            applyIncrementalChangeSafely(updatedText, rangeObj, changeText)
+                        } else {
+                            changeText
+                        }
+                    appliedAny = true
+                }
+                if (!appliedAny) return
                 val doc =
                     OpenDocument(
                         uri = uri,
                         file = prev?.file ?: uriToFile(uri),
                         version = version,
-                        text = latestText,
+                        text = updatedText,
                         languageId = prev?.languageId,
                     )
                 openDocuments[uri] = doc
@@ -414,12 +478,16 @@ public class CrowLspServer(
             synchronized(publishLock) {
                 if (shutdownRequested || openDocuments[doc.uri] !== doc) return@Runnable
                 latestDiagnostics[doc.uri] = diags
-                publishDiagnostics(output, doc.uri, doc.version, diags)
+                publishDiagnostics(output, doc.uri, doc.version, diags, doc.text)
             }
         }
         val exec = diagExecutor
         if (exec != null) {
-            exec.submit(task)
+            try {
+                exec.submit(task)
+            } catch (_: RejectedExecutionException) {
+                // Server is shutting down; ignore late diagnostics tasks cleanly.
+            }
         } else {
             task.run()
         }
@@ -716,8 +784,9 @@ public class CrowLspServer(
         uri: String,
         version: Int?,
         diagnostics: List<CompileDiagnostic>,
+        docText: String? = null,
     ) {
-        val docLines = openDocuments[uri]?.text?.lines().orEmpty()
+        val docLines = (docText ?: openDocuments[uri]?.text)?.lines().orEmpty()
         val items = diagnostics.map { d ->
             val zeroLine = (d.line - 1).coerceAtLeast(0)
             val zeroCol = (d.column - 1).coerceAtLeast(0)
@@ -783,12 +852,26 @@ public class CrowLspServer(
         val lines = text.lines()
 
         val context = params.entries["context"] as? ConfigNode.ObjectNode
+        val onlyKinds =
+            (context?.entries?.get("only") as? ConfigNode.ArrayNode)
+                ?.elements
+                ?.mapNotNull { (it as? ConfigNode.StringNode)?.value }
+                .orEmpty()
+        if (
+            onlyKinds.isNotEmpty() &&
+                onlyKinds.none { k -> k.isEmpty() || k == "quickfix" || k.startsWith("quickfix.") }
+        ) {
+            return ConfigNode.ArrayNode(emptyList())
+        }
         val contextDiags =
             (context?.entries?.get("diagnostics") as? ConfigNode.ArrayNode)?.elements.orEmpty()
         val reqRange = params.entries["range"] as? ConfigNode.ObjectNode
         val reqStartLine =
             ((reqRange?.entries?.get("start") as? ConfigNode.ObjectNode)?.let { int(it, "line") })
                 ?: 0
+        val reqEndLine =
+            ((reqRange?.entries?.get("end") as? ConfigNode.ObjectNode)?.let { int(it, "line") })
+                ?.coerceAtLeast(reqStartLine) ?: reqStartLine
 
         val actions = ArrayList<ConfigNode>()
 
@@ -813,7 +896,7 @@ public class CrowLspServer(
             for (d in latestDiagnostics[uri].orEmpty()) {
                 val code = d.code ?: continue
                 val zeroLine = (d.line - 1).coerceAtLeast(0)
-                if (zeroLine == reqStartLine) {
+                if (zeroLine in reqStartLine..reqEndLine) {
                     refs.add(DiagRef(code, zeroLine, null))
                 }
             }
@@ -827,11 +910,12 @@ public class CrowLspServer(
                     if (m != null) {
                         val indent = m.groupValues[1]
                         val name = m.groupValues[2]
+                        val typePart = m.groupValues[3].trimEnd()
                         val (expr, commentSuffix) = splitTrailingLineComment(m.groupValues[4])
                         val fullLineRange = lspRange(ref.line, 0, ref.line, lineText.length)
 
-                        // Preferred quick-fix: `val x by { expr }`
-                        val reactiveEdit = "${indent}val $name by { $expr }$commentSuffix"
+                        // Preferred quick-fix: `val x[: Type] by { expr }`
+                        val reactiveEdit = "${indent}val $name$typePart by { $expr }$commentSuffix"
                         actions.add(
                             buildCodeAction(
                                 title =
@@ -844,8 +928,7 @@ public class CrowLspServer(
                             )
                         )
 
-                        // Alternative quick-fix: `val x = untrack { expr }`
-                        val typePart = m.groupValues[3]
+                        // Alternative quick-fix: `val x[: Type] = untrack { expr }`
                         val untrackEdit =
                             "${indent}val $name$typePart = untrack { $expr }$commentSuffix"
                         actions.add(
@@ -1109,8 +1192,9 @@ public class CrowLspServer(
                 }
                 val funMatch = FUN_DECL_REGEX.find(l)
                 if (funMatch != null) {
+                    val nameGroup = funMatch.groups[1]
                     val name = funMatch.groupValues[1]
-                    val col = l.indexOf(name).coerceAtLeast(0)
+                    val col = nameGroup?.range?.first ?: 0
                     val kind =
                         when {
                             l.contains("@Ui") || prevAnn?.startsWith("@Ui") == true ->
@@ -1127,8 +1211,9 @@ public class CrowLspServer(
                 }
                 val clsMatch = CLASS_DECL_REGEX.find(l)
                 if (clsMatch != null) {
+                    val nameGroup = clsMatch.groups[2]
                     val name = clsMatch.groupValues[2]
-                    val col = l.indexOf(name).coerceAtLeast(0)
+                    val col = nameGroup?.range?.first ?: 0
                     val kind =
                         when {
                             l.contains("@ContributesBinding") ||
@@ -1198,7 +1283,7 @@ public class CrowLspServer(
                             seg == "index" -> null
                             seg.startsWith("__") -> "*${seg.removePrefix("__")}"
                             seg.startsWith("_") -> ":${seg.removePrefix("_")}"
-                            else -> seg
+                            else -> seg.replace('_', '-')
                         }
                     }
                     append(mapped.joinToString("/"))
@@ -1214,7 +1299,7 @@ public class CrowLspServer(
                     val m = FUN_DECL_REGEX.find(lines[i])
                     if (m != null) {
                         pageLine = i
-                        pageCol = lines[i].indexOf(m.groupValues[1]).coerceAtLeast(0)
+                        pageCol = m.groups[1]?.range?.first ?: 0
                         nameLen = m.groupValues[1].length
                         break
                     }
@@ -1230,19 +1315,50 @@ public class CrowLspServer(
             return it
         }
         val reqSegs = clean.split('/').filter { it.isNotEmpty() }
+        // 1. Exact-length parameterized routes (`:id`) win over catch-all (`*rest`), with more
+        // static segments ranked first.
+        var bestParam: RouteDef? = null
+        var bestParamStatic = -1
+        for ((pattern, def) in routes) {
+            val patSegs = pattern.split('/').filter { it.isNotEmpty() }
+            if (patSegs.lastOrNull()?.startsWith("*") == true) continue
+            if (patSegs.size == reqSegs.size) {
+                val ok = patSegs.zip(reqSegs).all { (p, r) -> p.startsWith(":") || p == r }
+                if (ok) {
+                    val staticCount = patSegs.count { !it.startsWith(":") }
+                    if (staticCount > bestParamStatic) {
+                        bestParamStatic = staticCount
+                        bestParam = def
+                    }
+                }
+            }
+        }
+        if (bestParam != null) return bestParam
+
+        // 2. Catch-all routes (`*rest`) last, preferring longest prefix then most static segments.
+        var bestCatchAll: RouteDef? = null
+        var bestPrefixLen = -1
+        var bestCatchAllStatic = -1
         for ((pattern, def) in routes) {
             val patSegs = pattern.split('/').filter { it.isNotEmpty() }
             if (patSegs.lastOrNull()?.startsWith("*") == true && reqSegs.size >= patSegs.size - 1) {
+                val prefix = patSegs.dropLast(1)
                 val prefixMatch =
-                    patSegs.dropLast(1).zip(reqSegs).all { (p, r) -> p.startsWith(":") || p == r }
-                if (prefixMatch) return def
-            }
-            if (patSegs.size == reqSegs.size) {
-                val ok = patSegs.zip(reqSegs).all { (p, r) -> p.startsWith(":") || p == r }
-                if (ok) return def
+                    prefix.zip(reqSegs).all { (p, r) -> p.startsWith(":") || p == r }
+                if (prefixMatch) {
+                    val staticCount = prefix.count { !it.startsWith(":") }
+                    if (
+                        prefix.size > bestPrefixLen ||
+                            (prefix.size == bestPrefixLen && staticCount > bestCatchAllStatic)
+                    ) {
+                        bestPrefixLen = prefix.size
+                        bestCatchAllStatic = staticCount
+                        bestCatchAll = def
+                    }
+                }
             }
         }
-        return null
+        return bestCatchAll
     }
 
     private fun resolveConfinedRoutesDir(
@@ -1350,7 +1466,10 @@ public class CrowLspServer(
                 return false
             }
             .replace(File.separatorChar, '/')
-        return rel.startsWith("src/test/") || rel.startsWith("test/") || rel.startsWith(".crow/")
+        return rel.startsWith("src/test/") ||
+            rel.startsWith("src/androidTest/") ||
+            rel.startsWith("test/") ||
+            rel.startsWith(".crow/")
     }
 
     private fun writeOverlayFile(
@@ -1359,11 +1478,13 @@ public class CrowLspServer(
         original: File,
         text: String,
     ): File {
-        val rel = runCatching {
-            original.canonicalFile.relativeTo(projectRoot.canonicalFile).path
-        }
-            .getOrElse { original.name }
-            .replace("..", "_up_")
+        // Segment-level `..` sanitization (`DS-42`): prevents path traversal without mangling
+        // filenames like `foo..bar.kt`.
+        val rel =
+            runCatching { original.canonicalFile.relativeTo(projectRoot.canonicalFile).path }
+                .getOrElse { original.name }
+                .split('/', '\\')
+                .joinToString(File.separator) { seg -> if (seg == "..") "_up_" else seg }
         val dest = File(overlayDir, rel)
         dest.parentFile?.mkdirs()
         dest.writeText(text)
@@ -1416,25 +1537,53 @@ public class CrowLspServer(
 
     private fun splitTrailingLineComment(raw: String): Pair<String, String> {
         var inString = false
+        var inRawString = false
+        var inChar = false
         var escaped = false
         var i = 0
-        while (i < raw.length - 1) {
+        while (i < raw.length) {
             val c = raw[i]
-            if (inString) {
-                if (escaped) {
-                    escaped = false
-                } else if (c == '\\') {
-                    escaped = true
-                } else if (c == '"') {
-                    inString = false
+            when {
+                inRawString -> {
+                    if (c == '"' && i + 2 < raw.length && raw[i + 1] == '"' && raw[i + 2] == '"') {
+                        while (i + 3 < raw.length && raw[i + 3] == '"') i++
+                        inRawString = false
+                        i += 3
+                        continue
+                    }
                 }
-            } else {
-                if (c == '"') {
-                    inString = true
-                } else if (c == '/' && raw[i + 1] == '/') {
-                    val code = raw.substring(0, i).trim()
-                    val comment = " " + raw.substring(i).trim()
-                    return code to comment
+                inString -> {
+                    if (escaped) {
+                        escaped = false
+                    } else if (c == '\\') {
+                        escaped = true
+                    } else if (c == '"') {
+                        inString = false
+                    }
+                }
+                inChar -> {
+                    if (escaped) {
+                        escaped = false
+                    } else if (c == '\\') {
+                        escaped = true
+                    } else if (c == '\'') {
+                        inChar = false
+                    }
+                }
+                else -> {
+                    if (c == '"' && i + 2 < raw.length && raw[i + 1] == '"' && raw[i + 2] == '"') {
+                        inRawString = true
+                        i += 3
+                        continue
+                    } else if (c == '"') {
+                        inString = true
+                    } else if (c == '\'') {
+                        inChar = true
+                    } else if (c == '/' && i + 1 < raw.length && raw[i + 1] == '/') {
+                        val code = raw.substring(0, i).trim()
+                        val comment = " " + raw.substring(i).trim()
+                        return code to comment
+                    }
                 }
             }
             i++
@@ -1459,16 +1608,81 @@ public class CrowLspServer(
     }
 
     private fun extractQuotedStringAt(line: String, col: Int): String? {
-        if (line.isEmpty()) return null
-        val clamped = col.coerceIn(0, line.length)
-        var left = clamped - 1
-        while (left >= 0 && line[left] != '"') left--
-        if (left < 0) return null
-        var right = clamped
-        while (right < line.length && line[right] != '"') right++
-        if (right >= line.length || right <= left) return null
-        return line.substring(left + 1, right)
+        if (line.isEmpty() || col < 0 || col > line.length) return null
+        var inString = false
+        var escaped = false
+        var openIdx = -1
+        var i = 0
+        while (i < line.length) {
+            val c = line[i]
+            if (inString) {
+                if (escaped) {
+                    escaped = false
+                } else if (c == '\\') {
+                    escaped = true
+                } else if (c == '"') {
+                    // Cursor inside `"..."` (between opening quote and closing quote inclusive).
+                    if (col in (openIdx + 1)..i) {
+                        return line.substring(openIdx + 1, i)
+                    }
+                    inString = false
+                    openIdx = -1
+                }
+            } else if (c == '"') {
+                inString = true
+                openIdx = i
+            }
+            i++
+        }
+        return null
     }
+
+    /**
+     * Safely applies an incremental `didChange` edit from a client that ignores full-sync
+     * capability (`DS-43`). Rejects negative or inverted ranges without throwing, and clamps
+     * out-of-bounds lines/characters to valid buffer offsets.
+     */
+    private fun applyIncrementalChangeSafely(
+        current: String,
+        rangeObj: ConfigNode.ObjectNode,
+        replacement: String,
+    ): String {
+        val startObj = rangeObj.entries["start"] as? ConfigNode.ObjectNode ?: return current
+        val endObj = rangeObj.entries["end"] as? ConfigNode.ObjectNode ?: return current
+        val startLine = int(startObj, "line") ?: return current
+        val startChar = int(startObj, "character") ?: return current
+        val endLine = int(endObj, "line") ?: return current
+        val endChar = int(endObj, "character") ?: return current
+        if (startLine < 0 || startChar < 0 || endLine < 0 || endChar < 0) return current
+        if (endLine < startLine || (endLine == startLine && endChar < startChar)) return current
+
+        val startOffset = lspPositionToOffset(current, startLine, startChar)
+        val endOffset = lspPositionToOffset(current, endLine, endChar)
+        if (endOffset < startOffset) return current
+        return buildString(current.length - (endOffset - startOffset) + replacement.length) {
+            append(current, 0, startOffset)
+            append(replacement)
+            append(current, endOffset, current.length)
+        }
+    }
+
+    private fun lspPositionToOffset(text: String, targetLine: Int, targetChar: Int): Int {
+        var line = 0
+        var idx = 0
+        while (idx < text.length && line < targetLine) {
+            if (text[idx] == '\n') line++
+            idx++
+        }
+        if (line < targetLine) return text.length
+        var lineEnd = idx
+        while (lineEnd < text.length && text[lineEnd] != '\n' && text[lineEnd] != '\r') {
+            lineEnd++
+        }
+        return idx + targetChar.coerceAtMost(lineEnd - idx)
+    }
+
+    private fun isValidRpcId(node: ConfigNode?): Boolean =
+        node is ConfigNode.StringNode || node is ConfigNode.IntNode || node is ConfigNode.NullNode
 
     private fun extractCrowCode(msg: String): String? = CROW_CODE_REGEX.find(msg)?.value
 
@@ -1618,7 +1832,7 @@ public class CrowLspServer(
         return raw.takeIf { it in Int.MIN_VALUE..Int.MAX_VALUE }?.toInt()
     }
 
-    public companion object {
+    private companion object {
         private const val MAX_MESSAGE_BYTES: Int = 16 * 1024 * 1024
 
         private val ROUTE_ERROR = Regex("""(.+?):(\d+): (.*)""", RegexOption.DOT_MATCHES_ALL)

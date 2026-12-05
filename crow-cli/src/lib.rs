@@ -34,7 +34,7 @@ use std::fs;
 use std::io::Write;
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 static JOB_SEQ: AtomicU64 = AtomicU64::new(1);
 
@@ -58,13 +58,100 @@ use crate::term::{
 
 /// Executes raw CLI arguments, writing stdout to `out` and stderr to `err`, and returns the
 /// process exit code (`0`, `1`, `2`, `3`, or `130`).
+///
+/// Recognizes a leading rustup-style channel selector (`+preview` or `+stable`), delegating to
+/// that channel's isolated install (`~/.crow-preview` or `~/.crow`) with `CROW_HOME` set.
 pub fn run<S, Out, Err>(raw_args: &[S], out: &mut Out, err: &mut Err) -> i32
 where
     S: AsRef<str>,
     Out: Write,
     Err: Write,
 {
-    let parsed = match cli::parse_args(raw_args) {
+    run_inner(raw_args, false, out, err)
+}
+
+/// Process entry point used by `main.rs`: delegates `+preview`/`+stable` with inherited stdio so
+/// interactive prompts, TTY spinners, `crow mcp`, and `crow lsp` work seamlessly across channels.
+pub fn run_process<S, Out, Err>(raw_args: &[S], out: &mut Out, err: &mut Err) -> i32
+where
+    S: AsRef<str>,
+    Out: Write,
+    Err: Write,
+{
+    run_inner(raw_args, true, out, err)
+}
+
+fn run_inner<S, Out, Err>(raw_args: &[S], inherit_stdio: bool, out: &mut Out, err: &mut Err) -> i32
+where
+    S: AsRef<str>,
+    Out: Write,
+    Err: Write,
+{
+    let mut crow_home_override: Option<std::path::PathBuf> = None;
+    let mut channel_override: Option<discovery::Channel> = None;
+    let effective_args: &[S] = if let Some(first) = raw_args.first() {
+        let rest = &raw_args[1..];
+        match discovery::parse_channel_selector(first.as_ref()) {
+            Ok(None) => raw_args,
+            Err(unknown) => {
+                let (json_hint, no_color_hint) = prescan_channel_hints(rest);
+                let caps = TermCaps::detect(json_hint, false, no_color_hint, false, false);
+                let cli_err = CliError::usage(format!("Unknown channel '{unknown}'"))
+                    .with_help("Supported channels: +stable, +preview");
+                return emit_cli_error(&cli_err, json_hint, caps.stderr_profile(), out, err);
+            }
+            Ok(Some(channel)) => {
+                let channel_home = discovery::resolve_channel_home(channel);
+                let bin = discovery::channel_binary_path(&channel_home);
+                if !bin.is_file() {
+                    let (json_hint, no_color_hint) = prescan_channel_hints(rest);
+                    let caps = TermCaps::detect(json_hint, false, no_color_hint, false, false);
+                    let install_hint = match channel {
+                        discovery::Channel::Preview => {
+                            "Install the preview channel with: CROW_CHANNEL=preview curl -fsSL https://crow.build/install.sh | sh"
+                        }
+                        discovery::Channel::Stable => {
+                            "Install the stable channel with: curl -fsSL https://crow.build/install.sh | sh"
+                        }
+                    };
+                    let cli_err = CliError::new(
+                        "channel_not_installed",
+                        format!(
+                            "Crow {} channel is not installed at {}",
+                            channel.as_str(),
+                            channel_home.display()
+                        ),
+                    )
+                    .with_help(install_hint);
+                    return emit_cli_error(&cli_err, json_hint, caps.stderr_profile(), out, err);
+                }
+                let same_binary = env::current_exe()
+                    .ok()
+                    .and_then(|p| fs::canonicalize(p).ok())
+                    .zip(fs::canonicalize(&bin).ok())
+                    .map_or(false, |(cur, target)| cur == target);
+                if same_binary {
+                    crow_home_override = Some(channel_home);
+                    channel_override = Some(channel);
+                    rest
+                } else {
+                    return delegate_to_channel_binary(
+                        &bin,
+                        &channel_home,
+                        channel,
+                        rest,
+                        inherit_stdio,
+                        out,
+                        err,
+                    );
+                }
+            }
+        }
+    } else {
+        raw_args
+    };
+
+    let parsed = match cli::parse_args(effective_args) {
         Ok(p) => p,
         Err(parse_err) => {
             let caps = TermCaps::detect(parse_err.json, false, parse_err.no_color, false, false);
@@ -79,9 +166,80 @@ where
         parsed.globals.quiet,
         parsed.globals.verbose,
     );
-    let crow_home = discovery::resolve_crow_home();
+    let crow_home = crow_home_override.unwrap_or_else(discovery::resolve_crow_home);
     let cwd = env::current_dir().unwrap_or_else(|_| std::path::PathBuf::from("."));
-    execute_with_caps(parsed, &crow_home, &cwd, &caps, out, err)
+    execute_with_caps_and_channel(parsed, &crow_home, channel_override, &cwd, &caps, out, err)
+}
+
+fn prescan_channel_hints<S: AsRef<str>>(args: &[S]) -> (bool, bool) {
+    let mut json = false;
+    let mut no_color = false;
+    for tok in args {
+        let s = tok.as_ref();
+        if s == "--" {
+            break;
+        }
+        if s == "--json" {
+            json = true;
+        } else if s == "--no-color" {
+            no_color = true;
+        }
+    }
+    (json, no_color)
+}
+
+fn delegate_to_channel_binary<S, Out, Err>(
+    bin: &Path,
+    channel_home: &Path,
+    channel: discovery::Channel,
+    rest: &[S],
+    inherit_stdio: bool,
+    out: &mut Out,
+    err: &mut Err,
+) -> i32
+where
+    S: AsRef<str>,
+    Out: Write,
+    Err: Write,
+{
+    let mut cmd = std::process::Command::new(bin);
+    for arg in rest {
+        cmd.arg(arg.as_ref());
+    }
+    cmd.env("CROW_HOME", channel_home);
+    cmd.env("CROW_CHANNEL", channel.as_str());
+
+    if inherit_stdio {
+        match cmd.status() {
+            Ok(status) => status.code().unwrap_or(EXIT_FAILED),
+            Err(e) => {
+                let (json_hint, no_color_hint) = prescan_channel_hints(rest);
+                let caps = TermCaps::detect(json_hint, false, no_color_hint, false, false);
+                let cli_err = CliError::new(
+                    "channel_exec_failed",
+                    format!("Failed to run {}: {e}", bin.display()),
+                );
+                emit_cli_error(&cli_err, json_hint, caps.stderr_profile(), out, err)
+            }
+        }
+    } else {
+        match cmd.output() {
+            Ok(output) => {
+                let _ = out.write_all(&output.stdout);
+                let _ = err.write_all(&output.stderr);
+                output.status.code().unwrap_or(EXIT_FAILED)
+            }
+            Err(e) => {
+                let (json_hint, no_color_hint) = prescan_channel_hints(rest);
+                let caps = TermCaps::detect(json_hint, false, no_color_hint, false, false);
+                let cli_err = CliError::new(
+                    "channel_exec_failed",
+                    format!("Failed to run {}: {e}", bin.display()),
+                );
+                emit_cli_error(&cli_err, json_hint, caps.stderr_profile(), out, err)
+            }
+        }
+    }
 }
 
 /// Executes a parsed invocation against an explicit `crow_home` and `cwd` using plain non-TTY
@@ -109,6 +267,22 @@ where
 pub fn execute_with_caps<Out, Err>(
     parsed: ParsedInvocation,
     crow_home: &Path,
+    cwd: &Path,
+    caps: &TermCaps,
+    out: &mut Out,
+    err: &mut Err,
+) -> i32
+where
+    Out: Write,
+    Err: Write,
+{
+    execute_with_caps_and_channel(parsed, crow_home, None, cwd, caps, out, err)
+}
+
+fn execute_with_caps_and_channel<Out, Err>(
+    parsed: ParsedInvocation,
+    crow_home: &Path,
+    channel_override: Option<discovery::Channel>,
     cwd: &Path,
     caps: &TermCaps,
     out: &mut Out,
@@ -172,7 +346,7 @@ where
                     let _ = writeln!(err, "  {} {line}", Style::new(profile).ok_glyph());
                 }
             };
-            match upgrade::run(version.as_deref(), crow_home, &mut log) {
+            match upgrade::run_for_channel(version.as_deref(), crow_home, channel_override, &mut log) {
                 Ok(outcome) => {
                     let (payload, text) = match outcome {
                         upgrade::Outcome::Upgraded { from, to } => (
@@ -688,6 +862,7 @@ where
                         .int_field("protocolVersion", i64::from(info.protocol_version))
                         .int_field("pingMs", ping_ms as i64)
                         .opt_str_field("crowVersion", info.crow_version.as_deref())
+                        .opt_str_field("javaHome", info.java_home.as_deref())
                         .opt_str_field("startedAt", info.started_at.as_deref())
                         .build();
                     let _ = writeln!(out, "{}", payload.to_json_string());
@@ -781,22 +956,85 @@ where
             Err(e) => emit_cli_error(&e.to_cli_error(), json, caps.stderr_profile(), out, err),
         },
         DaemonCommand::Restart { json } => {
-            match daemon::stop_daemon(crow_home) {
-                Ok(StopOutcome::Stopped { pid }) => {
-                    daemon::wait_for_pid_exit(pid, Duration::from_secs(3));
+            match daemon::restart_daemon_with_caps(crow_home, caps, err) {
+                Ok((info, _stream)) => {
+                    if json {
+                        let payload = JsonObjectBuilder::new()
+                            .bool_field("ok", true)
+                            .bool_field("running", true)
+                            .int_field("pid", i64::from(info.pid))
+                            .str_field("transport", info.transport.as_str())
+                            .str_field("endpoint", &info.endpoint)
+                            .int_field("protocolVersion", i64::from(info.protocol_version))
+                            .build();
+                        let _ = writeln!(out, "{}", payload.to_json_string());
+                    } else {
+                        let endpoint =
+                            human::format_home_path(Path::new(&info.endpoint), home.as_deref());
+                        let _ = writeln!(
+                            out,
+                            "crow-daemon: running (pid {}, {}:{})",
+                            info.pid,
+                            info.transport.as_str(),
+                            endpoint
+                        );
+                    }
+                    EXIT_OK
                 }
-                Ok(StopOutcome::AlreadyStopped { .. }) => {}
-                Err(e) => {
-                    return emit_cli_error(
-                        &e.to_cli_error(),
-                        json,
-                        caps.stderr_profile(),
-                        out,
-                        err,
-                    );
-                }
+                Err(e) => emit_cli_error(&e.to_cli_error(), json, caps.stderr_profile(), out, err),
             }
-            execute_daemon_command(DaemonCommand::Start { json }, crow_home, cwd, caps, out, err)
+        }
+        DaemonCommand::Sessions { stop, port, json } => {
+            let live_pid = discovery::read_daemon_info(&discovery::daemon_json_path(crow_home))
+                .ok()
+                .flatten()
+                .filter(|info| discovery::is_pid_alive(info.pid));
+            if live_pid.is_none()
+                && matches!(daemon::probe_status(crow_home), DaemonStatus::Stopped { .. })
+            {
+                if json {
+                    let payload = if stop {
+                        JsonObjectBuilder::new()
+                            .bool_field("ok", true)
+                            .int_field("exitCode", 0)
+                            .int_field("stopped", 0)
+                            .field("ports", JsonValue::Array(Vec::new()))
+                            .str_field("output", "No active dev sessions (crow-daemon is stopped)")
+                            .build()
+                    } else {
+                        JsonObjectBuilder::new()
+                            .bool_field("ok", true)
+                            .int_field("exitCode", 0)
+                            .int_field("count", 0)
+                            .field("sessions", JsonValue::Array(Vec::new()))
+                            .str_field("output", "No active dev sessions (crow-daemon is stopped)")
+                            .build()
+                    };
+                    let _ = writeln!(out, "{}", payload.to_json_string());
+                } else {
+                    let _ = writeln!(out, "No active dev sessions (crow-daemon is stopped)");
+                }
+                return EXIT_OK;
+            }
+            if stop {
+                let mut b = JsonObjectBuilder::new();
+                if let Some(p) = port {
+                    b = b.int_field("port", i64::from(p));
+                }
+                route_to_daemon("live/stop", b.build(), json, false, crow_home, cwd, caps, out, err)
+            } else {
+                route_to_daemon(
+                    "live/sessions",
+                    JsonObjectBuilder::new().build(),
+                    json,
+                    false,
+                    crow_home,
+                    cwd,
+                    caps,
+                    out,
+                    err,
+                )
+            }
         }
         DaemonCommand::Logs {
             lines,

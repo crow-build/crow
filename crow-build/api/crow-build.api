@@ -496,8 +496,6 @@ public final class crow/build/daemon/CrowDaemonClient : java/lang/AutoCloseable 
 	public final fun callRpc (Ljava/lang/String;Ljava/util/Map;ILkotlin/jvm/functions/Function2;)Lcrow/codegen/manifest/ConfigNode;
 	public static synthetic fun callRpc$default (Lcrow/build/daemon/CrowDaemonClient;Ljava/lang/String;Ljava/util/Map;ILkotlin/jvm/functions/Function2;ILjava/lang/Object;)Lcrow/codegen/manifest/ConfigNode;
 	public fun close ()V
-	public final fun exchangeLiveBinary (I[BI)Ljava/util/List;
-	public static synthetic fun exchangeLiveBinary$default (Lcrow/build/daemon/CrowDaemonClient;I[BIILjava/lang/Object;)Ljava/util/List;
 }
 
 public final class crow/build/daemon/CrowDaemonClient$Companion {
@@ -585,7 +583,6 @@ public final class crow/build/daemon/DaemonFrame {
 
 public final class crow/build/daemon/DaemonFraming {
 	public static final field CHANNEL_HELLO I
-	public static final field CHANNEL_LIVE_BINARY I
 	public static final field CHANNEL_RPC I
 	public static final field HEADER_BYTES I
 	public static final field INSTANCE Lcrow/build/daemon/DaemonFraming;
@@ -1042,16 +1039,12 @@ public final class crow/build/live/Tier2HotReloadService : java/lang/AutoCloseab
 }
 
 public final class crow/build/lsp/CrowLspServer : java/lang/AutoCloseable {
-	public static final field Companion Lcrow/build/lsp/CrowLspServer$Companion;
 	public fun <init> ()V
 	public fun <init> (Ljava/io/File;Lcrow/build/android/K2BuildCompiler;Ljava/util/List;Ljava/io/File;Z)V
 	public synthetic fun <init> (Ljava/io/File;Lcrow/build/android/K2BuildCompiler;Ljava/util/List;Ljava/io/File;ZILkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public fun close ()V
 	public final fun serve (Ljava/io/InputStream;Ljava/io/OutputStream;)I
 	public final fun serveStdio ()I
-}
-
-public final class crow/build/lsp/CrowLspServer$Companion {
 }
 
 public final class crow/build/manifest/CrowManifestEditor {
