@@ -128,6 +128,40 @@ class MarkdownUiTest {
     }
 
     @Test
+    fun streamingALongCodeBlockOnlyTouchesItsLastPart() {
+        val state = StreamingMarkdownState()
+        headless(widthDp = 411, heightDp = 891) {
+            StreamingMarkdown(state = state, modifier = Modifier.fillMaxWidth().padding(12.dp))
+        }.use { app ->
+            state.append("```kotlin\n")
+            for (i in 1..60) state.append("val line$i = $i\n")
+            app.settle()
+
+            fun codeNodes() =
+                collectLNodes(app.root) { it is TextNode && it.text.toString().startsWith("val line") }
+                    .map { it as TextNode }
+            val before = codeNodes()
+            // 60 lines in parts of 24: three Text nodes, together exactly the code.
+            assertEquals(3, before.size)
+            assertEquals((1..60).joinToString("\n") { "val line$it = $it" }, before.joinToString("\n") { it.text.toString() })
+            val firstText = before[0].text
+            val secondText = before[1].text
+
+            for (i in 61..70) {
+                state.append("val line$i = $i\n")
+                app.frame()
+            }
+            app.settle()
+            val after = codeNodes()
+            assertEquals(3, after.size)
+            assertSame(before[0], after[0], "finished parts keep their node")
+            assertSame(firstText, after[0].text, "a finished part's text is never replaced while code streams")
+            assertSame(secondText, after[1].text, "a finished part's text is never replaced while code streams")
+            assertTrue(after[2].text.toString().endsWith("val line70 = 70"))
+        }
+    }
+
+    @Test
     fun reactiveSignalOverloadStreamsAndCleansUpZeroSubscribers() {
         val textSig = signal("Hello")
         val streamingSig = signal(true)

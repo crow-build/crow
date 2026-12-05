@@ -2,6 +2,7 @@ package crow.markdown.parser
 
 import crow.markdown.FootnoteDefinition
 import crow.markdown.LinkReferenceDefinition
+import crow.markdown.MarkdownBlock
 import crow.markdown.MarkdownBlockEntry
 import crow.markdown.MarkdownDocument
 import crow.markdown.MarkdownParserOptions
@@ -75,6 +76,33 @@ public class IncrementalMarkdownParser(
     private var finishedLinkReferences: Map<String, LinkReferenceDefinition>? = null
     private var finishedFootnotes: Map<String, FootnoteDefinition>? = null
 
+    /**
+     * The tail is one top-level fenced code block that is still open: appends extend it line by
+     * line instead of re-parsing the whole fence (which made streaming a long code block
+     * quadratic). Built and checked against the full parse when the fence opens; dropped the
+     * moment anything could change the shape (a closing-fence candidate, a commit, finish/reset).
+     */
+    private class OpenFenceTail(
+        /** [safeCommittedOffset] when the fence opened; the fast path is only valid while it holds. */
+        val startOffset: Int,
+        val fence: BlockParser.FenceOpen,
+        val parser: BlockParser,
+        /** Content of the complete lines seen so far, joined with `\n`. */
+        val code: StringBuilder = StringBuilder(),
+        var lineCount: Int = 0,
+        /** Offset in the normalized buffer just after the last complete line consumed. */
+        var scannedTo: Int,
+    )
+
+    private var openFenceTail: OpenFenceTail? = null
+
+    /** Test seam: `false` forces the full tail re-parse so tests can compare both paths. */
+    internal var fenceFastPathEnabled: Boolean = true
+
+    /** Test seam: whether the last append took the open-fence fast path. */
+    internal val isOnFenceFastPath: Boolean
+        get() = openFenceTail != null
+
     private var _committedEntries: List<MarkdownBlockEntry> = emptyList()
     private var _tailEntries: List<MarkdownBlockEntry> = emptyList()
     private var _isFinished: Boolean = false
@@ -144,6 +172,7 @@ public class IncrementalMarkdownParser(
         _committedEntries = emptyList()
         _tailEntries = emptyList()
         _isFinished = false
+        openFenceTail = null
         if (initial.isNotEmpty()) {
             append(initial)
         }
@@ -159,6 +188,7 @@ public class IncrementalMarkdownParser(
     public fun append(chunk: String) {
         if (chunk.isEmpty()) return
         val wasFinished = _isFinished
+        if (wasFinished) openFenceTail = null
         _isFinished = false
         finishedLinkReferences = null
         finishedFootnotes = null
@@ -215,6 +245,21 @@ public class IncrementalMarkdownParser(
             totalLen > 0 && Character.isHighSurrogate(normalizedBuffer[totalLen - 1])
         val safeEnd = if (hasTrailingSurrogate) totalLen - 1 else totalLen
 
+        val fast = openFenceTail
+        if (fast != null) {
+            val block =
+                if (fast.startOffset == safeCommittedOffset && !forcePublishCommitted) {
+                    extendOpenFence(fast, safeEnd)
+                } else {
+                    null
+                }
+            if (block != null) {
+                _tailEntries = listOf(MarkdownBlockEntry(safeNextId, block))
+                return
+            }
+            openFenceTail = null
+        }
+
         val activeText =
             if (safeCommittedOffset < safeEnd) normalizedBuffer.substring(safeCommittedOffset, safeEnd)
             else ""
@@ -264,6 +309,76 @@ public class IncrementalMarkdownParser(
             resolvedTail.mapIndexed { idx, block ->
                 MarkdownBlockEntry(safeNextId + idx, block)
             }
+        maybeOpenFenceFastPath(tailSlice, rawTail, resolvedTail, safeEnd)
+    }
+
+    /**
+     * Starts the open-fence fast path when the whole tail is one unclosed top-level fence whose
+     * opener is the tail's first line, and only if the fast path reproduces the block the full
+     * parse just built.
+     */
+    private fun maybeOpenFenceFastPath(
+        tailSlice: String,
+        rawTail: List<RawBlock>,
+        resolvedTail: List<MarkdownBlock>,
+        safeEnd: Int,
+    ) {
+        if (!fenceFastPathEnabled || rawTail.size != 1) return
+        val raw = rawTail[0]
+        val openFence =
+            (raw is RawBlock.CodeBlock && raw.isFenced && !raw.isClosed) ||
+                (raw is RawBlock.MermaidBlock && !raw.isClosed)
+        if (!openFence) return
+        val firstNl = tailSlice.indexOf('\n')
+        if (firstNl < 0) return
+        val fence = BlockParser.matchFenceOpen(tailSlice.substring(0, firstNl)) ?: return
+        val state =
+            OpenFenceTail(
+                startOffset = safeCommittedOffset,
+                fence = fence,
+                parser = BlockParser(options, LinkedHashMap(), LinkedHashMap()),
+                scannedTo = safeCommittedOffset + firstNl + 1,
+            )
+        if (extendOpenFence(state, safeEnd) == resolvedTail[0]) {
+            openFenceTail = state
+        }
+    }
+
+    /**
+     * Consumes the complete lines appended since [OpenFenceTail.scannedTo] and returns the open
+     * fence's block, or `null` when the fast path no longer applies (a line that could close the
+     * fence, including a partial last line, since the full parse treats it as closed).
+     */
+    private fun extendOpenFence(fast: OpenFenceTail, safeEnd: Int): MarkdownBlock? {
+        val fence = fast.fence
+        var pos = fast.scannedTo
+        while (true) {
+            val nl = normalizedBuffer.indexOf("\n", pos)
+            if (nl < 0 || nl >= safeEnd) break
+            val line = normalizedBuffer.substring(pos, nl)
+            if (BlockParser.isFenceClose(line, fence.char, fence.length)) return null
+            if (fast.lineCount > 0) fast.code.append('\n')
+            fast.code.append(fast.parser.fenceContentLine(line, fence))
+            fast.lineCount++
+            pos = nl + 1
+        }
+        fast.scannedTo = pos
+        val partial = if (pos < safeEnd) normalizedBuffer.substring(pos, safeEnd) else ""
+        if (partial.isNotEmpty() && BlockParser.isFenceClose(partial, fence.char, fence.length)) {
+            return null
+        }
+        val code =
+            if (partial.isEmpty()) {
+                fast.code.toString()
+            } else {
+                buildString(fast.code.length + partial.length + 1) {
+                    append(fast.code)
+                    if (fast.lineCount > 0) append('\n')
+                    append(fast.parser.fenceContentLine(partial, fence))
+                }
+            }
+        val raw = fast.parser.fencedBlock(fence, code, closed = false)
+        return fast.parser.resolveBlocks(listOf(raw), speculativeStreaming = speculativeStreaming)[0]
     }
 
     private fun reparseFinished() {

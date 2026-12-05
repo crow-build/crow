@@ -1140,51 +1140,40 @@ private fun CodeBlockView(
                         }
                     }
                 } else {
-                    Box(Modifier.fillMaxWidth().padding(12.dp)) {
-                        CodeTextNode(
-                            annotated = highlighted,
-                            codeStyle = style.codeStyle,
-                            color = style.syntaxColors.plain,
-                            softWrap = true,
-                            selectable = selectable,
-                        )
-                    }
+                    CodeParts(
+                        highlighted = highlighted,
+                        style = style,
+                        softWrap = true,
+                        lineNumbers = false,
+                        selectable = selectable,
+                        modifier = Modifier.fillMaxWidth().padding(12.dp),
+                    )
                 }
             } else {
                 val hScroll = ScrollState()
                 HorizontalScroll(modifier = Modifier.fillMaxWidth(), state = hScroll) {
-                    Row(
+                    CodeParts(
+                        highlighted = highlighted,
+                        style = style,
+                        softWrap = false,
+                        lineNumbers = components.showLineNumbers,
+                        selectable = selectable,
                         modifier = Modifier.padding(12.dp),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        verticalAlignment = Alignment.Top,
-                    ) {
-                        if (components.showLineNumbers) {
-                            val lineNumbersText by {
-                                val count = block.code.count { it == '\n' } + 1
-                                (1..count).joinToString("\n")
-                            }
-                            Text(
-                                text = lineNumbersText,
-                                style = style.codeStyle,
-                                color = style.mutedTextColor,
-                                textAlign = TextAlign.End,
-                            )
-                        }
-                        CodeTextNode(
-                            annotated = highlighted,
-                            codeStyle = style.codeStyle,
-                            color = style.syntaxColors.plain,
-                            softWrap = false,
-                            selectable = selectable,
-                        )
-                    }
+                    )
                 }
             }
         }
     }
 }
 
-private fun splitAnnotatedLines(annotated: AnnotatedText): List<AnnotatedText> {
+/**
+ * Splits [annotated] at its line breaks into parts of up to [linesPerPart] lines (the breaks
+ * between parts are dropped; spans are clipped and shifted into their part).
+ *
+ * Code renders one `Text` per part so a streaming code block only changes, measures and lays out
+ * its last part instead of the whole block on every token.
+ */
+private fun splitAnnotatedLines(annotated: AnnotatedText, linesPerPart: Int = 1): List<AnnotatedText> {
     val text = annotated.text
     if (text.isEmpty()) return listOf(AnnotatedText.Empty)
 
@@ -1232,11 +1221,88 @@ private fun splitAnnotatedLines(annotated: AnnotatedText): List<AnnotatedText> {
         }
     }
 
-    val result = ArrayList<AnnotatedText>(lineCount)
-    for (i in 0 until lineCount) {
-        result.add(AnnotatedText(text.substring(lineStarts[i], lineEnds[i]), perLineSpans[i]))
+    val result = ArrayList<AnnotatedText>((lineCount + linesPerPart - 1) / linesPerPart)
+    var first = 0
+    while (first < lineCount) {
+        val last = minOf(lineCount, first + linesPerPart) - 1
+        val partStart = lineStarts[first]
+        val spans = ArrayList<SpanRange<SpanStyle>>()
+        for (i in first..last) {
+            val shift = lineStarts[i] - partStart
+            for (r in perLineSpans[i]) spans.add(SpanRange(r.item, r.start + shift, r.end + shift))
+        }
+        result.add(AnnotatedText(text.substring(partStart, lineEnds[last]), spans))
+        first = last + 1
     }
     return result
+}
+
+/** Lines per `Text` in a code block body (see [splitAnnotatedLines]). */
+private const val CODE_LINES_PER_PART: Int = 24
+
+/**
+ * A code block body as one `Text` per [CODE_LINES_PER_PART] lines, each with its own line numbers
+ * when [lineNumbers] is set (exact alignment needs [softWrap] off; wrapped bodies with numbers use
+ * one row per line instead). Parts are keyed by position, so while code streams in only the last
+ * part changes.
+ */
+@Ui
+private fun CodeParts(
+    highlighted: AnnotatedText,
+    @Once style: MarkdownStyle,
+    @Once softWrap: Boolean,
+    @Once lineNumbers: Boolean,
+    @Once selectable: Boolean,
+    @Once modifier: Modifier = Modifier,
+) {
+    val parts by { splitAnnotatedLines(highlighted, CODE_LINES_PER_PART).withIndex().toList() }
+    // Every part's numbers are padded to the block's widest number so code columns line up.
+    val numberDigits by {
+        if (lineNumbers) (highlighted.text.count { it == '\n' } + 1).toString().length else 0
+    }
+    val baseOrder = LocalSelectionOrder.current
+    Column(modifier = modifier) {
+        For(parts) { part ->
+            LocalSelectionOrder(baseOrder + untrack { part.index } + 1L) {
+                if (lineNumbers) {
+                    val numbers by {
+                        val firstLine = part.index * CODE_LINES_PER_PART + 1
+                        val count = part.value.text.count { it == '\n' } + 1
+                        (firstLine until firstLine + count).joinToString("\n") {
+                            // U+2007 (figure space) is as wide as a digit, so padded numbers align.
+                            it.toString().padStart(numberDigits, '\u2007')
+                        }
+                    }
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalAlignment = Alignment.Top,
+                    ) {
+                        Text(
+                            text = numbers,
+                            style = style.codeStyle,
+                            color = style.mutedTextColor,
+                            textAlign = TextAlign.End,
+                        )
+                        CodeTextNode(
+                            annotated = part.value,
+                            codeStyle = style.codeStyle,
+                            color = style.syntaxColors.plain,
+                            softWrap = softWrap,
+                            selectable = selectable,
+                        )
+                    }
+                } else {
+                    CodeTextNode(
+                        annotated = part.value,
+                        codeStyle = style.codeStyle,
+                        color = style.syntaxColors.plain,
+                        softWrap = softWrap,
+                        selectable = selectable,
+                    )
+                }
+            }
+        }
+    }
 }
 
 @Ui

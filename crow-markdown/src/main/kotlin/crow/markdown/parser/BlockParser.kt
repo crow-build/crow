@@ -451,23 +451,33 @@ internal class BlockParser(
             codeLines.add(stripUpToColumns(sl.text, fence.indent, sl.colOffset))
             i++
         }
-        val code = codeLines.joinToString("\n")
+        return fencedBlock(fence, codeLines.joinToString("\n"), closed) to i
+    }
+
+    /**
+     * The raw block for a fenced code block opened by [fence] holding [code]: a Mermaid diagram
+     * when Mermaid is enabled and the info string says so, a code block otherwise. Shared with
+     * [IncrementalMarkdownParser]'s open-fence fast path so both build the exact same block.
+     */
+    internal fun fencedBlock(fence: FenceOpen, code: String, closed: Boolean): RawBlock {
         val info = fence.info.ifEmpty { null }
         val lang = info?.substringBefore(' ')?.ifEmpty { null }
-        val block: RawBlock =
-            if (options.enableMermaid && lang.equals("mermaid", ignoreCase = true)) {
-                RawBlock.MermaidBlock(source = code, isClosed = closed)
-            } else {
-                RawBlock.CodeBlock(
-                    code = code,
-                    language = lang,
-                    info = info,
-                    isFenced = true,
-                    isClosed = closed,
-                )
-            }
-        return block to i
+        return if (options.enableMermaid && lang.equals("mermaid", ignoreCase = true)) {
+            RawBlock.MermaidBlock(source = code, isClosed = closed)
+        } else {
+            RawBlock.CodeBlock(
+                code = code,
+                language = lang,
+                info = info,
+                isFenced = true,
+                isClosed = closed,
+            )
+        }
     }
+
+    /** One line of a top-level fenced code block's content, as [parseFencedCodeBlock] stores it. */
+    internal fun fenceContentLine(line: String, fence: FenceOpen): String =
+        stripUpToColumns(normalizeInput(line), fence.indent, 0)
 
     private fun parseMathBlock(
         lines: List<SourceLine>,
