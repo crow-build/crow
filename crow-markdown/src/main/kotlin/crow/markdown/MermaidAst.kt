@@ -141,7 +141,7 @@ public sealed interface MermaidDiagram {
  * Resilient parser for common Mermaid diagram types (`flowchart`/`graph`, `sequenceDiagram`,
  * `stateDiagram`, `pie`).
  *
- * Returns `null` when [source] is empty, uses an unsupported diagram type, or has no drawable
+ * Returns `null` when the source is empty, uses an unsupported diagram type, or has no drawable
  * elements yet (for example while a fenced Mermaid block is mid-stream).
  */
 public object MermaidParser {

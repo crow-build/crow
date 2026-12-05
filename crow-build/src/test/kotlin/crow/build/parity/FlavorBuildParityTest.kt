@@ -257,6 +257,8 @@ class FlavorBuildParityTest {
                     )
                     .directory(appDir)
                     .redirectErrorStream(true)
+                    // The same SDK crow-build located, even when ANDROID_HOME isn't exported (local runs).
+                    .apply { environment()["ANDROID_HOME"] = sdk.sdkDir.absolutePath }
                     .start()
             val gradleOut = proc.inputStream.bufferedReader().readText()
             val rc = proc.waitFor()

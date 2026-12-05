@@ -258,7 +258,7 @@ public fun AgentMessage(
  * label (`CHAT-V1.md` §3).
  *
  * Built directly on core's [ButtonBase] using Lens's restrained ghost press surface (which
- * supplies [Lens.colors.mutedForeground] via [crow.ui.LocalContentColor]).
+ * supplies `Lens.colors.mutedForeground` via [crow.ui.LocalContentColor]).
  */
 @Ui
 public fun AgentActionButton(

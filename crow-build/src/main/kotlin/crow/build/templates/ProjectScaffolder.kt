@@ -78,7 +78,7 @@ internal object ProjectScaffolder {
 
     /**
      * Primary Maven repository for all Crow libraries and Gradle plugins (stable releases and
-     * release candidates alike). Included by default in [RepositorySpec.DEFAULTS] for `crow-build`
+     * release candidates alike). Included by default in `RepositorySpec.DEFAULTS` for `crow-build`
      * and generated in `settings.gradle.kts` for `crow new --gradle`.
      */
     internal const val CROW_MAVEN_REPOSITORY: String = "https://maven.crow.build"

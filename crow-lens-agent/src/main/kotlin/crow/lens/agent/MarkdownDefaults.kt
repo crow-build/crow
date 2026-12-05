@@ -267,8 +267,8 @@ public fun AgentMarkdown(
 /**
  * Clean body slot hook for assistant responses: renders [text] through [renderer] inside a [Box]
  * carrying [modifier] when supplied (for example R4's `crow-markdown` renderer styled with
- * [LensAgentMarkdownDefaults.style]), or falls back to styled [Text] using [Lens.typography.body]
- * and [Lens.colors.foreground].
+ * [LensAgentMarkdownDefaults.style]), or falls back to styled [Text] using `Lens.typography.body`
+ * and `Lens.colors.foreground`.
  */
 @Ui
 public fun AgentMessageText(
