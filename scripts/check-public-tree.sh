@@ -45,6 +45,13 @@ ALLOWED_EXACT_EMAILS = {
 
 SELF_PATH = "scripts/check-public-tree.sh"
 
+# Verbatim upstream test suites (CommonMark, GFM): their sample addresses are spec examples and the
+# files must stay byte-identical to upstream, so only the email check skips them.
+EMAIL_EXEMPT_VERBATIM = {
+    "crow-markdown/src/test/resources/spec/commonmark-0.31.2.json",
+    "crow-markdown/src/test/resources/spec/gfm-extensions.json",
+}
+
 tracked = subprocess.check_output(["git", "ls-files", "-z"]).decode("utf-8").split("\0")
 tracked = [p for p in tracked if p]
 
@@ -91,7 +98,7 @@ for path in tracked:
             errors.append(f"[private-repo] {path}:{lineno}: {line.strip()}")
 
         # 2. No non-noreply emails
-        for match in EMAIL_RE.finditer(line):
+        for match in ([] if path in EMAIL_EXEMPT_VERBATIM else EMAIL_RE.finditer(line)):
             local, domain = match.group(1), match.group(2)
             full = f"{local}@{domain}"
             local_l = local.lower()
