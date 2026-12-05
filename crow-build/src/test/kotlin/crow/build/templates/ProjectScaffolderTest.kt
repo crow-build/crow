@@ -22,6 +22,10 @@ import kotlin.test.assertTrue
  * the daemon (Kotlin from the manifest default), and Kotlin keywords never become a package.
  */
 class ProjectScaffolderTest {
+    /** Literal on purpose: maven.crow.build must serve Crow's own groups only (not a copy of the constant). */
+    private val CROW_MAVEN_FILTERED =
+        """maven("https://maven.crow.build") { content { includeGroupAndSubgroups("build.crow") } }"""
+
     private companion object {
         const val TEST_CROW_VERSION = "0.1.0"
     }
@@ -554,7 +558,7 @@ class ProjectScaffolderTest {
             assertTrue("""rootProject.name = "gradle-app"""" in settings, settings)
             assertEquals(
                 2,
-                Regex("""maven\("https://maven\.crow\.build"\)""").findAll(settings).count(),
+                Regex(Regex.escape(CROW_MAVEN_FILTERED)).findAll(settings).count(),
                 "Stable Gradle projects must include maven.crow.build in both pluginManagement and dependencyResolutionManagement:\n$settings",
             )
 
@@ -600,7 +604,7 @@ class ProjectScaffolderTest {
             assertTrue("""id("build.crow.app") version "0.2.0-rc.1"""" in buildGradle, buildGradle)
 
             val settings = File(res.projectDir, "settings.gradle.kts").readText()
-            val repoCount = Regex("""maven\("https://maven\.crow\.build"\)""").findAll(settings).count()
+            val repoCount = Regex(Regex.escape(CROW_MAVEN_FILTERED)).findAll(settings).count()
             assertEquals(
                 2,
                 repoCount,

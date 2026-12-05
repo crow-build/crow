@@ -361,9 +361,12 @@ internal object ProjectVersion {
     }
 
     /**
-     * Ensures `maven("https://maven.crow.build")` is present in `pluginManagement` and
-     * `dependencyResolutionManagement` `repositories { ... }` blocks in `settings.gradle.kts` when
-     * upgrading to any Crow version (stable or pre-release).
+     * Ensures `maven.crow.build` is in the `pluginManagement` and `dependencyResolutionManagement`
+     * `repositories { ... }` blocks of `settings.gradle.kts` when upgrading to any Crow version
+     * (every release is published there), limited to Crow's own groups
+     * ([ProjectScaffolder.CROW_MAVEN_GRADLE_ENTRY]). A bare `maven("https://maven.crow.build")`
+     * line written by an earlier `crow new` is tightened to the filtered entry; any other existing
+     * form (the user's own filter, a variable) is left alone.
      */
     internal fun alignGradleSettings(
         src: String,
@@ -371,6 +374,8 @@ internal object ProjectVersion {
     ): Pair<String, List<ManifestVersionChange>> {
         val repo = ProjectScaffolder.CROW_MAVEN_REPOSITORY
         val edits = mutableListOf<Edit>()
+        var added = false
+        var tightened = false
         for (sectionName in listOf("pluginManagement", "dependencyResolutionManagement")) {
             val sectionRegex = Regex("""\b$sectionName\s*\{""")
             val sectionMatch = sectionRegex.find(src) ?: continue
@@ -382,6 +387,15 @@ internal object ProjectVersion {
             val reposOpen = reposMatch.range.last
             val reposClose = findMatchingDelim(src, reposOpen, '{', '}') ?: continue
             val reposBody = src.substring(reposOpen + 1, reposClose)
+            val bare = Regex("""^([ \t]*)maven\(\s*"${Regex.escape(repo)}/?"\s*\)[ \t]*$""", RegexOption.MULTILINE)
+            val bareMatch = bare.find(reposBody)
+            if (bareMatch != null) {
+                val start = reposOpen + 1 + bareMatch.range.first + bareMatch.groupValues[1].length
+                val end = reposOpen + 1 + bareMatch.range.last + 1
+                edits += Edit(start, end, ProjectScaffolder.CROW_MAVEN_GRADLE_ENTRY)
+                tightened = true
+                continue
+            }
             val alreadyConfigured =
                 reposBody.lineSequence().any { line ->
                     val trimmed = line.trimStart()
@@ -391,11 +405,17 @@ internal object ProjectVersion {
             val lineStart = src.lastIndexOf('\n', reposMatch.range.first).let { if (it < 0) 0 else it + 1 }
             val reposIndent = src.substring(lineStart, reposMatch.range.first).takeWhile { it == ' ' || it == '\t' }
             val entryIndent = "$reposIndent    "
-            edits += Edit(reposOpen + 1, reposOpen + 1, "\n${entryIndent}maven(\"$repo\")")
+            edits += Edit(reposOpen + 1, reposOpen + 1, "\n$entryIndent${ProjectScaffolder.CROW_MAVEN_GRADLE_ENTRY}")
+            added = true
         }
         if (edits.isEmpty()) return src to emptyList()
-        return applyEdits(src, edits) to
-            listOf(ManifestVersionChange("settings.gradle.kts (repositories)", "", repo))
+        val changes = buildList {
+            if (added) add(ManifestVersionChange("settings.gradle.kts (repositories)", "", repo))
+            if (tightened) {
+                add(ManifestVersionChange("settings.gradle.kts (maven.crow.build)", "all groups", "build.crow groups only"))
+            }
+        }
+        return applyEdits(src, edits) to changes
     }
 
     private fun hasCrowMavenRepo(snippet: String, repoUrl: String): Boolean {

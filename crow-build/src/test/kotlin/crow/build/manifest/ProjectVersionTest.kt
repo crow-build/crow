@@ -184,6 +184,51 @@ class ProjectVersionTest {
     }
 
     @Test
+    fun settingsTightenBareCrowMavenAndLeaveTheUsersOwnFormAlone() {
+        val entry = crow.build.templates.ProjectScaffolder.CROW_MAVEN_GRADLE_ENTRY
+        // An earlier crow new wrote unfiltered entries: both get the build.crow content filter.
+        val bare =
+            """
+            pluginManagement {
+                repositories {
+                    maven("https://maven.crow.build")
+                    gradlePluginPortal()
+                }
+            }
+            dependencyResolutionManagement {
+                repositories {
+                  maven( "https://maven.crow.build/" )
+                    mavenCentral()
+                }
+            }
+            """
+                .trimIndent()
+        val (tightened, changes) = ProjectVersion.alignGradleSettings(bare, "0.2.0")
+        assertEquals(2, Regex(Regex.escape(entry)).findAll(tightened).count(), tightened)
+        assertTrue("    maven(\"https://maven.crow.build\") {" in tightened, tightened)
+        assertTrue("  maven(\"https://maven.crow.build\") {" in tightened, "indent kept:\n$tightened")
+        assertEquals(
+            listOf(ManifestVersionChange("settings.gradle.kts (maven.crow.build)", "all groups", "build.crow groups only")),
+            changes,
+        )
+        // Idempotent.
+        assertEquals(tightened to emptyList(), ProjectVersion.alignGradleSettings(tightened, "0.2.1"))
+
+        // The user's own filter (or any other form) is theirs: no edit, no duplicate.
+        val custom =
+            """
+            dependencyResolutionManagement {
+                repositories {
+                    maven("https://maven.crow.build") { content { includeGroup("build.crow") } }
+                    mavenCentral()
+                }
+            }
+            """
+                .trimIndent()
+        assertEquals(custom to emptyList(), ProjectVersion.alignGradleSettings(custom, "0.2.0"))
+    }
+
+    @Test
     fun updateAlignsBuildGradlePluginVersionAndAddsRcRepoToSettingsGradle() {
         val dir = Files.createTempDirectory("crow-version-gradle").toFile()
         try {
@@ -250,7 +295,7 @@ class ProjectVersionTest {
             val settingsAfterRc = settingsGradle.readText()
             assertEquals(
                 2,
-                Regex("""maven\("https://maven\.crow\.build"\)""").findAll(settingsAfterRc).count(),
+                Regex(Regex.escape(crow.build.templates.ProjectScaffolder.CROW_MAVEN_GRADLE_ENTRY)).findAll(settingsAfterRc).count(),
                 settingsAfterRc,
             )
 
@@ -263,7 +308,7 @@ class ProjectVersionTest {
             assertTrue("""id("build.crow.app") version "0.2.1"""" in buildGradle.readText())
             assertEquals(
                 2,
-                Regex("""maven\("https://maven\.crow\.build"\)""").findAll(settingsGradle.readText()).count(),
+                Regex(Regex.escape(crow.build.templates.ProjectScaffolder.CROW_MAVEN_GRADLE_ENTRY)).findAll(settingsGradle.readText()).count(),
             )
 
             // 3. Never downgrades build.gradle.kts when toolchain is older.

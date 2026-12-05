@@ -381,10 +381,11 @@ fi
 
 EXTRA_REPO_KTS=""
 if [[ -n "$GRADLE_EXTRA_URI" ]]; then
+    # It only ever holds build.crow artifacts: filter it the way generated projects do.
     if [[ "$ALLOW_INSECURE_GRADLE" -eq 1 ]]; then
-        EXTRA_REPO_KTS="        maven { url = uri(\"$GRADLE_EXTRA_URI\"); isAllowInsecureProtocol = true }"
+        EXTRA_REPO_KTS="        maven { url = uri(\"$GRADLE_EXTRA_URI\"); isAllowInsecureProtocol = true; content { includeGroupAndSubgroups(\"build.crow\") } }"
     else
-        EXTRA_REPO_KTS="        maven { url = uri(\"$GRADLE_EXTRA_URI\") }"
+        EXTRA_REPO_KTS="        maven { url = uri(\"$GRADLE_EXTRA_URI\"); content { includeGroupAndSubgroups(\"build.crow\") } }"
     fi
 fi
 

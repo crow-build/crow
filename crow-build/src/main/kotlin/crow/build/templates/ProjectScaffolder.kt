@@ -83,8 +83,15 @@ internal object ProjectScaffolder {
      */
     internal const val CROW_MAVEN_REPOSITORY: String = "https://maven.crow.build"
 
-    /** Compatibility alias for [CROW_MAVEN_REPOSITORY]. */
-    internal const val PRE_RELEASE_REPOSITORY: String = CROW_MAVEN_REPOSITORY
+    /**
+     * The `settings.gradle.kts` entry for [CROW_MAVEN_REPOSITORY]. Gradle asks repositories in
+     * order, so an unfiltered entry listed first would be asked for every dependency (AGP, Kotlin,
+     * third-party libraries): slower cold resolution, and whoever controls the repository could
+     * serve any artifact. The content filter limits it to Crow's own groups (`build.crow` and the
+     * plugin markers `build.crow.app` / `build.crow.routes`).
+     */
+    internal const val CROW_MAVEN_GRADLE_ENTRY: String =
+        """maven("$CROW_MAVEN_REPOSITORY") { content { includeGroupAndSubgroups("build.crow") } }"""
 
     /**
      * A version with a pre-release suffix (`0.1.0-rc.1`, `0.1.0-dryrun.2`), not a stable `X.Y.Z`.
@@ -846,8 +853,8 @@ internal object ProjectScaffolder {
     private fun renderSettingsGradleKts(name: String, crowVersion: String): String = buildString {
         appendLine("pluginManagement {")
         appendLine("    repositories {")
-        appendLine("        // Crow plugins and libraries (all releases and pre-releases).")
-        appendLine("""        maven("$CROW_MAVEN_REPOSITORY")""")
+        appendLine("        // Crow plugins and libraries (all releases and pre-releases), and nothing else.")
+        appendLine("        $CROW_MAVEN_GRADLE_ENTRY")
         appendLine("        google()")
         appendLine("        mavenCentral()")
         appendLine("        gradlePluginPortal()")
@@ -857,7 +864,7 @@ internal object ProjectScaffolder {
         appendLine("dependencyResolutionManagement {")
         appendLine("    repositoriesMode = RepositoriesMode.FAIL_ON_PROJECT_REPOS")
         appendLine("    repositories {")
-        appendLine("""        maven("$CROW_MAVEN_REPOSITORY")""")
+        appendLine("        $CROW_MAVEN_GRADLE_ENTRY")
         appendLine("        google()")
         appendLine("        mavenCentral()")
         appendLine("    }")
