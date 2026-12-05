@@ -225,8 +225,22 @@ internal class BlockParser(
         }
     }
 
-    private fun parseLines(lines: List<SourceLine>, start: Int, end: Int, depth: Int): List<RawBlock> {
-        if (start >= end) return emptyList()
+    private data class ParsedBlockList(
+        val blocks: List<RawBlock>,
+        val hasBlankBetweenDirectBlocks: Boolean,
+        val endsWithBlankAfterBlock: Boolean,
+    )
+
+    private fun parseLines(lines: List<SourceLine>, start: Int, end: Int, depth: Int): List<RawBlock> =
+        parseLinesWithBlankTracking(lines, start, end, depth).blocks
+
+    private fun parseLinesWithBlankTracking(
+        lines: List<SourceLine>,
+        start: Int,
+        end: Int,
+        depth: Int,
+    ): ParsedBlockList {
+        if (start >= end) return ParsedBlockList(emptyList(), false, false)
         if (depth >= MAX_BLOCK_DEPTH) {
             val text =
                 lines
@@ -235,17 +249,40 @@ internal class BlockParser(
                     .filter { it.isNotEmpty() }
                     .joinToString("\n")
                     .trimEnd(' ', '\t')
-            return if (text.isEmpty()) emptyList() else listOf(RawBlock.Paragraph(text))
+            val out = if (text.isEmpty()) emptyList() else listOf(RawBlock.Paragraph(text))
+            return ParsedBlockList(out, false, false)
         }
 
         val blocks = ArrayList<RawBlock>()
+        var sawBlankSinceLastBlock = false
+        var hasBlankBetweenDirectBlocks = false
         var i = start
+
+        fun recordBlocks(newBlocks: List<RawBlock>) {
+            if (newBlocks.isEmpty()) return
+            if (blocks.isNotEmpty() && sawBlankSinceLastBlock) {
+                hasBlankBetweenDirectBlocks = true
+            }
+            sawBlankSinceLastBlock = false
+            blocks.addAll(newBlocks)
+        }
+
+        fun recordBlock(newBlock: RawBlock) {
+            if (blocks.isNotEmpty() && sawBlankSinceLastBlock) {
+                hasBlankBetweenDirectBlocks = true
+            }
+            sawBlankSinceLastBlock = false
+            blocks.add(newBlock)
+        }
 
         while (i < end) {
             val sl = lines[i]
             val line = sl.text
             val colOff = sl.colOffset
             if (isBlankLine(line)) {
+                if (blocks.isNotEmpty()) {
+                    sawBlankSinceLastBlock = true
+                }
                 i++
                 continue
             }
@@ -253,7 +290,7 @@ internal class BlockParser(
             // 1. Indented code block (4+ columns, not interrupting a paragraph)
             if (leadingColumns(line, colOff) >= 4) {
                 val (codeBlock, nextIdx) = parseIndentedCodeBlock(lines, i, end)
-                blocks.add(codeBlock)
+                recordBlock(codeBlock)
                 i = nextIdx
                 continue
             }
@@ -262,7 +299,7 @@ internal class BlockParser(
             val fence = matchFenceOpen(line, colOff)
             if (fence != null) {
                 val (block, nextIdx) = parseFencedCodeBlock(lines, i, end, fence)
-                blocks.add(block)
+                recordBlock(block)
                 i = nextIdx
                 continue
             }
@@ -270,7 +307,7 @@ internal class BlockParser(
             // 3. Block math ($$...$$)
             if (options.enableMath && isMathBlockOpen(line, colOff)) {
                 val (mathBlocks, nextIdx) = parseMathBlock(lines, i, end)
-                blocks.addAll(mathBlocks)
+                recordBlocks(mathBlocks)
                 i = nextIdx
                 continue
             }
@@ -278,7 +315,7 @@ internal class BlockParser(
             // 4. Collapsible <details> section
             if (options.enableDetails && isDetailsOpen(line, colOff)) {
                 val (detailsBlocks, nextIdx) = parseDetailsBlock(lines, i, end, depth)
-                blocks.addAll(detailsBlocks)
+                recordBlocks(detailsBlocks)
                 i = nextIdx
                 continue
             }
@@ -286,14 +323,14 @@ internal class BlockParser(
             // 5. ATX Heading
             val atx = matchAtxHeading(line, colOff)
             if (atx != null) {
-                blocks.add(RawBlock.Heading(atx.first, atx.second))
+                recordBlock(RawBlock.Heading(atx.first, atx.second))
                 i++
                 continue
             }
 
             // 6. Thematic Break (---, ***, ___)
             if (isThematicBreak(line, colOff)) {
-                blocks.add(RawBlock.ThematicBreak)
+                recordBlock(RawBlock.ThematicBreak)
                 i++
                 continue
             }
@@ -301,7 +338,7 @@ internal class BlockParser(
             // 7. Blockquote
             if (isBlockQuoteLine(line, colOff)) {
                 val (quote, nextIdx) = parseBlockQuote(lines, i, end, depth)
-                blocks.add(quote)
+                recordBlock(quote)
                 i = nextIdx
                 continue
             }
@@ -311,13 +348,13 @@ internal class BlockParser(
                 val fnMatch = matchFootnoteDefinition(line, colOff)
                 if (fnMatch != null) {
                     val (fnBlock, nextIdx) = parseFootnoteDefinition(lines, i, end, fnMatch, depth)
-                    blocks.add(fnBlock)
+                    recordBlock(fnBlock)
                     i = nextIdx
                     continue
                 }
             }
 
-            // 9. Link reference definition (`[label]: dest "title"`)
+            // 9. Link reference definition (`[label]: dest "title"`) — does NOT reset blank tracking
             val refNext = tryParseLinkReferenceDefinition(lines, i, end)
             if (refNext > i) {
                 i = refNext
@@ -328,7 +365,7 @@ internal class BlockParser(
             val listMarker = matchListMarker(line, interruptingParagraph = false, startCol = colOff)
             if (listMarker != null) {
                 val (listBlock, nextIdx) = parseList(lines, i, end, listMarker, depth)
-                blocks.add(listBlock)
+                recordBlock(listBlock)
                 i = nextIdx
                 continue
             }
@@ -337,7 +374,7 @@ internal class BlockParser(
             if (options.enableGfm && i + 1 < end) {
                 val table = tryParseTable(lines, i, end)
                 if (table != null) {
-                    blocks.add(table.first)
+                    recordBlock(table.first)
                     i = table.second
                     continue
                 }
@@ -345,11 +382,15 @@ internal class BlockParser(
 
             // 12. Paragraph (or Setext heading if underlined by === or ---)
             val (paraOrHeading, nextIdx) = parseParagraphOrSetext(lines, i, end)
-            blocks.add(paraOrHeading)
+            recordBlock(paraOrHeading)
             i = nextIdx
         }
 
-        return blocks
+        return ParsedBlockList(
+            blocks = blocks,
+            hasBlankBetweenDirectBlocks = hasBlankBetweenDirectBlocks,
+            endsWithBlankAfterBlock = sawBlankSinceLastBlock,
+        )
     }
 
     private fun parseIndentedCodeBlock(
@@ -359,6 +400,7 @@ internal class BlockParser(
     ): Pair<RawBlock.CodeBlock, Int> {
         val raw = ArrayList<String>()
         var i = start
+        var lastNonBlankSourceIdx = start - 1
         while (i < end) {
             val sl = lines[i]
             val line = sl.text
@@ -367,6 +409,7 @@ internal class BlockParser(
                 i++
             } else if (leadingColumns(line, sl.colOffset) >= 4) {
                 raw.add(stripUpToColumns(line, 4, sl.colOffset))
+                lastNonBlankSourceIdx = i
                 i++
             } else {
                 break
@@ -377,13 +420,16 @@ internal class BlockParser(
         val body =
             if (lastNonBlank < 0) ""
             else raw.subList(0, lastNonBlank + 1).joinToString("\n")
+        // Leave trailing blank lines unconsumed so enclosing list items accurately detect blank
+        // lines between direct child blocks per CommonMark §5.3.
+        val nextIdx = if (lastNonBlankSourceIdx >= start) lastNonBlankSourceIdx + 1 else i
         return RawBlock.CodeBlock(
             code = body,
             language = null,
             info = null,
             isFenced = false,
             isClosed = true,
-        ) to i
+        ) to nextIdx
     }
 
     private fun parseFencedCodeBlock(
@@ -781,6 +827,7 @@ internal class BlockParser(
         val items = ArrayList<RawListItem>()
         var i = start
         var loose = false
+        var prevItemEndedWithBlank = false
 
         while (i < end) {
             var blankCount = 0
@@ -790,7 +837,6 @@ internal class BlockParser(
                 scan++
             }
             if (scan >= end) {
-                i = scan
                 break
             }
             // Per CommonMark §4.1, thematic breaks take precedence over list items (e.g. `* * *`).
@@ -802,7 +848,7 @@ internal class BlockParser(
             if (nextMarker == null || !markersMatch(firstMarker, nextMarker)) {
                 break
             }
-            if (blankCount > 0 && items.isNotEmpty()) {
+            if ((blankCount > 0 || prevItemEndedWithBlank) && items.isNotEmpty()) {
                 loose = true
             }
             i = scan
@@ -819,14 +865,17 @@ internal class BlockParser(
                     firstColOffset = 0
                 }
             }
+            val firstLineBlank = isBlankLine(firstContent)
             itemLines.add(SourceLine(firstContent, firstColOffset))
             val contentIndent = nextMarker.contentIndent
             i++
 
-            var hadInternalBlank = false
-            var itemHasBlankBetweenBlocks = false
+            // Per CommonMark §5.2 rule 3, a list item can begin with at most one blank line:
+            // if the first line is blank and the immediately following line is also blank, the
+            // list item is empty and ends here.
+            val emptyItemEndedByBlank = firstLineBlank && i < end && isBlankLine(lines[i].text)
 
-            while (i < end) {
+            while (!emptyItemEndedByBlank && i < end) {
                 val sl = lines[i]
                 val line = sl.text
                 if (isBlankLine(line)) {
@@ -834,7 +883,6 @@ internal class BlockParser(
                     while (peek < end && isBlankLine(lines[peek].text)) peek++
                     if (peek < end && leadingColumns(lines[peek].text, lines[peek].colOffset) >= contentIndent) {
                         itemLines.add(SourceLine(""))
-                        hadInternalBlank = true
                         i++
                         continue
                     }
@@ -842,29 +890,26 @@ internal class BlockParser(
                 }
                 val col = leadingColumns(line, sl.colOffset)
                 if (col >= contentIndent) {
-                    if (hadInternalBlank) {
-                        itemHasBlankBetweenBlocks = true
-                        hadInternalBlank = false
-                    }
                     itemLines.add(stripSourceLineColumns(sl, contentIndent))
                     i++
                 } else {
                     if (matchListMarker(line, interruptingParagraph = false, startCol = sl.colOffset) != null ||
                         !canLazyContinue(sl) ||
-                        itemLines.lastOrNull()?.let { isBlankLine(it.text) } == true
+                        !endsWithOpenParagraph(itemLines)
                     ) {
                         break
                     }
-                    itemLines.add(SourceLine(line.trimStart()))
+                    itemLines.add(SourceLine(line.trimStart(' ', '\t'), colOffset = 0, isLazy = true))
                     i++
                 }
             }
 
-            val children = parseLines(itemLines, 0, itemLines.size, depth + 1)
-            if (itemHasBlankBetweenBlocks && children.size >= 2) {
+            val parsed = parseLinesWithBlankTracking(itemLines, 0, itemLines.size, depth + 1)
+            if (parsed.hasBlankBetweenDirectBlocks) {
                 loose = true
             }
-            items.add(RawListItem(children, taskChecked))
+            prevItemEndedWithBlank = parsed.endsWithBlankAfterBlock
+            items.add(RawListItem(parsed.blocks, taskChecked))
         }
 
         val listBlock: RawBlock =

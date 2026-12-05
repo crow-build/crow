@@ -67,11 +67,6 @@ class CommonMarkSpecTest {
         /** CommonMark 0.31.2 known one-shot failures (example -> one-line reason). */
         private val COMMONMARK_KNOWN_FAILURES: Map<Int, String> =
             mapOf(
-                280 to "List items: empty list item followed by blank line consumes indented paragraph",
-                307 to "Lists: blank line inside nested list wrongly marks ancestor lists loose",
-                312 to "Lists: 4-space indented `- e` lazily continues item d as nested list instead of paragraph text",
-                317 to "Lists: blank line before link reference definition inside list item does not mark list loose",
-                319 to "Lists: blank line inside nested list wrongly marks outer list loose",
                 353 to "Emphasis: NBSP (U+00A0) not treated as Unicode whitespace in flanking check",
                 507 to "Links: NBSP (U+00A0) treated as ASCII whitespace between destination and title",
                 540 to "Links: reference label normalization uses lowercaseChar() instead of Unicode case folding (ẞ -> ss)",
