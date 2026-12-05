@@ -558,6 +558,10 @@ public final class crow/agent/AgentToolRegistry {
 	public final fun register (Lcrow/agent/AgentTool;)V
 }
 
+public final class crow/agent/AgentToolsKt {
+	public static final fun requireArgument (ZLkotlin/jvm/functions/Function0;)V
+}
+
 public final class crow/agent/EmptySecretVault : crow/agent/SecretVault {
 	public static final field INSTANCE Lcrow/agent/EmptySecretVault;
 	public fun isKnown (Ljava/lang/String;)Z
@@ -974,6 +978,10 @@ public final class crow/agent/TestAgentClock : crow/agent/AgentClock {
 	public final fun advanceBy (J)J
 	public fun nowMillis ()J
 	public final fun set (J)V
+}
+
+public final class crow/agent/ToolArgumentException : java/lang/IllegalArgumentException {
+	public fun <init> (Ljava/lang/String;)V
 }
 
 public final class crow/agent/ToolCallContext {

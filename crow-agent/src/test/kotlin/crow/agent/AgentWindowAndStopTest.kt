@@ -297,6 +297,170 @@ class AgentWindowAndStopTest {
     }
 
     @Test
+    fun aStopThatLandsWhileTheRunPausesStillEndsIt() = runBlocking {
+        val log = InMemoryAgentEventLog()
+        lateinit var agent: AgentRunner
+        // Asked for its reason while the run is pausing, after its last suspension point.
+        val stopsWhilePausing =
+            object : AgentTool<Unit> {
+                override val name = "post"
+                override val description = "Posts something"
+                override val parameters = Schemas.objectOf<Unit> { construct {} }
+                override val risk = ToolRisk.Destructive
+                override val approvalReason: String
+                    get() = "Post it?".also { agent.stop() }
+
+                override suspend fun execute(args: Unit, context: ToolCallContext) =
+                    ToolExecutionResult("posted", provenance = Provenance.Trusted)
+            }
+        val provider =
+            FakeModelProvider(listOf(ModelResponse(text = "", toolCalls = listOf(ModelToolCall("call_1", "post", "{}")))))
+        agent = runner(provider, log, tools = AgentToolRegistry(listOf(stopsWhilePausing)))
+        agent.sendUserMessage("Post it")
+        val result = agent.runPending()
+        assertEquals(AgentRunStatus.Stopped, result.status)
+        assertEquals(AgentRunStatus.Stopped, agent.status.peek())
+        assertTrue(log.readFrom(0).last().event is AgentEvent.RunStopped)
+    }
+
+    @Test
+    fun aStopAsTheReplyFinishesKeepsTheReplyAndDoesNotLinger() = runBlocking {
+        val log = InMemoryAgentEventLog()
+        lateinit var agent: AgentRunner
+        var calls = 0
+        val provider =
+            object : ModelProvider {
+                override val providerId = "p"
+                override val endpoint = "fake://p"
+
+                override suspend fun complete(request: ModelRequest, onStream: ((ModelStreamEvent) -> Unit)?): ModelResponse {
+                    if (calls++ == 0) agent.stop() // pressed just as the reply arrived
+                    return ModelResponse(text = "Reply ${calls}", finishReason = "stop")
+                }
+            }
+        agent = runner(provider, log)
+        agent.sendUserMessage("One")
+        agent.runPending()
+        assertFalse(log.readFrom(0).any { it.event is AgentEvent.RunStopped })
+        assertEquals("Reply 1", agent.replayState().lastFinalText)
+        // The next message isn't stopped by a leftover request.
+        agent.sendUserMessage("Two", id = "msg_two")
+        assertEquals(AgentRunStatus.Completed, agent.runPending().status)
+        assertEquals("Reply 2", agent.replayState().lastFinalText)
+    }
+
+    @Test
+    fun aStopNeverRecordsTextFromAnEarlierRun() = runBlocking {
+        val log = InMemoryAgentEventLog()
+        lateinit var agent: AgentRunner
+        var runs = 0
+        val provider =
+            object : ModelProvider {
+                override val providerId = "p"
+                override val endpoint = "fake://p"
+
+                override suspend fun complete(request: ModelRequest, onStream: ((ModelStreamEvent) -> Unit)?): ModelResponse {
+                    onStream?.invoke(ModelStreamEvent.TextDelta("from run one"))
+                    throw ModelProviderException("cut", kind = ModelErrorKind.Network)
+                }
+            }
+        agent =
+            AgentRunner(
+                agentId = "huginn",
+                model = "test/model",
+                systemPrompt = "",
+                provider = provider,
+                eventLog = log,
+                inbox = InMemoryAgentInbox(),
+                clock = TestAgentClock(),
+                // The second run is stopped before it calls the model.
+                systemPromptSource = { "You are Huginn.".also { if (++runs == 2) agent.stop() } },
+            )
+        agent.sendUserMessage("One")
+        assertEquals(AgentRunStatus.Failed, agent.runPending().status)
+        agent.sendUserMessage("Two", id = "msg_two")
+        assertEquals(AgentRunStatus.Stopped, agent.runPending().status)
+        assertEquals("", (log.readFrom(0).last().event as AgentEvent.RunStopped).partialText)
+    }
+
+    /** Calls [onRead] once, on the next read: a hook into the moment a wake-up holds the lock. */
+    private class HookedLog(private val log: AgentEventLog = InMemoryAgentEventLog()) : AgentEventLog by log {
+        var onRead: (() -> Unit)? = null
+
+        override fun readFrom(afterSeq: Long): List<AgentEventEntry> {
+            onRead?.also { onRead = null }?.invoke()
+            return log.readFrom(afterSeq)
+        }
+    }
+
+    @Test
+    fun aStopWhileAWakeUpIsStartingEndsTheRunItWouldResume() = runBlocking {
+        val log = HookedLog()
+        val provider =
+            FakeModelProvider(listOf(ModelResponse(text = "", toolCalls = listOf(ModelToolCall("call_1", "post", "{}")))))
+        val agent = runner(provider, log, tools = AgentToolRegistry(listOf(askingTool)))
+        agent.sendUserMessage("Post it")
+        val paused = agent.runPending()
+        agent.submitApproval(paused.pendingApproval!!.approvalId, approved = true)
+        // Stop lands after the wake-up took the lock, before it started the run.
+        log.onRead = { agent.stop() }
+        assertEquals(AgentRunStatus.Stopped, agent.runPending().status)
+        assertTrue(log.readFrom(0).last().event is AgentEvent.RunStopped)
+        assertFalse(log.readFrom(0).any { (it.event as? AgentEvent.ToolResult)?.output == "posted" })
+    }
+
+    @Test
+    fun aStopWithNoRunOpenDoesntStopTheNextMessage() = runBlocking {
+        val log = HookedLog()
+        val provider =
+            FakeModelProvider(listOf(ModelResponse(text = "", toolCalls = listOf(ModelToolCall("call_1", "post", "{}")))))
+        val agent = runner(provider, log, tools = AgentToolRegistry(listOf(askingTool)))
+        agent.sendUserMessage("Post it")
+        log.onRead = { agent.stop() } // late: the last run had already ended
+        assertEquals(AgentRunStatus.WaitingForApproval, agent.runPending().status)
+        assertFalse(log.readFrom(0).any { it.event is AgentEvent.RunStopped })
+    }
+
+    @Test
+    fun aStopAndTheCallerGoingAwayTogetherRecordTheStopAndCancelTheCaller() = runBlocking {
+        val log = InMemoryAgentEventLog()
+        val streaming = CompletableDeferred<Unit>()
+        val stalls =
+            object : ModelProvider {
+                override val providerId = "stall"
+                override val endpoint = "fake://stall"
+
+                override suspend fun complete(request: ModelRequest, onStream: ((ModelStreamEvent) -> Unit)?): ModelResponse {
+                    streaming.complete(Unit)
+                    awaitCancellation()
+                }
+            }
+        val agent = runner(stalls, log)
+        agent.sendUserMessage("Hello")
+        var carriedOn = false
+        val run = launch {
+            agent.runPending()
+            carriedOn = true
+        }
+        streaming.await()
+        agent.stop()
+        run.cancel()
+        run.join()
+        assertTrue(log.readFrom(0).last().event is AgentEvent.RunStopped)
+        assertFalse(carriedOn, "a cancelled caller carried on")
+    }
+
+    @Test
+    fun aStopWithNothingOpenChangesNothing() = runBlocking {
+        val log = InMemoryAgentEventLog()
+        val agent = runner(FakeModelProvider(listOf(ModelResponse(text = "Hi"))), log)
+        agent.stop()
+        assertTrue(log.readFrom(0).isEmpty())
+        agent.sendUserMessage("Hello")
+        assertEquals(AgentRunStatus.Completed, agent.runPending().status)
+    }
+
+    @Test
     fun aCancelledRunWithoutStopResumes() = runBlocking {
         val log = InMemoryAgentEventLog()
         val inbox = InMemoryAgentInbox()

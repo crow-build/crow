@@ -49,19 +49,19 @@ public class WorkspaceTools(
 
     /**
      * The file [path] names: [userFile] for `USER.md`, else a file inside [root]. Throws
-     * [IllegalArgumentException] (shown to the model as a tool error) for a path outside [root].
+     * [ToolArgumentException] (shown to the model as a tool error) for a path outside [root].
      */
     public fun resolve(path: String): File {
         val clean = path.trim()
-        require(clean.isNotEmpty()) { "Give a path relative to your workspace" }
-        require(!File(clean).isAbsolute && !clean.startsWith("~")) {
+        requireArgument(clean.isNotEmpty()) { "Give a path relative to your workspace" }
+        requireArgument(!File(clean).isAbsolute && !clean.startsWith("~")) {
             "'$path' is outside your workspace: use a path relative to it"
         }
         val file = File(root, clean).canonicalFile
         // `USER.md`, `./USER.md` and `a/../USER.md` all name the shared file, never a copy here.
         if (userFile != null && file.path == File(rootPath, USER_FILE).path) return userFile
         val inside = file.path == rootPath || file.path.startsWith(rootPath + File.separator)
-        require(inside) { "'$path' is outside your workspace" }
+        requireArgument(inside) { "'$path' is outside your workspace" }
         return file
     }
 
@@ -73,7 +73,7 @@ public class WorkspaceTools(
 
     private fun checkWritable(file: File) {
         if (userPath != null && file.canonicalPath == userPath)
-            require(canWriteUser) { "USER.md is kept by the primary agent: ask it to change it" }
+            requireArgument(canWriteUser) { "USER.md is kept by the primary agent: ask it to change it" }
     }
 
     // --- read ---------------------------------------------------------------------------------
@@ -103,7 +103,7 @@ public class WorkspaceTools(
         ): ToolExecutionResult =
             withContext(Dispatchers.IO) {
                 val file = resolve(args.path)
-                require(file.isFile) { "No file '${args.path}'" }
+                requireArgument(file.isFile) { "No file '${args.path}'" }
                 val lines = file.readLines()
                 val from = args.offset.coerceAtLeast(1)
                 val shown = lines.drop(from - 1).take(args.limit.coerceIn(1, MAX_READ_LINES))
@@ -142,7 +142,7 @@ public class WorkspaceTools(
             withContext(Dispatchers.IO) {
                 val file = resolve(args.path)
                 checkWritable(file)
-                require(!file.isDirectory) { "'${args.path}' is a folder" }
+                requireArgument(!file.isDirectory) { "'${args.path}' is a folder" }
                 writeAtomically(file, args.content)
                 ToolExecutionResult(
                     "Wrote ${args.content.length} characters to ${args.path}",
@@ -188,11 +188,11 @@ public class WorkspaceTools(
             withContext(Dispatchers.IO) {
                 val file = resolve(args.path)
                 checkWritable(file)
-                require(file.isFile) { "No file '${args.path}'" }
+                requireArgument(file.isFile) { "No file '${args.path}'" }
                 val text = file.readText()
                 val count = text.occurrences(args.old)
-                require(count > 0) { "The text to replace isn't in ${args.path}" }
-                require(count == 1 || args.all) {
+                requireArgument(count > 0) { "The text to replace isn't in ${args.path}" }
+                requireArgument(count == 1 || args.all) {
                     "The text to replace appears $count times in ${args.path}: add surrounding text " +
                         "to pick one, or set all to replace every one"
                 }
@@ -259,7 +259,7 @@ public class WorkspaceTools(
                     try {
                         Regex(args.pattern)
                     } catch (e: IllegalArgumentException) {
-                        throw IllegalArgumentException("Not a regular expression: ${e.message}")
+                        throw ToolArgumentException("Not a regular expression: ${e.message}")
                     }
                 val hits = ArrayList<String>()
                 var total = 0
@@ -351,7 +351,7 @@ public class WorkspaceTools(
     /** Files under [root] matching [pattern] (a glob relative to it), sorted by path. */
     private fun files(pattern: String): List<File> {
         val clean = pattern.trim().removePrefix("./")
-        require(!File(clean).isAbsolute && ".." !in clean.split('/')) {
+        requireArgument(!File(clean).isAbsolute && ".." !in clean.split('/')) {
             "Globs stay inside your workspace"
         }
         val matcher = FileSystems.getDefault().getPathMatcher("glob:$clean")

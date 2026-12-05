@@ -6,6 +6,8 @@ import java.util.concurrent.atomic.AtomicLong
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
@@ -427,6 +429,8 @@ public class AgentRunner(
     }
 
     private val runMutex = Mutex()
+    /** Guards [activeJob] and [stopRequested] together, so a Stop is never lost between them. */
+    private val stopGate = Any()
     @Volatile private var activeJob: Job? = null
     @Volatile private var stopRequested = false
     /** What the model has streamed of the reply in progress, kept for [stop]. */
@@ -475,19 +479,21 @@ public class AgentRunner(
      * Messages that arrive later start a new run. Does nothing when no run is open.
      */
     public fun stop() {
-        val job = activeJob
-        if (job != null) {
+        synchronized(stopGate) {
             stopRequested = true
-            job.cancel(CancellationException("Stopped by the person"))
-            return
+            val job = activeJob
+            if (job != null) {
+                job.cancel(STOPPED)
+                return
+            }
         }
-        // No wake-up running: end a run paused for approval, if there is one.
+        // No wake-up running: end a run paused for approval, if there is one. If a wake-up holds
+        // the lock but hasn't started, it sees the request when it does.
         if (!runMutex.tryLock()) return
         try {
-            val runId = AgentReplay.replay(eventLog).activeRunId ?: return
-            eventLog.append(AgentEvent.RunStopped(runId, "", clock.nowMillis()))
-            statusSignal.value = AgentRunStatus.Stopped
+            recordStop("")
         } finally {
+            synchronized(stopGate) { stopRequested = false }
             runMutex.unlock()
         }
     }
@@ -506,13 +512,60 @@ public class AgentRunner(
         onStream: ((ModelStreamEvent) -> Unit)? = null,
     ): AgentRunResult =
         runMutex.withLock {
+            try {
+                val runOpen = AgentReplay.replay(eventLog).activeRunId != null
+                // A Stop cancels this scope, never the caller's coroutine.
+                val result = coroutineScope {
+                    synchronized(stopGate) {
+                        activeJob = coroutineContext[Job]
+                        // A Stop that came while this call waited for the lock applies to the run
+                        // it would resume. With none open, it came after the last run ended.
+                        if (stopRequested) {
+                            if (runOpen) coroutineContext.cancel(STOPPED) else stopRequested = false
+                        }
+                    }
+                    runLocked(onStream)
+                }
+                // A Stop that landed after the scope ended but before the lock is released still
+                // ends a run left paused. (A race window no test can hit deterministically.)
+                if (stopRequested && result.status == AgentRunStatus.WaitingForApproval) recordStop("")
+                else result
+            } catch (ce: CancellationException) {
+                if (!stopRequested) throw ce // the process going away: leave the run to resume
+                val partial = synchronized(streamed) { streamed.toString() }
+                val stopped = withContext(NonCancellable) { recordStop(partial) }
+                // When the caller was cancelled too, it still is.
+                currentCoroutineContext().ensureActive()
+                stopped
+            } finally {
+                synchronized(stopGate) {
+                    activeJob = null
+                    stopRequested = false
+                }
+                synchronized(streamed) { streamed.clear() }
+            }
+        }
+
+    /** Ends the open run, if any, for good with [partialText] (redacted), under [runMutex]. */
+    private fun recordStop(partialText: String): AgentRunResult {
+        val runId = AgentReplay.replay(eventLog).activeRunId
+        if (runId != null) {
+            val safePartial = VaultPlaceholders.redactSecrets(partialText, vault.knownSecretValues())
+            eventLog.append(AgentEvent.RunStopped(runId, safePartial, clock.nowMillis()))
+        }
+        val status = AgentReplay.replay(eventLog).status
+        statusSignal.value = status
+        return AgentRunResult(runId = runId.orEmpty(), status = status)
+    }
+
+    private suspend fun runLocked(onStream: ((ModelStreamEvent) -> Unit)?): AgentRunResult {
             var state = AgentReplay.replay(eventLog)
             val pendingInbox = inbox.pending()
 
             // Nothing in inbox AND no crashed in-flight run to resume.
             if (pendingInbox.isEmpty() && state.status != AgentRunStatus.Running) {
                 statusSignal.value = state.status
-                return@withLock AgentRunResult(
+                return AgentRunResult(
                     runId = state.activeRunId.orEmpty(),
                     status = state.status,
                     finalText = state.lastFinalText,
@@ -530,7 +583,7 @@ public class AgentRunner(
             ) {
                 inbox.acknowledgeUpTo(pendingInbox.last().seq)
                 statusSignal.value = state.status
-                return@withLock AgentRunResult(
+                return AgentRunResult(
                     runId = "",
                     status = state.status,
                     finalText = state.lastFinalText,
@@ -551,7 +604,7 @@ public class AgentRunner(
                         }
                 if (!hasDecision) {
                     statusSignal.value = AgentRunStatus.WaitingForApproval
-                    return@withLock AgentRunResult(
+                    return AgentRunResult(
                         runId = awaiting?.runId.orEmpty(),
                         status = AgentRunStatus.WaitingForApproval,
                         pendingApproval = awaiting,
@@ -566,8 +619,6 @@ public class AgentRunner(
             var turnsExecuted = 0
 
             statusSignal.value = AgentRunStatus.Running
-            stopRequested = false
-            activeJob = currentCoroutineContext()[Job]
             val streamTo: (ModelStreamEvent) -> Unit = { event ->
                 if (event is ModelStreamEvent.TextDelta) synchronized(streamed) { streamed.append(event.text) }
                 onStream?.invoke(event)
@@ -675,7 +726,7 @@ public class AgentRunner(
                         val pauseResult = processPendingToolCalls(runId, state, runReceipts, turnsExecuted)
                         if (pauseResult != null) {
                             statusSignal.value = pauseResult.status
-                            return@withLock pauseResult
+                            return pauseResult
                         }
                         state = AgentReplay.replay(eventLog)
                         continue
@@ -697,7 +748,7 @@ public class AgentRunner(
                             )
                         )
                         statusSignal.value = AgentRunStatus.Completed
-                        return@withLock AgentRunResult(
+                        return AgentRunResult(
                             runId = runId,
                             status = AgentRunStatus.Completed,
                             finalText = lastMsg.content,
@@ -710,7 +761,7 @@ public class AgentRunner(
                         val msg = "Run exceeded max turns ($maxTurnsPerRun)"
                         eventLog.append(AgentEvent.RunFailed(runId, msg, clock.nowMillis()))
                         statusSignal.value = AgentRunStatus.Failed
-                        return@withLock AgentRunResult(
+                        return AgentRunResult(
                             runId = runId,
                             status = AgentRunStatus.Failed,
                             error = msg,
@@ -815,7 +866,7 @@ public class AgentRunner(
                             )
                         )
                         statusSignal.value = AgentRunStatus.Completed
-                        return@withLock AgentRunResult(
+                        return AgentRunResult(
                             runId = runId,
                             status = AgentRunStatus.Completed,
                             finalText = safeText,
@@ -827,18 +878,8 @@ public class AgentRunner(
                 @Suppress("UNREACHABLE_CODE")
                 error("Unreachable")
             } catch (ce: CancellationException) {
-                if (stopRequested) {
-                    // The person's Stop: end the run for good, keeping what streamed.
-                    withContext(NonCancellable) {
-                        val partial = synchronized(streamed) { streamed.toString().also { streamed.clear() } }
-                        val safePartial = VaultPlaceholders.redactSecrets(partial, vault.knownSecretValues())
-                        eventLog.append(AgentEvent.RunStopped(runId, safePartial, clock.nowMillis()))
-                    }
-                    statusSignal.value = AgentRunStatus.Stopped
-                } else {
-                    // Anything else (the process shutting down) leaves the log for exact resume.
-                    statusSignal.value = AgentReplay.replay(eventLog).status
-                }
+                // A Stop is recorded by runPending; anything else leaves the log for exact resume.
+                if (!stopRequested) statusSignal.value = AgentReplay.replay(eventLog).status
                 throw ce
             } catch (e: Exception) {
                 val safeErr =
@@ -849,7 +890,7 @@ public class AgentRunner(
                 val failure = e as? ModelProviderException
                 eventLog.append(AgentEvent.RunFailed(runId, safeErr, clock.nowMillis(), failure?.kind))
                 statusSignal.value = AgentRunStatus.Failed
-                return@withLock AgentRunResult(
+                return AgentRunResult(
                     runId = runId,
                     status = AgentRunStatus.Failed,
                     error = safeErr,
@@ -858,13 +899,12 @@ public class AgentRunner(
                     errorKind = failure?.kind,
                     retryAfterSeconds = failure?.retryAfterSeconds,
                 )
-            } finally {
-                activeJob = null
-                stopRequested = false
             }
-        }
+    }
 
     public companion object {
+        private val STOPPED = CancellationException("Stopped by the person")
+
         /** About twenty back-and-forths with their tool calls ([AgentRunner] `contextExchanges`). */
         public const val DEFAULT_CONTEXT_EXCHANGES: Int = 40
 
