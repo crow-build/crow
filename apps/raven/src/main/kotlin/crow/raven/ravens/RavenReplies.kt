@@ -48,19 +48,22 @@ import crow.schema.Schema
 import crow.schema.Schemas
 import crow.signals.Read
 import crow.signals.signal
-import java.io.Closeable
 import java.io.File
 import java.util.UUID
 import kotlin.coroutines.CoroutineContext
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.channels.SendChannel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
 /**
@@ -98,19 +101,22 @@ public class RavenReplies(
                 ({ mode -> if (mode == BackendMode.Fake) fake else openRouter })
             }
     private val running = signal(false)
+
+    /** Each raven's log, by raven id; touched only on [scope]'s thread. */
     private val logs = HashMap<String, RavenLog>()
-    /**
-     * The person's answer to the approval shown. The card only shows while the run waits on this, so
-     * an answer always has a taker.
-     */
-    private val answers = Channel<Boolean>(Channel.CONFLATED)
     private var job: Job? = null
 
-    /** The last reply's or Start fresh's work: the next waits for it, so one touches a log at once. */
-    private var previous: Job? = null
-    private var runner: AgentRunner? = null
+    /** The running reply's runner, set on [io] once its log is open. */
+    @Volatile private var runner: AgentRunner? = null
+    private var log: RavenLog? = null
     private var reply: LiveMessage? = null
     private var persist: ((LiveMessage) -> Unit)? = null
+
+    /** The person's answer to the approval shown: set while the card shows, and only then. */
+    private var answer: CompletableDeferred<Boolean>? = null
+
+    /** The run the reply paused, while it waits on the person. */
+    private var pausedRunId: String? = null
 
     override val isRunning: Read<Boolean>
         get() = running
@@ -124,66 +130,94 @@ public class RavenReplies(
         this.reply = reply
         this.persist = persist
         running.value = true
-        val before = previous
         // Lazy, so `job` names this reply before its body can run (whatever the dispatcher).
         val started =
             scope.launch(start = CoroutineStart.LAZY) {
                 try {
-                    // A stopped reply finishes recording its Stop before this one reads the log.
-                    before?.join()
                     run(reply, history)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    // A broken log or an I/O error: the reply fails where the person can retry it,
+                    // instead of staying "streaming" or taking the app down.
+                    end(reply)
+                    reply.fail(ChatErrorKind.Server, "Something went wrong (${e.message ?: e::class.simpleName}). Please retry.")
                 } finally {
                     // stop() settles a stopped reply itself; an unexpected failure still settles.
                     if (job === coroutineContext[Job]) settle()
                 }
             }
         job = started
-        previous = started
         started.start()
     }
 
     override fun stop() {
         val current = reply ?: return
-        runner?.stop()
+        val runner = runner
+        // A wake-up in progress is cancelled by its runner, so it records the Stop with what it had
+        // streamed (no disk work here: that happens on the run's thread).
+        if (runner?.status?.peek() == AgentRunStatus.Running) runner.stop()
         job?.cancel()
+        // A run paused for approval ends under the log's lock, off this thread, if it's still the
+        // open one by then. (Anything else left open is stopped by the next reply's prepare.)
+        val log = log
+        val paused = pausedRunId
+        if (runner != null && log != null && paused != null) {
+            underLock(log) { if (runner.replayState().activeRunId == paused) runner.stop() }
+        }
         if (current.status.peek() == MessageStatus.Streaming) current.status.value = MessageStatus.Stopped
-        current.approval.value = null
-        current.steps.value = current.steps.peek().map { if (it.state == StepState.Running) it.copy(state = StepState.Failed) else it }
+        end(current)
         settle()
     }
 
     override fun answer(approved: Boolean) {
-        val current = reply ?: return
-        if (current.approval.peek() == null) return
-        current.approval.value = null
-        answers.trySend(approved)
+        val waiting = answer ?: return
+        answer = null
+        reply?.approval?.value = null
+        waiting.complete(approved)
     }
 
     override fun startFresh(conversationId: String) {
         val ravenId = Ravens.ravenIdOf(conversationId) ?: return
         val profile = ravens.list.peek().firstOrNull { it.id == ravenId } ?: return
         stop()
-        val before = previous
         val log = logFor(ravenId)
-        val runner = runnerFor(profile, settings.backend.peek(), log, log.events, sink = null)
-        previous =
-            scope.launch {
-                before?.join()
-                withContext(io) { runner.startFresh() }
-            }
+        val config = config(profile)
+        underLock(log) { runnerFor(config, log, log.events(), sink = null).startFresh() }
     }
 
     override fun forget(conversationId: String) {
-        // Its reply, if any, was stopped when the conversation closed.
+        // Its reply, if any, was stopped when the conversation closed; its log closes once the
+        // work queued on it is done.
         val ravenId = Ravens.ravenIdOf(conversationId) ?: return
-        logs.remove(ravenId)?.close()
+        val log = logs.remove(ravenId) ?: return
+        underLock(log) { log.close() }
     }
 
     /** Stops a running reply when the graph closes (saving it), then closes the logs. */
     override fun close() {
         stop()
-        logs.values.forEach { it.close() }
+        for (log in logs.values) underLock(log) { log.close() }
         logs.clear()
+    }
+
+    /**
+     * Runs [work] on [io] under [log]'s lock, after whatever was queued on it, even if the reply
+     * that asked for it is cancelled. Does nothing once the log is closed.
+     */
+    private fun underLock(log: RavenLog, work: suspend () -> Unit) {
+        // Not a child of the reply: it must outlive a cancelled one.
+        scope.launch(NonCancellable) { withContext(io) { log.lock.withLock { if (!log.closed) work() } } }
+    }
+
+    /** Ends what [reply] showed as in progress: its approval, running steps and image wait. */
+    private fun end(reply: LiveMessage) {
+        answer = null
+        pausedRunId = null
+        reply.approval.value = null
+        reply.steps.value = reply.steps.peek().map { if (it.state == StepState.Running) it.copy(state = StepState.Failed) else it }
+        reply.imageQueuePosition.value = null
+        if (reply.image.peek() == null) reply.imagePrompt.value = null
     }
 
     private fun settle() {
@@ -191,6 +225,7 @@ public class RavenReplies(
         val save = persist
         job = null
         runner = null
+        log = null
         reply = null
         persist = null
         running.value = false
@@ -213,26 +248,46 @@ public class RavenReplies(
             return
         }
         val input = Input(history)
+        val config = config(profile)
         val log = logFor(ravenId)
+        this.log = log
         val updates = Channel<Update>(Channel.UNLIMITED)
-        val runner = runnerFor(profile, mode, log, ObservedLog(log.events) { updates.trySend(Update.Logged(it)) }, updates)
-        this.runner = runner
         val onStream: (ModelStreamEvent) -> Unit = { updates.trySend(Update.Stream(it)) }
         coroutineScope {
             val applier = Applier(reply)
             launch { for (update in updates) applier.apply(update) }
             try {
-                var result =
+                // Everything that touches the log runs on io, under its lock: one at a time, so a
+                // stopped reply's last writes land before the next reply reads it.
+                val (runner, first) =
                     withContext(io) {
-                        prepare(runner, log, input)
-                        runner.runPending(onStream)
+                        log.lock.withLock {
+                            check(!log.closed) { "This raven's log is closed" }
+                            val observed = ObservedLog(log.events()) { updates.trySend(Update.Logged(it)) }
+                            val runner = runnerFor(config, log, observed, updates)
+                            this@RavenReplies.runner = runner
+                            prepare(runner, log, input)
+                            runner to runner.runPending(onStream)
+                        }
                     }
+                var result = first
                 while (result.status == AgentRunStatus.WaitingForApproval) {
                     // A paused result always names what it waits for.
                     val pending = checkNotNull(result.pendingApproval)
-                    updates.send(Update.Ask(withContext(io) { approvalFor(profile.id, pending) }))
-                    runner.submitApproval(pending.approvalId, answers.receive())
-                    result = withContext(io) { runner.runPending(onStream) }
+                    val approval = withContext(io) { approvalFor(profile.id, pending) }
+                    val answered = CompletableDeferred<Boolean>()
+                    answer = answered
+                    pausedRunId = result.runId
+                    updates.send(Update.Ask(approval))
+                    val approved = answered.await()
+                    pausedRunId = null
+                    result =
+                        withContext(io) {
+                            log.lock.withLock {
+                                runner.submitApproval(pending.approvalId, approved)
+                                runner.runPending(onStream)
+                            }
+                        }
                 }
                 updates.send(Update.Finished(result))
             } finally {
@@ -241,29 +296,41 @@ public class RavenReplies(
         }
     }
 
+    /** What a raven's runner is made with, read on [scope]'s thread. */
+    private class Config(val profile: AgentProfile, val mode: BackendMode, val model: String, val effort: String)
+
+    private fun config(profile: AgentProfile) =
+        Config(profile, settings.backend.peek(), profile.model ?: settings.modelId.peek(), settings.effort.peek().apiValue)
+
     /**
      * Gets the log ready for this reply: ends a run a killed process left open, brings over the
-     * conversation from before the raven ran on `crow-agent`, then queues the person's message, or,
-     * on a Retry of a message the raven already saw, a note asking it to answer again.
+     * conversation from before the raven ran on `crow-agent`, then queues what the person said that
+     * the log doesn't have yet. On a Retry of a message the raven already saw, it queues a note
+     * asking it to answer again, or, when Start fresh put that message out of its sight, the
+     * message itself once more.
      */
     private fun prepare(runner: AgentRunner, log: RavenLog, input: Input) {
         if (runner.replayState().activeRunId != null) runner.stop()
-        if (log.events.lastSeq() == 0L) importHistory(log.events, input.earlier)
-        val last = input.last
-        // A message still queued from a reply stopped before it ran is queued again: the runner
-        // takes each id once.
-        if (last != null && last.id !in runner.replayState().absorbedEventIds) {
-            runner.sendUserMessage(last.text, id = last.id)
-        } else {
-            log.inbox.enqueue(
-                InboxEvent.ExternalEvent(
-                    id = ids(),
-                    source = "app",
-                    text = RETRY_NOTE,
-                    provenance = Provenance.Trusted,
-                    createdAtMillis = clock(),
+        if (log.events().lastSeq() == 0L) importHistory(log.events(), input.earlier)
+        val state = runner.replayState()
+        // Oldest first: a message that failed before it reached the raven goes with the next one.
+        // (A message still queued from a reply stopped before it ran is queued again: the runner
+        // takes each id once.)
+        val unsent = input.mine.drop(input.mine.indexOfLast { it.id in state.absorbedEventIds } + 1)
+        val last = input.mine.lastOrNull()
+        when {
+            unsent.isNotEmpty() -> unsent.forEach { runner.sendUserMessage(it.text, id = it.id) }
+            last != null && state.messages.size <= state.contextStart -> runner.sendUserMessage(last.text, id = ids())
+            else ->
+                log.inbox().enqueue(
+                    InboxEvent.ExternalEvent(
+                        id = ids(),
+                        source = "app",
+                        text = RETRY_NOTE,
+                        provenance = Provenance.Trusted,
+                        createdAtMillis = clock(),
+                    )
                 )
-            )
         }
     }
 
@@ -284,12 +351,12 @@ public class RavenReplies(
     }
 
     private fun runnerFor(
-        profile: AgentProfile,
-        mode: BackendMode,
+        config: Config,
         log: RavenLog,
         events: AgentEventLog,
         sink: SendChannel<Update>?,
     ): AgentRunner {
+        val profile = config.profile
         val directory = ravens.directory
         val home = directory.home(profile.id)
         val workspace =
@@ -303,23 +370,19 @@ public class RavenReplies(
         val tools = workspace.all() + listOfNotNull(if (images != null && sink != null) ImageTool(sink) else null)
         return AgentRunner(
             agentId = profile.id,
-            model = profile.model ?: settings.modelId.peek(),
+            model = config.model,
             systemPrompt = "",
-            provider = providerFor(mode),
+            provider = providerFor(config.mode),
             tools = AgentToolRegistry(tools),
             eventLog = events,
-            inbox = log.inbox,
-            reasoningEffort = settings.effort.peek().apiValue,
+            inbox = log.inbox(),
+            reasoningEffort = config.effort,
             maxTokens = ChatRequest.DEFAULT_MAX_TOKENS,
             systemPromptSource = { directory.prompt(profile.id) },
         )
     }
 
-    private fun logFor(ravenId: String): RavenLog =
-        logs.getOrPut(ravenId) {
-            val root = ravens.directory.home(ravenId).root
-            RavenLog(FileAgentEventLog(File(root, "events.wal")), FileAgentInbox(File(root, "inbox")))
-        }
+    private fun logFor(ravenId: String): RavenLog = logs.getOrPut(ravenId) { RavenLog(ravens.directory.home(ravenId).root) }
 
     /** What the approval card shows for [pending], and why it asks (`RAVEN-R5C.md` §3.4). */
     private fun approvalFor(ravenId: String, pending: PendingApproval): ReplyApproval {
@@ -327,10 +390,13 @@ public class RavenReplies(
         val path = args.text("path")
         val (title, summary) =
             when (pending.toolName) {
-                "write" -> "Save $path?" to args.text("content")
-                "edit" -> "Change $path?" to "Replace “${args.text("old")}” with “${args.text("new")}”"
-                IMAGE_TOOL -> "Make an image?" to args.text("prompt")
-                else -> "Let it use ${pending.toolName}?" to pending.argumentsJson
+                "write" -> "Save $path?" to clip(args.text("content"), SUMMARY_LIMIT)
+                // Each side clipped on its own, so the new text always shows.
+                "edit" ->
+                    "Change $path?" to
+                        "Replace “${clip(args.text("old"), SUMMARY_LIMIT / 2)}” with “${clip(args.text("new"), SUMMARY_LIMIT / 2)}”"
+                IMAGE_TOOL -> "Make an image?" to clip(args.text("prompt"), SUMMARY_LIMIT)
+                else -> "Let it use ${pending.toolName}?" to clip(pending.argumentsJson, SUMMARY_LIMIT)
             }
         val filesUntrusted = pending.tainted && ravens.directory.prompt(ravenId).untrusted
         val reason =
@@ -343,7 +409,7 @@ public class RavenReplies(
             }
         return ReplyApproval(
             title,
-            summary.take(SUMMARY_LIMIT),
+            summary,
             reason,
             untrusted = pending.tainted,
             canStartFresh = pending.tainted && !filesUntrusted,
@@ -405,7 +471,18 @@ public class RavenReplies(
                 is Update.Stream -> stream(update.event)
                 is Update.Logged -> logged(update.event)
                 is Update.Ask -> reply.approval.value = update.approval
-                is Update.MakeImage -> update.result.complete(makeImage(reply, update.prompt))
+                is Update.MakeImage ->
+                    update.result.complete(
+                        try {
+                            makeImage(reply, update.prompt)
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (_: Exception) {
+                            reply.imageQueuePosition.value = null
+                            reply.imagePrompt.value = null
+                            imageFailed("The image couldn't be made.")
+                        }
+                    )
                 is Update.Finished -> finish(update.result)
             }
         }
@@ -425,14 +502,21 @@ public class RavenReplies(
                         newTurn = false
                         reply.text.value += event.text
                     }
-                is ModelStreamEvent.Completed -> newTurn = true
+                is ModelStreamEvent.Completed -> {
+                    // Thinking ends with the turn, so a wait for a tool or the person isn't counted.
+                    finishThinking()
+                    newTurn = true
+                }
             }
         }
 
         private fun logged(event: AgentEvent) {
             when (event) {
+                // An image shows its own progress, under the text.
                 is AgentEvent.ToolCallRequested ->
-                    reply.steps.value += ReplyStep(stepTitle(event.toolName, event.argumentsJson), StepState.Running, event.callId)
+                    if (event.toolName != IMAGE_TOOL) {
+                        reply.steps.value += ReplyStep(stepTitle(event.toolName, event.argumentsJson), StepState.Running, event.callId)
+                    }
                 is AgentEvent.ToolResult -> {
                     val steps = reply.steps.peek()
                     val i = steps.indexOfLast { it.callId == event.callId && it.state == StepState.Running }
@@ -459,7 +543,11 @@ public class RavenReplies(
                     if (result.errorKind == ModelErrorKind.Refused) {
                         // A refusal can land mid-reply; the partial text before it is not an answer.
                         reply.text.value = ""
-                        reply.fail(ChatErrorKind.Refusal, Turns.refusalMessage(null, null), MessageStatus.Refused)
+                        reply.fail(
+                            ChatErrorKind.Refusal,
+                            result.error?.takeIf { it.isNotBlank() } ?: Turns.refusalMessage(null, null),
+                            MessageStatus.Refused,
+                        )
                     } else {
                         reply.fail(chatErrorKind(result.errorKind), result.error ?: "The reply failed. Please retry.")
                     }
@@ -505,8 +593,11 @@ public class RavenReplies(
 
     /** A reply's input, read on the app's thread before the run moves to [io]. */
     private class Input(history: List<LiveMessage>) {
+        /** Everything before the message being answered: what a first run brings over. */
         val earlier: List<Past> = history.dropLast(1).map(::Past)
-        val last: Past? = history.lastOrNull()?.takeIf { it.role == MessageRole.User }?.let(::Past)
+
+        /** What the person said, oldest first. */
+        val mine: List<Past> = history.filter { it.role == MessageRole.User }.map(::Past)
     }
 
     private class Past(message: LiveMessage) {
@@ -530,10 +621,25 @@ public class RavenReplies(
     }
 
     /** One raven's log and inbox, open while the app runs. */
-    private class RavenLog(val events: FileAgentEventLog, val inbox: FileAgentInbox) : Closeable {
-        override fun close() {
-            events.close()
-            inbox.close()
+    /**
+     * One raven's log and inbox in [root], opened on first use. Everything that touches them holds
+     * [lock] (and runs on [io]): replies, Stop's last writes, Start fresh, closing.
+     */
+    private class RavenLog(private val root: File) {
+        val lock = Mutex()
+        var closed = false
+            private set
+        private var events: FileAgentEventLog? = null
+        private var inbox: FileAgentInbox? = null
+
+        fun events(): FileAgentEventLog = events ?: FileAgentEventLog(File(root, "events.wal")).also { events = it }
+
+        fun inbox(): FileAgentInbox = inbox ?: FileAgentInbox(File(root, "inbox")).also { inbox = it }
+
+        fun close() {
+            closed = true
+            events?.close()
+            inbox?.close()
         }
     }
 
@@ -555,6 +661,10 @@ public class RavenReplies(
         private const val SUMMARY_LIMIT = 600
         private const val TITLE_LIMIT = 80
 
+        /** [text], cut to [limit] characters with a note of how much more there is. */
+        fun clip(text: String, limit: Int): String =
+            if (text.length <= limit) text else text.take(limit) + "… (${text.length - limit} more characters)"
+
         private fun imageFailed(text: String) = ToolExecutionResult(text, isError = true, provenance = Provenance.Trusted)
 
         /** What a tool call did, for the person: "Saved memory/tea.md". */
@@ -567,7 +677,6 @@ public class RavenReplies(
                     "edit" -> "Edited ${args.text("path")}"
                     "glob" -> "Looked for ${args.text("pattern")}"
                     "grep" -> "Searched for “${args.text("pattern")}”"
-                    IMAGE_TOOL -> "Made an image"
                     else -> "Used $tool"
                 }
             return title.replace('\n', ' ').take(TITLE_LIMIT)

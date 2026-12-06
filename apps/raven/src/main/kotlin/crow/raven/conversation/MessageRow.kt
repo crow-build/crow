@@ -117,13 +117,13 @@ internal fun MessageRow(
                                 message.status.value == MessageStatus.Refused,
                     )
                 }
-                // What the raven did on the way: read a note, saved one. A step's state is part of
-                // its key, so a finished step's row shows its new state.
-                For(message.steps.value.withIndex().toList(), key = { "${it.index}:${it.value.state}" }) { step ->
+                // What the raven did on the way: read a note, saved one. Steps are only added, so
+                // each keeps its row (keyed by index) and its state updates in place.
+                For(message.steps.value) { step ->
                     TraceRow(
-                        title = step.value.title,
+                        title = step.title,
                         status =
-                            when (step.value.state) {
+                            when (step.state) {
                                 StepState.Running -> TraceStatus.Running
                                 StepState.Done -> TraceStatus.Completed
                                 StepState.Failed -> TraceStatus.Error

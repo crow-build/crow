@@ -8,6 +8,7 @@ import crow.agent.ModelResponse
 import crow.agent.ModelRole
 import crow.agent.ModelStreamEvent
 import crow.agent.ModelToolCall
+import crow.raven.conversation.Turns
 import crow.raven.conversation.events
 import crow.raven.data.ChatEffort
 import crow.raven.data.ChatErrorKind
@@ -69,7 +70,8 @@ public class BackendModelProvider(private val backend: ChatBackend) : ModelProvi
                 }
                 is ChatStreamEvent.ImageRequested -> imagePrompt = event.prompt
                 is ChatStreamEvent.Completed -> Unit
-                is ChatStreamEvent.Refused -> throw ModelProviderException("The model declined this request.", kind = ModelErrorKind.Refused)
+                is ChatStreamEvent.Refused ->
+                    throw ModelProviderException(Turns.refusalMessage(event.category, event.explanation), kind = ModelErrorKind.Refused)
                 is ChatStreamEvent.Failed ->
                     throw ModelProviderException(
                         event.error.message,

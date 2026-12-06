@@ -51,9 +51,10 @@ internal fun ImageReply(
     @Once message: LiveMessage,
     @Once onOpenImage: (MediaItem) -> Unit,
 ) {
-    if (message.status.value == MessageStatus.Streaming) {
-        GeneratingImage(message)
-    } else if (message.image.value != null) {
+    // A raven may go on writing after its image is made: the image shows as soon as it's there.
+    if (message.image.value == null) {
+        if (message.status.value == MessageStatus.Streaming) GeneratingImage(message)
+    } else {
         // A reply's image is set once (a new image is a new reply), so read it at mount.
         val image = untrack { message.image.value }
         if (image != null) {

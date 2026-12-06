@@ -40,6 +40,8 @@ internal class TestChat(
     val ravens: Ravens? = null,
     /** The model a raven runs on; FakeBackend mode's adapter when `null`. */
     provider: ModelProvider? = null,
+    /** Where a raven's run works; the owner's scope (so [flush] drives it) unless a test needs real threads. */
+    io: kotlin.coroutines.CoroutineContext = EmptyCoroutineContext,
 ) {
     private val owner = detachedRoot { checkNotNull(currentOwner()) }
     private var now = 1_000L
@@ -75,7 +77,7 @@ internal class TestChat(
                 ChatBackends(chat, chat, imageBackend, imageBackend),
                 images,
                 owner.coroutineScope,
-                io = EmptyCoroutineContext,
+                io = io,
                 clock = clock,
                 ids = ids,
                 providers = provider?.let { model -> { _ -> model } },

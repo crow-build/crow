@@ -324,7 +324,7 @@ class AgentWindowAndStopTest {
     }
 
     @Test
-    fun aStopAsTheReplyFinishesKeepsTheReplyAndDoesNotLinger() = runBlocking {
+    fun aStopAsTheReplyArrivesEndsTheRunAndDoesNotLinger() = runBlocking {
         val log = InMemoryAgentEventLog()
         lateinit var agent: AgentRunner
         var calls = 0
@@ -340,9 +340,9 @@ class AgentWindowAndStopTest {
             }
         agent = runner(provider, log)
         agent.sendUserMessage("One")
-        agent.runPending()
-        assertFalse(log.readFrom(0).any { it.event is AgentEvent.RunStopped })
-        assertEquals("Reply 1", agent.replayState().lastFinalText)
+        // The person pressed Stop before seeing it: the reply isn't kept.
+        assertEquals(AgentRunStatus.Stopped, agent.runPending().status)
+        assertFalse(log.readFrom(0).any { it.event is AgentEvent.AssistantMessage })
         // The next message isn't stopped by a leftover request.
         agent.sendUserMessage("Two", id = "msg_two")
         assertEquals(AgentRunStatus.Completed, agent.runPending().status)
@@ -574,5 +574,47 @@ class AgentWindowAndStopTest {
         assertEquals(AgentRunStatus.WaitingForApproval, agent.runPending().status)
         agent.stop()
         assertFalse(log.readFrom(0).last { it.event is AgentEvent.RunStopped }.let { (it.event as AgentEvent.RunStopped).tainted })
+    }
+
+    @Test
+    fun aReplyThatArrivesAfterAStopIsNotLogged() = runBlocking {
+        // A provider that notices the Stop only when its read returns.
+        val provider =
+            object : ModelProvider {
+                override val providerId = "slow"
+                override val endpoint = "test://slow"
+
+                override suspend fun complete(request: ModelRequest, onStream: ((ModelStreamEvent) -> Unit)?): ModelResponse {
+                    onStream?.invoke(ModelStreamEvent.TextDelta("Hel"))
+                    return ModelResponse(text = "Hello, all of it.")
+                }
+            }
+        val log = InMemoryAgentEventLog()
+        val agent = runner(provider, log)
+        agent.sendUserMessage("Hello")
+        val result = agent.runPending { if (it is ModelStreamEvent.TextDelta) agent.stop() }
+        assertEquals(AgentRunStatus.Stopped, result.status)
+        assertFalse(log.readFrom(0).any { it.event is AgentEvent.AssistantMessage })
+        assertEquals("Hel", log.readFrom(0).firstNotNullOf { it.event as? AgentEvent.RunStopped }.partialText)
+    }
+
+    @Test
+    fun textThatStreamsAfterAStopIsNotKept() = runBlocking {
+        val provider =
+            object : ModelProvider {
+                override val providerId = "chatty"
+                override val endpoint = "test://chatty"
+
+                override suspend fun complete(request: ModelRequest, onStream: ((ModelStreamEvent) -> Unit)?): ModelResponse {
+                    onStream?.invoke(ModelStreamEvent.TextDelta("Hel"))
+                    onStream?.invoke(ModelStreamEvent.TextDelta("lo"))
+                    awaitCancellation()
+                }
+            }
+        val log = InMemoryAgentEventLog()
+        val agent = runner(provider, log)
+        agent.sendUserMessage("Hello")
+        agent.runPending { if ((it as? ModelStreamEvent.TextDelta)?.text == "Hel") agent.stop() }
+        assertEquals("Hel", log.readFrom(0).firstNotNullOf { it.event as? AgentEvent.RunStopped }.partialText)
     }
 }

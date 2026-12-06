@@ -159,7 +159,8 @@ public class ConversationState(
             MessageStatus.Stopped ->
                 next.text.value.isNotEmpty() ||
                     next.thinking.value.isNotEmpty() ||
-                    next.imagePrompt.value != null
+                    next.imagePrompt.value != null ||
+                    next.steps.value.isNotEmpty()
             MessageStatus.Error -> {
                 val kind = next.errorKind.value
                 val preflightOrTransportFailure =
@@ -168,7 +169,9 @@ public class ConversationState(
                         kind == ChatErrorKind.InvalidRequest ||
                         kind == ChatErrorKind.Auth
                 !preflightOrTransportFailure &&
-                    (next.text.value.isNotEmpty() || next.thinking.value.isNotEmpty())
+                    (next.text.value.isNotEmpty() ||
+                        next.thinking.value.isNotEmpty() ||
+                        next.steps.value.isNotEmpty())
             }
         }
     }

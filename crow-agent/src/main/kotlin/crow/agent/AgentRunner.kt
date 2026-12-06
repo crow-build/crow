@@ -685,7 +685,8 @@ public class AgentRunner(
 
             statusSignal.value = AgentRunStatus.Running
             val streamTo: (ModelStreamEvent) -> Unit = { event ->
-                if (event is ModelStreamEvent.TextDelta) synchronized(streamed) { streamed.append(event.text) }
+                // What arrives after a Stop isn't what the person saw stop.
+                if (event is ModelStreamEvent.TextDelta && !stopRequested) synchronized(streamed) { streamed.append(event.text) }
                 onStream?.invoke(event)
             }
             try {
@@ -880,6 +881,9 @@ public class AgentRunner(
                     synchronized(streamed) { streamed.clear() }
                     streamingTainted = requestTainted
                     val response = provider.complete(request, streamTo)
+                    // A reply that comes back after a Stop (a provider that noticed it late) is not
+                    // logged: the person never saw it. The Stop keeps what had streamed.
+                    currentCoroutineContext().ensureActive()
                     // Logged below as the assistant message: no longer partial.
                     synchronized(streamed) { streamed.clear() }
                     turnsExecuted++

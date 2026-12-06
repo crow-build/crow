@@ -8,6 +8,7 @@ import java.io.IOException
 import java.net.SocketTimeoutException
 import java.io.InputStream
 import java.net.HttpURLConnection
+import java.util.concurrent.atomic.AtomicReference
 import java.net.URI
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -67,19 +68,20 @@ public class OpenRouterProvider(
                 throw ModelProviderException("OpenRouter API key is missing", kind = ModelErrorKind.Auth)
             }
             val requestBody = buildRequestJson(request, stream = true)
-            var connection: HttpURLConnection? = null
+            // Set on this thread, read by the cancel hook on the cancelling one.
+            val opened = AtomicReference<HttpURLConnection?>(null)
             val cancelHook =
                 currentCoroutineContext()[Job]?.invokeOnCompletion { cause ->
                     if (cause != null) {
                         try {
-                            connection?.disconnect()
+                            opened.get()?.disconnect()
                         } catch (_: Throwable) {
                             // Best-effort socket interrupt on cancellation.
                         }
                     }
                 }
             try {
-                connection =
+                val connection =
                     (URI(endpoint).toURL().openConnection() as HttpURLConnection).apply {
                         requestMethod = "POST"
                         doOutput = true
@@ -90,6 +92,7 @@ public class OpenRouterProvider(
                         setRequestProperty("Accept", "text/event-stream")
                         setRequestProperty("X-OpenRouter-Title", appTitle)
                     }
+                opened.set(connection)
                 currentCoroutineContext().ensureActive()
                 connection.outputStream.use { out ->
                     out.write(requestBody.toByteArray(Charsets.UTF_8))
@@ -120,7 +123,7 @@ public class OpenRouterProvider(
                 onStream?.invoke(ModelStreamEvent.Completed(response))
                 response
             } catch (ce: CancellationException) {
-                connection?.disconnect()
+                opened.get()?.disconnect()
                 throw ce
             } catch (e: Exception) {
                 // A Stop disconnects the socket mid-read: whatever the read threw, that's the
@@ -148,7 +151,7 @@ public class OpenRouterProvider(
                 }
             } finally {
                 cancelHook?.dispose()
-                connection?.disconnect()
+                opened.get()?.disconnect()
             }
         }
 
