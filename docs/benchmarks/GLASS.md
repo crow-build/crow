@@ -1,6 +1,6 @@
 # Glass Lab — Liquid Glass Benchmark Harness
 
-**Status:** measured on a real phone (Snapdragon 695, Android 13, 60 Hz) on 2026-12-07; first built and smoke-tested on the `Pixel_10_Pro` emulator on 2026-11-23. · **Harness:** [benchmarks/glass-lab](../../benchmarks/glass-lab/)
+**Status:** measured on a real phone (Snapdragon 695, Android 13, 60 Hz) on 2026-12-06; first built and smoke-tested on the `Pixel_10_Pro` emulator on 2026-11-23. · **Harness:** [benchmarks/glass-lab](../../benchmarks/glass-lab/)
 
 ## Purpose
 
@@ -38,9 +38,9 @@ Observations from the emulator smoke run (`glass-lab-emulator-smoke-2026-11-23`)
 - **`haze`**: Backdrop blur + tint + border only — no AGSL lens refraction along capsule edges and no specular rim bending. Uses `HazeState` + `Modifier.hazeSource(state)` + `Modifier.hazeBlur(HazeInput.Sources(state), style)`.
 - **`cloudy`**: **Architectural difference.** `Modifier.cloudy(radius = 12)` blurs the composable it is applied to rather than sampling a sibling backdrop behind it. As a result, the overlay labels (`Glass Lab · Cloudy`, `Live Panel`, `Edit / Share / More`, tab labels) are blurred themselves while the scrolling rows underneath remain sharp. Kept in the harness to document this trade-off directly rather than faking a backdrop pass.
 
-## Real Phone: Snapdragon 695 (2026-12-07)
+## Real Phone: Snapdragon 695 (2026-12-06)
 
-Device: Xiaomi `2201116SG` (Snapdragon 695, Android 13 / API 33), display at 60 Hz (a 16.7 ms frame budget), plugged in. `release` R8 builds of main `8f7a5fee`, `cmd package compile -m speed`, interleaved: 5 cold starts and 3 scripted scroll runs per flavor (`measure.sh <dir> 5 3`; the five APKs were installed first, by hand, because MIUI asks to confirm every USB install). Raw output: [glass-lab-phone-sd695-2026-12-07/](glass-lab-phone-sd695-2026-12-07/).
+Device: Xiaomi `2201116SG` (Snapdragon 695, Android 13 / API 33), display at 60 Hz (a 16.7 ms frame budget), plugged in. `release` R8 builds of main `8f7a5fee`, `cmd package compile -m speed`, interleaved: 5 cold starts and 3 scripted scroll runs per flavor (`measure.sh <dir> 5 3`; the five APKs were installed first, by hand, because MIUI asks to confirm every USB install). Raw output: [glass-lab-phone-sd695-2026-12-06/](glass-lab-phone-sd695-2026-12-06/).
 
 | Flavor | Release APK (KB) | Startup med (ms) | FrameMetrics p50 / p90 / p99 (ms) | UI / RenderThread p50 (ms) | gfxinfo p50 / p90 / p99 (ms) | gfxinfo jank |
 |---|---:|---:|---:|---:|---:|---:|

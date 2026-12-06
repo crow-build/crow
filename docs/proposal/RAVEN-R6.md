@@ -138,7 +138,7 @@ No workarounds in `crow-agent-android` or `apps/raven`:
 - Notification listener, assistant role, intent tools, raven-to-raven inbox messaging (**R8**); `crow-browser` (**R9**); `crow-genui` (**R10**); export/import UI (**R11**).
 - Direct boot before first unlock (`SYSTEM.md` §3). R5c item 8 polish (per-raven model picker, soul/rules diff proposals, visible Start fresh divider) stays independent.
 
-## Decisions (the founder, 2026-12-07)
+## Decisions (the founder, 2026-12-06)
 
 1. **Foreground type:** `specialUse` for every build; a `dataSync` fallback only if Play review rejects it.
 2. **`sh`:** the confined in-process interpreter comes after R6, not as part of it.
