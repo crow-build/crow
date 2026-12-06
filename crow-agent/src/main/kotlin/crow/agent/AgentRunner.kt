@@ -835,19 +835,17 @@ public class AgentRunner(
                     // 2b. Safe point (no pending tool calls): absorb mid-run steering messages and
                     //     timers before deciding whether the run has finished (RAVEN-R6.md §2).
                     //     Never drain after a Stop: post-stop messages wait for the next run.
-                    if (currentCoroutineContext().isActive) {
-                        val midRunInbox = inbox.pending()
-                        if (currentCoroutineContext().isActive && midRunInbox.isNotEmpty()) {
-                            if (
-                                absorbInboxEntries(
-                                    entries = midRunInbox,
-                                    state = state,
-                                    matchApprovals = false,
-                                    includeExternalEvents = false,
-                                )
-                            ) {
-                                state = AgentReplay.replay(eventLog)
-                            }
+                    val midRunInbox = inbox.pending()
+                    if (currentCoroutineContext().isActive && midRunInbox.isNotEmpty()) {
+                        if (
+                            absorbInboxEntries(
+                                entries = midRunInbox,
+                                state = state,
+                                matchApprovals = false,
+                                includeExternalEvents = false,
+                            )
+                        ) {
+                            state = AgentReplay.replay(eventLog)
                         }
                     }
 
