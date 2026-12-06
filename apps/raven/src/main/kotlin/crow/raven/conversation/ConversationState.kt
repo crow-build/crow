@@ -8,16 +8,21 @@ import crow.raven.data.MessageRole
 import crow.raven.data.MessageStatus
 import crow.signals.Read
 import crow.signals.Signal
+import crow.signals.derived
 import crow.signals.signal
 import java.util.UUID
 
 /**
- * The open conversation: its messages as one log, sending, retrying a failed reply, stopping.
- * Streaming itself is [runner]'s; storage is [repository]'s.
+ * The open conversation: its messages as one log, sending, retrying a failed reply, stopping,
+ * answering an approval. Replies come from [ravenReplies] in a raven's conversation
+ * ([isRavenConversation]) and from [runner] in a chat from before ravens; storage is
+ * [repository]'s.
  */
 public class ConversationState(
     private val repository: ConversationRepository,
     private val runner: TurnRunner,
+    private val ravenReplies: Replier? = null,
+    private val isRavenConversation: (conversationId: String) -> Boolean = { false },
     private val clock: () -> Long = System::currentTimeMillis,
     private val ids: () -> String = { UUID.randomUUID().toString() },
 ) {
@@ -31,9 +36,19 @@ public class ConversationState(
     /** The open conversation's messages, oldest first; stable while the last reply streams. */
     public val messages: Signal<List<LiveMessage>> = signal(emptyList())
 
-    /** `true` while a reply streams or its image is being made. */
-    public val isStreaming: Read<Boolean>
-        get() = runner.isRunning
+    /** `true` while a reply streams, makes its image, or waits for an approval. */
+    public val isStreaming: Read<Boolean> = derived {
+        runner.isRunning.value || ravenReplies?.isRunning?.value == true
+    }
+
+    /** The replier for [conversationId]. */
+    private fun replier(conversationId: String): Replier =
+        if (ravenReplies != null && isRavenConversation(conversationId)) ravenReplies else runner
+
+    private fun stopAll() {
+        runner.stop()
+        ravenReplies?.stop()
+    }
 
     /** The open conversation's metadata, or `null` for a new chat. Tracked. */
     public fun currentConversation(): Conversation? {
@@ -43,14 +58,14 @@ public class ConversationState(
 
     /** Starts an empty new chat. */
     public fun startNew() {
-        runner.stop()
+        stopAll()
         activeConversationId.value = null
         messages.value = emptyList()
     }
 
     /** Opens [conversationId]. */
     public fun open(conversationId: String) {
-        runner.stop()
+        stopAll()
         activeConversationId.value = conversationId
         val images = runner.images?.media?.items?.peek().orEmpty().associateBy { it.messageId }
         messages.value =
@@ -70,17 +85,21 @@ public class ConversationState(
             }
     }
 
-    /** Deletes [conversationId] with its messages and images. */
-    public fun delete(conversationId: String) {
+    /**
+     * Deletes [conversationId] with its messages and images, then calls [then], on any thread, once
+     * its replier has let go of it (a raven's log closes after the work queued on it).
+     */
+    public fun delete(conversationId: String, then: () -> Unit = {}) {
         if (activeConversationId.peek() == conversationId) startNew()
         runner.images?.media?.deleteThread(conversationId)
         repository.deleteConversation(conversationId)
+        replier(conversationId).forget(conversationId, then)
     }
 
     /** Sends [rawText] as the next user message and streams the reply. */
     public fun send(rawText: String): Boolean {
         val text = rawText.trim()
-        if (text.isEmpty() || runner.isRunning.peek()) return false
+        if (text.isEmpty() || isStreaming.peek()) return false
         val now = nextTime()
         val conversation = touch(preview = text, now = now)
         val user = LiveMessage(ids(), conversation.id, MessageRole.User, now, initialText = text)
@@ -94,7 +113,7 @@ public class ConversationState(
      * by a new one. The conversation stays one log (RAVEN.md R1).
      */
     public fun retry(messageId: String): Boolean {
-        if (runner.isRunning.peek()) return false
+        if (isStreaming.peek()) return false
         val current = messages.peek()
         val last = current.lastOrNull() ?: return false
         if (last.id != messageId || last.role != MessageRole.Assistant) return false
@@ -106,7 +125,22 @@ public class ConversationState(
 
     /** Stops the streaming reply, keeping what arrived. */
     public fun stop() {
-        runner.stop()
+        stopAll()
+    }
+
+    /** Answers the approval the running reply waits for: the raven goes on, or is told no. */
+    public fun answer(approved: Boolean) {
+        val id = activeConversationId.peek() ?: return
+        replier(id).answer(approved)
+    }
+
+    /**
+     * Starts the open conversation fresh for its raven: what came before stays here, out of the
+     * raven's sight (`RAVEN-R5C.md` §3.2).
+     */
+    public fun startFresh() {
+        val id = activeConversationId.peek() ?: return
+        replier(id).startFresh(id)
     }
 
     /**
@@ -128,7 +162,8 @@ public class ConversationState(
             MessageStatus.Stopped ->
                 next.text.value.isNotEmpty() ||
                     next.thinking.value.isNotEmpty() ||
-                    next.imagePrompt.value != null
+                    next.imagePrompt.value != null ||
+                    next.steps.value.isNotEmpty()
             MessageStatus.Error -> {
                 val kind = next.errorKind.value
                 val preflightOrTransportFailure =
@@ -137,7 +172,9 @@ public class ConversationState(
                         kind == ChatErrorKind.InvalidRequest ||
                         kind == ChatErrorKind.Auth
                 !preflightOrTransportFailure &&
-                    (next.text.value.isNotEmpty() || next.thinking.value.isNotEmpty())
+                    (next.text.value.isNotEmpty() ||
+                        next.thinking.value.isNotEmpty() ||
+                        next.steps.value.isNotEmpty())
             }
         }
     }
@@ -160,7 +197,7 @@ public class ConversationState(
                 initialStatus = MessageStatus.Streaming,
             )
         messages.value = after + reply
-        runner.start(reply, history = after) { settled -> save(settled) }
+        replier(convId).start(reply, history = after) { settled -> save(settled) }
     }
 
     /** Creates or refreshes the open conversation for a new turn led by [preview]. */

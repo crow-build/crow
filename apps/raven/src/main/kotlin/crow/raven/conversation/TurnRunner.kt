@@ -33,7 +33,7 @@ import kotlinx.coroutines.launch
  * image (its `generate_image` tool), makes the image. Events arrive on backend threads and are
  * applied on the graph thread; stopping cancels the job, so nothing from a stopped turn lands.
  *
- * Replaced by `crow-agent` in Raven R2.
+ * Chats from before ravens still reply through it; a raven's conversation runs on `crow-agent`.
  */
 public class TurnRunner(
     private val settings: ChatSettings,
@@ -44,21 +44,21 @@ public class TurnRunner(
     private val scope: CoroutineScope,
     private val clock: () -> Long = System::currentTimeMillis,
     private val ids: () -> String = { java.util.UUID.randomUUID().toString() },
-) : AutoCloseable {
+) : Replier, AutoCloseable {
     private val running = signal(false)
     private var job: Job? = null
     private var reply: LiveMessage? = null
     private var persist: ((LiveMessage) -> Unit)? = null
 
     /** `true` while a reply streams or its image is being made. */
-    public val isRunning: Read<Boolean>
+    override val isRunning: Read<Boolean>
         get() = running
 
     /**
      * Streams [reply] (status `Streaming`) as the answer to [history], calling [persist] with it
      * once it settles: completed, refused, failed or stopped. A running turn is stopped first.
      */
-    public fun start(
+    override fun start(
         reply: LiveMessage,
         history: List<LiveMessage>,
         persist: (LiveMessage) -> Unit,
@@ -89,7 +89,7 @@ public class TurnRunner(
     }
 
     /** Stops the running turn now: what streamed so far is kept and saved as `Stopped`. */
-    public fun stop() {
+    override fun stop() {
         val current = reply ?: return
         job?.cancel()
         if (current.status.peek() == MessageStatus.Streaming)
@@ -107,7 +107,10 @@ public class TurnRunner(
         save?.invoke(settled)
     }
 
-    private suspend fun run(reply: LiveMessage, history: List<LiveMessage>) {
+    private suspend fun run(
+        reply: LiveMessage,
+        history: List<LiveMessage>,
+    ) {
         val mode = settings.backend.peek()
         val key = keys.openRouter.getKey()
         if (mode == BackendMode.OpenRouter && key.isBlank()) {

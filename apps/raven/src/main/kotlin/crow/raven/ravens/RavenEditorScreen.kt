@@ -1,0 +1,234 @@
+package crow.raven.ravens
+
+import crow.agent.AgentHome
+import crow.agent.AgentIdentity
+import crow.agent.AgentProfile
+import crow.lens.AlertDialog
+import crow.lens.Button
+import crow.lens.ButtonSize
+import crow.lens.ButtonVariant
+import crow.lens.Lens
+import crow.lens.ListGroup
+import crow.lens.TextArea
+import crow.raven.chrome.GlassActionPill
+import crow.raven.chrome.StatusBarGlass
+import crow.runtime.Once
+import crow.runtime.TextState
+import crow.runtime.Ui
+import crow.signals.signal
+import crow.symbols.Symbols
+import crow.symbols.rounded.ArrowBack
+import crow.ui.Alignment
+import crow.ui.Arrangement
+import crow.ui.Box
+import crow.ui.Column
+import crow.ui.Modifier
+import crow.ui.ScrollState
+import crow.ui.Text
+import crow.ui.align
+import crow.ui.background
+import crow.ui.contentDescription
+import crow.ui.dp
+import crow.ui.fillMaxSize
+import crow.ui.fillMaxWidth
+import crow.ui.imePadding
+import crow.ui.navigationBarsPadding
+import crow.ui.padding
+import crow.ui.statusBarsPadding
+import crow.ui.verticalScroll
+
+/**
+ * Makes a raven ([existing] `null`) or edits one: identity, soul (tone and values) and rules (job
+ * and limits), as a form over the raven's open files. Saving goes back; [onCreated] opens a new
+ * raven's conversation. Every raven but the primary can be deleted, with its memory and
+ * conversation ([onDelete]).
+ */
+@Ui
+internal fun RavenEditorScreen(
+    @Once ravens: Ravens,
+    @Once existing: AgentProfile?,
+    @Once onBack: () -> Unit,
+    @Once onCreated: (AgentProfile) -> Unit,
+    @Once onDelete: (AgentProfile) -> Unit,
+) {
+    val name = TextState(existing?.identity?.name.orEmpty())
+    val avatar = signal(existing?.identity?.avatar ?: AgentHome.DEFAULT_AVATAR)
+    val color = signal(existing?.identity?.color ?: Ravens.COLORS[1])
+    val soul = TextState(existing?.soul.orEmpty())
+    val rules = TextState(existing?.rules.orEmpty())
+    val nameError = signal<String?>(null)
+    val confirmDelete = signal(false)
+
+    fun save() {
+        val trimmed = name.text.trim()
+        if (trimmed.isEmpty()) {
+            nameError.value = "Give it a name."
+            return
+        }
+        val identity = AgentIdentity(trimmed, avatar.peek(), color.peek())
+        if (existing == null) {
+            onCreated(
+                ravens.create(
+                    AgentProfile(
+                        id = "",
+                        identity = identity,
+                        soul = soul.text,
+                        rules = rules.text,
+                    )
+                )
+            )
+        } else {
+            ravens.update(existing.copy(identity = identity, soul = soul.text, rules = rules.text))
+            onBack()
+        }
+    }
+
+    Box(Modifier.fillMaxSize().background(Lens.colors.groupedBackground)) {
+        Column(
+            Modifier.fillMaxSize()
+                .statusBarsPadding()
+                .navigationBarsPadding()
+                .imePadding()
+                .verticalScroll(ScrollState())
+                .padding(top = 64.dp, bottom = PINNED_ACTION_SPACE),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            RavenAvatar(
+                identity = AgentIdentity(name.text, avatar.value, color.value),
+                sizeDp = 72f,
+            )
+            IdentityFields(name = name, avatar = avatar, color = color)
+            if (nameError.value != null) {
+                Text(
+                    nameError.value.orEmpty(),
+                    style = Lens.typography.footnote,
+                    color = Lens.colors.destructive,
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 32.dp),
+                )
+            }
+            ListGroup(
+                header = "SOUL",
+                footer = "Its tone and values. Safety rules always rank above it.",
+            ) {
+                Box(Modifier.fillMaxWidth().padding(16.dp)) {
+                    TextArea(
+                        state = soul,
+                        placeholder = "Warm and brief; asks before guessing.",
+                        modifier = Modifier.contentDescription("Soul"),
+                        maxLines = 10,
+                    )
+                }
+            }
+            ListGroup(header = "RULES", footer = "Its job and its limits.") {
+                Box(Modifier.fillMaxWidth().padding(16.dp)) {
+                    TextArea(
+                        state = rules,
+                        placeholder = "Keep the shopping list and compare prices. Never buy.",
+                        modifier = Modifier.contentDescription("Rules"),
+                        maxLines = 10,
+                    )
+                }
+            }
+            if (existing != null && !existing.primary) {
+                Box(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp)) {
+                    Button(
+                        onClick = { confirmDelete.value = true },
+                        variant = ButtonVariant.Outline,
+                        size = ButtonSize.Lg,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text("Delete raven")
+                    }
+                }
+            }
+        }
+
+        PinnedAction(
+            text = if (existing == null) "Create raven" else "Save",
+            onClick = ::save,
+            modifier = Modifier.align(Alignment.BottomCenter),
+        )
+        StatusBarGlass(Modifier.align(Alignment.TopCenter))
+        GlassActionPill(
+            symbol = Symbols.Rounded.ArrowBack,
+            contentDescription = "Back",
+            title = if (existing == null) "New raven" else existing.identity.name,
+            onClick = onBack,
+            modifier =
+                Modifier.align(Alignment.TopStart)
+                    .statusBarsPadding()
+                    .padding(horizontal = 16.dp, vertical = 10.dp),
+        )
+
+        AlertDialog(
+            open = confirmDelete.value,
+            onDismissRequest = { confirmDelete.value = false },
+            title = "Delete ${existing?.identity?.name.orEmpty()}?",
+            message = "This removes the raven, its memory and its conversation from this device.",
+            confirm = "Delete",
+            onConfirm = {
+                confirmDelete.value = false
+                if (existing != null) onDelete(existing)
+            },
+            dismiss = "Cancel",
+            destructive = true,
+        )
+    }
+}
+
+/** `USER.md` as the person sees it: what every raven knows about them, edited as text. */
+@Ui
+internal fun AboutYouScreen(
+    @Once ravens: Ravens,
+    @Once onBack: () -> Unit,
+) {
+    val notes = TextState(ravens.userNotes())
+
+    Box(Modifier.fillMaxSize().background(Lens.colors.groupedBackground)) {
+        Column(
+            Modifier.fillMaxSize()
+                .statusBarsPadding()
+                .navigationBarsPadding()
+                .imePadding()
+                .verticalScroll(ScrollState())
+                .padding(top = 64.dp, bottom = PINNED_ACTION_SPACE),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            ListGroup(
+                header = "WHAT YOUR RAVENS KNOW",
+                footer = "Every raven reads this with each message. Kept on this phone as USER.md.",
+            ) {
+                Box(Modifier.fillMaxWidth().padding(16.dp)) {
+                    TextArea(
+                        state = notes,
+                        placeholder = "- Name: Ada\n- Vegetarian\n- Lives in Lisbon",
+                        modifier = Modifier.contentDescription("What your ravens know about you"),
+                        minLines = 6,
+                        maxLines = 16,
+                    )
+                }
+            }
+        }
+
+        PinnedAction(
+            text = "Save",
+            onClick = {
+                ravens.saveUserNotes(notes.text)
+                onBack()
+            },
+            modifier = Modifier.align(Alignment.BottomCenter),
+        )
+        StatusBarGlass(Modifier.align(Alignment.TopCenter))
+        GlassActionPill(
+            symbol = Symbols.Rounded.ArrowBack,
+            contentDescription = "Back",
+            title = "About you",
+            onClick = onBack,
+            modifier =
+                Modifier.align(Alignment.TopStart)
+                    .statusBarsPadding()
+                    .padding(horizontal = 16.dp, vertical = 10.dp),
+        )
+    }
+}

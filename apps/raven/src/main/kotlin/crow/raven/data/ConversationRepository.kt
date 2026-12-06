@@ -97,7 +97,8 @@ internal object ConversationCodec : StoreCodec<Conversation> {
 
 /**
  * Message records. Field positions are kept from earlier layouts so old records still decode: 9 and
- * 11 are retired (always empty), 10 held the parent message in schema 1.
+ * 11 are retired (always empty), 10 held the parent message in schema 1. 13 holds the reply's steps,
+ * one per line as `<state>|<title>`.
  */
 internal object MessageCodec : StoreCodec<ChatMessage> {
     override fun encode(value: ChatMessage): String =
@@ -116,6 +117,7 @@ internal object MessageCodec : StoreCodec<ChatMessage> {
                 "",
                 "",
                 value.imagePrompt.orEmpty(),
+                value.steps.joinToString("\n") { "${it.state.name}|${it.title.replace('\n', ' ')}" },
             )
         )
 
@@ -138,6 +140,21 @@ internal object MessageCodec : StoreCodec<ChatMessage> {
                     .let { name -> ChatErrorKind.entries.firstOrNull { it.name == name } },
             createdAtMs = f.getOrElse(8) { "0" }.toLongOrNull() ?: 0L,
             imagePrompt = f.getOrNull(12)?.ifEmpty { null },
+            steps = decodeSteps(f.getOrNull(13).orEmpty()),
         )
     }
+
+    private fun decodeSteps(packed: String): List<ReplyStep> =
+        packed.lineSequence()
+            .filter { it.isNotEmpty() }
+            .map { line ->
+                val state = StepState.entries.firstOrNull { line.startsWith(it.name + "|") }
+                // A step still running when the process died never finished.
+                val stored = state ?: StepState.Done
+                ReplyStep(
+                    title = if (state == null) line else line.substring(state.name.length + 1),
+                    state = if (stored == StepState.Running) StepState.Failed else stored,
+                )
+            }
+            .toList()
 }

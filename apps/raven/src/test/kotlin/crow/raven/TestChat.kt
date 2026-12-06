@@ -13,6 +13,10 @@ import crow.raven.data.ChatSettings
 import crow.raven.data.ConversationRepository
 import crow.raven.data.ImageStore
 import crow.raven.data.InMemoryApiKeyStore
+import crow.raven.ravens.RavenReplies
+import crow.raven.ravens.Ravens
+import crow.agent.ModelProvider
+import kotlin.coroutines.EmptyCoroutineContext
 import crow.signals.currentOwner
 import crow.signals.detachedRoot
 import crow.signals.flush
@@ -32,17 +36,19 @@ internal class TestChat(
     openRouterKey: String = "",
     falKey: String = "",
     customClock: (() -> Long)? = null,
+    /** The person's ravens; a raven's conversation replies on `crow-agent` through them. */
+    val ravens: Ravens? = null,
+    /** The model a raven runs on; FakeBackend mode's adapter when `null`. */
+    provider: ModelProvider? = null,
+    /** Where a raven's run works; the owner's scope (so [flush] drives it) unless a test needs real threads. */
+    io: kotlin.coroutines.CoroutineContext = EmptyCoroutineContext,
 ) {
     private val owner = detachedRoot { checkNotNull(currentOwner()) }
-    private var now = 1_000L
-    private var nextId = 1
-    private val clock: () -> Long =
-        customClock
-            ?: {
-                now += 10L
-                now
-            }
-    private val ids: () -> String = { "id-${nextId++}" }
+    // Atomic: with real IO threads, raven replies read these off the test's thread.
+    private val now = java.util.concurrent.atomic.AtomicLong(1_000L)
+    private val nextId = java.util.concurrent.atomic.AtomicInteger(1)
+    private val clock: () -> Long = customClock ?: { now.addAndGet(10L) }
+    private val ids: () -> String = { "id-${nextId.getAndIncrement()}" }
 
     val repository = ConversationRepository(store)
     val settings = ChatSettings(store, backend)
@@ -57,13 +63,39 @@ internal class TestChat(
             clock,
             ids,
         )
-    val state = ConversationState(repository, runner, clock, ids)
+    /** Raven replies run on the owner's scope too, and on [io], so [flush] drives them unless [io] is a real dispatcher. */
+    val ravenReplies: RavenReplies? =
+        ravens?.let {
+            RavenReplies(
+                it,
+                settings,
+                keys,
+                ChatBackends(chat, chat, imageBackend, imageBackend),
+                images,
+                owner.coroutineScope,
+                io = io,
+                clock = clock,
+                ids = ids,
+                providers = provider?.let { model -> { _ -> model } },
+            )
+        }
+    val state =
+        ConversationState(
+            repository,
+            runner,
+            ravenReplies,
+            { Ravens.ravenIdOf(it) != null },
+            clock,
+            ids,
+        )
 
     /** Sends [text] and lets the reply's queued work run. */
     fun send(text: String): Boolean = state.send(text).also { flush() }
 
+    /** As the app shuts down: the owner (and its scope) goes first, then the graph closes. */
     fun close() {
         owner.dispose()
+        ravenReplies?.close()
         flush()
         store.close()
     }

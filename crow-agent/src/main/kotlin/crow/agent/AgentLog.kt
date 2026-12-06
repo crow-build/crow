@@ -37,6 +37,13 @@ public sealed interface AgentEvent {
         val reasoning: String = "",
         val toolCalls: List<ModelToolCall> = emptyList(),
         override val timestampMillis: Long,
+        /** The provider's reasoning blocks, echoed back on later turns ([ModelMessage.reasoningDetailsJson]). */
+        val reasoningDetailsJson: String? = null,
+        /**
+         * `true` when the request this replies to was tainted, so the reply may carry outside text
+         * forward in the model's own words (`RAVEN-R5C.md` §3.1).
+         */
+        val tainted: Boolean = false,
     ) : AgentEvent
 
     /** Recorded request to execute a specific tool call (written before execution starts). */
@@ -108,11 +115,30 @@ public sealed interface AgentEvent {
         override val timestampMillis: Long,
     ) : AgentEvent
 
-    /** Marks a run failed with [message]. */
+    /**
+     * Marks a run stopped by the person ([AgentRunner.stop]): it ends here and never resumes.
+     * [partialText] is what the model had streamed of its reply when it was stopped.
+     */
+    public data class RunStopped(
+        val runId: String,
+        val partialText: String,
+        override val timestampMillis: Long,
+        /** `true` when [partialText] came from a tainted request ([AssistantMessage.tainted]). */
+        val tainted: Boolean = false,
+    ) : AgentEvent
+
+    /**
+     * The person started fresh ([AgentRunner.startFresh]): no model request reaches back past this
+     * point, so what came before (and its taint) is out of the model's sight. The log keeps it.
+     */
+    public data class ContextCleared(override val timestampMillis: Long) : AgentEvent
+
+    /** Marks a run failed with [message]; [kind] says why when the model call failed. */
     public data class RunFailed(
         val runId: String,
         val message: String,
         override val timestampMillis: Long,
+        val kind: ModelErrorKind? = null,
     ) : AgentEvent
 
     /** System or timer note appended to the conversation timeline. */
@@ -397,6 +423,8 @@ internal object AgentJsonCodec {
                         "text" to str(event.text),
                         "reasoning" to str(event.reasoning),
                         "toolCalls" to arr(event.toolCalls.map(::encodeToolCall)),
+                        "reasoningDetails" to strOrNull(event.reasoningDetailsJson),
+                        "tainted" to bool(event.tainted),
                         "ts" to num(event.timestampMillis),
                     )
                 is AgentEvent.ToolCallRequested ->
@@ -468,11 +496,22 @@ internal object AgentJsonCodec {
                         "finalText" to str(event.finalText),
                         "ts" to num(event.timestampMillis),
                     )
+                is AgentEvent.RunStopped ->
+                    obj(
+                        "type" to str("run_stopped"),
+                        "runId" to str(event.runId),
+                        "partialText" to str(event.partialText),
+                        "tainted" to bool(event.tainted),
+                        "ts" to num(event.timestampMillis),
+                    )
+                is AgentEvent.ContextCleared ->
+                    obj("type" to str("context_cleared"), "ts" to num(event.timestampMillis))
                 is AgentEvent.RunFailed ->
                     obj(
                         "type" to str("run_failed"),
                         "runId" to str(event.runId),
                         "message" to str(event.message),
+                        "kind" to strOrNull(event.kind?.name),
                         "ts" to num(event.timestampMillis),
                     )
                 is AgentEvent.SystemNote ->
@@ -511,6 +550,9 @@ internal object AgentJsonCodec {
                             decodeToolCall(tcObj)
                         },
                     timestampMillis = ts,
+                    reasoningDetailsJson = o.optString("reasoningDetails"),
+                    // Written before taint was recorded per reply: assume the worst.
+                    tainted = o.optBool("tainted") ?: true,
                 )
             "tool_call_requested" ->
                 AgentEvent.ToolCallRequested(
@@ -577,11 +619,21 @@ internal object AgentJsonCodec {
                     finalText = o.reqString("finalText"),
                     timestampMillis = ts,
                 )
+            "run_stopped" ->
+                AgentEvent.RunStopped(
+                    runId = o.reqString("runId"),
+                    partialText = o.reqString("partialText"),
+                    timestampMillis = ts,
+                    tainted = o.optBool("tainted") ?: true,
+                )
+            "context_cleared" -> AgentEvent.ContextCleared(ts)
             "run_failed" ->
                 AgentEvent.RunFailed(
                     runId = o.reqString("runId"),
                     message = o.reqString("message"),
                     timestampMillis = ts,
+                    // A kind this version doesn't know reads as unknown, not as a corrupt log.
+                    kind = o.optString("kind")?.let { name -> ModelErrorKind.entries.firstOrNull { it.name == name } },
                 )
             "system_note" ->
                 AgentEvent.SystemNote(
@@ -617,6 +669,13 @@ internal object AgentJsonCodec {
     fun JsonValue.Obj.reqLong(key: String): Long =
         (fields[key] as? JsonValue.Number)?.asLongOrNull()
             ?: throw IllegalStateException("Missing long field '$key'")
+
+    fun JsonValue.Obj.optBool(key: String): Boolean? =
+        when (val v = fields[key]) {
+            null, JsonValue.Null -> null
+            is JsonValue.Bool -> v.value
+            else -> throw IllegalStateException("Field '$key' is not boolean/null")
+        }
 
     fun JsonValue.Obj.reqBool(key: String): Boolean =
         (fields[key] as? JsonValue.Bool)?.value

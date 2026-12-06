@@ -1,11 +1,15 @@
 package crow.agent
 
-import crow.signals.Read
-import crow.signals.externalSignal
 import java.util.concurrent.atomic.AtomicLong
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
@@ -25,6 +29,9 @@ public enum class AgentRunStatus {
 
     /** Most recent run terminated with an unrecoverable error. */
     Failed,
+
+    /** Most recent run was stopped by the person ([AgentRunner.stop]). */
+    Stopped,
 }
 
 /** Pending deferred approval paused mid-tool-call (`RAVEN.md` §2). */
@@ -61,6 +68,10 @@ public data class AgentRunResult(
     val receipts: List<PrivacyReceipt> = emptyList(),
     /** Number of model turns executed during this wake-up. */
     val turnsExecuted: Int = 0,
+    /** Why the run failed, when the model call failed ([ModelProviderException.kind]). */
+    val errorKind: ModelErrorKind? = null,
+    /** How long the provider asked to wait before a retry, when it said. */
+    val retryAfterSeconds: Long? = null,
 )
 
 /**
@@ -74,7 +85,10 @@ public data class AgentReplayState(
     val activeRunId: String?,
     /** Derived lifecycle status at the end of the log. */
     val status: AgentRunStatus,
-    /** `true` if any untrusted user, external, or tool event has tainted this timeline. */
+    /**
+     * `true` if anything since the last [AgentEvent.ContextCleared] came from outside (`RAVEN-R5C.md`
+     * §3.1). A model request is tainted by its window only, a subset of this.
+     */
     val tainted: Boolean,
     /** Currently unresolved deferred approval, or `null`. */
     val pendingApproval: PendingApproval?,
@@ -96,6 +110,12 @@ public data class AgentReplayState(
     val runCount: Int,
     /** Sequence number of the latest [AgentEvent.AssistantMessage] turn, or `0L` if none. */
     val currentTurnSeq: Long = 0L,
+    /** Why the most recent run failed ([AgentEvent.RunFailed.kind]), or `null`. */
+    val lastErrorKind: ModelErrorKind? = null,
+    /** Per message in [messages]: `true` when it came from outside or from a tainted request. */
+    val messageTainted: List<Boolean> = List(messages.size) { false },
+    /** Index in [messages] of the first message after the last [AgentEvent.ContextCleared]. */
+    val contextStart: Int = 0,
 ) {
     /** Returns the turn-scoped key identifying [callId] within [currentTurnSeq]. */
     public fun turnCallKey(callId: String): String = "$currentTurnSeq:$callId"
@@ -108,13 +128,64 @@ public data class AgentReplayState(
  * and privacy receipts from an [AgentEventLog] without performing any I/O or tool execution.
  */
 public object AgentReplay {
+    /** The result a tool call gets when the person stopped the run before it ran. */
+    public const val STOPPED_TOOL_RESULT: String = "Not run: the person stopped this run."
+
+    /** The result a tool call gets when its run failed before the call ran. */
+    public const val FAILED_TOOL_RESULT: String = "Not run: this run failed first."
+
+    /**
+     * The latest [exchanges] of [messages] that fit in [maxChars] (`RAVEN-R5C.md` §2). An exchange
+     * starts at an incoming message (the person's, a timer's or an outside event's, all
+     * [ModelRole.User]; back-to-back ones count as one) and runs to the next one. Cutting only there
+     * never separates a tool call from its result, since replay never places an incoming message
+     * between them, and the window always starts with an incoming message. The latest exchange is
+     * always kept whole, even past [maxChars]: the model must see what it's answering.
+     */
+    public fun window(
+        messages: List<ModelMessage>,
+        exchanges: Int,
+        maxChars: Int = Int.MAX_VALUE,
+    ): List<ModelMessage> = messages.subList(windowStart(messages, exchanges, maxChars), messages.size)
+
+    /**
+     * Where [window] starts in [messages], never before [from] (the last
+     * [AgentEvent.ContextCleared]).
+     */
+    internal fun windowStart(
+        messages: List<ModelMessage>,
+        exchanges: Int,
+        maxChars: Int = Int.MAX_VALUE,
+        from: Int = 0,
+    ): Int {
+        require(exchanges > 0) { "A window needs at least one exchange" }
+        var seen = 0
+        var chars = 0L
+        var start = messages.size
+        for (i in messages.size - 1 downTo from) {
+            chars += messages[i].size()
+            val startsExchange =
+                messages[i].role == ModelRole.User && (i == from || messages[i - 1].role != ModelRole.User)
+            if (!startsExchange) continue
+            if (seen > 0 && chars > maxChars) break
+            start = i
+            if (++seen == exchanges) break
+        }
+        // Before the first incoming message (a log that starts mid-run) there's no cut point.
+        return if (seen == 0) from else start
+    }
+
+    private fun ModelMessage.size(): Long =
+        content.length.toLong() + toolCalls.sumOf { it.argumentsJson.length.toLong() + it.name.length }
+
     /** Replays every event in [log] into an [AgentReplayState]. */
     public fun replay(log: AgentEventLog): AgentReplayState = replay(log.readFrom(0L))
 
     /** Replays an ordered list of [entries] into an [AgentReplayState]. */
     public fun replay(entries: List<AgentEventEntry>): AgentReplayState {
         val messages = ArrayList<ModelMessage>()
-        val deferredUserMessages = ArrayList<ModelMessage>()
+        val messageTainted = ArrayList<Boolean>()
+        val deferredUserMessages = ArrayList<Pair<ModelMessage, Boolean>>()
         val receipts = ArrayList<PrivacyReceipt>()
         val absorbedIds = LinkedHashSet<String>()
         val requestedCalls = LinkedHashMap<String, AgentEvent.ToolCallRequested>()
@@ -127,16 +198,43 @@ public object AgentReplay {
         var activeRunId: String? = null
         var currentTurnSeq = 0L
         var status = AgentRunStatus.Idle
-        var tainted = false
+        var contextStart = 0
         var lastFinalText: String? = null
         var lastError: String? = null
+        var lastErrorKind: ModelErrorKind? = null
         var runCount = 0
+
+        fun add(message: ModelMessage, tainted: Boolean) {
+            messages += message
+            messageTainted += tainted
+        }
 
         fun flushDeferredIfReady() {
             if (requestedCalls.isEmpty() && deferredUserMessages.isNotEmpty()) {
-                messages.addAll(deferredUserMessages)
+                for ((message, tainted) in deferredUserMessages) add(message, tainted)
                 deferredUserMessages.clear()
             }
+        }
+
+        // A run that ends with tool calls still open (stopped or failed) answers each one, so the
+        // history stays valid for providers (every call answered) and the model knows they never
+        // ran; their approvals are dropped.
+        fun answerCutOffCalls(result: String) {
+            for (call in requestedCalls.values) {
+                completedCallKeys += "$currentTurnSeq:${call.callId}"
+                add(
+                    ModelMessage(
+                        role = ModelRole.Tool,
+                        content = result,
+                        toolCallId = call.callId,
+                        toolName = call.toolName,
+                    ),
+                    tainted = false, // our own words
+                )
+            }
+            requestedCalls.clear()
+            pendingApprovals.clear()
+            flushDeferredIfReady()
         }
 
         for (entry in entries) {
@@ -148,27 +246,30 @@ public object AgentReplay {
                 }
                 is AgentEvent.UserMessage -> {
                     absorbedIds += e.id
-                    if (e.provenance == Provenance.Untrusted) tainted = true
                     val msg = ModelMessage(role = ModelRole.User, content = e.text)
+                    val tainted = e.provenance == Provenance.Untrusted
                     // Never interleave a user message between an Assistant(toolCalls) turn and its
                     // pending Tool results; buffer it until the turn's tool calls finish.
-                    if (requestedCalls.isNotEmpty()) deferredUserMessages += msg else messages += msg
+                    if (requestedCalls.isNotEmpty()) deferredUserMessages += msg to tainted else add(msg, tainted)
                 }
                 is AgentEvent.SystemNote -> {
                     absorbedIds += e.id
-                    if (e.provenance == Provenance.Untrusted) tainted = true
                     val msg = ModelMessage(role = ModelRole.User, content = e.text)
-                    if (requestedCalls.isNotEmpty()) deferredUserMessages += msg else messages += msg
+                    val tainted = e.provenance == Provenance.Untrusted
+                    if (requestedCalls.isNotEmpty()) deferredUserMessages += msg to tainted else add(msg, tainted)
                 }
                 is AgentEvent.AssistantMessage -> {
                     flushDeferredIfReady()
                     currentTurnSeq = entry.seq
-                    messages +=
+                    add(
                         ModelMessage(
                             role = ModelRole.Assistant,
                             content = e.text,
                             toolCalls = e.toolCalls,
-                        )
+                            reasoningDetailsJson = e.reasoningDetailsJson,
+                        ),
+                        e.tainted,
+                    )
                     // Ensure tool calls declared on AssistantMessage are tracked even if a crash
                     // occurred before individual ToolCallRequested events were appended.
                     for (tc in e.toolCalls) {
@@ -180,7 +281,8 @@ public object AgentReplay {
                                     callId = tc.id,
                                     toolName = tc.name,
                                     argumentsJson = tc.argumentsJson,
-                                    tainted = tainted,
+                                    // Its request's taint, not the log's.
+                                    tainted = e.tainted,
                                     timestampMillis = e.timestampMillis,
                                 )
                         }
@@ -217,14 +319,15 @@ public object AgentReplay {
                     val key = "$currentTurnSeq:${e.callId}"
                     completedCallKeys += key
                     requestedCalls.remove(key)
-                    if (e.provenance == Provenance.Untrusted) tainted = true
-                    messages +=
+                    add(
                         ModelMessage(
                             role = ModelRole.Tool,
                             content = e.output,
                             toolCallId = e.callId,
                             toolName = e.toolName,
-                        )
+                        ),
+                        e.provenance == Provenance.Untrusted,
+                    )
                     flushDeferredIfReady()
                 }
                 is AgentEvent.PrivacyReceiptRecorded -> {
@@ -243,15 +346,25 @@ public object AgentReplay {
                     pendingApprovals.clear()
                     flushDeferredIfReady()
                 }
+                is AgentEvent.RunStopped -> {
+                    activeRunId = null
+                    status = AgentRunStatus.Stopped
+                    answerCutOffCalls(STOPPED_TOOL_RESULT)
+                    if (e.partialText.isNotBlank()) {
+                        add(ModelMessage(role = ModelRole.Assistant, content = e.partialText), e.tainted)
+                    }
+                }
                 is AgentEvent.RunFailed -> {
                     activeRunId = null
                     status = AgentRunStatus.Failed
                     lastError = e.message
-                    // Clear dead run's unfinished tool calls and approvals so later runs never
-                    // resurrect stale work from a failed run.
-                    requestedCalls.clear()
-                    pendingApprovals.clear()
+                    lastErrorKind = e.kind
+                    // A dead run's unfinished calls never run, and later runs never resurrect them.
+                    answerCutOffCalls(FAILED_TOOL_RESULT)
+                }
+                is AgentEvent.ContextCleared -> {
                     flushDeferredIfReady()
+                    contextStart = messages.size
                 }
             }
         }
@@ -268,17 +381,20 @@ public object AgentReplay {
             messages = messages,
             activeRunId = activeRunId,
             status = effectiveStatus,
-            tainted = tainted,
+            tainted = messageTainted.subList(contextStart, messageTainted.size).any { it },
             pendingApproval = currentPendingApproval,
             pendingToolCalls = requestedCalls.values.toList(),
             resolvedApprovals = resolvedByCallKey,
             receipts = receipts,
             lastFinalText = lastFinalText,
             lastError = lastError,
+            lastErrorKind = lastErrorKind,
             absorbedEventIds = absorbedIds,
             completedToolCallIds = completedCallKeys,
             runCount = runCount,
             currentTurnSeq = currentTurnSeq,
+            messageTainted = messageTainted,
+            contextStart = contextStart,
         )
     }
 }
@@ -322,16 +438,51 @@ public class AgentRunner(
     private val clock: AgentClock = SystemAgentClock,
     /** Optional reasoning effort passed to [ModelRequest.reasoningEffort]. */
     private val reasoningEffort: String? = null,
+    /** Optional reply budget passed to [ModelRequest.maxTokens]. */
+    private val maxTokens: Long? = null,
     /** Maximum model turns per wake-up run to bound runaway loops. */
     private val maxTurnsPerRun: Int = 16,
+    /**
+     * When set, read at the start of every run instead of [systemPrompt], so edits to the agent's
+     * files and new memories reach the next run ([AgentDirectory.prompt]). Its provenance counts
+     * toward each request's taint: a prompt quoting unreviewed files taints every request.
+     */
+    private val systemPromptSource: (() -> TrustedText)? = null,
+    /**
+     * How many of the latest exchanges each model request carries ([AgentReplay.window]): the log
+     * keeps everything, the model sees the recent conversation, and memory carries the rest.
+     */
+    private val contextExchanges: Int = DEFAULT_CONTEXT_EXCHANGES,
+    /**
+     * A size cap on the same window, in characters of message text and tool arguments: older
+     * exchanges drop first, the latest is always kept ([AgentReplay.window]).
+     */
+    private val contextChars: Int = DEFAULT_CONTEXT_CHARS,
 ) {
-    private val runMutex = Mutex()
-    private val messageCounter = AtomicLong(0L)
-    private val statusSignal = externalSignal(AgentReplay.replay(eventLog).status)
+    init {
+        require(contextExchanges > 0) { "contextExchanges must be at least 1" }
+        require(contextChars > 0) { "contextChars must be at least 1" }
+    }
 
-    /** Live reactive [AgentRunStatus] updated as runs start, pause, complete, or fail. */
-    public val status: Read<AgentRunStatus>
-        get() = statusSignal
+    private val runMutex = Mutex()
+    /** Guards [activeJob] and [stopRequested] together, so a Stop is never lost between them. */
+    private val stopGate = Any()
+    @Volatile private var activeJob: Job? = null
+    @Volatile private var stopRequested = false
+    /** What the model has streamed of the reply in progress, kept for [stop]. */
+    private val streamed = StringBuilder()
+    /** Whether the request [streamed] answers was tainted. */
+    @Volatile private var streamingTainted = false
+    private val messageCounter = AtomicLong(0L)
+    @Volatile private var currentStatus = AgentReplay.replay(eventLog).status
+
+    /**
+     * Where the run stands as runs start, pause, complete, or fail; safe to read from any thread. Not
+     * a signal: a runner does file I/O and belongs off the UI thread, where a signal can't be
+     * written. Show a run's progress from what [runPending] streams and returns.
+     */
+    public val status: AgentRunStatus
+        get() = currentStatus
 
     /** Enqueues a user message into [inbox] and returns its inbox sequence number. */
     public fun sendUserMessage(
@@ -363,6 +514,61 @@ public class AgentRunner(
             )
         )
 
+    /**
+     * Stops the run in progress for good (the person's Stop), unlike a cancelled or killed process,
+     * which resumes on the next wake-up. A running [runPending] is cancelled and the log gets
+     * [AgentEvent.RunStopped] with what had streamed; a run paused for approval ends the same way.
+     * Messages that arrive later start a new run. Does nothing when no run is open.
+     */
+    public fun stop() {
+        synchronized(stopGate) {
+            stopRequested = true
+            val job = activeJob
+            if (job != null) {
+                job.cancel(STOPPED)
+                return
+            }
+        }
+        // No wake-up running: end a run paused for approval, if there is one. If a wake-up holds
+        // the lock but hasn't started, it sees the request when it does; if one is finishing, the
+        // request stays for the next wake-up, which ends the run if it's still open.
+        if (!runMutex.tryLock()) return
+        try {
+            recordStop("")
+        } finally {
+            synchronized(stopGate) { stopRequested = false }
+            runMutex.unlock()
+        }
+    }
+
+    /**
+     * Asks for [stop] without touching the log, so any thread may call it while another works the
+     * log: a wake-up in progress is cancelled and records the Stop, with what had streamed, on its
+     * own thread. With none running, the request waits for the next wake-up on this runner, which
+     * ends the run if one is open; a run paused for approval needs [stop], from the log's thread.
+     */
+    public fun requestStop() {
+        synchronized(stopGate) {
+            stopRequested = true
+            activeJob?.cancel(STOPPED)
+        }
+    }
+
+    /**
+     * Starts fresh (`RAVEN-R5C.md` §3.2): stops any run in progress or paused, then marks the log so
+     * no model request reaches back past this point. What came before, and its taint, is out of the
+     * model's sight; the log, and what the person sees, keep it. What should last belongs in memory.
+     */
+    public suspend fun startFresh() {
+        stop()
+        runMutex.withLock {
+            // A wake-up that began after the Stop above could have opened a run again (a race guard
+            // no test hits deterministically; it does nothing when no run is open).
+            recordStop("")
+            eventLog.append(AgentEvent.ContextCleared(clock.nowMillis()))
+        }
+    }
+
     /** Replays [eventLog] deterministically without performing any network or tool calls. */
     public fun replayState(): AgentReplayState = AgentReplay.replay(eventLog)
 
@@ -377,18 +583,94 @@ public class AgentRunner(
         onStream: ((ModelStreamEvent) -> Unit)? = null,
     ): AgentRunResult =
         runMutex.withLock {
+            try {
+                val runOpen = AgentReplay.replay(eventLog).activeRunId != null
+                // A Stop cancels this scope, never the caller's coroutine.
+                val result = coroutineScope {
+                    synchronized(stopGate) {
+                        activeJob = coroutineContext[Job]
+                        // A Stop that came while this call waited for the lock applies to the run
+                        // it would resume. With none open, it came after the last run ended.
+                        if (stopRequested) {
+                            if (runOpen) coroutineContext.cancel(STOPPED) else stopRequested = false
+                        }
+                    }
+                    // Stopped or cancelled before it began: the run takes nothing from the inbox.
+                    ensureActive()
+                    runLocked(onStream)
+                }
+                // A Stop that landed after the scope ended still ends a run left paused. It's read
+                // and cleared with the job under the gate: a later Stop finds no job and the lock
+                // held, so it stays requested for the next wake-up, which applies it to a run still
+                // open. (A race window no test can hit deterministically.)
+                val lateStop =
+                    synchronized(stopGate) {
+                        activeJob = null
+                        stopRequested.also { stopRequested = false }
+                    }
+                if (lateStop && result.status == AgentRunStatus.WaitingForApproval) recordStop("")
+                else result
+            } catch (ce: CancellationException) {
+                // The process going away: leave the run to resume.
+                if (!stopRequested) throw ce
+                val partial = synchronized(streamed) { streamed.toString() }
+                val stopped = withContext(NonCancellable) { recordStop(partial) }
+                synchronized(stopGate) {
+                    activeJob = null
+                    stopRequested = false
+                }
+                // When the caller was cancelled too, it still is.
+                currentCoroutineContext().ensureActive()
+                stopped
+            } finally {
+                synchronized(stopGate) { activeJob = null }
+                synchronized(streamed) { streamed.clear() }
+            }
+        }
+
+    /** Ends the open run, if any, for good with [partialText] (redacted), under [runMutex]. */
+    private fun recordStop(partialText: String): AgentRunResult {
+        val runId = AgentReplay.replay(eventLog).activeRunId
+        if (runId != null) {
+            val safePartial = VaultPlaceholders.redactSecrets(partialText, vault.knownSecretValues())
+            eventLog.append(AgentEvent.RunStopped(runId, safePartial, clock.nowMillis(), streamingTainted))
+        }
+        val status = AgentReplay.replay(eventLog).status
+        currentStatus = status
+        return AgentRunResult(runId = runId.orEmpty(), status = status)
+    }
+
+    private suspend fun runLocked(onStream: ((ModelStreamEvent) -> Unit)?): AgentRunResult {
             var state = AgentReplay.replay(eventLog)
             val pendingInbox = inbox.pending()
 
             // Nothing in inbox AND no crashed in-flight run to resume.
             if (pendingInbox.isEmpty() && state.status != AgentRunStatus.Running) {
-                statusSignal.value = state.status
-                return@withLock AgentRunResult(
+                currentStatus = state.status
+                return AgentRunResult(
                     runId = state.activeRunId.orEmpty(),
                     status = state.status,
                     finalText = state.lastFinalText,
                     pendingApproval = state.pendingApproval,
                     error = state.lastError,
+                    errorKind = state.lastErrorKind,
+                )
+            }
+
+            // Approval decisions alone never start a run: with no run open (it was stopped or
+            // failed), they answer nothing.
+            if (
+                state.activeRunId == null &&
+                    pendingInbox.all { it.event is InboxEvent.ApprovalDecision }
+            ) {
+                inbox.acknowledgeUpTo(pendingInbox.last().seq)
+                currentStatus = state.status
+                return AgentRunResult(
+                    runId = "",
+                    status = state.status,
+                    finalText = state.lastFinalText,
+                    error = state.lastError,
+                    errorKind = state.lastErrorKind,
                 )
             }
 
@@ -403,8 +685,8 @@ public class AgentRunner(
                                 it.event.approvalId == awaiting.approvalId
                         }
                 if (!hasDecision) {
-                    statusSignal.value = AgentRunStatus.WaitingForApproval
-                    return@withLock AgentRunResult(
+                    currentStatus = AgentRunStatus.WaitingForApproval
+                    return AgentRunResult(
                         runId = awaiting?.runId.orEmpty(),
                         status = AgentRunStatus.WaitingForApproval,
                         pendingApproval = awaiting,
@@ -412,12 +694,18 @@ public class AgentRunner(
                 }
             }
 
+            val runSystemPrompt = systemPromptSource?.invoke() ?: TrustedText(systemPrompt)
             val runId = state.activeRunId ?: "run_${state.runCount + 1}"
             val isNewRun = state.activeRunId == null
             val runReceipts = ArrayList<PrivacyReceipt>()
             var turnsExecuted = 0
 
-            statusSignal.value = AgentRunStatus.Running
+            currentStatus = AgentRunStatus.Running
+            val streamTo: (ModelStreamEvent) -> Unit = { event ->
+                // What arrives after a Stop isn't what the person saw stop.
+                if (event is ModelStreamEvent.TextDelta && !stopRequested) synchronized(streamed) { streamed.append(event.text) }
+                onStream?.invoke(event)
+            }
             try {
                 // 1. Absorb pending inbox entries into the durable log (idempotent by ID), then ack.
                 if (pendingInbox.isNotEmpty()) {
@@ -520,8 +808,8 @@ public class AgentRunner(
                     if (state.pendingToolCalls.isNotEmpty()) {
                         val pauseResult = processPendingToolCalls(runId, state, runReceipts, turnsExecuted)
                         if (pauseResult != null) {
-                            statusSignal.value = pauseResult.status
-                            return@withLock pauseResult
+                            currentStatus = pauseResult.status
+                            return pauseResult
                         }
                         state = AgentReplay.replay(eventLog)
                         continue
@@ -542,8 +830,8 @@ public class AgentRunner(
                                 timestampMillis = clock.nowMillis(),
                             )
                         )
-                        statusSignal.value = AgentRunStatus.Completed
-                        return@withLock AgentRunResult(
+                        currentStatus = AgentRunStatus.Completed
+                        return AgentRunResult(
                             runId = runId,
                             status = AgentRunStatus.Completed,
                             finalText = lastMsg.content,
@@ -555,8 +843,8 @@ public class AgentRunner(
                     if (turnsExecuted >= maxTurnsPerRun) {
                         val msg = "Run exceeded max turns ($maxTurnsPerRun)"
                         eventLog.append(AgentEvent.RunFailed(runId, msg, clock.nowMillis()))
-                        statusSignal.value = AgentRunStatus.Failed
-                        return@withLock AgentRunResult(
+                        currentStatus = AgentRunStatus.Failed
+                        return AgentRunResult(
                             runId = runId,
                             status = AgentRunStatus.Failed,
                             error = msg,
@@ -568,12 +856,18 @@ public class AgentRunner(
                     // 2c. Build redacted ModelRequest + PrivacyReceipt and call provider.
                     val secretValues = vault.knownSecretValues()
                     val safeSystemPrompt =
-                        VaultPlaceholders.redactSecrets(systemPrompt, secretValues)
+                        VaultPlaceholders.redactSecrets(runSystemPrompt.text, secretValues)
+                    val windowStart =
+                        AgentReplay.windowStart(state.messages, contextExchanges, contextChars, state.contextStart)
+                    // Tainted when anything the model will see came from outside (RAVEN-R5C.md §3.1).
+                    val requestTainted =
+                        runSystemPrompt.untrusted ||
+                            state.messageTainted.subList(windowStart, state.messageTainted.size).any { it }
                     val modelMessages = buildList {
                         if (safeSystemPrompt.isNotBlank()) {
                             add(ModelMessage(role = ModelRole.System, content = safeSystemPrompt))
                         }
-                        addAll(state.messages)
+                        addAll(state.messages.subList(windowStart, state.messages.size))
                     }
                     val request =
                         ModelRequest(
@@ -581,6 +875,7 @@ public class AgentRunner(
                             messages = modelMessages,
                             tools = tools.definitions(scope),
                             reasoningEffort = reasoningEffort,
+                            maxTokens = maxTokens,
                         )
                     val redactedPayload =
                         VaultPlaceholders.redactSecrets(
@@ -600,13 +895,26 @@ public class AgentRunner(
                     eventLog.append(AgentEvent.PrivacyReceiptRecorded(receipt, receipt.timestampMillis))
                     runReceipts += receipt
 
-                    val response = provider.complete(request, onStream)
+                    synchronized(streamed) { streamed.clear() }
+                    streamingTainted = requestTainted
+                    val response = provider.complete(request, streamTo)
+                    // A reply that comes back after a Stop (a provider that noticed it late) is not
+                    // logged: the person never saw it. The Stop keeps what had streamed.
+                    currentCoroutineContext().ensureActive()
+                    // Logged below as the assistant message: no longer partial.
+                    synchronized(streamed) { streamed.clear() }
                     turnsExecuted++
 
                     val safeText =
                         VaultPlaceholders.redactSecrets(response.text, vault.knownSecretValues())
                     val safeReasoning =
                         VaultPlaceholders.redactSecrets(response.reasoning, vault.knownSecretValues())
+                    // Signed or encrypted blocks can't be redacted: if one holds a secret, drop them
+                    // all (the model loses its thread of reasoning, never the secret).
+                    val safeDetails =
+                        response.reasoningDetailsJson?.takeIf {
+                            VaultPlaceholders.redactSecrets(it, vault.knownSecretValues()) == it
+                        }
                     val safeCalls =
                         response.toolCalls.map { tc ->
                             tc.copy(
@@ -624,6 +932,8 @@ public class AgentRunner(
                             text = safeText,
                             reasoning = safeReasoning,
                             toolCalls = safeCalls,
+                            reasoningDetailsJson = safeDetails,
+                            tainted = requestTainted,
                             timestampMillis = clock.nowMillis(),
                         )
                     )
@@ -634,7 +944,7 @@ public class AgentRunner(
                                 callId = tc.id,
                                 toolName = tc.name,
                                 argumentsJson = tc.argumentsJson,
-                                tainted = state.tainted,
+                                tainted = requestTainted,
                                 timestampMillis = clock.nowMillis(),
                             )
                         )
@@ -649,8 +959,8 @@ public class AgentRunner(
                                 timestampMillis = clock.nowMillis(),
                             )
                         )
-                        statusSignal.value = AgentRunStatus.Completed
-                        return@withLock AgentRunResult(
+                        currentStatus = AgentRunStatus.Completed
+                        return AgentRunResult(
                             runId = runId,
                             status = AgentRunStatus.Completed,
                             finalText = safeText,
@@ -662,26 +972,45 @@ public class AgentRunner(
                 @Suppress("UNREACHABLE_CODE")
                 error("Unreachable")
             } catch (ce: CancellationException) {
-                // Leave durable log clean for exact resume on next wake-up!
-                statusSignal.value = AgentReplay.replay(eventLog).status
+                // A Stop is recorded by runPending; anything else leaves the log for exact resume.
+                if (!stopRequested) currentStatus = AgentReplay.replay(eventLog).status
                 throw ce
             } catch (e: Exception) {
+                // A provider may report a cancel (a Stop, or the process going away) as an I/O
+                // failure; it is still a cancel, recorded as one by runPending.
+                if (!currentCoroutineContext().isActive) {
+                    if (!stopRequested) currentStatus = AgentReplay.replay(eventLog).status
+                    currentCoroutineContext().ensureActive()
+                }
                 val safeErr =
                     VaultPlaceholders.redactSecrets(
                         e.message ?: e::class.simpleName ?: "Agent run failed",
                         vault.knownSecretValues(),
                     )
-                eventLog.append(AgentEvent.RunFailed(runId, safeErr, clock.nowMillis()))
-                statusSignal.value = AgentRunStatus.Failed
-                return@withLock AgentRunResult(
+                val failure = e as? ModelProviderException
+                eventLog.append(AgentEvent.RunFailed(runId, safeErr, clock.nowMillis(), failure?.kind))
+                currentStatus = AgentRunStatus.Failed
+                return AgentRunResult(
                     runId = runId,
                     status = AgentRunStatus.Failed,
                     error = safeErr,
                     receipts = runReceipts,
                     turnsExecuted = turnsExecuted,
+                    errorKind = failure?.kind,
+                    retryAfterSeconds = failure?.retryAfterSeconds,
                 )
             }
-        }
+    }
+
+    public companion object {
+        private val STOPPED = CancellationException("Stopped by the person")
+
+        /** About twenty back-and-forths with their tool calls ([AgentRunner] `contextExchanges`). */
+        public const val DEFAULT_CONTEXT_EXCHANGES: Int = 40
+
+        /** About 50k tokens of English: room for the system prompt and a reply in most models. */
+        public const val DEFAULT_CONTEXT_CHARS: Int = 200_000
+    }
 
     private suspend fun processPendingToolCalls(
         runId: String,
@@ -689,7 +1018,15 @@ public class AgentRunner(
         runReceipts: MutableList<PrivacyReceipt>,
         turnsExecuted: Int,
     ): AgentRunResult? {
-        var runTainted = state.tainted
+        // Each call carries its request's taint; an untrusted result taints the calls after it,
+        // including results recorded before a pause or a crash (the turn's results since its
+        // assistant message).
+        // Calls run in order, so every result recorded for this turn came before the open calls.
+        val turnStart = state.messages.indexOfLast { it.role == ModelRole.Assistant }
+        var runTainted =
+            (turnStart + 1 until state.messages.size).any {
+                state.messages[it].role == ModelRole.Tool && state.messageTainted[it]
+            }
         val secretValues = vault.knownSecretValues()
         for (call in state.pendingToolCalls) {
             currentCoroutineContext().ensureActive()
@@ -733,8 +1070,10 @@ public class AgentRunner(
                     tool.name in scope.alwaysAskTools ||
                     (scope.requireApprovalWhenTainted && taintedNow && tool.risk != ToolRisk.ReadOnly)
 
-            if (needsApproval) {
-                val resolution = state.resolvedApprovals[callKey]
+            // A recorded answer always counts: a denial is never run, even if this call no longer
+            // looks like it needs asking.
+            val resolution = state.resolvedApprovals[callKey]
+            if (needsApproval || resolution != null) {
                 if (resolution == null) {
                     val approvalId = "apr_${runId}_t${state.currentTurnSeq}_${call.callId}"
                     val reason =

@@ -168,7 +168,7 @@ public class OpenRouterBackend(
                     JSONObject(payload)
                 } catch (_: JSONException) {
                     return // The SSE spec says to tolerate a malformed event rather than fail the
-                           // reply.
+                    // reply.
                 }
             val error = chunk.optJSONObject("error")
             if (error != null) {

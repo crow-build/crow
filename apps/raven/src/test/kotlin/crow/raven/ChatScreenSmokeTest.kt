@@ -5,6 +5,8 @@ package crow.raven
 import android.graphics.Rect
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityNodeProvider
+import crow.agent.AgentDirectory
+import crow.agent.AgentIdentity
 import crow.inject.createGraph
 import crow.raven.backend.ChatBackends
 import crow.raven.backend.ChatError
@@ -26,12 +28,14 @@ import crow.raven.data.InMemoryApiKeyStore
 import crow.raven.data.MediaRepository
 import crow.raven.data.ThemeMode
 import crow.raven.models.ModelCatalog
+import crow.raven.ravens.Ravens
 import crow.signals.subscriberCount
 import crow.store.InMemoryStoreBackend
 import crow.store.ReactiveStore
 import crow.ui.test.HeadlessApp
 import crow.ui.test.TestProcessHost
 import crow.ui.test.headless
+import java.io.File
 import java.nio.file.Files
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
@@ -58,6 +62,7 @@ class ChatScreenSmokeTest {
                 replace<ReactiveStore>(store)
                 replace<ChatSettings>(ChatSettings(store, BackendMode.Fake))
                 replace<ChatKeys>(ChatKeys(InMemoryApiKeyStore(), InMemoryApiKeyStore()))
+                replace<Ravens>(ravens())
                 replace<ModelCatalog>(ModelCatalog(store, source, process.owner.coroutineScope))
                 replace<ImageStore>(
                     ImageStore(
@@ -104,6 +109,12 @@ class ChatScreenSmokeTest {
             }
     }
 
+    /** Ravens in a temporary folder, with the primary already made unless [onboarded] is false. */
+    private fun ravens(onboarded: Boolean = true): Ravens =
+        Ravens(AgentDirectory(Files.createTempDirectory("raven-smoke").toFile())).apply {
+            if (onboarded) createPrimary(AgentIdentity("Huginn", "🐦‍⬛", 0xFF4F46E5.toInt()), "")
+        }
+
     private fun tap(app: HeadlessApp, r: Rect) =
         app.tap(r.exactCenterX() / app.density, r.exactCenterY() / app.density)
 
@@ -120,6 +131,7 @@ class ChatScreenSmokeTest {
                 replace<ReactiveStore>(store)
                 replace<ChatSettings>(ChatSettings(store, BackendMode.Fake))
                 replace<ChatKeys>(ChatKeys(InMemoryApiKeyStore(), InMemoryApiKeyStore()))
+                replace<Ravens>(ravens())
                 replace<ChatBackends>(ChatBackends(fake, fake, fakeImages, fakeImages))
                 replace<ImageStore>(ImageStore(MediaRepository(store), mediaDir))
             }
@@ -147,10 +159,11 @@ class ChatScreenSmokeTest {
                         }
                     )
 
-                // Cold start: the middle page, an empty new chat.
-                assertNotNull(onScreen("What can I help with?"), "the app opens on the chat page")
-                assertNull(onScreen("No threads yet"), "the threads page is off screen")
-                // A fresh chat shows no title and no new-chat button: only threads and media.
+                // Cold start: the middle page, the primary raven's empty conversation.
+                assertNotNull(onScreen("Hi, I'm Huginn."), "the app opens on the primary's page")
+                assertNotNull(onScreen("What can I help with?"))
+                assertNull(onScreen("About you"), "the ravens page is off screen")
+                // A raven has one conversation: no new-chat button.
                 assertNull(onScreen("New chat"))
                 assertNotNull(onScreen("Media"))
 
@@ -180,15 +193,12 @@ class ChatScreenSmokeTest {
                 tapVisible("Thought for")
                 app.settle()
                 assertNull(onScreen(reasoningSnippet), "Tapping reasoning row again collapses it")
-                assertNotNull(onScreen("New chat"), "a chat with messages offers a new one")
+                assertNull(onScreen("New chat"), "a raven's conversation never starts over")
                 assertNotNull(
                     visibleBounds(app) { label, info ->
-                        info.isClickable &&
-                            label != null &&
-                            "Threads" in label &&
-                            "Hello Crow" in label
+                        info.isClickable && label != null && "Ravens" in label && "Huginn" in label
                     },
-                    "threads and the chat's title share one pill",
+                    "the ravens button and the raven's name share one pill",
                 )
 
                 // Copy on the reply turns into a check.
@@ -207,15 +217,17 @@ class ChatScreenSmokeTest {
                 app.settle()
                 assertNull(onScreen("Copy"), "tapping user bubble again hides its Copy action")
 
-                // Threads page: the saved chat is listed; back returns to the chat.
-                tapVisible("Threads")
+                // Ravens page: the primary with its last message; back returns to the chat.
+                tapVisible("Ravens")
                 app.settle()
                 assertNotNull(
-                    onScreen("New thread"),
-                    "threads page (with its new-thread button) is on screen",
+                    onScreen("New raven"),
+                    "the ravens page (with its button) is on screen",
                 )
+                assertNotNull(onScreen("Primary"))
+                assertNotNull(onScreen("About you"))
                 assertNull(onScreen("Thought for"), "the chat page is off screen")
-                assertTrue(app.back(), "back from the threads page is handled")
+                assertTrue(app.back(), "back from the ravens page is handled")
                 app.settle()
                 assertNotNull(onScreen("Hello from Raven"), "back returns to the chat page")
 
@@ -227,16 +239,13 @@ class ChatScreenSmokeTest {
                 app.settle()
                 assertNotNull(onScreen("Hello from Raven"))
 
-                // A rightward swipe on the chat belongs to the pager (threads), not to the route
+                // A rightward swipe on the chat belongs to the pager (ravens), not to the route
                 // gesture.
                 app.drag(40f, 500f, 380f, 500f)
                 app.settle()
-                assertNotNull(
-                    onScreen("New thread"),
-                    "swiping right on the chat shows the threads page",
-                )
+                assertNotNull(onScreen("New raven"), "swiping right on the chat shows the ravens")
 
-                // Settings sits over the pager: open it from the threads page, toggle Light, come
+                // Settings sits over the pager: open it from the ravens page, toggle Light, come
                 // back.
                 tapVisible("Settings")
                 app.settle()
@@ -287,10 +296,7 @@ class ChatScreenSmokeTest {
                     onScreen("OPENROUTER API KEY"),
                     "a drag from mid-screen dismisses Settings",
                 )
-                assertNotNull(
-                    onScreen("Hello Crow"),
-                    "back from Settings shows the threads page again",
-                )
+                assertNotNull(onScreen("New raven"), "back from Settings shows the ravens again")
             }
 
         assertEquals(0, subscriberCount(state.messages), "No leaked messages subscribers")
@@ -299,6 +305,185 @@ class ChatScreenSmokeTest {
         graph.close()
         process.close()
         mediaDir.deleteRecursively()
+    }
+
+    @Test
+    fun onboardingMakesThePrimaryAndEachRavenKeepsItsOwnConversation() {
+        val store = ReactiveStore(InMemoryStoreBackend())
+        val fake = FakeBackend(synchronous = true)
+        val fakeImages = FakeImageBackend(synchronous = true)
+        val mediaDir = Files.createTempDirectory("raven-onboarding").toFile()
+        val ravens = ravens(onboarded = false)
+        val process = TestProcessHost()
+        val graph =
+            createGraph<RavenGraph>(process) {
+                replace<ReactiveStore>(store)
+                replace<ChatSettings>(ChatSettings(store, BackendMode.Fake))
+                replace<ChatKeys>(ChatKeys(InMemoryApiKeyStore(), InMemoryApiKeyStore()))
+                replace<ChatBackends>(ChatBackends(fake, fake, fakeImages, fakeImages))
+                replace<ImageStore>(ImageStore(MediaRepository(store), mediaDir))
+                replace<Ravens>(ravens)
+            }
+        try {
+            headless(widthDp = 411, heightDp = 891, density = 1f, processHost = process) {
+                    RavenRoot(graph)
+                }
+                .use { app ->
+                    app.settle()
+                    fun onScreen(text: String): Rect? =
+                        visibleBounds(app) { label, _ -> label != null && text in label }
+                    fun tapVisible(text: String) =
+                        tap(app, checkNotNull(onScreen(text)) { "\"$text\" isn't on screen" })
+                    fun scrollTo(text: String) {
+                        repeat(8) {
+                            val r = onScreen(text)
+                            if (r != null && r.bottom / app.density <= 891f) return
+                            app.drag(200f, 700f, 200f, 300f)
+                            app.settle()
+                        }
+                        val seen = StringBuilder()
+                        visibleBounds(app) { label, info ->
+                            val r = Rect().also { info.getBoundsInScreen(it) }
+                            seen.append("$label ${r.toShortString()} scroll=${info.isScrollable}\n")
+                            false
+                        }
+                        error("couldn't scroll \"$text\" into view:\n$seen")
+                    }
+
+                    // First launch: onboarding, and nothing else.
+                    assertNotNull(onScreen("Meet your raven"))
+                    assertNull(onScreen("Media"))
+                    scrollTo("Start")
+                    tapVisible("Start")
+                    app.settle()
+                    assertEquals("raven", ravens.primary()?.id)
+                    assertNotNull(onScreen("Hi, I'm Raven."), "onboarding opens the primary")
+                    graph.conversation.send("Hello")
+                    app.settle()
+                    assertEquals("raven:raven", graph.conversation.activeConversationId.peek())
+
+                    // A new raven from the ravens page opens its own, empty conversation.
+                    tapVisible("Ravens")
+                    app.settle()
+                    tapVisible("New raven")
+                    app.settle()
+                    tap(app, checkNotNull(visibleBounds(app) { _, info -> info.isEditable }))
+                    app.settle()
+                    app.type("Shopper")
+                    app.settle()
+                    scrollTo("Create raven")
+                    tapVisible("Create raven")
+                    app.settle()
+                    assertNotNull(
+                        onScreen("Hi, I'm Shopper."),
+                        "a new raven opens its conversation",
+                    )
+                    assertEquals("raven:shopper", graph.conversation.activeConversationId.peek())
+                    assertTrue(graph.conversation.messages.peek().isEmpty())
+
+                    // Deleting the open raven takes its conversation and shows the primary's.
+                    tapVisible("Ravens")
+                    app.settle()
+                    tapVisible("Edit Shopper")
+                    app.settle()
+                    scrollTo("Delete raven")
+                    tapVisible("Delete raven")
+                    app.settle()
+                    assertNotNull(onScreen("Delete Shopper?"))
+                    tap(
+                        app,
+                        checkNotNull(
+                            visibleBounds(app) { label, info ->
+                                info.isClickable && label == "Delete"
+                            }
+                        ) {
+                            "no Delete in the dialog"
+                        },
+                    )
+                    app.settle()
+                    assertNull(ravens.byId("shopper"))
+                    assertNull(
+                        graph.conversation.conversations.peek().firstOrNull {
+                            it.id == "raven:shopper"
+                        }
+                    )
+                    assertEquals("raven:raven", graph.conversation.activeConversationId.peek())
+                    assertEquals("Hello", graph.conversation.messages.peek().first().text.peek())
+                }
+        } finally {
+            graph.close()
+            process.close()
+            mediaDir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun aRavensStepsShowAndItAsksBeforeWritingAfterOutsideText() {
+        val store = ReactiveStore(InMemoryStoreBackend())
+        val fake = FakeBackend(synchronous = true)
+        val fakeImages = FakeImageBackend(synchronous = true)
+        val mediaDir = Files.createTempDirectory("raven-steps").toFile()
+        val ravens = ravens()
+        val home = ravens.directory.home(checkNotNull(ravens.primary()).id)
+        val process = TestProcessHost()
+        val graph =
+            createGraph<RavenGraph>(process) {
+                replace<ReactiveStore>(store)
+                replace<ChatSettings>(ChatSettings(store, BackendMode.Fake))
+                replace<ChatKeys>(ChatKeys(InMemoryApiKeyStore(), InMemoryApiKeyStore()))
+                replace<ChatBackends>(ChatBackends(fake, fake, fakeImages, fakeImages))
+                replace<ImageStore>(ImageStore(MediaRepository(store), mediaDir))
+                replace<Ravens>(ravens)
+            }
+        try {
+            headless(widthDp = 411, heightDp = 891, density = 1f, processHost = process) {
+                    RavenRoot(graph)
+                }
+                .use { app ->
+                    app.settle()
+                    fun onScreen(text: String): Rect? =
+                        visibleBounds(app) { label, _ -> label != null && text in label }
+                    // The run reads and writes files on the IO dispatcher.
+                    fun waitFor(text: String): Rect {
+                        val deadline = System.currentTimeMillis() + 10_000
+                        while (true) {
+                            // Frames, not settle: a running step shimmers until it's done.
+                            app.frames(4)
+                            onScreen(text)?.let { return it }
+                            check(System.currentTimeMillis() < deadline) { "\"$text\" never showed" }
+                            Thread.sleep(5)
+                        }
+                    }
+
+                    graph.conversation.send("trigger:remember Ada likes tea")
+                    waitFor("Save memory/notes.md")
+                    waitFor("Done.")
+                    assertEquals("Ada likes tea", File(home.workspace, "memory/notes.md").readText())
+
+                    // Its memory index changed outside the app: the next write asks first.
+                    File(home.workspace, "memory/INDEX.md").writeText("- notes.md: from somewhere")
+                    graph.conversation.send("trigger:remember Ada likes green tea")
+                    waitFor("Save memory/notes.md?")
+                    assertNotNull(onScreen("Ada likes green tea"), "the card shows what it would save")
+                    assertNotNull(onScreen("haven't reviewed"), "and why it asks")
+                    assertNull(onScreen("Thinking"), "it's waiting on the person, not thinking")
+                    assertTrue(graph.conversation.isStreaming.peek())
+                    tap(app, checkNotNull(visibleBounds(app) { label, info -> info.isClickable && label == "Allow" }))
+                    val deadline = System.currentTimeMillis() + 10_000
+                    while (graph.conversation.isStreaming.peek()) {
+                        check(System.currentTimeMillis() < deadline) { "the reply never finished" }
+                        app.frames(4)
+                        Thread.sleep(5)
+                    }
+                    app.settle()
+                    assertNull(onScreen("Save memory/notes.md?"))
+                    assertEquals("Ada likes green tea", File(home.workspace, "memory/notes.md").readText())
+                }
+        } finally {
+            graph.close()
+            process.close()
+            mediaDir.deleteRecursively()
+        }
     }
 
     @Test
@@ -324,6 +509,7 @@ class ChatScreenSmokeTest {
                 replace<ReactiveStore>(store)
                 replace<ChatSettings>(ChatSettings(store, BackendMode.Fake))
                 replace<ChatKeys>(ChatKeys(InMemoryApiKeyStore(), InMemoryApiKeyStore()))
+                replace<Ravens>(ravens())
                 replace<ChatBackends>(ChatBackends(fake, fake, stubImages, stubImages))
                 replace<ImageStore>(ImageStore(MediaRepository(store), mediaDir))
             }
@@ -382,10 +568,12 @@ class ChatScreenSmokeTest {
                         graph.conversation.isUserMessageSeen(failedUserMsg.id),
                         "Network-failed turn must not mark the user message Seen",
                     )
-                    // Error turn shows exactly one Retry button (inside InlineMessageNotice, not duplicated in footer).
-                    val retryCount = countVisible(app) { label, info ->
-                        info.isClickable && label != null && "Retry" in label
-                    }
+                    // Error turn shows exactly one Retry button (inside InlineMessageNotice, not
+                    // duplicated in footer).
+                    val retryCount =
+                        countVisible(app) { label, info ->
+                            info.isClickable && label != null && "Retry" in label
+                        }
                     assertEquals(1, retryCount, "Error turn must not duplicate Retry button")
                 }
         } finally {

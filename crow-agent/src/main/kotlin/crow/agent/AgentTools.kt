@@ -2,6 +2,24 @@ package crow.agent
 
 import crow.schema.ParseResult
 import crow.schema.Schema
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+
+/**
+ * A mistake in the model's own tool arguments (no such file, text not found, a bad pattern), shown
+ * to the model as a tool error it can fix. Its message must quote only those arguments, so it's
+ * returned [Provenance.Trusted]; a message from any other exception is [Provenance.Untrusted],
+ * since it might quote outside data.
+ */
+public class ToolArgumentException(message: String) : IllegalArgumentException(message)
+
+/**
+ * Throws [ToolArgumentException] with [message] unless [value] holds: `require` for a tool's
+ * argument checks.
+ */
+public inline fun requireArgument(value: Boolean, message: () -> String) {
+    if (!value) throw ToolArgumentException(message())
+}
 
 /** Risk classification governing approval gating under [AgentScope] (`RAVEN.md` §§4–5). */
 public enum class ToolRisk {
@@ -140,6 +158,8 @@ public class AgentToolRegistry(initial: Collection<AgentTool<*>> = emptyList()) 
                 } catch (ce: kotlinx.coroutines.CancellationException) {
                     throw ce
                 } catch (e: Exception) {
+                    // A tool interrupted by a Stop may throw an I/O error: it didn't finish.
+                    currentCoroutineContext().ensureActive()
                     val safeMsg =
                         VaultPlaceholders.redactSecrets(
                             e.message ?: e::class.simpleName ?: "Tool execution failed",
@@ -148,7 +168,10 @@ public class AgentToolRegistry(initial: Collection<AgentTool<*>> = emptyList()) 
                     ToolExecutionResult(
                         output = "Tool '${tool.name}' failed: $safeMsg",
                         isError = true,
-                        provenance = Provenance.Trusted,
+                        // Only the tool's own argument errors are known to quote nothing from
+                        // outside; any other message might (an HTTP body, a parser's excerpt).
+                        provenance =
+                            if (e is ToolArgumentException) Provenance.Trusted else Provenance.Untrusted,
                     )
                 }
             }

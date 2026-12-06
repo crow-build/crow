@@ -5,6 +5,7 @@ import crow.raven.data.ChatMessage
 import crow.raven.data.MediaItem
 import crow.raven.data.MessageRole
 import crow.raven.data.MessageStatus
+import crow.raven.data.ReplyStep
 import crow.signals.Signal
 import crow.signals.signal
 
@@ -23,6 +24,7 @@ public class LiveMessage(
     initialErrorMessage: String? = null,
     initialErrorKind: ChatErrorKind? = null,
     initialImagePrompt: String? = null,
+    initialSteps: List<ReplyStep> = emptyList(),
 ) {
     public val text: Signal<String> = signal(initialText)
     public val thinking: Signal<String> = signal(initialThinking)
@@ -42,6 +44,15 @@ public class LiveMessage(
      * While an image waits in fal's queue: its place (0 = next), or `null` once it's generating.
      */
     public val imageQueuePosition: Signal<Int?> = signal(null)
+
+    /** What the raven did while replying ([ReplyStep]). */
+    public val steps: Signal<List<ReplyStep>> = signal(initialSteps)
+
+    /**
+     * The approval this reply waits for, or `null`. Not stored: leaving the conversation stops the
+     * reply, and a stopped reply asks nothing.
+     */
+    public val approval: Signal<ReplyApproval?> = signal(null)
 
     /** Marks this reply failed with [kind] and a [message] the user can act on. */
     internal fun fail(
@@ -66,6 +77,7 @@ public class LiveMessage(
             errorKind = errorKind.peek(),
             createdAtMs = createdAtMs,
             imagePrompt = imagePrompt.peek(),
+            steps = steps.peek(),
         )
 
     public companion object {
@@ -81,6 +93,21 @@ public class LiveMessage(
                 initialErrorMessage = msg.errorMessage,
                 initialErrorKind = msg.errorKind,
                 initialImagePrompt = msg.imagePrompt,
+                initialSteps = msg.steps,
             )
     }
 }
+
+/**
+ * A raven asking before it acts: [title] says what ("Save memory/tea.md?"), [summary] shows it (the
+ * text it would save), [reason] says why it asks and how to stop it asking, [untrusted] marks a
+ * request made after reading something from outside, and [canStartFresh] whether starting fresh
+ * would stop it asking (it read outside text in this conversation, not in its files).
+ */
+public data class ReplyApproval(
+    public val title: String,
+    public val summary: String,
+    public val reason: String,
+    public val untrusted: Boolean,
+    public val canStartFresh: Boolean = false,
+)
