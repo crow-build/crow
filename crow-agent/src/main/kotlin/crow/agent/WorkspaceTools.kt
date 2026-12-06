@@ -157,6 +157,8 @@ public class WorkspaceTools(
             "Writes a text file in your workspace, replacing it if it exists (folders are made as " +
                 "needed). Keep memory notes in memory/ and list each in memory/INDEX.md."
         override val risk = ToolRisk.SideEffect
+        // Full atomic overwrite with identical bytes and provenance is safe to repeat after a crash.
+        override val replayPolicy = ToolReplayPolicy.AtLeastOnce
         override val parameters: Schema<WriteArgs> = Schemas.objectOf {
             field("path", WriteArgs::path, Schemas.string().nonBlank())
             field("content", WriteArgs::content, Schemas.string())

@@ -116,6 +116,10 @@ public data class AgentReplayState(
     val messageTainted: List<Boolean> = List(messages.size) { false },
     /** Index in [messages] of the first message after the last [AgentEvent.ContextCleared]. */
     val contextStart: Int = 0,
+    /** Set of turn-scoped tool call keys (`"<turnSeq>:<callId>"`) that started executing. */
+    val startedToolCallIds: Set<String> = emptySet(),
+    /** Number of [AgentEvent.RunResumed] attempts recorded for the currently active run. */
+    val resumeAttempts: Int = 0,
 ) {
     /** Returns the turn-scoped key identifying [callId] within [currentTurnSeq]. */
     public fun turnCallKey(callId: String): String = "$currentTurnSeq:$callId"
@@ -189,6 +193,7 @@ public object AgentReplay {
         val receipts = ArrayList<PrivacyReceipt>()
         val absorbedIds = LinkedHashSet<String>()
         val requestedCalls = LinkedHashMap<String, AgentEvent.ToolCallRequested>()
+        val startedCallKeys = LinkedHashSet<String>()
         val completedCallKeys = LinkedHashSet<String>()
         val pendingApprovals = LinkedHashMap<String, PendingApproval>()
         val approvalTurnSeq = LinkedHashMap<String, Long>()
@@ -203,6 +208,7 @@ public object AgentReplay {
         var lastError: String? = null
         var lastErrorKind: ModelErrorKind? = null
         var runCount = 0
+        var resumeAttempts = 0
 
         fun add(message: ModelMessage, tainted: Boolean) {
             messages += message
@@ -243,6 +249,12 @@ public object AgentReplay {
                     activeRunId = e.runId
                     status = AgentRunStatus.Running
                     runCount++
+                    resumeAttempts = 0
+                }
+                is AgentEvent.RunResumed -> {
+                    if (e.runId == activeRunId) {
+                        resumeAttempts++
+                    }
                 }
                 is AgentEvent.UserMessage -> {
                     absorbedIds += e.id
@@ -294,6 +306,9 @@ public object AgentReplay {
                         requestedCalls[key] = e
                     }
                 }
+                is AgentEvent.ToolCallStarted -> {
+                    startedCallKeys += "$currentTurnSeq:${e.callId}"
+                }
                 is AgentEvent.ApprovalRequested -> {
                     approvalTurnSeq[e.approvalId] = currentTurnSeq
                     if (e.approvalId !in resolvedApprovalIds) {
@@ -314,6 +329,11 @@ public object AgentReplay {
                     pendingApprovals.remove(e.approvalId)
                     val turnSeq = approvalTurnSeq[e.approvalId] ?: currentTurnSeq
                     resolvedByCallKey["$turnSeq:${e.callId}"] = e
+                    // Once the decision is recorded, the paused run is live again; if the process
+                    // dies before the tool runs, replay must see Running rather than a headless pause.
+                    if (activeRunId != null && status == AgentRunStatus.WaitingForApproval && pendingApprovals.isEmpty()) {
+                        status = AgentRunStatus.Running
+                    }
                 }
                 is AgentEvent.ToolResult -> {
                     val key = "$currentTurnSeq:${e.callId}"
@@ -342,6 +362,7 @@ public object AgentReplay {
                     activeRunId = null
                     status = AgentRunStatus.Completed
                     lastFinalText = e.finalText
+                    resumeAttempts = 0
                     requestedCalls.clear()
                     pendingApprovals.clear()
                     flushDeferredIfReady()
@@ -349,6 +370,7 @@ public object AgentReplay {
                 is AgentEvent.RunStopped -> {
                     activeRunId = null
                     status = AgentRunStatus.Stopped
+                    resumeAttempts = 0
                     answerCutOffCalls(STOPPED_TOOL_RESULT)
                     if (e.partialText.isNotBlank()) {
                         add(ModelMessage(role = ModelRole.Assistant, content = e.partialText), e.tainted)
@@ -359,6 +381,7 @@ public object AgentReplay {
                     status = AgentRunStatus.Failed
                     lastError = e.message
                     lastErrorKind = e.kind
+                    resumeAttempts = 0
                     // A dead run's unfinished calls never run, and later runs never resurrect them.
                     answerCutOffCalls(FAILED_TOOL_RESULT)
                 }
@@ -395,6 +418,8 @@ public object AgentReplay {
             currentTurnSeq = currentTurnSeq,
             messageTainted = messageTainted,
             contextStart = contextStart,
+            startedToolCallIds = startedCallKeys,
+            resumeAttempts = resumeAttempts,
         )
     }
 }

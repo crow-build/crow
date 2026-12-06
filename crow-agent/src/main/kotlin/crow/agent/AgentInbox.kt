@@ -41,12 +41,18 @@ public sealed interface InboxEvent {
         override val createdAtMillis: Long,
     ) : InboxEvent
 
-    /** Scheduled timer or follow-up reminder firing. */
+    /**
+     * Scheduled timer or follow-up reminder firing.
+     *
+     * Defaults to [Provenance.Trusted]; a timer created while tainted carries [Provenance.Untrusted]
+     * so it cannot launder untrusted instructions into a clean future run (`RAVEN-R6.md` §4).
+     */
     public data class TimerFired(
         val timerId: String,
         val label: String,
         val payload: String? = null,
         override val createdAtMillis: Long,
+        val provenance: Provenance = Provenance.Trusted,
     ) : InboxEvent
 
     /** External event (notification, webhook, other raven message), untrusted by default. */
@@ -273,7 +279,7 @@ public class FileAgentInbox(
         }
     }
 
-    private companion object {
+    internal companion object {
         private val MAGIC = byteArrayOf('C'.code.toByte(), 'I'.code.toByte(), 'N'.code.toByte(), 'B'.code.toByte())
         private const val FORMAT_VERSION = 1
         private const val HEADER_SIZE = 8
@@ -304,6 +310,7 @@ public class FileAgentInbox(
                         "timerId" to str(event.timerId),
                         "label" to str(event.label),
                         "payload" to strOrNull(event.payload),
+                        "provenance" to str(event.provenance.name),
                         "ts" to num(event.createdAtMillis),
                     )
                 is InboxEvent.ExternalEvent ->
@@ -341,6 +348,8 @@ public class FileAgentInbox(
                         label = o.reqString("label"),
                         payload = o.optString("payload"),
                         createdAtMillis = ts,
+                        // Entries written before R6a omit provenance and were always trusted.
+                        provenance = o.optString("provenance")?.let(Provenance::valueOf) ?: Provenance.Trusted,
                     )
                 "external_event" ->
                     InboxEvent.ExternalEvent(
