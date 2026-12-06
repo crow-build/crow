@@ -1069,7 +1069,6 @@ public final class crow/agent/ToolArgumentException : java/lang/IllegalArgumentE
 
 public final class crow/agent/ToolCallContext {
 	public fun <init> (Ljava/lang/String;Ljava/lang/String;ZLcrow/agent/SecretVault;Lcrow/agent/AgentClock;Ljava/lang/String;)V
-	public synthetic fun <init> (Ljava/lang/String;Ljava/lang/String;ZLcrow/agent/SecretVault;Lcrow/agent/AgentClock;Ljava/lang/String;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public final fun component1 ()Ljava/lang/String;
 	public final fun component2 ()Ljava/lang/String;
 	public final fun component3 ()Z

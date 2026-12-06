@@ -34,6 +34,7 @@ class AgentFilesTest {
             tainted = false,
             vault = EmptySecretVault,
             clock = SystemAgentClock,
+            idempotencyKey = "run_1:0:call_1",
         )
 
     private fun WorkspaceTools.call(name: String, json: String): ToolExecutionResult = runBlocking {
@@ -343,7 +344,15 @@ class AgentFilesTest {
 
     @Test
     fun aToolErrorIsUntrustedUnlessItsAboutTheModelsOwnArguments() = kotlinx.coroutines.runBlocking {
-        val context = ToolCallContext(runId = "r", callId = "c", tainted = false, vault = EmptySecretVault, clock = TestAgentClock())
+        val context =
+            ToolCallContext(
+                runId = "r",
+                callId = "c",
+                tainted = false,
+                vault = EmptySecretVault,
+                clock = TestAgentClock(),
+                idempotencyKey = "r:0:c",
+            )
         fun run(error: Exception) = kotlinx.coroutines.runBlocking {
             val tool = failingTool(error)
             AgentToolRegistry(listOf(tool)).validateAndExecute(tool, "{}", context)

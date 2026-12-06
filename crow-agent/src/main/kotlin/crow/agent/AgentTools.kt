@@ -67,7 +67,7 @@ public data class ToolCallContext(
      * Stable key identifying this tool call across crash and resume (`"$runId:$turnSeq:$callId"`),
      * suitable for keyed idempotency and artifact recovery (`RAVEN-R6.md` §2).
      */
-    val idempotencyKey: String = "$runId:0:$callId",
+    val idempotencyKey: String,
 )
 
 /**
@@ -201,33 +201,14 @@ public class AgentToolRegistry(initial: Collection<AgentTool<*>> = emptyList()) 
         args: A,
         context: ToolCallContext,
     ): ToolExecutionResult =
-        try {
-            val result = tool.execute(args, context)
-            val scrubbed =
-                VaultPlaceholders.redactSecrets(
-                    result.output,
-                    context.vault.knownSecretValues(),
-                )
-            result.copy(output = scrubbed)
-        } catch (ce: kotlinx.coroutines.CancellationException) {
-            throw ce
-        } catch (e: Exception) {
-            // A tool interrupted by a Stop may throw an I/O error: it didn't finish.
-            currentCoroutineContext().ensureActive()
-            val safeMsg =
-                VaultPlaceholders.redactSecrets(
-                    e.message ?: e::class.simpleName ?: "Tool execution failed",
-                    context.vault.knownSecretValues(),
-                )
-            ToolExecutionResult(
-                output = "Tool '${tool.name}' failed: $safeMsg",
-                isError = true,
-                // Only the tool's own argument errors are known to quote nothing from
-                // outside; any other message might (an HTTP body, a parser's excerpt).
-                provenance =
-                    if (e is ToolArgumentException) Provenance.Trusted else Provenance.Untrusted,
-            )
-        }
+        runGuarded(
+            toolName = tool.name,
+            context = context,
+            failureLabel = "failed",
+            defaultError = "Tool execution failed",
+        ) {
+            tool.execute(args, context)
+        } ?: error("Tool '${tool.name}' returned null")
 
     /**
      * Runs [AgentTool.recoverAfterInterrupt] with already-validated [args], scrubbing secrets and
@@ -238,8 +219,24 @@ public class AgentToolRegistry(initial: Collection<AgentTool<*>> = emptyList()) 
         args: A,
         context: ToolCallContext,
     ): ToolExecutionResult? =
+        runGuarded(
+            toolName = tool.name,
+            context = context,
+            failureLabel = "recovery failed",
+            defaultError = "Tool recovery failed",
+        ) {
+            tool.recoverAfterInterrupt(args, context)
+        }
+
+    private suspend fun runGuarded(
+        toolName: String,
+        context: ToolCallContext,
+        failureLabel: String,
+        defaultError: String,
+        block: suspend () -> ToolExecutionResult?,
+    ): ToolExecutionResult? =
         try {
-            tool.recoverAfterInterrupt(args, context)?.let { result ->
+            block()?.let { result ->
                 val scrubbed =
                     VaultPlaceholders.redactSecrets(
                         result.output,
@@ -250,15 +247,18 @@ public class AgentToolRegistry(initial: Collection<AgentTool<*>> = emptyList()) 
         } catch (ce: kotlinx.coroutines.CancellationException) {
             throw ce
         } catch (e: Exception) {
+            // A tool interrupted by a Stop may throw an I/O error: it didn't finish.
             currentCoroutineContext().ensureActive()
             val safeMsg =
                 VaultPlaceholders.redactSecrets(
-                    e.message ?: e::class.simpleName ?: "Tool recovery failed",
+                    e.message ?: e::class.simpleName ?: defaultError,
                     context.vault.knownSecretValues(),
                 )
             ToolExecutionResult(
-                output = "Tool '${tool.name}' recovery failed: $safeMsg",
+                output = "Tool '$toolName' $failureLabel: $safeMsg",
                 isError = true,
+                // Only the tool's own argument errors are known to quote nothing from
+                // outside; any other message might (an HTTP body, a parser's excerpt).
                 provenance =
                     if (e is ToolArgumentException) Provenance.Trusted else Provenance.Untrusted,
             )

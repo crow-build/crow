@@ -618,20 +618,39 @@ public class AgentRunner(
         runMutex.withLock {
             try {
                 val runOpen = AgentReplay.replay(eventLog).activeRunId != null
+                var completedResult: AgentRunResult? = null
                 // A Stop cancels this scope, never the caller's coroutine.
-                val result = coroutineScope {
-                    synchronized(stopGate) {
-                        activeJob = coroutineContext[Job]
-                        // A Stop that came while this call waited for the lock applies to the run
-                        // it would resume. With none open, it came after the last run ended.
-                        if (stopRequested) {
-                            if (runOpen) coroutineContext.cancel(STOPPED) else stopRequested = false
+                val result =
+                    try {
+                        coroutineScope {
+                            synchronized(stopGate) {
+                                activeJob = coroutineContext[Job]
+                                // A Stop that came while this call waited for the lock applies to the run
+                                // it would resume. With none open, it came after the last run ended.
+                                if (stopRequested) {
+                                    if (runOpen) coroutineContext.cancel(STOPPED) else stopRequested = false
+                                }
+                            }
+                            // Stopped or cancelled before it began: the run takes nothing from the inbox.
+                            ensureActive()
+                            runLocked(onStream).also {
+                                if (it.status == AgentRunStatus.Completed) completedResult = it
+                            }
+                        }
+                    } catch (ce: CancellationException) {
+                        val done = completedResult
+                        if (done != null && stopRequested) {
+                            // Stop arrived after the final answer was already logged and finished.
+                            synchronized(stopGate) {
+                                activeJob = null
+                                stopRequested = false
+                            }
+                            currentCoroutineContext().ensureActive()
+                            done
+                        } else {
+                            throw ce
                         }
                     }
-                    // Stopped or cancelled before it began: the run takes nothing from the inbox.
-                    ensureActive()
-                    runLocked(onStream)
-                }
                 // A Stop that landed after the scope ended still ends a run left paused. It's read
                 // and cleared with the job under the gate: a later Stop finds no job and the lock
                 // held, so it stays requested for the next wake-up, which applies it to a run still
@@ -733,10 +752,11 @@ public class AgentRunner(
             if (state.status == AgentRunStatus.Running) {
                 val activeId = checkNotNull(state.activeRunId)
                 if (state.resumeAttempts >= maxResumes) {
+                    val errorMessage = resumeCapError(maxResumes)
                     eventLog.append(
                         AgentEvent.RunFailed(
                             runId = activeId,
-                            message = RESUME_CAP_ERROR,
+                            message = errorMessage,
                             timestampMillis = clock.nowMillis(),
                         )
                     )
@@ -744,7 +764,7 @@ public class AgentRunner(
                     return AgentRunResult(
                         runId = activeId,
                         status = AgentRunStatus.Failed,
-                        error = RESUME_CAP_ERROR,
+                        error = errorMessage,
                     )
                 }
             }
@@ -800,10 +820,9 @@ public class AgentRunner(
 
                 // 2. Main durable turn + tool loop.
                 while (true) {
-                    currentCoroutineContext().ensureActive()
-
                     // 2a. Execute any pending tool calls recorded in the log before calling the model.
                     if (state.pendingToolCalls.isNotEmpty()) {
+                        currentCoroutineContext().ensureActive()
                         val pauseResult = processPendingToolCalls(runId, state, runReceipts, turnsExecuted)
                         if (pauseResult != null) {
                             currentStatus = pauseResult.status
@@ -815,23 +834,27 @@ public class AgentRunner(
 
                     // 2b. Safe point (no pending tool calls): absorb mid-run steering messages and
                     //     timers before deciding whether the run has finished (RAVEN-R6.md §2).
-                    val midRunInbox = inbox.pending()
-                    if (midRunInbox.isNotEmpty()) {
-                        if (
-                            absorbInboxEntries(
-                                entries = midRunInbox,
-                                state = state,
-                                matchApprovals = false,
-                                includeExternalEvents = false,
-                            )
-                        ) {
-                            state = AgentReplay.replay(eventLog)
+                    //     Never drain after a Stop: post-stop messages wait for the next run.
+                    if (currentCoroutineContext().isActive) {
+                        val midRunInbox = inbox.pending()
+                        if (currentCoroutineContext().isActive && midRunInbox.isNotEmpty()) {
+                            if (
+                                absorbInboxEntries(
+                                    entries = midRunInbox,
+                                    state = state,
+                                    matchApprovals = false,
+                                    includeExternalEvents = false,
+                                )
+                            ) {
+                                state = AgentReplay.replay(eventLog)
+                            }
                         }
                     }
 
-                    // 2c. Check if the last message is a terminal assistant reply with no tool calls
-                    //     (either freshly completed with no steering waiting, or resumed right after
-                    //     AssistantMessage before RunFinished).
+                    // 2c. Once the last message is a terminal assistant reply and the safe-point
+                    //     drain appended nothing, finish Completed without a cancellation check:
+                    //     the answer is already logged and shown, so a late Stop must not turn it
+                    //     into RunStopped.
                     val lastMsg = state.messages.lastOrNull()
                     if (
                         lastMsg != null &&
@@ -854,6 +877,8 @@ public class AgentRunner(
                             turnsExecuted = turnsExecuted,
                         )
                     }
+
+                    currentCoroutineContext().ensureActive()
 
                     if (turnsExecuted >= maxTurnsPerRun) {
                         val msg = "Run exceeded max turns ($maxTurnsPerRun)"
@@ -1003,8 +1028,8 @@ public class AgentRunner(
     public companion object {
         private val STOPPED = CancellationException("Stopped by the person")
 
-        private const val RESUME_CAP_ERROR =
-            "This run crashed repeatedly and was stopped. Tap Retry to try again."
+        private fun resumeCapError(maxResumes: Int): String =
+            "This run was interrupted $maxResumes times in a row and was stopped."
 
         /** About twenty back-and-forths with their tool calls ([AgentRunner] `contextExchanges`). */
         public const val DEFAULT_CONTEXT_EXCHANGES: Int = 40
