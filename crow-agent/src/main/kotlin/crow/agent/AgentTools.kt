@@ -33,7 +33,25 @@ public enum class ToolRisk {
     Destructive,
 }
 
-/** Context passed into [AgentTool.execute]. */
+/**
+ * Crash-recovery replay policy for an [AgentTool] (`RAVEN-R6.md` §2).
+ *
+ * Governs what [AgentRunner] does on resume when [AgentEvent.ToolCallStarted] was recorded for a
+ * call without a matching [AgentEvent.ToolResult].
+ */
+public enum class ToolReplayPolicy {
+    /** Safe to execute again after an interrupted attempt (pure reads or idempotent mutations). */
+    AtLeastOnce,
+
+    /**
+     * Must never execute twice automatically (non-idempotent edits, paid calls, external effects).
+     * On resume, [AgentRunner] calls [AgentTool.recoverAfterInterrupt] first and otherwise records
+     * an interrupted error so the model inspects state before retrying.
+     */
+    AtMostOnce,
+}
+
+/** Context passed into [AgentTool.execute] and [AgentTool.recoverAfterInterrupt]. */
 public data class ToolCallContext(
     /** Current durable run identifier. */
     val runId: String,
@@ -45,6 +63,11 @@ public data class ToolCallContext(
     val vault: SecretVault,
     /** Clock used for timestamps inside tool execution. */
     val clock: AgentClock,
+    /**
+     * Stable key identifying this tool call across crash and resume (`"$runId:$turnSeq:$callId"`),
+     * suitable for keyed idempotency and artifact recovery (`RAVEN-R6.md` §2).
+     */
+    val idempotencyKey: String,
 )
 
 /**
@@ -90,6 +113,29 @@ public interface AgentTool<A> {
     public val approvalReason: String?
         get() = null
 
+    /**
+     * Crash-recovery policy when a process dies after this tool started executing (`RAVEN-R6.md`
+     * §2). Defaults to [ToolReplayPolicy.AtLeastOnce] for [ToolRisk.ReadOnly] tools and
+     * [ToolReplayPolicy.AtMostOnce] for [ToolRisk.SideEffect] and [ToolRisk.Destructive] tools.
+     */
+    public val replayPolicy: ToolReplayPolicy
+        get() =
+            if (risk == ToolRisk.ReadOnly) ToolReplayPolicy.AtLeastOnce
+            else ToolReplayPolicy.AtMostOnce
+
+    /**
+     * Optional recovery hook invoked on resume when this [ToolReplayPolicy.AtMostOnce] tool was
+     * started before a crash without a recorded [AgentEvent.ToolResult] (`RAVEN-R6.md` §2).
+     *
+     * Return a [ToolExecutionResult] if durable local state (for example an artifact keyed by
+     * [ToolCallContext.idempotencyKey]) proves the interrupted call already completed, or `null` to
+     * record an interrupted error so the model inspects state before retrying.
+     */
+    public suspend fun recoverAfterInterrupt(
+        args: A,
+        context: ToolCallContext,
+    ): ToolExecutionResult? = null
+
     /** Executes the tool with validated [args] and [context]. */
     public suspend fun execute(args: A, context: ToolCallContext): ToolExecutionResult
 }
@@ -127,6 +173,97 @@ public class AgentToolRegistry(initial: Collection<AgentTool<*>> = emptyList()) 
                 )
             }
 
+    /** Parses and validates [argumentsJson] against [tool]'s [AgentTool.parameters] schema. */
+    internal fun <A> parseArguments(
+        tool: AgentTool<A>,
+        argumentsJson: String,
+    ): ParseResult<A> {
+        val raw = argumentsJson.trim().ifEmpty { "{}" }
+        return tool.parameters.safeParseJson(raw)
+    }
+
+    /** Formats a schema validation failure as a trusted model-fixable error result. */
+    internal fun invalidArgumentsResult(
+        toolName: String,
+        failure: ParseResult.Failure,
+    ): ToolExecutionResult {
+        val formatted = failure.formatErrors() ?: "Invalid JSON arguments"
+        return ToolExecutionResult(
+            output = "Invalid arguments for tool '$toolName': $formatted. Fix the arguments and retry.",
+            isError = true,
+            provenance = Provenance.Trusted,
+        )
+    }
+
+    /** Executes [tool] with already-validated [args], scrubbing secrets and catching non-cancel errors. */
+    internal suspend fun <A> executeParsed(
+        tool: AgentTool<A>,
+        args: A,
+        context: ToolCallContext,
+    ): ToolExecutionResult =
+        runGuarded(
+            toolName = tool.name,
+            context = context,
+            failureLabel = "failed",
+            defaultError = "Tool execution failed",
+        ) {
+            tool.execute(args, context)
+        } ?: error("Tool '${tool.name}' returned null")
+
+    /**
+     * Runs [AgentTool.recoverAfterInterrupt] with already-validated [args], scrubbing secrets and
+     * catching non-cancel errors. Returns `null` if the tool cannot recover a prior outcome.
+     */
+    internal suspend fun <A> recoverParsed(
+        tool: AgentTool<A>,
+        args: A,
+        context: ToolCallContext,
+    ): ToolExecutionResult? =
+        runGuarded(
+            toolName = tool.name,
+            context = context,
+            failureLabel = "recovery failed",
+            defaultError = "Tool recovery failed",
+        ) {
+            tool.recoverAfterInterrupt(args, context)
+        }
+
+    private suspend fun runGuarded(
+        toolName: String,
+        context: ToolCallContext,
+        failureLabel: String,
+        defaultError: String,
+        block: suspend () -> ToolExecutionResult?,
+    ): ToolExecutionResult? =
+        try {
+            block()?.let { result ->
+                val scrubbed =
+                    VaultPlaceholders.redactSecrets(
+                        result.output,
+                        context.vault.knownSecretValues(),
+                    )
+                result.copy(output = scrubbed)
+            }
+        } catch (ce: kotlinx.coroutines.CancellationException) {
+            throw ce
+        } catch (e: Exception) {
+            // A tool interrupted by a Stop may throw an I/O error: it didn't finish.
+            currentCoroutineContext().ensureActive()
+            val safeMsg =
+                VaultPlaceholders.redactSecrets(
+                    e.message ?: e::class.simpleName ?: defaultError,
+                    context.vault.knownSecretValues(),
+                )
+            ToolExecutionResult(
+                output = "Tool '$toolName' $failureLabel: $safeMsg",
+                isError = true,
+                // Only the tool's own argument errors are known to quote nothing from
+                // outside; any other message might (an HTTP body, a parser's excerpt).
+                provenance =
+                    if (e is ToolArgumentException) Provenance.Trusted else Provenance.Untrusted,
+            )
+        }
+
     /**
      * Parses and validates [argumentsJson] against [tool]'s [AgentTool.parameters] schema, then
      * executes [tool] or returns a model-fixable validation error without throwing.
@@ -135,46 +272,9 @@ public class AgentToolRegistry(initial: Collection<AgentTool<*>> = emptyList()) 
         tool: AgentTool<A>,
         argumentsJson: String,
         context: ToolCallContext,
-    ): ToolExecutionResult {
-        val raw = argumentsJson.trim().ifEmpty { "{}" }
-        return when (val parsed = tool.parameters.safeParseJson(raw)) {
-            is ParseResult.Failure -> {
-                val formatted = parsed.formatErrors() ?: "Invalid JSON arguments"
-                ToolExecutionResult(
-                    output = "Invalid arguments for tool '${tool.name}': $formatted. Fix the arguments and retry.",
-                    isError = true,
-                    provenance = Provenance.Trusted,
-                )
-            }
-            is ParseResult.Success -> {
-                try {
-                    val result = tool.execute(parsed.value, context)
-                    val scrubbed =
-                        VaultPlaceholders.redactSecrets(
-                            result.output,
-                            context.vault.knownSecretValues(),
-                        )
-                    result.copy(output = scrubbed)
-                } catch (ce: kotlinx.coroutines.CancellationException) {
-                    throw ce
-                } catch (e: Exception) {
-                    // A tool interrupted by a Stop may throw an I/O error: it didn't finish.
-                    currentCoroutineContext().ensureActive()
-                    val safeMsg =
-                        VaultPlaceholders.redactSecrets(
-                            e.message ?: e::class.simpleName ?: "Tool execution failed",
-                            context.vault.knownSecretValues(),
-                        )
-                    ToolExecutionResult(
-                        output = "Tool '${tool.name}' failed: $safeMsg",
-                        isError = true,
-                        // Only the tool's own argument errors are known to quote nothing from
-                        // outside; any other message might (an HTTP body, a parser's excerpt).
-                        provenance =
-                            if (e is ToolArgumentException) Provenance.Trusted else Provenance.Untrusted,
-                    )
-                }
-            }
+    ): ToolExecutionResult =
+        when (val parsed = parseArguments(tool, argumentsJson)) {
+            is ParseResult.Failure -> invalidArgumentsResult(tool.name, parsed)
+            is ParseResult.Success -> executeParsed(tool, parsed.value, context)
         }
-    }
 }

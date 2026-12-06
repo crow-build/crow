@@ -1,5 +1,6 @@
 package crow.agent
 
+import crow.schema.ParseResult
 import java.util.concurrent.atomic.AtomicLong
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
@@ -116,6 +117,10 @@ public data class AgentReplayState(
     val messageTainted: List<Boolean> = List(messages.size) { false },
     /** Index in [messages] of the first message after the last [AgentEvent.ContextCleared]. */
     val contextStart: Int = 0,
+    /** Set of turn-scoped tool call keys (`"<turnSeq>:<callId>"`) that started executing. */
+    val startedToolCallIds: Set<String> = emptySet(),
+    /** Number of [AgentEvent.RunResumed] attempts recorded for the currently active run. */
+    val resumeAttempts: Int = 0,
 ) {
     /** Returns the turn-scoped key identifying [callId] within [currentTurnSeq]. */
     public fun turnCallKey(callId: String): String = "$currentTurnSeq:$callId"
@@ -189,6 +194,7 @@ public object AgentReplay {
         val receipts = ArrayList<PrivacyReceipt>()
         val absorbedIds = LinkedHashSet<String>()
         val requestedCalls = LinkedHashMap<String, AgentEvent.ToolCallRequested>()
+        val startedCallKeys = LinkedHashSet<String>()
         val completedCallKeys = LinkedHashSet<String>()
         val pendingApprovals = LinkedHashMap<String, PendingApproval>()
         val approvalTurnSeq = LinkedHashMap<String, Long>()
@@ -203,6 +209,7 @@ public object AgentReplay {
         var lastError: String? = null
         var lastErrorKind: ModelErrorKind? = null
         var runCount = 0
+        var resumeAttempts = 0
 
         fun add(message: ModelMessage, tainted: Boolean) {
             messages += message
@@ -243,6 +250,12 @@ public object AgentReplay {
                     activeRunId = e.runId
                     status = AgentRunStatus.Running
                     runCount++
+                    resumeAttempts = 0
+                }
+                is AgentEvent.RunResumed -> {
+                    if (e.runId == activeRunId) {
+                        resumeAttempts++
+                    }
                 }
                 is AgentEvent.UserMessage -> {
                     absorbedIds += e.id
@@ -294,6 +307,9 @@ public object AgentReplay {
                         requestedCalls[key] = e
                     }
                 }
+                is AgentEvent.ToolCallStarted -> {
+                    startedCallKeys += "$currentTurnSeq:${e.callId}"
+                }
                 is AgentEvent.ApprovalRequested -> {
                     approvalTurnSeq[e.approvalId] = currentTurnSeq
                     if (e.approvalId !in resolvedApprovalIds) {
@@ -314,6 +330,11 @@ public object AgentReplay {
                     pendingApprovals.remove(e.approvalId)
                     val turnSeq = approvalTurnSeq[e.approvalId] ?: currentTurnSeq
                     resolvedByCallKey["$turnSeq:${e.callId}"] = e
+                    // Once the decision is recorded, the paused run is live again; if the process
+                    // dies before the tool runs, replay must see Running rather than a headless pause.
+                    if (activeRunId != null && status == AgentRunStatus.WaitingForApproval && pendingApprovals.isEmpty()) {
+                        status = AgentRunStatus.Running
+                    }
                 }
                 is AgentEvent.ToolResult -> {
                     val key = "$currentTurnSeq:${e.callId}"
@@ -342,6 +363,7 @@ public object AgentReplay {
                     activeRunId = null
                     status = AgentRunStatus.Completed
                     lastFinalText = e.finalText
+                    resumeAttempts = 0
                     requestedCalls.clear()
                     pendingApprovals.clear()
                     flushDeferredIfReady()
@@ -349,6 +371,7 @@ public object AgentReplay {
                 is AgentEvent.RunStopped -> {
                     activeRunId = null
                     status = AgentRunStatus.Stopped
+                    resumeAttempts = 0
                     answerCutOffCalls(STOPPED_TOOL_RESULT)
                     if (e.partialText.isNotBlank()) {
                         add(ModelMessage(role = ModelRole.Assistant, content = e.partialText), e.tainted)
@@ -359,6 +382,7 @@ public object AgentReplay {
                     status = AgentRunStatus.Failed
                     lastError = e.message
                     lastErrorKind = e.kind
+                    resumeAttempts = 0
                     // A dead run's unfinished calls never run, and later runs never resurrect them.
                     answerCutOffCalls(FAILED_TOOL_RESULT)
                 }
@@ -395,6 +419,8 @@ public object AgentReplay {
             currentTurnSeq = currentTurnSeq,
             messageTainted = messageTainted,
             contextStart = contextStart,
+            startedToolCallIds = startedCallKeys,
+            resumeAttempts = resumeAttempts,
         )
     }
 }
@@ -458,10 +484,17 @@ public class AgentRunner(
      * exchanges drop first, the latest is always kept ([AgentReplay.window]).
      */
     private val contextChars: Int = DEFAULT_CONTEXT_CHARS,
+    /**
+     * Maximum number of times an interrupted [AgentRunStatus.Running] run may be resumed before
+     * failing cleanly (`RAVEN-R6.md` §2). Waking from [AgentRunStatus.WaitingForApproval] does not
+     * count toward this cap.
+     */
+    private val maxResumes: Int = DEFAULT_MAX_RESUMES,
 ) {
     init {
         require(contextExchanges > 0) { "contextExchanges must be at least 1" }
         require(contextChars > 0) { "contextChars must be at least 1" }
+        require(maxResumes >= 0) { "maxResumes must be non-negative" }
     }
 
     private val runMutex = Mutex()
@@ -585,20 +618,39 @@ public class AgentRunner(
         runMutex.withLock {
             try {
                 val runOpen = AgentReplay.replay(eventLog).activeRunId != null
+                var completedResult: AgentRunResult? = null
                 // A Stop cancels this scope, never the caller's coroutine.
-                val result = coroutineScope {
-                    synchronized(stopGate) {
-                        activeJob = coroutineContext[Job]
-                        // A Stop that came while this call waited for the lock applies to the run
-                        // it would resume. With none open, it came after the last run ended.
-                        if (stopRequested) {
-                            if (runOpen) coroutineContext.cancel(STOPPED) else stopRequested = false
+                val result =
+                    try {
+                        coroutineScope {
+                            synchronized(stopGate) {
+                                activeJob = coroutineContext[Job]
+                                // A Stop that came while this call waited for the lock applies to the run
+                                // it would resume. With none open, it came after the last run ended.
+                                if (stopRequested) {
+                                    if (runOpen) coroutineContext.cancel(STOPPED) else stopRequested = false
+                                }
+                            }
+                            // Stopped or cancelled before it began: the run takes nothing from the inbox.
+                            ensureActive()
+                            runLocked(onStream).also {
+                                if (it.status == AgentRunStatus.Completed) completedResult = it
+                            }
+                        }
+                    } catch (ce: CancellationException) {
+                        val done = completedResult
+                        if (done != null && stopRequested) {
+                            // Stop arrived after the final answer was already logged and finished.
+                            synchronized(stopGate) {
+                                activeJob = null
+                                stopRequested = false
+                            }
+                            currentCoroutineContext().ensureActive()
+                            done
+                        } else {
+                            throw ce
                         }
                     }
-                    // Stopped or cancelled before it began: the run takes nothing from the inbox.
-                    ensureActive()
-                    runLocked(onStream)
-                }
                 // A Stop that landed after the scope ended still ends a run left paused. It's read
                 // and cleared with the job under the gate: a later Stop finds no job and the lock
                 // held, so it stays requested for the next wake-up, which applies it to a run still
@@ -694,7 +746,31 @@ public class AgentRunner(
                 }
             }
 
-            val runSystemPrompt = systemPromptSource?.invoke() ?: TrustedText(systemPrompt)
+            // Resume-loop cap for interrupted Running runs (waking from WaitingForApproval does
+            // not count). Checked before touching the inbox or calling any provider/tool so a
+            // deterministic crash cannot loop forever or swallow newly queued inbox messages.
+            if (state.status == AgentRunStatus.Running) {
+                val activeId = checkNotNull(state.activeRunId)
+                if (state.resumeAttempts >= maxResumes) {
+                    val errorMessage = resumeCapError(maxResumes)
+                    eventLog.append(
+                        AgentEvent.RunFailed(
+                            runId = activeId,
+                            message = errorMessage,
+                            timestampMillis = clock.nowMillis(),
+                        )
+                    )
+                    currentStatus = AgentRunStatus.Failed
+                    return AgentRunResult(
+                        runId = activeId,
+                        status = AgentRunStatus.Failed,
+                        error = errorMessage,
+                    )
+                }
+            }
+
+            val resumingInterruptedRun = state.status == AgentRunStatus.Running
+            val wakingFromApproval = state.status == AgentRunStatus.WaitingForApproval
             val runId = state.activeRunId ?: "run_${state.runCount + 1}"
             val isNewRun = state.activeRunId == null
             val runReceipts = ArrayList<PrivacyReceipt>()
@@ -707,6 +783,18 @@ public class AgentRunner(
                 onStream?.invoke(event)
             }
             try {
+                if (resumingInterruptedRun) {
+                    eventLog.append(
+                        AgentEvent.RunResumed(
+                            runId = runId,
+                            attempt = state.resumeAttempts + 1,
+                            timestampMillis = clock.nowMillis(),
+                        )
+                    )
+                    state = AgentReplay.replay(eventLog)
+                }
+                val runSystemPrompt = systemPromptSource?.invoke() ?: TrustedText(systemPrompt)
+
                 // 1. Absorb pending inbox entries into the durable log (idempotent by ID), then ack.
                 if (pendingInbox.isNotEmpty()) {
                     if (isNewRun) {
@@ -718,94 +806,23 @@ public class AgentRunner(
                             )
                         )
                     }
-                    val activeApprovalsById =
-                        buildMap<String, PendingApproval> {
-                            state.pendingApproval?.let { put(it.approvalId, it) }
-                        }
-                    val seenIds = state.absorbedEventIds.toMutableSet()
-                    val seenResolvedCallKeys = state.resolvedApprovals.keys.toMutableSet()
-                    val secretValues = vault.knownSecretValues()
-                    for (entry in pendingInbox) {
-                        when (val ev = entry.event) {
-                            is InboxEvent.UserMessage -> {
-                                if (seenIds.add(ev.id)) {
-                                    val safeText =
-                                        VaultPlaceholders.redactSecrets(ev.text, secretValues)
-                                    eventLog.append(
-                                        AgentEvent.UserMessage(
-                                            id = ev.id,
-                                            text = safeText,
-                                            provenance = ev.provenance,
-                                            timestampMillis = ev.createdAtMillis,
-                                        )
-                                    )
-                                }
-                            }
-                            is InboxEvent.ExternalEvent -> {
-                                if (seenIds.add(ev.id)) {
-                                    val safeText =
-                                        VaultPlaceholders.redactSecrets(
-                                            "[${ev.source}] ${ev.text}",
-                                            secretValues,
-                                        )
-                                    eventLog.append(
-                                        AgentEvent.UserMessage(
-                                            id = ev.id,
-                                            text = safeText,
-                                            provenance = ev.provenance,
-                                            timestampMillis = ev.createdAtMillis,
-                                        )
-                                    )
-                                }
-                            }
-                            is InboxEvent.TimerFired -> {
-                                val noteId = "timer:${ev.timerId}:${ev.createdAtMillis}"
-                                if (seenIds.add(noteId)) {
-                                    val rawBody =
-                                        if (ev.payload.isNullOrBlank()) "[Timer: ${ev.label}]"
-                                        else "[Timer: ${ev.label}] ${ev.payload}"
-                                    val safeBody =
-                                        VaultPlaceholders.redactSecrets(rawBody, secretValues)
-                                    eventLog.append(
-                                        AgentEvent.SystemNote(
-                                            id = noteId,
-                                            text = safeBody,
-                                            provenance = Provenance.Trusted,
-                                            timestampMillis = ev.createdAtMillis,
-                                        )
-                                    )
-                                }
-                            }
-                            is InboxEvent.ApprovalDecision -> {
-                                val target = activeApprovalsById[ev.approvalId]
-                                val targetKey = target?.let { state.turnCallKey(it.callId) }
-                                if (target != null && targetKey != null && seenResolvedCallKeys.add(targetKey)) {
-                                    val safeNote =
-                                        ev.note?.let { VaultPlaceholders.redactSecrets(it, secretValues) }
-                                    eventLog.append(
-                                        AgentEvent.ApprovalResolved(
-                                            approvalId = ev.approvalId,
-                                            callId = target.callId,
-                                            approved = ev.approved,
-                                            note = safeNote,
-                                            timestampMillis = ev.createdAtMillis,
-                                        )
-                                    )
-                                }
-                            }
-                        }
+                    if (
+                        absorbInboxEntries(
+                            entries = pendingInbox,
+                            state = state,
+                            matchApprovals = wakingFromApproval,
+                            includeExternalEvents = true,
+                        ) || isNewRun
+                    ) {
+                        state = AgentReplay.replay(eventLog)
                     }
-                    // Acknowledge inbox ONLY after every event was durably appended to eventLog.
-                    inbox.acknowledgeUpTo(pendingInbox.last().seq)
-                    state = AgentReplay.replay(eventLog)
                 }
 
                 // 2. Main durable turn + tool loop.
                 while (true) {
-                    currentCoroutineContext().ensureActive()
-
                     // 2a. Execute any pending tool calls recorded in the log before calling the model.
                     if (state.pendingToolCalls.isNotEmpty()) {
+                        currentCoroutineContext().ensureActive()
                         val pauseResult = processPendingToolCalls(runId, state, runReceipts, turnsExecuted)
                         if (pauseResult != null) {
                             currentStatus = pauseResult.status
@@ -815,8 +832,27 @@ public class AgentRunner(
                         continue
                     }
 
-                    // 2b. Check if the last message is already a terminal assistant reply with no tool calls
-                    //     (happens if a crash occurred right after AssistantMessage before RunFinished!).
+                    // 2b. Safe point (no pending tool calls): absorb mid-run steering messages and
+                    //     timers before deciding whether the run has finished (RAVEN-R6.md §2).
+                    //     Never drain after a Stop: post-stop messages wait for the next run.
+                    val midRunInbox = inbox.pending()
+                    if (currentCoroutineContext().isActive && midRunInbox.isNotEmpty()) {
+                        if (
+                            absorbInboxEntries(
+                                entries = midRunInbox,
+                                state = state,
+                                matchApprovals = false,
+                                includeExternalEvents = false,
+                            )
+                        ) {
+                            state = AgentReplay.replay(eventLog)
+                        }
+                    }
+
+                    // 2c. Once the last message is a terminal assistant reply and the safe-point
+                    //     drain appended nothing, finish Completed without a cancellation check:
+                    //     the answer is already logged and shown, so a late Stop must not turn it
+                    //     into RunStopped.
                     val lastMsg = state.messages.lastOrNull()
                     if (
                         lastMsg != null &&
@@ -840,6 +876,8 @@ public class AgentRunner(
                         )
                     }
 
+                    currentCoroutineContext().ensureActive()
+
                     if (turnsExecuted >= maxTurnsPerRun) {
                         val msg = "Run exceeded max turns ($maxTurnsPerRun)"
                         eventLog.append(AgentEvent.RunFailed(runId, msg, clock.nowMillis()))
@@ -853,7 +891,7 @@ public class AgentRunner(
                         )
                     }
 
-                    // 2c. Build redacted ModelRequest + PrivacyReceipt and call provider.
+                    // 2d. Build redacted ModelRequest + PrivacyReceipt and call provider.
                     val secretValues = vault.knownSecretValues()
                     val safeSystemPrompt =
                         VaultPlaceholders.redactSecrets(runSystemPrompt.text, secretValues)
@@ -951,23 +989,6 @@ public class AgentRunner(
                     }
 
                     state = AgentReplay.replay(eventLog)
-                    if (safeCalls.isEmpty()) {
-                        eventLog.append(
-                            AgentEvent.RunFinished(
-                                runId = runId,
-                                finalText = safeText,
-                                timestampMillis = clock.nowMillis(),
-                            )
-                        )
-                        currentStatus = AgentRunStatus.Completed
-                        return AgentRunResult(
-                            runId = runId,
-                            status = AgentRunStatus.Completed,
-                            finalText = safeText,
-                            receipts = runReceipts,
-                            turnsExecuted = turnsExecuted,
-                        )
-                    }
                 }
                 @Suppress("UNREACHABLE_CODE")
                 error("Unreachable")
@@ -1005,11 +1026,132 @@ public class AgentRunner(
     public companion object {
         private val STOPPED = CancellationException("Stopped by the person")
 
+        private fun resumeCapError(maxResumes: Int): String =
+            "This run was interrupted $maxResumes times in a row and was stopped."
+
         /** About twenty back-and-forths with their tool calls ([AgentRunner] `contextExchanges`). */
         public const val DEFAULT_CONTEXT_EXCHANGES: Int = 40
 
         /** About 50k tokens of English: room for the system prompt and a reply in most models. */
         public const val DEFAULT_CONTEXT_CHARS: Int = 200_000
+
+        /** Default cap on resumes of an interrupted run ([AgentRunner] `maxResumes`, `RAVEN-R6.md` §2). */
+        public const val DEFAULT_MAX_RESUMES: Int = 3
+
+        private fun interruptedToolOutput(toolName: String): String =
+            "Interrupted: '$toolName' started before the process stopped, so it may or may not " +
+                "have happened. Inspect the current state (for example, read the file) before retrying."
+    }
+
+    /**
+     * Absorbs [entries] into [eventLog] (deduplicated against [state], secrets redacted) and
+     * acknowledges the inbox cursor only after durable appends succeed. Returns `true` if any
+     * event was appended to [eventLog].
+     *
+     * When [includeExternalEvents] is `false` (mid-run drain), stops before the first
+     * [InboxEvent.ExternalEvent] so it is never acknowledged without being absorbed.
+     */
+    private fun absorbInboxEntries(
+        entries: List<InboxEntry>,
+        state: AgentReplayState,
+        matchApprovals: Boolean,
+        includeExternalEvents: Boolean,
+    ): Boolean {
+        val activeApprovalsById =
+            if (matchApprovals) {
+                buildMap<String, PendingApproval> {
+                    state.pendingApproval?.let { put(it.approvalId, it) }
+                }
+            } else {
+                emptyMap()
+            }
+        val seenIds = state.absorbedEventIds.toMutableSet()
+        val seenResolvedCallKeys = state.resolvedApprovals.keys.toMutableSet()
+        val secretValues = vault.knownSecretValues()
+        var lastAckSeq = 0L
+        var appendedAny = false
+        for (entry in entries) {
+            when (val ev = entry.event) {
+                is InboxEvent.UserMessage -> {
+                    if (seenIds.add(ev.id)) {
+                        val safeText = VaultPlaceholders.redactSecrets(ev.text, secretValues)
+                        eventLog.append(
+                            AgentEvent.UserMessage(
+                                id = ev.id,
+                                text = safeText,
+                                provenance = ev.provenance,
+                                timestampMillis = ev.createdAtMillis,
+                            )
+                        )
+                        appendedAny = true
+                    }
+                    lastAckSeq = entry.seq
+                }
+                is InboxEvent.ExternalEvent -> {
+                    if (!includeExternalEvents) break
+                    if (seenIds.add(ev.id)) {
+                        val safeText =
+                            VaultPlaceholders.redactSecrets(
+                                "[${ev.source}] ${ev.text}",
+                                secretValues,
+                            )
+                        eventLog.append(
+                            AgentEvent.UserMessage(
+                                id = ev.id,
+                                text = safeText,
+                                provenance = ev.provenance,
+                                timestampMillis = ev.createdAtMillis,
+                            )
+                        )
+                        appendedAny = true
+                    }
+                    lastAckSeq = entry.seq
+                }
+                is InboxEvent.TimerFired -> {
+                    val noteId = "timer:${ev.timerId}:${ev.createdAtMillis}"
+                    if (seenIds.add(noteId)) {
+                        val rawBody =
+                            if (ev.payload.isNullOrBlank()) "[Timer: ${ev.label}]"
+                            else "[Timer: ${ev.label}] ${ev.payload}"
+                        val safeBody = VaultPlaceholders.redactSecrets(rawBody, secretValues)
+                        eventLog.append(
+                            AgentEvent.SystemNote(
+                                id = noteId,
+                                text = safeBody,
+                                provenance = ev.provenance,
+                                timestampMillis = ev.createdAtMillis,
+                            )
+                        )
+                        appendedAny = true
+                    }
+                    lastAckSeq = entry.seq
+                }
+                is InboxEvent.ApprovalDecision -> {
+                    val target = activeApprovalsById[ev.approvalId]
+                    val targetKey = target?.let { state.turnCallKey(it.callId) }
+                    if (target != null && targetKey != null && seenResolvedCallKeys.add(targetKey)) {
+                        val safeNote =
+                            ev.note?.let { VaultPlaceholders.redactSecrets(it, secretValues) }
+                        eventLog.append(
+                            AgentEvent.ApprovalResolved(
+                                approvalId = ev.approvalId,
+                                callId = target.callId,
+                                approved = ev.approved,
+                                note = safeNote,
+                                timestampMillis = ev.createdAtMillis,
+                            )
+                        )
+                        appendedAny = true
+                    }
+                    lastAckSeq = entry.seq
+                }
+            }
+        }
+        // Acknowledge inbox ONLY after every absorbed event was durably appended to eventLog.
+        if (lastAckSeq > 0L) {
+            inbox.acknowledgeUpTo(lastAckSeq)
+        }
+        return appendedAny
     }
 
     private suspend fun processPendingToolCalls(
@@ -1140,23 +1282,6 @@ public class AgentRunner(
                 }
             }
 
-            // Record any vault placeholders referenced in tool arguments in a redacted receipt!
-            val referencedSecrets = VaultPlaceholders.findPlaceholders(call.argumentsJson)
-            if (referencedSecrets.isNotEmpty()) {
-                val receipt =
-                    PrivacyReceipt(
-                        runId = runId,
-                        provider = "tool",
-                        model = model,
-                        destination = "tool:${tool.name}",
-                        requestPayloadRedacted = call.argumentsJson,
-                        substitutedSecrets = referencedSecrets,
-                        timestampMillis = clock.nowMillis(),
-                    )
-                eventLog.append(AgentEvent.PrivacyReceiptRecorded(receipt, receipt.timestampMillis))
-                runReceipts += receipt
-            }
-
             val ctx =
                 ToolCallContext(
                     runId = runId,
@@ -1164,8 +1289,17 @@ public class AgentRunner(
                     tainted = taintedNow,
                     vault = vault,
                     clock = clock,
+                    idempotencyKey = "$runId:${state.currentTurnSeq}:${call.callId}",
                 )
-            val result = executeTyped(tool, call.argumentsJson, ctx)
+            val result =
+                runOrRecoverCall(
+                    runId = runId,
+                    tool = tool,
+                    call = call,
+                    alreadyStarted = callKey in state.startedToolCallIds,
+                    context = ctx,
+                    runReceipts = runReceipts,
+                )
             if (result.provenance == Provenance.Untrusted) {
                 runTainted = true
             }
@@ -1184,9 +1318,54 @@ public class AgentRunner(
         return null
     }
 
-    private suspend fun <A> executeTyped(
+    private suspend fun <A> runOrRecoverCall(
+        runId: String,
         tool: AgentTool<A>,
-        argumentsJson: String,
+        call: AgentEvent.ToolCallRequested,
+        alreadyStarted: Boolean,
         context: ToolCallContext,
-    ): ToolExecutionResult = tools.validateAndExecute(tool, argumentsJson, context)
+        runReceipts: MutableList<PrivacyReceipt>,
+    ): ToolExecutionResult {
+        val parsed =
+            when (val res = tools.parseArguments(tool, call.argumentsJson)) {
+                is ParseResult.Failure -> return tools.invalidArgumentsResult(tool.name, res)
+                is ParseResult.Success -> res.value
+            }
+
+        if (alreadyStarted && tool.replayPolicy == ToolReplayPolicy.AtMostOnce) {
+            return tools.recoverParsed(tool, parsed, context)
+                ?: ToolExecutionResult(
+                    output = interruptedToolOutput(tool.name),
+                    isError = true,
+                    provenance = Provenance.Trusted,
+                )
+        }
+
+        // Record any vault placeholders referenced in tool arguments in a redacted receipt!
+        val referencedSecrets = VaultPlaceholders.findPlaceholders(call.argumentsJson)
+        if (referencedSecrets.isNotEmpty()) {
+            val receipt =
+                PrivacyReceipt(
+                    runId = runId,
+                    provider = "tool",
+                    model = model,
+                    destination = "tool:${tool.name}",
+                    requestPayloadRedacted = call.argumentsJson,
+                    substitutedSecrets = referencedSecrets,
+                    timestampMillis = clock.nowMillis(),
+                )
+            eventLog.append(AgentEvent.PrivacyReceiptRecorded(receipt, receipt.timestampMillis))
+            runReceipts += receipt
+        }
+
+        eventLog.append(
+            AgentEvent.ToolCallStarted(
+                runId = runId,
+                callId = call.callId,
+                toolName = tool.name,
+                timestampMillis = clock.nowMillis(),
+            )
+        )
+        return tools.executeParsed(tool, parsed, context)
+    }
 }

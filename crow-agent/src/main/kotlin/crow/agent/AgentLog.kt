@@ -56,6 +56,21 @@ public sealed interface AgentEvent {
         override val timestampMillis: Long,
     ) : AgentEvent
 
+    /**
+     * Recorded immediately before a tool call begins executing, after any required approval has
+     * resolved (`RAVEN-R6.md` §2).
+     *
+     * On resume, a started call without a matching [ToolResult] re-runs only when its
+     * [ToolReplayPolicy] is [ToolReplayPolicy.AtLeastOnce]; [ToolReplayPolicy.AtMostOnce] tools
+     * run [AgentTool.recoverAfterInterrupt] or record an interrupted error instead.
+     */
+    public data class ToolCallStarted(
+        val runId: String,
+        val callId: String,
+        val toolName: String,
+        override val timestampMillis: Long,
+    ) : AgentEvent
+
     /** Deferred approval request pausing a run until the person answers (`RAVEN.md` §2). */
     public data class ApprovalRequested(
         val approvalId: String,
@@ -98,6 +113,16 @@ public sealed interface AgentEvent {
     public data class RunStarted(
         val runId: String,
         val inboxSeqs: List<Long>,
+        override val timestampMillis: Long,
+    ) : AgentEvent
+
+    /**
+     * Recorded before resuming an interrupted [AgentRunStatus.Running] run after a crash or process
+     * kill (`RAVEN-R6.md` §2). [attempt] is 1-based within [runId].
+     */
+    public data class RunResumed(
+        val runId: String,
+        val attempt: Int,
         override val timestampMillis: Long,
     ) : AgentEvent
 
@@ -437,6 +462,14 @@ internal object AgentJsonCodec {
                         "tainted" to bool(event.tainted),
                         "ts" to num(event.timestampMillis),
                     )
+                is AgentEvent.ToolCallStarted ->
+                    obj(
+                        "type" to str("tool_call_started"),
+                        "runId" to str(event.runId),
+                        "callId" to str(event.callId),
+                        "toolName" to str(event.toolName),
+                        "ts" to num(event.timestampMillis),
+                    )
                 is AgentEvent.ApprovalRequested ->
                     obj(
                         "type" to str("approval_requested"),
@@ -480,6 +513,13 @@ internal object AgentJsonCodec {
                         "type" to str("run_started"),
                         "runId" to str(event.runId),
                         "inboxSeqs" to arr(event.inboxSeqs.map(::num)),
+                        "ts" to num(event.timestampMillis),
+                    )
+                is AgentEvent.RunResumed ->
+                    obj(
+                        "type" to str("run_resumed"),
+                        "runId" to str(event.runId),
+                        "attempt" to num(event.attempt.toLong()),
                         "ts" to num(event.timestampMillis),
                     )
                 is AgentEvent.RunPaused ->
@@ -563,6 +603,13 @@ internal object AgentJsonCodec {
                     tainted = o.reqBool("tainted"),
                     timestampMillis = ts,
                 )
+            "tool_call_started" ->
+                AgentEvent.ToolCallStarted(
+                    runId = o.reqString("runId"),
+                    callId = o.reqString("callId"),
+                    toolName = o.reqString("toolName"),
+                    timestampMillis = ts,
+                )
             "approval_requested" ->
                 AgentEvent.ApprovalRequested(
                     approvalId = o.reqString("approvalId"),
@@ -605,6 +652,12 @@ internal object AgentJsonCodec {
                             (elem as? JsonValue.Number)?.asLongOrNull()
                                 ?: throw IllegalStateException("Expected long in inboxSeqs")
                         },
+                    timestampMillis = ts,
+                )
+            "run_resumed" ->
+                AgentEvent.RunResumed(
+                    runId = o.reqString("runId"),
+                    attempt = o.reqLong("attempt").toInt(),
                     timestampMillis = ts,
                 )
             "run_paused" ->

@@ -83,7 +83,15 @@ class AgentTaintTest {
         fun call(name: String, json: String, tainted: Boolean = false): ToolExecutionResult = runBlocking {
             @Suppress("UNCHECKED_CAST") // Each workspace tool takes its own argument type, parsed from json.
             val tool = tools.all().single { it.name == name } as AgentTool<Any?>
-            val context = ToolCallContext(runId = "r", callId = "c", tainted = tainted, vault = EmptySecretVault, clock = TestAgentClock())
+            val context =
+                ToolCallContext(
+                    runId = "r",
+                    callId = "c",
+                    tainted = tainted,
+                    vault = EmptySecretVault,
+                    clock = TestAgentClock(),
+                    idempotencyKey = "r:0:c",
+                )
             AgentToolRegistry(listOf(tool)).validateAndExecute(tool, json, context)
         }
 
@@ -348,7 +356,15 @@ class AgentTaintTest {
     @Test
     fun withoutRecordsEveryReadIsUntrusted() {
         val tools = WorkspaceTools(tempDir("crow-norecords"))
-        val context = ToolCallContext(runId = "r", callId = "c", tainted = false, vault = EmptySecretVault, clock = TestAgentClock())
+        val context =
+            ToolCallContext(
+                runId = "r",
+                callId = "c",
+                tainted = false,
+                vault = EmptySecretVault,
+                clock = TestAgentClock(),
+                idempotencyKey = "r:0:c",
+            )
         @Suppress("UNCHECKED_CAST") // Each workspace tool takes its own argument type, parsed from json.
         fun run(name: String, json: String) = runBlocking {
             (tools.all().single { it.name == name } as AgentTool<Any?>).let {
