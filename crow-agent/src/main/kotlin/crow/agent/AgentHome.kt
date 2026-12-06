@@ -158,13 +158,17 @@ public class AgentDirectory(public val root: File) {
 
     private val agentsDir = File(root, "agents")
 
+    /** Where a deleted agent's home goes to be deleted, outside [agentsDir]. */
+    private val trashDir = File(root, "trash")
+
     /** The agents, primary first, then by name. */
     public fun list(): List<AgentProfile> =
         (agentsDir.listFiles()?.toList() ?: emptyList())
             .filter { it.isDirectory }
             .map(::AgentHome)
-            .filter { it.exists() }
-            .map { it.readProfile() }
+            // Read, then checked: one moved out by a deletion on another thread meanwhile is left
+            // out, not listed with empty files. (A race guard no test hits deterministically.)
+            .mapNotNull { home -> home.takeIf { it.exists() }?.readProfile()?.takeIf { home.exists() } }
             .sortedWith(compareBy<AgentProfile>({ !it.primary }, { it.identity.name.lowercase() }))
 
     /** The home of agent [id] (which may not exist yet). */
@@ -203,12 +207,20 @@ public class AgentDirectory(public val root: File) {
         home.writeProfile(profile.copy(primary = current.primary))
     }
 
-    /** Deletes agent [id] with its memory and workspace. The primary can't be deleted. */
+    /**
+     * Deletes agent [id] with its memory and workspace. The primary can't be deleted. Its home
+     * leaves [list] in one step (moved out, then deleted), so no reader or crash ever finds it half
+     * deleted, and [create] never hands out its id while any of it is left. What a crash left to
+     * delete goes with the next deletion.
+     */
     public fun delete(id: String) {
         val home = home(id)
         if (!home.exists()) return
         check(!home.readProfile().primary) { "The primary agent can't be deleted" }
-        home.root.deleteRecursively()
+        trashDir.mkdirs()
+        val moved = File(trashDir, "$id-${System.nanoTime()}")
+        check(home.root.renameTo(moved)) { "Couldn't delete agent '$id'" }
+        trashDir.listFiles()?.forEach { it.deleteRecursively() }
     }
 
     /** Replaces `USER.md` with [text] (the person editing what their agents know about them). */
@@ -291,7 +303,13 @@ private fun String.cap(maxChars: Int): String =
     if (length <= maxChars) this
     else take(maxChars).trimEnd() + "\n…(cut here: the rest is too long)"
 
-internal fun File.readTextOrEmpty(): String = if (isFile) readText() else ""
+internal fun File.readTextOrEmpty(): String =
+    try {
+        if (isFile) readText() else ""
+    } catch (_: java.io.FileNotFoundException) {
+        // Deleted between the check and the read.
+        ""
+    }
 
 /**
  * Writes [text] to a uniquely named sibling temporary file, syncs it to disk, and moves it over

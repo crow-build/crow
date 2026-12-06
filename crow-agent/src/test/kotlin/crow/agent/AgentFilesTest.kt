@@ -95,8 +95,12 @@ class AgentFilesTest {
         dir.update(alpha.copy(primary = true))
         assertFalse(dir.home("alpha").readProfile().primary)
         assertFailsWith<IllegalStateException> { dir.delete("huginn") }
+        // What a crash left half deleted goes with the next deletion; nothing is left behind.
+        val leftover = File(dir.root, "trash/gone-1").apply { mkdirs() }
+        File(leftover, "events.wal").writeText("old")
         dir.delete("alpha")
         assertFalse(dir.home("alpha").root.exists())
+        assertEquals(emptyList(), File(dir.root, "trash").list()?.toList())
         assertEquals("agent", AgentDirectory.slug("!!!"))
         assertFailsWith<IllegalArgumentException> { dir.home("../etc") }
         // The person edits USER.md directly; a cleared one is empty, not a blank line.

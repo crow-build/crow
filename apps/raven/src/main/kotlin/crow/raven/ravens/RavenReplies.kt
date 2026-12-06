@@ -53,6 +53,7 @@ import java.util.UUID
 import kotlin.coroutines.CoroutineContext
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
@@ -238,10 +239,13 @@ public class RavenReplies(
         val turn =
             log.enqueue { before ->
                 // On io throughout, so the turn ends (and the next can start) without the app's
-                // thread, which may have stopped.
-                async(io) {
+                // thread, which may have stopped. Atomic: a turn cancelled before io starts it
+                // still waits for the one before, or what's queued after would run alongside it.
+                async(io, start = CoroutineStart.ATOMIC) {
                     // Its place in the queue holds even if the reply is cancelled while it waits.
                     withContext(NonCancellable) { before?.join() }
+                    // A stopped reply leaves the log as it was.
+                    ensureActive()
                     check(!log.closed) { "This raven's log is closed" }
                     work()
                 }

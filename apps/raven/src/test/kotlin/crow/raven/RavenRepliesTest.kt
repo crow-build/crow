@@ -776,6 +776,63 @@ class RavenRepliesTest {
         }
     }
 
+    /** The IO dispatcher, with a switch that holds what's sent to it until [open]. */
+    private class HeldDispatcher : kotlinx.coroutines.CoroutineDispatcher() {
+        @Volatile var held = false
+        private val waiting = java.util.concurrent.ConcurrentLinkedQueue<Runnable>()
+
+        override fun dispatch(context: kotlin.coroutines.CoroutineContext, block: Runnable) {
+            if (held) waiting += block else kotlinx.coroutines.Dispatchers.IO.dispatch(context, block)
+        }
+
+        fun open() {
+            held = false
+            while (true) kotlinx.coroutines.Dispatchers.IO.dispatch(kotlin.coroutines.EmptyCoroutineContext, waiting.poll() ?: break)
+        }
+    }
+
+    @Test
+    fun aReplyStoppedBeforeItsTurnStartsStillWaitsForTheOneBefore() {
+        val io = HeldDispatcher()
+        val gate = Gate()
+        val s = setup(handler = { _, i -> if (i == 0) gate.hold() else ModelResponse(text = "reply $i") }, io = io)
+        s.chat.send("one")
+        while (!gate.entered.isCompleted) s.idle()
+        s.chat.state.stop()
+        io.held = true
+        assertTrue(s.chat.send("two"))
+        // Stopped before io ever starts its turn.
+        s.chat.state.stop()
+        assertTrue(s.chat.send("three"))
+        io.open()
+        s.idle()
+        assertEquals(1, s.requests().size, "a reply ran while a stopped one still had the log")
+        gate.release.complete(Unit)
+        s.settle()
+        assertEquals("reply 1", s.reply().text.peek())
+    }
+
+    @Test
+    fun aRetryStoppedBeforeItsTurnLeavesNoNoteBehind() {
+        val io = HeldDispatcher()
+        val gate = Gate()
+        val s = setup(handler = { _, i -> if (i == 0) gate.hold() else ModelResponse(text = "again") }, io = io)
+        s.chat.send("one")
+        while (!gate.entered.isCompleted) s.idle()
+        s.chat.state.stop()
+        io.held = true
+        assertTrue(s.chat.state.retry(s.reply().id))
+        flush()
+        s.chat.state.stop()
+        assertTrue(s.chat.state.retry(s.reply().id))
+        flush()
+        io.open()
+        gate.release.complete(Unit)
+        s.settle()
+        assertEquals("again", s.reply().text.peek())
+        assertEquals(1, s.requests().last().messages.count { it.content == "[app] ${RavenReplies.RETRY_NOTE}" })
+    }
+
     @Test
     fun startFreshAndAMessageRightAfterItKeepTheirOrder() {
         val gate = Gate()
