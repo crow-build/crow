@@ -205,7 +205,14 @@ class AgentChaosTest {
             }
 
             // Phase 2: fresh process opens disk log + inbox and resumes!
+            val c1RanBeforeCrash = c1Execs.get() > 0
+            val c2RanBeforeCrash = c2Execs.get() > 0
             FileAgentEventLog(File(runDir, "events.wal"), fsync = false).use { log ->
+                val preResumeState = AgentReplay.replay(log)
+                val c1HadResultOnDisk =
+                    log.readFrom(0L).any { (it.event as? AgentEvent.ToolResult)?.callId == "c1" }
+                val c2HadResultOnDisk =
+                    log.readFrom(0L).any { (it.event as? AgentEvent.ToolResult)?.callId == "c2" }
                 FileAgentInbox(File(runDir, "inbox"), fsync = false).use { inbox ->
                     val resumedRunner =
                         AgentRunner(
@@ -229,15 +236,21 @@ class AgentChaosTest {
                         resumed.finalText,
                         "Final text diverged after kill at append #$killAt",
                     )
+                    // A ReadOnly (AtLeastOnce) tool repeats once only when the process died after
+                    // execute() returned and before ToolResult reached disk; never after ToolResult.
+                    val expectedC1Execs = if (c1RanBeforeCrash && !c1HadResultOnDisk) 2 else 1
+                    val expectedC2Execs = if (c2RanBeforeCrash && !c2HadResultOnDisk) 2 else 1
                     assertEquals(
-                        1,
+                        expectedC1Execs,
                         c1Execs.get(),
-                        "Tool c1 executed ${c1Execs.get()} times (expected 1) after kill at append #$killAt",
+                        "Tool c1 executed ${c1Execs.get()} times (expected $expectedC1Execs, " +
+                            "preStatus=${preResumeState.status}) after kill at append #$killAt",
                     )
                     assertEquals(
-                        1,
+                        expectedC2Execs,
                         c2Execs.get(),
-                        "Tool c2 executed ${c2Execs.get()} times (expected 1) after kill at append #$killAt",
+                        "Tool c2 executed ${c2Execs.get()} times (expected $expectedC2Execs, " +
+                            "preStatus=${preResumeState.status}) after kill at append #$killAt",
                     )
                     // Verify user message was NOT duplicated in conversation history!
                     val replay = AgentReplay.replay(log)
