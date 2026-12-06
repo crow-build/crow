@@ -3,17 +3,14 @@ package crow.raven.ravens
 import crow.agent.AgentDirectory
 import crow.agent.AgentIdentity
 import crow.agent.AgentProfile
-import crow.agent.AgentPrompt
-import crow.raven.conversation.ReplyContext
-import crow.raven.conversation.Turns
 import crow.signals.Read
 import crow.signals.Signal
 import crow.signals.signal
 
 /**
  * The person's ravens (`RAVEN.md` §3), kept as open files in [directory]: who they are, the shared
- * `USER.md`, and which one is open. Each raven has one conversation, [conversationId]; its replies
- * carry the raven's prompt ([replyContext]).
+ * `USER.md`, and which one is open. Each raven has one conversation, [conversationId], which
+ * [RavenReplies] runs on `crow-agent`.
  *
  * The files are small and read on the calling thread, like the rest of Raven's local state.
  */
@@ -90,30 +87,6 @@ public class Ravens(public val directory: AgentDirectory) {
     /** Replaces `USER.md` with [text]. */
     public fun saveUserNotes(text: String) {
         directory.writeUser(text)
-    }
-
-    /**
-     * What a reply in [conversationId] is sent with: for a raven's conversation, its prompt
-     * (identity, soul, rules, `USER.md`, memory index) and the latest [Turns.RAVEN_MAX_TURNS]
-     * turns. The files are read each time, so an edit applies to the next reply.
-     */
-    public fun replyContext(conversationId: String): ReplyContext {
-        val id = ravenIdOf(conversationId) ?: return ReplyContext()
-        if (!AgentDirectory.isValidId(id)) return ReplyContext()
-        val home = directory.home(id)
-        if (!home.exists()) return ReplyContext()
-        val profile = home.readProfile()
-        val others = directory.list().filter { it.id != id }
-        val system =
-            AgentPrompt.compose(
-                profile = profile,
-                user = directory.readUser(),
-                memoryIndex = home.readMemoryIndex(),
-                others = others,
-                // Raven's replies don't run the file tools yet (RAVEN.md R5c).
-                workspaceTools = false,
-            )
-        return ReplyContext(system = system, maxTurns = Turns.RAVEN_MAX_TURNS)
     }
 
     private fun refresh() {

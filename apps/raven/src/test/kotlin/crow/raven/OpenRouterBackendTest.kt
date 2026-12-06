@@ -216,25 +216,6 @@ class OpenRouterBackendTest {
     }
 
     @Test
-    fun aSystemPromptGoesFirstAndOnlyWhenThereIsOne() {
-        val plain =
-            JSONObject(OpenRouterBackend.buildRequestBody(request())).getJSONArray("messages")
-        assertEquals("user", plain.getJSONObject(0).getString("role"))
-        val raven =
-            JSONObject(
-                    OpenRouterBackend.buildRequestBody(request().copy(system = "You are Huginn."))
-                )
-                .getJSONArray("messages")
-        assertEquals("system", raven.getJSONObject(0).getString("role"))
-        assertEquals("You are Huginn.", raven.getJSONObject(0).getString("content"))
-        assertEquals(plain.length() + 1, raven.length())
-        val blank =
-            JSONObject(OpenRouterBackend.buildRequestBody(request().copy(system = "  ")))
-                .getJSONArray("messages")
-        assertEquals(plain.length(), blank.length())
-    }
-
-    @Test
     fun withoutImagesTheToolIsNotOfferedAndAPromptlessCallFails() {
         val plain = JSONObject(OpenRouterBackend.buildRequestBody(request()))
         assertTrue(!plain.has("tools") && !plain.has("tool_choice"), "no images, no tool")

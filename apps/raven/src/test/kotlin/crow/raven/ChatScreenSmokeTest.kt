@@ -35,6 +35,7 @@ import crow.store.ReactiveStore
 import crow.ui.test.HeadlessApp
 import crow.ui.test.TestProcessHost
 import crow.ui.test.headless
+import java.io.File
 import java.nio.file.Files
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
@@ -408,6 +409,74 @@ class ChatScreenSmokeTest {
                     )
                     assertEquals("raven:raven", graph.conversation.activeConversationId.peek())
                     assertEquals("Hello", graph.conversation.messages.peek().first().text.peek())
+                }
+        } finally {
+            graph.close()
+            process.close()
+            mediaDir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun aRavensStepsShowAndItAsksBeforeWritingAfterOutsideText() {
+        val store = ReactiveStore(InMemoryStoreBackend())
+        val fake = FakeBackend(synchronous = true)
+        val fakeImages = FakeImageBackend(synchronous = true)
+        val mediaDir = Files.createTempDirectory("raven-steps").toFile()
+        val ravens = ravens()
+        val home = ravens.directory.home(checkNotNull(ravens.primary()).id)
+        val process = TestProcessHost()
+        val graph =
+            createGraph<RavenGraph>(process) {
+                replace<ReactiveStore>(store)
+                replace<ChatSettings>(ChatSettings(store, BackendMode.Fake))
+                replace<ChatKeys>(ChatKeys(InMemoryApiKeyStore(), InMemoryApiKeyStore()))
+                replace<ChatBackends>(ChatBackends(fake, fake, fakeImages, fakeImages))
+                replace<ImageStore>(ImageStore(MediaRepository(store), mediaDir))
+                replace<Ravens>(ravens)
+            }
+        try {
+            headless(widthDp = 411, heightDp = 891, density = 1f, processHost = process) {
+                    RavenRoot(graph)
+                }
+                .use { app ->
+                    app.settle()
+                    fun onScreen(text: String): Rect? =
+                        visibleBounds(app) { label, _ -> label != null && text in label }
+                    // The run reads and writes files on the IO dispatcher.
+                    fun waitFor(text: String): Rect {
+                        val deadline = System.currentTimeMillis() + 10_000
+                        while (true) {
+                            // Frames, not settle: a running step shimmers until it's done.
+                            app.frames(4)
+                            onScreen(text)?.let { return it }
+                            check(System.currentTimeMillis() < deadline) { "\"$text\" never showed" }
+                            Thread.sleep(5)
+                        }
+                    }
+
+                    graph.conversation.send("trigger:remember Ada likes tea")
+                    waitFor("Saved memory/notes.md")
+                    waitFor("Done.")
+                    assertEquals("Ada likes tea", File(home.workspace, "memory/notes.md").readText())
+
+                    // Its memory index changed outside the app: the next write asks first.
+                    File(home.workspace, "memory/INDEX.md").writeText("- notes.md: from somewhere")
+                    graph.conversation.send("trigger:remember Ada likes green tea")
+                    waitFor("Save memory/notes.md?")
+                    assertNotNull(onScreen("Ada likes green tea"), "the card shows what it would save")
+                    assertNotNull(onScreen("haven't reviewed"), "and why it asks")
+                    assertTrue(graph.conversation.isStreaming.peek())
+                    tap(app, checkNotNull(visibleBounds(app) { label, info -> info.isClickable && label == "Allow" }))
+                    val deadline = System.currentTimeMillis() + 10_000
+                    while (graph.conversation.isStreaming.peek()) {
+                        check(System.currentTimeMillis() < deadline) { "the reply never finished" }
+                        app.frames(4)
+                        Thread.sleep(5)
+                    }
+                    app.settle()
+                    assertNull(onScreen("Save memory/notes.md?"))
+                    assertEquals("Ada likes green tea", File(home.workspace, "memory/notes.md").readText())
                 }
         } finally {
             graph.close()

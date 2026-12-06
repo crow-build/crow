@@ -17,14 +17,8 @@ public object Turns {
      *   user turns in a row.
      * - The list starts and ends with a user turn: some models reject a trailing assistant turn as
      *   an unsupported prefill.
-     * - Only the latest [maxTurns] are kept (still starting with a user turn): a raven's
-     *   conversation is one log that never ends, and what lasts belongs in its memory.
      */
-    public fun requestTurns(
-        messages: List<LiveMessage>,
-        maxTurns: Int = Int.MAX_VALUE,
-    ): List<ChatTurn> {
-        require(maxTurns > 0) { "A reply needs at least one turn" }
+    public fun requestTurns(messages: List<LiveMessage>): List<ChatTurn> {
         val out = ArrayList<ChatTurn>(messages.size)
         for (msg in messages) {
             if (msg.role == MessageRole.Assistant && msg.status.peek() == MessageStatus.Streaming)
@@ -40,14 +34,8 @@ public object Turns {
             }
         }
         while (out.isNotEmpty() && out.last().role != MessageRole.User) out.removeAt(out.lastIndex)
-        if (out.size <= maxTurns) return out
-        val kept = out.subList(out.size - maxTurns, out.size).toMutableList()
-        if (kept.first().role != MessageRole.User) kept.removeAt(0)
-        return kept
+        return out
     }
-
-    /** How many turns a raven's reply sends (about twenty exchanges). */
-    public const val RAVEN_MAX_TURNS: Int = 40
 
     /** What [msg] says to the model: its text, and for an image reply what was drawn. */
     private fun replayText(msg: LiveMessage): String {

@@ -6,7 +6,6 @@ import crow.raven.backend.FakeBackend
 import crow.raven.backend.FakeImageBackend
 import crow.raven.backend.ImageBackend
 import crow.raven.conversation.ConversationState
-import crow.raven.conversation.ReplyContext
 import crow.raven.conversation.TurnRunner
 import crow.raven.data.BackendMode
 import crow.raven.data.ChatKeys
@@ -14,6 +13,10 @@ import crow.raven.data.ChatSettings
 import crow.raven.data.ConversationRepository
 import crow.raven.data.ImageStore
 import crow.raven.data.InMemoryApiKeyStore
+import crow.raven.ravens.RavenReplies
+import crow.raven.ravens.Ravens
+import crow.agent.ModelProvider
+import kotlin.coroutines.EmptyCoroutineContext
 import crow.signals.currentOwner
 import crow.signals.detachedRoot
 import crow.signals.flush
@@ -33,7 +36,10 @@ internal class TestChat(
     openRouterKey: String = "",
     falKey: String = "",
     customClock: (() -> Long)? = null,
-    replyContext: (String) -> ReplyContext = { ReplyContext() },
+    /** The person's ravens; a raven's conversation replies on `crow-agent` through them. */
+    val ravens: Ravens? = null,
+    /** The model a raven runs on; FakeBackend mode's adapter when `null`. */
+    provider: ModelProvider? = null,
 ) {
     private val owner = detachedRoot { checkNotNull(currentOwner()) }
     private var now = 1_000L
@@ -59,12 +65,37 @@ internal class TestChat(
             clock,
             ids,
         )
-    val state = ConversationState(repository, runner, replyContext, clock, ids)
+    /** Raven replies run on the owner's scope too (no IO thread), so [flush] drives them. */
+    val ravenReplies: RavenReplies? =
+        ravens?.let {
+            RavenReplies(
+                it,
+                settings,
+                keys,
+                ChatBackends(chat, chat, imageBackend, imageBackend),
+                images,
+                owner.coroutineScope,
+                io = EmptyCoroutineContext,
+                clock = clock,
+                ids = ids,
+                providers = provider?.let { model -> { _ -> model } },
+            )
+        }
+    val state =
+        ConversationState(
+            repository,
+            runner,
+            ravenReplies,
+            { Ravens.ravenIdOf(it) != null },
+            clock,
+            ids,
+        )
 
     /** Sends [text] and lets the reply's queued work run. */
     fun send(text: String): Boolean = state.send(text).also { flush() }
 
     fun close() {
+        ravenReplies?.close()
         owner.dispose()
         flush()
         store.close()

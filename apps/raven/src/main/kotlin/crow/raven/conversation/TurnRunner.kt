@@ -29,24 +29,11 @@ import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.launch
 
 /**
- * What a reply is sent with besides the conversation: the [system] message (a raven's identity,
- * soul, rules and memory) and at most [maxTurns] of the latest turns.
- */
-public data class ReplyContext(
-    val system: String? = null,
-    val maxTurns: Int = Int.MAX_VALUE,
-) {
-    init {
-        require(maxTurns > 0) { "A reply needs at least one turn" }
-    }
-}
-
-/**
  * Runs one reply at a time: streams it from the chosen backend and, when the model asks for an
  * image (its `generate_image` tool), makes the image. Events arrive on backend threads and are
  * applied on the graph thread; stopping cancels the job, so nothing from a stopped turn lands.
  *
- * Replaced by `crow-agent` in Raven R2.
+ * Chats from before ravens still reply through it; a raven's conversation runs on `crow-agent`.
  */
 public class TurnRunner(
     private val settings: ChatSettings,
@@ -57,25 +44,23 @@ public class TurnRunner(
     private val scope: CoroutineScope,
     private val clock: () -> Long = System::currentTimeMillis,
     private val ids: () -> String = { java.util.UUID.randomUUID().toString() },
-) : AutoCloseable {
+) : Replier, AutoCloseable {
     private val running = signal(false)
     private var job: Job? = null
     private var reply: LiveMessage? = null
     private var persist: ((LiveMessage) -> Unit)? = null
 
     /** `true` while a reply streams or its image is being made. */
-    public val isRunning: Read<Boolean>
+    override val isRunning: Read<Boolean>
         get() = running
 
     /**
      * Streams [reply] (status `Streaming`) as the answer to [history], calling [persist] with it
      * once it settles: completed, refused, failed or stopped. A running turn is stopped first.
-     * [context] adds the system message and caps how much history is sent.
      */
-    public fun start(
+    override fun start(
         reply: LiveMessage,
         history: List<LiveMessage>,
-        context: ReplyContext = ReplyContext(),
         persist: (LiveMessage) -> Unit,
     ) {
         stop()
@@ -86,7 +71,7 @@ public class TurnRunner(
         val started =
             scope.launch(start = CoroutineStart.LAZY) {
                 try {
-                    run(reply, history, context)
+                    run(reply, history)
                 } finally {
                     // stop() settles a stopped turn itself (and clears `job`), so it never settles
                     // twice;
@@ -104,7 +89,7 @@ public class TurnRunner(
     }
 
     /** Stops the running turn now: what streamed so far is kept and saved as `Stopped`. */
-    public fun stop() {
+    override fun stop() {
         val current = reply ?: return
         job?.cancel()
         if (current.status.peek() == MessageStatus.Streaming)
@@ -125,7 +110,6 @@ public class TurnRunner(
     private suspend fun run(
         reply: LiveMessage,
         history: List<LiveMessage>,
-        context: ReplyContext,
     ) {
         val mode = settings.backend.peek()
         val key = keys.openRouter.getKey()
@@ -136,7 +120,7 @@ public class TurnRunner(
             )
             return
         }
-        val turns = Turns.requestTurns(history, context.maxTurns)
+        val turns = Turns.requestTurns(history)
         if (turns.isEmpty()) {
             reply.fail(ChatErrorKind.InvalidRequest, "Nothing to send yet.")
             return
@@ -148,7 +132,6 @@ public class TurnRunner(
                 effort = settings.effort.peek(),
                 messages = turns,
                 imageTool = images != null,
-                system = context.system,
             )
         val backend = if (mode == BackendMode.Fake) backends.fakeChat else backends.chat
         var imagePrompt: String? = null

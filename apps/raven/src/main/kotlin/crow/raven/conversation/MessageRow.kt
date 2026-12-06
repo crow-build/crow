@@ -7,7 +7,13 @@ import crow.lens.ButtonSize
 import crow.lens.ButtonVariant
 import crow.lens.Lens
 import crow.lens.LensRadius
+import crow.agent.Provenance
+import crow.agent.ui.TraceStatus
 import crow.lens.agent.AgentMarkdown
+import crow.lens.agent.ApprovalCard
+import crow.lens.agent.TraceRow
+import crow.raven.data.StepState
+import crow.runtime.For
 import crow.lens.agent.AgentMessage
 import crow.lens.agent.MessageStatusIndicator
 import crow.lens.agent.ReasoningBlock
@@ -49,6 +55,9 @@ internal fun MessageRow(
     @Once onCopy: () -> Unit,
     @Once onOpenSettings: () -> Unit,
     @Once onOpenImage: (MediaItem) -> Unit,
+    /** Answers the approval the reply waits for ([LiveMessage.approval]). */
+    @Once onAnswer: (approved: Boolean) -> Unit = {},
+    @Once onStartFresh: () -> Unit = {},
 ) {
     if (message.role == MessageRole.User) {
         val userStatus by {
@@ -106,6 +115,19 @@ internal fun MessageRow(
                                 message.status.value == MessageStatus.Refused,
                     )
                 }
+                // What the raven did on the way: read a note, saved one. A step's state is part of
+                // its key, so a finished step's row shows its new state.
+                For(message.steps.value.withIndex().toList(), key = { "${it.index}:${it.value.state}" }) { step ->
+                    TraceRow(
+                        title = step.value.title,
+                        status =
+                            when (step.value.state) {
+                                StepState.Running -> TraceStatus.Running
+                                StepState.Done -> TraceStatus.Completed
+                                StepState.Failed -> TraceStatus.Error
+                            },
+                    )
+                }
             },
         ) {
             // Streaming assistant reply: renders incremental CommonMark + GFM + syntax-highlighted
@@ -120,6 +142,8 @@ internal fun MessageRow(
 
             // The model answered with its image tool: the image (or its progress) follows the text.
             if (message.imagePrompt.value != null) ImageReply(message, onOpenImage)
+
+            if (message.approval.value != null) ApprovalPrompt(message, onAnswer, onStartFresh)
 
             if (message.status.value == MessageStatus.Stopped) {
                 MessageStatusIndicator(status = AgentMessageStatus.Stopped)
@@ -142,6 +166,37 @@ internal fun MessageRow(
             }
         }
     }
+}
+
+/** The approval [message]'s reply waits for: what the raven wants to do, and why it asks. */
+@Ui
+private fun ApprovalPrompt(
+    @Once message: LiveMessage,
+    @Once onAnswer: (approved: Boolean) -> Unit,
+    @Once onStartFresh: () -> Unit,
+) {
+    ApprovalCard(
+        title = message.approval.value?.title.orEmpty(),
+        actionSummary = message.approval.value?.summary.orEmpty(),
+        onApprove = { onAnswer(true) },
+        onDeny = { onAnswer(false) },
+        provenance = if (message.approval.value?.untrusted == true) Provenance.Untrusted else Provenance.Trusted,
+        approveLabel = "Allow",
+        details = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    text = message.approval.value?.reason.orEmpty(),
+                    style = Lens.typography.footnote,
+                    color = Lens.colors.mutedForeground,
+                )
+                if (message.approval.value?.canStartFresh == true) {
+                    Button(onClick = onStartFresh, variant = ButtonVariant.Outline, size = ButtonSize.Sm) {
+                        Text("Start fresh")
+                    }
+                }
+            }
+        },
+    )
 }
 
 @Ui

@@ -21,6 +21,7 @@ import crow.raven.data.SecretApiKeyStore
 import crow.raven.data.openChatStore
 import crow.raven.models.ModelCatalog
 import crow.raven.models.OpenRouterModelSource
+import crow.raven.ravens.RavenReplies
 import crow.raven.ravens.Ravens
 import crow.runtime.CrowApplication
 import crow.runtime.ProcessHost
@@ -112,13 +113,25 @@ public fun turnRunner(
 public fun ravens(process: ProcessHost): Ravens =
     Ravens(AgentDirectory(File(chatDir(process), "ravens")))
 
-/** A raven's conversation sends its prompt with every reply. */
+/** A raven's replies run on `crow-agent`, on the process's scope like [turnRunner]'s. */
+@Provides(App::class)
+public fun ravenReplies(
+    ravens: Ravens,
+    settings: ChatSettings,
+    keys: ChatKeys,
+    backends: ChatBackends,
+    images: ImageStore,
+    process: ProcessHost,
+): RavenReplies = RavenReplies(ravens, settings, keys, backends, images, process.owner.coroutineScope)
+
+/** A raven's conversation replies through [RavenReplies]; a chat from before ravens, [TurnRunner]. */
 @Provides(App::class)
 public fun conversationState(
     repository: ConversationRepository,
     runner: TurnRunner,
-    ravens: Ravens,
-): ConversationState = ConversationState(repository, runner, replyContext = ravens::replyContext)
+    ravenReplies: RavenReplies,
+): ConversationState =
+    ConversationState(repository, runner, ravenReplies, isRavenConversation = { Ravens.ravenIdOf(it) != null })
 
 /**
  * The model list refreshes on the process's scope: leaving the picker doesn't drop a fetch halfway.

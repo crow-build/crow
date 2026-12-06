@@ -189,4 +189,22 @@ public data class ChatMessage(
      * image itself is the [MediaItem] made for this message.
      */
     public val imagePrompt: String? = null,
+    /** What a raven did while replying (read a note, saved one), in order. */
+    public val steps: List<ReplyStep> = emptyList(),
 )
+
+/** One thing a raven did while replying, shown above its answer. */
+public data class ReplyStep(
+    /** What it did, for the person: "Saved memory/tea.md". */
+    public val title: String,
+    public val state: StepState = StepState.Done,
+    /** The tool call this step shows, while the reply runs; not stored. */
+    public val callId: String = "",
+)
+
+/** Where a [ReplyStep] is. */
+public enum class StepState {
+    Running,
+    Done,
+    Failed,
+}
