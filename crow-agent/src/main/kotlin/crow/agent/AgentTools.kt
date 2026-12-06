@@ -2,6 +2,8 @@ package crow.agent
 
 import crow.schema.ParseResult
 import crow.schema.Schema
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 
 /**
  * A mistake in the model's own tool arguments (no such file, text not found, a bad pattern), shown
@@ -156,6 +158,8 @@ public class AgentToolRegistry(initial: Collection<AgentTool<*>> = emptyList()) 
                 } catch (ce: kotlinx.coroutines.CancellationException) {
                     throw ce
                 } catch (e: Exception) {
+                    // A tool interrupted by a Stop may throw an I/O error: it didn't finish.
+                    currentCoroutineContext().ensureActive()
                     val safeMsg =
                         VaultPlaceholders.redactSecrets(
                             e.message ?: e::class.simpleName ?: "Tool execution failed",

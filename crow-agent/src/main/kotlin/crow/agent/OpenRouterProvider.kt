@@ -64,7 +64,7 @@ public class OpenRouterProvider(
         withContext(Dispatchers.IO) {
             val apiKey = apiKeyProvider().trim()
             if (apiKey.isEmpty()) {
-                throw ModelProviderException("OpenRouter API key is missing")
+                throw ModelProviderException("OpenRouter API key is missing", kind = ModelErrorKind.Auth)
             }
             val requestBody = buildRequestJson(request, stream = true)
             var connection: HttpURLConnection? = null
@@ -122,22 +122,30 @@ public class OpenRouterProvider(
             } catch (ce: CancellationException) {
                 connection?.disconnect()
                 throw ce
-            } catch (mpe: ModelProviderException) {
-                val safeMsg = VaultPlaceholders.redactSecrets(mpe.message ?: "Provider error", listOf(apiKey))
-                if (safeMsg == mpe.message) throw mpe
-                throw ModelProviderException(safeMsg, mpe.httpStatus, mpe.cause, mpe.kind, mpe.retryAfterSeconds)
-            } catch (timeout: SocketTimeoutException) {
-                throw ModelProviderException(
-                    "The connection timed out. Check your network and retry.",
-                    cause = timeout,
-                    kind = ModelErrorKind.Network,
-                )
-            } catch (io: IOException) {
-                throw ModelProviderException(
-                    "Couldn't reach OpenRouter. Check your connection and retry.",
-                    cause = io,
-                    kind = ModelErrorKind.Network,
-                )
+            } catch (e: Exception) {
+                // A Stop disconnects the socket mid-read: whatever the read threw, that's the
+                // cancel, not a network failure.
+                currentCoroutineContext().ensureActive()
+                throw when (e) {
+                    is ModelProviderException -> {
+                        val safeMsg = VaultPlaceholders.redactSecrets(e.message ?: "Provider error", listOf(apiKey))
+                        if (safeMsg == e.message) e
+                        else ModelProviderException(safeMsg, e.httpStatus, e.cause, e.kind, e.retryAfterSeconds)
+                    }
+                    is SocketTimeoutException ->
+                        ModelProviderException(
+                            "The connection timed out. Check your network and retry.",
+                            cause = e,
+                            kind = ModelErrorKind.Network,
+                        )
+                    is IOException ->
+                        ModelProviderException(
+                            "Couldn't reach OpenRouter. Check your connection and retry.",
+                            cause = e,
+                            kind = ModelErrorKind.Network,
+                        )
+                    else -> e
+                }
             } finally {
                 cancelHook?.dispose()
                 connection?.disconnect()
@@ -490,8 +498,17 @@ internal class ReasoningDetails {
         val fields = (chunk as? JsonValue.Obj)?.fields ?: return
         val index = fields["index"]
         val type = fields["type"]
+        val id = fields["id"]?.takeIf { it != JsonValue.Null }
+        // A chunk continues the last block with its index and type, unless both carry ids and
+        // they differ (two blocks can share an index).
         val block =
-            blocks.lastOrNull { index != null && index != JsonValue.Null && it["index"] == index && it["type"] == type }
+            blocks.lastOrNull {
+                index != null &&
+                    index != JsonValue.Null &&
+                    it["index"] == index &&
+                    it["type"] == type &&
+                    (id == null || it["id"].let { old -> old == null || old == JsonValue.Null || old == id })
+            }
         if (block == null) {
             blocks += LinkedHashMap(fields)
             return
@@ -502,7 +519,8 @@ internal class ReasoningDetails {
                 when {
                     key in CONCATENATED && old is JsonValue.Str && value is JsonValue.Str ->
                         JsonValue.Str(old.value + value.value)
-                    value == JsonValue.Null && old != null -> old
+                    // A later empty chunk never wipes what came before (a signature, an id).
+                    (value == JsonValue.Null || value == JsonValue.Str("")) && old != null -> old
                     else -> value
                 }
         }

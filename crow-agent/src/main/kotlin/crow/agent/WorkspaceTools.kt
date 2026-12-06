@@ -4,6 +4,7 @@ import crow.schema.Schema
 import crow.schema.Schemas
 import java.io.File
 import java.nio.file.FileSystems
+import java.util.regex.PatternSyntaxException
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runInterruptible
@@ -125,6 +126,7 @@ public class WorkspaceTools(
             withContext(Dispatchers.IO) {
                 val file = resolve(args.path)
                 requireArgument(file.isFile) { "No file '${args.path}'" }
+                requireArgument(file.length() <= MAX_READ_BYTES) { "'${args.path}' is over 1 MB: too large to read" }
                 // One read: the text shown and its trust come from the same bytes.
                 val bytes = file.readBytes()
                 val lines = bytes.toString(Charsets.UTF_8).reader().readLines()
@@ -394,7 +396,18 @@ public class WorkspaceTools(
         requireArgument(!File(clean).isAbsolute && ".." !in clean.split('/')) {
             "Globs stay inside your workspace"
         }
-        val matcher = FileSystems.getDefault().getPathMatcher("glob:$clean")
+        val matchers =
+            try {
+                listOfNotNull(
+                    FileSystems.getDefault().getPathMatcher("glob:$clean"),
+                    // `**/*.md` should match top-level files too, as people expect.
+                    if (clean.startsWith("**/"))
+                        FileSystems.getDefault().getPathMatcher("glob:${clean.removePrefix("**/")}")
+                    else null,
+                )
+            } catch (e: PatternSyntaxException) {
+                throw ToolArgumentException("Not a glob: ${e.description}")
+            }
         val base = File(rootPath)
         return base
             .walkTopDown()
@@ -405,13 +418,8 @@ public class WorkspaceTools(
             // A file whose link points out of the workspace is not the workspace's.
             .filter { it.canonicalPath.startsWith(rootPath + File.separator) }
             .filter { file ->
-                val rel = relative(file)
-                matcher.matches(java.nio.file.Paths.get(rel)) ||
-                    // `**/*.md` should match top-level files too, as people expect.
-                    (clean.startsWith("**/") &&
-                        FileSystems.getDefault()
-                            .getPathMatcher("glob:${clean.removePrefix("**/")}")
-                            .matches(java.nio.file.Paths.get(rel)))
+                val rel = java.nio.file.Paths.get(relative(file))
+                matchers.any { it.matches(rel) }
             }
             .sortedBy { relative(it) }
             .toList()
@@ -429,6 +437,7 @@ public class WorkspaceTools(
         private const val MAX_MATCHES = 200
         private const val MAX_OUTPUT_CHARS = 16_000
         private const val MAX_GREP_FILE_BYTES = 1_000_000L
+        private const val MAX_READ_BYTES = 1_000_000L
 
         private fun String.capOutput(): String =
             if (length <= MAX_OUTPUT_CHARS) this

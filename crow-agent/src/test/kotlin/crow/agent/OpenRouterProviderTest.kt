@@ -12,6 +12,7 @@ import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 
 /** `OpenRouterProvider` against a local server: what Raven's own backend already handled (R5c). */
@@ -52,6 +53,70 @@ class OpenRouterProviderTest {
         serve(reply) { provider, _ -> assertFailsWith<ModelProviderException> { provider.complete(request) } }
 
     // --- reasoning --------------------------------------------------------------------------------
+
+    @Test
+    fun reasoningBlocksSharingAnIndexStaySeparateAndAnEmptySignatureKeepsTheReal() {
+        val body =
+            sse(
+                """{"choices":[{"delta":{"reasoning_details":[{"type":"reasoning.text","text":"a","index":0,"id":"r1"}]}}]}""",
+                """{"choices":[{"delta":{"reasoning_details":[{"type":"reasoning.text","signature":"sig==","index":0,"id":"r1"}]}}]}""",
+                """{"choices":[{"delta":{"reasoning_details":[{"type":"reasoning.text","signature":"","index":0}]}}]}""",
+                """{"choices":[{"delta":{"reasoning_details":[{"type":"reasoning.text","text":"b","index":0,"id":"r2"}]}}]}""",
+                """{"choices":[{"delta":{"content":"Hi"},"finish_reason":"stop"}]}""",
+            )
+        val response = serve(Reply(200, body)) { provider, _ -> provider.complete(request) }
+        assertEquals(
+            """[{"type":"reasoning.text","text":"a","index":0,"id":"r1","signature":"sig=="},""" +
+                """{"type":"reasoning.text","text":"b","index":0,"id":"r2"}]""",
+            response.reasoningDetailsJson,
+        )
+    }
+
+    @Test
+    fun aMissingKeyIsAnAuthFailure() = runBlocking {
+        val provider = OpenRouterProvider(apiKeyProvider = { " " }, endpoint = "http://127.0.0.1:9/v1")
+        assertEquals(ModelErrorKind.Auth, assertFailsWith<ModelProviderException> { provider.complete(request) }.kind)
+    }
+
+    @Test
+    fun aCancelMidStreamIsACancelNotANetworkFailure() {
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        val release = java.util.concurrent.CountDownLatch(1)
+        server.createContext("/v1/chat/completions") { exchange ->
+            exchange.requestBody.readBytes()
+            exchange.responseHeaders.add("Content-Type", "text/event-stream")
+            exchange.sendResponseHeaders(200, 0)
+            exchange.responseBody.write(sse("""{"choices":[{"delta":{"content":"Hel"}}]}""", done = false).toByteArray())
+            exchange.responseBody.flush()
+            release.await(10, java.util.concurrent.TimeUnit.SECONDS)
+            runCatching { exchange.responseBody.close() }
+        }
+        server.executor = java.util.concurrent.Executors.newSingleThreadExecutor()
+        server.start()
+        try {
+            val provider =
+                OpenRouterProvider(apiKeyProvider = { KEY }, endpoint = "http://127.0.0.1:${server.address.port}/v1/chat/completions")
+            runBlocking {
+                val streaming = kotlinx.coroutines.CompletableDeferred<Unit>()
+                var thrown: Throwable? = null
+                val job =
+                    launch {
+                        try {
+                            provider.complete(request) { if (it is ModelStreamEvent.TextDelta) streaming.complete(Unit) }
+                        } catch (e: Throwable) {
+                            thrown = e
+                        }
+                    }
+                streaming.await()
+                job.cancel()
+                job.join()
+                assertTrue(thrown is kotlinx.coroutines.CancellationException, thrown.toString())
+            }
+        } finally {
+            release.countDown()
+            server.stop(0)
+        }
+    }
 
     @Test
     fun reasoningDetailsAreMergedShownAndSentBackWithTheToolCall() {

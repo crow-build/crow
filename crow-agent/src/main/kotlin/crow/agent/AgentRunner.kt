@@ -10,6 +10,7 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -527,7 +528,8 @@ public class AgentRunner(
             }
         }
         // No wake-up running: end a run paused for approval, if there is one. If a wake-up holds
-        // the lock but hasn't started, it sees the request when it does.
+        // the lock but hasn't started, it sees the request when it does; if one is finishing, the
+        // request stays for the next wake-up, which ends the run if it's still open.
         if (!runMutex.tryLock()) return
         try {
             recordStop("")
@@ -580,22 +582,31 @@ public class AgentRunner(
                     }
                     runLocked(onStream)
                 }
-                // A Stop that landed after the scope ended but before the lock is released still
-                // ends a run left paused. (A race window no test can hit deterministically.)
-                if (stopRequested && result.status == AgentRunStatus.WaitingForApproval) recordStop("")
+                // A Stop that landed after the scope ended still ends a run left paused. It's read
+                // and cleared with the job under the gate: a later Stop finds no job and the lock
+                // held, so it stays requested for the next wake-up, which applies it to a run still
+                // open. (A race window no test can hit deterministically.)
+                val lateStop =
+                    synchronized(stopGate) {
+                        activeJob = null
+                        stopRequested.also { stopRequested = false }
+                    }
+                if (lateStop && result.status == AgentRunStatus.WaitingForApproval) recordStop("")
                 else result
             } catch (ce: CancellationException) {
-                if (!stopRequested) throw ce // the process going away: leave the run to resume
+                // The process going away: leave the run to resume.
+                if (!stopRequested) throw ce
                 val partial = synchronized(streamed) { streamed.toString() }
                 val stopped = withContext(NonCancellable) { recordStop(partial) }
-                // When the caller was cancelled too, it still is.
-                currentCoroutineContext().ensureActive()
-                stopped
-            } finally {
                 synchronized(stopGate) {
                     activeJob = null
                     stopRequested = false
                 }
+                // When the caller was cancelled too, it still is.
+                currentCoroutineContext().ensureActive()
+                stopped
+            } finally {
+                synchronized(stopGate) { activeJob = null }
                 synchronized(streamed) { streamed.clear() }
             }
         }
@@ -944,6 +955,12 @@ public class AgentRunner(
                 if (!stopRequested) statusSignal.value = AgentReplay.replay(eventLog).status
                 throw ce
             } catch (e: Exception) {
+                // A provider may report a cancel (a Stop, or the process going away) as an I/O
+                // failure; it is still a cancel, recorded as one by runPending.
+                if (!currentCoroutineContext().isActive) {
+                    if (!stopRequested) statusSignal.value = AgentReplay.replay(eventLog).status
+                    currentCoroutineContext().ensureActive()
+                }
                 val safeErr =
                     VaultPlaceholders.redactSecrets(
                         e.message ?: e::class.simpleName ?: "Agent run failed",
@@ -980,8 +997,15 @@ public class AgentRunner(
         runReceipts: MutableList<PrivacyReceipt>,
         turnsExecuted: Int,
     ): AgentRunResult? {
-        // Each call carries its request's taint; an untrusted result taints the calls after it.
-        var runTainted = false
+        // Each call carries its request's taint; an untrusted result taints the calls after it,
+        // including results recorded before a pause or a crash (the turn's results since its
+        // assistant message).
+        // Calls run in order, so every result recorded for this turn came before the open calls.
+        val turnStart = state.messages.indexOfLast { it.role == ModelRole.Assistant }
+        var runTainted =
+            (turnStart + 1 until state.messages.size).any {
+                state.messages[it].role == ModelRole.Tool && state.messageTainted[it]
+            }
         val secretValues = vault.knownSecretValues()
         for (call in state.pendingToolCalls) {
             currentCoroutineContext().ensureActive()
@@ -1025,8 +1049,10 @@ public class AgentRunner(
                     tool.name in scope.alwaysAskTools ||
                     (scope.requireApprovalWhenTainted && taintedNow && tool.risk != ToolRisk.ReadOnly)
 
-            if (needsApproval) {
-                val resolution = state.resolvedApprovals[callKey]
+            // A recorded answer always counts: a denial is never run, even if this call no longer
+            // looks like it needs asking.
+            val resolution = state.resolvedApprovals[callKey]
+            if (needsApproval || resolution != null) {
                 if (resolution == null) {
                     val approvalId = "apr_${runId}_t${state.currentTurnSeq}_${call.callId}"
                     val reason =

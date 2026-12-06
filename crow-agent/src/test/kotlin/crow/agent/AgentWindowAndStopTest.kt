@@ -499,4 +499,80 @@ class AgentWindowAndStopTest {
             assertEquals(AgentEvent.RunStopped("run_1", "partial", 5), it.readFrom(0).single().event)
         }
     }
+
+    // --- cancels reported as failures (v3 code review) -------------------------------------------
+
+    @Test
+    fun aStopThatAProviderReportsAsANetworkFailureIsStillAStop() = runBlocking {
+        // OpenRouter's socket closes under a Stop, and the read fails with an I/O error.
+        val provider =
+            object : ModelProvider {
+                override val providerId = "socket"
+                override val endpoint = "test://socket"
+
+                override suspend fun complete(request: ModelRequest, onStream: ((ModelStreamEvent) -> Unit)?): ModelResponse {
+                    onStream?.invoke(ModelStreamEvent.TextDelta("Hel"))
+                    try {
+                        awaitCancellation()
+                    } catch (_: kotlinx.coroutines.CancellationException) {
+                        throw ModelProviderException("Socket closed", kind = ModelErrorKind.Network)
+                    }
+                }
+            }
+        val log = InMemoryAgentEventLog()
+        val agent = runner(provider, log)
+        agent.sendUserMessage("Hello")
+        val result = agent.runPending { if (it is ModelStreamEvent.TextDelta) agent.stop() }
+        assertEquals(AgentRunStatus.Stopped, result.status)
+        assertEquals("Hel", log.readFrom(0).firstNotNullOf { it.event as? AgentEvent.RunStopped }.partialText)
+        assertFalse(log.readFrom(0).any { it.event is AgentEvent.RunFailed })
+    }
+
+    @Test
+    fun aToolThatFailsBecauseItWasStoppedIsAnsweredAsNotRun() = runBlocking {
+        lateinit var agent: AgentRunner
+        val tool =
+            object : AgentTool<Unit> {
+                override val name = "download"
+                override val description = "Downloads a file"
+                override val parameters = Schemas.objectOf<Unit> { construct {} }
+
+                override suspend fun execute(args: Unit, context: ToolCallContext): ToolExecutionResult {
+                    agent.stop()
+                    try {
+                        awaitCancellation()
+                    } catch (_: kotlinx.coroutines.CancellationException) {
+                        throw java.io.IOException("Stream closed")
+                    }
+                }
+            }
+        val log = InMemoryAgentEventLog()
+        val provider = FakeModelProvider(listOf(ModelResponse(text = "", toolCalls = listOf(ModelToolCall("c1", "download", "{}")))))
+        agent = runner(provider, log, tools = AgentToolRegistry(listOf(tool)))
+        agent.sendUserMessage("Get it")
+        assertEquals(AgentRunStatus.Stopped, agent.runPending().status)
+        assertFalse(log.readFrom(0).any { it.event is AgentEvent.ToolResult })
+        val answered = agent.replayState().messages.single { it.role == ModelRole.Tool }
+        assertEquals(AgentReplay.STOPPED_TOOL_RESULT, answered.content)
+    }
+
+    @Test
+    fun stoppingACleanPausedRunAfterATaintedOneRecordsItClean() = runBlocking {
+        val log = InMemoryAgentEventLog()
+        val provider =
+            FakeModelProvider(
+                listOf(
+                    ModelResponse(text = "Read it."),
+                    ModelResponse(text = "", toolCalls = listOf(ModelToolCall("c1", "post", "{}"))),
+                )
+            )
+        val agent = runner(provider, log, tools = AgentToolRegistry(listOf(askingTool)))
+        agent.sendUserMessage("From a web page", provenance = Provenance.Untrusted)
+        assertEquals(AgentRunStatus.Completed, agent.runPending().status)
+        agent.startFresh()
+        agent.sendUserMessage("Post it")
+        assertEquals(AgentRunStatus.WaitingForApproval, agent.runPending().status)
+        agent.stop()
+        assertFalse(log.readFrom(0).last { it.event is AgentEvent.RunStopped }.let { (it.event as AgentEvent.RunStopped).tainted })
+    }
 }

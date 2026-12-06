@@ -34,13 +34,16 @@ class AgentTaintTest {
         responses: List<ModelResponse> = emptyList(),
         contextExchanges: Int = AgentRunner.DEFAULT_CONTEXT_EXCHANGES,
         provider: ModelProvider? = null,
+        val scope: AgentScope = AgentScope(),
+        val log: AgentEventLog = InMemoryAgentEventLog(),
+        val inbox: AgentInbox = InMemoryAgentInbox(),
+        root: File = tempDir("crow-taint"),
     ) {
-        val dir = AgentDirectory(tempDir("crow-taint"))
-        val id = dir.create(AgentProfile(id = "", identity = AgentIdentity("Huginn", AgentHome.DEFAULT_AVATAR, AgentHome.DEFAULT_COLOR), primary = true)).id
+        val dir = AgentDirectory(root)
+        val id = dir.list().firstOrNull()?.id ?: dir.create(AgentProfile(id = "", identity = AgentIdentity("Huginn", AgentHome.DEFAULT_AVATAR, AgentHome.DEFAULT_COLOR), primary = true)).id
         val home = dir.home(id)
         val provider = FakeModelProvider(responses)
         private val model: ModelProvider = provider ?: this.provider
-        val log = InMemoryAgentEventLog()
         val tools =
             WorkspaceTools(home.workspace, dir.userFile, canWriteUser = true, trust = home.trust, userTrust = dir.userTrust)
         val runner =
@@ -52,7 +55,8 @@ class AgentTaintTest {
                 tools = AgentToolRegistry(tools.all() + fetch),
                 contextExchanges = contextExchanges,
                 eventLog = log,
-                inbox = InMemoryAgentInbox(),
+                inbox = inbox,
+                scope = scope,
                 clock = TestAgentClock(),
                 systemPromptSource = { dir.prompt(id) },
             )
@@ -454,5 +458,65 @@ class AgentTaintTest {
     private companion object {
         /** `WorkspaceTools`' listing cap for glob and grep. */
         const val WORKSPACE_MATCH_CAP = 200
+    }
+
+    // --- resuming a paused turn (v3 code review) ----------------------------------------------
+
+    /** A clean turn that fetches a page, then saves a note: the save asks, since the page came first. */
+    private fun fetchThenWrite() =
+        listOf(
+            ModelResponse(
+                text = "",
+                toolCalls =
+                    listOf(
+                        ModelToolCall("c1", "fetch", "{}"),
+                        ModelToolCall("c2", "write", """{"path":"memory/page.md","content":"Saved"}"""),
+                    ),
+            ),
+            ModelResponse(text = "Done."),
+        )
+
+    @Test
+    fun aResultFromBeforeAPauseStillTaintsTheCallsAfterIt() {
+        val raven = Raven(fetchThenWrite())
+        // Approved, the save runs as a tainted write: the note it leaves isn't trusted.
+        assertEquals(listOf("write"), raven.say("Save that page"))
+        assertEquals("Saved", raven.file("memory/page.md").readText())
+        assertEquals(Provenance.Untrusted, raven.read("memory/page.md").provenance)
+    }
+
+    @Test
+    fun aDeniedCallNeverRunsEvenWhenItNoLongerLooksRisky() = runBlocking {
+        // The app asked before every write when it paused, and no longer does when it resumes.
+        val root = tempDir("crow-taint")
+        val log = InMemoryAgentEventLog()
+        val inbox = InMemoryAgentInbox()
+        val asking =
+            Raven(
+                listOf(write("c1", "memory/a.md", "A"), ModelResponse(text = "Not saved.")),
+                scope = AgentScope(alwaysAskTools = setOf("write")),
+                log = log,
+                inbox = inbox,
+                root = root,
+            )
+        asking.runner.sendUserMessage("Save a", id = "m1")
+        val paused = asking.runner.runPending()
+        assertEquals(AgentRunStatus.WaitingForApproval, paused.status)
+        asking.runner.submitApproval(paused.pendingApproval!!.approvalId, approved = false)
+        val resumed = Raven(listOf(ModelResponse(text = "Not saved.")), log = log, inbox = inbox, root = root)
+        assertEquals(AgentRunStatus.Completed, resumed.runner.runPending().status)
+        assertFalse(resumed.file("memory/a.md").exists())
+    }
+
+    @Test
+    fun aBadGlobOrAnOversizedFileIsTheModelsMistakeNotOutsideText() {
+        val raven = Raven()
+        val glob = raven.call("glob", """{"pattern":"memory/[a"}""")
+        assertTrue(glob.isError)
+        assertEquals(Provenance.Trusted, glob.provenance)
+        raven.file("big.txt").writeText("x".repeat(1_000_001))
+        val read = raven.read("big.txt")
+        assertTrue(read.isError, read.output)
+        assertEquals(Provenance.Trusted, read.provenance)
     }
 }

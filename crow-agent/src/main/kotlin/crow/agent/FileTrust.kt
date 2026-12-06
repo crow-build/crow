@@ -39,7 +39,7 @@ public class FileTrust(
     /** The record file. */
     private val record: File,
 ) {
-    private val lock: Any = LOCKS.computeIfAbsent(record.absoluteFile.normalize().path) { Any() }
+    private val lock: Any = LOCKS.computeIfAbsent(record.canonicalPath) { Any() }
 
     /**
      * Reads [file] once and returns its text with its provenance, computed from those same bytes.
