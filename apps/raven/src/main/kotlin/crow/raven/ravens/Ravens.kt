@@ -6,6 +6,7 @@ import crow.agent.AgentProfile
 import crow.signals.Read
 import crow.signals.Signal
 import crow.signals.signal
+import java.io.File
 
 /**
  * The person's ravens (`RAVEN.md` §3), kept as open files in [directory]: who they are, the shared
@@ -15,7 +16,12 @@ import crow.signals.signal
  * The files are small and read on the calling thread, like the rest of Raven's local state.
  */
 public class Ravens(public val directory: AgentDirectory) {
-    private val all: Signal<List<AgentProfile>> = signal(directory.list())
+    init {
+        // Ravens deleted while their files were still in use, before the process ended.
+        for (raven in directory.list()) if (deleting(raven.id)) directory.delete(raven.id)
+    }
+
+    private val all: Signal<List<AgentProfile>> = signal(visible())
 
     /** Every raven, the primary first, then by name. */
     public val list: Read<List<AgentProfile>>
@@ -74,15 +80,27 @@ public class Ravens(public val directory: AgentDirectory) {
     }
 
     /**
-     * Deletes raven [id]'s files; the primary can't be deleted. If it was selected, the primary is.
-     * Its conversation is the app's to delete (`deleteRaven`), so a later raven given the same id
-     * never inherits it.
+     * Deletes raven [id]: it leaves [list] now (if it was selected, the primary is), and its files
+     * are marked for [deleteFiles], once nothing writes them. Until they're gone a new raven never
+     * gets its id; if the process ends first, the next start deletes them. The primary can't be
+     * deleted. Its conversation is the app's to delete (`deleteRaven`).
      */
     public fun delete(id: String) {
-        directory.delete(id)
+        val raven = all.peek().firstOrNull { it.id == id } ?: return
+        check(!raven.primary) { "The primary raven can't be deleted" }
+        File(directory.home(id).root, DELETING).writeText("")
         refresh()
         if (selectedId.peek() == id) selectedId.value = all.peek().firstOrNull { it.primary }?.id
     }
+
+    /** Deletes the files of raven [id], which [delete] marked; from any thread. */
+    public fun deleteFiles(id: String) {
+        if (deleting(id)) directory.delete(id)
+    }
+
+    private fun deleting(id: String): Boolean = File(directory.home(id).root, DELETING).exists()
+
+    private fun visible(): List<AgentProfile> = directory.list().filterNot { deleting(it.id) }
 
     /** Replaces `USER.md` with [text]. */
     public fun saveUserNotes(text: String) {
@@ -90,11 +108,14 @@ public class Ravens(public val directory: AgentDirectory) {
     }
 
     private fun refresh() {
-        all.value = directory.list()
+        all.value = visible()
     }
 
     public companion object {
         private const val PREFIX = "raven:"
+
+        /** Marks a raven's home as deleted while its files wait to go. */
+        private const val DELETING = ".deleting"
 
         /** The id of raven [ravenId]'s one conversation. */
         public fun conversationId(ravenId: String): String = PREFIX + ravenId

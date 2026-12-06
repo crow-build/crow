@@ -92,9 +92,10 @@ internal class TestChat(
     /** Sends [text] and lets the reply's queued work run. */
     fun send(text: String): Boolean = state.send(text).also { flush() }
 
+    /** As the app shuts down: the owner (and its scope) goes first, then the graph closes. */
     fun close() {
-        ravenReplies?.close()
         owner.dispose()
+        ravenReplies?.close()
         flush()
         store.close()
     }

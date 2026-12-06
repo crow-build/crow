@@ -595,6 +595,8 @@ public class AgentRunner(
                             if (runOpen) coroutineContext.cancel(STOPPED) else stopRequested = false
                         }
                     }
+                    // Stopped or cancelled before it began: the run takes nothing from the inbox.
+                    ensureActive()
                     runLocked(onStream)
                 }
                 // A Stop that landed after the scope ended still ends a run left paused. It's read

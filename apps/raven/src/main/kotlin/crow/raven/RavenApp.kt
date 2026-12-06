@@ -249,9 +249,10 @@ internal fun openRaven(graph: RavenGraph, ravenId: String) {
  * conversation closes; [RavenRoot]'s effect then opens the primary's.
  */
 internal fun deleteRaven(graph: RavenGraph, ravenId: String) {
-    // The conversation first: its reply stops, and the files go once its log has closed (work a
-    // stopped reply left on the log finishes first).
-    graph.conversation.delete(Ravens.conversationId(ravenId)) { graph.ravens.delete(ravenId) }
+    // Gone from the list and the screen now; its files go once its log has closed (work a stopped
+    // reply left on it finishes first).
+    graph.ravens.delete(ravenId)
+    graph.conversation.delete(Ravens.conversationId(ravenId)) { graph.ravens.deleteFiles(ravenId) }
 }
 
 /**

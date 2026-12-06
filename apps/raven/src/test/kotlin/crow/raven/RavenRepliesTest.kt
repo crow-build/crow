@@ -282,6 +282,25 @@ class RavenRepliesTest {
     }
 
     @Test
+    fun closingTheAppMidReplyEndsItStopped() {
+        val gate = Gate()
+        val s = setup(handler = { _, _ -> gate.hold() }, io = kotlinx.coroutines.Dispatchers.IO)
+        s.chat.send("Hello")
+        while (!gate.entered.isCompleted) s.idle()
+        opened -= s.chat
+        s.chat.close()
+        gate.release.complete(Unit)
+        val deadline = System.currentTimeMillis() + 10_000
+        while (true) {
+            val events = FileAgentEventLog(File(s.home.root, "events.wal")).use { log -> log.readFrom(0).map { it.event } }
+            if (events.last() is AgentEvent.RunStopped) break
+            check(System.currentTimeMillis() < deadline) { "the run never ended: ${events.last()}" }
+            Thread.sleep(5)
+        }
+        assertEquals(MessageStatus.Stopped, s.chat.repository.loadMessages(s.conversationId).last().status)
+    }
+
+    @Test
     fun aDeniedWriteDoesNothing() {
         val s = setup(listOf(write("c1", "memory/tea.md", "Ada likes tea"), ModelResponse(text = "Not saved.")))
         s.taintMemory()
@@ -739,7 +758,9 @@ class RavenRepliesTest {
 
     /** What `deleteRaven` does, on a [TestChat]. */
     private fun deleteRaven(chat: TestChat, id: String) {
-        chat.state.delete(Ravens.conversationId(id)) { checkNotNull(chat.ravens).delete(id) }
+        val ravens = checkNotNull(chat.ravens)
+        ravens.delete(id)
+        chat.state.delete(Ravens.conversationId(id)) { ravens.deleteFiles(id) }
         flush()
     }
 
@@ -807,14 +828,57 @@ class RavenRepliesTest {
         val home = s.ravens.directory.home(other.id).root
         deleteRaven(s.chat, other.id)
         s.idle()
+        // Gone from the list and the screen at once, so nothing opens it again.
+        assertTrue(s.ravens.list.peek().none { it.id == other.id })
+        assertEquals(s.id, s.ravens.selectedId.peek())
         assertTrue(home.exists(), "its files went while its stopped reply was still writing them")
+        // A raven made meanwhile doesn't get its id, or its files.
+        val again = s.ravens.create(crow.agent.AgentProfile(id = "", identity = AgentIdentity("Muninn", "🦉", 0)))
+        assertTrue(again.id != other.id)
         gate.release.complete(Unit)
         val deadline = System.currentTimeMillis() + 10_000
         while (home.exists()) {
             check(System.currentTimeMillis() < deadline) { "its files never went" }
             s.idle()
         }
-        assertTrue(s.ravens.list.peek().none { it.id == other.id })
+    }
+
+    @Test
+    fun aRavenDeletedJustBeforeTheAppClosesStillGoesOnceItsReplyLetsGo() {
+        val gate = Gate()
+        val s = setup(handler = { _, _ -> gate.hold() }, io = kotlinx.coroutines.Dispatchers.IO)
+        val other = s.ravens.create(crow.agent.AgentProfile(id = "", identity = AgentIdentity("Muninn", "🦉", 0)))
+        s.chat.state.open(Ravens.conversationId(other.id))
+        s.chat.send("Hello")
+        while (!gate.entered.isCompleted) s.idle()
+        deleteRaven(s.chat, other.id)
+        // The app's thread stops with the app: nothing runs there any more.
+        opened -= s.chat
+        s.chat.close()
+        gate.release.complete(Unit)
+        val home = s.ravens.directory.home(other.id).root
+        val deadline = System.currentTimeMillis() + 10_000
+        while (home.exists()) {
+            check(System.currentTimeMillis() < deadline) { "its files waited on the app's thread" }
+            Thread.sleep(5)
+        }
+    }
+
+    @Test
+    fun aRavenDeletedAsTheAppEndsIsGoneAtTheNextStart() {
+        val root = tempDir("raven-replies")
+        val gate = Gate()
+        val s = setup(handler = { _, _ -> gate.hold() }, io = kotlinx.coroutines.Dispatchers.IO, root = root)
+        val other = s.ravens.create(crow.agent.AgentProfile(id = "", identity = AgentIdentity("Muninn", "🦉", 0)))
+        s.chat.state.open(Ravens.conversationId(other.id))
+        s.chat.send("Hello")
+        while (!gate.entered.isCompleted) s.idle()
+        // The process ends before the stopped reply lets go of the files.
+        s.ravens.delete(other.id)
+        val restarted = Ravens(crow.agent.AgentDirectory(root))
+        assertNull(restarted.byId(other.id))
+        assertFalse(restarted.directory.home(other.id).root.exists())
+        gate.release.complete(Unit)
     }
 
     @Test

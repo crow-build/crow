@@ -207,6 +207,8 @@ class AgentWindowAndStopTest {
             FakeModelProvider(
                 listOf(
                     ModelResponse(text = "", toolCalls = listOf(ModelToolCall("call_1", "post", "{}"))),
+                    ModelResponse(text = "", toolCalls = listOf(ModelToolCall("call_2", "post", "{}"))),
+                    ModelResponse(text = "Okay."),
                     ModelResponse(text = "Hello again."),
                 )
             )
@@ -218,6 +220,19 @@ class AgentWindowAndStopTest {
         assertEquals(before, log.readFrom(0).size, "a requested Stop wrote to the log")
         assertEquals(AgentRunStatus.Stopped, agent.runPending().status)
         assertTrue(log.readFrom(0).last().event is AgentEvent.RunStopped)
+
+        // A request that lands as a wake-up starts takes nothing from the inbox: an answer to the
+        // stopped run is never logged, and a message waiting with it starts the next run.
+        agent.sendUserMessage("Post it again")
+        assertEquals(AgentRunStatus.WaitingForApproval, agent.runPending().status)
+        val paused = checkNotNull(agent.replayState().pendingApproval)
+        agent.submitApproval(paused.approvalId, approved = true)
+        agent.sendUserMessage("Never mind", id = "msg_never_mind")
+        agent.requestStop()
+        assertEquals(AgentRunStatus.Stopped, agent.runPending().status)
+        assertTrue(log.readFrom(0).none { it.event is AgentEvent.ApprovalResolved })
+        assertEquals("run_3", agent.runPending().runId)
+        assertTrue(provider.recordedRequests.last().messages.any { it.content == "Never mind" })
 
         // With no run open, a request is spent on nothing: the next message runs.
         agent.requestStop()

@@ -140,6 +140,8 @@ public class RavenReplies(
                 try {
                     run(active, history)
                 } catch (e: CancellationException) {
+                    // Our Stop, or the app's scope going away: its close() stops the reply before
+                    // this can run (it resumes on the scope's thread).
                     throw e
                 } catch (e: Exception) {
                     // A broken log or an I/O error: the reply fails where the person can retry it,
@@ -192,7 +194,7 @@ public class RavenReplies(
         val log = Ravens.ravenIdOf(conversationId)?.let(logs::remove)
         if (log == null) return then()
         val closing = queue(log) { log.close() }
-        scope.launch {
+        scope.launch(NonCancellable + io) {
             closing.join()
             then()
         }
@@ -214,17 +216,16 @@ public class RavenReplies(
     private fun queue(log: RavenLog, work: suspend () -> Unit): Job =
         log.enqueue { before ->
             // Not the scope's child: closing the app's graph cancels its scope, and the logs still
-            // close and a paused run still ends.
-            scope.launch(NonCancellable) {
+            // close and a paused run still ends. On io throughout: it never touches the app's
+            // signals, and the app's thread may have stopped by the time it runs.
+            scope.launch(NonCancellable + io) {
                 before?.join()
-                withContext(io) {
-                    try {
-                        if (!log.closed) work()
-                    } catch (e: CancellationException) {
-                        throw e
-                    } catch (_: Exception) {
-                        // Nothing to show it on; the log stays as it was.
-                    }
+                try {
+                    if (!log.closed) work()
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    // Nothing to show it on; the log stays as it was.
                 }
             }
         }
@@ -236,13 +237,13 @@ public class RavenReplies(
     private suspend fun <T> CoroutineScope.onLog(log: RavenLog, work: suspend () -> T): T {
         val turn =
             log.enqueue { before ->
-                async {
+                // On io throughout, so the turn ends (and the next can start) without the app's
+                // thread, which may have stopped.
+                async(io) {
                     // Its place in the queue holds even if the reply is cancelled while it waits.
                     withContext(NonCancellable) { before?.join() }
-                    withContext(io) {
-                        check(!log.closed) { "This raven's log is closed" }
-                        work()
-                    }
+                    check(!log.closed) { "This raven's log is closed" }
+                    work()
                 }
             }
         return turn.await()

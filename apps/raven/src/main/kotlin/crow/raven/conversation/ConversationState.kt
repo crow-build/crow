@@ -86,8 +86,8 @@ public class ConversationState(
     }
 
     /**
-     * Deletes [conversationId] with its messages and images, then calls [then] once its replier has
-     * let go of it (a raven's log closes after the work queued on it).
+     * Deletes [conversationId] with its messages and images, then calls [then], on any thread, once
+     * its replier has let go of it (a raven's log closes after the work queued on it).
      */
     public fun delete(conversationId: String, then: () -> Unit = {}) {
         if (activeConversationId.peek() == conversationId) startNew()
