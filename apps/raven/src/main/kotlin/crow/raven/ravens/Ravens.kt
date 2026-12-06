@@ -100,7 +100,9 @@ public class Ravens(public val directory: AgentDirectory) {
 
     private fun deleting(id: String): Boolean = File(directory.home(id).root, DELETING).exists()
 
-    private fun visible(): List<AgentProfile> = directory.list().filterNot { deleting(it.id) }
+    // Marked, or already moved out (mark and all) by deleteFiles on another thread since the list
+    // was read: either way it's gone. The mark is checked first, so one can't slip between.
+    private fun visible(): List<AgentProfile> = directory.list().filter { !deleting(it.id) && directory.home(it.id).exists() }
 
     /** Replaces `USER.md` with [text]. */
     public fun saveUserNotes(text: String) {

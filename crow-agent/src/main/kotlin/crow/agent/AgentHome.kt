@@ -218,8 +218,9 @@ public class AgentDirectory(public val root: File) {
         if (!home.exists()) return
         check(!home.readProfile().primary) { "The primary agent can't be deleted" }
         trashDir.mkdirs()
-        val moved = File(trashDir, "$id-${System.nanoTime()}")
-        check(home.root.renameTo(moved)) { "Couldn't delete agent '$id'" }
+        val moved = File(trashDir, "$id-${java.util.UUID.randomUUID()}")
+        // Moved by another delete meanwhile: already done.
+        if (!home.root.renameTo(moved)) check(!home.exists()) { "Couldn't delete agent '$id'" }
         trashDir.listFiles()?.forEach { it.deleteRecursively() }
     }
 
