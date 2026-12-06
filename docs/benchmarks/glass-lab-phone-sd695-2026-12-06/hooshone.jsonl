@@ -1,0 +1,9 @@
+{"type":"apk","flavor":"hooshone","apkBytes":909330}
+{"type":"startup","flavor":"hooshone","run":1,"totalTimeMs":937}
+{"type":"startup","flavor":"hooshone","run":2,"totalTimeMs":734}
+{"type":"startup","flavor":"hooshone","run":3,"totalTimeMs":521}
+{"type":"startup","flavor":"hooshone","run":4,"totalTimeMs":449}
+{"type":"startup","flavor":"hooshone","run":5,"totalTimeMs":448}
+{"type":"scroll","flavor":"hooshone","run":1,"frameMetrics":{"flavor":"hooshone","frames":758,"janky16ms":695,"totalP50Ms":20.34,"totalP90Ms":24.81,"totalP99Ms":34.64,"uiP50Ms":0.89,"uiP90Ms":1.62,"rtP50Ms":7.87,"rtP90Ms":10.99},"gfxFrames":774,"gfxJanky":28,"gfxP50Ms":19,"gfxP90Ms":23,"gfxP99Ms":30}
+{"type":"scroll","flavor":"hooshone","run":2,"frameMetrics":{"flavor":"hooshone","frames":816,"janky16ms":580,"totalP50Ms":17.43,"totalP90Ms":20.64,"totalP99Ms":24.08,"uiP50Ms":0.90,"uiP90Ms":1.67,"rtP50Ms":5.26,"rtP90Ms":7.47},"gfxFrames":832,"gfxJanky":6,"gfxP50Ms":16,"gfxP90Ms":19,"gfxP99Ms":23}
+{"type":"scroll","flavor":"hooshone","run":3,"frameMetrics":{"flavor":"hooshone","frames":807,"janky16ms":668,"totalP50Ms":18.02,"totalP90Ms":21.70,"totalP99Ms":24.94,"uiP50Ms":0.90,"uiP90Ms":1.62,"rtP50Ms":5.58,"rtP90Ms":9.25},"gfxFrames":826,"gfxJanky":9,"gfxP50Ms":17,"gfxP90Ms":21,"gfxP99Ms":24}

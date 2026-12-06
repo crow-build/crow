@@ -1,6 +1,6 @@
 # Glass Lab — Liquid Glass Benchmark Harness
 
-**Status:** release APKs built with R8 and smoke-tested on the `Pixel_10_Pro` emulator (API 37, software Lavapipe/SwiftShader renderer). **Real-device measurements on a physical phone are not yet recorded.** · **Date:** 2026-11-23 · **Harness:** [benchmarks/glass-lab](../../benchmarks/glass-lab/)
+**Status:** measured on a real phone (Snapdragon 695, Android 13, 60 Hz) on 2026-12-06; first built and smoke-tested on the `Pixel_10_Pro` emulator on 2026-11-23. · **Harness:** [benchmarks/glass-lab](../../benchmarks/glass-lab/)
 
 ## Purpose
 
@@ -37,6 +37,20 @@ Observations from the emulator smoke run (`glass-lab-emulator-smoke-2026-11-23`)
 - **`kyant`**: Visually near-identical to `hooshone` (lens refraction + blur + specular highlight via `drawBackdrop(backdrop, shape, effects = { blur(...); lens(...) })`); requires the same explicit backdrop wiring.
 - **`haze`**: Backdrop blur + tint + border only — no AGSL lens refraction along capsule edges and no specular rim bending. Uses `HazeState` + `Modifier.hazeSource(state)` + `Modifier.hazeBlur(HazeInput.Sources(state), style)`.
 - **`cloudy`**: **Architectural difference.** `Modifier.cloudy(radius = 12)` blurs the composable it is applied to rather than sampling a sibling backdrop behind it. As a result, the overlay labels (`Glass Lab · Cloudy`, `Live Panel`, `Edit / Share / More`, tab labels) are blurred themselves while the scrolling rows underneath remain sharp. Kept in the harness to document this trade-off directly rather than faking a backdrop pass.
+
+## Real Phone: Snapdragon 695 (2026-12-06)
+
+Device: Xiaomi `2201116SG` (Snapdragon 695, Android 13 / API 33), display at 60 Hz (a 16.7 ms frame budget), plugged in. `release` R8 builds of main `8f7a5fee`, `cmd package compile -m speed`, interleaved: 5 cold starts and 3 scripted scroll runs per flavor (`measure.sh <dir> 5 3`; the five APKs were installed first, by hand, because MIUI asks to confirm every USB install). Raw output: [glass-lab-phone-sd695-2026-12-06/](glass-lab-phone-sd695-2026-12-06/).
+
+| Flavor | Release APK (KB) | Startup med (ms) | FrameMetrics p50 / p90 / p99 (ms) | UI / RenderThread p50 (ms) | gfxinfo p50 / p90 / p99 (ms) | gfxinfo jank |
+|---|---:|---:|---:|---:|---:|---:|
+| `crow` | **117.2** | **402** | 23.52 / 25.91 / 33.02 | 1.95 / 8.31 | 22 / 25 / 34 | 9.0% (2576 f) |
+| `hooshone` | 888.0 | 521 | 18.02 / 21.70 / 24.94 | 0.90 / 5.58 | 17 / 21 / 24 | 1.8% (2432 f) |
+| `kyant` | 888.0 | 474 | 17.08 / 21.59 / 25.73 | 0.88 / 6.26 | 16 / 20 / 25 | 1.8% (2485 f) |
+| `haze` | 930.4 | 527 | 19.21 / 23.43 / 27.91 | 0.93 / 6.82 | 18 / 22 / 26 | 1.0% (2486 f) |
+| `cloudy` | 2,337.1 | 428 | 17.69 / 21.94 / 27.46 | 0.96 / 4.80 | 17 / 21 / 26 | 1.2% (2480 f) |
+
+**What it says:** Crow's APK is 7–20× smaller and it starts fastest, but **its glass frames are the slowest**: 5–6 ms more per frame at the median than HooshOne and Kyant, which draw the same refractive glass, with RenderThread work 2–3.5 ms higher and UI-thread work about 1 ms higher. Crow's jank is 9.0%, but one of its three runs alone had 202 janky frames; the other two had 18 and 13, close to the rest. Where Crow's extra RenderThread time goes needs a Perfetto trace (`--perfetto`) before any change; this result is the baseline for that work.
 
 ## Emulator Smoke Data (NOT Performance Claims)
 
