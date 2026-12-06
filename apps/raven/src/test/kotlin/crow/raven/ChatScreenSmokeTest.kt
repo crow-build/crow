@@ -466,6 +466,7 @@ class ChatScreenSmokeTest {
                     waitFor("Save memory/notes.md?")
                     assertNotNull(onScreen("Ada likes green tea"), "the card shows what it would save")
                     assertNotNull(onScreen("haven't reviewed"), "and why it asks")
+                    assertNull(onScreen("Thinking"), "it's waiting on the person, not thinking")
                     assertTrue(graph.conversation.isStreaming.peek())
                     tap(app, checkNotNull(visibleBounds(app) { label, info -> info.isClickable && label == "Allow" }))
                     val deadline = System.currentTimeMillis() + 10_000

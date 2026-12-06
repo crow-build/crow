@@ -1,6 +1,6 @@
 # Raven R5c core: what the model sees, what's tainted, and Stop
 
-Status: maintainer design, 2026-12-05. Gemini reviewed v1 and v2 the same day. §§2 and 4 are built (`26ad0f46`, with v2's Stop fixes in `3ac0b52c`); §3 is v3, with v2's review folded in (§3.5), and is being built. Part of [RAVEN.md](RAVEN.md) R5c (replies on `crow-agent`). It covers the `crow-agent` changes the app needs before a raven's conversation can run on `AgentRunner`. The app wiring (provider parity, trace rows, images, migration) comes after and isn't covered here.
+Status: maintainer design, 2026-12-05. Gemini reviewed v1 and v2 the same day, and the code on 2026-12-06 (fixes in `955c37ec`). All of it is built: §§2 and 4 in `26ad0f46` and `3ac0b52c`, §3 in `024d871d`, the app in `754e880f` (§7). Part of [RAVEN.md](RAVEN.md) R5c (replies on `crow-agent`). It covers the `crow-agent` changes the app needs before a raven's conversation can run on `AgentRunner`. §7 says how the app uses it.
 
 ## 1. The problem
 
@@ -105,3 +105,14 @@ The v2 review answered all three: Start fresh is the right boundary until a quar
 1. Is Start fresh the right boundary, or too blunt for daily use (a raven that read one web page asks before every memory write until then)?
 2. Should a tainted request's reply be tainted even when the request made no tool call and the person's message was the only new input? (Yes in this draft: the window, not the new input, decides.)
 3. Is it right that `glob` and `grep` are untrusted when any file they touch is, or should they return results only from trusted files when the run is clean?
+
+## 7. In the app (built)
+
+`RavenReplies` runs each reply in a raven's conversation on the raven's `AgentRunner`, over `events.wal` and `inbox/` in its home (outside the workspace), with `WorkspaceTools` (no `sh`) and `generate_image`. The run works on the IO dispatcher; streamed text, the log's tool calls and results, approvals and image requests come back through a channel and are applied on the app's thread.
+
+- **What the person sees** is still the app's message store; the log is what the model sees. Each tool call becomes a step on the reply (stored with it); a step still running when the process died reads as failed.
+- **Approvals:** the run pauses; the card shows what it would do, why it asks (outside text in the conversation, with Start fresh; or unreviewed text in `USER.md` or the memory index, which only the person's save clears), Allow and Deny. Stop ends the paused run.
+- **Retry** of a message the log already has adds a trusted note ("The person asked you to answer again.") instead of a second copy. A run left open by a killed process is stopped before the next reply; the screen already shows that reply as stopped.
+- **Images:** `generate_image` (`SideEffect`: it spends credits and sends the prompt out, so it asks when tainted) makes the reply's one image on the app's thread; its results are fixed text.
+- **FakeBackend mode** drives a raven offline through `BackendModelProvider`; `trigger:remember <text>` writes `memory/notes.md`.
+- **Deleting a raven** closes its log before its files go, so a raven made again with the same name starts with nothing.

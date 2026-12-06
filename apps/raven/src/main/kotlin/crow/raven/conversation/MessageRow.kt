@@ -77,10 +77,12 @@ internal fun MessageRow(
             )
         }
     } else {
+        // Not while a step runs (or waits on the person's approval): its row says what's happening.
         val thinkingLive by {
             message.status.value == MessageStatus.Streaming &&
                 message.text.value.isEmpty() &&
-                message.imagePrompt.value == null
+                message.imagePrompt.value == null &&
+                message.steps.value.none { it.state == StepState.Running }
         }
         val agentStatus by {
             when (message.status.value) {
