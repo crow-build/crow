@@ -29,7 +29,7 @@ Add `crow-lens` to your `crow.jsonc`:
 - **[`Lens.colors`](/api/crow-lens/crow.lens/-lens-colors/index.html):** Neutral Zinc surfaces (`background`, `secondaryBackground`, `groupedBackground`, `card`, `separator`/`border`) and layered foregrounds (`label`/`foreground`, `secondaryLabel`/`mutedForeground`). `Lens.colors.accent` automatically adapts the caller's accent lightness in OKLCH via `ColorContrast.ensureContrast` so it reaches at least WCAG AA (`4.5:1`) on every Lens surface, and `onAccent` picks dark or white ink for maximum contrast. Use `LensColors.fromSeed(wallpaperColor())` to borrow a wallpaper's hue while keeping Lens's neutral surfaces.
 - **[`Lens.glass`](/api/crow-lens/crow.lens/-lens-glass-styles/index.html):** Live glass presets (`Lens.glass.chrome` and `Lens.glass.control`) that track `dark` and `LensGlassAppearance`.
 - **[`Lens.typography`](/api/crow-lens/crow.lens/-lens-typography/index.html):** 11 scalable `sp` roles (`largeTitle`, `title1`..`title3`, `headline`, `body`, `callout`, `subheadline`, `footnote`, `caption1`..`caption2`).
-- **[`LensRadius`](/api/crow-lens/crow.lens/-lens-radius/index.html) and [`LensMotion`](/api/crow-lens/crow.lens/-lens-motion/index.html):** Concentric corner radii (`sm`, `md`, `lg`, `xl`, `xxl`, `concentric(outer, inset)`) and spring presets (`smooth`, `snappy`, `bouncy`).
+- **[`LensRadius`](/api/crow-lens/crow.lens/-lens-radius/index.html) and [`LensMotion`](/api/crow-lens/crow.lens/-lens-motion/index.html):** Concentric corner radii (`xs`, `sm`, `md`, `lg`, `xl`, `xxl`, `sheet`, `concentric(outer, inset)`; [`LensShape.Capsule`](/api/crow-lens/crow.lens/-lens-shape/index.html) for bars, fields and tracks) and spring presets (`smooth`, `snappy`, `bouncy`).
 
 `LensTheme` does not install a Material ripple on `LocalIndication`; tactile glass swell and spring feedback replace ripples.
 
@@ -146,7 +146,7 @@ Follow three layout rules so glass shapes render cleanly:
 
 1. **Floating chrome only:** Top and bottom bars float as discrete glass elements over scrolling content; never place a full-width solid or blurred slab behind a top bar. Use `Modifier.scrollEdgeEffect(ScrollEdge.Top) { Lens.colors.groupedBackground }` (the lambda is the color content dissolves into, read live) if scrolling content needs a gentle edge fade under floating chrome.
 2. **Never chain `.clip(...)` on a `.glass(...)` node:** The glass shader masks its own continuous corners and draws its drop shadow and interactive press swell outside layout bounds. Chaining `.clip(...)` crops corners, shadow, and swell.
-3. **Match shape to content:** Single-element glass controls (an icon button or compact orb) use `CircleShape`; multi-element or text-bearing glass containers (titled pills, action buttons, grouped controls) use rounded corners (`RoundedCornerShape(16.dp)`–`18.dp`).
+3. **Match shape to content:** Single-element glass controls (an icon button or compact orb) use `CircleShape`; multi-element or text-bearing glass containers (titled pills, action buttons, grouped controls) use rounded corners, never semicircle ends: a text button's corner is about a quarter of its height, from `LensRadius` (`Sm` 32 dp → `sm` 8, `Md` 44 dp → `md` 12, `Lg` 52 dp → `lg` 16); bars, fields, tracks, switches and grabbers use `LensShape.Capsule`; nested surfaces stay concentric (`LensRadius.concentric(outer, inset)`); never a literal radius or `999.dp` (a test in `crow-lens` and `crow-lens-agent` fails on one).
 
 ## Component catalog
 

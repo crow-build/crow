@@ -53,9 +53,9 @@ public enum class ButtonSize(
     internal val corner: Dp = 0.dp,
     internal val gap: Dp = 8.dp,
 ) {
-    Sm(32.dp, 12.dp, corner = LensRadius.md, gap = 6.dp),
-    Md(44.dp, 20.dp, corner = 18.dp, gap = 8.dp),
-    Lg(52.dp, 24.dp, corner = LensRadius.xl, gap = 10.dp),
+    Sm(32.dp, 12.dp, corner = LensRadius.sm, gap = 6.dp),
+    Md(44.dp, 20.dp, corner = LensRadius.md, gap = 8.dp),
+    Lg(52.dp, 24.dp, corner = LensRadius.lg, gap = 10.dp),
     /** A round icon button as tall as [Md]. */
     Icon(44.dp, 0.dp, round = true, gap = 8.dp),
     /**
