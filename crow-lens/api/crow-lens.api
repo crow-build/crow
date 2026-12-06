@@ -231,9 +231,16 @@ public final class crow/lens/LensRadius {
 	public final fun concentric-PSxqtVc (FF)F
 	public final fun getLg-r2nrmko ()F
 	public final fun getMd-r2nrmko ()F
+	public final fun getSheet-r2nrmko ()F
 	public final fun getSm-r2nrmko ()F
 	public final fun getXl-r2nrmko ()F
+	public final fun getXs-r2nrmko ()F
 	public final fun getXxl-r2nrmko ()F
+}
+
+public final class crow/lens/LensShape {
+	public static final field INSTANCE Lcrow/lens/LensShape;
+	public final fun getCapsule ()Lcrow/ui/Shape;
 }
 
 public final class crow/lens/LensTransitions {

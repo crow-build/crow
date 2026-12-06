@@ -26,7 +26,6 @@ import crow.ui.LocalContentColor
 import crow.ui.Modifier
 import crow.ui.Offset
 import crow.ui.Orientation
-import crow.ui.RoundedCornerShape
 import crow.ui.Row
 import crow.ui.Symbol
 import crow.ui.SymbolEffect
@@ -126,7 +125,7 @@ public fun TabBar(
                         .height(62.dp)
                         .glass(
                             { Lens.glass.chrome },
-                            shape = RoundedCornerShape(999.dp),
+                            shape = LensShape.Capsule,
                             tone = tone,
                         )
                         .onSizeChanged { w, _ -> width = w }
@@ -162,7 +161,7 @@ public fun TabBar(
                                 Offset(at * (width - 8f * density) / n * sign, 0f)
                             }
                             .graphicsLayer { alpha = if (dragging) 0f else 1f }
-                            .background(Lens.colors.tertiaryFill, RoundedCornerShape(999.dp))
+                            .background(Lens.colors.tertiaryFill, LensShape.Capsule)
                     )
                     Row(
                         Modifier.fillMaxWidth().height(54.dp),
@@ -246,7 +245,7 @@ public fun TabBar(
                     }
                     .glass(
                         LensGlass.Lens.copy(interactive = false, tint = 0x10FFFFFF),
-                        RoundedCornerShape(999.dp),
+                        LensShape.Capsule,
                     )
             )
         }

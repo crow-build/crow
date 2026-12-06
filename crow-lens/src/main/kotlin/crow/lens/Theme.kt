@@ -234,17 +234,45 @@ public class LensTypography(
     public val caption2: TextStyle = TextStyle(fontSizeSp = 11f),
 )
 
-/** Corner radii (dp), concentric by construction: an inner radius is the outer minus the inset. */
+/**
+ * Lens's corner radii (dp), the only corners Lens components use. A text control's corner is about
+ * a quarter of its height ([ButtonSize.Sm] 32 dp → [sm], [ButtonSize.Md] 44 dp → [md],
+ * [ButtonSize.Lg] 52 dp → [lg]), so text never sits between semicircle ends; icon-only controls are
+ * circles, and bars, fields and tracks are [LensShape.Capsule]. Nested surfaces stay concentric:
+ * an inner radius is the outer minus the inset ([concentric]).
+ */
 public object LensRadius {
+    /** Small badges and chips. */
+    public val xs: crow.ui.Dp = 6.dp
     public val sm: crow.ui.Dp = 8.dp
     public val md: crow.ui.Dp = 12.dp
     public val lg: crow.ui.Dp = 16.dp
     public val xl: crow.ui.Dp = 22.dp
     public val xxl: crow.ui.Dp = 28.dp
 
+    /**
+     * Sheets inset 8 dp from the screen edge: close to a phone display's own corner, so the sheet
+     * reads as concentric with the screen.
+     */
+    public val sheet: crow.ui.Dp = 38.dp
+
     /** Computes a radius concentric with [outer] for content inset by [inset]. */
     public fun concentric(outer: crow.ui.Dp, inset: crow.ui.Dp): crow.ui.Dp =
         crow.ui.Dp(maxOf(0f, outer.value - inset.value))
+}
+
+/**
+ * Lens's named shapes, for surfaces whose ends should be fully round at any length.
+ */
+public object LensShape {
+    /**
+     * Fully round ends (a radius of half the shorter side). Only for bars, fields, tracks, switches
+     * and grabbers; a button with text uses a [LensRadius] corner and an icon-only button is a
+     * circle.
+     */
+    // Not CircleShape: that fills an oval on a non-square box. Renderers clamp a corner to half
+    // the shorter side, so an oversized radius gives round ends at any length.
+    public val Capsule: crow.ui.Shape = crow.ui.RoundedCornerShape(999.dp)
 }
 
 /** Tactile spring presets tuned for responsive 120 Hz Android interactions. */

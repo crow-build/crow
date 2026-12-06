@@ -6,6 +6,7 @@ import crow.lens.ButtonVariant
 import crow.lens.Lens
 import crow.lens.LensColors
 import crow.lens.LensGlassAppearance
+import crow.lens.LensRadius
 import crow.raven.data.ChatAccent
 import crow.raven.data.GlassLook
 import crow.raven.data.MediaItem
@@ -34,10 +35,10 @@ import crow.ui.minimumTouchTarget
 import crow.ui.padding
 import crow.ui.windowInsets
 
-internal val GlassPillShape = RoundedCornerShape(18.dp)
-internal val ComposerGlassShape = RoundedCornerShape(22.dp)
+internal val GlassPillShape = RoundedCornerShape(LensRadius.md)
+internal val ComposerGlassShape = RoundedCornerShape(LensRadius.xl)
 
-/** Floating rounded glass title pill for top chrome (multi-element / wider pill: 18 dp corners). */
+/** Floating rounded glass title pill for top chrome (text inside, so Lens token corners, not a capsule). */
 @Ui
 internal fun FloatingGlassTitlePill(
     title: String,

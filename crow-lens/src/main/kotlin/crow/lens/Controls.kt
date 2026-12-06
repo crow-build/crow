@@ -74,7 +74,7 @@ public fun Switch(
         animateFloat(LensMotion.snappy) { if (interaction.has(Interaction.PRESSED)) 1f else 0f }
     val density = displayDensity()
     val track = style {
-        shape(RoundedCornerShape(999.dp))
+        shape(LensShape.Capsule)
         background { lerpColor(Lens.colors.fill, tint ?: Lens.colors.green, on) }
         disabled { alpha(0.4f) }
     }
@@ -88,7 +88,7 @@ public fun Switch(
     ) {
         // Persistent thumb container: 27 dp at rest, stretching smoothly 8 dp wider while held so
         // press/release never unmounts the thumb node or causes a 4 dp position jump.
-        val pillShape = RoundedCornerShape(999.dp)
+        val pillShape = LensShape.Capsule
         Box(
             Modifier.height(27.dp)
                 .width { (27f + 8f * held).dp }

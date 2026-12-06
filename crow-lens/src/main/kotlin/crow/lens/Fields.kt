@@ -65,7 +65,6 @@ import crow.ui.weight
 import crow.ui.width
 
 private val InputShape: Shape = RoundedCornerShape(LensRadius.md)
-private val CapsuleShape: Shape = RoundedCornerShape(999.dp)
 private val RingWidth: Dp = 3.dp
 private const val DISABLED_ALPHA: Float = 0.45f
 private const val LINE_HEIGHT_MULTIPLIER: Float = 1.2f
@@ -523,7 +522,12 @@ public fun SearchField(
                 Box(
                     Modifier.height(44.dp)
                         .minimumTouchTarget()
-                        .glass({ Lens.glass.chrome }, CapsuleShape, tone = cancelTone)
+                        // A text button: rounded corners, not a capsule (Lens's shape rule).
+                        .glass(
+                            { Lens.glass.chrome },
+                            RoundedCornerShape(LensRadius.md),
+                            tone = cancelTone,
+                        )
                         .clickable {
                             state.setText("")
                             onCancel?.invoke()
@@ -647,7 +651,7 @@ private fun SearchCapsule(
                     val base = Lens.glass.chrome
                     if (enabled) base else base.copy(interactive = false)
                 },
-                shape = CapsuleShape,
+                shape = LensShape.Capsule,
                 id = morphId,
                 tone = tone,
             )
@@ -827,7 +831,7 @@ public fun OtpInput(
                             Box(
                                 Modifier.width(8.dp)
                                     .height(2.dp)
-                                    .background(Lens.colors.secondaryLabel, CapsuleShape)
+                                    .background(Lens.colors.secondaryLabel, LensShape.Capsule)
                             )
                         }
                     }
@@ -939,7 +943,7 @@ private fun OtpSlot(
             }
         } else if (activeSlot.value) {
             // Caret bar in the active empty slot.
-            Box(Modifier.size(2.dp, 22.dp).background(Lens.colors.accent, CapsuleShape))
+            Box(Modifier.size(2.dp, 22.dp).background(Lens.colors.accent, LensShape.Capsule))
         }
     }
 }

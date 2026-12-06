@@ -4,6 +4,7 @@ import crow.agent.ui.MessageBase
 import crow.agent.ui.MessageRole
 import crow.agent.ui.MessageStatus
 import crow.lens.Lens
+import crow.lens.LensRadius
 import crow.runtime.Once
 import crow.runtime.Ui
 import crow.signals.getValue
@@ -41,8 +42,8 @@ import crow.ui.semantics
 import crow.ui.size
 
 private const val COPY_FEEDBACK_MS = 2_000L
-private val UserBubbleShape = RoundedCornerShape(18.dp)
-private val SystemNoteShape = RoundedCornerShape(12.dp)
+private val UserBubbleShape = RoundedCornerShape(LensRadius.lg)
+private val SystemNoteShape = RoundedCornerShape(LensRadius.md)
 private const val USER_BUBBLE_MAX_WIDTH_FRACTION = 0.85f
 
 private val GhostActionButtonStyle: Style = style {
