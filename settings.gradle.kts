@@ -55,6 +55,8 @@ include(":crow-ui")
 
 include(":crow-agent")
 
+include(":crow-agent-android")
+
 include(":crow-agent-bridge")
 
 include(":crow-agent-ui")

@@ -63,7 +63,7 @@ case "$MODE" in
       crow-signals|crow-runtime|crow-runtime-test|crow-image|crow-query|crow-state|crow-color|crow-schema|crow-motion|crow-inject|crow-router|crow-compiler|crow-live|crow-build)
         TASK=":${MODULE}:test"
         ;;
-      crow-store|crow-ui|crow-agent-bridge|crow-agent-ui|crow-ui-test|crow-live-android|crow-guide|crow-markdown|crow-media|crow-material3|crow-lens|crow-lens-agent|crow-symbols|crow-system)
+      crow-store|crow-ui|crow-agent-android|crow-agent-bridge|crow-agent-ui|crow-ui-test|crow-live-android|crow-guide|crow-markdown|crow-media|crow-material3|crow-lens|crow-lens-agent|crow-symbols|crow-system)
         TASK=":${MODULE}:testReleaseUnitTest"
         ;;
       benchmarks:e1)
@@ -99,6 +99,7 @@ case "$MODE" in
       :crow-live:test \
       :crow-build:test \
       :crow-ui:testReleaseUnitTest \
+      :crow-agent-android:testReleaseUnitTest \
       :crow-agent-bridge:testReleaseUnitTest \
       :crow-agent-ui:testReleaseUnitTest \
       :crow-ui-test:testReleaseUnitTest \

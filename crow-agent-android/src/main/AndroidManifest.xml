@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <!--
+        CrowForegroundService, FOREGROUND_SERVICE / FOREGROUND_SERVICE_SPECIAL_USE permissions, and
+        the Play-reviewed android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE property are intentionally
+        NOT declared in this library manifest (SYSTEM.md Principle 3). Apps opt in via crow.jsonc:
+          "android": { "system": { "foreground": { "types": ["specialUse"], "specialUseReason": "..." } } }
+        so CrowSystemManifestContributor emits the service, permissions, and subtype reason.
+    -->
+</manifest>
