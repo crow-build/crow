@@ -5,6 +5,7 @@ import java.io.FileOutputStream
 import java.nio.file.AtomicMoveNotSupportedException
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
+import java.util.concurrent.ConcurrentHashMap
 
 /**
  * Who an agent is (`RAVEN.md` §3): its [name], an [avatar] (one emoji or letter) and a [color]
@@ -161,15 +162,20 @@ public class AgentDirectory(public val root: File) {
     /** Where a deleted agent's home goes to be deleted, outside [agentsDir]. */
     private val trashDir = File(root, "trash")
 
+    /** Per-root monitor shared across all [AgentDirectory] instances and [WorkspaceTools] `USER.md` ops. */
+    private val lock: Any = lockFor(root)
+
     /** The agents, primary first, then by name. */
     public fun list(): List<AgentProfile> =
-        (agentsDir.listFiles()?.toList() ?: emptyList())
-            .filter { it.isDirectory }
-            .map(::AgentHome)
-            // Read, then checked: one moved out by a deletion on another thread meanwhile is left
-            // out, not listed with empty files. (A race guard no test hits deterministically.)
-            .mapNotNull { home -> home.takeIf { it.exists() }?.readProfile()?.takeIf { home.exists() } }
-            .sortedWith(compareBy<AgentProfile>({ !it.primary }, { it.identity.name.lowercase() }))
+        synchronized(lock) {
+            (agentsDir.listFiles()?.toList() ?: emptyList())
+                .filter { it.isDirectory }
+                .map(::AgentHome)
+                // Read, then checked: one moved out by a deletion meanwhile is left out, not listed
+                // with empty files.
+                .mapNotNull { home -> home.takeIf { it.exists() }?.readProfile()?.takeIf { home.exists() } }
+                .sortedWith(compareBy<AgentProfile>({ !it.primary }, { it.identity.name.lowercase() }))
+        }
 
     /** The home of agent [id] (which may not exist yet). */
     public fun home(id: String): AgentHome {
@@ -178,33 +184,36 @@ public class AgentDirectory(public val root: File) {
     }
 
     /** The primary agent, if onboarding has made one. */
-    public fun primary(): AgentProfile? = list().firstOrNull { it.primary }
+    public fun primary(): AgentProfile? = synchronized(lock) { list().firstOrNull { it.primary } }
 
     /**
      * Creates an agent from [profile] under a new id made from its name (`shopping`, `shopping-2`)
      * and returns it with that id. A second primary is refused: there is one front door.
      */
-    public fun create(profile: AgentProfile): AgentProfile {
-        if (profile.primary) check(primary() == null) { "There already is a primary agent" }
-        val base = slug(profile.identity.name)
-        var id = base
-        var n = 2
-        while (home(id).exists()) {
-            check(n < 1000) { "Too many agents named '${profile.identity.name}'" }
-            id = "$base-${n++}"
+    public fun create(profile: AgentProfile): AgentProfile =
+        synchronized(lock) {
+            if (profile.primary) check(primary() == null) { "There already is a primary agent" }
+            val base = slug(profile.identity.name)
+            var id = base
+            var n = 2
+            while (home(id).exists()) {
+                check(n < 1000) { "Too many agents named '${profile.identity.name}'" }
+                id = "$base-${n++}"
+            }
+            val created = profile.copy(id = id)
+            home(id).writeProfile(created)
+            created
         }
-        val created = profile.copy(id = id)
-        home(id).writeProfile(created)
-        return created
-    }
 
     /** Saves an edited [profile] over the existing one with its id. */
     public fun update(profile: AgentProfile) {
-        val home = home(profile.id)
-        check(home.exists()) { "No agent '${profile.id}'" }
-        val current = home.readProfile()
-        // The front door is chosen at onboarding: an edit can't add or remove it.
-        home.writeProfile(profile.copy(primary = current.primary))
+        synchronized(lock) {
+            val home = home(profile.id)
+            check(home.exists()) { "No agent '${profile.id}'" }
+            val current = home.readProfile()
+            // The front door is chosen at onboarding: an edit can't add or remove it.
+            home.writeProfile(profile.copy(primary = current.primary))
+        }
     }
 
     /**
@@ -214,22 +223,33 @@ public class AgentDirectory(public val root: File) {
      * delete goes with the next deletion.
      */
     public fun delete(id: String) {
-        val home = home(id)
-        if (!home.exists()) return
-        check(!home.readProfile().primary) { "The primary agent can't be deleted" }
-        trashDir.mkdirs()
-        val moved = File(trashDir, "$id-${java.util.UUID.randomUUID()}")
-        // Moved by another delete meanwhile: already done.
-        if (!home.root.renameTo(moved)) check(!home.exists()) { "Couldn't delete agent '$id'" }
-        trashDir.listFiles()?.forEach { it.deleteRecursively() }
+        synchronized(lock) {
+            val home = home(id)
+            if (!home.exists()) return
+            check(!home.readProfile().primary) { "The primary agent can't be deleted" }
+            trashDir.mkdirs()
+            val moved = File(trashDir, "$id-${java.util.UUID.randomUUID()}")
+            // Moved by another delete meanwhile: already done.
+            if (!home.root.renameTo(moved)) check(!home.exists()) { "Couldn't delete agent '$id'" }
+            trashDir.listFiles()?.forEach { it.deleteRecursively() }
+        }
     }
 
-    /** Replaces `USER.md` with [text] (the person editing what their agents know about them). */
-    public fun writeUser(text: String) {
-        val bytes = text.trim().let { if (it.isEmpty()) "" else it + "\n" }.toByteArray(Charsets.UTF_8)
-        writeAtomically(userFile, bytes)
-        // The person wrote or reviewed every word of it.
-        userTrust.trust(userFile, bytes)
+    /**
+     * Replaces `USER.md` with [text] and updates [userTrust] atomically under this directory's
+     * per-root lock (`RAVEN-R6.md` §7).
+     *
+     * Pass [trusted] = `true` (default) when the person wrote or reviewed every word, or `false`
+     * when a tainted run wrote it so later runs keep treating `USER.md` as untrusted until saved
+     * by the person.
+     */
+    public fun writeUser(text: String, trusted: Boolean = true) {
+        synchronized(lock) {
+            val bytes =
+                text.trim().let { if (it.isEmpty()) "" else it + "\n" }.toByteArray(Charsets.UTF_8)
+            writeAtomically(userFile, bytes)
+            if (trusted) userTrust.trust(userFile, bytes) else userTrust.distrust(userFile)
+        }
     }
 
     /** `USER.md`, cut to [maxChars]. */
@@ -237,29 +257,32 @@ public class AgentDirectory(public val root: File) {
 
     /** [readUser] with whether it can be trusted, from one read ([FileTrust.read]). */
     public fun userText(maxChars: Int = USER_LIMIT): TrustedText =
-        userTrust.read(userFile).let { it.copy(text = it.text.trim().cap(maxChars)) }
+        synchronized(lock) {
+            userTrust.read(userFile).let { it.copy(text = it.text.trim().cap(maxChars)) }
+        }
 
     /**
      * The system prompt for agent [id] ([AgentPrompt.compose]) with its provenance: untrusted when
      * `USER.md` or the agent's memory index is. The profile files are written only by the app from
      * the person's input, so they're trusted. Each agent hears about the others.
      */
-    public fun prompt(id: String, workspaceTools: Boolean = true): TrustedText {
-        val home = home(id)
-        val profile = home.readProfile()
-        val user = userText()
-        val index = home.memoryIndexText()
-        val text =
-            AgentPrompt.compose(
-                profile = profile,
-                user = user.text,
-                memoryIndex = index.text,
-                others = list().filter { it.id != id },
-                workspaceTools = workspaceTools,
-            )
-        val untrusted = user.untrusted || index.untrusted
-        return TrustedText(text, if (untrusted) Provenance.Untrusted else Provenance.Trusted)
-    }
+    public fun prompt(id: String, workspaceTools: Boolean = true): TrustedText =
+        synchronized(lock) {
+            val home = home(id)
+            val profile = home.readProfile()
+            val user = userText()
+            val index = home.memoryIndexText()
+            val text =
+                AgentPrompt.compose(
+                    profile = profile,
+                    user = user.text,
+                    memoryIndex = index.text,
+                    others = list().filter { it.id != id },
+                    workspaceTools = workspaceTools,
+                )
+            val untrusted = user.untrusted || index.untrusted
+            TrustedText(text, if (untrusted) Provenance.Untrusted else Provenance.Trusted)
+        }
 
     public companion object {
         /** How much of `USER.md` a run's prompt carries. */
@@ -285,6 +308,13 @@ public class AgentDirectory(public val root: File) {
                 .ifEmpty { "agent" }
 
         private val ID = Regex("[a-z0-9][a-z0-9-]{0,39}")
+        private val LOCKS = ConcurrentHashMap<String, Any>()
+
+        /**
+         * Returns the process-wide monitor guarding [AgentDirectory] operations and `USER.md`
+         * reads/writes/edits under [root].
+         */
+        internal fun lockFor(root: File): Any = LOCKS.computeIfAbsent(root.canonicalPath) { Any() }
     }
 }
 

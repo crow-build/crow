@@ -47,7 +47,8 @@ public final class crow/agent/AgentDirectory {
 	public final fun update (Lcrow/agent/AgentProfile;)V
 	public final fun userText (I)Lcrow/agent/TrustedText;
 	public static synthetic fun userText$default (Lcrow/agent/AgentDirectory;IILjava/lang/Object;)Lcrow/agent/TrustedText;
-	public final fun writeUser (Ljava/lang/String;)V
+	public final fun writeUser (Ljava/lang/String;Z)V
+	public static synthetic fun writeUser$default (Lcrow/agent/AgentDirectory;Ljava/lang/String;ZILjava/lang/Object;)V
 }
 
 public final class crow/agent/AgentDirectory$Companion {
