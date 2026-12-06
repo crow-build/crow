@@ -2,8 +2,9 @@ package crow.agent
 
 /**
  * Builds an agent's system prompt from its open files (`RAVEN.md` §3), in a fixed order: the
- * [safety] rules first (they always rank above the soul), then the agent's job and limits, who it
- * is, what it knows about the person (`USER.md`), its memory index, and how its workspace works.
+ * safety rules ([DEFAULT_SAFETY]) first (they always rank above the soul), then the agent's job
+ * and limits, who it is, what it knows about the person (`USER.md`), its memory index, and how its
+ * workspace works.
  *
  * Every part is plain text the person can read; [AgentRunner] reads the prompt again at the start
  * of each run (`systemPromptSource`), so edits and new memories apply to the next run.
