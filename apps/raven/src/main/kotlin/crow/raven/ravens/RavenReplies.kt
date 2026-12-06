@@ -667,17 +667,21 @@ public class RavenReplies(
 
         private fun imageFailed(text: String) = ToolExecutionResult(text, isError = true, provenance = Provenance.Trusted)
 
-        /** What a tool call did, for the person: "Saved memory/tea.md". */
+        /**
+         * What a tool call does, for the person: "Save memory/tea.md". It names the action, not its
+         * outcome, so it reads right while the step runs or waits for approval, and after it fails;
+         * the row's icon says which.
+         */
         fun stepTitle(tool: String, argumentsJson: String): String {
             val args = jsonFields(argumentsJson)
             val title =
                 when (tool) {
                     "read" -> "Read ${args.text("path")}"
-                    "write" -> "Saved ${args.text("path")}"
-                    "edit" -> "Edited ${args.text("path")}"
-                    "glob" -> "Looked for ${args.text("pattern")}"
-                    "grep" -> "Searched for “${args.text("pattern")}”"
-                    else -> "Used $tool"
+                    "write" -> "Save ${args.text("path")}"
+                    "edit" -> "Edit ${args.text("path")}"
+                    "glob" -> "Look for ${args.text("pattern")}"
+                    "grep" -> "Search for “${args.text("pattern")}”"
+                    else -> "Use $tool"
                 }
             return title.replace('\n', ' ').take(TITLE_LIMIT)
         }

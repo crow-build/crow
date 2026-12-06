@@ -195,7 +195,7 @@ public data class ChatMessage(
 
 /** One thing a raven did while replying, shown above its answer. */
 public data class ReplyStep(
-    /** What it did, for the person: "Saved memory/tea.md". */
+    /** What it does, for the person: "Save memory/tea.md" (the icon shows how it went). */
     public val title: String,
     public val state: StepState = StepState.Done,
     /** The tool call this step shows, while the reply runs; not stored. */

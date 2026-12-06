@@ -182,11 +182,11 @@ class RavenRepliesTest {
             )
         s.send("I like tea")
         assertEquals("Noting that.\n\nSaved.", s.reply().text.peek())
-        assertEquals(listOf(ReplyStep("Saved memory/tea.md", StepState.Done, "c1")), s.reply().steps.peek())
+        assertEquals(listOf(ReplyStep("Save memory/tea.md", StepState.Done, "c1")), s.reply().steps.peek())
         assertEquals("Ada likes tea", File(s.home.workspace, "memory/tea.md").readText())
         // Kept with the message, without the call id.
         assertEquals(
-            listOf("Saved memory/tea.md" to StepState.Done),
+            listOf("Save memory/tea.md" to StepState.Done),
             s.chat.repository.loadMessages(s.conversationId).last().steps.map { it.title to it.state },
         )
     }
@@ -201,16 +201,16 @@ class RavenRepliesTest {
                 "Saved.",
                 steps =
                     listOf(
-                        ReplyStep("Saved memory/tea.md", StepState.Done, "c1"),
+                        ReplyStep("Save memory/tea.md", StepState.Done, "c1"),
                         ReplyStep("Read a|b\nc", StepState.Failed),
-                        ReplyStep("Edited memory/INDEX.md", StepState.Running),
+                        ReplyStep("Edit memory/INDEX.md", StepState.Running),
                     ),
             )
         assertEquals(
             listOf(
-                ReplyStep("Saved memory/tea.md", StepState.Done),
+                ReplyStep("Save memory/tea.md", StepState.Done),
                 ReplyStep("Read a|b c", StepState.Failed),
-                ReplyStep("Edited memory/INDEX.md", StepState.Failed),
+                ReplyStep("Edit memory/INDEX.md", StepState.Failed),
             ),
             MessageCodec.decode(MessageCodec.encode(message)).steps,
         )
@@ -704,7 +704,7 @@ class RavenRepliesTest {
         assertTrue("Hello from Raven" in s.reply().text.peek(), s.reply().text.peek())
         s.send("trigger:remember Ada likes tea")
         assertEquals("Done.", s.reply().text.peek())
-        assertEquals(listOf(ReplyStep("Saved memory/notes.md", StepState.Done, "fake_write")), s.reply().steps.peek())
+        assertEquals(listOf(ReplyStep("Save memory/notes.md", StepState.Done, "fake_write")), s.reply().steps.peek())
         assertEquals("Ada likes tea", File(s.home.workspace, "memory/notes.md").readText())
     }
 

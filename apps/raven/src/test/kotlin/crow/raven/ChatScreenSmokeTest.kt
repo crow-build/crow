@@ -456,7 +456,7 @@ class ChatScreenSmokeTest {
                     }
 
                     graph.conversation.send("trigger:remember Ada likes tea")
-                    waitFor("Saved memory/notes.md")
+                    waitFor("Save memory/notes.md")
                     waitFor("Done.")
                     assertEquals("Ada likes tea", File(home.workspace, "memory/notes.md").readText())
 
