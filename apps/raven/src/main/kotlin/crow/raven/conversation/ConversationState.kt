@@ -85,12 +85,15 @@ public class ConversationState(
             }
     }
 
-    /** Deletes [conversationId] with its messages and images. */
-    public fun delete(conversationId: String) {
+    /**
+     * Deletes [conversationId] with its messages and images, then calls [then] once its replier has
+     * let go of it (a raven's log closes after the work queued on it).
+     */
+    public fun delete(conversationId: String, then: () -> Unit = {}) {
         if (activeConversationId.peek() == conversationId) startNew()
-        replier(conversationId).forget(conversationId)
         runner.images?.media?.deleteThread(conversationId)
         repository.deleteConversation(conversationId)
+        replier(conversationId).forget(conversationId, then)
     }
 
     /** Sends [rawText] as the next user message and streams the reply. */

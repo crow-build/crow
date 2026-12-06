@@ -7,9 +7,11 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 
 /** What the model sees (a window of recent exchanges) and the person's Stop (`RAVEN-R5C.md`). */
 class AgentWindowAndStopTest {
@@ -141,7 +143,7 @@ class AgentWindowAndStopTest {
 
         val last = log.readFrom(0).last().event
         assertEquals(AgentEvent.RunStopped("run_1", "Half a tho", (last as AgentEvent.RunStopped).timestampMillis), last)
-        assertEquals(AgentRunStatus.Stopped, agent.status.peek())
+        assertEquals(AgentRunStatus.Stopped, agent.status)
 
         // A new runner over the same log (a restart) doesn't resume it.
         val provider = FakeModelProvider(listOf(ModelResponse(text = "Fresh answer")))
@@ -168,6 +170,62 @@ class AgentWindowAndStopTest {
     }
 
     @Test
+    fun aStopRequestedFromAnotherThreadEndsTheWakeUpOnItsOwn() = runBlocking {
+        val log = InMemoryAgentEventLog()
+        val streaming = CompletableDeferred<Unit>()
+        val stalls =
+            object : ModelProvider {
+                override val providerId = "stall"
+                override val endpoint = "fake://stall"
+
+                override suspend fun complete(
+                    request: ModelRequest,
+                    onStream: ((ModelStreamEvent) -> Unit)?,
+                ): ModelResponse {
+                    onStream?.invoke(ModelStreamEvent.TextDelta("Half a tho"))
+                    streaming.complete(Unit)
+                    awaitCancellation()
+                }
+            }
+        val agent = runner(stalls, log)
+        agent.sendUserMessage("Think hard")
+        val run = launch(Dispatchers.Default) { agent.runPending() }
+        streaming.await()
+        val requester = Thread { agent.requestStop() }.apply { start() }
+        requester.join()
+        // A request that doesn't reach the wake-up leaves it waiting forever.
+        withTimeout(10_000) { run.join() }
+        val last = log.readFrom(0).last().event
+        assertEquals("Half a tho", (last as AgentEvent.RunStopped).partialText)
+        assertEquals(AgentRunStatus.Stopped, agent.status)
+    }
+
+    @Test
+    fun aStopRequestedBetweenWakeUpsEndsTheOpenRunOnTheNext() = runBlocking {
+        val log = InMemoryAgentEventLog()
+        val provider =
+            FakeModelProvider(
+                listOf(
+                    ModelResponse(text = "", toolCalls = listOf(ModelToolCall("call_1", "post", "{}"))),
+                    ModelResponse(text = "Hello again."),
+                )
+            )
+        val agent = runner(provider, log, tools = AgentToolRegistry(listOf(askingTool)))
+        agent.sendUserMessage("Post it")
+        assertEquals(AgentRunStatus.WaitingForApproval, agent.runPending().status)
+        val before = log.readFrom(0).size
+        agent.requestStop()
+        assertEquals(before, log.readFrom(0).size, "a requested Stop wrote to the log")
+        assertEquals(AgentRunStatus.Stopped, agent.runPending().status)
+        assertTrue(log.readFrom(0).last().event is AgentEvent.RunStopped)
+
+        // With no run open, a request is spent on nothing: the next message runs.
+        agent.requestStop()
+        agent.sendUserMessage("Hi")
+        assertEquals(AgentRunStatus.Completed, agent.runPending().status)
+    }
+
+    @Test
     fun stoppingARunPausedForApprovalAnswersItsCall() = runBlocking {
         val log = InMemoryAgentEventLog()
         val provider =
@@ -182,7 +240,7 @@ class AgentWindowAndStopTest {
         val paused = agent.runPending()
         assertEquals(AgentRunStatus.WaitingForApproval, paused.status)
         agent.stop()
-        assertEquals(AgentRunStatus.Stopped, agent.status.peek())
+        assertEquals(AgentRunStatus.Stopped, agent.status)
         assertTrue(log.readFrom(0).last().event is AgentEvent.RunStopped)
 
         // A late approval does nothing: no new run, no model call, and the call never runs.
@@ -319,7 +377,7 @@ class AgentWindowAndStopTest {
         agent.sendUserMessage("Post it")
         val result = agent.runPending()
         assertEquals(AgentRunStatus.Stopped, result.status)
-        assertEquals(AgentRunStatus.Stopped, agent.status.peek())
+        assertEquals(AgentRunStatus.Stopped, agent.status)
         assertTrue(log.readFrom(0).last().event is AgentEvent.RunStopped)
     }
 

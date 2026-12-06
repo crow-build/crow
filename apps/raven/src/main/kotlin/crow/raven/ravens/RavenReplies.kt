@@ -52,6 +52,7 @@ import java.io.File
 import java.util.UUID
 import kotlin.coroutines.CoroutineContext
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.async
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
@@ -62,8 +63,6 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.channels.SendChannel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
 /**
@@ -104,22 +103,27 @@ public class RavenReplies(
 
     /** Each raven's log, by raven id; touched only on [scope]'s thread. */
     private val logs = HashMap<String, RavenLog>()
-    private var job: Job? = null
 
-    /** The running reply's runner, set on [io] once its log is open. */
-    @Volatile private var runner: AgentRunner? = null
-    private var log: RavenLog? = null
-    private var reply: LiveMessage? = null
-    private var persist: ((LiveMessage) -> Unit)? = null
-
-    /** The person's answer to the approval shown: set while the card shows, and only then. */
-    private var answer: CompletableDeferred<Boolean>? = null
-
-    /** The run the reply paused, while it waits on the person. */
-    private var pausedRunId: String? = null
+    /** The reply in progress; touched only on [scope]'s thread. */
+    private var active: Active? = null
 
     override val isRunning: Read<Boolean>
         get() = running
+
+    /**
+     * One reply's state, so a cancelled reply still finishing on [io] only ever touches its own.
+     * Everything but [runner] lives on [scope]'s thread.
+     */
+    private class Active(val reply: LiveMessage, val persist: (LiveMessage) -> Unit) {
+        var job: Job? = null
+        var log: RavenLog? = null
+
+        /** Set on [io] once the log is open. */
+        @Volatile var runner: AgentRunner? = null
+
+        /** The person's answer to the approval shown: set while the card shows, and only then. */
+        var answer: CompletableDeferred<Boolean>? = null
+    }
 
     override fun start(
         reply: LiveMessage,
@@ -127,53 +131,49 @@ public class RavenReplies(
         persist: (LiveMessage) -> Unit,
     ) {
         stop()
-        this.reply = reply
-        this.persist = persist
+        val active = Active(reply, persist)
+        this.active = active
         running.value = true
         // Lazy, so `job` names this reply before its body can run (whatever the dispatcher).
         val started =
             scope.launch(start = CoroutineStart.LAZY) {
                 try {
-                    run(reply, history)
+                    run(active, history)
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
                     // A broken log or an I/O error: the reply fails where the person can retry it,
                     // instead of staying "streaming" or taking the app down.
-                    end(reply)
+                    end(active)
                     reply.fail(ChatErrorKind.Server, "Something went wrong (${e.message ?: e::class.simpleName}). Please retry.")
                 } finally {
                     // stop() settles a stopped reply itself; an unexpected failure still settles.
-                    if (job === coroutineContext[Job]) settle()
+                    if (this@RavenReplies.active === active) settle()
                 }
             }
-        job = started
+        active.job = started
         started.start()
     }
 
     override fun stop() {
-        val current = reply ?: return
-        val runner = runner
-        // A wake-up in progress is cancelled by its runner, so it records the Stop with what it had
-        // streamed (no disk work here: that happens on the run's thread).
-        if (runner?.status?.peek() == AgentRunStatus.Running) runner.stop()
-        job?.cancel()
-        // A run paused for approval ends under the log's lock, off this thread, if it's still the
-        // open one by then. (Anything else left open is stopped by the next reply's prepare.)
-        val log = log
-        val paused = pausedRunId
-        if (runner != null && log != null && paused != null) {
-            underLock(log) { if (runner.replayState().activeRunId == paused) runner.stop() }
-        }
-        if (current.status.peek() == MessageStatus.Streaming) current.status.value = MessageStatus.Stopped
-        end(current)
+        val active = active ?: return
+        // A wake-up in progress records the Stop, with what it had streamed, on its own thread.
+        active.runner?.requestStop()
+        active.job?.cancel()
+        // A run still open after the reply's last work (paused for approval, or cut off before it
+        // could see the request) ends next on its raven's queue, before anything after it.
+        active.log?.let { log -> queue(log) { active.runner?.stop() } }
+        val reply = active.reply
+        if (reply.status.peek() == MessageStatus.Streaming) reply.status.value = MessageStatus.Stopped
+        end(active)
         settle()
     }
 
     override fun answer(approved: Boolean) {
-        val waiting = answer ?: return
-        answer = null
-        reply?.approval?.value = null
+        val active = active ?: return
+        val waiting = active.answer ?: return
+        active.answer = null
+        active.reply.approval.value = null
         waiting.complete(approved)
     }
 
@@ -183,37 +183,75 @@ public class RavenReplies(
         stop()
         val log = logFor(ravenId)
         val config = config(profile)
-        underLock(log) { runnerFor(config, log, log.events(), sink = null).startFresh() }
+        queue(log) { runnerFor(config, log, log.events(), sink = null).startFresh() }
     }
 
-    override fun forget(conversationId: String) {
-        // Its reply, if any, was stopped when the conversation closed; its log closes once the
-        // work queued on it is done.
-        val ravenId = Ravens.ravenIdOf(conversationId) ?: return
-        val log = logs.remove(ravenId) ?: return
-        underLock(log) { log.close() }
+    /** Closes the raven's log once the work queued on it is done, then calls [then]. */
+    override fun forget(conversationId: String, then: () -> Unit) {
+        // Its reply, if any, was stopped when the conversation closed.
+        val log = Ravens.ravenIdOf(conversationId)?.let(logs::remove)
+        if (log == null) return then()
+        val closing = queue(log) { log.close() }
+        scope.launch {
+            closing.join()
+            then()
+        }
     }
 
     /** Stops a running reply when the graph closes (saving it), then closes the logs. */
     override fun close() {
         stop()
-        for (log in logs.values) underLock(log) { log.close() }
+        for (log in logs.values) queue(log) { log.close() }
         logs.clear()
     }
 
     /**
-     * Runs [work] on [io] under [log]'s lock, after whatever was queued on it, even if the reply
-     * that asked for it is cancelled. Does nothing once the log is closed.
+     * Runs [work] on [io] after everything queued on [log] before it, and before anything queued
+     * after, whether or not the reply that asked is cancelled. Called on [scope]'s thread, which is
+     * what orders the queue. Does nothing once the log is closed; a failure here leaves the log for
+     * the next reply, which shows it.
      */
-    private fun underLock(log: RavenLog, work: suspend () -> Unit) {
-        // Not a child of the reply: it must outlive a cancelled one.
-        scope.launch(NonCancellable) { withContext(io) { log.lock.withLock { if (!log.closed) work() } } }
+    private fun queue(log: RavenLog, work: suspend () -> Unit): Job =
+        log.enqueue { before ->
+            // Not the scope's child: closing the app's graph cancels its scope, and the logs still
+            // close and a paused run still ends.
+            scope.launch(NonCancellable) {
+                before?.join()
+                withContext(io) {
+                    try {
+                        if (!log.closed) work()
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (_: Exception) {
+                        // Nothing to show it on; the log stays as it was.
+                    }
+                }
+            }
+        }
+
+    /**
+     * A reply's turn on [log]'s queue: like [queue], but cancelled with the reply (which still waits
+     * for the work before it) and failing it when [work] fails.
+     */
+    private suspend fun <T> CoroutineScope.onLog(log: RavenLog, work: suspend () -> T): T {
+        val turn =
+            log.enqueue { before ->
+                async {
+                    // Its place in the queue holds even if the reply is cancelled while it waits.
+                    withContext(NonCancellable) { before?.join() }
+                    withContext(io) {
+                        check(!log.closed) { "This raven's log is closed" }
+                        work()
+                    }
+                }
+            }
+        return turn.await()
     }
 
-    /** Ends what [reply] showed as in progress: its approval, running steps and image wait. */
-    private fun end(reply: LiveMessage) {
-        answer = null
-        pausedRunId = null
+    /** Ends what [active]'s reply showed as in progress: its approval, running steps and image wait. */
+    private fun end(active: Active) {
+        val reply = active.reply
+        active.answer = null
         reply.approval.value = null
         reply.steps.value = reply.steps.peek().map { if (it.state == StepState.Running) it.copy(state = StepState.Failed) else it }
         reply.imageQueuePosition.value = null
@@ -221,18 +259,14 @@ public class RavenReplies(
     }
 
     private fun settle() {
-        val settled = reply ?: return
-        val save = persist
-        job = null
-        runner = null
-        log = null
-        reply = null
-        persist = null
+        val settled = active ?: return
+        active = null
         running.value = false
-        save?.invoke(settled)
+        settled.persist(settled.reply)
     }
 
-    private suspend fun run(reply: LiveMessage, history: List<LiveMessage>) {
+    private suspend fun run(active: Active, history: List<LiveMessage>) {
+        val reply = active.reply
         val ravenId = Ravens.ravenIdOf(reply.conversationId)
         val profile = ravens.list.peek().firstOrNull { it.id == ravenId }
         if (ravenId == null || profile == null) {
@@ -250,43 +284,35 @@ public class RavenReplies(
         val input = Input(history)
         val config = config(profile)
         val log = logFor(ravenId)
-        this.log = log
+        active.log = log
         val updates = Channel<Update>(Channel.UNLIMITED)
         val onStream: (ModelStreamEvent) -> Unit = { updates.trySend(Update.Stream(it)) }
         coroutineScope {
-            val applier = Applier(reply)
+            val applier = Applier(active)
             launch { for (update in updates) applier.apply(update) }
             try {
-                // Everything that touches the log runs on io, under its lock: one at a time, so a
-                // stopped reply's last writes land before the next reply reads it.
-                val (runner, first) =
-                    withContext(io) {
-                        log.lock.withLock {
-                            check(!log.closed) { "This raven's log is closed" }
-                            val observed = ObservedLog(log.events()) { updates.trySend(Update.Logged(it)) }
-                            val runner = runnerFor(config, log, observed, updates)
-                            this@RavenReplies.runner = runner
-                            prepare(runner, log, input)
-                            runner to runner.runPending(onStream)
-                        }
+                // Each turn on the log waits for the work queued before it, so a stopped reply's last
+                // writes, or Start fresh, land before this reply reads the log.
+                var result =
+                    onLog(log) {
+                        val observed = ObservedLog(log.events()) { updates.trySend(Update.Logged(it)) }
+                        val runner = runnerFor(config, log, observed, updates)
+                        active.runner = runner
+                        prepare(runner, log, input)
+                        runner.runPending(onStream)
                     }
-                var result = first
+                val runner = checkNotNull(active.runner)
                 while (result.status == AgentRunStatus.WaitingForApproval) {
                     // A paused result always names what it waits for.
                     val pending = checkNotNull(result.pendingApproval)
                     val approval = withContext(io) { approvalFor(profile.id, pending) }
                     val answered = CompletableDeferred<Boolean>()
-                    answer = answered
-                    pausedRunId = result.runId
-                    updates.send(Update.Ask(approval))
+                    updates.send(Update.Ask(approval, answered))
                     val approved = answered.await()
-                    pausedRunId = null
                     result =
-                        withContext(io) {
-                            log.lock.withLock {
-                                runner.submitApproval(pending.approvalId, approved)
-                                runner.runPending(onStream)
-                            }
+                        onLog(log) {
+                            runner.submitApproval(pending.approvalId, approved)
+                            runner.runPending(onStream)
                         }
                 }
                 updates.send(Update.Finished(result))
@@ -462,7 +488,8 @@ public class RavenReplies(
     }
 
     /** Applies a reply's updates, in order, on [scope]'s thread. */
-    private inner class Applier(private val reply: LiveMessage) {
+    private inner class Applier(private val active: Active) {
+        private val reply = active.reply
         private var thinkingStartedAtMs: Long? = null
         private var newTurn = false
 
@@ -470,7 +497,11 @@ public class RavenReplies(
             when (update) {
                 is Update.Stream -> stream(update.event)
                 is Update.Logged -> logged(update.event)
-                is Update.Ask -> reply.approval.value = update.approval
+                // Answerable from when the card shows, and not before.
+                is Update.Ask -> {
+                    reply.approval.value = update.approval
+                    active.answer = update.answered
+                }
                 is Update.MakeImage ->
                     update.result.complete(
                         try {
@@ -479,7 +510,7 @@ public class RavenReplies(
                             throw e
                         } catch (_: Exception) {
                             reply.imageQueuePosition.value = null
-                            reply.imagePrompt.value = null
+                            if (reply.image.peek() == null) reply.imagePrompt.value = null
                             imageFailed("The image couldn't be made.")
                         }
                     )
@@ -613,24 +644,29 @@ public class RavenReplies(
 
         class Logged(val event: AgentEvent) : Update
 
-        class Ask(val approval: ReplyApproval) : Update
+        class Ask(val approval: ReplyApproval, val answered: CompletableDeferred<Boolean>) : Update
 
         class MakeImage(val prompt: String, val result: CompletableDeferred<ToolExecutionResult>) : Update
 
         class Finished(val result: AgentRunResult) : Update
     }
 
-    /** One raven's log and inbox, open while the app runs. */
     /**
-     * One raven's log and inbox in [root], opened on first use. Everything that touches them holds
-     * [lock] (and runs on [io]): replies, Stop's last writes, Start fresh, closing.
+     * One raven's log and inbox in [root], opened on first use. Everything that touches them takes a
+     * turn on its queue (and runs on [io]), one at a time in the order asked: replies, Stop's last
+     * writes, Start fresh, closing.
      */
     private class RavenLog(private val root: File) {
-        val lock = Mutex()
-        var closed = false
+        /** The last turn queued; touched only on [scope]'s thread. */
+        private var tail: Job? = null
+
+        @Volatile var closed = false
             private set
         private var events: FileAgentEventLog? = null
         private var inbox: FileAgentInbox? = null
+
+        /** Queues the turn [start] makes, given the turn before it to wait for. */
+        fun <J : Job> enqueue(start: (before: Job?) -> J): J = start(tail).also { tail = it }
 
         fun events(): FileAgentEventLog = events ?: FileAgentEventLog(File(root, "events.wal")).also { events = it }
 
@@ -638,8 +674,11 @@ public class RavenReplies(
 
         fun close() {
             closed = true
-            events?.close()
-            inbox?.close()
+            try {
+                events?.close()
+            } finally {
+                inbox?.close()
+            }
         }
     }
 

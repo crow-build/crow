@@ -30,6 +30,11 @@ public interface Replier {
      */
     public fun startFresh(conversationId: String) {}
 
-    /** Lets go of what it holds for [conversationId], which is being deleted. */
-    public fun forget(conversationId: String) {}
+    /**
+     * Lets go of what it holds for [conversationId], which is being deleted, then calls [then] on
+     * the app's thread: files it held may be deleted from there on, not before.
+     */
+    public fun forget(conversationId: String, then: () -> Unit) {
+        then()
+    }
 }

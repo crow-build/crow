@@ -13,7 +13,6 @@ kotlin {
 }
 
 dependencies {
-    api(project(":crow-signals"))
     api(project(":crow-schema"))
     api(libs.kotlinx.coroutines.core)
 

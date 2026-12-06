@@ -526,10 +526,11 @@ public final class crow/agent/AgentRunner {
 	public final fun getInbox ()Lcrow/agent/AgentInbox;
 	public final fun getModel ()Ljava/lang/String;
 	public final fun getScope ()Lcrow/agent/AgentScope;
-	public final fun getStatus ()Lcrow/signals/Read;
+	public final fun getStatus ()Lcrow/agent/AgentRunStatus;
 	public final fun getSystemPrompt ()Ljava/lang/String;
 	public final fun getTools ()Lcrow/agent/AgentToolRegistry;
 	public final fun replayState ()Lcrow/agent/AgentReplayState;
+	public final fun requestStop ()V
 	public final fun runPending (Lkotlin/jvm/functions/Function1;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public static synthetic fun runPending$default (Lcrow/agent/AgentRunner;Lkotlin/jvm/functions/Function1;Lkotlin/coroutines/Continuation;ILjava/lang/Object;)Ljava/lang/Object;
 	public final fun sendUserMessage (Ljava/lang/String;Ljava/lang/String;Lcrow/agent/Provenance;)J

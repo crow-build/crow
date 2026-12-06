@@ -227,7 +227,7 @@ class AgentHarnessTest {
                         inbox = inbox,
                         clock = clock,
                     )
-                assertEquals(AgentRunStatus.WaitingForApproval, runner.status.value)
+                assertEquals(AgentRunStatus.WaitingForApproval, runner.status)
                 runner.submitApproval(approvalId, approved = false, note = "Prompt injection!")
                 val resumed = runner.runPending()
 

@@ -269,6 +269,19 @@ class RavenRepliesTest {
     }
 
     @Test
+    fun closingTheAppWhileItAsksStillEndsTheRun() {
+        val s = setup(listOf(write("c1", "memory/tea.md", "Ada likes tea")))
+        s.taintMemory()
+        s.send("I like tea")
+        assertNotNull(s.reply().approval.peek())
+        // The graph closes and its scope with it.
+        opened -= s.chat
+        s.chat.close()
+        val events = FileAgentEventLog(File(s.home.root, "events.wal")).use { log -> log.readFrom(0).map { it.event } }
+        assertTrue(events.last() is AgentEvent.RunStopped, events.last().toString())
+    }
+
+    @Test
     fun aDeniedWriteDoesNothing() {
         val s = setup(listOf(write("c1", "memory/tea.md", "Ada likes tea"), ModelResponse(text = "Not saved.")))
         s.taintMemory()
@@ -726,7 +739,91 @@ class RavenRepliesTest {
 
     /** What `deleteRaven` does, on a [TestChat]. */
     private fun deleteRaven(chat: TestChat, id: String) {
-        chat.state.delete(Ravens.conversationId(id))
-        checkNotNull(chat.ravens).delete(id)
+        chat.state.delete(Ravens.conversationId(id)) { checkNotNull(chat.ravens).delete(id) }
+        flush()
+    }
+
+    /** A first model call that blocks until [release], noticing a Stop only when it returns, as a blocked socket read does. */
+    private class Gate {
+        val entered = kotlinx.coroutines.CompletableDeferred<Unit>()
+        val release = kotlinx.coroutines.CompletableDeferred<Unit>()
+
+        suspend fun hold(): ModelResponse {
+            entered.complete(Unit)
+            kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) { release.await() }
+            return ModelResponse(text = "late")
+        }
+    }
+
+    @Test
+    fun startFreshAndAMessageRightAfterItKeepTheirOrder() {
+        val gate = Gate()
+        val s =
+            setup(
+                handler = { _, i -> if (i == 0) gate.hold() else ModelResponse(text = "fresh") },
+                io = kotlinx.coroutines.Dispatchers.IO,
+            )
+        s.chat.send("swordfish")
+        while (!gate.entered.isCompleted) s.idle()
+        // Both wait behind the stopped reply's last writes, and run in the order asked.
+        s.chat.state.startFresh()
+        s.chat.send("two")
+        gate.release.complete(Unit)
+        s.settle()
+        assertEquals("fresh", s.reply().text.peek())
+        assertFalse("swordfish" in s.requestText(), "the reply after Start fresh saw what came before it")
+    }
+
+    @Test
+    fun aReplyStoppedWhileItWaitsKeepsItsPlaceInTheQueue() {
+        val gate = Gate()
+        val s =
+            setup(
+                handler = { _, i -> if (i == 0) gate.hold() else ModelResponse(text = "reply $i") },
+                io = kotlinx.coroutines.Dispatchers.IO,
+            )
+        s.chat.send("one")
+        while (!gate.entered.isCompleted) s.idle()
+        // "two" waits behind the stopped "one", and is stopped too; "three" still waits for "one".
+        s.chat.state.stop()
+        assertTrue(s.chat.send("two"))
+        s.chat.state.stop()
+        assertTrue(s.chat.send("three"))
+        s.idle()
+        assertEquals(1, s.requests().size, "a reply ran while a stopped one still had the log")
+        gate.release.complete(Unit)
+        s.settle()
+        assertEquals("reply 1", s.reply().text.peek())
+    }
+
+    @Test
+    fun aDeletedRavensFilesGoOnlyAfterItsLogCloses() {
+        val gate = Gate()
+        val s = setup(handler = { _, _ -> gate.hold() }, io = kotlinx.coroutines.Dispatchers.IO)
+        val other = s.ravens.create(crow.agent.AgentProfile(id = "", identity = AgentIdentity("Muninn", "🦉", 0)))
+        s.chat.state.open(Ravens.conversationId(other.id))
+        s.chat.send("Hello")
+        while (!gate.entered.isCompleted) s.idle()
+        val home = s.ravens.directory.home(other.id).root
+        deleteRaven(s.chat, other.id)
+        s.idle()
+        assertTrue(home.exists(), "its files went while its stopped reply was still writing them")
+        gate.release.complete(Unit)
+        val deadline = System.currentTimeMillis() + 10_000
+        while (home.exists()) {
+            check(System.currentTimeMillis() < deadline) { "its files never went" }
+            s.idle()
+        }
+        assertTrue(s.ravens.list.peek().none { it.id == other.id })
+    }
+
+    @Test
+    fun startFreshOnABrokenLogLeavesItForTheNextReplyToShow() {
+        val s = setup(listOf(ModelResponse(text = "Hi.")))
+        File(s.home.root, "events.wal").mkdirs()
+        s.chat.state.startFresh()
+        s.idle()
+        s.send("Hello")
+        assertEquals(MessageStatus.Error, s.reply().status.peek())
     }
 }

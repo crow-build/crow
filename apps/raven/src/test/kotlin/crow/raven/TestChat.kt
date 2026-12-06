@@ -44,15 +44,11 @@ internal class TestChat(
     io: kotlin.coroutines.CoroutineContext = EmptyCoroutineContext,
 ) {
     private val owner = detachedRoot { checkNotNull(currentOwner()) }
-    private var now = 1_000L
-    private var nextId = 1
-    private val clock: () -> Long =
-        customClock
-            ?: {
-                now += 10L
-                now
-            }
-    private val ids: () -> String = { "id-${nextId++}" }
+    // Atomic: with real IO threads, raven replies read these off the test's thread.
+    private val now = java.util.concurrent.atomic.AtomicLong(1_000L)
+    private val nextId = java.util.concurrent.atomic.AtomicInteger(1)
+    private val clock: () -> Long = customClock ?: { now.addAndGet(10L) }
+    private val ids: () -> String = { "id-${nextId.getAndIncrement()}" }
 
     val repository = ConversationRepository(store)
     val settings = ChatSettings(store, backend)
@@ -67,7 +63,7 @@ internal class TestChat(
             clock,
             ids,
         )
-    /** Raven replies run on the owner's scope too (no IO thread), so [flush] drives them. */
+    /** Raven replies run on the owner's scope too, and on [io], so [flush] drives them unless [io] is a real dispatcher. */
     val ravenReplies: RavenReplies? =
         ravens?.let {
             RavenReplies(

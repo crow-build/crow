@@ -1,7 +1,5 @@
 package crow.agent
 
-import crow.signals.Read
-import crow.signals.externalSignal
 import java.util.concurrent.atomic.AtomicLong
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
@@ -476,11 +474,15 @@ public class AgentRunner(
     /** Whether the request [streamed] answers was tainted. */
     @Volatile private var streamingTainted = false
     private val messageCounter = AtomicLong(0L)
-    private val statusSignal = externalSignal(AgentReplay.replay(eventLog).status)
+    @Volatile private var currentStatus = AgentReplay.replay(eventLog).status
 
-    /** Live reactive [AgentRunStatus] updated as runs start, pause, complete, or fail. */
-    public val status: Read<AgentRunStatus>
-        get() = statusSignal
+    /**
+     * Where the run stands as runs start, pause, complete, or fail; safe to read from any thread. Not
+     * a signal: a runner does file I/O and belongs off the UI thread, where a signal can't be
+     * written. Show a run's progress from what [runPending] streams and returns.
+     */
+    public val status: AgentRunStatus
+        get() = currentStatus
 
     /** Enqueues a user message into [inbox] and returns its inbox sequence number. */
     public fun sendUserMessage(
@@ -536,6 +538,19 @@ public class AgentRunner(
         } finally {
             synchronized(stopGate) { stopRequested = false }
             runMutex.unlock()
+        }
+    }
+
+    /**
+     * Asks for [stop] without touching the log, so any thread may call it while another works the
+     * log: a wake-up in progress is cancelled and records the Stop, with what had streamed, on its
+     * own thread. With none running, the request waits for the next wake-up on this runner, which
+     * ends the run if one is open; a run paused for approval needs [stop], from the log's thread.
+     */
+    public fun requestStop() {
+        synchronized(stopGate) {
+            stopRequested = true
+            activeJob?.cancel(STOPPED)
         }
     }
 
@@ -619,7 +634,7 @@ public class AgentRunner(
             eventLog.append(AgentEvent.RunStopped(runId, safePartial, clock.nowMillis(), streamingTainted))
         }
         val status = AgentReplay.replay(eventLog).status
-        statusSignal.value = status
+        currentStatus = status
         return AgentRunResult(runId = runId.orEmpty(), status = status)
     }
 
@@ -629,7 +644,7 @@ public class AgentRunner(
 
             // Nothing in inbox AND no crashed in-flight run to resume.
             if (pendingInbox.isEmpty() && state.status != AgentRunStatus.Running) {
-                statusSignal.value = state.status
+                currentStatus = state.status
                 return AgentRunResult(
                     runId = state.activeRunId.orEmpty(),
                     status = state.status,
@@ -647,7 +662,7 @@ public class AgentRunner(
                     pendingInbox.all { it.event is InboxEvent.ApprovalDecision }
             ) {
                 inbox.acknowledgeUpTo(pendingInbox.last().seq)
-                statusSignal.value = state.status
+                currentStatus = state.status
                 return AgentRunResult(
                     runId = "",
                     status = state.status,
@@ -668,7 +683,7 @@ public class AgentRunner(
                                 it.event.approvalId == awaiting.approvalId
                         }
                 if (!hasDecision) {
-                    statusSignal.value = AgentRunStatus.WaitingForApproval
+                    currentStatus = AgentRunStatus.WaitingForApproval
                     return AgentRunResult(
                         runId = awaiting?.runId.orEmpty(),
                         status = AgentRunStatus.WaitingForApproval,
@@ -683,7 +698,7 @@ public class AgentRunner(
             val runReceipts = ArrayList<PrivacyReceipt>()
             var turnsExecuted = 0
 
-            statusSignal.value = AgentRunStatus.Running
+            currentStatus = AgentRunStatus.Running
             val streamTo: (ModelStreamEvent) -> Unit = { event ->
                 // What arrives after a Stop isn't what the person saw stop.
                 if (event is ModelStreamEvent.TextDelta && !stopRequested) synchronized(streamed) { streamed.append(event.text) }
@@ -791,7 +806,7 @@ public class AgentRunner(
                     if (state.pendingToolCalls.isNotEmpty()) {
                         val pauseResult = processPendingToolCalls(runId, state, runReceipts, turnsExecuted)
                         if (pauseResult != null) {
-                            statusSignal.value = pauseResult.status
+                            currentStatus = pauseResult.status
                             return pauseResult
                         }
                         state = AgentReplay.replay(eventLog)
@@ -813,7 +828,7 @@ public class AgentRunner(
                                 timestampMillis = clock.nowMillis(),
                             )
                         )
-                        statusSignal.value = AgentRunStatus.Completed
+                        currentStatus = AgentRunStatus.Completed
                         return AgentRunResult(
                             runId = runId,
                             status = AgentRunStatus.Completed,
@@ -826,7 +841,7 @@ public class AgentRunner(
                     if (turnsExecuted >= maxTurnsPerRun) {
                         val msg = "Run exceeded max turns ($maxTurnsPerRun)"
                         eventLog.append(AgentEvent.RunFailed(runId, msg, clock.nowMillis()))
-                        statusSignal.value = AgentRunStatus.Failed
+                        currentStatus = AgentRunStatus.Failed
                         return AgentRunResult(
                             runId = runId,
                             status = AgentRunStatus.Failed,
@@ -942,7 +957,7 @@ public class AgentRunner(
                                 timestampMillis = clock.nowMillis(),
                             )
                         )
-                        statusSignal.value = AgentRunStatus.Completed
+                        currentStatus = AgentRunStatus.Completed
                         return AgentRunResult(
                             runId = runId,
                             status = AgentRunStatus.Completed,
@@ -956,13 +971,13 @@ public class AgentRunner(
                 error("Unreachable")
             } catch (ce: CancellationException) {
                 // A Stop is recorded by runPending; anything else leaves the log for exact resume.
-                if (!stopRequested) statusSignal.value = AgentReplay.replay(eventLog).status
+                if (!stopRequested) currentStatus = AgentReplay.replay(eventLog).status
                 throw ce
             } catch (e: Exception) {
                 // A provider may report a cancel (a Stop, or the process going away) as an I/O
                 // failure; it is still a cancel, recorded as one by runPending.
                 if (!currentCoroutineContext().isActive) {
-                    if (!stopRequested) statusSignal.value = AgentReplay.replay(eventLog).status
+                    if (!stopRequested) currentStatus = AgentReplay.replay(eventLog).status
                     currentCoroutineContext().ensureActive()
                 }
                 val safeErr =
@@ -972,7 +987,7 @@ public class AgentRunner(
                     )
                 val failure = e as? ModelProviderException
                 eventLog.append(AgentEvent.RunFailed(runId, safeErr, clock.nowMillis(), failure?.kind))
-                statusSignal.value = AgentRunStatus.Failed
+                currentStatus = AgentRunStatus.Failed
                 return AgentRunResult(
                     runId = runId,
                     status = AgentRunStatus.Failed,
