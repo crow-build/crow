@@ -221,9 +221,11 @@ class LensGlassAndEmptyTest {
             } else {
                 val rounded = shape as? Shape.Rounded ?: error("$size is ${'$'}shape")
                 val corner = rounded.topStart
+                // Lens's shape standard: a text button's corner is 25-30% of its height.
+                val ratio = corner / size.height.value
                 assertTrue(
-                    corner > 0f && corner < size.height.value / 2,
-                    "$size: corner ${'$'}corner of ${'$'}{size.height}",
+                    ratio in 0.22f..0.32f,
+                    "$size: corner ${'$'}corner of ${'$'}{size.height} is ${'$'}ratio of the height",
                 )
                 assertEquals(
                     setOf(corner),

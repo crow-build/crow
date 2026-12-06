@@ -204,4 +204,4 @@ public fun Badge(
 }
 
 /** [Badge]'s corners: shadcn's `rounded-md`. */
-internal val BadgeShape = RoundedCornerShape(6.dp)
+internal val BadgeShape = RoundedCornerShape(LensRadius.xs)

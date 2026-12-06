@@ -162,7 +162,7 @@ public fun Sheet(
     @Once showGrabber: Boolean = true,
     @Once content: @Ui () -> Unit,
 ) {
-    val shape = RoundedCornerShape(38.dp)
+    val shape = RoundedCornerShape(LensRadius.sheet)
     SheetBase(state, onDismissRequest) {
         Box(Modifier.fillMaxSize().padding(start = 8.dp, end = 8.dp, bottom = 8.dp)) {
             // Liquid Glass at partial detents (sibling outside the content clip so its drop shadow
@@ -194,7 +194,7 @@ public fun Sheet(
                                 Modifier.size(36.dp, 5.dp)
                                     .background(
                                         Lens.colors.tertiaryLabel,
-                                        RoundedCornerShape(999.dp),
+                                        LensShape.Capsule,
                                     )
                             )
                         }

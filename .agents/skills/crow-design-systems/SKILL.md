@@ -72,7 +72,7 @@ val DangerPill = PillStyle + style { background { MaterialTheme.colorScheme.erro
 - **Vector fallback in `crow-symbols`:** If variable `.ttf` fonts (`:crow-symbols:downloadSymbolFonts`) aren't present or `symbol-fonts.gradle.kts` isn't applied, `Icon` falls back to vector paths which ignore `fill` and `grade` axes.
 - **`LocalMotionScheme` & root `LocalTextStyle`:** Read once at mount in `MaterialTheme` (unlike `ColorScheme` and `Typography` roles which update live via `applyFrom`).
 - **Software/headless glass rendering:** `Modifier.glass` uses real AGSL refraction + blur on API 33+ HWUI, blur/rim on API 31–32, and `GlassStyle.fallback` + rim below API 31 or in headless Robolectric `png()` tests.
-- **Liquid Glass / Lens rules:** Top chrome always floats as glass shapes (never a full-width bar/blur bg); small 1-element controls use `CircleShape`, while multi-element/wider glass pills use rounded corners (`RoundedCornerShape(16.dp)`–`18.dp`, not circle/`999.dp`); NEVER chain `.clip(...)` on a `.glass(...)` node (it crops continuous corners, drop shadow, and press swell); use reactive `style = { ... }` for live theme/preset changes.
+- **Liquid Glass / Lens rules:** Top chrome always floats as glass shapes (never a full-width bar/blur bg); small 1-element controls use `CircleShape`, while text and multi-element glass pills use `LensRadius` corners at about a quarter of the height (44 dp → `LensRadius.md`), bars/fields/tracks use `LensShape.Capsule`, never a literal radius or `999.dp`; NEVER chain `.clip(...)` on a `.glass(...)` node (it crops continuous corners, drop shadow, and press swell); use reactive `style = { ... }` for live theme/preset changes.
 
 ## Progressive Disclosure — Load Only What You Need
 

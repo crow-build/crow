@@ -35,7 +35,7 @@ import crow.ui.padding
 import crow.ui.weight
 
 private val ApprovalCardShape = RoundedCornerShape(LensRadius.lg)
-private val UntrustedBadgeShape = RoundedCornerShape(6.dp)
+private val UntrustedBadgeShape = RoundedCornerShape(LensRadius.xs)
 
 /**
  * Lens-styled deferred approval card built on core's [ApprovalCardBase] (`RAVEN.md` §§2, 4, 5).
