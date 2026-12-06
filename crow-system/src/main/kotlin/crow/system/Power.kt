@@ -76,8 +76,10 @@ public interface PowerState {
     public val isPowerSaveMode: Read<Boolean>
 
     /**
-     * Whether the device is currently connected to power / charging, updated live on
-     * `Intent.ACTION_POWER_CONNECTED` and `Intent.ACTION_POWER_DISCONNECTED`.
+     * Whether the device is plugged in (USB, AC or wireless), updated live on
+     * `Intent.ACTION_POWER_CONNECTED` and `Intent.ACTION_POWER_DISCONNECTED`. It stays `true` when
+     * the battery is full and no longer charging: plugged in is what decides whether heavier work
+     * is cheap.
      */
     public val isCharging: Read<Boolean>
 }
@@ -375,20 +377,14 @@ internal class AndroidPower(
             }
                 .getOrDefault(false)
 
+        // Plugged in, from the sticky battery broadcast: the same thing POWER_CONNECTED and
+        // POWER_DISCONNECTED report. (BatteryManager.isCharging turns false on a full battery
+        // that is still plugged in, so a refresh would disagree with the broadcasts.)
         internal fun queryCharging(context: Context): Boolean =
             runCatching {
-                val bm = context.getSystemService(BatteryManager::class.java)
-                if (bm != null) {
-                    return@runCatching bm.isCharging
-                }
                 val sticky =
                     context.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
-                if (sticky == null) return@runCatching false
-                val status = sticky.getIntExtra(BatteryManager.EXTRA_STATUS, -1)
-                val plugged = sticky.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0)
-                status == BatteryManager.BATTERY_STATUS_CHARGING ||
-                    status == BatteryManager.BATTERY_STATUS_FULL ||
-                    plugged != 0
+                (sticky?.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) ?: 0) != 0
             }
                 .getOrDefault(false)
     }

@@ -34,10 +34,14 @@ class PowerAndExitAndroidTest {
     fun androidPowerReadsInitialStateAndTracksAllSevenThermalLevels() {
         val app = RuntimeEnvironment.getApplication() as CrowApplication
         val pm = app.getSystemService(Context.POWER_SERVICE) as PowerManager
-        val bm = app.getSystemService(Context.BATTERY_SERVICE) as BatteryManager
         shadowOf(pm).setCurrentThermalStatus(PowerManager.THERMAL_STATUS_LIGHT)
         shadowOf(pm).setIsPowerSaveMode(true)
-        shadowOf(bm).setIsCharging(true)
+        // Plugged in with a full battery: still "charging" (plugged in), not "not charging".
+        app.sendStickyBroadcast(
+            Intent(Intent.ACTION_BATTERY_CHANGED)
+                .putExtra(BatteryManager.EXTRA_PLUGGED, BatteryManager.BATTERY_PLUGGED_USB)
+                .putExtra(BatteryManager.EXTRA_STATUS, BatteryManager.BATTERY_STATUS_FULL)
+        )
 
         val power = app.processHost.power
         assertFalse(power is FakePower)
@@ -86,9 +90,10 @@ class PowerAndExitAndroidTest {
     fun androidPowerTracksPowerSaveAndChargingBroadcasts() {
         val app = RuntimeEnvironment.getApplication() as CrowApplication
         val pm = app.getSystemService(Context.POWER_SERVICE) as PowerManager
-        val bm = app.getSystemService(Context.BATTERY_SERVICE) as BatteryManager
         shadowOf(pm).setIsPowerSaveMode(false)
-        shadowOf(bm).setIsCharging(false)
+        app.sendStickyBroadcast(
+            Intent(Intent.ACTION_BATTERY_CHANGED).putExtra(BatteryManager.EXTRA_PLUGGED, 0)
+        )
 
         val power = app.processHost.power
         assertFalse(power.isPowerSaveMode.peek())
