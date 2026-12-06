@@ -55,9 +55,10 @@ cd ../Crow-<task>
      :crow-system:testReleaseUnitTest \
      :benchmarks:e1:testGapDebugUnitTest \
      checkCorePurity checkCoreIndependence checkDesignSystemHygiene checkApi
-   gradle :benchmarks:e1:assembleGapRelease :benchmarks:pokedex-crow:assembleRelease
+   gradle :benchmarks:e1:assembleGapRelease :benchmarks:pokedex-crow:assembleRelease :dokkaGenerate
    python3 .agents/scripts/validate_skills.py
    ```
+   `:dokkaGenerate` is there because CI and the preview deploy fail on any KDoc link Dokka can't resolve.
    If your change intentionally adds or updates public library API, run `gradle updateApi` and commit the updated `<module>/api/*.api` dump.
    If it touches `crow-build`, `build-logic`, `crow-codegen` or a `crow.jsonc`, also run `gradle checkBuildParity` (`docs/proposal/BUILD-PATHS.md` §4: `crow-build` must build `apps/showcase` the same as Gradle; needs the Android SDK, and the network the first time).
 2. After modifying `crow-compiler`, rebuild dependent modules and APKs with `--rerun-tasks`.

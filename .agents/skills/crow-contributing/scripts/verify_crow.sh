@@ -18,7 +18,7 @@ Usage:
   verify_crow.sh --fast                   # invariants + ABI + crow-codegen/build-logic/crow-cli tests
   verify_crow.sh --module <name>          # run tests for one Crow module + invariants
   verify_crow.sh --full [--rerun-tasks]   # full AGENTS.md test + hygiene + ABI matrix
-  verify_crow.sh --apks [--rerun-tasks]   # assemble release benchmark APKs
+  verify_crow.sh --apks [--rerun-tasks]   # release benchmark APKs + Dokka API docs
 
 Examples:
   verify_crow.sh --module crow-store
@@ -95,6 +95,7 @@ case "$MODE" in
       :crow-inject:test \
       :crow-motion:test \
       :crow-compiler:test \
+      :crow-agent:test \
       :crow-live:test \
       :crow-build:test \
       :crow-ui:testReleaseUnitTest \
@@ -122,6 +123,7 @@ case "$MODE" in
     gradle \
       :benchmarks:e1:assembleGapRelease \
       :benchmarks:pokedex-crow:assembleRelease \
+      :dokkaGenerate \
       ${EXTRA_ARGS[@]+"${EXTRA_ARGS[@]}"}
     ;;
 esac

@@ -55,7 +55,7 @@ Follow `AGENTS.md` and `docs/VISION.md` strictly when modifying Crow itself. Wor
   .agents/skills/crow-contributing/scripts/verify_crow.sh --fast           # invariants + codegen/build-logic tests
   .agents/skills/crow-contributing/scripts/verify_crow.sh --module crow-ui
   .agents/skills/crow-contributing/scripts/verify_crow.sh --full           # full AGENTS.md test + hygiene + ABI matrix
-  .agents/skills/crow-contributing/scripts/verify_crow.sh --apks           # release benchmark APKs
+  .agents/skills/crow-contributing/scripts/verify_crow.sh --apks           # release benchmark APKs + Dokka API docs
   ```
 
 ## ABI Dump Discipline (`checkApi` / `updateApi`)
