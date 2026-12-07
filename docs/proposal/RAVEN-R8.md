@@ -13,11 +13,11 @@ Status: design proposal, 2026-12-07; reviewed 2026-12-08 (see Review decisions, 
 7. **Assistant service needs a recognition service (verify first in R8c1).** AOSP's `VoiceInteractionServiceInfo` refuses a `VoiceInteractionService` whose XML lacks `android:recognitionService`, so `crow_voice_interaction.xml` points at a stub `CrowRecognitionService` that returns `ERROR_CLIENT`. R8c1 confirms on the emulator that Raven appears in the digital-assistant chooser before building anything else.
 8. **Background intent approvals open the app.** A backgrounded intent tool can't `startActivity` (BAL), so its approval notification offers **Review** and **Deny** only, with no in-shade Allow. Allow happens in the foreground card. R6d's notification already has that shape; R8d1 adds a test that keeps it.
 9. **Founder questions 1 and 3 (§13) go with the recommendation:** notifications are pull plus timer digest only in R8; draft hand-offs (`compose_email`, `share_text`, `dial_number`) always ask `Once` without biometrics (`AgentTool.requiresBiometrics` overrides the category default).
-10. **Still open for the founder:**
-    - **A.** Do contacts, calendar and location reads pause in a tainted run (§6.1 `SideEffect` + `AtLeastOnce`), or run as `ReadOnly` with decision 2's sink gating?
-    - **B.** `send_to_raven` (R8f): in R8, or later once there are specialist ravens worth routing to?
-    - **C.** Screen text from the assistant (§4.3) in R8, default off, or with screenshots in R9?
-    - **D.** Order of the lanes after R8a2. Recommended: intents (R8d), notifications (R8b), device data (R8e), assistant (R8c).
+10. **Founder answers (2026-12-08):**
+    - **A. Contacts, calendar and location reads don't pause on taint.** `get_location`, `search_contacts` and `list_calendar_events` are `ReadOnly` (still scope-gated; contacts and calendar output stays `Untrusted`). Safety comes from decision 2: everything that can leave the phone asks.
+    - **B. `send_to_raven` waits until after R8** (R8f moves out), until there are specialist ravens worth routing to.
+    - **C. Screen text from the assistant ships in R8, default off,** as §4.3 says; screenshots wait for R9.
+    - **D. Order after R8a2: intents (R8d), notifications (R8b), device data (R8e), assistant (R8c).**
 
 ## 1. Ownership, layering, threading, and open R6/R7 device findings
 
