@@ -42,6 +42,7 @@ Crow is a clean-slate framework, but almost none of its ideas are new. These pro
 - [Cargo](https://doc.rust-lang.org/cargo/), the [Flutter CLI](https://docs.flutter.dev/reference/flutter-cli) and [Vite](https://vite.dev): the shape of the `crow` CLI and its dev loop.
 - [Agent Skills](https://agentskills.io) and the [Model Context Protocol](https://modelcontextprotocol.io): how Crow teaches and serves AI agents.
 - [Vercel Labs](https://vercel.com/labs) and Anthropic's [Building always-on agents](https://claude.com/blog/building-always-on-agents): Raven's agent design.
+- Vercel Labs' [just-bash](https://github.com/vercel-labs/just-bash): a bash subset interpreted in process over a virtual file system, the idea behind `crow-agent`'s confined `sh` tool.
 - [Robolectric](https://robolectric.org): headless Android tests (`crow-ui-test`).
 - [Fumadocs](https://fumadocs.dev) and Fumapress: the documentation site.
 - [CommonMark](https://spec.commonmark.org) and [cmark-gfm](https://github.com/github/cmark-gfm): the Markdown specification and conformance test suites in `crow-markdown` (see `NOTICE`).
