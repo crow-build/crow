@@ -3,6 +3,7 @@
 -keep class crow.system.CrowJobService { *; }
 -keep class crow.system.CrowAlarmReceiver { <init>(); }
 -keep class crow.system.CrowForegroundService { *; }
+-keep class crow.system.CrowNotificationListenerService { *; }
 -keep class crow.system.CrowAuthActivity { <init>(); }
 # Referenced only inside `sdkInt == 28` guard; removed from newer compile/runtime stubs.
 -dontwarn android.hardware.fingerprint.FingerprintManager

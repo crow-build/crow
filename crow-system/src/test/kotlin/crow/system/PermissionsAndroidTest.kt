@@ -55,6 +55,10 @@ class PermissionsAndroidTest {
             process.exactAlarmsAllowedSource.allowed,
             perms.special(SpecialAccess.ExactAlarms),
         )
+        assertSame(
+            process.notificationListenerAllowedSource.allowed,
+            perms.special(SpecialAccess.NotificationListener),
+        )
     }
 
     @Test
@@ -366,6 +370,12 @@ class PermissionsAndroidTest {
             assertEquals(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS, batteryIntent.action)
             assertNull(batteryIntent.data)
 
+            assertTrue(perms.openSettings(SpecialAccess.NotificationListener))
+            val listenerIntent = shadowOf(activity).nextStartedActivity
+            assertNotNull(listenerIntent)
+            assertEquals(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS, listenerIntent.action)
+            assertNull(listenerIntent.data)
+
             // 3. startActivity throws ActivityNotFoundException / SecurityException -> returns
             // false, never throws.
             activity.throwOnStartActivity = ActivityNotFoundException("missing settings")
@@ -393,6 +403,10 @@ class PermissionsAndroidTest {
             process.alarms.exactAllowed,
             process.permissions.special(SpecialAccess.ExactAlarms),
         )
+        assertSame(
+            process.notificationListener.connected,
+            process.permissions.special(SpecialAccess.NotificationListener),
+        )
     }
 
     @Test
@@ -409,6 +423,7 @@ class PermissionsAndroidTest {
             assertFalse(perms.openSettings(SpecialAccess.Notifications))
             assertFalse(perms.openSettings(SpecialAccess.ExactAlarms))
             assertFalse(perms.openSettings(SpecialAccess.IgnoreBatteryOptimizations))
+            assertFalse(perms.openSettings(SpecialAccess.NotificationListener))
             assertNull(shadowOf(ctrl.get()).nextStartedActivity)
             assertNull(shadowOf(app).nextStartedActivity)
         } finally {
@@ -449,12 +464,14 @@ class PermissionsAndroidTest {
         val notif = process.permissions.special(SpecialAccess.Notifications)
         val exact = process.permissions.special(SpecialAccess.ExactAlarms)
         val battery = process.permissions.special(SpecialAccess.IgnoreBatteryOptimizations)
+        val listener = process.permissions.special(SpecialAccess.NotificationListener)
 
         runWithOwner(process.owner) {
             effect({ cam.value }) { _, _ -> }
             effect({ notif.value }) { _, _ -> }
             effect({ exact.value }) { _, _ -> }
             effect({ battery.value }) { _, _ -> }
+            effect({ listener.value }) { _, _ -> }
         }
         flush()
 
@@ -462,6 +479,7 @@ class PermissionsAndroidTest {
         assertTrue(subscriberCount(notif) > 0)
         assertTrue(subscriberCount(exact) > 0)
         assertTrue(subscriberCount(battery) > 0)
+        assertTrue(subscriberCount(listener) > 0)
 
         process.owner.dispose()
 
@@ -469,6 +487,7 @@ class PermissionsAndroidTest {
         assertEquals(0, subscriberCount(notif))
         assertEquals(0, subscriberCount(exact))
         assertEquals(0, subscriberCount(battery))
+        assertEquals(0, subscriberCount(listener))
         assertEquals(0, subscriberCount(process.isForeground))
     }
 
