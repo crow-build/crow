@@ -3,6 +3,7 @@ package crow.raven
 import crow.agent.AgentDirectory
 import crow.agent.FileScopeStore
 import crow.agent.ScopeStore
+import crow.agent.android.AndroidVaultStore
 import crow.raven.ravens.RavenScopes
 import crow.inject.App
 import crow.inject.AppGraph
@@ -28,13 +29,17 @@ import crow.raven.notify.RavenNotifications
 import crow.raven.ravens.RavenReplies
 import crow.raven.ravens.Ravens
 import crow.raven.safety.ReactiveScopeStore
+import crow.raven.safety.ReactiveVaultStore
+import crow.raven.safety.SensitiveClipboard
 import crow.raven.timers.RavenTimers
 import crow.runtime.CrowApplication
 import crow.runtime.ProcessHost
 import crow.signals.effect
 import crow.signals.onCleanup
 import crow.signals.runWithOwner
+import crow.store.InMemoryBiometricSecretStore
 import crow.store.ReactiveStore
+import crow.ui.node.androidContext
 import crow.ui.secrets
 import java.io.File
 
@@ -52,6 +57,9 @@ public interface RavenGraph {
     public val models: ModelCatalog
     public val scopes: ScopeStore
     public val reactiveScopes: ReactiveScopeStore
+    public val vault: AndroidVaultStore
+    public val reactiveVault: ReactiveVaultStore
+    public val sensitiveClipboard: SensitiveClipboard
     public val ravens: Ravens
     public val ravenReplies: RavenReplies
     public val notifications: RavenNotifications
@@ -145,12 +153,48 @@ public fun reactiveScopeStore(
 ): ReactiveScopeStore =
     ReactiveScopeStore(delegate = scopes, scope = process.owner.coroutineScope)
 
+/**
+ * Encrypted vault under `noBackupFilesDir/crow-secret-vault/` on Android, or an in-memory-keyed store in
+ * `TestProcessHost` (`RAVEN-R7.md` §§6, 8).
+ */
+@Provides(App::class)
+public fun vaultStore(process: ProcessHost, ravens: Ravens): AndroidVaultStore {
+    val ctx = runCatching { process.androidContext }.getOrNull()
+    return if (ctx != null) {
+        AndroidVaultStore(ctx)
+    } else {
+        AndroidVaultStore(
+            dir = File(process.dataDir?.let { File(it, "raven") } ?: ravens.directory.root, "crow-secret-vault"),
+            secretStore = InMemoryBiometricSecretStore(),
+            fsync = false,
+        )
+    }
+}
+
+/** Reactive UI wrapper over [vault] keeping all crypto/disk I/O off the UI thread (`RAVEN-R7.md` §8). */
+@Provides(App::class)
+public fun reactiveVaultStore(
+    vault: AndroidVaultStore,
+    process: ProcessHost,
+): ReactiveVaultStore =
+    ReactiveVaultStore(delegate = vault, scope = process.owner.coroutineScope)
+
+/** Process-scoped sensitive clipboard helper with API 33+ `EXTRA_IS_SENSITIVE` and 60s auto-clear. */
+@Provides(App::class)
+public fun sensitiveClipboard(process: ProcessHost): SensitiveClipboard =
+    SensitiveClipboard(
+        scope = process.owner.coroutineScope,
+        isForeground = process.isForeground,
+        owner = process.owner,
+    )
+
 /** A raven's replies run on `crow-agent-android`'s `AgentHost` at process scope. */
 @Provides(App::class)
 public fun ravenReplies(
     process: ProcessHost,
     ravens: Ravens,
     reactiveScopes: ReactiveScopeStore,
+    reactiveVault: ReactiveVaultStore,
     repository: ConversationRepository,
     store: ReactiveStore,
     settings: ChatSettings,
@@ -168,6 +212,7 @@ public fun ravenReplies(
         backends = backends,
         images = images,
         scopeStore = reactiveScopes,
+        vaultStore = reactiveVault,
     )
 
 /** Process-scoped timer scheduler sharing [RavenReplies]'s `AgentHost` and `FileTimerStore`. */

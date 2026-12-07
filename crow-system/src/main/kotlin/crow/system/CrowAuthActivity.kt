@@ -56,25 +56,41 @@ internal class CrowAuthActivity : Activity() {
             }
         }
         val signal = CancellationSignal().also { cancel = it }
+        val callback =
+            object : BiometricPrompt.AuthenticationCallback() {
+                override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
+                    if (request.cryptoCipher != null && result.cryptoObject?.cipher == null) {
+                        complete(
+                            BiometricResult.Error(
+                                BiometricPrompt.BIOMETRIC_ERROR_UNABLE_TO_PROCESS,
+                                "Biometric cipher wasn't unlocked",
+                            )
+                        )
+                    } else {
+                        complete(BiometricResult.Authenticated)
+                    }
+                }
+
+                override fun onAuthenticationError(code: Int, message: CharSequence) {
+                    complete(
+                        if (code in CANCEL_CODES) BiometricResult.Cancelled
+                        else BiometricResult.Error(code, message.toString())
+                    )
+                }
+            }
         try {
-            builder
-                .build()
-                .authenticate(
+            val prompt = builder.build()
+            val cipher = request.cryptoCipher
+            if (cipher != null) {
+                prompt.authenticate(
+                    BiometricPrompt.CryptoObject(cipher),
                     signal,
                     mainExecutor,
-                    object : BiometricPrompt.AuthenticationCallback() {
-                        override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
-                            complete(BiometricResult.Authenticated)
-                        }
-
-                        override fun onAuthenticationError(code: Int, message: CharSequence) {
-                            complete(
-                                if (code in CANCEL_CODES) BiometricResult.Cancelled
-                                else BiometricResult.Error(code, message.toString())
-                            )
-                        }
-                    },
+                    callback,
                 )
+            } else {
+                prompt.authenticate(signal, mainExecutor, callback)
+            }
         } catch (err: Exception) {
             SystemLog.warn(TAG, "BiometricPrompt failed", err)
             complete(BiometricResult.Error(BiometricPrompt.BIOMETRIC_ERROR_HW_UNAVAILABLE, "Couldn't show the prompt"))

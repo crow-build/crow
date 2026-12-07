@@ -25,9 +25,11 @@
     // Notification taps and links open a raven or its approval card (raven://agent/<id>[/approval/<id>]).
     "deepLinks": ["raven://agent"],
     // Chats and settings back up to the user's Google account and move to a new phone.
-    // API keys never do: they live encrypted in noBackupFilesDir.
+    // API keys and the encrypted vault never do: they live in noBackupFilesDir.
     "allowBackup": true,
     "backup": {
+      // Pending alerts from an old phone are stale on any new one (excluded from cloud and transfer).
+      "exclude": ["file:raven/outbox.json"],
       // Generated images would fill the user's Drive quota; they still move in a device transfer.
       "excludeFromCloud": ["file:raven/media/"]
     },

@@ -23,6 +23,8 @@ import crow.raven.ravens.Ravens
 import crow.raven.ravens.RavensScreen
 import crow.raven.safety.ActivityLogScreen
 import crow.raven.safety.PermissionsMatrixScreen
+import crow.raven.safety.VaultItemEditorScreen
+import crow.raven.safety.VaultScreen
 import crow.raven.settings.SettingsScreen
 import crow.runtime.AppHost
 import crow.runtime.BackStack
@@ -92,6 +94,12 @@ public sealed interface ChatRoute {
 
     /** Durable activity log across all ravens, or filtered to [ravenId]. */
     public data class ActivityLog(val ravenId: String? = null) : ChatRoute
+
+    /** Encrypted Vault management screen (`SecureWindow`, `RAVEN-R7.md` §§6, 8). */
+    public data object Vault : ChatRoute
+
+    /** Creates (`itemId == null`) or edits one encrypted vault item (`SecureWindow`). */
+    public data class VaultEditor(val itemId: String? = null) : ChatRoute
 }
 
 /**
@@ -287,6 +295,7 @@ public fun RavenRoot(
                                     reactiveScopes = graph.reactiveScopes,
                                     onOpenModels = { stack.push(ChatRoute.Models) },
                                     onOpenPermissions = { stack.push(ChatRoute.Permissions(null)) },
+                                    onOpenVault = { stack.push(ChatRoute.Vault) },
                                     onBack = { stack.pop() },
                                 )
                             }
@@ -295,8 +304,10 @@ public fun RavenRoot(
                                 PermissionsMatrixScreen(
                                     ravens = ravens,
                                     reactiveScopes = graph.reactiveScopes,
+                                    reactiveVault = graph.reactiveVault,
                                     initialRavenId = route.ravenId,
                                     onOpenActivity = { id -> stack.push(ChatRoute.ActivityLog(id)) },
+                                    onOpenVault = { stack.push(ChatRoute.Vault) },
                                     onBack = { stack.pop() },
                                 )
                             }
@@ -305,7 +316,29 @@ public fun RavenRoot(
                                 ActivityLogScreen(
                                     ravens = ravens,
                                     host = graph.ravenReplies.host,
+                                    reactiveVault = graph.reactiveVault,
                                     ravenId = route.ravenId,
+                                    onBack = { stack.pop() },
+                                )
+                            }
+                        ChatRoute.Vault ->
+                            Box(Modifier.fillMaxSize().interactiveNavGesture(navTransition)) {
+                                VaultScreen(
+                                    ravens = ravens,
+                                    reactiveVault = graph.reactiveVault,
+                                    clipboard = graph.sensitiveClipboard,
+                                    onAddItem = { stack.push(ChatRoute.VaultEditor(null)) },
+                                    onEditItem = { id -> stack.push(ChatRoute.VaultEditor(id)) },
+                                    onBack = { stack.pop() },
+                                )
+                            }
+                        is ChatRoute.VaultEditor ->
+                            Box(Modifier.fillMaxSize().interactiveNavGesture(navTransition)) {
+                                VaultItemEditorScreen(
+                                    ravens = ravens,
+                                    reactiveVault = graph.reactiveVault,
+                                    existingId = route.itemId,
+                                    onSaved = { stack.pop() },
                                     onBack = { stack.pop() },
                                 )
                             }

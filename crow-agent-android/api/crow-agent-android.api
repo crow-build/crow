@@ -335,6 +335,7 @@ public final class crow/agent/android/AndroidVaultStore : crow/agent/VaultStore,
 	public final fun revealFields (Ljava/lang/String;Ljavax/crypto/Cipher;)Lcrow/agent/android/VaultFieldReadResult;
 	public static synthetic fun revealFields$default (Lcrow/agent/android/AndroidVaultStore;Ljava/lang/String;Ljavax/crypto/Cipher;ILjava/lang/Object;)Lcrow/agent/android/VaultFieldReadResult;
 	public fun revokeAgentEverywhere (Ljava/lang/String;)V
+	public final fun revokeAgentFromItem (Ljava/lang/String;Ljava/lang/String;)Z
 	public final fun saveItem (Ljava/lang/String;Lcrow/agent/VaultItemKind;Ljava/lang/String;Ljava/util/Map;Ljava/lang/String;Lcrow/agent/VaultBinding;Lcrow/agent/VaultItemPolicy;Lcrow/store/SecretKeyTier;Ljavax/crypto/Cipher;)Lcrow/agent/VaultItemDescriptor;
 	public static synthetic fun saveItem$default (Lcrow/agent/android/AndroidVaultStore;Ljava/lang/String;Lcrow/agent/VaultItemKind;Ljava/lang/String;Ljava/util/Map;Ljava/lang/String;Lcrow/agent/VaultBinding;Lcrow/agent/VaultItemPolicy;Lcrow/store/SecretKeyTier;Ljavax/crypto/Cipher;ILjava/lang/Object;)Lcrow/agent/VaultItemDescriptor;
 	public fun toString ()Ljava/lang/String;

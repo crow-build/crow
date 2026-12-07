@@ -87,6 +87,7 @@ internal fun SettingsScreen(
     @Once reactiveScopes: ReactiveScopeStore,
     @Once onOpenModels: () -> Unit,
     @Once onOpenPermissions: () -> Unit,
+    @Once onOpenVault: () -> Unit = {},
     @Once onBack: () -> Unit,
 ) {
     val scrollState = ScrollState()
@@ -242,12 +243,13 @@ internal fun SettingsScreen(
             // 5. Notifications: default daily budget, quiet hours, and permission banner
             NotificationSettingsSection(settings = settings)
 
-            // 6. Safety & permissions: "Who can do what", Simple/Strict default, reset specialists
+            // 6. Safety & permissions: "Who can do what", Vault, Simple/Strict default, reset specialists
             SafetySettingsSection(
                 settings = settings,
                 ravens = ravens,
                 reactiveScopes = reactiveScopes,
                 onOpenPermissions = onOpenPermissions,
+                onOpenVault = onOpenVault,
             )
 
             // 7. Timers: shown only when the OS requires user permission for exact alarms

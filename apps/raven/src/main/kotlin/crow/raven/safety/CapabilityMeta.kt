@@ -5,6 +5,8 @@ import crow.agent.Capability
 import crow.agent.CapabilityGrantState
 import crow.agent.GrantDuration
 import crow.agent.ScopeMode
+import crow.agent.VaultAuditEntry
+import crow.agent.VaultAuditOutcome
 import crow.agent.android.AgentActivityEntry
 import crow.raven.ravens.RavenScopes
 import crow.schema.JsonParser
@@ -157,17 +159,19 @@ internal object CapabilityMeta {
     }
 }
 
-/** R7a2 Activity log filter pills (Vault and Receipts arrive in R7e/R7f). */
+/** Activity log filter pills (`Receipts` arrives with R7f). */
 public enum class ActivityFilter(public val label: String) {
     All("All"),
     Actions("Actions"),
     Approvals("Approvals"),
+    Vault("Vault"),
 }
 
 /** Category of one formatted [ActivityItem]. */
 public enum class ActivityCategory {
     Action,
     Approval,
+    Vault,
 }
 
 /** Visual tone for an [ActivityItem] row icon. */
@@ -319,11 +323,44 @@ internal object ActivityFormatter {
         return items
     }
 
+    fun formatVaultAudit(
+        entries: List<VaultAuditEntry>,
+        ravenNames: Map<String, String>,
+        itemLabels: Map<String, String>,
+    ): List<ActivityItem> =
+        entries.mapIndexed { idx, entry ->
+            val agentId = entry.agentId.orEmpty()
+            val actorName =
+                entry.agentId?.let { ravenNames[it] ?: it } ?: "Vault"
+            val tone =
+                when (entry.outcome) {
+                    VaultAuditOutcome.Created,
+                    VaultAuditOutcome.Substituted -> ActivityTone.Positive
+                    VaultAuditOutcome.BiometricFailed,
+                    VaultAuditOutcome.BlockedPolicy,
+                    VaultAuditOutcome.BlockedTarget,
+                    VaultAuditOutcome.BlockedTainted -> ActivityTone.Warning
+                    VaultAuditOutcome.Deleted -> ActivityTone.Error
+                    VaultAuditOutcome.Updated,
+                    VaultAuditOutcome.RevealedInUi -> ActivityTone.Neutral
+                }
+            ActivityItem(
+                id = "vault:${entry.timestampMillis}:${entry.itemId}:${entry.outcome.name}:$idx",
+                agentId = agentId,
+                ravenName = actorName,
+                description = VaultMeta.formatAuditDescription(entry, itemLabels, ravenNames),
+                timestampMillis = entry.timestampMillis,
+                category = ActivityCategory.Vault,
+                tone = tone,
+            )
+        }
+
     fun filter(items: List<ActivityItem>, filter: ActivityFilter): List<ActivityItem> =
         when (filter) {
             ActivityFilter.All -> items
             ActivityFilter.Actions -> items.filter { it.category == ActivityCategory.Action }
             ActivityFilter.Approvals -> items.filter { it.category == ActivityCategory.Approval }
+            ActivityFilter.Vault -> items.filter { it.category == ActivityCategory.Vault }
         }
 
     /** Formats [timestampMillis] relative to [nowMillis] or as a localized clock/date string. */
