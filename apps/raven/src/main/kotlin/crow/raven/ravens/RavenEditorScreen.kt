@@ -4,6 +4,8 @@ import crow.agent.AgentHome
 import crow.agent.AgentIdentity
 import crow.agent.AgentProfile
 import crow.agent.AgentTimer
+import crow.agent.Capability
+import crow.agent.CapabilityGrantState
 import crow.lens.AlertDialog
 import crow.lens.Button
 import crow.lens.ButtonSize
@@ -19,12 +21,15 @@ import crow.raven.models.ModelCatalog
 import crow.raven.models.ModelPicker
 import crow.raven.models.SAME_AS_SETTINGS
 import crow.raven.notify.RavenNotificationRow
+import crow.raven.safety.ReactiveScopeStore
+import crow.raven.safety.ScopeConfirmCard
 import crow.raven.timers.TimerFormatting
 import crow.raven.timers.TimersSheet
 import crow.runtime.Once
 import crow.runtime.TextState
 import crow.runtime.Ui
 import crow.signals.Read
+import crow.signals.currentCoroutineScope
 import crow.signals.getValue
 import crow.signals.provideDelegate
 import crow.signals.signal
@@ -55,6 +60,8 @@ import crow.ui.padding
 import crow.ui.statusBarsPadding
 import crow.ui.verticalScroll
 import crow.ui.weight
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 
 /**
  * Makes a raven ([existing] `null`) or edits one: identity, soul (tone and values) and rules (job
@@ -73,11 +80,14 @@ internal fun RavenEditorScreen(
     @Once model: Read<String>,
     @Once timers: Read<List<AgentTimer>>? = null,
     @Once onCancelTimer: (timerId: String) -> Unit = {},
+    @Once reactiveScopes: ReactiveScopeStore? = null,
+    @Once onOpenPermissions: (ravenId: String) -> Unit = {},
     @Once onPickModel: () -> Unit,
     @Once onBack: () -> Unit,
     @Once onCreated: (AgentProfile) -> Unit,
     @Once onDelete: (AgentProfile) -> Unit,
 ) {
+    val scope = currentCoroutineScope()
     val name = TextState(existing?.identity?.name.orEmpty())
     val avatar = signal(existing?.identity?.avatar ?: AgentHome.DEFAULT_AVATAR)
     val color = signal(existing?.identity?.color ?: Ravens.COLORS[1])
@@ -87,6 +97,12 @@ internal fun RavenEditorScreen(
         signal(existing?.let { settings.ravenNotificationOverride(it.id) } ?: RavenNotificationOverride())
     val nameError = signal<String?>(null)
     val confirmDelete = signal(false)
+    val confirmCreate = signal(false)
+    val creating = signal(false)
+    val proposedScopes =
+        signal<Map<Capability, CapabilityGrantState>>(
+            RavenScopes.proposedFor(settings.scopeMode.peek(), primary = false)
+        )
     val timersSheet = SheetState(detents = listOf(SheetDetent.Medium, SheetDetent.Large))
 
     fun save() {
@@ -95,20 +111,11 @@ internal fun RavenEditorScreen(
             nameError.value = "Give it a name."
             return
         }
+        nameError.value = null
         val identity = AgentIdentity(trimmed, avatar.peek(), color.peek())
         if (existing == null) {
-            val created =
-                ravens.create(
-                    AgentProfile(
-                        id = "",
-                        identity = identity,
-                        soul = soul.text,
-                        rules = rules.text,
-                        model = model.peek().ifEmpty { null },
-                    )
-                )
-            settings.setRavenNotificationOverride(created.id, notifOverride.peek())
-            onCreated(created)
+            proposedScopes.value = RavenScopes.proposedFor(settings.scopeMode.peek(), primary = false)
+            confirmCreate.value = true
         } else {
             ravens.update(
                 existing.copy(
@@ -120,6 +127,46 @@ internal fun RavenEditorScreen(
             )
             settings.setRavenNotificationOverride(existing.id, notifOverride.peek())
             onBack()
+        }
+    }
+
+    fun confirmCreateRaven() {
+        if (creating.peek()) return
+        val trimmed = name.text.trim()
+        if (trimmed.isEmpty()) {
+            confirmCreate.value = false
+            nameError.value = "Give it a name."
+            return
+        }
+        val identity = AgentIdentity(trimmed, avatar.peek(), color.peek())
+        val chosenScopes = LinkedHashMap(proposedScopes.peek())
+        val profile =
+            AgentProfile(
+                id = "",
+                identity = identity,
+                soul = soul.text,
+                rules = rules.text,
+                model = model.peek().ifEmpty { null },
+            )
+        creating.value = true
+        scope.launch {
+            try {
+                val created =
+                    ravens.createAsync(
+                        profile = profile,
+                        io = reactiveScopes?.io ?: Dispatchers.IO,
+                        beforePublish = { createdProfile ->
+                            // Persist explicit scopes BEFORE ravens.list publishes createdProfile
+                            // so RavenReplies' Simple-default seeding never races it.
+                            reactiveScopes?.setAgentScopes(createdProfile.id, chosenScopes)
+                        },
+                    )
+                settings.setRavenNotificationOverride(created.id, notifOverride.peek())
+                confirmCreate.value = false
+                onCreated(created)
+            } finally {
+                creating.value = false
+            }
         }
     }
 
@@ -198,6 +245,34 @@ internal fun RavenEditorScreen(
                 }
             }
             RavenNotificationRow(settings = settings, override = notifOverride)
+            if (existing != null) {
+                ListGroup(
+                    header = "SAFETY",
+                    footer = "Review what this raven can use and see its recent activity.",
+                ) {
+                    Row(
+                        Modifier.fillMaxWidth()
+                            .clickable { onOpenPermissions(existing.id) }
+                            .padding(horizontal = 16.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            Text("Permissions & activity", style = Lens.typography.body)
+                            Text(
+                                "Manage capabilities and view activity log",
+                                style = Lens.typography.subheadline,
+                                color = Lens.colors.mutedForeground,
+                            )
+                        }
+                        Icon(
+                            symbol = Symbols.Rounded.ChevronRight,
+                            size = 20.dp,
+                            tint = Lens.colors.mutedForeground,
+                            contentDescription = null,
+                        )
+                    }
+                }
+            }
             if (existing != null && timers != null) {
                 ListGroup(header = "TIMERS", footer = "Scheduled follow-ups and recurring check-ins.") {
                     Row(
@@ -267,6 +342,18 @@ internal fun RavenEditorScreen(
             dismiss = "Cancel",
             destructive = true,
         )
+
+        if (existing == null) {
+            ScopeConfirmCard(
+                open = confirmCreate.value,
+                ravenName = name.text,
+                mode = settings.scopeMode.value,
+                scopes = proposedScopes,
+                creating = creating.value,
+                onDismiss = { confirmCreate.value = false },
+                onConfirm = ::confirmCreateRaven,
+            )
+        }
 
         if (existing != null && timers != null) {
             TimersSheet(

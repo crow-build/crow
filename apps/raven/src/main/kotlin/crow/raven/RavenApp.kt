@@ -21,6 +21,8 @@ import crow.raven.ravens.OnboardingScreen
 import crow.raven.ravens.RavenEditorScreen
 import crow.raven.ravens.Ravens
 import crow.raven.ravens.RavensScreen
+import crow.raven.safety.ActivityLogScreen
+import crow.raven.safety.PermissionsMatrixScreen
 import crow.raven.settings.SettingsScreen
 import crow.runtime.AppHost
 import crow.runtime.BackStack
@@ -84,6 +86,12 @@ public sealed interface ChatRoute {
 
     /** A generated image full screen (from a chat or the Media page). */
     public data class Viewer(val mediaId: String) : ChatRoute
+
+    /** "Who can do what": per-raven capability switches, optionally focused on [ravenId]. */
+    public data class Permissions(val ravenId: String? = null) : ChatRoute
+
+    /** Durable activity log across all ravens, or filtered to [ravenId]. */
+    public data class ActivityLog(val ravenId: String? = null) : ChatRoute
 }
 
 /**
@@ -249,6 +257,8 @@ public fun RavenRoot(
                                     onCancelTimer = { timerId ->
                                         if (existing != null) graph.timers.cancel(existing.id, timerId)
                                     },
+                                    reactiveScopes = graph.reactiveScopes,
+                                    onOpenPermissions = { id -> stack.push(ChatRoute.Permissions(id)) },
                                     onPickModel = { pickModel.launch(ChatRoute.RavenModel(model.peek())) },
                                     onBack = { stack.pop() },
                                     onCreated = { raven ->
@@ -273,7 +283,29 @@ public fun RavenRoot(
                                     settings = settings,
                                     keys = graph.keys,
                                     models = graph.models,
+                                    ravens = ravens,
+                                    reactiveScopes = graph.reactiveScopes,
                                     onOpenModels = { stack.push(ChatRoute.Models) },
+                                    onOpenPermissions = { stack.push(ChatRoute.Permissions(null)) },
+                                    onBack = { stack.pop() },
+                                )
+                            }
+                        is ChatRoute.Permissions ->
+                            Box(Modifier.fillMaxSize().interactiveNavGesture(navTransition)) {
+                                PermissionsMatrixScreen(
+                                    ravens = ravens,
+                                    reactiveScopes = graph.reactiveScopes,
+                                    initialRavenId = route.ravenId,
+                                    onOpenActivity = { id -> stack.push(ChatRoute.ActivityLog(id)) },
+                                    onBack = { stack.pop() },
+                                )
+                            }
+                        is ChatRoute.ActivityLog ->
+                            Box(Modifier.fillMaxSize().interactiveNavGesture(navTransition)) {
+                                ActivityLogScreen(
+                                    ravens = ravens,
+                                    host = graph.ravenReplies.host,
+                                    ravenId = route.ravenId,
                                     onBack = { stack.pop() },
                                 )
                             }

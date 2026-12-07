@@ -29,7 +29,8 @@ public class ReactiveScopeStore(
     /** Backing thread-safe durable [ScopeStore] (typically [crow.agent.FileScopeStore]). */
     public val delegate: ScopeStore,
     private val scope: CoroutineScope,
-    private val io: CoroutineContext = Dispatchers.IO,
+    /** Background dispatcher used for every [delegate] disk read and write (default [Dispatchers.IO]). */
+    public val io: CoroutineContext = Dispatchers.IO,
 ) : ScopeStore {
     private val revision = AtomicLong(0L)
     private val _version: Signal<Long> = signal(0L)

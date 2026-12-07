@@ -28,6 +28,9 @@ import crow.raven.data.ThemeMode
 import crow.raven.models.ModelCatalog
 import crow.raven.models.ModelPicker
 import crow.raven.notify.NotificationSettingsSection
+import crow.raven.ravens.Ravens
+import crow.raven.safety.ReactiveScopeStore
+import crow.raven.safety.SafetySettingsSection
 import crow.raven.timers.ExactAlarmsSettingsGroup
 import crow.runtime.Once
 import crow.runtime.PasswordTransformation
@@ -80,7 +83,10 @@ internal fun SettingsScreen(
     @Once settings: ChatSettings,
     @Once keys: ChatKeys,
     @Once models: ModelCatalog,
+    @Once ravens: Ravens,
+    @Once reactiveScopes: ReactiveScopeStore,
     @Once onOpenModels: () -> Unit,
+    @Once onOpenPermissions: () -> Unit,
     @Once onBack: () -> Unit,
 ) {
     val scrollState = ScrollState()
@@ -236,7 +242,15 @@ internal fun SettingsScreen(
             // 5. Notifications: default daily budget, quiet hours, and permission banner
             NotificationSettingsSection(settings = settings)
 
-            // 6. Timers: shown only when the OS requires user permission for exact alarms
+            // 6. Safety & permissions: "Who can do what", Simple/Strict default, reset specialists
+            SafetySettingsSection(
+                settings = settings,
+                ravens = ravens,
+                reactiveScopes = reactiveScopes,
+                onOpenPermissions = onOpenPermissions,
+            )
+
+            // 7. Timers: shown only when the OS requires user permission for exact alarms
             ExactAlarmsSettingsGroup()
 
             // 7. Debug backend switcher (selects FakeBackend for offline testing / emulator checks)
