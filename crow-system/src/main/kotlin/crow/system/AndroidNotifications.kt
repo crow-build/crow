@@ -47,11 +47,15 @@ internal class AndroidNotifications(
     /** Shared with `SpecialAccess.Notifications` so the two can never drift (SYSTEM.md §5). */
     private val allowedSource: NotificationsAllowedSource = process.notificationsAllowedSource
     private val channelSignals = ConcurrentHashMap<String, Signal<Boolean>>()
+    private val doNotDisturb: Signal<Boolean> = externalSignal(computeDoNotDisturb())
     private var blockStateReceiver: BroadcastReceiver? = null
     private var closed: Boolean = false
 
     override val enabled: Read<Boolean>
         get() = allowedSource.allowed
+
+    override val isDoNotDisturb: Read<Boolean>
+        get() = doNotDisturb
 
     init {
         registerBlockStateReceiver()
@@ -63,6 +67,7 @@ internal class AndroidNotifications(
                 effect({ process.isForeground.value }) { fg, prev ->
                     if (fg && prev != null) {
                         refreshAllEnabledStates()
+                        doNotDisturb.value = computeDoNotDisturb()
                     }
                 }
 
@@ -155,7 +160,7 @@ internal class AndroidNotifications(
     internal fun checkUserActionsRegisteredInDebug(notification: Notification, caller: String) {
         for (action in notification.actions) {
             checkPayloadSize(action.payload, label = "NotificationAction payload")
-            if (action.handler != FOREGROUND_STOP_HANDLER) {
+            if (action.open == null && action.handler != FOREGROUND_STOP_HANDLER) {
                 registry.checkRegisteredInDebug(process, action.handler, caller)
             }
         }
@@ -248,11 +253,14 @@ internal class AndroidNotifications(
         resolveSmallIcon(context, overrideResId)
 
     private fun registerBlockStateReceiver() {
-        if (Build.VERSION.SDK_INT < 28) return
         val receiver =
             object : BroadcastReceiver() {
                 override fun onReceive(ctx: Context?, intent: Intent?) {
                     when (intent?.action) {
+                        NotificationManager.ACTION_INTERRUPTION_FILTER_CHANGED -> {
+                            doNotDisturb.value = computeDoNotDisturb()
+                            flush()
+                        }
                         NotificationManager.ACTION_APP_BLOCK_STATE_CHANGED -> {
                             refreshAllEnabledStates()
                             flush()
@@ -274,8 +282,11 @@ internal class AndroidNotifications(
             }
         val filter =
             IntentFilter().apply {
-                addAction(NotificationManager.ACTION_APP_BLOCK_STATE_CHANGED)
-                addAction(NotificationManager.ACTION_NOTIFICATION_CHANNEL_BLOCK_STATE_CHANGED)
+                addAction(NotificationManager.ACTION_INTERRUPTION_FILTER_CHANGED)
+                if (Build.VERSION.SDK_INT >= 28) {
+                    addAction(NotificationManager.ACTION_APP_BLOCK_STATE_CHANGED)
+                    addAction(NotificationManager.ACTION_NOTIFICATION_CHANNEL_BLOCK_STATE_CHANGED)
+                }
             }
         if (Build.VERSION.SDK_INT >= 33) {
             context.registerReceiver(receiver, filter, Context.RECEIVER_NOT_EXPORTED)
@@ -284,6 +295,14 @@ internal class AndroidNotifications(
         }
         blockStateReceiver = receiver
     }
+
+    private fun computeDoNotDisturb(): Boolean =
+        runCatching { notificationManager.currentInterruptionFilter }
+            .getOrDefault(NotificationManager.INTERRUPTION_FILTER_ALL)
+            .let {
+                it != NotificationManager.INTERRUPTION_FILTER_ALL &&
+                    it != NotificationManager.INTERRUPTION_FILTER_UNKNOWN
+            }
 
     private fun computeAppEnabled(): Boolean =
         NotificationsAllowedSource.queryAndroidAllowed(context)
@@ -430,6 +449,13 @@ internal class AndroidNotifications(
             context: Context,
             notificationId: String,
             deepLink: String,
+        ): PendingIntent = buildOpenPendingIntent(context, notificationId, deepLink)
+
+        /** Opens [deepLink] in the launcher activity; [key] keeps each tap target's request code apart. */
+        private fun buildOpenPendingIntent(
+            context: Context,
+            key: String,
+            deepLink: String,
         ): PendingIntent {
             val intent =
                 Intent(Intent.ACTION_VIEW, Uri.parse(deepLink)).apply {
@@ -447,7 +473,7 @@ internal class AndroidNotifications(
                 }
             return PendingIntent.getActivity(
                 context,
-                notificationId.hashCode(),
+                key.hashCode(),
                 intent,
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
             )
@@ -461,6 +487,15 @@ internal class AndroidNotifications(
             action: NotificationAction,
             isMessagingStyle: Boolean,
         ): AndroidNotification.Action {
+            if (action.open != null) {
+                return AndroidNotification.Action.Builder(
+                        null as Icon?,
+                        action.label,
+                        buildOpenPendingIntent(context, "$notificationId#$index", action.open),
+                    )
+                    .requireUnlocked(action.requireUnlocked)
+                    .build()
+            }
             val isReply = action.reply != null
             val intent =
                 Intent(context, CrowNotificationReceiver::class.java).apply {
@@ -471,6 +506,11 @@ internal class AndroidNotifications(
                     putExtra(CrowNotificationReceiver.EXTRA_PAYLOAD, action.payload)
                     putExtra(CrowNotificationReceiver.EXTRA_IS_REPLY, isReply)
                     putExtra(CrowNotificationReceiver.EXTRA_IS_MESSAGING, isMessagingStyle)
+                    // Android 12+ asks for the unlock itself (below); older versions refuse in the
+                    // receiver.
+                    if (action.requireUnlocked && Build.VERSION.SDK_INT < 31) {
+                        putExtra(CrowNotificationReceiver.EXTRA_REQUIRE_UNLOCKED, true)
+                    }
                 }
             val flags =
                 if (isReply) {
@@ -496,7 +536,14 @@ internal class AndroidNotifications(
                         .build()
                 actionBuilder.addRemoteInput(remoteInput)
             }
-            return actionBuilder.build()
+            return actionBuilder.requireUnlocked(action.requireUnlocked).build()
+        }
+
+        private fun AndroidNotification.Action.Builder.requireUnlocked(
+            required: Boolean
+        ): AndroidNotification.Action.Builder {
+            if (required && Build.VERSION.SDK_INT >= 31) setAuthenticationRequired(true)
+            return this
         }
 
         internal fun resolveSmallIcon(context: Context, overrideResId: Int?): Int {

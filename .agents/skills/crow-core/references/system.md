@@ -30,10 +30,12 @@ Every capability attaches lazily to `ProcessHost` (`process.notifications`, `pro
 ## 2. Notifications (`process.notifications`)
 
 - **Channels:** `notifications.channel(id, name, importance = Importance.Default, description = null)` (idempotent; Android ignores importance edits after creation), `deleteChannel(id)`.
-- **Reactive state:** `notifications.enabled: Read<Boolean>` (shares one signal with `permissions.special(SpecialAccess.Notifications)`), `notifications.channelEnabled(id): Read<Boolean>`.
+- **Reactive state:** `notifications.enabled: Read<Boolean>` (shares one signal with `permissions.special(SpecialAccess.Notifications)`), `notifications.channelEnabled(id): Read<Boolean>`, `notifications.isDoNotDisturb: Read<Boolean>` (any interruption filter but "all"; hold proactive notifications while it's on).
 - **Styles (`NotificationStyle`):** `Default`, `BigText(text = null)`, `Messaging(messages: List<Messaging.Message>)` (`Message(sender: String?, text: String, time: Long)` — `sender = null` is local user), `Progress(current = 0, max = 100, indeterminate = false)`.
 - **Posting & updates:** `post(Notification(id, channel, title, text, style, onTap, onlyAlertOnce, smallIcon, actions)): Boolean` (`id` is the stable tag, so re-posting with the same `id` updates in place; returns `false` without throwing when notifications/channel are disabled). `cancel(id)`.
 - **Inline reply (`ReplyInput`):** Attach `NotificationAction(label, handler, payload, reply = ReplyInput("Reply"))`. In `onAction(name) { event -> ... }`, read `event.replyText`; for `Messaging`, append `Message(sender = null, text = reply, time = ...)` and re-post so Android clears the reply spinner (if the handler neither posts nor cancels, Crow clears the spinner automatically with `onlyAlertOnce = true`).
+- **Open-the-app buttons:** `NotificationAction("Review", open = "app://approval/42")` opens the deep link like `onTap` (no handler; exactly one of `handler` or `open`).
+- **Unlock first:** `requireUnlocked = true` keeps an action from running on a locked phone (answers, approvals, denials). Android 12+ asks to unlock; Android 8–11 refuse with a toast (`crow_system_unlock_to_reply` / `crow_system_unlock_to_continue`, translatable).
 
 ## 3. Background Work (`process.work`)
 
@@ -74,7 +76,7 @@ Every capability attaches lazily to `ProcessHost` (`process.notifications`, `pro
 
 On a non-Android `ProcessHost` (e.g., `TestProcessHost`), `process.notifications`, `process.work`, `process.alarms`, `process.foreground`, and `process.permissions` auto-create fakes sharing one `TestSystemClock` (or pre-install them via `NotificationsProcessKey`, `WorkProcessKey`, `AlarmsProcessKey`, `ForegroundProcessKey`, `PermissionsProcessKey`):
 
-- **`FakeNotifications(process)`:** inspect `posted`, `channels`, `openedDeepLinks`, `clock`; drive with `setEnabled(bool)`, `setChannelEnabled(id, bool)`, `tap(id)` (returns deep link), `suspend tap(id, action)`, `suspend reply(id, action, text)`, `onDeepLink { ... }`, `simulateProcessRestart(newProcess)`.
+- **`FakeNotifications(process)`:** inspect `posted`, `channels`, `openedDeepLinks`, `clock`; drive with `setEnabled(bool)`, `setChannelEnabled(id, bool)`, `tap(id)` (returns deep link), `suspend tap(id, action)`, `suspend reply(id, action, text)`, `onDeepLink { ... }`, `setDoNotDisturb(bool)`, `setDeviceLocked(bool)` (+ `lockedRefusals`), `simulateProcessRestart(newProcess)`.
 - **`FakeWork(process, clock)`:** inspect `pendingWork`, `jobIdFor(name)`, `clock`; drive with `advanceBy(duration)`, `setConstraints(network, charging, batteryNotLow)`, `stopRunning(name)`, `simulateProcessRestart(forceStop = false)`.
 - **`FakeAlarms(process, initialExactAllowed = true)`:** inspect `pending: List<ScheduledAlarm>`; drive with `advanceBy(duration)`, `setExactAllowed(bool)`, `restart(newProcess, ...)`, `reboot(newProcess, ...)`.
 - **`FakeForeground(process, initialStartAllowed = true, declaredTypes = ...)`:** inspect `activeTasks`, `primaryNotification`, `notificationFor(id)`, `lastNotificationFor(id)`; drive with `setStartAllowed(bool)`, `setDeclaredTypes(set)`, `stopByUser(id)`, `timeOut(id)` / `timeOut(type)` / `timeOutAll()`.
@@ -110,6 +112,8 @@ class FakeForeground(val process: ProcessHost, initialStartAllowed: Boolean = tr
 class FakeNotifications
     constructor(process: ProcessHost)
     fun setEnabled(enabled: Boolean)
+    fun setDoNotDisturb(on: Boolean)
+    fun setDeviceLocked(locked: Boolean)
     fun setChannelEnabled(id: String, enabled: Boolean)
     fun onDeepLink(listener: (String) -> Unit): () -> Unit
     fun tap(id: String): String?
@@ -138,7 +142,7 @@ interface Foreground
     suspend fun run(type: ForegroundType, notification: Notification, stoppable: Boolean = false, block: suspend (ForegroundScope) -> Unit): ForegroundResult
 val ProcessHost.notifications: Notifications
 data class ReplyInput(val label: String)
-data class NotificationAction(val label: String, val handler: String, val payload: String = "", val reply: ReplyInput? = null)
+data class NotificationAction(val label: String, val handler: String = "", val payload: String = "", val reply: ReplyInput? = null, val requireUnlocked: Boolean = false, val open: String? = null)
 data class ActionEvent(val notificationId: String, val handler: String, val payload: String, val replyText: String? = null)
 data class Notification(val id: String, val channel: String, val title: String, val text: String, val style: NotificationStyle = NotificationStyle.Default, val onTap: String? = null, val onlyAlertOnce: Boolean = false, val smallIcon: Int? = null, val actions: List<NotificationAction> = emptyList())
 interface Notifications

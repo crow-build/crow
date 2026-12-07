@@ -161,13 +161,17 @@ public final class crow/system/FakeNotifications : crow/system/Notifications {
 	public final fun getChannels ()Ljava/util/Map;
 	public final fun getClock ()Lcrow/system/TestSystemClock;
 	public fun getEnabled ()Lcrow/signals/Read;
+	public final fun getLockedRefusals ()Ljava/util/List;
 	public final fun getOpenedDeepLinks ()Ljava/util/List;
 	public final fun getPosted ()Ljava/util/Map;
+	public fun isDoNotDisturb ()Lcrow/signals/Read;
 	public fun onAction (Ljava/lang/String;Lkotlin/jvm/functions/Function2;)V
 	public final fun onDeepLink (Lkotlin/jvm/functions/Function1;)Lkotlin/jvm/functions/Function0;
 	public fun post (Lcrow/system/Notification;)Z
 	public final fun reply (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public final fun setChannelEnabled (Ljava/lang/String;Z)V
+	public final fun setDeviceLocked (Z)V
+	public final fun setDoNotDisturb (Z)V
 	public final fun setEnabled (Z)V
 	public final fun simulateProcessRestart (Lcrow/runtime/ProcessHost;)Lcrow/system/FakeNotifications;
 	public final fun tap (Ljava/lang/String;)Ljava/lang/String;
@@ -398,19 +402,23 @@ public final class crow/system/Notification {
 }
 
 public final class crow/system/NotificationAction {
-	public fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Lcrow/system/ReplyInput;)V
-	public synthetic fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Lcrow/system/ReplyInput;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Lcrow/system/ReplyInput;ZLjava/lang/String;)V
+	public synthetic fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Lcrow/system/ReplyInput;ZLjava/lang/String;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public final fun component1 ()Ljava/lang/String;
 	public final fun component2 ()Ljava/lang/String;
 	public final fun component3 ()Ljava/lang/String;
 	public final fun component4 ()Lcrow/system/ReplyInput;
-	public final fun copy (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Lcrow/system/ReplyInput;)Lcrow/system/NotificationAction;
-	public static synthetic fun copy$default (Lcrow/system/NotificationAction;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Lcrow/system/ReplyInput;ILjava/lang/Object;)Lcrow/system/NotificationAction;
+	public final fun component5 ()Z
+	public final fun component6 ()Ljava/lang/String;
+	public final fun copy (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Lcrow/system/ReplyInput;ZLjava/lang/String;)Lcrow/system/NotificationAction;
+	public static synthetic fun copy$default (Lcrow/system/NotificationAction;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Lcrow/system/ReplyInput;ZLjava/lang/String;ILjava/lang/Object;)Lcrow/system/NotificationAction;
 	public fun equals (Ljava/lang/Object;)Z
 	public final fun getHandler ()Ljava/lang/String;
 	public final fun getLabel ()Ljava/lang/String;
+	public final fun getOpen ()Ljava/lang/String;
 	public final fun getPayload ()Ljava/lang/String;
 	public final fun getReply ()Lcrow/system/ReplyInput;
+	public final fun getRequireUnlocked ()Z
 	public fun hashCode ()I
 	public fun toString ()Ljava/lang/String;
 }
@@ -488,6 +496,7 @@ public abstract interface class crow/system/Notifications {
 	public abstract fun channelEnabled (Ljava/lang/String;)Lcrow/signals/Read;
 	public abstract fun deleteChannel (Ljava/lang/String;)V
 	public abstract fun getEnabled ()Lcrow/signals/Read;
+	public abstract fun isDoNotDisturb ()Lcrow/signals/Read;
 	public abstract fun onAction (Ljava/lang/String;Lkotlin/jvm/functions/Function2;)V
 	public abstract fun post (Lcrow/system/Notification;)Z
 }
