@@ -1,5 +1,6 @@
 package crow.raven.conversation
 
+import crow.agent.AlwaysAskCategory
 import crow.agent.ApprovalKind
 import crow.agent.GrantDuration
 import crow.raven.data.ChatErrorKind
@@ -129,8 +130,11 @@ public class LiveMessage(
  * text it would save), [reason] says why it asks and how to stop it asking, [untrusted] marks a
  * request made after reading something from outside, [canStartFresh] whether starting fresh would
  * stop it asking (it read outside text in this conversation, not in its files), [kind] classifies
- * why the run paused (`RAVEN-R7.md` §2), and [grantDurations] lists the duration choices offered
- * (non-empty only for a clean [ApprovalKind.ScopeGrant]).
+ * why the run paused (`RAVEN-R7.md` §2), [grantDurations] lists the duration choices offered
+ * (non-empty only for a clean [ApprovalKind.ScopeGrant]), [alwaysAskCategory] names why an
+ * always-ask action paused, [requiresBiometrics] marks approvals that only biometrics or the screen
+ * lock can confirm (`RAVEN-R7.md` §5), [confirming] is `true` while the system prompt is open, and
+ * [feedback] carries any error or unavailable message from the last confirmation attempt.
  */
 public data class ReplyApproval(
     public val title: String,
@@ -140,4 +144,8 @@ public data class ReplyApproval(
     public val canStartFresh: Boolean = false,
     public val kind: ApprovalKind = ApprovalKind.Action,
     public val grantDurations: List<GrantDuration> = emptyList(),
+    public val alwaysAskCategory: AlwaysAskCategory? = null,
+    public val requiresBiometrics: Boolean = false,
+    public val confirming: Boolean = false,
+    public val feedback: String? = null,
 )

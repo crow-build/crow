@@ -7,6 +7,7 @@ import crow.agent.AgentRunResult
 import crow.agent.AgentRunStatus
 import crow.agent.AgentTool
 import crow.agent.AgentToolRegistry
+import crow.agent.AlwaysAskCategory
 import crow.agent.ApprovalKind
 import crow.agent.Capability
 import crow.agent.FileScopeStore
@@ -36,6 +37,7 @@ import crow.agent.android.AgentRuntimeConfig
 import crow.agent.android.AgentRuntimeFactory
 import crow.agent.android.AgentToolCallState
 import crow.agent.android.AgentToolCallStatus
+import crow.agent.android.BiometricApprovalGate
 import crow.raven.backend.BackendModelProvider
 import crow.raven.backend.ChatBackends
 import crow.raven.backend.ChatRequest
@@ -72,8 +74,12 @@ import crow.signals.effect
 import crow.signals.runWithOwner
 import crow.signals.signal
 import crow.store.ReactiveStore
+import crow.system.BiometricAvailability
+import crow.system.BiometricRequest
+import crow.system.BiometricResult
 import crow.system.ForegroundType
 import crow.system.Importance
+import crow.system.biometrics
 import crow.system.notifications
 import java.io.File
 import java.util.UUID
@@ -83,6 +89,7 @@ import kotlin.coroutines.EmptyCoroutineContext
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -134,6 +141,8 @@ public class RavenReplies(
     public val scopeStore: ScopeStore = FileScopeStore(RavenScopes.file(process, ravens)),
     /** Live device phone-pool provider (`RAVEN-R7.md` §2). */
     private val phonePool: () -> PhonePoolState = { PhonePoolState.Default },
+    /** Extra tools appended to every raven's registry (used by tests to exercise custom tools). */
+    private val extraTools: List<AgentTool<*>> = emptyList(),
 ) : AutoCloseable {
 
     private val providerFor: (BackendMode) -> ModelProvider =
@@ -164,6 +173,32 @@ public class RavenReplies(
 
     private var attachedConversationId: String? = null
     private var onAttachedMessage: ((LiveMessage) -> Unit)? = null
+    @Volatile private var debugBiometricEnabled: Boolean = false
+
+    /**
+     * Enables the debug-only biometric check tool (`RAVEN-R7.md` §8) for offline emulator runs
+     * driven by `raven-debug://run?biometric=1`. Ignored outside debug builds.
+     */
+    internal fun enableDebugBiometricTool() {
+        if (process.isDebug) debugBiometricEnabled = true
+    }
+
+    /** In-process biometric/screen-lock proof gate shared with [host] (`RAVEN-R7.md` §5). */
+    public val biometricGate: BiometricApprovalGate =
+        BiometricApprovalGate(
+            biometrics = process.biometrics,
+            clock =
+                object : AgentClock {
+                    override fun nowMillis(): Long = clock()
+                },
+        )
+
+    /** Live biometric / screen-lock capability of this device, updated on foreground return. */
+    public val biometricAvailability: Read<BiometricAvailability>
+        get() = process.biometrics.availability
+
+    /** Opens Android's security settings so the person can set a screen lock (`RAVEN-R7.md` §5). */
+    public fun openSecuritySettings(): Boolean = process.biometrics.openSecuritySettings()
 
     /** Generic Android agent runtime host owned by this process-scoped adapter. */
     public val host: AgentHost
@@ -201,6 +236,7 @@ public class RavenReplies(
                 foreground = foregroundConfig,
                 scopeStore = scopeStore,
                 phonePool = phonePool,
+                approvalProofs = biometricGate,
             )
         // Migrate existing ravens and seed newly created ones with Simple defaults on IO.
         if (!process.owner.isDisposed) {
@@ -385,7 +421,10 @@ public class RavenReplies(
      *
      * [grantDuration] is forwarded into [InboxEvent.ApprovalDecision] when [approved] is `true`
      * (tainted runs and always-ask tools still refuse non-[GrantDuration.Once] durations in
-     * `AgentRunner` at the harness level; `RAVEN-R7.md` §2).
+     * `AgentRunner` at the harness level; `RAVEN-R7.md` §2). When the pending approval requires
+     * biometrics (`RAVEN-R7.md` §5), approving opens the system biometric or screen-lock prompt
+     * through [biometricGate] and enqueues a `GrantDuration.Once` decision only after the person
+     * passes it; cancelling or failing leaves the approval pending.
      */
     public fun answer(
         conversationId: String,
@@ -394,21 +433,88 @@ public class RavenReplies(
     ) {
         val ravenId = Ravens.ravenIdOf(conversationId) ?: return
         val bubble = bubbles[ravenId] ?: return
-        val approvalId = bubble.pendingApprovalId ?: return
-        bubble.pendingApprovalId = null
-        bubble.message.approval.value = null
-        host.enqueue(
-            agentId = ravenId,
-            event =
-                InboxEvent.ApprovalDecision(
-                    approvalId = approvalId,
-                    approved = approved,
-                    grantDuration = if (approved) grantDuration else GrantDuration.Once,
-                    createdAtMillis = clock(),
-                ),
-            wake = true,
-            canStartForeground = process.isForeground.peek(),
-        )
+        val pending = bubble.pendingApproval ?: return
+        if (!approved || !pending.requiresBiometrics) {
+            bubble.confirmingJob?.cancel()
+            bubble.confirmingJob = null
+            bubble.pendingApproval = null
+            bubble.message.approval.value = null
+            host.enqueue(
+                agentId = ravenId,
+                event =
+                    InboxEvent.ApprovalDecision(
+                        approvalId = pending.approvalId,
+                        approved = approved,
+                        grantDuration = if (approved) grantDuration else GrantDuration.Once,
+                        createdAtMillis = clock(),
+                    ),
+                wake = true,
+                canStartForeground = process.isForeground.peek(),
+            )
+            return
+        }
+        if (bubble.confirmingJob?.isActive == true) return
+        val current = bubble.message.approval.peek() ?: approvalFor(pending)
+        bubble.message.approval.value = current.copy(confirming = true, feedback = null)
+        val request =
+            BiometricRequest(
+                title = current.title,
+                subtitle = current.summary.takeIf { it.isNotBlank() },
+                allowDeviceCredential = true,
+            )
+        bubble.confirmingJob =
+            scope.launch {
+                val myJob = coroutineContext[Job]
+                val result =
+                    try {
+                        biometricGate.confirm(ravenId, pending, request)
+                    } finally {
+                        if (bubble.confirmingJob === myJob) {
+                            bubble.confirmingJob = null
+                        }
+                    }
+                if (
+                    closed ||
+                        bubbles[ravenId] !== bubble ||
+                        bubble.pendingApproval?.approvalId != pending.approvalId
+                ) {
+                    return@launch
+                }
+                when (result) {
+                    BiometricResult.Authenticated -> {
+                        bubble.pendingApproval = null
+                        bubble.message.approval.value = null
+                        host.enqueue(
+                            agentId = ravenId,
+                            event =
+                                InboxEvent.ApprovalDecision(
+                                    approvalId = pending.approvalId,
+                                    approved = true,
+                                    grantDuration = GrantDuration.Once,
+                                    createdAtMillis = clock(),
+                                ),
+                            wake = true,
+                            canStartForeground = process.isForeground.peek(),
+                        )
+                    }
+                    BiometricResult.Cancelled -> {
+                        bubble.message.approval.value =
+                            bubble.message.approval.peek()?.copy(confirming = false, feedback = null)
+                    }
+                    is BiometricResult.Unavailable -> {
+                        bubble.message.approval.value =
+                            bubble.message.approval
+                                .peek()
+                                ?.copy(confirming = false, feedback = result.message)
+                    }
+                    is BiometricResult.Error -> {
+                        bubble.message.approval.value =
+                            bubble.message.approval
+                                .peek()
+                                ?.copy(confirming = false, feedback = result.message)
+                    }
+                }
+            }
     }
 
     /**
@@ -441,7 +547,7 @@ public class RavenReplies(
             then()
             return
         }
-        bubbles.remove(ravenId)
+        bubbles.remove(ravenId)?.confirmingJob?.cancel()
         clearedAfterLastUser.remove(ravenId)
         activeLoggedRunId.remove(ravenId)
         runningSignal(ravenId).value = false
@@ -458,6 +564,7 @@ public class RavenReplies(
         ravensScopesDisposable = null
         unsubscribeEvents()
         detach()
+        for (bubble in bubbles.values) bubble.confirmingJob?.cancel()
         bubbles.clear()
         activeLoggedRunId.clear()
         host.close()
@@ -494,8 +601,10 @@ public class RavenReplies(
             bubble.thinkingStartedAtMs = null
             bubble.newTurn = live.streamingText.isNotEmpty()
             bubble.message.steps.value = rebuildSteps(live.toolCalls)
+            bubble.confirmingJob?.cancel()
+            bubble.confirmingJob = null
             bubble.message.approval.value = null
-            bubble.pendingApprovalId = null
+            bubble.pendingApproval = null
             bubble.message.errorKind.value = null
             bubble.message.errorMessage.value = null
             bubble.message.status.value = MessageStatus.Streaming
@@ -504,8 +613,10 @@ public class RavenReplies(
             // Waking from WaitingForApproval.
             bubble.message.status.value = MessageStatus.Streaming
             bubble.message.resuming.value = false
+            bubble.confirmingJob?.cancel()
+            bubble.confirmingJob = null
             bubble.message.approval.value = null
-            bubble.pendingApprovalId = null
+            bubble.pendingApproval = null
             if (bubble.message.steps.peek().isEmpty() && live != null && live.toolCalls.isNotEmpty()) {
                 bubble.message.steps.value = rebuildSteps(live.toolCalls)
             }
@@ -707,7 +818,11 @@ public class RavenReplies(
                 }
                 bubbles[ravenId] = bubble
                 runningSignal(ravenId).value = true
-                bubble.pendingApprovalId = pending.approvalId
+                if (bubble.pendingApproval?.approvalId != pending.approvalId) {
+                    bubble.confirmingJob?.cancel()
+                    bubble.confirmingJob = null
+                }
+                bubble.pendingApproval = pending
                 showApproval(bubble, pending)
                 persistMessage(reply, flush = true)
                 notifyAttached(reply)
@@ -715,8 +830,10 @@ public class RavenReplies(
             AgentRunStatus.Completed -> {
                 finishThinking(bubble)
                 reply.resuming.value = false
+                bubble.confirmingJob?.cancel()
+                bubble.confirmingJob = null
                 reply.approval.value = null
-                bubble.pendingApprovalId = null
+                bubble.pendingApproval = null
                 if (reply.text.peek().isEmpty()) reply.text.value = result.finalText.orEmpty()
                 reply.errorKind.value = null
                 reply.errorMessage.value = null
@@ -786,7 +903,15 @@ public class RavenReplies(
         val tools =
             workspace.all() +
                 listOfNotNull(if (images != null) ImageTool(profile.id) else null) +
-                TimerTools(profile.id, timerStore).all()
+                TimerTools(profile.id, timerStore).all() +
+                listOfNotNull(
+                    if (process.isDebug && debugBiometricEnabled && mode == BackendMode.Fake) {
+                        DebugBiometricCheckTool
+                    } else {
+                        null
+                    }
+                ) +
+                extraTools
         return AgentRuntimeConfig(
             model = model,
             provider = providerFor(mode),
@@ -938,7 +1063,8 @@ public class RavenReplies(
         var runId: String? = message.runId.peek()
         var thinkingStartedAtMs: Long? = null
         var newTurn: Boolean = false
-        var pendingApprovalId: String? = null
+        var pendingApproval: PendingApproval? = null
+        var confirmingJob: Job? = null
         var firstInboxSeen: Boolean = false
     }
 
@@ -1121,7 +1247,9 @@ public class RavenReplies(
 
     private fun endBubbleInProgress(bubble: RunBubble) {
         val reply = bubble.message
-        bubble.pendingApprovalId = null
+        bubble.confirmingJob?.cancel()
+        bubble.confirmingJob = null
+        bubble.pendingApproval = null
         reply.approval.value = null
         reply.resuming.value = false
         reply.steps.value =
@@ -1153,6 +1281,38 @@ public class RavenReplies(
     internal companion object {
         const val STATUS_CHANNEL_ID: String = "raven:status"
         const val IMAGE_TOOL: String = "generate_image"
+        const val DEBUG_BIOMETRIC_TOOL: String = "debug_biometric_check"
+
+        private data class DebugBiometricArgs(val action: String, val summary: String)
+
+        /**
+         * Debug-only FakeBackend tool exercising real biometric / screen-lock approval prompts on
+         * an emulator (`RAVEN-R7.md` §8). Never registered in release builds or OpenRouter mode.
+         */
+        private val DebugBiometricCheckTool: AgentTool<DebugBiometricArgs> =
+            object : AgentTool<DebugBiometricArgs> {
+                override val name: String = DEBUG_BIOMETRIC_TOOL
+                override val description: String = "Debug-only biometric confirmation check."
+                override val parameters: Schema<DebugBiometricArgs> =
+                    Schemas.objectOf {
+                        field("action", DebugBiometricArgs::action, Schemas.string().nonBlank())
+                        field("summary", DebugBiometricArgs::summary, Schemas.string().nonBlank())
+                        construct { m ->
+                            DebugBiometricArgs(m["action"] as String, m["summary"] as String)
+                        }
+                    }
+                override val risk: ToolRisk = ToolRisk.SideEffect
+                override val alwaysAskCategory: AlwaysAskCategory = AlwaysAskCategory.Money
+
+                override suspend fun execute(
+                    args: DebugBiometricArgs,
+                    context: ToolCallContext,
+                ): ToolExecutionResult =
+                    ToolExecutionResult(
+                        "Confirmed ${args.action}.",
+                        provenance = Provenance.Trusted,
+                    )
+            }
 
         /** What a Retry tells the raven: the person wants another answer to what they last said. */
         const val RETRY_NOTE: String = "The person asked you to answer again."
@@ -1200,13 +1360,19 @@ public class RavenReplies(
                     "list_timers" -> "Check timers?" to "List this raven's scheduled timers."
                     "cancel_timer" -> "Cancel timer ${args.text("id")}?" to "Remove timer ${args.text("id")}."
                     IMAGE_TOOL -> "Make an image?" to clip(args.text("prompt"), SUMMARY_LIMIT)
+                    DEBUG_BIOMETRIC_TOOL ->
+                        "Confirm ${args.text("action").ifBlank { "sensitive action" }}?" to
+                            clip(args.text("summary").ifBlank { "Biometric confirmation check." }, SUMMARY_LIMIT)
                     else ->
                         "Let it use ${pending.toolName}?" to
                             clip(pending.argumentsJson, SUMMARY_LIMIT)
                 }
             val missingLabels =
                 pending.missingCapabilities.joinToString(", ") { CapabilityMeta.label(it) }
-            val cleanScopeGrant = !pending.tainted && pending.kind == ApprovalKind.ScopeGrant
+            val cleanScopeGrant =
+                !pending.tainted &&
+                    pending.kind == ApprovalKind.ScopeGrant &&
+                    !pending.requiresBiometrics
             val (taintReason, taintFresh) =
                 if (pending.tainted) taintExplanation(pending.taintSources) else ("" to false)
             val reason =
@@ -1243,6 +1409,8 @@ public class RavenReplies(
                 canStartFresh = taintFresh,
                 kind = pending.kind,
                 grantDurations = durations,
+                alwaysAskCategory = pending.alwaysAskCategory,
+                requiresBiometrics = pending.requiresBiometrics,
             )
         }
 

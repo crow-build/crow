@@ -10,6 +10,7 @@ import crow.lens.LensRadius
 import crow.agent.ApprovalKind
 import crow.agent.GrantDuration
 import crow.agent.Provenance
+import crow.agent.ui.ApprovalConfirmation
 import crow.agent.ui.TraceStatus
 import crow.lens.agent.AgentMarkdown
 import crow.lens.agent.ApprovalCard
@@ -25,8 +26,10 @@ import crow.raven.data.MessageRole
 import crow.raven.data.MessageStatus
 import crow.runtime.Once
 import crow.runtime.Ui
+import crow.signals.Read
 import crow.signals.getValue
 import crow.signals.provideDelegate
+import crow.system.BiometricAvailability
 import crow.symbols.Symbols
 import crow.symbols.rounded.Error
 import crow.symbols.rounded.Refresh
@@ -61,6 +64,8 @@ internal fun MessageRow(
     /** Answers the approval the reply waits for ([LiveMessage.approval]). */
     @Once onAnswer: (approved: Boolean, grantDuration: GrantDuration) -> Unit = { _, _ -> },
     @Once onStartFresh: () -> Unit = {},
+    @Once biometricAvailability: Read<BiometricAvailability>? = null,
+    @Once onSetScreenLock: (() -> Unit)? = null,
 ) {
     if (message.role == MessageRole.User) {
         val userStatus by {
@@ -156,7 +161,15 @@ internal fun MessageRow(
             // The model answered with its image tool: the image (or its progress) follows the text.
             if (message.imagePrompt.value != null) ImageReply(message, onOpenImage)
 
-            if (message.approval.value != null) ApprovalPrompt(message, onAnswer, onStartFresh)
+            if (message.approval.value != null) {
+                ApprovalPrompt(
+                    message = message,
+                    onAnswer = onAnswer,
+                    onStartFresh = onStartFresh,
+                    biometricAvailability = biometricAvailability,
+                    onSetScreenLock = onSetScreenLock,
+                )
+            }
 
             if (message.status.value == MessageStatus.Stopped) {
                 MessageStatusIndicator(status = AgentMessageStatus.Stopped)
@@ -215,17 +228,37 @@ private fun ApprovalPrompt(
     @Once message: LiveMessage,
     @Once onAnswer: (approved: Boolean, grantDuration: GrantDuration) -> Unit,
     @Once onStartFresh: () -> Unit,
+    @Once biometricAvailability: Read<BiometricAvailability>?,
+    @Once onSetScreenLock: (() -> Unit)?,
 ) {
+    val confirmation by {
+        val req = message.approval.value
+        if (req == null || !req.requiresBiometrics) {
+            ApprovalConfirmation.Tap
+        } else {
+            when (biometricAvailability?.value) {
+                BiometricAvailability.StrongBiometric -> ApprovalConfirmation.Biometrics
+                BiometricAvailability.DeviceCredentialOnly -> ApprovalConfirmation.ScreenLock
+                BiometricAvailability.NoDeviceLock,
+                BiometricAvailability.Unavailable,
+                null -> ApprovalConfirmation.NoScreenLock
+            }
+        }
+    }
     ApprovalCard(
         title = message.approval.value?.title.orEmpty(),
         actionSummary = message.approval.value?.summary.orEmpty(),
         onApprove = { onAnswer(true, GrantDuration.Once) },
         onDeny = { onAnswer(false, GrantDuration.Once) },
         provenance = if (message.approval.value?.untrusted == true) Provenance.Untrusted else Provenance.Trusted,
+        enabled = message.approval.value?.confirming != true,
         approveLabel = "Allow",
         kind = message.approval.value?.kind ?: ApprovalKind.Action,
         grantDurations = message.approval.value?.grantDurations.orEmpty(),
         onApproveWithDuration = { duration -> onAnswer(true, duration) },
+        confirmation = confirmation,
+        alwaysAskCategory = message.approval.value?.alwaysAskCategory,
+        onSetScreenLock = onSetScreenLock,
         details = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
@@ -233,6 +266,13 @@ private fun ApprovalPrompt(
                     style = Lens.typography.footnote,
                     color = Lens.colors.mutedForeground,
                 )
+                if (!message.approval.value?.feedback.isNullOrBlank()) {
+                    Text(
+                        text = message.approval.value?.feedback.orEmpty(),
+                        style = Lens.typography.caption1,
+                        color = Lens.colors.orange,
+                    )
+                }
                 if (message.approval.value?.canStartFresh == true) {
                     Button(onClick = onStartFresh, variant = ButtonVariant.Outline, size = ButtonSize.Sm) {
                         Text("Start fresh")
