@@ -816,7 +816,7 @@ public class RavenReplies(
                         bubble.newTurn = true
                     }
                 }
-                bubbles[ravenId] = bubble
+                bubbles.put(ravenId, bubble)?.takeIf { it !== bubble }?.confirmingJob?.cancel()
                 runningSignal(ravenId).value = true
                 if (bubble.pendingApproval?.approvalId != pending.approvalId) {
                     bubble.confirmingJob?.cancel()
@@ -1152,7 +1152,9 @@ public class RavenReplies(
                     initialRunId = runId,
                 )
             }
-        return RunBubble(ravenId, live).also { bubbles[ravenId] = it }
+        return RunBubble(ravenId, live).also { next ->
+            bubbles.put(ravenId, next)?.takeIf { it !== next }?.confirmingJob?.cancel()
+        }
     }
 
     private fun enqueueUnsentUserMessages(

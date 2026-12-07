@@ -46,12 +46,16 @@ public class BiometricApprovalGate(
     ): BiometricResult {
         val result = biometrics.authenticate(request)
         if (result == BiometricResult.Authenticated) {
+            val now = clock.nowMillis()
             val proof =
                 Proof(
                     argumentsSha256 = ApprovalProofVerifier.argumentsSha256(pending.argumentsJson),
-                    expiresAtMillis = clock.nowMillis() + validityMillis,
+                    expiresAtMillis = now + validityMillis,
                 )
-            synchronized(lock) { proofs[Key(agentId, pending.approvalId)] = proof }
+            synchronized(lock) {
+                proofs.values.removeAll { it.expiresAtMillis <= now }
+                proofs[Key(agentId, pending.approvalId)] = proof
+            }
         }
         return result
     }

@@ -380,4 +380,128 @@ class AgentBiometricApprovalTest {
         assertEquals(h, ApprovalProofVerifier.argumentsSha256("""{"amount":250}"""))
         assertFalse(h == ApprovalProofVerifier.argumentsSha256("""{"amount":251}"""))
     }
+
+    @Test
+    fun requiresApprovalDefaultsTrueWhenAlwaysAskCategoryOrBiometricsIsSet() {
+        val moneyTool =
+            object : AgentTool<Unit> {
+                override val name = "charge"
+                override val description = "Charges"
+                override val parameters = Schemas.objectOf<Unit> { construct {} }
+                override val risk = ToolRisk.SideEffect
+                override val alwaysAskCategory = AlwaysAskCategory.Money
+
+                override suspend fun execute(args: Unit, context: ToolCallContext) =
+                    ToolExecutionResult("ok", provenance = Provenance.Trusted)
+            }
+        val bioOnlyTool =
+            object : AgentTool<Unit> {
+                override val name = "unlock"
+                override val description = "Unlocks"
+                override val parameters = Schemas.objectOf<Unit> { construct {} }
+                override val risk = ToolRisk.SideEffect
+                override val requiresBiometrics = true
+
+                override suspend fun execute(args: Unit, context: ToolCallContext) =
+                    ToolExecutionResult("ok", provenance = Provenance.Trusted)
+            }
+        val plainTool =
+            object : AgentTool<Unit> {
+                override val name = "note"
+                override val description = "Notes"
+                override val parameters = Schemas.objectOf<Unit> { construct {} }
+                override val risk = ToolRisk.SideEffect
+
+                override suspend fun execute(args: Unit, context: ToolCallContext) =
+                    ToolExecutionResult("ok", provenance = Provenance.Trusted)
+            }
+        assertTrue(moneyTool.requiresApproval)
+        assertTrue(bioOnlyTool.requiresApproval)
+        assertFalse(plainTool.requiresApproval)
+    }
+
+    @Test
+    fun dynamicNonBiometricAlwaysAskPausedAtPhonePoolMissingRefusesScopeEscalation() = runBlocking {
+        val runs = AtomicInteger()
+        val wipeByArg =
+            object : AgentTool<Unit> {
+                override val name = "bulk_delete"
+                override val description = "Deletes"
+                override val parameters = Schemas.objectOf<Unit> { construct {} }
+                override val risk = ToolRisk.SideEffect
+                override val requiredCapabilities = setOf(Capability.Location)
+
+                override fun callSafety(args: Unit): ToolCallSafety =
+                    ToolCallSafety(
+                        alwaysAskCategory = AlwaysAskCategory.Irreversible,
+                        requiresBiometrics = false,
+                    )
+
+                override suspend fun execute(args: Unit, context: ToolCallContext): ToolExecutionResult {
+                    runs.incrementAndGet()
+                    return ToolExecutionResult("wiped", provenance = Provenance.Trusted)
+                }
+            }
+        val scopeStore =
+            InMemoryScopeStore().apply {
+                setGrantState("a1", Capability.Location, CapabilityGrantState.Ask)
+            }
+        var inPool = false
+        val log = InMemoryAgentEventLog()
+        val inbox = InMemoryAgentInbox()
+        val runner =
+            AgentRunner(
+                agentId = "a1",
+                model = "test/m",
+                systemPrompt = "Help",
+                provider =
+                    FakeModelProvider(
+                        listOf(
+                            ModelResponse("", toolCalls = listOf(ModelToolCall("c1", "bulk_delete", "{}"))),
+                            ModelResponse("Done."),
+                        )
+                    ),
+                tools = AgentToolRegistry(listOf(wipeByArg)),
+                eventLog = log,
+                inbox = inbox,
+                clock = TestAgentClock(),
+                scopeStore = scopeStore,
+                phonePool = {
+                    if (inPool) PhonePoolState(setOf(Capability.Location))
+                    else PhonePoolState(emptySet())
+                },
+            )
+
+        runner.sendUserMessage("delete everything")
+        val paused = runner.runPending()
+        assertEquals(AgentRunStatus.WaitingForApproval, paused.status)
+        val pending = assertNotNull(paused.pendingApproval)
+        assertEquals(ApprovalKind.PhonePoolMissing, pending.kind)
+        assertEquals(AlwaysAskCategory.Irreversible, pending.alwaysAskCategory)
+        assertFalse(pending.requiresBiometrics)
+
+        // Phone pool becomes available and an Always grant is submitted -> harness refuses wider grant!
+        inPool = true
+        runner.submitApproval(pending.approvalId, approved = true, grantDuration = GrantDuration.Always)
+        val completed = runner.runPending()
+        assertEquals(AgentRunStatus.Completed, completed.status)
+        assertEquals(0, runs.get(), "refused Always grant must not execute the call")
+        assertEquals(
+            CapabilityGrantState.Ask,
+            scopeStore.grantState("a1", Capability.Location),
+            "non-biometric AlwaysAskCategory must never escalate scope to Always",
+        )
+        assertTrue(
+            log.readFrom(0L).none { it.event is AgentEvent.CapabilityGranted },
+            "non-biometric AlwaysAskCategory must not record CapabilityGranted",
+        )
+        assertTrue(
+            log.readFrom(0L)
+                .map { it.event }
+                .filterIsInstance<AgentEvent.ApprovalResolved>()
+                .single()
+                .let { !it.approved },
+            "wider grant on non-biometric AlwaysAskCategory must resolve as refused",
+        )
+    }
 }

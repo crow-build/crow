@@ -151,7 +151,7 @@ public interface AgentTool<A> {
 
     /** Explicit override requiring person approval even when untainted. */
     public val requiresApproval: Boolean
-        get() = risk == ToolRisk.Destructive
+        get() = risk == ToolRisk.Destructive || alwaysAskCategory != null || requiresBiometrics
 
     /**
      * Why every call to this tool pauses for the person (`RAVEN-R7.md` §5). Defaults to

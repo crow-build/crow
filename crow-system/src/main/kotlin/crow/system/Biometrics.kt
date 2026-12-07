@@ -225,14 +225,15 @@ internal class AndroidBiometrics(
         }
     }
 
-    private fun refresh() {
+    private fun refresh(): BiometricAvailability {
         val now = queryAvailability(context, sdkInt)
         if (availabilitySignal.peek() != now) availabilitySignal.value = now
+        return now
     }
 
     override suspend fun authenticate(request: BiometricRequest): BiometricResult {
-        // Asked fresh: the signal may lag a lock change made while the app stayed in front.
-        val now = queryAvailability(context, sdkInt)
+        // Asked fresh and synced to availability so the UI reflects lock changes made in foreground.
+        val now = refresh()
         val plan =
             authPlan(sdkInt, now, request.allowDeviceCredential)
                 ?: return BiometricResult.Unavailable(now, unavailableMessage(now))
@@ -255,7 +256,9 @@ internal class AndroidBiometrics(
             return pending.result.await()
         } finally {
             PendingAuths.remove(id)
-            if (!pending.result.isCompleted) pending.dismiss?.invoke()
+            if (pending.result.complete(BiometricResult.Cancelled)) {
+                pending.dismiss?.invoke()
+            }
         }
     }
 

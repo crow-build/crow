@@ -1256,6 +1256,7 @@ public class AgentRunner(
                         val tool = tools.find(target.toolName)
                         val isAlwaysAsk =
                             target.kind == ApprovalKind.AlwaysAsk ||
+                                target.alwaysAskCategory != null ||
                                 target.requiresBiometrics ||
                                 tool == null ||
                                 tool.requiresApproval ||

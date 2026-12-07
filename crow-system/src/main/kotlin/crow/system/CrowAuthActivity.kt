@@ -30,6 +30,10 @@ internal class CrowAuthActivity : Activity() {
         }
         pending = auth
         auth.dismiss = { runOnUiThread { complete(BiometricResult.Cancelled) } }
+        if (auth.result.isCompleted) {
+            complete(BiometricResult.Cancelled)
+            return
+        }
         when (val plan = auth.plan) {
             is AuthPlan.Prompt -> showPrompt(auth.request, plan)
             AuthPlan.ConfirmCredential -> confirmCredential(auth.request)
@@ -92,8 +96,18 @@ internal class CrowAuthActivity : Activity() {
             )
             return
         }
-        @Suppress("DEPRECATION") // Platform Activity result; this activity exists only for it.
-        startActivityForResult(intent, REQUEST_CONFIRM)
+        try {
+            @Suppress("DEPRECATION") // Platform Activity result; this activity exists only for it.
+            startActivityForResult(intent, REQUEST_CONFIRM)
+        } catch (err: Exception) {
+            SystemLog.warn(TAG, "Device credential prompt failed", err)
+            complete(
+                BiometricResult.Error(
+                    BiometricPrompt.BIOMETRIC_ERROR_HW_UNAVAILABLE,
+                    "Couldn't show the prompt",
+                )
+            )
+        }
     }
 
     @Deprecated("Platform Activity result for the screen-lock confirmation")
