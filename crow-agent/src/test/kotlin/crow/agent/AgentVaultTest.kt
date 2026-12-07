@@ -58,7 +58,7 @@ class AgentVaultTest {
                 "amazon.com?a=1",
                 "amazon.com#frag",
                 "amazon.com@example.com",
-                "user:pass@amazon.com",
+                "user:pass@example.com",
                 "amazon.com\n",
                 "amazon.com\r\n",
                 "amazon.com\u0000",
