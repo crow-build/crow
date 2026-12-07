@@ -297,11 +297,43 @@ public final class crow/agent/android/AgentToolCallStatus : java/lang/Enum {
 	public static fun values ()[Lcrow/agent/android/AgentToolCallStatus;
 }
 
+public final class crow/agent/android/AndroidCalendarBackend : crow/agent/CalendarBackend {
+	public fun <init> (Landroid/content/Context;Lkotlin/coroutines/CoroutineContext;Lkotlin/jvm/functions/Function0;)V
+	public synthetic fun <init> (Landroid/content/Context;Lkotlin/coroutines/CoroutineContext;Lkotlin/jvm/functions/Function0;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public fun listEvents (JJILkotlin/coroutines/Continuation;)Ljava/lang/Object;
+}
+
+public final class crow/agent/android/AndroidContactsBackend : crow/agent/ContactsBackend {
+	public fun <init> (Landroid/content/Context;Lkotlin/coroutines/CoroutineContext;)V
+	public synthetic fun <init> (Landroid/content/Context;Lkotlin/coroutines/CoroutineContext;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public fun search (Ljava/lang/String;ILkotlin/coroutines/Continuation;)Ljava/lang/Object;
+}
+
 public final class crow/agent/android/AndroidIntentExecutor : crow/agent/IntentBackend {
 	public fun <init> (Landroid/content/Context;Lkotlin/jvm/functions/Function0;Lkotlin/coroutines/CoroutineContext;)V
 	public synthetic fun <init> (Landroid/content/Context;Lkotlin/jvm/functions/Function0;Lkotlin/coroutines/CoroutineContext;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public fun isForeground ()Z
 	public fun launch (Lcrow/agent/IntentRequest;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+}
+
+public final class crow/agent/android/AndroidLocationBackend : crow/agent/LocationBackend {
+	public static final field Companion Lcrow/agent/android/AndroidLocationBackend$Companion;
+	public static final field DEFAULT_TIMEOUT_MILLIS J
+	public fun <init> (Landroid/content/Context;Lkotlin/jvm/functions/Function0;Lkotlin/coroutines/CoroutineContext;JLcrow/agent/AgentClock;)V
+	public synthetic fun <init> (Landroid/content/Context;Lkotlin/jvm/functions/Function0;Lkotlin/coroutines/CoroutineContext;JLcrow/agent/AgentClock;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public fun currentLocation (Lcrow/agent/LocationPrecision;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+}
+
+public final class crow/agent/android/AndroidLocationBackend$Companion {
+}
+
+public final class crow/agent/android/AndroidPhonePool : java/lang/AutoCloseable {
+	public fun <init> (Lcrow/runtime/ProcessHost;Ljava/util/Map;)V
+	public synthetic fun <init> (Lcrow/runtime/ProcessHost;Ljava/util/Map;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public fun <init> (Lcrow/system/Permissions;Lcrow/signals/Owner;Ljava/util/Map;)V
+	public synthetic fun <init> (Lcrow/system/Permissions;Lcrow/signals/Owner;Ljava/util/Map;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public fun close ()V
+	public final fun getState ()Lcrow/signals/Read;
 }
 
 public final class crow/agent/android/AndroidTimerScheduler : java/lang/AutoCloseable {
