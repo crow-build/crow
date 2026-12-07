@@ -376,8 +376,8 @@ public final class crow/markdown/MarkdownCallbacks$Companion {
 public final class crow/markdown/MarkdownComponents {
 	public static final field Companion Lcrow/markdown/MarkdownComponents$Companion;
 	public fun <init> ()V
-	public fun <init> (ZZZZZZLjava/lang/String;Ljava/lang/String;JLjava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/util/List;Lcrow/style/Style;Lcrow/style/Style;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;)V
-	public synthetic fun <init> (ZZZZZZLjava/lang/String;Ljava/lang/String;JLjava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/util/List;Lcrow/style/Style;Lcrow/style/Style;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public fun <init> (ZZZZZZLjava/lang/String;Ljava/lang/String;JLjava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/util/List;Lcrow/style/Style;Lcrow/style/Style;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;Lcrow/markdown/RemoteImagePolicy;)V
+	public synthetic fun <init> (ZZZZZZLjava/lang/String;Ljava/lang/String;JLjava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/util/List;Lcrow/style/Style;Lcrow/style/Style;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;Lcrow/markdown/RemoteImagePolicy;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public final fun component1 ()Z
 	public final fun component10 ()Ljava/lang/String;
 	public final fun component11 ()Ljava/lang/String;
@@ -390,6 +390,7 @@ public final class crow/markdown/MarkdownComponents {
 	public final fun component18 ()Lkotlin/jvm/functions/Function1;
 	public final fun component19 ()Lkotlin/jvm/functions/Function1;
 	public final fun component2 ()Z
+	public final fun component20 ()Lcrow/markdown/RemoteImagePolicy;
 	public final fun component3 ()Z
 	public final fun component4 ()Z
 	public final fun component5 ()Z
@@ -397,8 +398,8 @@ public final class crow/markdown/MarkdownComponents {
 	public final fun component7 ()Ljava/lang/String;
 	public final fun component8 ()Ljava/lang/String;
 	public final fun component9 ()J
-	public final fun copy (ZZZZZZLjava/lang/String;Ljava/lang/String;JLjava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/util/List;Lcrow/style/Style;Lcrow/style/Style;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;)Lcrow/markdown/MarkdownComponents;
-	public static synthetic fun copy$default (Lcrow/markdown/MarkdownComponents;ZZZZZZLjava/lang/String;Ljava/lang/String;JLjava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/util/List;Lcrow/style/Style;Lcrow/style/Style;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;ILjava/lang/Object;)Lcrow/markdown/MarkdownComponents;
+	public final fun copy (ZZZZZZLjava/lang/String;Ljava/lang/String;JLjava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/util/List;Lcrow/style/Style;Lcrow/style/Style;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;Lcrow/markdown/RemoteImagePolicy;)Lcrow/markdown/MarkdownComponents;
+	public static synthetic fun copy$default (Lcrow/markdown/MarkdownComponents;ZZZZZZLjava/lang/String;Ljava/lang/String;JLjava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/util/List;Lcrow/style/Style;Lcrow/style/Style;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;Lcrow/markdown/RemoteImagePolicy;ILjava/lang/Object;)Lcrow/markdown/MarkdownComponents;
 	public fun equals (Ljava/lang/Object;)Z
 	public final fun getActionButtonStyle ()Lcrow/style/Style;
 	public final fun getBulletMarkers ()Ljava/util/List;
@@ -411,6 +412,7 @@ public final class crow/markdown/MarkdownComponents {
 	public final fun getExpandTableLabel ()Ljava/lang/String;
 	public final fun getFormatCitationLabel ()Lkotlin/jvm/functions/Function1;
 	public final fun getFormatLanguageLabel ()Lkotlin/jvm/functions/Function1;
+	public final fun getRemoteImages ()Lcrow/markdown/RemoteImagePolicy;
 	public final fun getScrollLabel ()Ljava/lang/String;
 	public final fun getShowCodeCopyButton ()Z
 	public final fun getShowCodeWrapToggle ()Z
@@ -1008,6 +1010,14 @@ public final class crow/markdown/PieSlice {
 	public final fun getValue ()D
 	public fun hashCode ()I
 	public fun toString ()Ljava/lang/String;
+}
+
+public final class crow/markdown/RemoteImagePolicy : java/lang/Enum {
+	public static final field Load Lcrow/markdown/RemoteImagePolicy;
+	public static final field OnTap Lcrow/markdown/RemoteImagePolicy;
+	public static fun getEntries ()Lkotlin/enums/EnumEntries;
+	public static fun valueOf (Ljava/lang/String;)Lcrow/markdown/RemoteImagePolicy;
+	public static fun values ()[Lcrow/markdown/RemoteImagePolicy;
 }
 
 public final class crow/markdown/SequenceArrow : java/lang/Enum {
