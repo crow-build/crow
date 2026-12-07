@@ -1070,6 +1070,288 @@ class RavenR6b2Test {
         }
     }
 
+    @Test
+    fun recoveredWaitingForApprovalStepShowsAsRunningNotFailedAndFinishedRunKeepsStoredSteps() {
+        val root = tempDir("r8a0-approval-step-recover")
+        val ravens = Ravens(AgentDirectory(root))
+        val primary = ravens.createPrimary(AgentIdentity("Huginn", "🐦‍⬛", 0xFF4F46E5.toInt()), "Ada")
+        val convId = Ravens.conversationId(primary.id)
+
+        val wal = File(ravens.directory.home(primary.id).root, "events.wal")
+        FileAgentEventLog(wal, fsync = false).use { log ->
+            log.append(AgentEvent.RunStarted("run_1", listOf(1L), 1_000L))
+            log.append(AgentEvent.UserMessage("u1", "Save note and run command", Provenance.Trusted, 1_010L))
+            log.append(
+                AgentEvent.AssistantMessage(
+                    runId = "run_1",
+                    text = "Checking now.",
+                    toolCalls =
+                        listOf(
+                            ModelToolCall("c1", "write", """{"path":"memory/s1.md","content":"ok"}"""),
+                            ModelToolCall("c2", "sh", """{"command":"echo hi"}"""),
+                        ),
+                    timestampMillis = 1_020L,
+                )
+            )
+            log.append(
+                AgentEvent.ToolCallRequested(
+                    runId = "run_1",
+                    callId = "c1",
+                    toolName = "write",
+                    argumentsJson = """{"path":"memory/s1.md","content":"ok"}""",
+                    tainted = false,
+                    timestampMillis = 1_030L,
+                )
+            )
+            log.append(AgentEvent.ToolCallStarted("run_1", "c1", "write", 1_035L))
+            log.append(
+                AgentEvent.ToolResult(
+                    runId = "run_1",
+                    callId = "c1",
+                    toolName = "write",
+                    output = "Wrote memory/s1.md",
+                    isError = false,
+                    provenance = Provenance.Trusted,
+                    timestampMillis = 1_040L,
+                )
+            )
+            log.append(
+                AgentEvent.ToolCallRequested(
+                    runId = "run_1",
+                    callId = "c2",
+                    toolName = "sh",
+                    argumentsJson = """{"command":"echo hi"}""",
+                    tainted = false,
+                    timestampMillis = 1_050L,
+                )
+            )
+            log.append(
+                AgentEvent.ApprovalRequested(
+                    runId = "run_1",
+                    approvalId = "apr_1",
+                    callId = "c2",
+                    toolName = "sh",
+                    argumentsJson = """{"command":"echo hi"}""",
+                    reason = "Approval required",
+                    tainted = false,
+                    timestampMillis = 1_060L,
+                )
+            )
+        }
+
+        val backend = InMemoryStoreBackend()
+        val preCrashRepo = ConversationRepository(ReactiveStore(backend))
+        val conv = Conversation(convId, "Huginn", 1L, 1_060L)
+        // Finished older run with a stored Running step: must keep its decoded Failed step.
+        preCrashRepo.saveMessage(
+            ChatMessage(
+                id = "bubble-finished",
+                conversationId = convId,
+                role = MessageRole.Assistant,
+                text = "Stopped earlier.",
+                status = MessageStatus.Stopped,
+                createdAtMs = 50L,
+                steps = listOf(ReplyStep("Save memory/old.md", StepState.Running)),
+                runId = "run_0",
+            ),
+            conv,
+        )
+        preCrashRepo.saveMessage(
+            ChatMessage("u1", convId, MessageRole.User, "Save note and run command", createdAtMs = 100L),
+            conv,
+        )
+        preCrashRepo.saveMessage(
+            ChatMessage(
+                id = "bubble-1",
+                conversationId = convId,
+                role = MessageRole.Assistant,
+                text = "Checking now.",
+                status = MessageStatus.Streaming,
+                createdAtMs = 200L,
+                steps =
+                    listOf(
+                        ReplyStep("Save memory/s1.md", StepState.Done),
+                        ReplyStep("Run echo hi", StepState.Running),
+                    ),
+                runId = "run_1",
+            ),
+            conv,
+        )
+
+        // Fresh ReactiveStore over the persisted backend simulates cold restart decode.
+        val store = ReactiveStore(backend)
+        val repo = ConversationRepository(store)
+        val decodedBeforeRecovery = repo.loadMessages(convId).last { it.id == "bubble-1" }
+        assertEquals(StepState.Failed, decodedBeforeRecovery.steps.last().state)
+
+        val provider = FakeModelProvider(listOf(ModelResponse("Command finished.")))
+        val chat =
+            TestChat(
+                store = store,
+                ravens = ravens,
+                provider = provider,
+                io = Dispatchers.IO,
+                recoverOnStart = true,
+            )
+        try {
+            chat.state.open(convId)
+            awaitCondition {
+                chat.state.messages.peek().lastOrNull { it.id == "bubble-1" }?.approval?.peek() != null
+            }
+
+            val finishedBubble = chat.state.messages.peek().single { it.id == "bubble-finished" }
+            assertEquals(
+                listOf(StepState.Failed),
+                finishedBubble.steps.peek().map { it.state },
+                "Finished run must keep its decoded stored steps",
+            )
+
+            val live = chat.state.messages.peek().single { it.id == "bubble-1" }
+            assertEquals(MessageStatus.Streaming, live.status.peek())
+            assertEquals(
+                listOf(
+                    ReplyStep("Save memory/s1.md", StepState.Done, "c1"),
+                    ReplyStep("Run echo hi", StepState.Running, "c2"),
+                ),
+                live.steps.peek(),
+                "Recovered awaiting-approval step must show as Running with its callId, not Failed",
+            )
+
+            // Approving transitions the recovered step cleanly to Done.
+            checkNotNull(chat.ravenReplies).answer(convId, approved = true)
+            awaitCondition { live.status.peek() == MessageStatus.Complete }
+            assertEquals(
+                listOf(StepState.Done, StepState.Done),
+                live.steps.peek().map { it.state },
+            )
+        } finally {
+            chat.close()
+        }
+    }
+
+    @Test
+    fun wakingRecoveredApprovalRunDirectlyIntoRunningRebuildsStepsFromHost() {
+        val root = tempDir("r8a0-approval-direct-wake")
+        val ravens = Ravens(AgentDirectory(root))
+        val primary = ravens.createPrimary(AgentIdentity("Huginn", "🐦‍⬛", 0xFF4F46E5.toInt()), "Ada")
+        val convId = Ravens.conversationId(primary.id)
+
+        val wal = File(ravens.directory.home(primary.id).root, "events.wal")
+        FileAgentEventLog(wal, fsync = false).use { log ->
+            log.append(AgentEvent.RunStarted("run_1", listOf(1L), 1_000L))
+            log.append(AgentEvent.UserMessage("u1", "Run echo", Provenance.Trusted, 1_010L))
+            log.append(
+                AgentEvent.AssistantMessage(
+                    runId = "run_1",
+                    text = "",
+                    toolCalls = listOf(ModelToolCall("c1", "sh", """{"command":"echo hi"}""")),
+                    timestampMillis = 1_020L,
+                )
+            )
+            log.append(
+                AgentEvent.ToolCallRequested(
+                    runId = "run_1",
+                    callId = "c1",
+                    toolName = "sh",
+                    argumentsJson = """{"command":"echo hi"}""",
+                    tainted = false,
+                    timestampMillis = 1_030L,
+                )
+            )
+            log.append(
+                AgentEvent.ApprovalRequested(
+                    runId = "run_1",
+                    approvalId = "apr_1",
+                    callId = "c1",
+                    toolName = "sh",
+                    argumentsJson = """{"command":"echo hi"}""",
+                    reason = "Approval required",
+                    tainted = false,
+                    timestampMillis = 1_040L,
+                )
+            )
+        }
+
+        val backend = InMemoryStoreBackend()
+        val preCrashRepo = ConversationRepository(ReactiveStore(backend))
+        val conv = Conversation(convId, "Huginn", 1L, 1_040L)
+        preCrashRepo.saveMessage(ChatMessage("u1", convId, MessageRole.User, "Run echo", createdAtMs = 100L), conv)
+        preCrashRepo.saveMessage(
+            ChatMessage(
+                id = "bubble-1",
+                conversationId = convId,
+                role = MessageRole.Assistant,
+                text = "",
+                status = MessageStatus.Streaming,
+                createdAtMs = 200L,
+                steps = listOf(ReplyStep("Run echo hi", StepState.Running)),
+                runId = "run_1",
+            ),
+            conv,
+        )
+        val store = ReactiveStore(backend)
+        assertEquals(
+            StepState.Failed,
+            ConversationRepository(store).loadMessages(convId).last { it.id == "bubble-1" }.steps.single().state,
+        )
+
+        val enteredModel = CompletableDeferred<Unit>()
+        val releaseModel = CompletableDeferred<Unit>()
+        val provider =
+            object : ModelProvider {
+                override val providerId = "test"
+                override val endpoint = "test://wake"
+
+                override fun formatWirePayload(request: ModelRequest): String = "{}"
+
+                override suspend fun complete(
+                    request: ModelRequest,
+                    onStream: ((ModelStreamEvent) -> Unit)?,
+                ): ModelResponse {
+                    enteredModel.complete(Unit)
+                    releaseModel.await()
+                    val resp = ModelResponse(text = "Done.")
+                    onStream?.invoke(ModelStreamEvent.TextDelta("Done."))
+                    onStream?.invoke(ModelStreamEvent.Completed(resp))
+                    return resp
+                }
+            }
+
+        val chat =
+            TestChat(
+                store = store,
+                ravens = ravens,
+                provider = provider,
+                io = Dispatchers.IO,
+                recoverOnStart = false,
+            )
+        try {
+            chat.state.open(convId)
+            // Wake directly via ApprovalDecision (as happens on cold start from notification action).
+            checkNotNull(chat.ravenReplies).host.enqueue(
+                agentId = primary.id,
+                event =
+                    InboxEvent.ApprovalDecision(
+                        approvalId = "apr_1",
+                        approved = true,
+                        createdAtMillis = 2_000L,
+                    ),
+                wake = true,
+            )
+            awaitCondition { enteredModel.isCompleted }
+            val live = chat.state.messages.peek().single { it.id == "bubble-1" }
+            assertEquals(
+                listOf(ReplyStep("Run echo hi", StepState.Done, "c1")),
+                live.steps.peek(),
+                "Waking directly into Running must rebuild steps from live.toolCalls so ToolResult marks Done",
+            )
+            releaseModel.complete(Unit)
+            awaitCondition { live.status.peek() == MessageStatus.Complete }
+        } finally {
+            chat.close()
+        }
+    }
+
     private fun findVisibleNode(
         app: HeadlessApp,
         matches: (label: String?, info: AccessibilityNodeInfo) -> Boolean,

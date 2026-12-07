@@ -641,7 +641,7 @@ public class RavenReplies(
             bubble.confirmingJob = null
             bubble.message.approval.value = null
             bubble.pendingApproval = null
-            if (bubble.message.steps.peek().isEmpty() && live != null && live.toolCalls.isNotEmpty()) {
+            if (live != null && live.toolCalls.isNotEmpty()) {
                 bubble.message.steps.value = rebuildSteps(live.toolCalls)
             }
             if (bubble.message.text.peek().isEmpty() && live != null && live.streamingText.isNotEmpty()) {
@@ -832,7 +832,7 @@ public class RavenReplies(
                 reply.status.value = MessageStatus.Streaming
                 reply.resuming.value = false
                 if (live != null) {
-                    if (reply.steps.peek().isEmpty() && live.toolCalls.isNotEmpty()) {
+                    if (live.toolCalls.isNotEmpty()) {
                         reply.steps.value = rebuildSteps(live.toolCalls)
                     }
                     if (reply.text.peek().isEmpty() && live.streamingText.isNotEmpty()) {
