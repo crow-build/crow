@@ -179,6 +179,7 @@ public class RavenReplies(
 
     private var attachedConversationId: String? = null
     private var onAttachedMessage: ((LiveMessage) -> Unit)? = null
+    private var onDroppedMessage: ((String) -> Unit)? = null
     @Volatile private var debugBiometricEnabled: Boolean = false
 
     /**
@@ -302,17 +303,24 @@ public class RavenReplies(
 
     /**
      * Attaches the currently visible raven [conversationId] so newly opened, recovered, or settled
-     * bubbles update [onLiveMessage] immediately without stopping other ravens.
+     * bubbles update [onLiveMessage] immediately without stopping other ravens, and an unsaved
+     * pending bubble that a resumed run made redundant leaves the screen through [onDropped].
      */
-    public fun attach(conversationId: String, onLiveMessage: (LiveMessage) -> Unit) {
+    public fun attach(
+        conversationId: String,
+        onLiveMessage: (LiveMessage) -> Unit,
+        onDropped: (messageId: String) -> Unit,
+    ) {
         attachedConversationId = conversationId
         onAttachedMessage = onLiveMessage
+        onDroppedMessage = onDropped
     }
 
     /** Detaches the UI view without stopping any running raven. */
     public fun detach() {
         attachedConversationId = null
         onAttachedMessage = null
+        onDroppedMessage = null
     }
 
     /**
@@ -1185,10 +1193,15 @@ public class RavenReplies(
         runId: String,
     ): RunBubble {
         val current = bubbles[ravenId]
-        if (current != null && (current.runId == null || current.runId == runId)) {
-            return current
-        }
+        if (current != null && current.runId == runId) return current
         val stored = findStoredMessageByRunId(conversationId, runId)
+        if (current != null && current.runId == null) {
+            if (stored == null) return current
+            // A message sent before recovery resumed this run opened a pending bubble, and the
+            // resumed run took that message in as steering. The run keeps the bubble it already
+            // has; the pending one was never saved, so only the open conversation drops it.
+            if (attachedConversationId == conversationId) onDroppedMessage?.invoke(current.message.id)
+        }
         val live =
             if (stored != null) {
                 liveFromStored(stored)

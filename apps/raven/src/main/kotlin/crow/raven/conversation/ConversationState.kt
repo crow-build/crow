@@ -122,7 +122,7 @@ public class ConversationState(
                 loaded
             }
         if (raven) {
-            ravenReplies?.attach(conversationId, ::syncLiveMessage)
+            ravenReplies?.attach(conversationId, ::syncLiveMessage, ::dropLiveMessage)
         } else {
             ravenReplies?.detach()
         }
@@ -343,6 +343,11 @@ public class ConversationState(
         } else {
             messages.value = current + live
         }
+    }
+
+    private fun dropLiveMessage(messageId: String) {
+        val current = messages.peek()
+        if (current.any { it.id == messageId }) messages.value = current.filterNot { it.id == messageId }
     }
 
     /**
