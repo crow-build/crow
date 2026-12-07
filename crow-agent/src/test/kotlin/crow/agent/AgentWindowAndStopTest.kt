@@ -125,6 +125,9 @@ class AgentWindowAndStopTest {
                 override val providerId = "stall"
                 override val endpoint = "fake://stall"
 
+                override fun formatWirePayload(request: ModelRequest): String =
+                    OpenRouterProvider.buildRequestJson(request, stream = true)
+
                 override suspend fun complete(
                     request: ModelRequest,
                     onStream: ((ModelStreamEvent) -> Unit)?,
@@ -177,6 +180,9 @@ class AgentWindowAndStopTest {
             object : ModelProvider {
                 override val providerId = "stall"
                 override val endpoint = "fake://stall"
+
+                override fun formatWirePayload(request: ModelRequest): String =
+                    OpenRouterProvider.buildRequestJson(request, stream = true)
 
                 override suspend fun complete(
                     request: ModelRequest,
@@ -342,6 +348,9 @@ class AgentWindowAndStopTest {
             object : ModelProvider {
                 override val providerId = "flaky"
                 override val endpoint = "fake://flaky"
+
+                override fun formatWirePayload(request: ModelRequest): String =
+                    OpenRouterProvider.buildRequestJson(request, stream = true)
                 val requests = ArrayList<ModelRequest>()
 
                 override suspend fun complete(
@@ -406,6 +415,9 @@ class AgentWindowAndStopTest {
                 override val providerId = "p"
                 override val endpoint = "fake://p"
 
+                override fun formatWirePayload(request: ModelRequest): String =
+                    OpenRouterProvider.buildRequestJson(request, stream = true)
+
                 override suspend fun complete(request: ModelRequest, onStream: ((ModelStreamEvent) -> Unit)?): ModelResponse {
                     if (calls++ == 0) agent.stop() // pressed just as the reply arrived
                     return ModelResponse(text = "Reply ${calls}", finishReason = "stop")
@@ -431,6 +443,9 @@ class AgentWindowAndStopTest {
             object : ModelProvider {
                 override val providerId = "p"
                 override val endpoint = "fake://p"
+
+                override fun formatWirePayload(request: ModelRequest): String =
+                    OpenRouterProvider.buildRequestJson(request, stream = true)
 
                 override suspend fun complete(request: ModelRequest, onStream: ((ModelStreamEvent) -> Unit)?): ModelResponse {
                     onStream?.invoke(ModelStreamEvent.TextDelta("from run one"))
@@ -503,6 +518,9 @@ class AgentWindowAndStopTest {
                 override val providerId = "stall"
                 override val endpoint = "fake://stall"
 
+                override fun formatWirePayload(request: ModelRequest): String =
+                    OpenRouterProvider.buildRequestJson(request, stream = true)
+
                 override suspend fun complete(request: ModelRequest, onStream: ((ModelStreamEvent) -> Unit)?): ModelResponse {
                     streaming.complete(Unit)
                     awaitCancellation()
@@ -543,6 +561,9 @@ class AgentWindowAndStopTest {
                 override val providerId = "stall"
                 override val endpoint = "fake://stall"
 
+                override fun formatWirePayload(request: ModelRequest): String =
+                    OpenRouterProvider.buildRequestJson(request, stream = true)
+
                 override suspend fun complete(
                     request: ModelRequest,
                     onStream: ((ModelStreamEvent) -> Unit)?,
@@ -582,6 +603,9 @@ class AgentWindowAndStopTest {
             object : ModelProvider {
                 override val providerId = "socket"
                 override val endpoint = "test://socket"
+
+                override fun formatWirePayload(request: ModelRequest): String =
+                    OpenRouterProvider.buildRequestJson(request, stream = true)
 
                 override suspend fun complete(request: ModelRequest, onStream: ((ModelStreamEvent) -> Unit)?): ModelResponse {
                     onStream?.invoke(ModelStreamEvent.TextDelta("Hel"))
@@ -657,6 +681,9 @@ class AgentWindowAndStopTest {
                 override val providerId = "slow"
                 override val endpoint = "test://slow"
 
+                override fun formatWirePayload(request: ModelRequest): String =
+                    OpenRouterProvider.buildRequestJson(request, stream = true)
+
                 override suspend fun complete(request: ModelRequest, onStream: ((ModelStreamEvent) -> Unit)?): ModelResponse {
                     onStream?.invoke(ModelStreamEvent.TextDelta("Hel"))
                     return ModelResponse(text = "Hello, all of it.")
@@ -677,6 +704,9 @@ class AgentWindowAndStopTest {
             object : ModelProvider {
                 override val providerId = "chatty"
                 override val endpoint = "test://chatty"
+
+                override fun formatWirePayload(request: ModelRequest): String =
+                    OpenRouterProvider.buildRequestJson(request, stream = true)
 
                 override suspend fun complete(request: ModelRequest, onStream: ((ModelStreamEvent) -> Unit)?): ModelResponse {
                     onStream?.invoke(ModelStreamEvent.TextDelta("Hel"))

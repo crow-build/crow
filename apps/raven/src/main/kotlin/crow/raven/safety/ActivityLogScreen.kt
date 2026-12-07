@@ -1,5 +1,6 @@
 package crow.raven.safety
 
+import crow.agent.PrivacyReceipt
 import crow.agent.VaultAuditEntry
 import crow.agent.VaultItemDescriptor
 import crow.agent.android.AgentActivityEntry
@@ -29,6 +30,7 @@ import crow.symbols.rounded.CheckCircle
 import crow.symbols.rounded.GppMaybe
 import crow.symbols.rounded.History
 import crow.symbols.rounded.Lock
+import crow.symbols.rounded.ReceiptLong
 import crow.symbols.rounded.Shield
 import crow.ui.Alignment
 import crow.ui.Arrangement
@@ -40,10 +42,13 @@ import crow.ui.Modifier
 import crow.ui.PaddingValues
 import crow.ui.RoundedCornerShape
 import crow.ui.Row
+import crow.ui.SheetDetent
+import crow.ui.SheetState
 import crow.ui.Text
 import crow.ui.align
 import crow.ui.background
 import crow.ui.border
+import crow.ui.clickable
 import crow.ui.dp
 import crow.ui.fillMaxSize
 import crow.ui.fillMaxWidth
@@ -63,8 +68,8 @@ private val ActivityRowShape = RoundedCornerShape(LensRadius.lg)
  * [AgentHost.readActivity] on `Dispatchers.IO` for one raven ([ravenId]) or across all ravens
  * (`ravenId == null`).
  *
- * Exposes `All` / `Actions` / `Approvals` / `Vault` filter pills (`Receipts` arrives with R7f)
- * and renders strictly human-readable descriptions with zero raw JSON or secrets.
+ * Exposes `All` / `Actions` / `Approvals` / `Vault` / `Receipts` filter pills and renders strictly
+ * human-readable descriptions with zero raw JSON or secrets.
  */
 @Ui
 internal fun ActivityLogScreen(
@@ -83,6 +88,30 @@ internal fun ActivityLogScreen(
     val loaded = signal(false)
     val refreshTick = signal(0L)
     val selectedFilter = signal(ActivityFilter.All)
+    val receiptSheet = SheetState(detents = listOf(SheetDetent.Medium, SheetDetent.Large))
+    val activeReceipts = signal<List<PrivacyReceipt>>(emptyList())
+    val loadingReceipts = signal(false)
+    var receiptLoadJob: Job? = null
+
+    fun openReceipt(targetAgentId: String, targetRunId: String) {
+        receiptLoadJob?.cancel()
+        activeReceipts.value = emptyList()
+        loadingReceipts.value = true
+        receiptSheet.show()
+        receiptLoadJob =
+            scope.launch {
+                try {
+                    val loadedReceipts = host.readReceipts(targetAgentId, targetRunId)
+                    activeReceipts.value = loadedReceipts
+                    loadingReceipts.value = false
+                } catch (ce: CancellationException) {
+                    throw ce
+                } catch (_: Exception) {
+                    activeReceipts.value = emptyList()
+                    loadingReceipts.value = false
+                }
+            }
+    }
 
     val title = derived {
         if (ravenId == null) {
@@ -132,7 +161,10 @@ internal fun ActivityLogScreen(
                 }
             }
     }
-    onCleanup { loadJob?.cancel() }
+    onCleanup {
+        loadJob?.cancel()
+        receiptLoadJob?.cancel()
+    }
 
     // Stay live when new activity events land while the log is open; AgentHost.onRunEvent
     // automatically unsubscribes on Owner cleanup.
@@ -180,6 +212,8 @@ internal fun ActivityLogScreen(
                                         "Approval requests and capability grants will appear here."
                                     ActivityFilter.Vault ->
                                         "Vault creations, unlocks, updates, and revocations will appear here."
+                                    ActivityFilter.Receipts ->
+                                        "Outbound model and image requests will appear here."
                                 },
                         )
                     }
@@ -197,6 +231,10 @@ internal fun ActivityLogScreen(
                                         nowMillis = clock(),
                                         zone = zone(),
                                     ),
+                                onOpenReceipt = {
+                                    val runId = item.runId
+                                    if (runId != null) openReceipt(item.agentId, runId)
+                                },
                             )
                         }
                     }
@@ -216,19 +254,28 @@ internal fun ActivityLogScreen(
                     .statusBarsPadding()
                     .padding(horizontal = 16.dp, vertical = 10.dp),
         )
+
+        PrivacyReceiptSheet(
+            receipts = activeReceipts,
+            loading = loadingReceipts,
+            state = receiptSheet,
+            onDismiss = { receiptSheet.hide() },
+        )
     }
 }
 
 @Ui
 private fun ActivityRowCard(
-    item: ActivityItem,
+    @Once item: ActivityItem,
     formattedTime: String,
+    @Once onOpenReceipt: () -> Unit,
 ) {
     val icon by {
         when {
             item.category == ActivityCategory.Vault && item.tone == ActivityTone.Warning ->
                 Symbols.Rounded.GppMaybe
             item.category == ActivityCategory.Vault -> Symbols.Rounded.Lock
+            item.category == ActivityCategory.Receipt -> Symbols.Rounded.ReceiptLong
             item.category == ActivityCategory.Action && item.tone == ActivityTone.Error ->
                 Symbols.Rounded.Cancel
             item.category == ActivityCategory.Action -> Symbols.Rounded.Build
@@ -250,6 +297,8 @@ private fun ActivityRowCard(
             Modifier.fillMaxWidth()
                 .background(Lens.colors.card, ActivityRowShape)
                 .border(1.dp, Lens.colors.border, ActivityRowShape)
+                // A row from a run opens that run's privacy receipt.
+                .then(if (item.runId != null) Modifier.clickable(onClick = onOpenReceipt) else Modifier)
                 .padding(horizontal = 14.dp, vertical = 12.dp),
             horizontalArrangement = Arrangement.spacedBy(12.dp),
             verticalAlignment = Alignment.CenterVertically,

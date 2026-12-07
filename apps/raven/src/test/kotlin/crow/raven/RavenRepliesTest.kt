@@ -179,6 +179,9 @@ class RavenRepliesTest {
                 override val providerId = "quiet"
                 override val endpoint = "test://quiet"
 
+                override fun formatWirePayload(request: ModelRequest): String =
+                    """{"model":"${request.model}","messages":${request.messages.size}}"""
+
                 override suspend fun complete(
                     request: ModelRequest,
                     onStream: ((crow.agent.ModelStreamEvent) -> Unit)?,
@@ -597,6 +600,9 @@ class RavenRepliesTest {
                 override val providerId = "partial"
                 override val endpoint = "test://partial"
                 val requests = ArrayList<ModelRequest>()
+
+                override fun formatWirePayload(request: ModelRequest): String =
+                    """{"model":"${request.model}","messages":${request.messages.size}}"""
 
                 override suspend fun complete(
                     request: ModelRequest,

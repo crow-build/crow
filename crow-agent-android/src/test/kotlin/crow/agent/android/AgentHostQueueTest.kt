@@ -696,6 +696,9 @@ class AgentHostQueueTest {
                     override val providerId = "stream"
                     override val endpoint = "test://stream"
 
+                    override fun formatWirePayload(request: ModelRequest): String =
+                        """{"model":"${request.model}","messages":${request.messages.size}}"""
+
                     override suspend fun complete(
                         request: ModelRequest,
                         onStream: ((ModelStreamEvent) -> Unit)?,
@@ -739,6 +742,9 @@ class AgentHostQueueTest {
                     override val providerId = "stream"
                     override val endpoint = "test://stream"
                     private val turn = AtomicInteger(0)
+
+                    override fun formatWirePayload(request: ModelRequest): String =
+                        """{"model":"${request.model}","messages":${request.messages.size}}"""
 
                     override suspend fun complete(
                         request: ModelRequest,

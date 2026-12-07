@@ -249,6 +249,9 @@ class RavenR6b2Test {
                 override val providerId = "test"
                 override val endpoint = "test://resume"
 
+                override fun formatWirePayload(request: ModelRequest): String =
+                    """{"model":"${request.model}","messages":${request.messages.size}}"""
+
                 override suspend fun complete(
                     request: ModelRequest,
                     onStream: ((ModelStreamEvent) -> Unit)?,

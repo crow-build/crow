@@ -826,6 +826,7 @@ public final class crow/agent/FakeModelProvider : crow/agent/ModelProvider {
 	public synthetic fun <init> (Ljava/util/List;Lkotlin/jvm/functions/Function3;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public fun complete (Lcrow/agent/ModelRequest;Lkotlin/jvm/functions/Function1;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public final fun enqueue (Lcrow/agent/ModelResponse;)V
+	public fun formatWirePayload (Lcrow/agent/ModelRequest;)Ljava/lang/String;
 	public fun getEndpoint ()Ljava/lang/String;
 	public fun getProviderId ()Ljava/lang/String;
 	public final fun getRecordedRequests ()Ljava/util/List;
@@ -1128,6 +1129,7 @@ public final class crow/agent/ModelMessage {
 public abstract interface class crow/agent/ModelProvider {
 	public abstract fun complete (Lcrow/agent/ModelRequest;Lkotlin/jvm/functions/Function1;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public static synthetic fun complete$default (Lcrow/agent/ModelProvider;Lcrow/agent/ModelRequest;Lkotlin/jvm/functions/Function1;Lkotlin/coroutines/Continuation;ILjava/lang/Object;)Ljava/lang/Object;
+	public abstract fun formatWirePayload (Lcrow/agent/ModelRequest;)Ljava/lang/String;
 	public abstract fun getEndpoint ()Ljava/lang/String;
 	public abstract fun getProviderId ()Ljava/lang/String;
 }
@@ -1276,6 +1278,7 @@ public final class crow/agent/OpenRouterProvider : crow/agent/ModelProvider {
 	public fun <init> (Lkotlin/jvm/functions/Function0;Ljava/lang/String;Ljava/lang/String;II)V
 	public synthetic fun <init> (Lkotlin/jvm/functions/Function0;Ljava/lang/String;Ljava/lang/String;IIILkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public fun complete (Lcrow/agent/ModelRequest;Lkotlin/jvm/functions/Function1;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public fun formatWirePayload (Lcrow/agent/ModelRequest;)Ljava/lang/String;
 	public fun getEndpoint ()Ljava/lang/String;
 	public fun getProviderId ()Ljava/lang/String;
 }
@@ -1444,7 +1447,8 @@ public final class crow/agent/PhonePoolState$Companion {
 }
 
 public final class crow/agent/PrivacyReceipt {
-	public fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/util/List;J)V
+	public fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/util/List;JII)V
+	public synthetic fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/util/List;JIIILkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public final fun component1 ()Ljava/lang/String;
 	public final fun component2 ()Ljava/lang/String;
 	public final fun component3 ()Ljava/lang/String;
@@ -1452,16 +1456,20 @@ public final class crow/agent/PrivacyReceipt {
 	public final fun component5 ()Ljava/lang/String;
 	public final fun component6 ()Ljava/util/List;
 	public final fun component7 ()J
-	public final fun copy (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/util/List;J)Lcrow/agent/PrivacyReceipt;
-	public static synthetic fun copy$default (Lcrow/agent/PrivacyReceipt;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/util/List;JILjava/lang/Object;)Lcrow/agent/PrivacyReceipt;
+	public final fun component8 ()I
+	public final fun component9 ()I
+	public final fun copy (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/util/List;JII)Lcrow/agent/PrivacyReceipt;
+	public static synthetic fun copy$default (Lcrow/agent/PrivacyReceipt;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/util/List;JIIILjava/lang/Object;)Lcrow/agent/PrivacyReceipt;
 	public fun equals (Ljava/lang/Object;)Z
 	public final fun getDestination ()Ljava/lang/String;
 	public final fun getModel ()Ljava/lang/String;
+	public final fun getPayloadBytes ()I
 	public final fun getProvider ()Ljava/lang/String;
 	public final fun getRequestPayloadRedacted ()Ljava/lang/String;
 	public final fun getRunId ()Ljava/lang/String;
 	public final fun getSubstitutedSecrets ()Ljava/util/List;
 	public final fun getTimestampMillis ()J
+	public final fun getTurnIndex ()I
 	public fun hashCode ()I
 	public fun toString ()Ljava/lang/String;
 }

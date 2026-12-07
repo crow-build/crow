@@ -923,8 +923,7 @@ class RavenR7a2Test {
                     assertNotNull(onScreen(app, "Actions"))
                     assertNotNull(onScreen(app, "Approvals"))
                     assertNotNull(onScreen(app, "Vault"))
-                    // Receipts arrives in R7f.
-                    assertNull(onScreen(app, "Receipts"), "Receipts pill must not appear before R7f")
+                    assertNotNull(onScreen(app, "Receipts"))
 
                     assertNotNull(onScreen(app, "Asked to run sh"))
                     assertNotNull(onScreen(app, "You allowed Timers for this task"))

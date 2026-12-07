@@ -177,6 +177,9 @@ class AgentTaintTest {
                 override val providerId = "p"
                 override val endpoint = "fake://p"
 
+                override fun formatWirePayload(request: ModelRequest): String =
+                    OpenRouterProvider.buildRequestJson(request, stream = true)
+
                 override suspend fun complete(request: ModelRequest, onStream: ((ModelStreamEvent) -> Unit)?): ModelResponse {
                     if (calls++ == 0) return call("c1", "fetch")
                     onStream?.invoke(ModelStreamEvent.TextDelta("The page says"))

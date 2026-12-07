@@ -1,6 +1,7 @@
 package crow.raven.conversation
 
 import crow.agent.GrantDuration
+import crow.agent.PrivacyReceipt
 import crow.raven.data.ChatErrorKind
 import crow.raven.data.ChatMessage
 import crow.raven.data.Conversation
@@ -242,6 +243,13 @@ public class ConversationState(
         } else {
             runner.stop()
         }
+    }
+
+    /** Loads every durable [PrivacyReceipt] for [runId] in the open raven conversation (`RAVEN-R7.md` §7). */
+    public suspend fun readReceipts(runId: String): List<PrivacyReceipt> {
+        val id = activeConversationId.peek() ?: return emptyList()
+        if (!isRaven(id)) return emptyList()
+        return checkNotNull(ravenReplies).readReceipts(id, runId)
     }
 
     /** Live biometric / screen-lock capability for biometric approval cards (`RAVEN-R7.md` §5). */
