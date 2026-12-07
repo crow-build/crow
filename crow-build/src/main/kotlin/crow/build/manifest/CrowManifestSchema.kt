@@ -212,8 +212,17 @@ public object CrowManifestSchema {
                     androidSystemForegroundSchema.nullable(),
                     required = false,
                 )
+                field(
+                    "notificationListener",
+                    AndroidSystemConfig::notificationListener,
+                    Schemas.boolean()
+                        .describe(
+                            "Declares CrowNotificationListenerService (BIND_NOTIFICATION_LISTENER_SERVICE) so the app can observe and reply to notifications after the user grants Notification access"
+                        ),
+                    required = false,
+                )
             }
-            .describe("Android system capabilities (exact alarms and foreground work)")
+            .describe("Android system capabilities (exact alarms, foreground work, and notification listener)")
 
     private val backupRuleSchema: Schema<String> =
         Schemas.string()

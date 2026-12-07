@@ -217,6 +217,8 @@ class CrowManifestGradleConfigTest {
                     "routes.package" to GradleBuildScriptSnapshot(routesPackageSet = true),
                     "system.exactAlarms" to
                         GradleBuildScriptSnapshot(crowSystemExactAlarmsSet = true),
+                    "system.notificationListener" to
+                        GradleBuildScriptSnapshot(crowSystemNotificationListenerSet = true),
                     "system.foreground.types" to
                         GradleBuildScriptSnapshot(crowSystemForegroundTypesSet = true),
                     "system.foreground.specialUseReason" to
@@ -862,6 +864,7 @@ class CrowManifestGradleConfigTest {
                           "android": {
                             "system": {
                               "exactAlarms": true,
+                              "notificationListener": true,
                               "foreground": {
                                 "types": ["dataSync", "specialUse"],
                                 "specialUseReason": "Syncs local agent inbox"
@@ -890,6 +893,7 @@ class CrowManifestGradleConfigTest {
                     appProject.tasks.getByName("generateCrowAppDebugManifest")
                         as GenerateCrowAppManifest
                 assertTrue(manifestTask.systemExactAlarms.get())
+                assertTrue(manifestTask.systemNotificationListener.get())
                 assertEquals(
                     listOf("dataSync", "specialUse"),
                     manifestTask.systemForegroundTypes.get(),
@@ -910,6 +914,21 @@ class CrowManifestGradleConfigTest {
                     xml,
                 )
                 assertTrue("""android:value="Syncs local agent inbox"""" in xml, xml)
+                assertTrue(
+                    """android:name="crow.system.CrowNotificationListenerService"""" in xml,
+                    xml,
+                )
+                assertTrue("""android:exported="true"""" in xml, xml)
+                assertTrue(
+                    """android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE"""" in
+                        xml,
+                    xml,
+                )
+                assertTrue(
+                    """android:name="android.service.notification.NotificationListenerService"""" in
+                        xml,
+                    xml,
+                )
             } finally {
                 rootDir.deleteRecursively()
             }
@@ -1011,6 +1030,51 @@ class CrowManifestGradleConfigTest {
                     generateSequence(err) { it.cause }.joinToString("\n") { it.message.orEmpty() }
                 assertTrue(
                     "android.system.exactAlarms" in chain && "crowSystem.exactAlarms" in chain,
+                    chain,
+                )
+            } finally {
+                rootDir.deleteRecursively()
+            }
+        }
+
+        // 4. Duplicate crowSystem.notificationListener alongside crow.jsonc fails with conflict.
+        run {
+            val rootDir = Files.createTempDirectory("crow-plugin-listener-conflict-").toFile()
+            try {
+                val appDir = File(rootDir, "app").apply { mkdirs() }
+                File(appDir, "crow.jsonc")
+                    .writeText(
+                        """
+                        {
+                          "name": "sys-app",
+                          "package": "com.example.sys",
+                          "android": { "system": { "notificationListener": true } },
+                          "dependencies": { "crow-ui": "bom" }
+                        }
+                        """
+                            .trimIndent()
+                    )
+                val rootProject =
+                    ProjectBuilder.builder().withProjectDir(rootDir).withName("root").build()
+                ProjectBuilder.builder().withParent(rootProject).withName("crow-ui").build()
+                ProjectBuilder.builder().withParent(rootProject).withName("crow-compiler").build()
+                val appProject =
+                    ProjectBuilder.builder()
+                        .withParent(rootProject)
+                        .withProjectDir(appDir)
+                        .withName("app")
+                        .build()
+                appProject.plugins.apply(CrowAppPlugin::class.java)
+                appProject.extensions
+                    .getByType(CrowSystemManifestExtension::class.java)
+                    .notificationListener
+                    .set(true)
+                val err = assertFailsWith<Throwable> { (appProject as ProjectInternal).evaluate() }
+                val chain =
+                    generateSequence(err) { it.cause }.joinToString("\n") { it.message.orEmpty() }
+                assertTrue(
+                    "android.system.notificationListener" in chain &&
+                        "crowSystem.notificationListener" in chain,
                     chain,
                 )
             } finally {

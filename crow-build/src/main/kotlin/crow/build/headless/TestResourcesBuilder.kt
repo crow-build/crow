@@ -319,6 +319,7 @@ public object TestResourcesBuilder {
                 exactAlarms = manifest.android.system.exactAlarms,
                 foregroundTypes = manifest.android.system.foreground?.types.orEmpty(),
                 specialUseReason = manifest.android.system.foreground?.specialUseReason,
+                notificationListener = manifest.android.system.notificationListener,
             )
         val appSources =
             mainSources.mapNotNull { f ->

@@ -110,6 +110,7 @@ internal data class CrowManifestGradlePlan(
     val mediaBackgroundAudio: Boolean,
     val mediaPictureInPicture: Boolean,
     val systemExactAlarms: Boolean,
+    val systemNotificationListener: Boolean,
     val systemForegroundTypes: List<String>,
     val systemForegroundSpecialUseReason: String?,
     val routesEnabled: Boolean,
@@ -157,6 +158,7 @@ internal data class GradleBuildScriptSnapshot(
     val crowMediaBackgroundAudioSet: Boolean = false,
     val crowMediaPictureInPictureSet: Boolean = false,
     val crowSystemExactAlarmsSet: Boolean = false,
+    val crowSystemNotificationListenerSet: Boolean = false,
     val crowSystemForegroundTypesSet: Boolean = false,
     val crowSystemSpecialUseReasonSet: Boolean = false,
     val routesPluginAppliedInBuildScript: Boolean = false,
@@ -301,6 +303,7 @@ internal fun buildManifestGradlePlan(
         mediaBackgroundAudio = m.android.media.backgroundAudio,
         mediaPictureInPicture = m.android.media.pictureInPicture,
         systemExactAlarms = m.android.system.exactAlarms,
+        systemNotificationListener = m.android.system.notificationListener,
         systemForegroundTypes = m.android.system.foreground?.types.orEmpty(),
         systemForegroundSpecialUseReason = m.android.system.foreground?.specialUseReason,
         routesEnabled = m.routes.enabled || m.crow.routes,
@@ -513,6 +516,14 @@ internal fun detectManifestGradleConflicts(
                 "system.exactAlarms",
                 "android.system.exactAlarms",
                 "crowSystem.exactAlarms",
+            )
+    }
+    if (snapshot.crowSystemNotificationListenerSet) {
+        conflicts +=
+            ManifestGradleConflict(
+                "system.notificationListener",
+                "android.system.notificationListener",
+                "crowSystem.notificationListener",
             )
     }
     if (snapshot.crowSystemForegroundTypesSet) {

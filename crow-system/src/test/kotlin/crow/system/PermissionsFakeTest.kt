@@ -34,21 +34,28 @@ class PermissionsFakeTest {
                 process.alarms.exactAllowed,
                 process.permissions.special(SpecialAccess.ExactAlarms),
             )
+            assertSame(
+                process.notificationListener.connected,
+                process.permissions.special(SpecialAccess.NotificationListener),
+            )
 
             assertIs<FakeNotifications>(process.notifications).setEnabled(false)
             assertFalse(process.permissions.special(SpecialAccess.Notifications).peek())
             assertIs<FakeAlarms>(process.alarms).setExactAllowed(false)
             assertFalse(process.permissions.special(SpecialAccess.ExactAlarms).peek())
+            assertIs<FakeNotificationListener>(process.notificationListener).setConnected(true)
+            assertTrue(process.permissions.special(SpecialAccess.NotificationListener).peek())
         }
     }
 
     @Test
-    fun specialAccessEnumIsClosedWithExactThreeEntries() {
+    fun specialAccessEnumIsClosedWithExactFourEntries() {
         assertEquals(
             listOf(
                 SpecialAccess.Notifications,
                 SpecialAccess.ExactAlarms,
                 SpecialAccess.IgnoreBatteryOptimizations,
+                SpecialAccess.NotificationListener,
             ),
             SpecialAccess.entries,
         )
@@ -150,22 +157,27 @@ class PermissionsFakeTest {
             val notif = process.permissions.special(SpecialAccess.Notifications)
             val exact = process.permissions.special(SpecialAccess.ExactAlarms)
             val battery = process.permissions.special(SpecialAccess.IgnoreBatteryOptimizations)
+            val listener = process.permissions.special(SpecialAccess.NotificationListener)
 
-            // Same signal instances as the shared internal sources S2 and S4 will delegate to.
+            // Same signal instances as the shared internal sources S2, S4, and R8b1 delegate to.
             assertSame(process.notificationsAllowedSource.allowed, notif)
             assertSame(process.exactAlarmsAllowedSource.allowed, exact)
+            assertSame(process.notificationListenerAllowedSource.allowed, listener)
 
             assertTrue(notif.peek())
             assertTrue(exact.peek())
             assertFalse(battery.peek())
+            assertFalse(listener.peek())
 
             val notifLog = ArrayList<Boolean>()
             val exactLog = ArrayList<Boolean>()
             val batteryLog = ArrayList<Boolean>()
+            val listenerLog = ArrayList<Boolean>()
             runWithOwner(process.owner) {
                 effect({ notif.value }) { v, _ -> notifLog += v }
                 effect({ exact.value }) { v, _ -> exactLog += v }
                 effect({ battery.value }) { v, _ -> batteryLog += v }
+                effect({ listener.value }) { v, _ -> listenerLog += v }
             }
             flush()
 
@@ -173,18 +185,22 @@ class PermissionsFakeTest {
             fake.setSpecialAccess(SpecialAccess.Notifications, false)
             fake.setSpecialAccess(SpecialAccess.ExactAlarms, false)
             fake.setSpecialAccess(SpecialAccess.IgnoreBatteryOptimizations, true)
+            fake.setSpecialAccess(SpecialAccess.NotificationListener, true)
             flush()
             assertEquals(listOf(true, false), notifLog)
             assertEquals(listOf(true, false), exactLog)
             assertEquals(listOf(false, true), batteryLog)
+            assertEquals(listOf(false, true), listenerLog)
 
-            // Flip via the shared internal sources (how FakeNotifications / FakeAlarms update
-            // them).
+            // Flip via the shared internal sources (how FakeNotifications / FakeAlarms /
+            // FakeNotificationListener update them).
             process.notificationsAllowedSource.set(true)
             process.exactAlarmsAllowedSource.set(true)
+            process.notificationListenerAllowedSource.set(false)
             flush()
             assertEquals(listOf(true, false, true), notifLog)
             assertEquals(listOf(true, false, true), exactLog)
+            assertEquals(listOf(false, true, false), listenerLog)
         }
     }
 
