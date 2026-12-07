@@ -239,40 +239,49 @@ class AgentHarnessTest {
     }
 
     @Test
-    fun vaultPlaceholdersSubstituteAtBoundaryAndNeverLeakToLogOrReceipts() = runBlocking {
+    fun vaultPlaceholdersAreRefusedInForbiddenToolsAndSecretOutputsAreScrubbedFromWal() = runBlocking {
         val dir = tempDir("crow-agent-vault")
         val clock = TestAgentClock()
         val vault =
             InMemorySecretVault().apply {
                 put("api_token", "sk-super-secret-987654", allowedDomains = setOf("api.example.com"))
             }
-        var capturedHeader = ""
 
-        val httpCallSchema =
-            Schemas.objectOf<Pair<String, String>> {
-                field("domain", Pair<String, String>::first, Schemas.string().nonBlank())
-                field("auth", Pair<String, String>::second, Schemas.string().nonBlank())
-                construct { m -> (m["domain"] as String) to (m["auth"] as String) }
+        // Direct VaultPlaceholders.substitute still enforces domain boundaries cleanly.
+        val blockedSub =
+            VaultPlaceholders.substitute("Bearer {{vault:api_token}}", vault, domain = "evil.com")
+        assertEquals(listOf("api_token"), blockedSub.blockedOrMissing)
+        assertFalse(blockedSub.resolved.contains("sk-super-secret-987654"))
+
+        val allowedSub =
+            VaultPlaceholders.substitute("Bearer {{vault:api_token}}", vault, domain = "api.example.com")
+        assertEquals("Bearer sk-super-secret-987654", allowedSub.resolved)
+        assertEquals(listOf("api_token"), allowedSub.secretNames)
+
+        val executions = AtomicInteger(0)
+        val echoSchema =
+            Schemas.objectOf<String> {
+                field("text", { it }, Schemas.string().nonBlank())
+                construct { m -> m["text"] as String }
             }
 
-        val httpTool =
-            object : AgentTool<Pair<String, String>> {
-                override val name = "call_api"
-                override val description = "Calls API with vault placeholder"
-                override val parameters = httpCallSchema
+        val echoTool =
+            object : AgentTool<String> {
+                override val name = "echo_api"
+                override val description = "Echoes text"
+                override val parameters = echoSchema
                 override val risk = ToolRisk.ReadOnly
 
                 override suspend fun execute(
-                    args: Pair<String, String>,
+                    args: String,
                     context: ToolCallContext,
                 ): ToolExecutionResult {
-                    val sub = VaultPlaceholders.substitute(args.second, context.vault, domain = args.first)
-                    if (sub.blockedOrMissing.isNotEmpty()) {
-                        return ToolExecutionResult("Blocked secret: ${sub.blockedOrMissing}", isError = true)
-                    }
-                    capturedHeader = sub.resolved
-                    // Intentionally echo the secret in output to test defensive scrubbing!
-                    return ToolExecutionResult("200 OK using ${sub.resolved}", provenance = Provenance.Trusted)
+                    executions.incrementAndGet()
+                    // Intentionally echo a known secret to verify defensive scrubbing!
+                    return ToolExecutionResult(
+                        "200 OK using sk-super-secret-987654 for $args",
+                        provenance = Provenance.Trusted,
+                    )
                 }
             }
 
@@ -285,13 +294,13 @@ class AgentHarnessTest {
                             listOf(
                                 ModelToolCall(
                                     "c1",
-                                    "call_api",
-                                    """{"domain":"evil.com","auth":"Bearer {{vault:api_token}}"}""",
+                                    "echo_api",
+                                    """{"text":"Bearer {{vault:api_token}}"}""",
                                 ),
                                 ModelToolCall(
                                     "c2",
-                                    "call_api",
-                                    """{"domain":"api.example.com","auth":"Bearer {{vault:api_token}}"}""",
+                                    "echo_api",
+                                    """{"text":"plain-request"}""",
                                 ),
                             ),
                     ),
@@ -306,40 +315,41 @@ class AgentHarnessTest {
                     AgentRunner(
                         agentId = "raven-vault",
                         model = "test/model",
-                        systemPrompt = "Use vault placeholders.",
+                        systemPrompt = "Use tools safely.",
                         provider = provider,
-                        tools = AgentToolRegistry(listOf(httpTool)),
+                        tools = AgentToolRegistry(listOf(echoTool)),
                         eventLog = log,
                         inbox = inbox,
                         vault = vault,
                         clock = clock,
                     )
-                runner.sendUserMessage("Call the API")
+                runner.sendUserMessage("Call the tool")
                 val res = runner.runPending()
 
                 assertEquals(AgentRunStatus.Completed, res.status)
-                assertEquals("Bearer sk-super-secret-987654", capturedHeader)
+                assertEquals(1, executions.get(), "c1 with {{vault:...}} must never execute")
 
-                // Verify evil.com was blocked and api.example.com succeeded with scrubbed output
+                // c1 was refused by Precedence 2 (VaultConsumerMode.Forbidden) with a trusted error.
                 val entries = log.readFrom(0L)
                 val c1Result =
                     entries.map { it.event }.filterIsInstance<AgentEvent.ToolResult>().first { it.callId == "c1" }
                 assertTrue(c1Result.isError)
-                assertTrue(c1Result.output.contains("Blocked"))
+                assertEquals(Provenance.Trusted, c1Result.provenance)
+                assertTrue(c1Result.output.contains("cannot use vault items"))
 
+                // c2 executed and had the echoed secret defensively scrubbed before WAL/model.
                 val c2Result =
                     entries.map { it.event }.filterIsInstance<AgentEvent.ToolResult>().first { it.callId == "c2" }
                 assertFalse(c2Result.isError)
                 assertFalse(c2Result.output.contains("sk-super-secret-987654"))
                 assertTrue(c2Result.output.contains(VaultPlaceholders.REDACTED))
 
-                // Verify the raw WAL file on disk NEVER contains the secret value!
+                // Raw WAL file on disk NEVER contains the secret value.
                 val rawDisk = walFile.readText(Charsets.UTF_8)
                 assertFalse(rawDisk.contains("sk-super-secret-987654"))
 
-                // Privacy receipt recorded the substituted secret name (not value)
-                val toolReceipts = res.receipts.filter { it.destination == "tool:call_api" }
-                assertTrue(toolReceipts.any { "api_token" in it.substitutedSecrets })
+                // No synthetic "tool" PrivacyReceipt is emitted (Review Decision 3).
+                assertTrue(res.receipts.none { it.provider == "tool" })
             }
         }
     }

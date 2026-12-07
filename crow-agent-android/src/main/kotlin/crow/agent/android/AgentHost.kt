@@ -18,6 +18,7 @@ import crow.agent.PendingApproval
 import crow.agent.PhonePoolState
 import crow.agent.ScopeStore
 import crow.agent.SystemAgentClock
+import crow.agent.VaultStore
 import crow.runtime.ProcessHost
 import crow.signals.Disposable
 import crow.signals.Equality
@@ -114,6 +115,8 @@ import kotlinx.coroutines.withContext
  * @param approvalProofs Optional [ApprovalProofVerifier] (usually a [BiometricApprovalGate]) wired
  *   into every [AgentRunner]; without one, biometric-required calls can only be denied
  *   (`RAVEN-R7.md` §5).
+ * @param vaultStore Optional [VaultStore] whose per-item agent grants are automatically revoked
+ *   when [forget] deletes an agent (`RAVEN-R7.md` §§1, 6).
  */
 @OptIn(DelicateCoroutinesApi::class)
 public class AgentHost(
@@ -127,6 +130,7 @@ public class AgentHost(
     private val scopeStore: ScopeStore? = null,
     private val phonePool: (() -> PhonePoolState)? = null,
     private val approvalProofs: ApprovalProofVerifier? = null,
+    private val vaultStore: VaultStore? = null,
 ) : AutoCloseable {
 
     private class ForegroundSession(
@@ -408,13 +412,14 @@ public class AgentHost(
     /**
      * Stops any active run for [agentId], rejects further work on its slot, waits for all already
      * queued turns and inbox writes to drain on [io], closes `events.wal` and `inbox/`, revokes
-     * [agentId]'s capability scopes in [scopeStore] (when configured), and only then invokes
-     * [then] (`RAVEN-R5C.md` §7, `RAVEN-R6.md` §1, `RAVEN-R7.md` §1).
+     * [agentId]'s capability scopes in [scopeStore] and per-item vault grants in [vaultStore]
+     * (when configured), and only then invokes [then] (`RAVEN-R5C.md` §7, `RAVEN-R6.md` §1,
+     * `RAVEN-R7.md` §§1, 6).
      *
      * Safe to use immediately before deleting an agent's directory: even if [scope] is cancelled
-     * while the slot drains, closing, scope cleanup, and [then] still complete on [io], so a
-     * future agent reusing the same slug never inherits prior scopes. If no slot is open for
-     * [agentId], scope cleanup and [then] still run on [io].
+     * while the slot drains, closing, scope/vault cleanup, and [then] still complete on [io], so a
+     * future agent reusing the same slug never inherits prior scopes or vault access. If no slot
+     * is open for [agentId], scope/vault cleanup and [then] still run on [io].
      */
     public fun forget(agentId: String, then: () -> Unit = {}) {
         clearThermalWait(agentId)
@@ -425,6 +430,7 @@ public class AgentHost(
             // Off the caller thread like the draining path below: `then` usually deletes a folder.
             scope.launch(NonCancellable + io) {
                 scopeStore?.deleteAgent(agentId)
+                vaultStore?.revokeAgentEverywhere(agentId)
                 then()
             }
             return
@@ -468,6 +474,7 @@ public class AgentHost(
             try {
                 closingJob.join()
                 scopeStore?.deleteAgent(agentId)
+                vaultStore?.revokeAgentEverywhere(agentId)
                 then()
             } finally {
                 synchronized(stateLock) {

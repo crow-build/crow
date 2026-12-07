@@ -339,7 +339,8 @@ class RavenR7a2Test {
                         graph.scopes.agentScopes(primary.id),
                         "Reset all specialists must never reset the primary raven",
                     )
-                    assertNotNull(onScreen(app, "Reset 1 specialist to Ask"))
+                    // The label follows the reset's write, which lands after the scopes do.
+                    awaitUiCondition(app) { onScreen(app, "Reset 1 specialist to Ask") != null }
                 }
         } finally {
             graph.close()

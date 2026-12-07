@@ -36,6 +36,7 @@ kotlin {
 
 dependencies {
     api(project(":crow-agent"))
+    api(project(":crow-store"))
     api(project(":crow-system"))
     api(project(":crow-signals"))
     api(project(":crow-runtime"))
