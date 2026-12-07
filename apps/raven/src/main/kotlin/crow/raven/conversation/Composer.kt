@@ -41,15 +41,17 @@ internal fun ChatComposerBar(
     @Once composer: TextState,
     isStreaming: Boolean,
     /**
-     * When `true` (raven conversations), Stop stays visible AND Send stays enabled for non-blank
-     * text while a run is active so the person can steer mid-run (`RAVEN-R6.md` §2). Legacy chats
-     * keep the single Stop/Send button.
+     * When `true` (raven conversations), the one button turns from Stop back into Send as soon as
+     * the person types during a run, so the text steers that run (`RAVEN-R6.md` §2). Legacy chats
+     * show Stop for the whole reply.
      */
     canSteer: Boolean = false,
     @Once onSend: () -> Unit,
     @Once onStop: () -> Unit,
 ) {
     val canSend = derived { composer.text.trim().isNotEmpty() }
+    // One button, never two: Stop while a reply streams, unless there's text to steer it with.
+    val showStop = derived { isStreaming && !(canSteer && canSend.value) }
 
     Column(
         Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
@@ -84,7 +86,7 @@ internal fun ChatComposerBar(
                 )
             }
 
-            if (isStreaming) {
+            if (showStop.value) {
                 ButtonBase(
                     onClick = onStop,
                     modifier =
@@ -102,8 +104,7 @@ internal fun ChatComposerBar(
                             .background(0xFFFFFFFF.toInt(), RoundedCornerShape(3.dp))
                     )
                 }
-            }
-            if (!isStreaming || canSteer) {
+            } else {
                 ButtonBase(
                     onClick = onSend,
                     modifier =

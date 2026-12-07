@@ -268,6 +268,9 @@ fi
 echo "Installing $APK_PATH onto $ANDROID_SERIAL..."
 adb_s install -r -t "$APK_PATH"
 adb_s shell pm clear "$PKG" >/dev/null
+# The first foreground reply asks for POST_NOTIFICATIONS (API 33+); its dialog would cover the
+# activity and swallow the next deep link, so grant it up front (a no-op below API 33).
+adb_s shell pm grant "$PKG" android.permission.POST_NOTIFICATIONS 2>/dev/null || true
 
 FAILURES=0
 
@@ -289,7 +292,12 @@ else
     FAILURES=$((FAILURES + 1))
   else
     echo "Killing $PKG (PID $PID) with kill -9..."
-    adb_s shell run-as "$PKG" kill -9 "$PID" 2>/dev/null || adb_s shell kill -9 "$PID"
+    if ! adb_s shell run-as "$PKG" kill -9 "$PID" 2>/dev/null && ! adb_s shell kill -9 "$PID" 2>/dev/null; then
+      # Some OEM builds (MIUI) hide the app's process from run-as and refuse a shell kill.
+      # A shell-induced crash ends the process the same abrupt way and takes the same resume path.
+      echo "kill -9 refused on this device; crashing the process with am crash instead"
+      adb_s shell am crash "$PKG" >/dev/null
+    fi
     sleep 1
     echo "Relaunching $PKG..."
     adb_s shell am start -W -n "$ACTIVITY" >/dev/null
