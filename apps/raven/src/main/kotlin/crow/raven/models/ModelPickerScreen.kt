@@ -9,10 +9,11 @@ import crow.raven.chrome.StatusBarGlass
 import crow.raven.data.ChatModelOption
 import crow.runtime.Once
 import crow.runtime.Ui
-import crow.signals.Signal
+import crow.signals.Read
 import crow.signals.getValue
 import crow.signals.provideDelegate
 import crow.signals.signal
+import crow.signals.untrack
 import crow.symbols.Symbols
 import crow.symbols.rounded.ArrowBack
 import crow.symbols.rounded.Check
@@ -37,13 +38,16 @@ import java.util.Locale
 /**
  * Every OpenRouter model Chat can use, searchable by name or id, with the suggested ones first.
  * Opens with the stored list at once and refreshes it in the background when it's a day old.
- * Picking a model makes it the one every new reply uses.
+ * [onPick] gets the chosen id; [selected] is checked. With [appDefault] (the id Settings picked),
+ * the first row is "Same as Settings", picked as `""`: a raven that follows Settings' model.
  */
 @Ui
 internal fun ModelPickerScreen(
     @Once catalog: ModelCatalog,
-    @Once selected: Signal<String>,
+    @Once selected: Read<String>,
+    @Once onPick: (String) -> Unit,
     @Once onBack: () -> Unit,
+    @Once appDefault: Read<String>? = null,
 ) {
     catalog.refreshIfStale()
     val query = signal("")
@@ -57,6 +61,18 @@ internal fun ModelPickerScreen(
                     SearchField(value = query, placeholder = "Search models")
                 }
             }
+            if (appDefault != null) {
+                item(key = "default") {
+                    ListRow(
+                        title = SAME_AS_SETTINGS,
+                        // Read once: Settings' model can't change while this page is open, and
+                        // before the list first loads the id stands in for the name.
+                        subtitle = untrack { ModelPicker.name(appDefault.value, catalog.models.value) },
+                        onClick = { onPick("") },
+                        trailing = { SelectedMark(selected.value.isEmpty()) },
+                    )
+                }
+            }
             item(key = "status") { CatalogStatusLine(catalog) }
             items(
                 ModelPicker.visible(catalog.models.value, query.value),
@@ -65,20 +81,8 @@ internal fun ModelPickerScreen(
                 ListRow(
                     title = model.name,
                     subtitle = ModelPicker.details(model),
-                    onClick = {
-                        selected.value = model.id
-                        onBack()
-                    },
-                    trailing = {
-                        if (selected.value == model.id) {
-                            Icon(
-                                symbol = Symbols.Rounded.Check,
-                                size = 20.dp,
-                                tint = Lens.colors.accent,
-                                contentDescription = "Selected",
-                            )
-                        }
-                    },
+                    onClick = { onPick(model.id) },
+                    trailing = { SelectedMark(selected.value == model.id) },
                 )
             }
         }
@@ -93,6 +97,21 @@ internal fun ModelPickerScreen(
                 Modifier.align(Alignment.TopStart)
                     .statusBarsPadding()
                     .padding(horizontal = 16.dp, vertical = 10.dp),
+        )
+    }
+}
+
+/** What a raven that follows Settings' model shows instead of a model's name. */
+internal const val SAME_AS_SETTINGS: String = "Same as Settings"
+
+@Ui
+private fun SelectedMark(selected: Boolean) {
+    if (selected) {
+        Icon(
+            symbol = Symbols.Rounded.Check,
+            size = 20.dp,
+            tint = Lens.colors.accent,
+            contentDescription = "Selected",
         )
     }
 }
@@ -136,6 +155,12 @@ internal object ModelPicker {
             }
         return suggested + (matching - suggested.toSet())
     }
+
+    /** A model's display name: from the catalog, else Chat's suggested labels, else its id. */
+    fun name(id: String, models: List<OpenRouterModel>): String =
+        models.firstOrNull { it.id == id }?.name
+            ?: ChatModelOption.entries.firstOrNull { it.id == id }?.label
+            ?: id
 
     /** `anthropic · 1M context · $5 / $25 per M`, leaving out what OpenRouter didn't say. */
     fun details(model: OpenRouterModel): String = buildList {

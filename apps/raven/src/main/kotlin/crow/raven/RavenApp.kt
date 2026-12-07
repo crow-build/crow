@@ -20,11 +20,14 @@ import crow.runtime.BackStack
 import crow.runtime.CrowApp
 import crow.runtime.NavHost
 import crow.runtime.Once
+import crow.runtime.ResultRoute
 import crow.runtime.Ui
+import crow.runtime.currentEntry
 import crow.runtime.onBack
 import crow.signals.currentCoroutineScope
 import crow.signals.effect
 import crow.signals.renderEffect
+import crow.signals.signal
 import crow.ui.Box
 import crow.ui.CupertinoSlideTransition
 import crow.ui.GestureZone
@@ -60,6 +63,12 @@ public sealed interface ChatRoute {
 
     /** Every OpenRouter model, to pick the one replies use. */
     public data object Models : ChatRoute
+
+    /**
+     * The model for one raven, picked from the editor: finishes with a model id, or `""` to follow
+     * Settings' model. [current] is the raven's choice so far, in the same form.
+     */
+    public data class RavenModel(val current: String) : ChatRoute, ResultRoute<String>
 
     /** A generated image full screen (from a chat or the Media page). */
     public data class Viewer(val mediaId: String) : ChatRoute
@@ -166,14 +175,20 @@ public fun RavenRoot(
                                 onEditRaven = { id -> stack.push(ChatRoute.EditRaven(id)) },
                                 onAboutYou = { stack.push(ChatRoute.AboutYou) },
                             )
-                        is ChatRoute.EditRaven ->
+                        is ChatRoute.EditRaven -> {
+                            val existing =
+                                route.ravenId?.let { ravens.list.peek().firstOrNull { r -> r.id == it } }
+                            // "" follows Settings' model; the editor saves it as no model at all.
+                            val model = signal(existing?.model.orEmpty())
+                            val pickModel = stack.resultLauncher<String> { id -> if (id != null) model.value = id }
                             Box(Modifier.fillMaxSize().interactiveNavGesture(navTransition)) {
                                 RavenEditorScreen(
                                     ravens = ravens,
-                                    existing =
-                                        route.ravenId?.let {
-                                            ravens.list.peek().firstOrNull { r -> r.id == it }
-                                        },
+                                    existing = existing,
+                                    models = graph.models,
+                                    appModel = settings.modelId,
+                                    model = model,
+                                    onPickModel = { pickModel.launch(ChatRoute.RavenModel(model.peek())) },
                                     onBack = { stack.pop() },
                                     onCreated = { raven ->
                                         stack.pop()
@@ -186,6 +201,7 @@ public fun RavenRoot(
                                     },
                                 )
                             }
+                        }
                         ChatRoute.AboutYou ->
                             Box(Modifier.fillMaxSize().interactiveNavGesture(navTransition)) {
                                 AboutYouScreen(ravens = ravens, onBack = { stack.pop() })
@@ -205,7 +221,22 @@ public fun RavenRoot(
                                 ModelPickerScreen(
                                     catalog = graph.models,
                                     selected = settings.modelId,
+                                    onPick = { id ->
+                                        settings.modelId.value = id
+                                        stack.pop()
+                                    },
                                     onBack = { stack.pop() },
+                                )
+                            }
+                        is ChatRoute.RavenModel ->
+                            Box(Modifier.fillMaxSize().interactiveNavGesture(navTransition)) {
+                                val entry = currentEntry()
+                                ModelPickerScreen(
+                                    catalog = graph.models,
+                                    selected = signal(route.current),
+                                    onPick = { id -> entry.finish(id) },
+                                    onBack = { stack.pop() },
+                                    appDefault = settings.modelId,
                                 )
                             }
                         is ChatRoute.Viewer ->

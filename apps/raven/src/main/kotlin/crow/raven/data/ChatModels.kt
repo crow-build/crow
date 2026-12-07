@@ -191,6 +191,11 @@ public data class ChatMessage(
     public val imagePrompt: String? = null,
     /** What a raven did while replying (read a note, saved one), in order. */
     public val steps: List<ReplyStep> = emptyList(),
+    /**
+     * The person started fresh right after this message: the raven no longer sees it or anything
+     * before it (`RAVEN-R5C.md` §3.2). The conversation draws a divider below it.
+     */
+    public val freshAfter: Boolean = false,
 )
 
 /** One thing a raven did while replying, shown above its answer. */

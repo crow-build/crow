@@ -21,13 +21,12 @@ import crow.raven.data.BackendMode
 import crow.raven.data.ChatAccent
 import crow.raven.data.ChatEffort
 import crow.raven.data.ChatKeys
-import crow.raven.data.ChatModelOption
 import crow.raven.data.ChatSettings
 import crow.raven.data.GlassLook
 import crow.raven.data.ImageModelOption
 import crow.raven.data.ThemeMode
 import crow.raven.models.ModelCatalog
-import crow.raven.models.OpenRouterModel
+import crow.raven.models.ModelPicker
 import crow.runtime.Once
 import crow.runtime.PasswordTransformation
 import crow.runtime.TextState
@@ -123,7 +122,7 @@ internal fun SettingsScreen(
                 ) {
                     Column(Modifier.weight(1f)) {
                         Text(
-                            modelName(settings.modelId.value, models.models.value),
+                            ModelPicker.name(settings.modelId.value, models.models.value),
                             style = Lens.typography.body,
                         )
                         Text(
@@ -274,11 +273,6 @@ internal fun SettingsScreen(
 }
 
 /** [id]'s name: from OpenRouter's list, else a suggested model's label, else the id itself. */
-private fun modelName(id: String, models: List<OpenRouterModel>): String =
-    models.firstOrNull { it.id == id }?.name
-        ?: ChatModelOption.entries.firstOrNull { it.id == id }?.label
-        ?: id
-
 /**
  * One theme-color choice: a filled circle, ringed when selected; the wallpaper one carries a glyph.
  */
