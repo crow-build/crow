@@ -445,9 +445,18 @@ public class RavenReplies(
         notifyAttached(bubble.message)
     }
 
+    /**
+     * [ravenId]'s bubble when it shows [runId]. A bubble binds to its run at [onRunStarted]; one
+     * opened after a Stop isn't bound yet while the stopped run winds down, and that run's last
+     * text, steps and settle must not land in it.
+     */
+    private fun bubbleForRun(ravenId: String, runId: String?): RunBubble? {
+        val bubble = bubbles[ravenId] ?: return null
+        return bubble.takeIf { it.runId != null && it.runId == runId }
+    }
+
     private fun onStream(ravenId: String, event: AgentHostEvent.Stream) {
-        val bubble = bubbles[ravenId] ?: return
-        if (event.runId != null && bubble.runId != null && event.runId != bubble.runId) return
+        val bubble = bubbleForRun(ravenId, event.runId) ?: return
         val reply = bubble.message
         when (val streamEvent = event.event) {
             is ModelStreamEvent.ReasoningDelta -> {
@@ -475,7 +484,13 @@ public class RavenReplies(
     }
 
     private fun onLogged(ravenId: String, event: AgentEvent) {
-        val bubble = bubbles[ravenId] ?: return
+        val runId =
+            when (event) {
+                is AgentEvent.ToolCallRequested -> event.runId
+                is AgentEvent.ToolResult -> event.runId
+                else -> return
+            }
+        val bubble = bubbleForRun(ravenId, runId) ?: return
         val reply = bubble.message
         when (event) {
             is AgentEvent.ToolCallRequested -> {
@@ -511,11 +526,7 @@ public class RavenReplies(
     private fun onRunSettled(ravenId: String, result: AgentRunResult) {
         val conversationId = Ravens.conversationId(ravenId)
         val activeBubble = bubbles[ravenId]
-        val matchingActive =
-            activeBubble != null &&
-                (activeBubble.runId == null ||
-                    result.runId.isEmpty() ||
-                    activeBubble.runId == result.runId)
+        val matchingActive = activeBubble != null && activeBubble.runId == result.runId
 
         val bubble: RunBubble =
             if (matchingActive) {
