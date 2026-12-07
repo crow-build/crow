@@ -6,6 +6,7 @@ import crow.agent.TimerStatus
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
+import java.time.format.FormatStyle
 import java.util.Locale
 
 /**
@@ -30,7 +31,8 @@ internal object TimerFormatting {
     ): String {
         val next = Instant.ofEpochMilli(nextAtMillis).atZone(zone)
         val now = Instant.ofEpochMilli(nowMillis).atZone(zone)
-        val time = DateTimeFormatter.ofPattern("HH:mm", locale).format(next)
+        // The locale's own clock (12- or 24-hour), as the rest of the phone shows it.
+        val time = DateTimeFormatter.ofLocalizedTime(FormatStyle.SHORT).withLocale(locale).format(next)
         val nextDate = next.toLocalDate()
         val today = now.toLocalDate()
         return when {

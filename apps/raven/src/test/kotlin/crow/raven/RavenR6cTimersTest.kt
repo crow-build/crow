@@ -616,17 +616,22 @@ class RavenR6cTimersTest {
         val laterYear = ZonedDateTime.of(2026, 12, 20, 8, 0, 0, 0, zone).toInstant().toEpochMilli()
         val nextYear = ZonedDateTime.of(2027, 1, 3, 7, 15, 0, 0, zone).toInstant().toEpochMilli()
 
-        assertEquals("Today, 14:30", TimerFormatting.formatNextTime(sameDay, now, zone, Locale.US))
-        assertEquals("Tomorrow, 09:05", TimerFormatting.formatNextTime(nextDay, now, zone, Locale.US))
-        assertEquals("Dec 20, 08:00", TimerFormatting.formatNextTime(laterYear, now, zone, Locale.US))
-        assertEquals("Jan 3, 2027, 07:15", TimerFormatting.formatNextTime(nextYear, now, zone, Locale.US))
+        assertEquals("Today, 14:30", TimerFormatting.formatNextTime(sameDay, now, zone, Locale.UK))
+        assertEquals("Tomorrow, 09:05", TimerFormatting.formatNextTime(nextDay, now, zone, Locale.UK))
+        assertEquals("Dec 20, 08:00", TimerFormatting.formatNextTime(laterYear, now, zone, Locale.UK))
+        assertEquals("Jan 3, 2027, 07:15", TimerFormatting.formatNextTime(nextYear, now, zone, Locale.UK))
+        // A 12-hour locale gets its own clock (CLDR puts a narrow no-break space before PM).
+        assertEquals(
+            "Today, 2:30 PM",
+            TimerFormatting.formatNextTime(sameDay, now, zone, Locale.US).replace('\u202f', ' '),
+        )
 
         // Different local zone formats the same instant in that zone.
         val tokyo = ZoneId.of("Asia/Tokyo")
         val instant = Instant.parse("2026-12-07T00:00:00Z").toEpochMilli()
         assertEquals(
             "Today, 09:00",
-            TimerFormatting.formatNextTime(instant, instant, tokyo, Locale.US),
+            TimerFormatting.formatNextTime(instant, instant, tokyo, Locale.UK),
         )
 
         assertEquals("One-time", TimerFormatting.formatSchedule(TimerSchedule.OneShot(sameDay)))

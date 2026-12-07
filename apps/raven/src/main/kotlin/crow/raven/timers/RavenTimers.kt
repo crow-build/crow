@@ -8,9 +8,6 @@ import crow.agent.android.AgentHost
 import crow.agent.android.AndroidTimerScheduler
 import crow.runtime.ProcessHost
 import crow.signals.Read
-import crow.system.SpecialAccess
-import crow.system.alarms
-import crow.system.permissions
 import kotlin.coroutines.CoroutineContext
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -62,22 +59,13 @@ public class RavenTimers(
     }
 
     /**
-     * Synchronously cancels every timer for [ravenId] on the current I/O thread before the raven's
-     * directory is deleted so `timers.json` is read and OS alarms/work are cancelled before the
-     * files disappear (`RAVEN-R6.md` §§1, 4).
+     * Cancels every timer for [ravenId] on the calling (I/O) thread, while `timers.json` still
+     * exists, right before the raven's folder is deleted (`RAVEN-R6.md` §§1, 4). The scheduler hears
+     * the store's `ClearedAgent` change and cancels the OS alarms and jobs by id, which needs no files.
      */
     public fun cancelAllBeforeDelete(ravenId: String) {
         store.cancelAll(ravenId)
-        scheduler.cancelAll(ravenId)
     }
-
-    /** Reactive `true` when the OS currently allows scheduling exact alarms. */
-    public val exactAlarmsAllowed: Read<Boolean>
-        get() = process.alarms.exactAllowed
-
-    /** Opens the system settings screen for exact-alarm access. */
-    public fun openExactAlarmsSettings(): Boolean =
-        process.permissions.openSettings(SpecialAccess.ExactAlarms)
 
     /** Releases scheduler listeners, thermal observers, and background dispatchers. */
     override fun close() {
