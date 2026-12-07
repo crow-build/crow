@@ -26,9 +26,12 @@ public enum class Provenance {
  *     or an untrusted `memory/INDEX.md` (`"file:memory/INDEX.md"`).
  *   - `"file:USER.md"` — an untrusted shared `USER.md`.
  *   - `"timer:<label>"` — a timer created while tainted (`InboxEvent.TimerFired` or `list_timers`).
- * - Reserved for R8/R9 (documented here; nothing in R7 produces them):
- *   - `"notification:<pkg>"` — an Android notification from package `<pkg>`.
- *   - `"screen:<pkg>"` — captured screen text from package `<pkg>`.
+ * - Active in R8:
+ *   - `"notification:<pkg>"` — an Android notification from package `<pkg>` ([notification]).
+ *   - `"screen:<pkg>"` — captured screen text from package `<pkg>` ([screen]).
+ *   - `"contacts"` — contact search output ([CONTACTS]).
+ *   - `"calendar"` — calendar event output ([CALENDAR]).
+ * - Reserved for later slices:
  *   - `"web:<host>"` — web page or search content fetched from `<host>`.
  *   - `"raven:<senderId>"` — a cross-raven message from another raven `<senderId>`.
  *
@@ -77,6 +80,12 @@ public object TaintSources {
     /** Canonical label for an untrusted workspace `memory/INDEX.md`. */
     public const val FILE_MEMORY_INDEX: String = "${PREFIX_FILE}memory/INDEX.md"
 
+    /** Canonical label for untrusted Android contacts search results (`RAVEN-R8.md` §6.1). */
+    public const val CONTACTS: String = "contacts"
+
+    /** Canonical label for untrusted Android calendar event results (`RAVEN-R8.md` §6.1). */
+    public const val CALENDAR: String = "calendar"
+
     private val CONTROL_CHARS = Regex("[\\p{Cntrl}]+")
 
     /** Builds a normalized `"file:<relPath>"` label for an untrusted workspace file or `USER.md`. */
@@ -98,6 +107,28 @@ public object TaintSources {
             normalized
         } else {
             "${PREFIX_TIMER}unknown"
+        }
+    }
+
+    /** Builds a normalized `"notification:<packageName>"` label for an untrusted notification (`RAVEN-R8.md` §3.4). */
+    public fun notification(packageName: String, secretValues: Collection<String> = emptyList()): String {
+        val clean = packageName.trim()
+        val normalized = normalize("$PREFIX_NOTIFICATION$clean", secretValues)
+        return if (normalized != null && normalized.length > PREFIX_NOTIFICATION.length) {
+            normalized
+        } else {
+            "${PREFIX_NOTIFICATION}unknown"
+        }
+    }
+
+    /** Builds a normalized `"screen:<packageName>"` label for untrusted screen text (`RAVEN-R8.md` §4.3). */
+    public fun screen(packageName: String, secretValues: Collection<String> = emptyList()): String {
+        val clean = packageName.trim()
+        val normalized = normalize("$PREFIX_SCREEN$clean", secretValues)
+        return if (normalized != null && normalized.length > PREFIX_SCREEN.length) {
+            normalized
+        } else {
+            "${PREFIX_SCREEN}unknown"
         }
     }
 
@@ -164,6 +195,11 @@ public data class PrivacyReceipt(
     val turnIndex: Int = 0,
     /** Exact UTF-8 byte length of [requestPayloadRedacted]. */
     val payloadBytes: Int = requestPayloadRedacted.toByteArray(Charsets.UTF_8).size,
+    /**
+     * Aggregated counts of sensitive tokens redacted by [SensitiveContentFilter] from inputs
+     * included in this outbound request (`RAVEN-R8.md` §2.1). Never holds matched plaintext.
+     */
+    val hiddenItems: List<HiddenItem> = emptyList(),
 )
 
 /**

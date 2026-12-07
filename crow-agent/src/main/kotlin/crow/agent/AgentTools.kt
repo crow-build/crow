@@ -127,6 +127,12 @@ public data class ToolExecutionResult(
      * contents or secrets.
      */
     val source: String? = null,
+    /**
+     * Counts of sensitive tokens redacted by [SensitiveContentFilter] from [output] (either at an
+     * upstream capture boundary or by [AgentToolRegistry] when [provenance] is
+     * [Provenance.Untrusted], `RAVEN-R8.md` §2.1). Never contains matched plaintext.
+     */
+    val hiddenItems: List<HiddenItem> = emptyList(),
 )
 
 /**
@@ -307,10 +313,12 @@ public class AgentToolRegistry(initial: Collection<AgentTool<*>> = emptyList()) 
         tool: AgentTool<A>,
         args: A,
         context: ToolCallContext,
+        filterMode: SensitiveFilterMode = SensitiveFilterMode.ExternalOnly,
     ): ToolExecutionResult =
         runGuarded(
             toolName = tool.name,
             context = context,
+            filterMode = filterMode,
             failureLabel = "failed",
             defaultError = "Tool execution failed",
         ) {
@@ -325,10 +333,12 @@ public class AgentToolRegistry(initial: Collection<AgentTool<*>> = emptyList()) 
         tool: AgentTool<A>,
         args: A,
         context: ToolCallContext,
+        filterMode: SensitiveFilterMode = SensitiveFilterMode.ExternalOnly,
     ): ToolExecutionResult? =
         runGuarded(
             toolName = tool.name,
             context = context,
+            filterMode = filterMode,
             failureLabel = "recovery failed",
             defaultError = "Tool recovery failed",
         ) {
@@ -338,6 +348,7 @@ public class AgentToolRegistry(initial: Collection<AgentTool<*>> = emptyList()) 
     private suspend fun runGuarded(
         toolName: String,
         context: ToolCallContext,
+        filterMode: SensitiveFilterMode,
         failureLabel: String,
         defaultError: String,
         block: suspend () -> ToolExecutionResult?,
@@ -349,7 +360,27 @@ public class AgentToolRegistry(initial: Collection<AgentTool<*>> = emptyList()) 
                         result.output,
                         context.vault.knownSecretValues(),
                     )
-                result.copy(output = scrubbed)
+                if (result.provenance == Provenance.Untrusted) {
+                    val filtered =
+                        SensitiveContentFilter.filter(
+                            text = scrubbed,
+                            source = result.source,
+                            mode = filterMode,
+                        )
+                    val mergedHidden =
+                        if (result.hiddenItems.isEmpty()) {
+                            filtered.hiddenItems
+                        } else if (filtered.hiddenItems.isEmpty()) {
+                            result.hiddenItems
+                        } else {
+                            SensitiveContentFilter.mergeHiddenItems(
+                                result.hiddenItems + filtered.hiddenItems
+                            )
+                        }
+                    result.copy(output = filtered.text, hiddenItems = mergedHidden)
+                } else {
+                    result.copy(output = scrubbed)
+                }
             }
         } catch (ce: kotlinx.coroutines.CancellationException) {
             throw ce
@@ -361,13 +392,21 @@ public class AgentToolRegistry(initial: Collection<AgentTool<*>> = emptyList()) 
                     e.message ?: e::class.simpleName ?: defaultError,
                     context.vault.knownSecretValues(),
                 )
+            // Only the tool's own argument errors are known to quote nothing from
+            // outside; any other message might (an HTTP body, a parser's excerpt).
+            val provenance =
+                if (e is ToolArgumentException) Provenance.Trusted else Provenance.Untrusted
+            val filtered =
+                if (provenance == Provenance.Untrusted) {
+                    SensitiveContentFilter.filter(text = safeMsg, source = null, mode = filterMode)
+                } else {
+                    SensitiveFilterResult(text = safeMsg)
+                }
             ToolExecutionResult(
-                output = "Tool '$toolName' $failureLabel: $safeMsg",
+                output = "Tool '$toolName' $failureLabel: ${filtered.text}",
                 isError = true,
-                // Only the tool's own argument errors are known to quote nothing from
-                // outside; any other message might (an HTTP body, a parser's excerpt).
-                provenance =
-                    if (e is ToolArgumentException) Provenance.Trusted else Provenance.Untrusted,
+                provenance = provenance,
+                hiddenItems = filtered.hiddenItems,
             )
         }
 
@@ -379,9 +418,10 @@ public class AgentToolRegistry(initial: Collection<AgentTool<*>> = emptyList()) 
         tool: AgentTool<A>,
         argumentsJson: String,
         context: ToolCallContext,
+        filterMode: SensitiveFilterMode = SensitiveFilterMode.ExternalOnly,
     ): ToolExecutionResult =
         when (val parsed = parseArguments(tool, argumentsJson)) {
             is ParseResult.Failure -> invalidArgumentsResult(tool.name, parsed)
-            is ParseResult.Success -> executeParsed(tool, parsed.value, context)
+            is ParseResult.Success -> executeParsed(tool, parsed.value, context, filterMode)
         }
 }

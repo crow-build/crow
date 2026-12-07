@@ -34,6 +34,11 @@ public sealed interface AgentEvent {
          * contents or secrets.
          */
         val source: String? = null,
+        /**
+         * Sensitive tokens hidden by [SensitiveContentFilter] when this event was absorbed from an
+         * untrusted external source (`RAVEN-R8.md` §2.1). Always empty for person-typed messages.
+         */
+        val hiddenItems: List<HiddenItem> = emptyList(),
     ) : AgentEvent
 
     /** Completed assistant response from a model call. */
@@ -146,6 +151,11 @@ public sealed interface AgentEvent {
          * `"web:example.com"`) for provenance attribution (`RAVEN-R7.md` §4).
          */
         val source: String? = null,
+        /**
+         * Sensitive tokens hidden by [SensitiveContentFilter] from an untrusted tool result
+         * (`RAVEN-R8.md` §2.1).
+         */
+        val hiddenItems: List<HiddenItem> = emptyList(),
     ) : AgentEvent
 
     /** Privacy receipt recording exact redacted outbound model request data. */
@@ -227,6 +237,11 @@ public sealed interface AgentEvent {
          * provenance attribution (`RAVEN-R7.md` §4).
          */
         val source: String? = null,
+        /**
+         * Sensitive tokens hidden by [SensitiveContentFilter] from a tainted timer payload
+         * (`RAVEN-R8.md` §2.1).
+         */
+        val hiddenItems: List<HiddenItem> = emptyList(),
     ) : AgentEvent
 }
 
@@ -459,6 +474,20 @@ internal object AgentJsonCodec {
             argumentsJson = o.reqString("argumentsJson"),
         )
 
+    fun encodeHiddenItems(items: List<HiddenItem>): JsonValue.Arr =
+        arr(items.map { obj("kind" to str(it.kind.name), "count" to num(it.count.toLong())) })
+
+    fun decodeHiddenItems(o: JsonValue.Obj, key: String = "hiddenItems"): List<HiddenItem> =
+        o.optArray(key)
+            .orEmpty()
+            .mapNotNull { elem ->
+                val itemObj = elem as? JsonValue.Obj ?: return@mapNotNull null
+                val kindName = itemObj.optString("kind") ?: return@mapNotNull null
+                val kind = HiddenItemKind.entries.firstOrNull { it.name == kindName } ?: return@mapNotNull null
+                val count = itemObj.optLong("count")?.toInt() ?: return@mapNotNull null
+                if (count > 0) HiddenItem(kind, count) else null
+            }
+
     fun encodeReceipt(r: PrivacyReceipt): JsonValue.Obj =
         obj(
             "runId" to str(r.runId),
@@ -470,6 +499,7 @@ internal object AgentJsonCodec {
             "timestampMillis" to num(r.timestampMillis),
             "turnIndex" to num(r.turnIndex.toLong()),
             "payloadBytes" to num(r.payloadBytes.toLong()),
+            "hiddenItems" to encodeHiddenItems(r.hiddenItems),
         )
 
     fun decodeReceipt(o: JsonValue.Obj): PrivacyReceipt {
@@ -489,6 +519,7 @@ internal object AgentJsonCodec {
             turnIndex = o.optLong("turnIndex")?.toInt() ?: 0,
             payloadBytes =
                 o.optLong("payloadBytes")?.toInt() ?: payload.toByteArray(Charsets.UTF_8).size,
+            hiddenItems = decodeHiddenItems(o),
         )
     }
 
@@ -502,6 +533,7 @@ internal object AgentJsonCodec {
                         "text" to str(event.text),
                         "provenance" to str(event.provenance.name),
                         "source" to strOrNull(event.source),
+                        "hiddenItems" to encodeHiddenItems(event.hiddenItems),
                         "ts" to num(event.timestampMillis),
                     )
                 is AgentEvent.AssistantMessage ->
@@ -578,6 +610,7 @@ internal object AgentJsonCodec {
                         "isError" to bool(event.isError),
                         "provenance" to str(event.provenance.name),
                         "source" to strOrNull(event.source),
+                        "hiddenItems" to encodeHiddenItems(event.hiddenItems),
                         "ts" to num(event.timestampMillis),
                     )
                 is AgentEvent.PrivacyReceiptRecorded ->
@@ -640,6 +673,7 @@ internal object AgentJsonCodec {
                         "text" to str(event.text),
                         "provenance" to str(event.provenance.name),
                         "source" to strOrNull(event.source),
+                        "hiddenItems" to encodeHiddenItems(event.hiddenItems),
                         "ts" to num(event.timestampMillis),
                     )
             }
@@ -657,6 +691,7 @@ internal object AgentJsonCodec {
                     provenance = Provenance.valueOf(o.reqString("provenance")),
                     timestampMillis = ts,
                     source = o.optString("source"),
+                    hiddenItems = decodeHiddenItems(o),
                 )
             "assistant_message" ->
                 AgentEvent.AssistantMessage(
@@ -746,6 +781,7 @@ internal object AgentJsonCodec {
                     provenance = Provenance.valueOf(o.reqString("provenance")),
                     timestampMillis = ts,
                     source = o.optString("source"),
+                    hiddenItems = decodeHiddenItems(o),
                 )
             "privacy_receipt" ->
                 AgentEvent.PrivacyReceiptRecorded(
@@ -804,6 +840,7 @@ internal object AgentJsonCodec {
                     provenance = Provenance.valueOf(o.reqString("provenance")),
                     timestampMillis = ts,
                     source = o.optString("source"),
+                    hiddenItems = decodeHiddenItems(o),
                 )
             else -> throw IllegalStateException("Unknown AgentEvent type: '$type'")
         }
