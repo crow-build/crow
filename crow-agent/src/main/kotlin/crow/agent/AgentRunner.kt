@@ -1497,6 +1497,29 @@ public class AgentRunner(
             val callKey = state.turnCallKey(call.callId)
             if (callKey in state.completedToolCallIds) continue
 
+            val resolution = state.resolvedApprovals[callKey]
+            // A recorded denial always counts: a denied call is never run, even if the tool is no
+            // longer registered after a crash/restart or policy changed.
+            if (resolution != null && !resolution.approved) {
+                val safeNote =
+                    resolution.note
+                        ?.takeIf { it.isNotBlank() }
+                        ?.let { ": ${VaultPlaceholders.redactSecrets(it, secretValues)}" }
+                        .orEmpty()
+                eventLog.append(
+                    AgentEvent.ToolResult(
+                        runId = runId,
+                        callId = call.callId,
+                        toolName = call.toolName,
+                        output = "The person denied approval for '${call.toolName}'$safeNote.",
+                        isError = true,
+                        provenance = Provenance.Trusted,
+                        timestampMillis = clock.nowMillis(),
+                    )
+                )
+                continue
+            }
+
             val tool = tools.find(call.toolName)
             if (tool == null) {
                 eventLog.append(
@@ -1531,7 +1554,6 @@ public class AgentRunner(
             val callCaps = resolveCallCapabilities(tool, call.argumentsJson)
             val safety = resolveCallSafety(tool, call.argumentsJson)
             val liveScopeStore = scopeStore
-            val resolution = state.resolvedApprovals[callKey]
 
             // Precedence 1 (RAVEN-R7.md §4): Capability Denied — immediate trusted error; never
             // asks, never executes, and overrides any in-run ForThisTask grant or prior approval.
@@ -1575,27 +1597,6 @@ public class AgentRunner(
                         callId = call.callId,
                         toolName = tool.name,
                         output = "Tool '${tool.name}' cannot use vault items.",
-                        isError = true,
-                        provenance = Provenance.Trusted,
-                        timestampMillis = clock.nowMillis(),
-                    )
-                )
-                continue
-            }
-
-            // A recorded denial always counts: a denied call is never run, even if policy changed.
-            if (resolution != null && !resolution.approved) {
-                val safeNote =
-                    resolution.note
-                        ?.takeIf { it.isNotBlank() }
-                        ?.let { ": ${VaultPlaceholders.redactSecrets(it, secretValues)}" }
-                        .orEmpty()
-                eventLog.append(
-                    AgentEvent.ToolResult(
-                        runId = runId,
-                        callId = call.callId,
-                        toolName = tool.name,
-                        output = "The person denied approval for '${tool.name}'$safeNote.",
                         isError = true,
                         provenance = Provenance.Trusted,
                         timestampMillis = clock.nowMillis(),

@@ -117,9 +117,47 @@ class AgentOutboxTest {
         assertTrue(outbox.shown.isEmpty())
     }
 
+    @Test
+    fun proactiveApprovalSkipsPacingGapWhileMessagesWaitAndSpendsNoBudget() {
+        val outbox = AgentOutbox(tempFile()) { OutboxPolicy(level = NotificationLevel.Quiet) }
+        outbox.enqueue(msg("msg:1"))
+        assertEquals(1, outbox.evaluate(at(0)).posts.size)
+
+        // Inside the 5-minute pacing gap: proactive approval posts at once, proactive message waits.
+        outbox.enqueue(msg("msg:2"))
+        outbox.enqueue(approval("apr:1"))
+        val post = outbox.evaluate(at(1 * minute)).posts.single()
+        assertEquals(listOf("apr:1"), post.newApprovals.map { it.key })
+        assertTrue(post.messages.isEmpty(), "proactive message still obeys pacing gap")
+
+        // Approval did not spend the daily budget (Quiet = 2; msg:1 spent 1, so msg:2 still fits
+        // once the pacing gap from the 1-minute alert ends at 6 minutes).
+        assertEquals(6 * minute, outbox.nextCheckAt(at(1 * minute)))
+        assertTrue(outbox.evaluate(at(5 * minute)).isEmpty)
+        val later = outbox.evaluate(at(6 * minute)).posts.single()
+        assertEquals(listOf("msg:1", "msg:2"), later.messages.map { it.key })
+    }
+
+    @Test
+    fun proactiveApprovalObeysQuietHoursAndNextCheckAtSkipsPacingGapForApproval() {
+        val quiet = QuietHours(22 * 60, 7 * 60)
+        val outbox = AgentOutbox(tempFile()) { OutboxPolicy(quietHours = quiet) }
+        // Direct reply sets lastAlert at 06:58 (2 minutes before quiet hours end).
+        outbox.enqueue(msg("msg:direct", proactive = false))
+        assertEquals(1, outbox.evaluate(at(0, minuteOfDay = 6 * 60 + 58)).posts.size)
+
+        // Proactive approval at 06:59 is held by quiet hours, NOT by the 5-minute pacing gap.
+        outbox.enqueue(approval("apr:1"))
+        val t0659 = 1 * minute
+        assertTrue(outbox.evaluate(at(t0659, minuteOfDay = 6 * 60 + 59)).isEmpty)
+        assertEquals(2 * minute, outbox.nextCheckAt(at(t0659, minuteOfDay = 6 * 60 + 59)))
+        val post = outbox.evaluate(at(2 * minute, minuteOfDay = 7 * 60)).posts.single()
+        assertEquals(listOf("apr:1"), post.newApprovals.map { it.key })
+    }
+
     /**
      * Random agents, policies, items, screens, Do Not Disturb and restarts. After every step: no
-     * agent beats its budget in any day or the pacing gap between proactive alerts; nothing
+     * agent beats its budget in any day or the pacing gap between proactive message alerts; nothing
      * proactive alerts in Do Not Disturb, quiet hours or on screen; no key is delivered twice; a
      * restart loses nothing. At the end, with the phone free, everything except muted messages goes
      * out.
@@ -156,10 +194,10 @@ class AgentOutboxTest {
                     if (!direct) {
                         assertFalse(c.doNotDisturb, "seed $seed: proactive in DND")
                         assertTrue(policy.quietHours?.contains(c.minuteOfDay) != true, "seed $seed: quiet hours")
-                        lastAny[post.agentId]?.let {
-                            assertTrue(c.nowMillis - it >= policy.minIntervalMillis, "seed $seed: pacing")
-                        }
                         if (fresh.any { it.kind == OutboxKind.Message }) {
+                            lastAny[post.agentId]?.let {
+                                assertTrue(c.nowMillis - it >= policy.minIntervalMillis, "seed $seed: pacing")
+                            }
                             val times = budgeted.getOrPut(post.agentId) { ArrayList() }
                             times += c.nowMillis
                             val inDay = times.count { c.nowMillis - it < day }

@@ -27,7 +27,8 @@ public enum class OutboxKind {
  * @property createdAtMillis When the agent produced it.
  * @property proactive `false` for a direct answer to something the person just asked (it goes out
  *   at once and spends no budget); `true` for anything the agent starts on its own (a timer, a
- *   background run), which waits for the budget, the pacing gap, Do Not Disturb and quiet hours.
+ *   background run), which waits for Do Not Disturb and quiet hours, and for messages also the
+ *   daily budget and pacing gap.
  * @property requiresBiometrics `true` when this [OutboxKind.Approval] needs biometric or
  *   screen-lock confirmation inside the app (`RAVEN-R7.md` §5).
  */
@@ -164,11 +165,12 @@ public data class OutboxPlan(
  * the person to see, and which of it may notify now.
  *
  * Direct replies go out at once. Proactive items wait while the phone is in Do Not Disturb or quiet
- * hours, keep [OutboxPolicy.minIntervalMillis] between two alerts from one agent (a burst becomes
- * one notification), and messages spend the agent's daily budget ([NotificationLevel]); approvals
- * never spend it, because an agent that's out of budget would otherwise wait for an answer nobody
- * was asked. Items for the agent on screen count as seen. Everything is kept in [file] (written
- * atomically after every change), so a kill loses nothing and never sends a key twice.
+ * hours; proactive messages also keep [OutboxPolicy.minIntervalMillis] between two alerts from one
+ * agent (a burst becomes one notification) and spend the agent's daily budget ([NotificationLevel]).
+ * Approvals skip the pacing gap and never spend the daily budget, because an agent waiting on an
+ * approval cannot make progress until the person is asked. Items for the agent on screen count as
+ * seen. Everything is kept in [file] (written atomically after every change), so a kill loses
+ * nothing and never sends a key twice.
  *
  * Pure and clock-free: callers pass [OutboxConditions]. Safe to call from any thread.
  *
@@ -261,17 +263,18 @@ public class AgentOutbox(
                 val mine = pending.filter { it.agentId == agentId }
                 val policy = policyFor(agentId)
                 val direct = mine.any { !it.proactive }
-                val held =
+                val quietOrDnd =
                     conditions.doNotDisturb ||
-                        policy.quietHours?.contains(conditions.minuteOfDay) == true ||
-                        now - (lastAlert[agentId] ?: Long.MIN_VALUE / 2) < policy.minIntervalMillis
-                if (!direct && held) continue
+                        policy.quietHours?.contains(conditions.minuteOfDay) == true
+                if (!direct && quietOrDnd) continue
+                val inPacingGap =
+                    now - (lastAlert[agentId] ?: Long.MIN_VALUE / 2) < policy.minIntervalMillis
                 val spent = alerts[agentId].orEmpty()
                 val budgetLeft = spent.size < policy.level.dailyAlerts
                 val going =
                     when {
                         direct -> mine
-                        budgetLeft -> mine
+                        !inPacingGap && budgetLeft -> mine
                         else -> mine.filter { it.kind == OutboxKind.Approval }
                     }
                 if (going.isEmpty()) continue
@@ -325,7 +328,9 @@ public class AgentOutbox(
                     val spent = state.alerts[agentId].orEmpty().filter { now - it < DAY_MILLIS }
                     if (onlyMessages && policy.level.dailyAlerts == 0) return@mapNotNull null
                     var at = now
-                    state.lastAlert[agentId]?.let { at = maxOf(at, it + policy.minIntervalMillis) }
+                    if (onlyMessages) {
+                        state.lastAlert[agentId]?.let { at = maxOf(at, it + policy.minIntervalMillis) }
+                    }
                     if (onlyMessages && spent.size >= policy.level.dailyAlerts) {
                         // The oldest alert that has to age out for a slot to free.
                         val sorted = spent.sorted()
