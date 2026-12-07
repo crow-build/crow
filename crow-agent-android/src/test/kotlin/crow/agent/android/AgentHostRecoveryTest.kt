@@ -5,6 +5,7 @@ import crow.agent.AgentEvent
 import crow.agent.AgentIdentity
 import crow.agent.AgentProfile
 import crow.agent.AgentReplay
+import crow.agent.AgentRunResult
 import crow.agent.AgentRunStatus
 import crow.agent.AgentTool
 import crow.agent.AgentToolRegistry
@@ -513,12 +514,22 @@ class AgentHostRecoveryTest {
                         clock = TestAgentClock(initialMillis = 20_000L),
                     )
                     .use { host ->
+                        val settled = ConcurrentLinkedQueue<AgentRunResult>()
+                        host.onRunEvent { agentId, ev ->
+                            if (agentId == id && ev is AgentHostEvent.RunSettled) settled += ev.result
+                        }
                         host.recoverOpenRuns()
                         awaitCondition {
                             host.observe(id).peek()?.status == AgentRunStatus.WaitingForApproval
                         }
                         drainBriefly()
                         assertEquals("apr_1", host.observe(id).peek()?.pendingApproval?.approvalId)
+                        // The app learns of the paused approval again, so it can re-offer it.
+                        assertEquals(
+                            listOf("apr_1"),
+                            settled.map { it.pendingApproval?.approvalId },
+                            "Recovered approval is re-announced once ($label)",
+                        )
                         assertEquals(0, dangerExecs.get(), "Must stay paused ($label)")
                         assertTrue(provider.recordedRequests.isEmpty(), "Must not resume ($label)")
                         assertFalse(readEvents(dir, id).any { it is AgentEvent.RunStopped })
@@ -826,6 +837,55 @@ class AgentHostRecoveryTest {
                     assertTrue(
                         host.observe(huginn).peek()?.streamingText?.contains("Daily brief") == true
                     )
+                }
+        }
+    }
+
+    @Test
+    fun aDeferredWakeKeepsItsWorkRunningUntilTheRunSettles() {
+        TestProcessHost().use { process ->
+            val fakePower = FakePower(initialThermalStatus = ThermalStatus.Severe)
+            val fakeWork = FakeWork(process)
+            process.put(PowerProcessKey, fakePower)
+            process.put(WorkProcessKey, fakeWork)
+
+            val (dir, profiles) = createDirectory()
+            val id = profiles.single().id
+            val release = CompletableDeferred<Unit>()
+            val provider =
+                FakeModelProvider { _, _ ->
+                    release.await()
+                    ModelResponse("brief")
+                }
+
+            AgentHost(
+                    process = process,
+                    directory = dir,
+                    factory = { AgentRuntimeConfig(model = "test/m", provider = provider) },
+                    scope = process.owner.coroutineScope,
+                    io = Dispatchers.IO,
+                )
+                .use { host ->
+                    host.enqueue(
+                        id,
+                        InboxEvent.TimerFired("t1", "Daily brief", "Summarize", createdAtMillis = 100L),
+                    )
+                    awaitCondition {
+                        process.work.status(AgentHost.deferWorkName(id)).peek() == WorkStatus.Scheduled
+                    }
+
+                    fakePower.setThermalStatus(ThermalStatus.Moderate)
+                    fakeWork.advanceBy(15.minutes)
+                    awaitCondition { provider.recordedRequests.isNotEmpty() }
+                    drainBriefly()
+                    // The OS only keeps the process for the run while its job is running.
+                    assertEquals(WorkStatus.Running, process.work.status(AgentHost.deferWorkName(id)).peek())
+
+                    release.complete(Unit)
+                    awaitCondition { host.observe(id).peek()?.status == AgentRunStatus.Completed }
+                    awaitCondition {
+                        process.work.status(AgentHost.deferWorkName(id)).peek() == WorkStatus.Idle
+                    }
                 }
         }
     }

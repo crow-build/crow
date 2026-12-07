@@ -25,10 +25,13 @@ import crow.system.Alarm
 import crow.system.Constraints
 import crow.system.FakeAlarms
 import crow.system.FakeForeground
+import crow.system.FakePower
 import crow.system.FakeWork
 import crow.system.ForegroundProcessKey
 import crow.system.ForegroundType
 import crow.system.Network
+import crow.system.PowerProcessKey
+import crow.system.ThermalStatus
 import crow.system.WorkProcessKey
 import crow.system.WorkSchedule
 import crow.system.WorkStatus
@@ -48,6 +51,7 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.time.Duration
+import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
@@ -319,6 +323,64 @@ class AgentHostForegroundTest {
                     awaitCondition { host.observe(id).peek()?.status == AgentRunStatus.Completed }
                     assertEquals("ran via expedited work", host.observe(id).peek()?.streamingText)
                     assertTrue(fakeFg.activeTasks.isEmpty())
+                }
+        }
+    }
+
+    @Test
+    fun expeditedWorkWaitsOutSevereHeatHoldsTheProcessForTheRunAndStopCancelsIt() {
+        TestProcessHost(initialForeground = false).use { process ->
+            val fakeFg = FakeForeground(process, initialStartAllowed = false)
+            val fakeWork = FakeWork(process)
+            val fakePower = FakePower(initialThermalStatus = ThermalStatus.None)
+            process.put(ForegroundProcessKey, fakeFg)
+            process.put(WorkProcessKey, fakeWork)
+            process.put(PowerProcessKey, fakePower)
+
+            val (dir, profiles) = createDirectory()
+            val (huginn, muninn) = profiles.map { it.id }
+            val release = CompletableDeferred<Unit>()
+            val provider =
+                FakeModelProvider { _, _ ->
+                    release.await()
+                    ModelResponse("brief")
+                }
+
+            AgentHost(
+                    process = process,
+                    directory = dir,
+                    factory = { AgentRuntimeConfig(model = "test/m", provider = provider) },
+                    scope = process.owner.coroutineScope,
+                    io = Dispatchers.IO,
+                    foreground = foregroundConfig(profiles),
+                )
+                .use { host ->
+                    val timer = InboxEvent.TimerFired("t1", "Brief", "Summarize", createdAtMillis = 1L)
+                    host.enqueue(huginn, timer)
+                    val workName = AgentHost.expeditedWorkName(huginn)
+                    awaitCondition { process.work.status(workName).peek() == WorkStatus.Scheduled }
+
+                    // Severe by the time the job runs: a background wake waits for a cooler retry.
+                    fakePower.setThermalStatus(ThermalStatus.Severe)
+                    fakeWork.advanceBy(Duration.ZERO)
+                    awaitCondition { process.work.status(workName).peek() == WorkStatus.Scheduled }
+                    assertTrue(provider.recordedRequests.isEmpty(), "No run while Severe")
+
+                    // Cooler: the retry runs, and its job stays Running until the run settles.
+                    fakePower.setThermalStatus(ThermalStatus.Moderate)
+                    fakeWork.advanceBy(30.minutes)
+                    awaitCondition { provider.recordedRequests.isNotEmpty() }
+                    assertEquals(WorkStatus.Running, process.work.status(workName).peek())
+                    release.complete(Unit)
+                    awaitCondition { host.observe(huginn).peek()?.status == AgentRunStatus.Completed }
+                    awaitCondition { process.work.status(workName).peek() == WorkStatus.Idle }
+
+                    // Stop before the job runs cancels it.
+                    host.enqueue(muninn, timer.copy(timerId = "t2"))
+                    val muninnWork = AgentHost.expeditedWorkName(muninn)
+                    awaitCondition { process.work.status(muninnWork).peek() == WorkStatus.Scheduled }
+                    host.stop(muninn)
+                    awaitCondition { process.work.status(muninnWork).peek() == WorkStatus.Idle }
                 }
         }
     }
