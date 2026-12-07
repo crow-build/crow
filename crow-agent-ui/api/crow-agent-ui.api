@@ -3,14 +3,27 @@ public final class crow/agent/ui/ApprovalActions {
 	public final fun getApproveWithDuration ()Lkotlin/jvm/functions/Function1;
 	public final fun getDeny ()Lkotlin/jvm/functions/Function0;
 	public final fun getEdit ()Lkotlin/jvm/functions/Function0;
+	public final fun getSetScreenLock ()Lkotlin/jvm/functions/Function0;
 }
 
 public final class crow/agent/ui/ApprovalCardKt {
-	public static final fun ApprovalCardBase-d9Hn9_A (Ljava/lang/String;Ljava/lang/String;Lkotlin/jvm/functions/Function0;Lkotlin/jvm/functions/Function0;Lcrow/ui/Modifier;Lcrow/agent/ui/ApprovalDecision;Lcrow/agent/Provenance;ZLkotlin/jvm/functions/Function0;Lcrow/style/Style;Lcrow/style/Interaction;FLkotlin/jvm/functions/Function7;Lkotlin/jvm/functions/Function3;Lkotlin/jvm/functions/Function3;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function6;Lcrow/agent/ApprovalKind;Ljava/util/List;Lkotlin/jvm/functions/Function1;Lcrow/signals/Prop;Lcrow/signals/Prop;Lcrow/signals/Prop;Lcrow/signals/Prop;Lcrow/signals/BooleanProp;Lcrow/signals/Prop;Lcrow/signals/Prop;Lcrow/runtime/UiScope;)V
-	public static synthetic fun ApprovalCardBase-d9Hn9_A$default (Ljava/lang/String;Ljava/lang/String;Lkotlin/jvm/functions/Function0;Lkotlin/jvm/functions/Function0;Lcrow/ui/Modifier;Lcrow/agent/ui/ApprovalDecision;Lcrow/agent/Provenance;ZLkotlin/jvm/functions/Function0;Lcrow/style/Style;Lcrow/style/Interaction;FLkotlin/jvm/functions/Function7;Lkotlin/jvm/functions/Function3;Lkotlin/jvm/functions/Function3;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function6;Lcrow/agent/ApprovalKind;Ljava/util/List;Lkotlin/jvm/functions/Function1;Lcrow/signals/Prop;Lcrow/signals/Prop;Lcrow/signals/Prop;Lcrow/signals/Prop;Lcrow/signals/BooleanProp;Lcrow/signals/Prop;Lcrow/signals/Prop;Lcrow/runtime/UiScope;ILjava/lang/Object;)V
+	public static final fun ApprovalCardBase-C8yw-BE (Ljava/lang/String;Ljava/lang/String;Lkotlin/jvm/functions/Function0;Lkotlin/jvm/functions/Function0;Lcrow/ui/Modifier;Lcrow/agent/ui/ApprovalDecision;Lcrow/agent/Provenance;ZLkotlin/jvm/functions/Function0;Lcrow/style/Style;Lcrow/style/Interaction;FLkotlin/jvm/functions/Function7;Lkotlin/jvm/functions/Function3;Lkotlin/jvm/functions/Function3;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function6;Lcrow/agent/ApprovalKind;Ljava/util/List;Lkotlin/jvm/functions/Function1;Lcrow/agent/ui/ApprovalConfirmation;Lkotlin/jvm/functions/Function0;Lcrow/agent/AlwaysAskCategory;Lcrow/signals/Prop;Lcrow/signals/Prop;Lcrow/signals/Prop;Lcrow/signals/Prop;Lcrow/signals/BooleanProp;Lcrow/signals/Prop;Lcrow/signals/Prop;Lcrow/signals/Prop;Lcrow/signals/Prop;Lcrow/runtime/UiScope;)V
+	public static synthetic fun ApprovalCardBase-C8yw-BE$default (Ljava/lang/String;Ljava/lang/String;Lkotlin/jvm/functions/Function0;Lkotlin/jvm/functions/Function0;Lcrow/ui/Modifier;Lcrow/agent/ui/ApprovalDecision;Lcrow/agent/Provenance;ZLkotlin/jvm/functions/Function0;Lcrow/style/Style;Lcrow/style/Interaction;FLkotlin/jvm/functions/Function7;Lkotlin/jvm/functions/Function3;Lkotlin/jvm/functions/Function3;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function6;Lcrow/agent/ApprovalKind;Ljava/util/List;Lkotlin/jvm/functions/Function1;Lcrow/agent/ui/ApprovalConfirmation;Lkotlin/jvm/functions/Function0;Lcrow/agent/AlwaysAskCategory;Lcrow/signals/Prop;Lcrow/signals/Prop;Lcrow/signals/Prop;Lcrow/signals/Prop;Lcrow/signals/BooleanProp;Lcrow/signals/Prop;Lcrow/signals/Prop;Lcrow/signals/Prop;Lcrow/signals/Prop;Lcrow/runtime/UiScope;IILjava/lang/Object;)V
 	public static final fun defaultAccessibilityLabel (Lcrow/agent/ui/ApprovalDecision;)Ljava/lang/String;
+	public static final fun defaultApproveLabel (Lcrow/agent/ui/ApprovalConfirmation;)Ljava/lang/String;
+	public static final fun defaultLabel (Lcrow/agent/AlwaysAskCategory;)Ljava/lang/String;
 	public static final fun defaultLabel (Lcrow/agent/GrantDuration;)Ljava/lang/String;
 	public static final fun provenance (Lcrow/agent/AgentEvent$ApprovalRequested;)Lcrow/agent/Provenance;
+}
+
+public final class crow/agent/ui/ApprovalConfirmation : java/lang/Enum {
+	public static final field Biometrics Lcrow/agent/ui/ApprovalConfirmation;
+	public static final field NoScreenLock Lcrow/agent/ui/ApprovalConfirmation;
+	public static final field ScreenLock Lcrow/agent/ui/ApprovalConfirmation;
+	public static final field Tap Lcrow/agent/ui/ApprovalConfirmation;
+	public static fun getEntries ()Lkotlin/enums/EnumEntries;
+	public static fun valueOf (Ljava/lang/String;)Lcrow/agent/ui/ApprovalConfirmation;
+	public static fun values ()[Lcrow/agent/ui/ApprovalConfirmation;
 }
 
 public final class crow/agent/ui/ApprovalDecision : java/lang/Enum {
