@@ -57,6 +57,13 @@ public enum class AlwaysAskCategory(public val requiresBiometricsByDefault: Bool
 
     /** Using, handing off, creating or submitting credentials. */
     Credentials(true),
+
+    /**
+     * Opening another app's screen while this app is in the background (`RAVEN-R8.md` §5). Android
+     * blocks background activity starts, so the call waits for the person to open the app and
+     * allow it there.
+     */
+    OpensApp(false),
 }
 
 /**

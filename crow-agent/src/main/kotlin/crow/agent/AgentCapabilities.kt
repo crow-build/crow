@@ -39,7 +39,7 @@ public enum class Capability {
     /** Reserved for R8 screen-context reading. */
     ScreenContext,
 
-    /** Reserved for R8 Android intent dispatch. */
+    /** Opening other apps' screens: clock, calendar, mail, share sheet, dialer, maps (`IntentTools`). */
     Intents,
 
     /** Reserved for R9 in-app browser automation. */
@@ -152,6 +152,7 @@ public data class PhonePoolState(
                 Capability.Timers,
                 Capability.ImageGeneration,
                 Capability.Vault,
+                Capability.Intents,
             )
 
         /** Default phone pool containing all [NO_OS_GATE] capabilities. */
