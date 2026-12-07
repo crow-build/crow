@@ -2,6 +2,8 @@ package crow.agent
 
 import crow.schema.ParseResult
 import crow.schema.Schema
+import kotlin.contracts.ExperimentalContracts
+import kotlin.contracts.contract
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 
@@ -17,7 +19,10 @@ public class ToolArgumentException(message: String) : IllegalArgumentException(m
  * Throws [ToolArgumentException] with [message] unless [value] holds: `require` for a tool's
  * argument checks.
  */
+@OptIn(ExperimentalContracts::class)
 public inline fun requireArgument(value: Boolean, message: () -> String) {
+    // Like `require`: after it returns, the compiler knows [value] held (smart casts work).
+    contract { returns() implies value }
     if (!value) throw ToolArgumentException(message())
 }
 
