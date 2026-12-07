@@ -314,6 +314,79 @@ class RavenR6b2Test {
     }
 
     @Test
+    fun messageSentBeforeRecoveryStartsSteersTheResumedRunInsteadOfOpeningASecondBubble() {
+        // Found on a real phone: Raven crashed mid-run, and the cold start carried a new message
+        // (a deep link here; a notification's inline reply in real use). The message opened a
+        // pending bubble before AgentHost resumed run_1; run_1 then bound to that pending bubble,
+        // the stored run_1 bubble stayed behind, and the list held one id twice (LazyColumn crash).
+        val root = tempDir("r6b2-resume-race")
+        val ravens = Ravens(AgentDirectory(root))
+        val primary = ravens.createPrimary(AgentIdentity("Huginn", "🐦‍⬛", 0xFF4F46E5.toInt()), "Ada")
+        val convId = Ravens.conversationId(primary.id)
+        seedOpenTwoStepRun(ravens, primary.id, runId = "run_1", lastEventMs = 10_000L)
+
+        val store = ReactiveStore(InMemoryStoreBackend())
+        val repo = ConversationRepository(store)
+        val conv = Conversation(convId, "Huginn", 1L, 10_000L)
+        repo.saveMessage(ChatMessage("u1", convId, MessageRole.User, "Do two steps", createdAtMs = 100L), conv)
+        repo.saveMessage(
+            ChatMessage(
+                id = "bubble-1",
+                conversationId = convId,
+                role = MessageRole.Assistant,
+                text = "Step 1 noted.",
+                status = MessageStatus.Streaming,
+                createdAtMs = 200L,
+                runId = "run_1",
+            ),
+            conv,
+        )
+
+        val process = TestProcessHost()
+        process.put(
+            LastExitProcessKey,
+            FakeProcessExit(ProcessExit(ProcessExitReason.Crash, timestampMillis = 11_000L)),
+        )
+        val provider = FakeModelProvider(listOf(ModelResponse("Both done.")))
+        val chat =
+            TestChat(
+                store = store,
+                ravens = ravens,
+                provider = provider,
+                io = Dispatchers.IO,
+                process = process,
+                recoverOnStart = false,
+            )
+        try {
+            chat.state.open(convId)
+            assertTrue(chat.send("Also note step 3"))
+            awaitCondition {
+                chat.repository.loadMessages(convId).any {
+                    it.runId == "run_1" && it.status == MessageStatus.Complete
+                }
+            }
+            val shown = chat.state.messages.peek()
+            assertEquals(shown.map { it.id }.distinct(), shown.map { it.id }, "No message may show twice")
+            val assistants = shown.filter { it.role == MessageRole.Assistant }
+            assertEquals(listOf("bubble-1"), assistants.map { it.id }, "The resumed run keeps its own bubble")
+            assertEquals(MessageStatus.Complete, assistants.single().status.peek())
+            assertEquals(
+                listOf("bubble-1"),
+                chat.repository.loadMessages(convId).filter { it.role == MessageRole.Assistant }.map { it.id },
+                "The store keeps exactly one assistant bubble for run_1",
+            )
+            assertTrue(
+                readEvents(ravens, primary.id).any {
+                    it is AgentEvent.UserMessage && it.text == "Also note step 3"
+                },
+                "The new message steers the resumed run",
+            )
+        } finally {
+            chat.close()
+        }
+    }
+
+    @Test
     fun resumedRunCreatesBubbleWhenKillBeatTheInitialSave() {
         val root = tempDir("r6b2-resume-nosave")
         val ravens = Ravens(AgentDirectory(root))
