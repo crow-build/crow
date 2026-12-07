@@ -27,7 +27,6 @@ import crow.runtime.Once
 import crow.runtime.Ui
 import crow.signals.getValue
 import crow.signals.provideDelegate
-import crow.signals.untrack
 import crow.symbols.Symbols
 import crow.symbols.rounded.Error
 import crow.symbols.rounded.Refresh
@@ -217,14 +216,13 @@ private fun ApprovalPrompt(
     @Once onAnswer: (approved: Boolean, grantDuration: GrantDuration) -> Unit,
     @Once onStartFresh: () -> Unit,
 ) {
-    val initialKind = untrack { message.approval.value?.kind ?: ApprovalKind.Action }
     ApprovalCard(
         title = message.approval.value?.title.orEmpty(),
         actionSummary = message.approval.value?.summary.orEmpty(),
         onApprove = { onAnswer(true, GrantDuration.Once) },
         onDeny = { onAnswer(false, GrantDuration.Once) },
         provenance = if (message.approval.value?.untrusted == true) Provenance.Untrusted else Provenance.Trusted,
-        approveLabel = if (initialKind == ApprovalKind.PhonePoolMissing) "Once" else "Allow",
+        approveLabel = "Allow",
         kind = message.approval.value?.kind ?: ApprovalKind.Action,
         grantDurations = message.approval.value?.grantDurations.orEmpty(),
         onApproveWithDuration = { duration -> onAnswer(true, duration) },
