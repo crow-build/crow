@@ -510,4 +510,68 @@ class FakeNotificationsTest {
         assertEquals(0, subscriberCount(fake.enabled))
         assertEquals(0, subscriberCount(fake.channelEnabled("c")))
     }
+
+    @Test
+    fun openActionsUnlockOnlyActionsAndDoNotDisturbSurviveARestart() = runBlocking {
+        TestProcessHost().use { process ->
+            val fake = assertIs<FakeNotifications>(process.notifications)
+            val ran = ArrayList<String>()
+            fake.onAction("deny") { ran += "deny" }
+            fake.onAction("reply") { ran += "reply:${it.replyText}" }
+            fake.channel("c", "C")
+            assertTrue(
+                fake.post(
+                    Notification(
+                        id = "apr:a1",
+                        channel = "c",
+                        title = "Approve?",
+                        text = "",
+                        style = NotificationStyle.Messaging(emptyList()),
+                        actions =
+                            listOf(
+                                NotificationAction("Review", open = "raven://approval/a1"),
+                                NotificationAction("Deny", handler = "deny", requireUnlocked = true),
+                                NotificationAction(
+                                    "Reply",
+                                    handler = "reply",
+                                    reply = ReplyInput("Message"),
+                                    requireUnlocked = true,
+                                ),
+                            ),
+                    )
+                )
+            )
+
+            val opened = ArrayList<String>()
+            fake.onDeepLink { opened += it }
+            fake.tap("apr:a1", "Review")
+            assertEquals(listOf("raven://approval/a1"), opened)
+            assertEquals(listOf("raven://approval/a1"), fake.openedDeepLinks)
+            assertTrue("apr:a1" in fake.posted, "an action that opens the app doesn't dismiss it")
+
+            fake.setDeviceLocked(true)
+            fake.tap("apr:a1", "Deny")
+            fake.reply("apr:a1", "Reply", "yes")
+            assertEquals(emptyList(), ran)
+            assertEquals(listOf("deny", "reply"), fake.lockedRefusals.map { it.handler })
+            assertFalse(fake.posted.getValue("apr:a1").replySpinnerActive)
+
+            fake.setDeviceLocked(false)
+            fake.tap("apr:a1", "Deny")
+            fake.reply("apr:a1", "Reply", "yes")
+            assertEquals(listOf("deny", "reply:yes"), ran)
+
+            val dnd = ArrayList<Boolean>()
+            runWithOwner(process.owner) {
+                effect({ fake.isDoNotDisturb.value }) { v, _ -> dnd += v }
+            }
+            flush()
+            fake.setDoNotDisturb(true)
+            flush()
+            assertEquals(listOf(false, true), dnd)
+            TestProcessHost().use { restarted ->
+                assertTrue(fake.simulateProcessRestart(restarted).isDoNotDisturb.value)
+            }
+        }
+    }
 }

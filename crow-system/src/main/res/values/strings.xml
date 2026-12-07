@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Shown on Android 8–11 when a reply needing an unlocked phone is sent from the lock screen. -->
+    <string name="crow_system_unlock_to_reply">Unlock to reply</string>
+    <!-- Shown on Android 8–11 when a button needing an unlocked phone is tapped on the lock screen. -->
+    <string name="crow_system_unlock_to_continue">Unlock to continue</string>
+</resources>
