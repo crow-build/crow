@@ -267,9 +267,6 @@ public class RavenNotifications(
             is AgentHostEvent.RunStarted -> {
                 activeRunByAgent[agentId] = event.runId
                 val key = agentId to event.runId
-                if (!event.resumed) {
-                    runOrigins[key] = RunOrigin()
-                }
                 pendingApprovals.remove(key)?.let { approvalId ->
                     notifier.resolve(AgentNotifier.approvalKey(agentId, approvalId))
                 }

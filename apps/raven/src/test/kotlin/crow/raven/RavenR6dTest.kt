@@ -18,6 +18,7 @@ import crow.agent.ModelProviderException
 import crow.agent.ModelResponse
 import crow.agent.ModelToolCall
 import crow.agent.NotificationLevel
+import crow.agent.OutboxKind
 import crow.agent.Provenance
 import crow.agent.QuietHours
 import crow.agent.android.AgentNotifier
@@ -124,6 +125,7 @@ class RavenR6dTest {
         initialMinuteOfDay: Int = 12 * 60,
         recoverOnStart: Boolean = true,
         minIntervalMillis: Long = 0L,
+        beforeNotifications: (TestChat) -> Unit = {},
     ) : AutoCloseable {
         val nowMs = AtomicLong(initialNowMs)
         val minuteOfDay = AtomicInteger(initialMinuteOfDay)
@@ -140,6 +142,7 @@ class RavenR6dTest {
                 customClock = { nowMs.addAndGet(10L) },
                 recoverOnStart = recoverOnStart,
             )
+                .also(beforeNotifications)
         val notifications =
             RavenNotifications(
                 process = process,
@@ -325,7 +328,8 @@ class RavenR6dTest {
             log.append(AgentEvent.RunPaused("run_1", "apr_recover_1", 10_050L))
         }
 
-        // First restart: AgentHost re-announces the recovered approval -> posts once with Review + Deny.
+        // First restart: recovery settles the approval before RavenNotifications subscribes, so only
+        // its startup scan sees it -> posts once with Review + Deny.
         val expectedApprovalKey = AgentNotifier.approvalKey(primary.id, "apr_recover_1")
         NotifyRig(
             dir = dir,
@@ -333,6 +337,12 @@ class RavenR6dTest {
             ravens = ravens1,
             initialForeground = false,
             recoverOnStart = true,
+            beforeNotifications = { chat ->
+                awaitCondition {
+                    checkNotNull(chat.ravenReplies).host.observe(primary.id).peek()?.status ==
+                        AgentRunStatus.WaitingForApproval
+                }
+            },
         ).use { rig1 ->
             awaitCondition { expectedApprovalKey in rig1.fakeNotifications.posted }
             val notif = rig1.fakeNotifications.posted.getValue(expectedApprovalKey).notification
@@ -509,6 +519,48 @@ class RavenR6dTest {
                 rig.fakeNotifications.posted.isEmpty(),
                 "Muted raven must not post proactive notifications",
             )
+        }
+    }
+
+    @Test
+    fun aRunThatJoinsThePersonsMessageWithATimerCountsAsProactive() {
+        val provider =
+            FakeModelProvider(listOf(ModelResponse("Timer and message."), ModelResponse("Just the message.")))
+        NotifyRig(provider = provider, initialForeground = false).use { rig ->
+            val primary = rig.primary
+            val convId = Ravens.conversationId(primary.id)
+            val host = checkNotNull(rig.chat.ravenReplies).host
+            rig.chat.settings.notificationLevel.value = NotificationLevel.Muted
+            flush()
+
+            // The person's message and a timer drain into one run: a Muted raven stays silent.
+            host.enqueue(
+                agentId = primary.id,
+                event = InboxEvent.UserMessage("u1", "Also this", Provenance.Trusted, 100_000L),
+                wake = false,
+                canStartForeground = true,
+            )
+            host.enqueue(
+                agentId = primary.id,
+                event = InboxEvent.TimerFired("t1", "Tea", "Check the tea", 100_000L, Provenance.Trusted),
+                wake = true,
+                canStartForeground = true,
+            )
+            val outbox = rig.notifications.outbox
+            fun messages() = (outbox.pending + outbox.shown).filter { it.kind == OutboxKind.Message }
+            awaitCondition { messages().size == 1 }
+            assertTrue(messages().single().proactive, "A run a timer joined is proactive")
+
+            // The person's message alone is a direct reply, which notifies even when Muted.
+            host.enqueue(
+                agentId = primary.id,
+                event = InboxEvent.UserMessage("u2", "Only me", Provenance.Trusted, 100_100L),
+                wake = true,
+                canStartForeground = true,
+            )
+            awaitCondition { messages().size == 2 }
+            assertFalse(messages().last().proactive, "The person's message alone is a direct reply")
+            awaitCondition { "conversation:${primary.id}" in rig.fakeNotifications.posted }
         }
     }
 
