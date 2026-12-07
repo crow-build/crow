@@ -49,6 +49,7 @@ import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.hours
+import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.CompletableDeferred
@@ -1115,6 +1116,43 @@ class AndroidTimerSchedulerTest {
                 Instant.ofEpochMilli(expectedNext),
                 h.fakeAlarms.pending.single { it.alarm.name == alarmName }.alarm.at,
             )
+        }
+    }
+
+    @Test
+    fun aOneShotOverTheBudgetFiresOnceTheWindowMovesOn() {
+        val (dir, profiles) = createDirectory()
+        val id = profiles.single().id
+        val provider = FakeModelProvider { _, _ -> ModelResponse("ok") }
+
+        createHarness(dir, provider).use { h ->
+            // Set while the budget had room; 24 other wakes use it up before it's due.
+            val start = h.clock.nowMillis()
+            val late = h.store.create(id, "Late", "Say hi", TimerSchedule.OneShot(start + 30 * 60_000L), nowMillis = start).timer
+            awaitCondition { h.fakeAlarms.pending.any { it.alarm.name == AndroidTimerScheduler.alarmName(id, late.id) } }
+            val firstWake = start + 60_000L
+            for (i in 1..24) {
+                val now = h.clock.nowMillis()
+                val one =
+                    h.store.create(id, "Burn $i", "P", TimerSchedule.OneShot(now + 60_000L), nowMillis = now).timer
+                val burnAlarm = AndroidTimerScheduler.alarmName(id, one.id)
+                awaitCondition { h.fakeAlarms.pending.any { it.alarm.name == burnAlarm } }
+                h.fakeAlarms.cancel(burnAlarm)
+                h.fakeAlarms.advanceBy(1.minutes)
+                h.store.recordFire(id, one.id, now + 60_000L, h.clock.nowMillis())
+            }
+            h.fakeAlarms.advanceBy((start + 30 * 60_000L - h.clock.nowMillis()).milliseconds)
+            awaitCondition {
+                h.fakeWork.pendingWork.any { it.name == AndroidTimerScheduler.fireWorkName(id, late.id) }
+            }
+            drainBriefly()
+            assertTrue(provider.recordedRequests.isEmpty(), "over the budget it waits")
+            assertNotNull(h.store.find(id, late.id), "and stays in the store")
+
+            // The first wake leaves the window 24 h after it happened: the retry fires then.
+            h.fakeAlarms.advanceBy((firstWake + 24 * 60 * 60_000L + 60_000L - h.clock.nowMillis()).milliseconds)
+            awaitCondition { provider.recordedRequests.isNotEmpty() }
+            awaitCondition { h.store.find(id, late.id) == null }
         }
     }
 }

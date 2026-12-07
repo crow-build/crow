@@ -35,6 +35,7 @@ import crow.system.work
 import java.time.Instant
 import kotlin.coroutines.CoroutineContext
 import kotlin.time.Duration
+import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.minutes
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -385,8 +386,13 @@ public class AndroidTimerScheduler(
             is FireTimerOutcome.DuplicateOrInactive -> Unit
             is FireTimerOutcome.BudgetExhausted -> {
                 val next = outcome.rescheduled
+                val schedule = outcome.timer.schedule
                 if (next != null && next.schedule is TimerSchedule.Recurring && next.exact) {
                     armAlarm(next)
+                } else if (schedule is TimerSchedule.OneShot) {
+                    // Its alarm is spent and it stays in the store: try again once the oldest wake
+                    // leaves the 24-hour window, or it would wait for the next process start.
+                    retryOneShotLater(agentId, timerId, schedule.atMillis, outcome.retryAfterMillis)
                 }
                 refreshSignalsAsync(agentId)
             }
@@ -637,6 +643,18 @@ public class AndroidTimerScheduler(
                 handler = FIRE_WORK_HANDLER,
                 payload = encodePayload(agentId, timerId, dueAtMillis),
                 schedule = WorkSchedule.Once(expedited = true),
+                constraints = Constraints(network = Network.Connected),
+            )
+        )
+    }
+
+    private fun retryOneShotLater(agentId: String, timerId: String, dueAtMillis: Long, afterMillis: Long) {
+        process.work.enqueue(
+            Work(
+                name = fireWorkName(agentId, timerId),
+                handler = FIRE_WORK_HANDLER,
+                payload = encodePayload(agentId, timerId, dueAtMillis),
+                schedule = WorkSchedule.Once(delay = afterMillis.milliseconds),
                 constraints = Constraints(network = Network.Connected),
             )
         )

@@ -4,7 +4,9 @@ import crow.schema.Schema
 import crow.schema.Schemas
 import java.time.Instant
 import java.time.OffsetDateTime
+import java.time.ZoneId
 import java.time.ZonedDateTime
+import java.time.temporal.ChronoUnit
 import java.time.format.DateTimeParseException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -31,6 +33,11 @@ public class TimerTools(
     /** Identifier of the agent whose timers these tools manage. */
     public val agentId: String,
     private val store: TimerStore,
+    /**
+     * The person's time zone, read on each call (it changes when they travel). The tools show times
+     * and "now" in it, since the model otherwise has no idea what time it is where the person is.
+     */
+    private val zone: () -> ZoneId = { ZoneId.systemDefault() },
 ) {
     /** The timer tools, in the order models see them. */
     public fun all(): List<AgentTool<*>> =
@@ -59,7 +66,8 @@ public class TimerTools(
                 "at least 1 minute), or 'every_minutes' (recurring interval, subject to the 24 " +
                 "wakes per 24 hours budget; at least 60 minutes alone). Combine 'at' with " +
                 "'every_minutes' only when exact is true to anchor a wall-clock recurring timer. " +
-                "Set exact=true for wall-clock precision; leave exact=false for flexible battery-friendly work."
+                "Set exact=true for wall-clock precision; leave exact=false for flexible battery-friendly work. " +
+                "Its result and list_timers give the current time in the person's time zone."
         override val risk: ToolRisk = ToolRisk.SideEffect
         // Keyed on ToolCallContext.idempotencyKey in TimerStore so crash replay returns the
         // existing timer id without creating a duplicate (RAVEN-R6.md §2).
@@ -125,7 +133,7 @@ public class TimerTools(
                     )
                 val timer = result.timer
                 val remaining = TimerBudget.remainingDailyWakes(store.list(agentId))
-                val summary = formatCreated(timer, remaining, result.deduplicated)
+                val summary = formatCreated(timer, remaining, result.deduplicated) + " " + nowLine(now)
                 ToolExecutionResult(output = summary, provenance = Provenance.Trusted)
             }
 
@@ -194,7 +202,7 @@ public class TimerTools(
         override val name: String = "list_timers"
         override val description: String =
             "Lists this agent's scheduled and paused timers with their IDs, labels, next run " +
-                "times, and remaining daily wake budget."
+                "times, and remaining daily wake budget, and the current time in the person's time zone."
         override val risk: ToolRisk = ToolRisk.ReadOnly
         override val parameters: Schema<Unit> = Schemas.objectOf { construct {} }
 
@@ -213,6 +221,7 @@ public class TimerTools(
                         Provenance.Trusted
                     }
                 val text = buildString {
+                    appendLine(nowLine(context.clock.nowMillis()))
                     if (timers.isEmpty()) {
                         append(
                             "No timers scheduled (0/${TimerLimits.MAX_TIMERS_PER_AGENT} active; " +
@@ -231,7 +240,7 @@ public class TimerTools(
                             append(" | ")
                             append(formatSchedule(timer.schedule, timer.exact))
                             append(" | next: ")
-                            append(Instant.ofEpochMilli(timer.schedule.nextAtMillis))
+                            append(local(timer.schedule.nextAtMillis))
                             append(" | ")
                             append(timer.status.name.lowercase())
                             if (timer.pauseReason != null) {
@@ -245,6 +254,24 @@ public class TimerTools(
                 }.trimEnd()
                 ToolExecutionResult(output = text, provenance = provenance)
             }
+    }
+
+    /** [millis] as an ISO-8601 time with the person's offset, to the minute. */
+    private fun local(millis: Long): String =
+        Instant.ofEpochMilli(millis).atZone(zone()).toOffsetDateTime().truncatedTo(ChronoUnit.MINUTES).toString()
+
+    private fun nowLine(nowMillis: Long): String = "Now: ${local(nowMillis)} (${zone().id})."
+
+    private fun formatCreated(
+        timer: AgentTimer,
+        remainingDailyWakes: Int,
+        deduplicated: Boolean,
+    ): String {
+        val prefix = if (deduplicated) "Timer already scheduled" else "Scheduled timer"
+        return "$prefix '${timer.id}' (${timer.label}): " +
+            "${formatSchedule(timer.schedule, timer.exact)}, " +
+            "next at ${local(timer.schedule.nextAtMillis)}. " +
+            "Remaining daily wakes: $remainingDailyWakes/${TimerLimits.MAX_WAKES_PER_DAY}."
     }
 
     // --- cancel_timer -------------------------------------------------------------------------
@@ -314,17 +341,5 @@ public class TimerTools(
                     "every ${schedule.everyMinutes}m ($mode)"
                 }
             }
-
-        private fun formatCreated(
-            timer: AgentTimer,
-            remainingDailyWakes: Int,
-            deduplicated: Boolean,
-        ): String {
-            val prefix = if (deduplicated) "Timer already scheduled" else "Scheduled timer"
-            return "$prefix '${timer.id}' (${timer.label}): " +
-                "${formatSchedule(timer.schedule, timer.exact)}, " +
-                "next at ${Instant.ofEpochMilli(timer.schedule.nextAtMillis)}. " +
-                "Remaining daily wakes: $remainingDailyWakes/${TimerLimits.MAX_WAKES_PER_DAY}."
-        }
     }
 }

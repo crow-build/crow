@@ -363,8 +363,8 @@ public interface TimerStore {
     public fun cancelAll(agentId: String): List<String>
 
     /**
-     * Records a due firing for [timerId] owned by [agentId] at [nowMillis], enforcing
-     * `"timer:$timerId:$dueAt"` deduplication and the rolling 24-hour wake budget.
+     * Records a due firing for [timerId] owned by [agentId] at [nowMillis]: each occurrence fires
+     * once, however often the OS delivers it, within the rolling 24-hour wake budget.
      *
      * Pass [dueAtMillis] from the alarm payload for one-shot and exact recurring alarms, or `null`
      * for flexible periodic `Work` deliveries.
@@ -619,12 +619,11 @@ public class FileTimerStore(
                                 TimerBudget.advanceNextAtPast(sched.nextAtMillis, intervalMs, nowMillis)
                             nextAfter - intervalMs
                         } else {
-                            // Flexible periodic Work fired before nextAtMillis: ignore an immediate
-                            // duplicate retry right after a firing, allow a late-interval flex run.
-                            if (
-                                timer.lastFiredAtMillis != null &&
-                                    sched.nextAtMillis - nowMillis > intervalMs / 2L
-                            ) {
+                            // Flexible periodic Work fired before nextAtMillis. JobScheduler may run
+                            // a periodic job anywhere in its window (the first one right after it's
+                            // enqueued), so a run counts for the coming occurrence only within half
+                            // an interval of it; earlier runs would fire a timer before it's due.
+                            if (sched.nextAtMillis - nowMillis > intervalMs / 2L) {
                                 return@synchronized FireTimerOutcome.DuplicateOrInactive
                             }
                             sched.nextAtMillis
@@ -632,10 +631,9 @@ public class FileTimerStore(
                     }
                 }
 
-            val key = TimerBudget.dedupKey(timerId, effectiveDueAt)
-            if (key in state.deliveredKeys) {
-                return@synchronized FireTimerOutcome.DuplicateOrInactive
-            }
+            // A delivery for an occurrence that already fired never gets here: a fired one-shot is
+            // gone, an exact timer's nextAt has moved past it, and a flexible run within half an
+            // interval of the last firing was dropped above.
 
             // Enforce rolling 24-hour wake budget.
             if (prunedWakes.size >= TimerLimits.MAX_WAKES_PER_DAY) {
@@ -668,7 +666,6 @@ public class FileTimerStore(
                 )
             }
 
-            val updatedDelivered = (state.deliveredKeys + key).takeLast(MAX_DELIVERED_KEYS)
             val updatedWakes = prunedWakes + nowMillis
 
             val rescheduled: AgentTimer?
@@ -699,7 +696,6 @@ public class FileTimerStore(
                 state.copy(
                     timers = updatedTimers,
                     wakeTimestamps = updatedWakes,
-                    deliveredKeys = updatedDelivered,
                 ),
             )
             FireTimerOutcome.Fired(
@@ -911,13 +907,11 @@ public class FileTimerStore(
         val nextId: Long = 1L,
         val timers: List<AgentTimer> = emptyList(),
         val wakeTimestamps: List<Long> = emptyList(),
-        val deliveredKeys: List<String> = emptyList(),
         val idempotencyRecords: List<IdempotencyRecord> = emptyList(),
     )
 
     private companion object {
         private const val FORMAT_VERSION = 1L
-        private const val MAX_DELIVERED_KEYS = 256
         private const val MAX_IDEMPOTENCY_RECORDS = 64
 
         private val LOCKS = ConcurrentHashMap<String, Any>()
@@ -1066,7 +1060,6 @@ public class FileTimerStore(
                 "nextId" to num(state.nextId),
                 "timers" to arr(state.timers.map(::encodeTimer)),
                 "wakeTimestamps" to arr(state.wakeTimestamps.map(::num)),
-                "deliveredKeys" to arr(state.deliveredKeys.map(::str)),
                 "idempotencyRecords" to arr(state.idempotencyRecords.map(::encodeRecord)),
             ).toJsonString()
 
@@ -1087,11 +1080,6 @@ public class FileTimerStore(
                     (elem as? JsonValue.Number)?.asLongOrNull()
                         ?: throw IllegalStateException("Expected long in wakeTimestamps")
                 } ?: emptyList()
-            val delivered =
-                (root.fields["deliveredKeys"] as? JsonValue.Arr)?.elements?.map { elem ->
-                    (elem as? JsonValue.Str)?.value
-                        ?: throw IllegalStateException("Expected string in deliveredKeys")
-                } ?: emptyList()
             val records =
                 (root.fields["idempotencyRecords"] as? JsonValue.Arr)?.elements?.map { elem ->
                     val o =
@@ -1103,7 +1091,6 @@ public class FileTimerStore(
                 nextId = nextId,
                 timers = timers,
                 wakeTimestamps = wakes,
-                deliveredKeys = delivered,
                 idempotencyRecords = records,
             )
         }

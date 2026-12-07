@@ -927,6 +927,64 @@ class TimerToolsTest {
     }
 
     @Test
+    fun aFlexibleTimerNeverFiresMoreThanHalfAnIntervalEarly() {
+        // JobScheduler may run a periodic job right after it's enqueued, an hour before an hourly
+        // timer is due, and again any time in each window after that.
+        val (_, store, ids) = setupStore()
+        val id = ids.single()
+        val start = BASE_TIME
+        val hour = 60 * 60_000L
+        val timer =
+            store
+                .create(id, "Hourly", "Check", TimerSchedule.Recurring(60, start + hour), nowMillis = start)
+                .timer
+        assertIs<FireTimerOutcome.DuplicateOrInactive>(store.recordFire(id, timer.id, null, start))
+        assertIs<FireTimerOutcome.DuplicateOrInactive>(store.recordFire(id, timer.id, null, start + hour / 2 - 1))
+        val fired = assertIs<FireTimerOutcome.Fired>(store.recordFire(id, timer.id, null, start + hour / 2))
+        assertEquals(start + hour, fired.dueAtMillis)
+        assertIs<FireTimerOutcome.DuplicateOrInactive>(store.recordFire(id, timer.id, null, start + hour))
+    }
+
+    @Test
+    fun timerToolsShowTimesAndNowInThePersonsZone() {
+        val clock = TestAgentClock(BASE_TIME)
+        val (_, store, ids) = setupStore(clock)
+        val tokyo = java.time.ZoneId.of("Asia/Tokyo")
+        val tools = TimerTools(ids.single(), store, zone = { tokyo })
+        val set = callTool(tools, "set_timer", """{"label":"Tea","prompt":"Remind","in_minutes":90}""", clock)
+        val expectedNext =
+            Instant.ofEpochMilli(BASE_TIME + 90 * 60_000L).atZone(tokyo).toOffsetDateTime()
+                .truncatedTo(java.time.temporal.ChronoUnit.MINUTES).toString()
+        assertTrue("next at $expectedNext" in set.output, set.output)
+        assertTrue("+09:00" in expectedNext)
+        val list = callTool(tools, "list_timers", clock = clock).output
+        val now =
+            Instant.ofEpochMilli(BASE_TIME).atZone(tokyo).toOffsetDateTime()
+                .truncatedTo(java.time.temporal.ChronoUnit.MINUTES).toString()
+        assertTrue(list.startsWith("Now: $now (Asia/Tokyo)."), list)
+        assertTrue(expectedNext in list, list)
+    }
+
+    @Test
+    fun aOneShotIsRefusedWhileTheWakesBeforeItFillItsWindow() {
+        val (_, store, ids) = setupStore()
+        val id = ids.single()
+        var now = BASE_TIME
+        repeat(TimerLimits.MAX_WAKES_PER_DAY) { i ->
+            val t = store.create(id, "Burn $i", "P", TimerSchedule.OneShot(now + 60_000L), nowMillis = now).timer
+            now += 60_000L
+            assertIs<FireTimerOutcome.Fired>(store.recordFire(id, t.id, t.schedule.nextAtMillis, now))
+        }
+        val error =
+            assertFailsWith<ToolArgumentException> {
+                store.create(id, "Soon", "P", TimerSchedule.OneShot(now + 60 * 60_000L), nowMillis = now)
+            }
+        assertTrue("24/24 wakes" in error.message.orEmpty(), error.message)
+        // A day after the first of them, the window has room again.
+        store.create(id, "Tomorrow", "P", TimerSchedule.OneShot(BASE_TIME + 25 * 60 * 60_000L), nowMillis = now)
+    }
+
+    @Test
     fun dedupKeyRoundTripsTimerIds() {
         val key = TimerBudget.dedupKey("tmr_42", 1_767_225_600_000L)
         assertEquals("timer:tmr_42:1767225600000", key)
