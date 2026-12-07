@@ -80,6 +80,7 @@ RouterHost(
     },
 )
 ```
+- **Which links reach the app:** list them in `crow.jsonc` `android.deepLinks` (`["crow://brew", "https://example.com/app"]`, `scheme://host[/path]`, needs `@CrowApp`). Each becomes a `VIEW` + `BROWSABLE` intent filter on the generated activity (`https` ones with `autoVerify`); no hand-written `AndroidManifest.xml`. `RouterHost(handleDeepLinks = true)` or `LocalAppHost.current.onDeepLink { }` then receives them.
 - **Router verbs:** `push(route)` (dedupes identical top double-tap), `navigate(route)` (switches tab / pops to root / updates top in place / pushes), `navigate(url)` (internal; falls back to `_not_found`), `replace(route)`, `back()`, `popTo(route)`, `dismiss()` (closes modal flow from first `ModalPageNode` on `root`), `updateQuery<R> { it.copy(...) }` (throws if identity changes), `open(url, cold = false)` (external deep link; `crow://brew/5` maps host as first segment `/brew/5`; `https://host/brew/5` strips host), `flushPending()`.
 - **Tracked helpers:** `router.current`, `router.canGoBack`, `isRouteFocused()` (tracked).
 - **`Link` (`crow.ui`):** `Link(Routes.Settings, replace = false) { Text("Settings") }` (adds `ROLE_LINK` semantics).

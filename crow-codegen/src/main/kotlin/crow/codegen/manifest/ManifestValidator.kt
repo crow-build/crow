@@ -2,6 +2,7 @@ package crow.codegen.manifest
 
 import crow.codegen.app.CrowBackupResources
 import crow.codegen.app.CrowConfigGenerator
+import crow.codegen.app.CrowDeepLinks
 import crow.codegen.app.CrowSystemManifestContributor
 import crow.codegen.app.CrowThemeResources
 import java.io.File
@@ -297,6 +298,12 @@ public object ManifestValidator {
             }
         }
         checkNonBlankList(listOf("android", "permissions"), android.permissions)
+        // Same check and message as CrowManifestSchema's android.deepLinks.
+        android.deepLinks.forEachIndexed { idx, link ->
+            if (!CrowDeepLinks.PATTERN.matches(link)) {
+                add(listOf("android", "deepLinks", "[$idx]"), "invalid_regex", CrowDeepLinks.ERROR)
+            }
+        }
         // Same checks, order, and messages as CrowManifestSchema's android.system.
         android.system.foreground?.let { fg ->
             val typesPath = listOf("android", "system", "foreground", "types")

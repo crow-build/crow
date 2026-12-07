@@ -332,6 +332,41 @@ class ManifestParserAndValidatorTest {
     }
 
     @Test
+    fun deepLinksParseAndAMalformedOneIsReportedAtItsIndex() {
+        fun manifest(links: String) =
+            """
+            {
+              "name": "demo",
+              "package": "com.example.demo",
+              "android": { "deepLinks": [$links] }
+            }
+            """
+                .trimIndent()
+
+        val ok =
+            ManifestLoader.parseString(
+                manifest(""""raven://agent", "https://example.com/app""""),
+                ManifestFormat.Jsonc,
+                "crow.jsonc",
+            )
+        assertEquals(listOf("raven://agent", "https://example.com/app"), ok.android.deepLinks)
+
+        val ex =
+            assertFailsWith<ManifestValidationException> {
+                ManifestLoader.parseString(
+                    manifest(""""raven://agent", "Raven://agent""""),
+                    ManifestFormat.Jsonc,
+                    "crow.jsonc",
+                )
+            }
+        assertTrue(
+            ex.issues.any { it.pathString == "android.deepLinks[1]" && it.code == "invalid_regex" },
+            ex.message,
+        )
+        assertTrue(ex.issues.none { it.pathString == "android.deepLinks[0]" }, ex.message)
+    }
+
+    @Test
     fun rejectsSimultaneousJsoncAndTomlInSameDirectory() {
         val dir = Files.createTempDirectory("crow-dual-manifest-").toFile()
         try {

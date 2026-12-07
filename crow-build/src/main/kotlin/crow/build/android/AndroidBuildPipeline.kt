@@ -537,6 +537,7 @@ public class AndroidBuildPipeline(private val k2Compiler: K2BuildCompiler = K2Bu
                                 pictureInPicture = manifest.android.media.pictureInPicture,
                             ),
                         system = systemConfig,
+                        deepLinks = manifest.android.deepLinks,
                     )
                 generatedManifestXml =
                     generateCrowAppManifest(
@@ -557,6 +558,7 @@ public class AndroidBuildPipeline(private val k2Compiler: K2BuildCompiler = K2Bu
                             system = systemConfig,
                             existingAppAttrs =
                                 parseSourceManifestApplicationAttributes(userManifestXml),
+                            deepLinks = manifest.android.deepLinks,
                         )
                     )
             }

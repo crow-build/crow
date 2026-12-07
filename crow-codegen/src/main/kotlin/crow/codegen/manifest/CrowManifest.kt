@@ -149,6 +149,11 @@ public data class AndroidConfig(
      */
     public val backup: AndroidBackupConfig? = null,
     public val permissions: List<String> = emptyList(),
+    /**
+     * Links the launch activity opens (`scheme://host[/path]`, see
+     * [crow.codegen.app.CrowDeepLinks]), so an app needs no hand-written `AndroidManifest.xml`.
+     */
+    public val deepLinks: List<String> = emptyList(),
     public val media: AndroidMediaConfig = AndroidMediaConfig(),
     public val system: AndroidSystemConfig = AndroidSystemConfig(),
     public val proguardFiles: List<String> = emptyList(),
@@ -557,6 +562,7 @@ public data class CrowManifest(
                 "allowBackup" to ConfigNode.BoolNode(android.allowBackup),
                 "permissions" to
                     ConfigNode.ArrayNode(android.permissions.sorted().map(ConfigNode::StringNode)),
+                "deepLinks" to ConfigNode.ArrayNode(android.deepLinks.map(ConfigNode::StringNode)),
                 "media" to
                     ConfigNode.ObjectNode(
                         linkedMapOf(
@@ -882,6 +888,7 @@ public object ManifestLoader {
             "allowBackup",
             "backup",
             "permissions",
+            "deepLinks",
             "media",
             "system",
             "proguardFiles",
@@ -1391,6 +1398,7 @@ public object ManifestLoader {
                         )
                     },
                 permissions = androidObj?.let { optStrList(it, "permissions") } ?: emptyList(),
+                deepLinks = androidObj?.let { optStrList(it, "deepLinks") } ?: emptyList(),
                 media =
                     AndroidMediaConfig(
                         backgroundAudio = mediaObj?.let { optBool(it, "backgroundAudio") } ?: false,
