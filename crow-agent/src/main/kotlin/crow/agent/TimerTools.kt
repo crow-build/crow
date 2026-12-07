@@ -216,12 +216,14 @@ public class TimerTools(
                 val timers = store.list(agentId)
                 val active = timers.count { it.status == TimerStatus.Active }
                 val remaining = TimerBudget.remainingDailyWakes(timers)
+                val firstUntrusted = timers.firstOrNull { it.provenance == Provenance.Untrusted }
                 val provenance =
-                    if (timers.any { it.provenance == Provenance.Untrusted }) {
+                    if (firstUntrusted != null) {
                         Provenance.Untrusted
                     } else {
                         Provenance.Trusted
                     }
+                val source = firstUntrusted?.let { TaintSources.timer(it.label) }
                 val text = buildString {
                     appendLine(nowLine(context.clock.nowMillis()))
                     if (timers.isEmpty()) {
@@ -254,7 +256,7 @@ public class TimerTools(
                         }
                     }
                 }.trimEnd()
-                ToolExecutionResult(output = text, provenance = provenance)
+                ToolExecutionResult(output = text, provenance = provenance, source = source)
             }
     }
 

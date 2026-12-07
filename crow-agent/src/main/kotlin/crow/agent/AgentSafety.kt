@@ -16,6 +16,119 @@ public enum class Provenance {
 }
 
 /**
+ * Standard labels, normalization, and collection rules for untrusted taint source attribution
+ * (`RAVEN-R7.md` §4).
+ *
+ * Labels identify *where* untrusted text came from without ever containing file contents or secret
+ * plaintext values:
+ * - Active in R7:
+ *   - `"file:<relPath>"` — an untrusted workspace file touched by `read`, `grep`, `glob`, or `sh`,
+ *     or an untrusted `memory/INDEX.md` (`"file:memory/INDEX.md"`).
+ *   - `"file:USER.md"` — an untrusted shared `USER.md`.
+ *   - `"timer:<label>"` — a timer created while tainted (`InboxEvent.TimerFired` or `list_timers`).
+ * - Reserved for R8/R9 (documented here; nothing in R7 produces them):
+ *   - `"notification:<pkg>"` — an Android notification from package `<pkg>`.
+ *   - `"screen:<pkg>"` — captured screen text from package `<pkg>`.
+ *   - `"web:<host>"` — web page or search content fetched from `<host>`.
+ *   - `"raven:<senderId>"` — a cross-raven message from another raven `<senderId>`.
+ *
+ * Collections keep at most [MAX_SOURCES] distinct labels in **oldest-first** order so the root
+ * cause that originally tainted the window — and especially system-prompt sources such as
+ * [FILE_USER] and [FILE_MEMORY_INDEX], which `startFresh()` cannot clear — are never evicted by
+ * later workspace reads. Every label is single-line, scrubbed of known vault secrets, and capped
+ * at [MAX_LABEL_LENGTH] characters.
+ */
+public object TaintSources {
+    /** Maximum number of distinct taint source labels retained on an approval or reply. */
+    public const val MAX_SOURCES: Int = 5
+
+    /** Maximum length of a single taint source label, in characters. */
+    public const val MAX_LABEL_LENGTH: Int = 120
+
+    /** Prefix for untrusted workspace files and `USER.md` (`"file:<relPath>"`). */
+    public const val PREFIX_FILE: String = "file:"
+
+    /** Prefix for tainted timers (`"timer:<label>"`). */
+    public const val PREFIX_TIMER: String = "timer:"
+
+    /** Reserved R8 prefix for Android notifications (`"notification:<pkg>"`). */
+    public const val PREFIX_NOTIFICATION: String = "notification:"
+
+    /** Reserved R8 prefix for screen context (`"screen:<pkg>"`). */
+    public const val PREFIX_SCREEN: String = "screen:"
+
+    /** Reserved R8/R9 prefix for web content (`"web:<host>"`). */
+    public const val PREFIX_WEB: String = "web:"
+
+    /** Reserved R8 prefix for cross-raven messages (`"raven:<senderId>"`). */
+    public const val PREFIX_RAVEN: String = "raven:"
+
+    /** Canonical label for an untrusted shared `USER.md`. */
+    public const val FILE_USER: String = "${PREFIX_FILE}USER.md"
+
+    /** Canonical label for an untrusted workspace `memory/INDEX.md`. */
+    public const val FILE_MEMORY_INDEX: String = "${PREFIX_FILE}memory/INDEX.md"
+
+    private val CONTROL_CHARS = Regex("[\\p{Cntrl}]+")
+
+    /** Builds a normalized `"file:<relPath>"` label for an untrusted workspace file or `USER.md`. */
+    public fun file(relPath: String, secretValues: Collection<String> = emptyList()): String {
+        val clean = relPath.trim().replace('\\', '/').removePrefix("./")
+        val normalized = normalize("$PREFIX_FILE$clean", secretValues)
+        return if (normalized != null && normalized.length > PREFIX_FILE.length) {
+            normalized
+        } else {
+            "${PREFIX_FILE}unknown"
+        }
+    }
+
+    /** Builds a normalized `"timer:<label>"` label for a tainted timer. */
+    public fun timer(label: String, secretValues: Collection<String> = emptyList()): String {
+        val clean = label.trim()
+        val normalized = normalize("$PREFIX_TIMER$clean", secretValues)
+        return if (normalized != null && normalized.length > PREFIX_TIMER.length) {
+            normalized
+        } else {
+            "${PREFIX_TIMER}unknown"
+        }
+    }
+
+    /**
+     * Normalizes a raw source label: replaces control characters with spaces, trims whitespace,
+     * redacts any plaintext in [secretValues], and caps length at [MAX_LABEL_LENGTH]. Returns
+     * `null` if [raw] is `null` or blank after cleanup.
+     */
+    public fun normalize(raw: String?, secretValues: Collection<String> = emptyList()): String? {
+        if (raw == null) return null
+        val singleLine = CONTROL_CHARS.replace(raw, " ").trim()
+        if (singleLine.isEmpty()) return null
+        val safe = VaultPlaceholders.redactSecrets(singleLine, secretValues).trim()
+        if (safe.isEmpty()) return null
+        return if (safe.length <= MAX_LABEL_LENGTH) safe
+        else safe.take(MAX_LABEL_LENGTH - 1) + "…"
+    }
+
+    /**
+     * Collects up to [limit] distinct normalized source labels from [sources], preserving
+     * oldest-first (first-seen) order.
+     */
+    public fun collect(
+        sources: Iterable<String?>,
+        limit: Int = MAX_SOURCES,
+        secretValues: Collection<String> = emptyList(),
+    ): List<String> {
+        if (limit <= 0) return emptyList()
+        val seen = LinkedHashSet<String>(minOf(limit, MAX_SOURCES))
+        for (raw in sources) {
+            val label = normalize(raw, secretValues) ?: continue
+            seen += label
+            if (seen.size >= limit) break
+        }
+        return if (seen.isEmpty()) emptyList() else seen.toList()
+    }
+}
+
+/**
  * Exact outbound record of what left the device for one model call (`RAVEN.md` §5).
  *
  * Secret plaintext values are never present; placeholders remain as `{{vault:...}}` or
