@@ -64,6 +64,12 @@ Every capability attaches lazily to `ProcessHost` (`process.notifications`, `pro
 - `permissions.special(SpecialAccess.Notifications | ExactAlarms | IgnoreBatteryOptimizations): Read<Boolean>`.
 - `permissions.openSettings(access): Boolean` — Play-safe settings launch from a foreground screen (never throws).
 
+## 6b. Power and Last Exit (`process.power`, `process.lastExit`)
+
+- `power.thermalStatus: Read<ThermalStatus>` (`None` … `Shutdown`; always `None` below API 29), `power.isPowerSaveMode: Read<Boolean>`, `power.isCharging: Read<Boolean>` (plugged in, even when full). Back off background work when hot; keep what the person asked for running.
+- `process.lastExit: ProcessExit?` — why the previous process ended (`ProcessExitReason.UserRequested` is Force stop; `Crash`, `Signaled`, `LowMemory`, …), read once per process; `null` below API 30. A reboot leaves no record, so compare `timestampMillis` with your own last saved time before trusting it.
+- Fakes: `FakePower` (`setThermalStatus`, `setPowerSaveMode`, `setCharging`; install under `PowerProcessKey`) and `FakeProcessExit` (`set(exit)`; install under `LastExitProcessKey`).
+
 ## 7. Deterministic Testing with Fakes & `TestSystemClock`
 
 On a non-Android `ProcessHost` (e.g., `TestProcessHost`), `process.notifications`, `process.work`, `process.alarms`, `process.foreground`, and `process.permissions` auto-create fakes sharing one `TestSystemClock` (or pre-install them via `NotificationsProcessKey`, `WorkProcessKey`, `AlarmsProcessKey`, `ForegroundProcessKey`, `PermissionsProcessKey`):
@@ -147,6 +153,8 @@ interface Permissions
     fun status(permission: String): Read<PermissionStatus>
     fun special(access: SpecialAccess): Read<Boolean>
     fun openSettings(access: SpecialAccess): Boolean
+val ProcessHost.power: PowerState
+val ProcessHost.lastExit: ProcessExit?
 class TestSystemClock(initialTimeMillis: Long = DEFAULT_INITIAL_TIME_MILLIS)
     fun advanceBy(duration: Duration)
     fun advanceTo(epochMillis: Long)
