@@ -48,8 +48,8 @@ public final class crow/agent/android/AgentHost : java/lang/AutoCloseable {
 	public static final field RECOVER_WORK_HANDLER Ljava/lang/String;
 	public static final field RECOVER_WORK_NAME Ljava/lang/String;
 	public static final field WAKE_WORK_HANDLER Ljava/lang/String;
-	public fun <init> (Lcrow/runtime/ProcessHost;Lcrow/agent/AgentDirectory;Lcrow/agent/android/AgentRuntimeFactory;Lkotlinx/coroutines/CoroutineScope;Lkotlin/coroutines/CoroutineContext;Lcrow/agent/AgentClock;Lcrow/agent/android/AgentForegroundConfig;Lcrow/agent/ScopeStore;Lkotlin/jvm/functions/Function0;Lcrow/agent/ApprovalProofVerifier;Lcrow/agent/VaultStore;)V
-	public synthetic fun <init> (Lcrow/runtime/ProcessHost;Lcrow/agent/AgentDirectory;Lcrow/agent/android/AgentRuntimeFactory;Lkotlinx/coroutines/CoroutineScope;Lkotlin/coroutines/CoroutineContext;Lcrow/agent/AgentClock;Lcrow/agent/android/AgentForegroundConfig;Lcrow/agent/ScopeStore;Lkotlin/jvm/functions/Function0;Lcrow/agent/ApprovalProofVerifier;Lcrow/agent/VaultStore;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public fun <init> (Lcrow/runtime/ProcessHost;Lcrow/agent/AgentDirectory;Lcrow/agent/android/AgentRuntimeFactory;Lkotlinx/coroutines/CoroutineScope;Lkotlin/coroutines/CoroutineContext;Lcrow/agent/AgentClock;Lcrow/agent/android/AgentForegroundConfig;Lcrow/agent/ScopeStore;Lkotlin/jvm/functions/Function0;Lcrow/agent/ApprovalProofVerifier;Lcrow/agent/VaultStore;Lkotlin/jvm/functions/Function0;)V
+	public synthetic fun <init> (Lcrow/runtime/ProcessHost;Lcrow/agent/AgentDirectory;Lcrow/agent/android/AgentRuntimeFactory;Lkotlinx/coroutines/CoroutineScope;Lkotlin/coroutines/CoroutineContext;Lcrow/agent/AgentClock;Lcrow/agent/android/AgentForegroundConfig;Lcrow/agent/ScopeStore;Lkotlin/jvm/functions/Function0;Lcrow/agent/ApprovalProofVerifier;Lcrow/agent/VaultStore;Lkotlin/jvm/functions/Function0;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public fun close ()V
 	public final fun enqueue (Ljava/lang/String;Lcrow/agent/InboxEvent;ZZZ)V
 	public static synthetic fun enqueue$default (Lcrow/agent/android/AgentHost;Ljava/lang/String;Lcrow/agent/InboxEvent;ZZZILjava/lang/Object;)V

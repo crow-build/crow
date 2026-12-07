@@ -245,6 +245,7 @@ public class RavenReplies(
                 phonePool = phonePool,
                 approvalProofs = biometricGate,
                 vaultStore = vaultStore,
+                sensitiveFilterMode = settings::sensitiveFilterMode,
             )
         // Migrate existing ravens and seed newly created ones with Simple defaults on IO.
         if (!process.owner.isDisposed) {
