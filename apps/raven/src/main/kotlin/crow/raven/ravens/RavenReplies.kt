@@ -818,7 +818,6 @@ public class RavenReplies(
         runId: String,
         idempotencyKey: String,
         prompt: String,
-        extraSecrets: Collection<String> = emptyList(),
     ): ToolExecutionResult {
         val store = images ?: return imageFailed("Images aren't available here.")
         val bubble = bubbles[ravenId] ?: return imageFailed("The image couldn't be made.")
@@ -835,7 +834,6 @@ public class RavenReplies(
             buildList {
                 keys.openRouter.getKey().ifBlank { null }?.let { add(it) }
                 key.ifBlank { null }?.let { add(it) }
-                addAll(extraSecrets)
             }
         val safePrompt = VaultPlaceholders.redactSecrets(prompt, activeKeys)
         val request = ImageRequest(key, settings.imageModel.peek().id, safePrompt, outputFile)
@@ -939,7 +937,6 @@ public class RavenReplies(
                         runId = context.runId,
                         idempotencyKey = context.idempotencyKey,
                         prompt = args.prompt.trim(),
-                        extraSecrets = context.vault.knownSecretValues(),
                     )
                 } catch (ce: CancellationException) {
                     throw ce
