@@ -109,6 +109,109 @@ class ChatScreenSmokeTest {
             }
     }
 
+    @Test
+    fun aRavenGetsItsOwnModelFromTheEditorAndCanFollowSettingsAgain() {
+        val store = ReactiveStore(InMemoryStoreBackend())
+        val process = TestProcessHost()
+        val ravens = ravens()
+        val graph =
+            createGraph<RavenGraph>(process) {
+                replace<ReactiveStore>(store)
+                replace<ChatSettings>(ChatSettings(store, BackendMode.Fake))
+                replace<ChatKeys>(ChatKeys(InMemoryApiKeyStore(), InMemoryApiKeyStore()))
+                replace<Ravens>(ravens)
+                replace<ModelCatalog>(ModelCatalog(store, FakeSource(), process.owner.coroutineScope))
+                replace<ImageStore>(
+                    ImageStore(MediaRepository(store), Files.createTempDirectory("raven-model").toFile())
+                )
+            }
+        headless(widthDp = 411, heightDp = 891, density = 1f, processHost = process) {
+                RavenRoot(graph, initialRoute = ChatRoute.EditRaven("huginn"))
+            }
+            .use { app ->
+                app.settle()
+                fun onScreen(text: String): Rect? =
+                    visibleBounds(app) { label, _ -> label != null && text in label }
+                fun tapVisible(text: String) =
+                    tap(app, checkNotNull(onScreen(text)) { "\"$text\" isn't on the visible page" })
+                fun scrollTo(text: String) {
+                    repeat(8) {
+                        val r = onScreen(text)
+                        if (r != null && r.bottom / app.density <= 780f) return
+                        app.drag(200f, 700f, 200f, 300f)
+                        app.settle()
+                    }
+                    error("couldn't scroll \"$text\" into view")
+                }
+
+                scrollTo("Same as Settings")
+                tapVisible("Same as Settings")
+                app.settle()
+                assertNotNull(onScreen("Claude Opus 5.5"), "the picker lists the models")
+                tapVisible("Claude Opus 5.5")
+                app.settle()
+                assertNotNull(onScreen("anthropic/claude-opus-5.5"), "the editor shows the pick")
+                assertNull(ravens.byId("huginn")?.model, "nothing is saved before Save")
+                tapVisible("Save")
+                app.settle()
+                assertEquals("anthropic/claude-opus-5.5", ravens.byId("huginn")?.model)
+
+                scrollTo("anthropic/claude-opus-5.5")
+                tapVisible("anthropic/claude-opus-5.5")
+                app.settle()
+                tapVisible("Same as Settings")
+                app.settle()
+                tapVisible("Save")
+                app.settle()
+                assertNull(ravens.byId("huginn")?.model, "following Settings stores no model")
+                assertEquals(BackendMode.Fake, graph.settings.backend.peek())
+            }
+    }
+
+    @Test
+    fun startFreshFromTheTopBarLeavesADivider() {
+        val store = ReactiveStore(InMemoryStoreBackend())
+        val fake = FakeBackend(synchronous = true)
+        val fakeImages = FakeImageBackend(synchronous = true)
+        val mediaDir = Files.createTempDirectory("raven-fresh").toFile()
+        val process = TestProcessHost()
+        val graph =
+            createGraph<RavenGraph>(process) {
+                replace<ReactiveStore>(store)
+                replace<ChatSettings>(ChatSettings(store, BackendMode.Fake))
+                replace<ChatKeys>(ChatKeys(InMemoryApiKeyStore(), InMemoryApiKeyStore()))
+                replace<ChatBackends>(ChatBackends(fake, fake, fakeImages, fakeImages))
+                replace<ImageStore>(ImageStore(MediaRepository(store), mediaDir))
+                replace<Ravens>(ravens())
+            }
+        try {
+            headless(widthDp = 411, heightDp = 891, density = 1f, processHost = process) {
+                    RavenRoot(graph)
+                }
+                .use { app ->
+                    app.settle()
+                    fun onScreen(text: String): Rect? =
+                        visibleBounds(app) { label, _ -> label != null && text in label }
+                    assertNull(onScreen("Start fresh"), "an empty conversation has nothing to clear")
+                    graph.conversation.send("Hello")
+                    repeat(50) {
+                        if (!graph.conversation.isStreaming.peek()) return@repeat
+                        app.settle()
+                        Thread.sleep(10)
+                    }
+                    app.settle()
+                    tap(app, checkNotNull(onScreen("Start fresh")) { "no Start fresh button" })
+                    app.settle()
+                    assertNotNull(onScreen("Started fresh"), "a divider marks where")
+                    assertNull(onScreen("Start fresh"), "the button hides until there's something new")
+                }
+        } finally {
+            graph.close()
+            process.close()
+            mediaDir.deleteRecursively()
+        }
+    }
+
     /** Ravens in a temporary folder, with the primary already made unless [onboarded] is false. */
     private fun ravens(onboarded: Boolean = true): Ravens =
         Ravens(AgentDirectory(Files.createTempDirectory("raven-smoke").toFile())).apply {
@@ -301,6 +404,7 @@ class ChatScreenSmokeTest {
 
         assertEquals(0, subscriberCount(state.messages), "No leaked messages subscribers")
         assertEquals(0, subscriberCount(state.isStreaming), "No leaked isStreaming subscribers")
+        assertEquals(0, subscriberCount(state.canStartFresh), "No leaked canStartFresh subscribers")
         assertEquals(0, subscriberCount(settings.theme), "No leaked theme subscribers")
         graph.close()
         process.close()

@@ -136,11 +136,23 @@ public class ConversationState(
 
     /**
      * Starts the open conversation fresh for its raven: what came before stays here, out of the
-     * raven's sight (`RAVEN-R5C.md` §3.2).
+     * raven's sight (`RAVEN-R5C.md` §3.2), below a divider on the last message.
      */
     public fun startFresh() {
         val id = activeConversationId.peek() ?: return
         replier(id).startFresh(id)
+        val last = messages.peek().lastOrNull() ?: return
+        if (last.freshAfter.peek()) return
+        last.freshAfter.value = true
+        // A reply still settling saves again later; its snapshot carries the mark too.
+        repository.conversation(id)?.let { repository.saveMessage(last.toSnapshot(), it) }
+    }
+
+    /** Whether Start fresh would change anything: the last message isn't already behind one. Tracked. */
+    public val canStartFresh: Read<Boolean> = derived(lazy = true) {
+        // Lazy: it reads every message's mark, so it lets go of them while no screen shows it.
+        val last = messages.value.lastOrNull()
+        last != null && !last.freshAfter.value
     }
 
     /**

@@ -834,6 +834,40 @@ class RavenRepliesTest {
     }
 
     @Test
+    fun startFreshLeavesOneMarkOnTheLastMessageThatIsStored() {
+        val s = setup(listOf(ModelResponse(text = "Hi, Ada."), ModelResponse(text = "Again.")))
+        assertFalse(s.chat.state.canStartFresh.peek(), "nothing to start fresh from")
+        s.send("Hello")
+        assertTrue(s.chat.state.canStartFresh.peek())
+
+        s.chat.state.startFresh()
+        s.settle()
+        assertTrue(s.reply().freshAfter.peek())
+        assertFalse(s.chat.state.canStartFresh.peek(), "a second Start fresh would change nothing")
+        s.chat.state.startFresh()
+        val stored = s.chat.repository.loadMessages(s.conversationId)
+        assertEquals(listOf(false, true), stored.map { it.freshAfter })
+        val roundTrip = stored.map { crow.raven.data.MessageCodec.decode(crow.raven.data.MessageCodec.encode(it)) }
+        assertEquals(listOf(false, true), roundTrip.map { it.freshAfter }, "the mark is in the stored record")
+
+        // The mark stays where it was; the new exchange can start fresh again.
+        s.send("Next")
+        assertEquals(listOf(false, true, false, false), s.chat.repository.loadMessages(s.conversationId).map { it.freshAfter })
+        assertTrue(s.chat.state.canStartFresh.peek())
+        assertFalse("Hello" in s.requestText())
+    }
+
+    @Test
+    fun aRavensOwnModelIsTheOneItsRepliesUse() {
+        val s = setup(listOf(ModelResponse(text = "One."), ModelResponse(text = "Two.")))
+        s.send("Hi")
+        assertEquals(s.chat.settings.modelId.peek(), s.requests().last().model, "no model of its own: Settings'")
+        s.ravens.update(checkNotNull(s.ravens.primary()).copy(model = "anthropic/claude-opus-5.5"))
+        s.send("Hi again")
+        assertEquals("anthropic/claude-opus-5.5", s.requests().last().model)
+    }
+
+    @Test
     fun startFreshAndAMessageRightAfterItKeepTheirOrder() {
         val gate = Gate()
         val s =

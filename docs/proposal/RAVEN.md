@@ -177,7 +177,7 @@ Raven pulls these into Crow. Each is built to Crow's bar: explicit API, KDoc, te
   5. **Steps (done):** each tool call shows as a step above the answer (stored with the message); a write after outside text waits on an approval card that says why and offers Start fresh when that would stop it asking.
   6. **Images as a tool (done)**, one per reply, with queue progress and a media item; Retry adds a note to the log instead of resending the message.
   7. **Migration (done):** a raven's conversation from before is brought into its empty log once.
-  8. **Open:** a per-raven model picker (the runner already uses `AgentProfile.model`), soul or rules changes the raven proposes as a diff, a visible marker where the person started fresh, and resuming a reply a killed process cut off (stopped for now; resume comes with background runs in R6).
+  8. **Done (2026-12-06):** a per-raven model picker (the editor's Model row; "Same as Settings" stores no model) and a visible marker where the person started fresh (a top-bar Start fresh button and a stored divider under the last message). **Open:** soul or rules changes the raven proposes as a diff, and resuming a reply a killed process cut off (stopped for now; resume comes with background runs in R6).
   9. **Done differently (R6e, 2026-12-06):** `sh` came back as an in-process interpreter that never starts a process ([RAVEN-R6.md](RAVEN-R6.md) §6). The plan here was: `sh` comes back with records an unconfined process can't forge (a Keystore HMAC); until then ravens have the file tools only. Directory writes need a lock once a background service also writes.
 
 Each slice is reviewed line by line, gets targeted mutants, passes the suite, and goes on the user's phone before the next one starts on the same files.

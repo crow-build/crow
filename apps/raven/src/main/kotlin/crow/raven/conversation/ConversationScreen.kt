@@ -24,6 +24,7 @@ import crow.symbols.Symbols
 import crow.symbols.rounded.KeyboardArrowDown
 import crow.symbols.rounded.Menu
 import crow.symbols.rounded.PhotoLibrary
+import crow.symbols.rounded.RestartAlt
 import crow.ui.Alignment
 import crow.ui.Arrangement
 import crow.ui.Box
@@ -134,29 +135,32 @@ internal fun ConversationScreen(
             contentPadding = listPadding,
         ) {
             items(state.messages.value, key = { it.id }) { msg ->
-                MessageRow(
-                    message = msg,
-                    isStreaming = state.isStreaming.value,
-                    canRetry =
-                        !state.isStreaming.value && state.messages.value.lastOrNull()?.id == msg.id,
-                    isSeen = state.isUserMessageSeen(msg.id),
-                    onRetry = {
-                        haptics.perform(HapticType.Light)
-                        stickToBottom.jumpToBottom(animate = false)
-                        state.retry(msg.id)
-                    },
-                    onCopy = { context.copyToClipboard(msg.text.peek()) },
-                    onOpenSettings = onOpenSettings,
-                    onOpenImage = onOpenImage,
-                    onAnswer = { approved ->
-                        haptics.perform(HapticType.Light)
-                        state.answer(approved)
-                    },
-                    onStartFresh = {
-                        haptics.perform(HapticType.Medium)
-                        state.startFresh()
-                    },
-                )
+                Column {
+                    MessageRow(
+                        message = msg,
+                        isStreaming = state.isStreaming.value,
+                        canRetry =
+                            !state.isStreaming.value && state.messages.value.lastOrNull()?.id == msg.id,
+                        isSeen = state.isUserMessageSeen(msg.id),
+                        onRetry = {
+                            haptics.perform(HapticType.Light)
+                            stickToBottom.jumpToBottom(animate = false)
+                            state.retry(msg.id)
+                        },
+                        onCopy = { context.copyToClipboard(msg.text.peek()) },
+                        onOpenSettings = onOpenSettings,
+                        onOpenImage = onOpenImage,
+                        onAnswer = { approved ->
+                            haptics.perform(HapticType.Light)
+                            state.answer(approved)
+                        },
+                        onStartFresh = {
+                            haptics.perform(HapticType.Medium)
+                            state.startFresh()
+                        },
+                    )
+                    if (msg.freshAfter.value) FreshDivider()
+                }
             }
         }
 
@@ -206,8 +210,8 @@ internal fun ConversationScreen(
             }
         }
 
-        // Floating glass top chrome: the way to the ravens with the raven's name, and media. A
-        // raven has one conversation, so there's no new-chat button.
+        // Floating glass top chrome: the way to the ravens with the raven's name, Start fresh, and
+        // media. A raven has one conversation, so there's no new-chat button.
         Row(
             Modifier.fillMaxWidth()
                 .align(Alignment.TopCenter)
@@ -224,6 +228,16 @@ internal fun ConversationScreen(
                     contentDescription = "Ravens",
                     title = headerTitle.value,
                     onClick = onOpenRavens,
+                )
+            }
+            if (raven.value != null && state.canStartFresh.value) {
+                GlassIconButton(
+                    symbol = Symbols.Rounded.RestartAlt,
+                    contentDescription = "Start fresh",
+                    onClick = {
+                        haptics.perform(HapticType.Medium)
+                        state.startFresh()
+                    },
                 )
             }
             GlassIconButton(
@@ -283,5 +297,26 @@ private fun EmptyConversationPrompt(
                 }
             }
         }
+    }
+}
+
+/**
+ * Where the person started fresh: the raven doesn't see the messages above (they stay here for the
+ * person).
+ */
+@Ui
+private fun FreshDivider() {
+    Row(
+        Modifier.fillMaxWidth().padding(vertical = 12.dp),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(Modifier.weight(1f).height(1.dp).background(Lens.colors.border))
+        Text(
+            "Started fresh · it doesn't see the messages above",
+            style = Lens.typography.footnote,
+            color = Lens.colors.mutedForeground,
+        )
+        Box(Modifier.weight(1f).height(1.dp).background(Lens.colors.border))
     }
 }
