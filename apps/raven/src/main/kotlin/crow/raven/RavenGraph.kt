@@ -45,15 +45,21 @@ public interface RavenGraph {
     public val conversation: ConversationState
     public val models: ModelCatalog
     public val ravens: Ravens
+    public val ravenReplies: RavenReplies
 }
 
 /**
- * Builds the graph when the process starts (a window recreated later reuses it), saves pending
- * writes whenever the app goes to the background, and closes everything with the process.
+ * Builds the graph when the process starts (a window recreated later reuses it), ensures
+ * [RavenReplies] and its `AgentHost` register background handlers and run `recoverOpenRuns()` even
+ * on cold background starts, saves pending writes whenever the app goes to the background, and
+ * closes everything with the process.
  */
 @CrowApplication
 public fun createRavenGraph(process: ProcessHost): RavenGraph {
     val graph = createGraph<RavenGraph>(process)
+    // Eagerly initialize RavenReplies + AgentHost so Work handlers register and recoverOpenRuns()
+    // runs on cold starts even when no Activity is created (RAVEN-R6.md §1).
+    graph.ravenReplies
     runWithOwner(process.owner) {
         effect({ process.isForeground.value }) { foreground, previous ->
             if (!foreground && previous == true) graph.store.flushDisk()
@@ -113,16 +119,28 @@ public fun turnRunner(
 public fun ravens(process: ProcessHost): Ravens =
     Ravens(AgentDirectory(File(chatDir(process), "ravens")))
 
-/** A raven's replies run on `crow-agent`, on the process's scope like [turnRunner]'s. */
+/** A raven's replies run on `crow-agent-android`'s `AgentHost` at process scope. */
 @Provides(App::class)
 public fun ravenReplies(
+    process: ProcessHost,
     ravens: Ravens,
+    repository: ConversationRepository,
+    store: ReactiveStore,
     settings: ChatSettings,
     keys: ChatKeys,
     backends: ChatBackends,
     images: ImageStore,
-    process: ProcessHost,
-): RavenReplies = RavenReplies(ravens, settings, keys, backends, images, process.owner.coroutineScope)
+): RavenReplies =
+    RavenReplies(
+        process = process,
+        ravens = ravens,
+        repository = repository,
+        store = store,
+        settings = settings,
+        keys = keys,
+        backends = backends,
+        images = images,
+    )
 
 /** A raven's conversation replies through [RavenReplies]; a chat from before ravens, [TurnRunner]. */
 @Provides(App::class)
