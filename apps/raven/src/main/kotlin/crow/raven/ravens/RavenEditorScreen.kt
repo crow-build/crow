@@ -12,9 +12,12 @@ import crow.lens.ListGroup
 import crow.lens.TextArea
 import crow.raven.chrome.GlassActionPill
 import crow.raven.chrome.StatusBarGlass
+import crow.raven.data.ChatSettings
+import crow.raven.data.RavenNotificationOverride
 import crow.raven.models.ModelCatalog
 import crow.raven.models.ModelPicker
 import crow.raven.models.SAME_AS_SETTINGS
+import crow.raven.notify.RavenNotificationRow
 import crow.runtime.Once
 import crow.runtime.TextState
 import crow.runtime.Ui
@@ -60,6 +63,7 @@ internal fun RavenEditorScreen(
     @Once ravens: Ravens,
     @Once existing: AgentProfile?,
     @Once models: ModelCatalog,
+    @Once settings: ChatSettings,
     @Once appModel: Read<String>,
     @Once model: Read<String>,
     @Once onPickModel: () -> Unit,
@@ -72,6 +76,8 @@ internal fun RavenEditorScreen(
     val color = signal(existing?.identity?.color ?: Ravens.COLORS[1])
     val soul = TextState(existing?.soul.orEmpty())
     val rules = TextState(existing?.rules.orEmpty())
+    val notifOverride =
+        signal(existing?.let { settings.ravenNotificationOverride(it.id) } ?: RavenNotificationOverride())
     val nameError = signal<String?>(null)
     val confirmDelete = signal(false)
 
@@ -83,7 +89,7 @@ internal fun RavenEditorScreen(
         }
         val identity = AgentIdentity(trimmed, avatar.peek(), color.peek())
         if (existing == null) {
-            onCreated(
+            val created =
                 ravens.create(
                     AgentProfile(
                         id = "",
@@ -93,7 +99,8 @@ internal fun RavenEditorScreen(
                         model = model.peek().ifEmpty { null },
                     )
                 )
-            )
+            settings.setRavenNotificationOverride(created.id, notifOverride.peek())
+            onCreated(created)
         } else {
             ravens.update(
                 existing.copy(
@@ -103,6 +110,7 @@ internal fun RavenEditorScreen(
                     model = model.peek().ifEmpty { null },
                 )
             )
+            settings.setRavenNotificationOverride(existing.id, notifOverride.peek())
             onBack()
         }
     }
@@ -181,6 +189,7 @@ internal fun RavenEditorScreen(
                     )
                 }
             }
+            RavenNotificationRow(settings = settings, override = notifOverride)
             if (existing != null && !existing.primary) {
                 Box(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp)) {
                     Button(

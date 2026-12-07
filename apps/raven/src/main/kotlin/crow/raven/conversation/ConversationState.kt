@@ -176,6 +176,40 @@ public class ConversationState(
     }
 
     /**
+     * Records a user message originating outside the composer (such as an inline notification
+     * reply) into [conversationId], reusing [ConversationState]'s timestamp, preview, and live
+     * list update rules without requiring [conversationId] to be open.
+     */
+    internal fun recordExternalUserMessage(conversationId: String, rawText: String): LiveMessage? {
+        val text = rawText.trim()
+        if (text.isEmpty()) return null
+        val isOpen = activeConversationId.peek() == conversationId
+        val lastMs =
+            if (isOpen) messages.peek().lastOrNull()?.createdAtMs
+            else repository.loadMessages(conversationId).lastOrNull()?.createdAtMs
+        val now = maxOf(clock(), if (lastMs == null) clock() else lastMs + 1L)
+        val existing = repository.conversation(conversationId)
+        val conversation =
+            if (existing != null) {
+                existing.copy(
+                    title =
+                        if (existing.title == Turns.DEFAULT_TITLE) Turns.title(text)
+                        else existing.title,
+                    updatedAtMs = now,
+                    lastPreview = Turns.preview(text),
+                )
+            } else {
+                Conversation(conversationId, Turns.title(text), now, now, Turns.preview(text))
+            }
+        val user = LiveMessage(ids(), conversationId, MessageRole.User, now, initialText = text)
+        repository.saveMessage(user.toSnapshot(), conversation)
+        if (isOpen) {
+            messages.value = messages.peek() + user
+        }
+        return user
+    }
+
+    /**
      * Retries the last reply when it didn't complete (failed, refused or stopped): it is replaced
      * by a new one. The conversation stays one log (RAVEN.md R1).
      */

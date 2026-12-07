@@ -21,6 +21,7 @@ import crow.raven.data.SecretApiKeyStore
 import crow.raven.data.openChatStore
 import crow.raven.models.ModelCatalog
 import crow.raven.models.OpenRouterModelSource
+import crow.raven.notify.RavenNotifications
 import crow.raven.ravens.RavenReplies
 import crow.raven.ravens.Ravens
 import crow.runtime.CrowApplication
@@ -46,20 +47,23 @@ public interface RavenGraph {
     public val models: ModelCatalog
     public val ravens: Ravens
     public val ravenReplies: RavenReplies
+    public val notifications: RavenNotifications
 }
 
 /**
  * Builds the graph when the process starts (a window recreated later reuses it), ensures
- * [RavenReplies] and its `AgentHost` register background handlers and run `recoverOpenRuns()` even
- * on cold background starts, saves pending writes whenever the app goes to the background, and
- * closes everything with the process.
+ * [RavenReplies], its `AgentHost`, and [RavenNotifications] register background/notification
+ * handlers and run `recoverOpenRuns()` even on cold background starts, saves pending writes
+ * whenever the app goes to the background, and closes everything with the process.
  */
 @CrowApplication
 public fun createRavenGraph(process: ProcessHost): RavenGraph {
     val graph = createGraph<RavenGraph>(process)
-    // Eagerly initialize RavenReplies + AgentHost so Work handlers register and recoverOpenRuns()
-    // runs on cold starts even when no Activity is created (RAVEN-R6.md §1).
+    // Eagerly initialize RavenReplies + AgentHost and RavenNotifications so Work / notification
+    // action handlers register and recoverOpenRuns() runs on cold starts even when no Activity is
+    // created (RAVEN-R6.md §§1, 5).
     graph.ravenReplies
+    graph.notifications
     runWithOwner(process.owner) {
         effect({ process.isForeground.value }) { foreground, previous ->
             if (!foreground && previous == true) graph.store.flushDisk()
@@ -150,6 +154,26 @@ public fun conversationState(
     ravenReplies: RavenReplies,
 ): ConversationState =
     ConversationState(repository, runner, ravenReplies, isRavenConversation = { Ravens.ravenIdOf(it) != null })
+
+/** Outbox (`files/raven/outbox.json`) and Android notification channels/actions (`RAVEN-R6.md` §5). */
+@Provides(App::class)
+public fun ravenNotifications(
+    process: ProcessHost,
+    ravens: Ravens,
+    ravenReplies: RavenReplies,
+    conversation: ConversationState,
+    store: ReactiveStore,
+    settings: ChatSettings,
+): RavenNotifications =
+    RavenNotifications(
+        process = process,
+        outboxFile = File(process.dataDir?.let { File(it, "raven") } ?: ravens.directory.root, "outbox.json"),
+        ravens = ravens,
+        ravenReplies = ravenReplies,
+        conversation = conversation,
+        store = store,
+        settings = settings,
+    )
 
 /**
  * The model list refreshes on the process's scope: leaving the picker doesn't drop a fetch halfway.

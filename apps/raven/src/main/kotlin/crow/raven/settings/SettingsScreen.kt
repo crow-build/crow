@@ -27,6 +27,7 @@ import crow.raven.data.ImageModelOption
 import crow.raven.data.ThemeMode
 import crow.raven.models.ModelCatalog
 import crow.raven.models.ModelPicker
+import crow.raven.notify.NotificationSettingsSection
 import crow.runtime.Once
 import crow.runtime.PasswordTransformation
 import crow.runtime.TextState
@@ -231,7 +232,10 @@ internal fun SettingsScreen(
                 }
             }
 
-            // 5. Debug backend switcher (selects FakeBackend for offline testing / emulator checks)
+            // 5. Notifications: default daily budget, quiet hours, and permission banner
+            NotificationSettingsSection(settings = settings)
+
+            // 6. Debug backend switcher (selects FakeBackend for offline testing / emulator checks)
             ListGroup(
                 header = "DEBUG",
                 footer =
