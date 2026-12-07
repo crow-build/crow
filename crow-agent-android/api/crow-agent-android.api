@@ -1,0 +1,205 @@
+public final class crow/agent/android/AgentDeferReason : java/lang/Enum {
+	public static final field ThermalCritical Lcrow/agent/android/AgentDeferReason;
+	public static final field ThermalSevere Lcrow/agent/android/AgentDeferReason;
+	public static fun getEntries ()Lkotlin/enums/EnumEntries;
+	public static fun valueOf (Ljava/lang/String;)Lcrow/agent/android/AgentDeferReason;
+	public static fun values ()[Lcrow/agent/android/AgentDeferReason;
+}
+
+public final class crow/agent/android/AgentHost : java/lang/AutoCloseable {
+	public static final field Companion Lcrow/agent/android/AgentHost$Companion;
+	public static final field RECOVER_WORK_HANDLER Ljava/lang/String;
+	public static final field RECOVER_WORK_NAME Ljava/lang/String;
+	public static final field WAKE_WORK_HANDLER Ljava/lang/String;
+	public fun <init> (Lcrow/runtime/ProcessHost;Lcrow/agent/AgentDirectory;Lcrow/agent/android/AgentRuntimeFactory;Lkotlinx/coroutines/CoroutineScope;Lkotlin/coroutines/CoroutineContext;Lcrow/agent/AgentClock;)V
+	public synthetic fun <init> (Lcrow/runtime/ProcessHost;Lcrow/agent/AgentDirectory;Lcrow/agent/android/AgentRuntimeFactory;Lkotlinx/coroutines/CoroutineScope;Lkotlin/coroutines/CoroutineContext;Lcrow/agent/AgentClock;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public fun close ()V
+	public final fun enqueue (Ljava/lang/String;Lcrow/agent/InboxEvent;ZZZ)V
+	public static synthetic fun enqueue$default (Lcrow/agent/android/AgentHost;Ljava/lang/String;Lcrow/agent/InboxEvent;ZZZILjava/lang/Object;)V
+	public final fun forget (Ljava/lang/String;Lkotlin/jvm/functions/Function0;)V
+	public static synthetic fun forget$default (Lcrow/agent/android/AgentHost;Ljava/lang/String;Lkotlin/jvm/functions/Function0;ILjava/lang/Object;)V
+	public final fun observe (Ljava/lang/String;)Lcrow/signals/Read;
+	public final fun onRunEvent (Lkotlin/jvm/functions/Function2;)Lkotlin/jvm/functions/Function0;
+	public final fun recoverOpenRuns ()V
+	public final fun startFresh (Ljava/lang/String;)V
+	public final fun stop (Ljava/lang/String;)V
+	public final fun stopAll ()V
+	public final fun wake (Ljava/lang/String;ZZ)V
+	public static synthetic fun wake$default (Lcrow/agent/android/AgentHost;Ljava/lang/String;ZZILjava/lang/Object;)V
+}
+
+public final class crow/agent/android/AgentHost$Companion {
+	public final fun deferWorkName (Ljava/lang/String;)Ljava/lang/String;
+	public final fun getRECOVER_DELAY-UwyO8pc ()J
+	public final fun getTHERMAL_DEFER_DELAY-UwyO8pc ()J
+}
+
+public abstract interface class crow/agent/android/AgentHostEvent {
+}
+
+public final class crow/agent/android/AgentHostEvent$Error : crow/agent/android/AgentHostEvent {
+	public fun <init> (Ljava/lang/Throwable;)V
+	public final fun component1 ()Ljava/lang/Throwable;
+	public final fun copy (Ljava/lang/Throwable;)Lcrow/agent/android/AgentHostEvent$Error;
+	public static synthetic fun copy$default (Lcrow/agent/android/AgentHostEvent$Error;Ljava/lang/Throwable;ILjava/lang/Object;)Lcrow/agent/android/AgentHostEvent$Error;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getError ()Ljava/lang/Throwable;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class crow/agent/android/AgentHostEvent$Logged : crow/agent/android/AgentHostEvent {
+	public fun <init> (Lcrow/agent/AgentEvent;)V
+	public final fun component1 ()Lcrow/agent/AgentEvent;
+	public final fun copy (Lcrow/agent/AgentEvent;)Lcrow/agent/android/AgentHostEvent$Logged;
+	public static synthetic fun copy$default (Lcrow/agent/android/AgentHostEvent$Logged;Lcrow/agent/AgentEvent;ILjava/lang/Object;)Lcrow/agent/android/AgentHostEvent$Logged;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getEvent ()Lcrow/agent/AgentEvent;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class crow/agent/android/AgentHostEvent$RunSettled : crow/agent/android/AgentHostEvent {
+	public fun <init> (Lcrow/agent/AgentRunResult;)V
+	public final fun component1 ()Lcrow/agent/AgentRunResult;
+	public final fun copy (Lcrow/agent/AgentRunResult;)Lcrow/agent/android/AgentHostEvent$RunSettled;
+	public static synthetic fun copy$default (Lcrow/agent/android/AgentHostEvent$RunSettled;Lcrow/agent/AgentRunResult;ILjava/lang/Object;)Lcrow/agent/android/AgentHostEvent$RunSettled;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getResult ()Lcrow/agent/AgentRunResult;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class crow/agent/android/AgentHostEvent$RunStarted : crow/agent/android/AgentHostEvent {
+	public fun <init> (Ljava/lang/String;Z)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun component2 ()Z
+	public final fun copy (Ljava/lang/String;Z)Lcrow/agent/android/AgentHostEvent$RunStarted;
+	public static synthetic fun copy$default (Lcrow/agent/android/AgentHostEvent$RunStarted;Ljava/lang/String;ZILjava/lang/Object;)Lcrow/agent/android/AgentHostEvent$RunStarted;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getResumed ()Z
+	public final fun getRunId ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class crow/agent/android/AgentHostEvent$Stream : crow/agent/android/AgentHostEvent {
+	public fun <init> (Ljava/lang/String;Lcrow/agent/ModelStreamEvent;)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun component2 ()Lcrow/agent/ModelStreamEvent;
+	public final fun copy (Ljava/lang/String;Lcrow/agent/ModelStreamEvent;)Lcrow/agent/android/AgentHostEvent$Stream;
+	public static synthetic fun copy$default (Lcrow/agent/android/AgentHostEvent$Stream;Ljava/lang/String;Lcrow/agent/ModelStreamEvent;ILjava/lang/Object;)Lcrow/agent/android/AgentHostEvent$Stream;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getEvent ()Lcrow/agent/ModelStreamEvent;
+	public final fun getRunId ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class crow/agent/android/AgentHostEvent$WakeDeferred : crow/agent/android/AgentHostEvent {
+	public fun <init> (Lcrow/agent/android/AgentDeferReason;)V
+	public final fun component1 ()Lcrow/agent/android/AgentDeferReason;
+	public final fun copy (Lcrow/agent/android/AgentDeferReason;)Lcrow/agent/android/AgentHostEvent$WakeDeferred;
+	public static synthetic fun copy$default (Lcrow/agent/android/AgentHostEvent$WakeDeferred;Lcrow/agent/android/AgentDeferReason;ILjava/lang/Object;)Lcrow/agent/android/AgentHostEvent$WakeDeferred;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getReason ()Lcrow/agent/android/AgentDeferReason;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class crow/agent/android/AgentLiveState {
+	public fun <init> (Ljava/lang/String;Lcrow/agent/AgentRunStatus;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/util/List;Lcrow/agent/PendingApproval;Ljava/lang/String;Lcrow/agent/ModelErrorKind;Z)V
+	public synthetic fun <init> (Ljava/lang/String;Lcrow/agent/AgentRunStatus;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/util/List;Lcrow/agent/PendingApproval;Ljava/lang/String;Lcrow/agent/ModelErrorKind;ZILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun component10 ()Z
+	public final fun component2 ()Lcrow/agent/AgentRunStatus;
+	public final fun component3 ()Ljava/lang/String;
+	public final fun component4 ()Ljava/lang/String;
+	public final fun component5 ()Ljava/lang/String;
+	public final fun component6 ()Ljava/util/List;
+	public final fun component7 ()Lcrow/agent/PendingApproval;
+	public final fun component8 ()Ljava/lang/String;
+	public final fun component9 ()Lcrow/agent/ModelErrorKind;
+	public final fun copy (Ljava/lang/String;Lcrow/agent/AgentRunStatus;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/util/List;Lcrow/agent/PendingApproval;Ljava/lang/String;Lcrow/agent/ModelErrorKind;Z)Lcrow/agent/android/AgentLiveState;
+	public static synthetic fun copy$default (Lcrow/agent/android/AgentLiveState;Ljava/lang/String;Lcrow/agent/AgentRunStatus;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/util/List;Lcrow/agent/PendingApproval;Ljava/lang/String;Lcrow/agent/ModelErrorKind;ZILjava/lang/Object;)Lcrow/agent/android/AgentLiveState;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getAgentId ()Ljava/lang/String;
+	public final fun getLastError ()Ljava/lang/String;
+	public final fun getLastErrorKind ()Lcrow/agent/ModelErrorKind;
+	public final fun getPendingApproval ()Lcrow/agent/PendingApproval;
+	public final fun getResuming ()Z
+	public final fun getRunId ()Ljava/lang/String;
+	public final fun getStatus ()Lcrow/agent/AgentRunStatus;
+	public final fun getStreamingReasoning ()Ljava/lang/String;
+	public final fun getStreamingText ()Ljava/lang/String;
+	public final fun getToolCalls ()Ljava/util/List;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class crow/agent/android/AgentRuntimeConfig {
+	public fun <init> (Ljava/lang/String;Lcrow/agent/ModelProvider;Lcrow/agent/AgentToolRegistry;Ljava/lang/String;Lkotlin/jvm/functions/Function0;Lcrow/agent/SecretVault;Lcrow/agent/AgentScope;Ljava/lang/String;Ljava/lang/Long;IIII)V
+	public synthetic fun <init> (Ljava/lang/String;Lcrow/agent/ModelProvider;Lcrow/agent/AgentToolRegistry;Ljava/lang/String;Lkotlin/jvm/functions/Function0;Lcrow/agent/SecretVault;Lcrow/agent/AgentScope;Ljava/lang/String;Ljava/lang/Long;IIIIILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun component10 ()I
+	public final fun component11 ()I
+	public final fun component12 ()I
+	public final fun component13 ()I
+	public final fun component2 ()Lcrow/agent/ModelProvider;
+	public final fun component3 ()Lcrow/agent/AgentToolRegistry;
+	public final fun component4 ()Ljava/lang/String;
+	public final fun component5 ()Lkotlin/jvm/functions/Function0;
+	public final fun component6 ()Lcrow/agent/SecretVault;
+	public final fun component7 ()Lcrow/agent/AgentScope;
+	public final fun component8 ()Ljava/lang/String;
+	public final fun component9 ()Ljava/lang/Long;
+	public final fun copy (Ljava/lang/String;Lcrow/agent/ModelProvider;Lcrow/agent/AgentToolRegistry;Ljava/lang/String;Lkotlin/jvm/functions/Function0;Lcrow/agent/SecretVault;Lcrow/agent/AgentScope;Ljava/lang/String;Ljava/lang/Long;IIII)Lcrow/agent/android/AgentRuntimeConfig;
+	public static synthetic fun copy$default (Lcrow/agent/android/AgentRuntimeConfig;Ljava/lang/String;Lcrow/agent/ModelProvider;Lcrow/agent/AgentToolRegistry;Ljava/lang/String;Lkotlin/jvm/functions/Function0;Lcrow/agent/SecretVault;Lcrow/agent/AgentScope;Ljava/lang/String;Ljava/lang/Long;IIIIILjava/lang/Object;)Lcrow/agent/android/AgentRuntimeConfig;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getContextChars ()I
+	public final fun getContextExchanges ()I
+	public final fun getMaxResumes ()I
+	public final fun getMaxTokens ()Ljava/lang/Long;
+	public final fun getMaxTurnsPerRun ()I
+	public final fun getModel ()Ljava/lang/String;
+	public final fun getProvider ()Lcrow/agent/ModelProvider;
+	public final fun getReasoningEffort ()Ljava/lang/String;
+	public final fun getScope ()Lcrow/agent/AgentScope;
+	public final fun getSystemPrompt ()Ljava/lang/String;
+	public final fun getSystemPromptSource ()Lkotlin/jvm/functions/Function0;
+	public final fun getTools ()Lcrow/agent/AgentToolRegistry;
+	public final fun getVault ()Lcrow/agent/SecretVault;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public abstract interface class crow/agent/android/AgentRuntimeFactory {
+	public abstract fun create (Ljava/lang/String;)Lcrow/agent/android/AgentRuntimeConfig;
+}
+
+public final class crow/agent/android/AgentToolCallState {
+	public fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Lcrow/agent/android/AgentToolCallStatus;)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun component2 ()Ljava/lang/String;
+	public final fun component3 ()Ljava/lang/String;
+	public final fun component4 ()Lcrow/agent/android/AgentToolCallStatus;
+	public final fun copy (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Lcrow/agent/android/AgentToolCallStatus;)Lcrow/agent/android/AgentToolCallState;
+	public static synthetic fun copy$default (Lcrow/agent/android/AgentToolCallState;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Lcrow/agent/android/AgentToolCallStatus;ILjava/lang/Object;)Lcrow/agent/android/AgentToolCallState;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getArgumentsJson ()Ljava/lang/String;
+	public final fun getCallId ()Ljava/lang/String;
+	public final fun getStatus ()Lcrow/agent/android/AgentToolCallStatus;
+	public final fun getToolName ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class crow/agent/android/AgentToolCallStatus : java/lang/Enum {
+	public static final field Done Lcrow/agent/android/AgentToolCallStatus;
+	public static final field Failed Lcrow/agent/android/AgentToolCallStatus;
+	public static final field Running Lcrow/agent/android/AgentToolCallStatus;
+	public static fun getEntries ()Lkotlin/enums/EnumEntries;
+	public static fun valueOf (Ljava/lang/String;)Lcrow/agent/android/AgentToolCallStatus;
+	public static fun values ()[Lcrow/agent/android/AgentToolCallStatus;
+}
+

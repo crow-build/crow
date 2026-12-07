@@ -1,0 +1,1395 @@
+package crow.agent.android
+
+import crow.agent.AgentClock
+import crow.agent.AgentDirectory
+import crow.agent.AgentEvent
+import crow.agent.AgentEventEntry
+import crow.agent.AgentReplay
+import crow.agent.AgentReplayState
+import crow.agent.AgentRunResult
+import crow.agent.AgentRunStatus
+import crow.agent.AgentRunner
+import crow.agent.InboxEntry
+import crow.agent.InboxEvent
+import crow.agent.ModelStreamEvent
+import crow.agent.SystemAgentClock
+import crow.runtime.ProcessHost
+import crow.signals.Disposable
+import crow.signals.Equality
+import crow.signals.Lane
+import crow.signals.Read
+import crow.signals.Signal
+import crow.signals.currentOwner
+import crow.signals.effect
+import crow.signals.externalSignal
+import crow.signals.onCleanup
+import crow.signals.runWithOwner
+import crow.system.Constraints
+import crow.system.Network
+import crow.system.ProcessExit
+import crow.system.ProcessExitReason
+import crow.system.ThermalStatus
+import crow.system.Work
+import crow.system.WorkResult
+import crow.system.WorkSchedule
+import crow.system.WorkStatus
+import crow.system.lastExit
+import crow.system.power
+import crow.system.work
+import kotlin.coroutines.ContinuationInterceptor
+import kotlin.coroutines.CoroutineContext
+import kotlin.coroutines.EmptyCoroutineContext
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.minutes
+import kotlin.time.Duration.Companion.seconds
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.DelicateCoroutinesApi
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+/**
+ * Reusable process-scoped runtime host for always-on Crow agents on Android (`RAVEN-R6.md` §§1–3).
+ *
+ * `AgentHost` owns:
+ * - **Per-agent durable queues:** One lazy `FileAgentEventLog` + `FileAgentInbox` slot per
+ *   `agentId`, preserving `RAVEN-R5C.md` §7's exact serial queue design (`tail: Job?`,
+ *   `CoroutineStart.ATOMIC` turns, `@Volatile closed`, zero caller-thread disk I/O on [stop], and
+ *   drain-then-close ordering on [forget]). Different agents execute concurrently on [io].
+ * - **Crash & force-stop recovery ([recoverOpenRuns]):** Scans durable logs off the main thread,
+ *   keeping [AgentRunStatus.WaitingForApproval] paused, stopping open runs after a recent
+ *   [ProcessExitReason.UserRequested] force-stop (or [WorkStatus.Idle] on API 26–29), and resuming
+ *   runs interrupted by crashes, signals, low-memory kills, reboots, or power loss (honoring
+ *   [AgentRunner]'s resume-loop cap).
+ * - **Recovery watchdog (`raven:recover`):** Keeps a 30-second network-constrained `Work` job
+ *   scheduled while any agent is actively [AgentRunStatus.Running] and cancels it as soon as all
+ *   agents become idle.
+ * - **Thermal gating (`ProcessHost.power`):** Defers non-interactive wakes for 15 minutes via
+ *   `Work` at [ThermalStatus.Severe] and pauses background loops at [ThermalStatus.Critical] and
+ *   above until the device cools down, while always allowing interactive user wakes to run.
+ * - **Reactive observation:** Exposes per-agent [observe] signals and an ordered [onRunEvent]
+ *   callback stream updated exclusively on [scope]'s thread.
+ *
+ * App-specific adapters subscribe to [onRunEvent] before calling [recoverOpenRuns] so resumed runs
+ * never miss events. Call [close] when tearing down the host to dispose thermal observers and drain
+ * open WAL/inbox handles cleanly.
+ *
+ * @param process Host [ProcessHost] providing `power`, `lastExit`, `work`, and lifecycle owner.
+ * @param directory Durable [AgentDirectory] locating every agent's home folder.
+ * @param factory App-supplied [AgentRuntimeFactory] producing provider/tools/prompt per wake-up.
+ * @param scope Process-lifetime [CoroutineScope] (typically `Dispatchers.Crow`) where signals,
+ *   [onRunEvent] listeners, and [factory] run.
+ * @param io Background [CoroutineContext] (default [Dispatchers.IO]) where all WAL/inbox disk I/O,
+ *   model calls, and tool executions run.
+ * @param clock Deterministic [AgentClock] used for durable event timestamps.
+ */
+@OptIn(DelicateCoroutinesApi::class)
+public class AgentHost(
+    private val process: ProcessHost,
+    private val directory: AgentDirectory,
+    private val factory: AgentRuntimeFactory,
+    private val scope: CoroutineScope,
+    private val io: CoroutineContext = Dispatchers.IO,
+    private val clock: AgentClock = SystemAgentClock,
+) : AutoCloseable {
+
+    private val stateLock: Any = Any()
+    private val slots = HashMap<String, AgentSlot>()
+    private val liveSignals = HashMap<String, Signal<AgentLiveState?>>()
+    private val turnBoundaries = HashMap<String, Boolean>()
+    private val listeners = ArrayList<(String, AgentHostEvent) -> Unit>()
+
+    /** Agents currently executing an active run; guarded by [stateLock]. */
+    private val runningAgents = LinkedHashSet<String>()
+
+    /** Agents whose background runs are paused at [ThermalStatus.Critical]+; guarded by [stateLock]. */
+    private val pausedForThermal = LinkedHashSet<String>()
+
+    /** Agents whose open background run was interrupted by [ThermalStatus.Critical]+; guarded by [stateLock]. */
+    private val thermalPausedOpenRuns = LinkedHashSet<String>()
+
+    @Volatile private var closed: Boolean = false
+    private var recoverWorkScheduled: Boolean = false
+
+    /** Dispatcher component of [scope] used to invoke [factory] on [scope]'s thread. */
+    private val scopeDispatcher: CoroutineContext =
+        scope.coroutineContext[ContinuationInterceptor] ?: EmptyCoroutineContext
+
+    private val updates = Channel<HostUpdate>(Channel.UNLIMITED)
+
+    private val dispatcherJob: Job =
+        scope.launch {
+            for (update in updates) {
+                applyUpdate(update)
+            }
+        }
+
+    private val thermalDisposable: Disposable? =
+        if (!process.owner.isDisposed) {
+            runWithOwner(process.owner) {
+                effect({ process.power.thermalStatus.value }) { status, prev ->
+                    if (prev != null && status != prev) {
+                        onThermalStatusChanged(status)
+                    }
+                }
+            }
+        } else {
+            null
+        }
+
+    init {
+        process.work.register(RECOVER_WORK_HANDLER) { handleRecoverWork() }
+        process.work.register(WAKE_WORK_HANDLER) { agentId -> handleDeferredWakeWork(agentId) }
+    }
+
+    /**
+     * Returns a reactive [Read] signal exposing the live or most recently settled [AgentLiveState]
+     * for [agentId], or `null` before any run or recovery state has been observed.
+     */
+    public fun observe(agentId: String): Read<AgentLiveState?> = liveSignal(agentId)
+
+    /**
+     * Subscribes [listener] to ordered [AgentHostEvent]s for all agents, invoked on [scope]'s
+     * thread.
+     *
+     * If called inside an active Crow `Owner`, automatically unsubscribes on owner cleanup.
+     * Returns an idempotent unsubscribe handle.
+     */
+    public fun onRunEvent(listener: (agentId: String, event: AgentHostEvent) -> Unit): () -> Unit {
+        synchronized(stateLock) { listeners += listener }
+        val remove: () -> Unit = { synchronized(stateLock) { listeners.remove(listener) } }
+        if (currentOwner() != null) onCleanup(remove)
+        return remove
+    }
+
+    /**
+     * Durably enqueues [event] into [agentId]'s inbox on [io] (zero caller-thread disk I/O) and,
+     * when [wake] is `true`, schedules a wake-up run.
+     *
+     * By default, [InboxEvent.UserMessage] and [InboxEvent.ApprovalDecision] are treated as
+     * [interactive] (`true`) and bypass thermal background throttling, while [InboxEvent.TimerFired]
+     * and [InboxEvent.ExternalEvent] are non-interactive (`false`) and obey [ProcessHost.power]
+     * thermal gating (`RAVEN-R6.md` §3).
+     *
+     * @param agentId Target agent identifier.
+     * @param event Durable [InboxEvent] to append to the agent's inbox.
+     * @param wake Whether to wake the agent after persisting [event].
+     * @param canStartForeground Whether the caller holds an OS foreground-service start exemption
+     *   (reserved for foreground-service promotion).
+     * @param interactive Whether this wake is user-initiated and therefore exempt from thermal
+     *   background deferral/pausing.
+     * @throws IllegalStateException if this host is closed or [agentId]'s slot is currently closing
+     *   via [forget].
+     */
+    public fun enqueue(
+        agentId: String,
+        event: InboxEvent,
+        wake: Boolean = true,
+        canStartForeground: Boolean = false,
+        interactive: Boolean = event.isInteractiveByDefault(),
+    ) {
+        val slot = requireOpenSlot(agentId)
+        val inboxJob =
+            slot.enqueueInbox { before ->
+                scope.launch(NonCancellable + io, start = CoroutineStart.ATOMIC) {
+                    before?.join()
+                    if (slot.closed) return@launch
+                    try {
+                        slot.inbox().enqueue(event)
+                    } catch (ce: CancellationException) {
+                        throw ce
+                    } catch (e: Exception) {
+                        updates.trySend(HostUpdate.Error(agentId, e))
+                    }
+                }
+            }
+        if (wake) {
+            wakeSlot(
+                slot = slot,
+                canStartForeground = canStartForeground,
+                interactive = interactive,
+                waitForInbox = inboxJob,
+            )
+        }
+    }
+
+    /**
+     * Schedules a wake-up run for [agentId] on [io] to drain any pending inbox events or resume an
+     * interrupted run.
+     *
+     * Non-interactive wakes (`interactive = false`, the default) obey thermal gating:
+     * [ThermalStatus.Severe] defers the wake for 15 minutes via `Work`, and [ThermalStatus.Critical]
+     * and above pause background loops until cooler. Interactive wakes (`interactive = true`) run
+     * regardless of thermal status.
+     *
+     * @param agentId Target agent identifier.
+     * @param canStartForeground Whether the caller holds an OS foreground-service start exemption.
+     * @param interactive Whether this wake is user-initiated and exempt from thermal deferral.
+     * @throws IllegalStateException if this host is closed or [agentId]'s slot is currently closing
+     *   via [forget].
+     */
+    public fun wake(
+        agentId: String,
+        canStartForeground: Boolean = false,
+        interactive: Boolean = false,
+    ) {
+        val slot = requireOpenSlot(agentId)
+        val lastInbox = synchronized(slot.queueLock) { slot.inboxTail }
+        wakeSlot(
+            slot = slot,
+            canStartForeground = canStartForeground,
+            interactive = interactive,
+            waitForInbox = lastInbox,
+        )
+    }
+
+    /**
+     * Stops any active or paused run for [agentId] without performing disk I/O on the caller thread
+     * (`RAVEN-R5C.md` §7, `RAVEN-R6.md` §1).
+     *
+     * Signals `AgentRunner.requestStop()` and cancels queued/in-flight wake turns immediately, then
+     * chains a non-cancellable maintenance turn on [io] to record [AgentEvent.RunStopped] if a run
+     * (such as one paused for approval) is still open.
+     */
+    public fun stop(agentId: String) {
+        if (closed) return
+        clearThermalWait(agentId)
+        val slot = getOrCreateSlotIfOpen(agentId) ?: return
+        stopSlot(slot)
+    }
+
+    /** Stops every active or paused agent known to this host with zero caller-thread disk I/O. */
+    public fun stopAll() {
+        if (closed) return
+        val activeSlots =
+            synchronized(stateLock) {
+                pausedForThermal.clear()
+                thermalPausedOpenRuns.clear()
+                slots.values.filter { !it.closing && !it.closed }
+            }
+        for (slot in activeSlots) {
+            updates.trySend(HostUpdate.CancelThermalDefer(slot.agentId))
+            stopSlot(slot)
+        }
+    }
+
+    /**
+     * Stops any active or paused run for [agentId] and appends [AgentEvent.ContextCleared] on [io]
+     * in strict queue order (`RAVEN-R5C.md` §3.2, `RAVEN-R6.md` §1).
+     *
+     * @throws IllegalStateException if this host is closed or [agentId]'s slot is currently closing
+     *   via [forget].
+     */
+    public fun startFresh(agentId: String) {
+        val slot = requireOpenSlot(agentId)
+        clearThermalWait(agentId)
+        cancelPendingRuns(slot, userStop = true)
+        queueMaintenance(slot) {
+            val rawLog = slot.events()
+            val observed = ObservedAgentLog(rawLog) { updates.trySend(HostUpdate.Logged(agentId, it)) }
+            val replay = AgentReplay.replay(rawLog)
+            val activeRunId = replay.activeRunId
+            if (activeRunId != null) {
+                observed.append(
+                    AgentEvent.RunStopped(
+                        runId = activeRunId,
+                        partialText = "",
+                        timestampMillis = clock.nowMillis(),
+                        tainted = false,
+                    )
+                )
+                updates.trySend(
+                    HostUpdate.RunSettled(
+                        agentId = agentId,
+                        result = AgentRunResult(runId = activeRunId, status = AgentRunStatus.Stopped),
+                    )
+                )
+            }
+            observed.append(AgentEvent.ContextCleared(clock.nowMillis()))
+        }
+    }
+
+    /**
+     * Stops any active run for [agentId], rejects further work on its slot, waits for all already
+     * queued turns and inbox writes to drain on [io], closes `events.wal` and `inbox/`, and only
+     * then invokes [then] (`RAVEN-R5C.md` §7, `RAVEN-R6.md` §1).
+     *
+     * Safe to use immediately before deleting an agent's directory: even if [scope] is cancelled
+     * while the slot drains, closing and [then] still complete on [io]. If no slot is open for
+     * [agentId], [then] is invoked immediately.
+     */
+    public fun forget(agentId: String, then: () -> Unit = {}) {
+        clearThermalWait(agentId)
+        val slot = synchronized(stateLock) { slots[agentId] }
+        if (slot == null) {
+            updates.trySend(HostUpdate.ClearState(agentId))
+            then()
+            return
+        }
+
+        val closingJob: Job
+        synchronized(slot.queueLock) {
+            val existing = slot.closingJob
+            if (existing != null) {
+                closingJob = existing
+            } else {
+                slot.closing = true
+                for (run in slot.pendingRuns) {
+                    run.stoppedByUser = true
+                    run.runner?.requestStop()
+                    run.job.cancel()
+                }
+                val lastTail = slot.tail
+                val lastInbox = slot.inboxTail
+                val closeTurn =
+                    scope.launch(NonCancellable + io, start = CoroutineStart.ATOMIC) {
+                        lastTail?.join()
+                        lastInbox?.join()
+                        try {
+                            slot.close()
+                        } catch (_: Exception) {
+                            // Best-effort close; directory deletion proceeds after handles drop.
+                        }
+                    }
+                slot.tail = closeTurn
+                slot.closingJob = closeTurn
+                closingJob = closeTurn
+            }
+        }
+
+        updates.trySend(HostUpdate.ClearState(agentId))
+
+        // Runs on NonCancellable + io so deletion completes even if the app scope closes meanwhile.
+        scope.launch(NonCancellable + io) {
+            try {
+                closingJob.join()
+                then()
+            } finally {
+                synchronized(stateLock) {
+                    if (slots[agentId] === slot) {
+                        slots.remove(agentId)
+                    }
+                }
+            }
+        }
+    }
+
+    /**
+     * Scans all agents in [directory] off the main thread (`io`) and reconciles any open runs left
+     * behind by a prior process (`RAVEN-R6.md` §2):
+     *
+     * - [AgentRunStatus.WaitingForApproval] always stays paused and seeds [observe].
+     * - On API 30+ (when [ProcessHost.lastExit] is non-null), [ProcessHost.lastExit] is treated as
+     *   describing the previous process **only** when `lastExit.timestampMillis` is at or after the
+     *   newest durable event timestamp in that agent's `events.wal`. A newer
+     *   [ProcessExitReason.UserRequested] ends the open run with [AgentEvent.RunStopped]; an older
+     *   stale record (such as an old force-stop followed by normal use and then a reboot/power loss)
+     *   or any non-[ProcessExitReason.UserRequested] reason resumes the run.
+     * - On API 26–29 (when [ProcessHost.lastExit] is `null`), checks
+     *   `process.work.status("raven:recover")`: [WorkStatus.Idle] indicates a force-stop and ends
+     *   the open run with [AgentEvent.RunStopped]; [WorkStatus.Scheduled] or [WorkStatus.Running]
+     *   resumes it.
+     */
+    public fun recoverOpenRuns() {
+        if (closed) return
+        // Capture exit record and initial recover-work status once before any resumed run modifies
+        // raven:recover.
+        val exitAtRecovery = process.lastExit
+        val recoverWorkStatus = process.work.status(RECOVER_WORK_NAME).peek()
+        scope.launch(io) {
+            if (closed) return@launch
+            val profiles =
+                try {
+                    directory.list()
+                } catch (ce: CancellationException) {
+                    throw ce
+                } catch (_: Exception) {
+                    return@launch
+                }
+            for (profile in profiles) {
+                if (closed) return@launch
+                recoverAgent(profile.id, exitAtRecovery, recoverWorkStatus)
+            }
+        }
+    }
+
+    /**
+     * Disposes thermal observers, stops accepting new work, cancels active run coroutines without
+     * turning uninterrupted runs into [AgentEvent.RunStopped], and drains + closes every open
+     * slot's `events.wal` and `inbox/` on [io].
+     *
+     * Any turn already stopped via [stop] still finishes writing [AgentEvent.RunStopped] before its
+     * slot closes. Idempotent.
+     */
+    override fun close() {
+        val slotsToClose: List<AgentSlot>
+        synchronized(stateLock) {
+            if (closed) return
+            closed = true
+            pausedForThermal.clear()
+            thermalPausedOpenRuns.clear()
+            slotsToClose = slots.values.toList()
+            slots.clear()
+        }
+        thermalDisposable?.dispose()
+        for (slot in slotsToClose) {
+            synchronized(slot.queueLock) {
+                if (slot.closingJob != null) continue
+                slot.closing = true
+                for (run in slot.pendingRuns) {
+                    // Do NOT call requestStop(): runs already stopped by stop() keep stoppedByUser
+                    // and record RunStopped; uninterrupted runs stay resumable on disk.
+                    run.job.cancel()
+                }
+                val lastTail = slot.tail
+                val lastInbox = slot.inboxTail
+                val closeTurn =
+                    scope.launch(NonCancellable + io, start = CoroutineStart.ATOMIC) {
+                        lastTail?.join()
+                        lastInbox?.join()
+                        try {
+                            slot.close()
+                        } catch (_: Exception) {
+                            // Best-effort close on shutdown.
+                        }
+                    }
+                slot.tail = closeTurn
+                slot.closingJob = closeTurn
+            }
+        }
+        updates.close()
+        dispatcherJob.cancel()
+    }
+
+    // --- internal wake, queue & recovery plumbing -------------------------------------------------
+
+    private fun wakeSlot(
+        slot: AgentSlot,
+        canStartForeground: Boolean,
+        interactive: Boolean,
+        waitForInbox: Job?,
+    ) {
+        val agentId = slot.agentId
+        if (!interactive) {
+            val thermal = process.power.thermalStatus.peek()
+            when {
+                thermal == ThermalStatus.Severe -> {
+                    updates.trySend(HostUpdate.DeferThermalSevere(agentId))
+                    return
+                }
+                thermal.isCriticalOrHigher() -> {
+                    synchronized(stateLock) { pausedForThermal += agentId }
+                    updates.trySend(HostUpdate.PausedThermalCritical(agentId))
+                    return
+                }
+            }
+        } else {
+            // An interactive request supersedes any prior thermal deferral/pause and promotes an
+            // already-running background turn on this agent so Critical thermal won't pause it.
+            clearThermalWait(agentId)
+            synchronized(slot.queueLock) {
+                for (run in slot.pendingRuns) {
+                    run.interactive = true
+                }
+            }
+        }
+
+        // Preserve canStartForeground on the API for R6b2 foreground-service promotion.
+        @Suppress("UNUSED_VARIABLE")
+        val _fgs = canStartForeground
+
+        synchronized(slot.queueLock) {
+            check(!closed && !slot.closing && !slot.closed) {
+                "Agent slot '$agentId' is closed"
+            }
+            val before = slot.tail
+            lateinit var activeRun: ActiveRun
+            // CoroutineStart.ATOMIC ensures a turn cancelled before `io` starts it still waits for
+            // `before` inside NonCancellable, preserving strict per-agent queue ordering.
+            val turnJob =
+                scope.launch(io, start = CoroutineStart.ATOMIC) {
+                    try {
+                        withContext(NonCancellable) {
+                            before?.join()
+                            waitForInbox?.join()
+                        }
+                        ensureActive()
+                        check(!slot.closed) { "Agent slot '$agentId' is closed" }
+                        executeWakeTurn(slot, activeRun)
+                    } catch (ce: CancellationException) {
+                        throw ce
+                    } catch (e: Exception) {
+                        updates.trySend(HostUpdate.Error(agentId, e))
+                    } finally {
+                        synchronized(slot.queueLock) { slot.pendingRuns.remove(activeRun) }
+                    }
+                }
+            activeRun = ActiveRun(interactive = interactive, job = turnJob)
+            slot.pendingRuns += activeRun
+            slot.tail = turnJob
+        }
+    }
+
+    private suspend fun executeWakeTurn(slot: AgentSlot, activeRun: ActiveRun) {
+        val agentId = slot.agentId
+        val rawEvents = slot.events()
+        val rawInbox = slot.inbox()
+        val entries = rawEvents.readFrom(0L)
+        val preState = AgentReplay.replay(entries)
+        val pendingInbox = rawInbox.pending()
+
+        // Nothing in inbox and no interrupted Running run to resume: silent no-op.
+        if (pendingInbox.isEmpty() && preState.status != AgentRunStatus.Running) {
+            return
+        }
+
+        // Stray approval decisions when no run is open: acknowledge quietly without opening a run.
+        if (
+            preState.activeRunId == null &&
+                pendingInbox.all { it.event is InboxEvent.ApprovalDecision }
+        ) {
+            rawInbox.acknowledgeUpTo(pendingInbox.last().seq)
+            return
+        }
+
+        // Paused for approval with no matching decision yet: stay cleanly paused without churning.
+        if (
+            preState.status == AgentRunStatus.WaitingForApproval &&
+                !hasMatchingApproval(preState, pendingInbox)
+        ) {
+            return
+        }
+
+        // Snapshot app-supplied runtime config on scope's thread before entering the model loop.
+        val config =
+            withContext(scopeDispatcher) {
+                if (closed || slot.closing) null else factory.create(agentId)
+            } ?: return
+
+        currentCoroutineContext().ensureActive()
+        check(!slot.closed) { "Agent slot '$agentId' is closed" }
+
+        val resumingInterrupted = preState.status == AgentRunStatus.Running
+        val wakingFromApproval = preState.status == AgentRunStatus.WaitingForApproval
+        val resumed = resumingInterrupted || wakingFromApproval
+        val runId = preState.activeRunId ?: "run_${preState.runCount + 1}"
+
+        var runStoppedLogged: String? = null
+        var runFinishedLogged: AgentEvent.RunFinished? = null
+
+        val observedEvents =
+            ObservedAgentLog(rawEvents) { event ->
+                when (event) {
+                    is AgentEvent.RunStopped -> runStoppedLogged = event.runId
+                    is AgentEvent.RunFinished -> runFinishedLogged = event
+                    else -> Unit
+                }
+                updates.trySend(HostUpdate.Logged(agentId, event))
+            }
+
+        val runner =
+            AgentRunner(
+                agentId = agentId,
+                model = config.model,
+                systemPrompt = config.systemPrompt,
+                provider = config.provider,
+                tools = config.tools,
+                eventLog = observedEvents,
+                inbox = rawInbox,
+                vault = config.vault,
+                scope = config.scope,
+                clock = clock,
+                reasoningEffort = config.reasoningEffort,
+                maxTokens = config.maxTokens,
+                maxTurnsPerRun = config.maxTurnsPerRun,
+                systemPromptSource = config.systemPromptSource,
+                contextExchanges = config.contextExchanges,
+                contextChars = config.contextChars,
+                maxResumes = config.maxResumes,
+            )
+
+        val stoppedBeforeStart =
+            synchronized(slot.queueLock) {
+                activeRun.runner = runner
+                if (activeRun.stoppedByUser) {
+                    runner.requestStop()
+                    true
+                } else {
+                    false
+                }
+            }
+        if (stoppedBeforeStart) return
+
+        val initialToolCalls =
+            if (resumed) extractActiveRunToolCalls(entries, runId) else emptyList()
+        updates.trySend(
+            HostUpdate.RunStarted(
+                agentId = agentId,
+                runId = runId,
+                resumed = resumed,
+                resumingInterrupted = resumingInterrupted,
+                initialToolCalls = initialToolCalls,
+            )
+        )
+
+        var becameInactiveSent = false
+        try {
+            val result =
+                runner.runPending { streamEvent ->
+                    updates.trySend(HostUpdate.Stream(agentId, runId, streamEvent))
+                }
+            becameInactiveSent = true
+            updates.trySend(HostUpdate.RunSettled(agentId, result))
+        } catch (ce: CancellationException) {
+            val finished = runFinishedLogged
+            val stoppedId = runStoppedLogged
+            becameInactiveSent = true
+            when {
+                finished != null ->
+                    updates.trySend(
+                        HostUpdate.RunSettled(
+                            agentId = agentId,
+                            result =
+                                AgentRunResult(
+                                    runId = finished.runId,
+                                    status = AgentRunStatus.Completed,
+                                    finalText = finished.finalText,
+                                ),
+                        )
+                    )
+                stoppedId != null ->
+                    updates.trySend(
+                        HostUpdate.RunSettled(
+                            agentId = agentId,
+                            result = AgentRunResult(runId = stoppedId, status = AgentRunStatus.Stopped),
+                        )
+                    )
+                else -> updates.trySend(HostUpdate.RunInterrupted(agentId))
+            }
+            throw ce
+        } finally {
+            synchronized(slot.queueLock) { activeRun.runner = null }
+            if (!becameInactiveSent) {
+                updates.trySend(HostUpdate.RunInterrupted(agentId))
+            }
+        }
+    }
+
+    private fun stopSlot(slot: AgentSlot) {
+        cancelPendingRuns(slot, userStop = true)
+        val agentId = slot.agentId
+        queueMaintenance(slot) {
+            if (!slot.hasEventLogFile()) return@queueMaintenance
+            val rawLog = slot.events()
+            val activeRunId = AgentReplay.replay(rawLog).activeRunId ?: return@queueMaintenance
+            val observed = ObservedAgentLog(rawLog) { updates.trySend(HostUpdate.Logged(agentId, it)) }
+            observed.append(
+                AgentEvent.RunStopped(
+                    runId = activeRunId,
+                    partialText = "",
+                    timestampMillis = clock.nowMillis(),
+                    tainted = false,
+                )
+            )
+            updates.trySend(
+                HostUpdate.RunSettled(
+                    agentId = agentId,
+                    result = AgentRunResult(runId = activeRunId, status = AgentRunStatus.Stopped),
+                )
+            )
+        }
+    }
+
+    private fun cancelPendingRuns(slot: AgentSlot, userStop: Boolean) {
+        synchronized(slot.queueLock) {
+            for (run in slot.pendingRuns) {
+                if (userStop) {
+                    run.stoppedByUser = true
+                    run.runner?.requestStop()
+                }
+                run.job.cancel()
+            }
+        }
+    }
+
+    /**
+     * Queues a non-cancellable maintenance turn on [slot] (`io`), matching `RavenReplies.queue`:
+     * runs strictly after everything queued before it and does nothing once the slot is closed.
+     */
+    private fun queueMaintenance(slot: AgentSlot, work: suspend () -> Unit): Job =
+        slot.enqueueTurn { before ->
+            scope.launch(NonCancellable + io, start = CoroutineStart.ATOMIC) {
+                before?.join()
+                if (slot.closed) return@launch
+                try {
+                    work()
+                } catch (ce: CancellationException) {
+                    throw ce
+                } catch (e: Exception) {
+                    updates.trySend(HostUpdate.Error(slot.agentId, e))
+                }
+            }
+        }
+
+    private fun recoverAgent(
+        agentId: String,
+        exitAtRecovery: ProcessExit?,
+        recoverWorkStatus: WorkStatus,
+    ) {
+        val slot = getOrCreateSlotIfOpen(agentId) ?: return
+        slot.enqueueTurn { before ->
+            scope.launch(io, start = CoroutineStart.ATOMIC) {
+                withContext(NonCancellable) { before?.join() }
+                if (closed || slot.closed) return@launch
+                // If an explicit wake/enqueue is already active for this agent, let it handle the log.
+                val alreadyActive = synchronized(slot.queueLock) { slot.pendingRuns.isNotEmpty() }
+                if (alreadyActive) return@launch
+                if (!slot.hasEventLogFile()) return@launch
+
+                try {
+                    val rawLog = slot.events()
+                    val entries = rawLog.readFrom(0L)
+                    val state = AgentReplay.replay(entries)
+                    when (state.status) {
+                        AgentRunStatus.WaitingForApproval -> {
+                            // WaitingForApproval ALWAYS stays paused across restarts (RAVEN-R6.md §2).
+                            updates.trySend(
+                                HostUpdate.SeedState(
+                                    agentId = agentId,
+                                    state = liveStateFromReplay(agentId, entries, state),
+                                )
+                            )
+                        }
+                        AgentRunStatus.Running -> {
+                            val activeRunId = state.activeRunId ?: return@launch
+                            val lastEventTimeMillis =
+                                entries.maxOfOrNull { it.event.timestampMillis } ?: Long.MIN_VALUE
+                            if (shouldStopOnRecovery(exitAtRecovery, lastEventTimeMillis, recoverWorkStatus)) {
+                                val observed =
+                                    ObservedAgentLog(rawLog) {
+                                        updates.trySend(HostUpdate.Logged(agentId, it))
+                                    }
+                                observed.append(
+                                    AgentEvent.RunStopped(
+                                        runId = activeRunId,
+                                        partialText = "",
+                                        timestampMillis = clock.nowMillis(),
+                                        tainted = false,
+                                    )
+                                )
+                                updates.trySend(
+                                    HostUpdate.RunSettled(
+                                        agentId = agentId,
+                                        result =
+                                            AgentRunResult(
+                                                runId = activeRunId,
+                                                status = AgentRunStatus.Stopped,
+                                            ),
+                                    )
+                                )
+                            } else {
+                                updates.trySend(HostUpdate.RecoverWake(agentId))
+                            }
+                        }
+                        else -> Unit
+                    }
+                } catch (ce: CancellationException) {
+                    throw ce
+                } catch (e: Exception) {
+                    updates.trySend(HostUpdate.Error(agentId, e))
+                }
+            }
+        }
+    }
+
+    // --- thermal & Work handlers (on scope thread) ------------------------------------------------
+
+    private fun onThermalStatusChanged(status: ThermalStatus) {
+        if (closed) return
+        when {
+            status.isCriticalOrHigher() -> {
+                val backgroundSlots =
+                    synchronized(stateLock) { slots.values.filter { !it.closing && !it.closed } }
+                for (slot in backgroundSlots) {
+                    var pausedAny = false
+                    synchronized(slot.queueLock) {
+                        for (run in slot.pendingRuns) {
+                            if (!run.interactive) {
+                                // Cancel WITHOUT requestStop(): leaves events.wal Running for resume.
+                                run.job.cancel()
+                                pausedAny = true
+                            }
+                        }
+                    }
+                    if (pausedAny) {
+                        synchronized(stateLock) {
+                            pausedForThermal += slot.agentId
+                            thermalPausedOpenRuns += slot.agentId
+                        }
+                        emitEvent(slot.agentId, AgentHostEvent.WakeDeferred(AgentDeferReason.ThermalCritical))
+                    }
+                }
+            }
+            status == ThermalStatus.Severe -> {
+                // Cooled from Critical to Severe: hand paused agents to the 15-minute Severe Work deferral.
+                val toDefer =
+                    synchronized(stateLock) {
+                        pausedForThermal.toList().also { pausedForThermal.clear() }
+                    }
+                for (agentId in toDefer) {
+                    scheduleThermalDeferWork(agentId)
+                    emitEvent(agentId, AgentHostEvent.WakeDeferred(AgentDeferReason.ThermalSevere))
+                }
+            }
+            else -> {
+                // Cooled below Severe: resume any background agents paused at Critical+.
+                val toResume =
+                    synchronized(stateLock) {
+                        pausedForThermal.toList().also {
+                            pausedForThermal.clear()
+                            thermalPausedOpenRuns.clear()
+                        }
+                    }
+                for (agentId in toResume) {
+                    val slot = getOrCreateSlotIfOpen(agentId) ?: continue
+                    val lastInbox = synchronized(slot.queueLock) { slot.inboxTail }
+                    wakeSlot(
+                        slot = slot,
+                        canStartForeground = false,
+                        interactive = false,
+                        waitForInbox = lastInbox,
+                    )
+                }
+                syncRecoverWork()
+            }
+        }
+    }
+
+    private fun handleRecoverWork(): WorkResult {
+        if (closed) return WorkResult.Success
+        val thermal = process.power.thermalStatus.peek()
+        if (thermal >= ThermalStatus.Severe) {
+            return WorkResult.Retry
+        }
+        val anyActive =
+            synchronized(stateLock) { runningAgents.isNotEmpty() || thermalPausedOpenRuns.isNotEmpty() }
+        if (anyActive) {
+            return WorkResult.Retry
+        }
+        recoverOpenRuns()
+        return WorkResult.Success
+    }
+
+    private fun handleDeferredWakeWork(agentId: String): WorkResult {
+        if (closed || agentId.isBlank()) return WorkResult.Success
+        val thermal = process.power.thermalStatus.peek()
+        return when {
+            thermal == ThermalStatus.Severe -> WorkResult.Retry
+            thermal.isCriticalOrHigher() -> {
+                synchronized(stateLock) { pausedForThermal += agentId }
+                emitEvent(agentId, AgentHostEvent.WakeDeferred(AgentDeferReason.ThermalCritical))
+                WorkResult.Success
+            }
+            else -> {
+                val slot = getOrCreateSlotIfOpen(agentId) ?: return WorkResult.Success
+                val lastInbox = synchronized(slot.queueLock) { slot.inboxTail }
+                wakeSlot(
+                    slot = slot,
+                    canStartForeground = false,
+                    interactive = false,
+                    waitForInbox = lastInbox,
+                )
+                WorkResult.Success
+            }
+        }
+    }
+
+    private fun clearThermalWait(agentId: String) {
+        synchronized(stateLock) {
+            pausedForThermal.remove(agentId)
+            thermalPausedOpenRuns.remove(agentId)
+        }
+        updates.trySend(HostUpdate.CancelThermalDefer(agentId))
+    }
+
+    private fun scheduleThermalDeferWork(agentId: String) {
+        if (closed) return
+        process.work.enqueue(
+            Work(
+                name = deferWorkName(agentId),
+                handler = WAKE_WORK_HANDLER,
+                payload = agentId,
+                schedule = WorkSchedule.Once(delay = THERMAL_DEFER_DELAY),
+                constraints = Constraints(network = Network.Connected),
+            )
+        )
+    }
+
+    private fun syncRecoverWork() {
+        if (closed) return
+        val shouldSchedule =
+            synchronized(stateLock) { runningAgents.isNotEmpty() || thermalPausedOpenRuns.isNotEmpty() }
+        if (shouldSchedule && !recoverWorkScheduled) {
+            recoverWorkScheduled = true
+            process.work.enqueue(
+                Work(
+                    name = RECOVER_WORK_NAME,
+                    handler = RECOVER_WORK_HANDLER,
+                    schedule = WorkSchedule.Once(delay = RECOVER_DELAY),
+                    constraints = Constraints(network = Network.Connected),
+                )
+            )
+        } else if (!shouldSchedule && recoverWorkScheduled) {
+            recoverWorkScheduled = false
+            process.work.cancel(RECOVER_WORK_NAME)
+        }
+    }
+
+    // --- scope-thread state & event dispatch ------------------------------------------------------
+
+    private fun applyUpdate(update: HostUpdate) {
+        if (closed) return
+        when (update) {
+            is HostUpdate.RunStarted -> {
+                synchronized(stateLock) {
+                    runningAgents += update.agentId
+                    thermalPausedOpenRuns.remove(update.agentId)
+                }
+                turnBoundaries[update.agentId] = false
+                liveSignal(update.agentId).value =
+                    AgentLiveState(
+                        agentId = update.agentId,
+                        status = AgentRunStatus.Running,
+                        runId = update.runId,
+                        toolCalls = update.initialToolCalls,
+                        resuming = update.resumingInterrupted,
+                    )
+                syncRecoverWork()
+                emitEvent(update.agentId, AgentHostEvent.RunStarted(update.runId, update.resumed))
+            }
+            is HostUpdate.Stream -> {
+                applyStreamToLiveState(update.agentId, update.runId, update.event)
+                emitEvent(update.agentId, AgentHostEvent.Stream(update.runId, update.event))
+            }
+            is HostUpdate.Logged -> {
+                applyLoggedToLiveState(update.agentId, update.event)
+                emitEvent(update.agentId, AgentHostEvent.Logged(update.event))
+            }
+            is HostUpdate.RunSettled -> {
+                synchronized(stateLock) {
+                    runningAgents.remove(update.agentId)
+                    thermalPausedOpenRuns.remove(update.agentId)
+                }
+                applySettledToLiveState(update.agentId, update.result)
+                syncRecoverWork()
+                emitEvent(update.agentId, AgentHostEvent.RunSettled(update.result))
+            }
+            is HostUpdate.RunInterrupted -> {
+                synchronized(stateLock) { runningAgents.remove(update.agentId) }
+                syncRecoverWork()
+            }
+            is HostUpdate.SeedState -> {
+                liveSignal(update.agentId).value = update.state
+            }
+            is HostUpdate.ClearState -> {
+                synchronized(stateLock) {
+                    runningAgents.remove(update.agentId)
+                    thermalPausedOpenRuns.remove(update.agentId)
+                }
+                turnBoundaries.remove(update.agentId)
+                liveSignal(update.agentId).value = null
+                syncRecoverWork()
+            }
+            is HostUpdate.RecoverWake -> {
+                val slot = getOrCreateSlotIfOpen(update.agentId) ?: return
+                val lastInbox = synchronized(slot.queueLock) { slot.inboxTail }
+                wakeSlot(
+                    slot = slot,
+                    canStartForeground = false,
+                    interactive = false,
+                    waitForInbox = lastInbox,
+                )
+            }
+            is HostUpdate.DeferThermalSevere -> {
+                scheduleThermalDeferWork(update.agentId)
+                emitEvent(update.agentId, AgentHostEvent.WakeDeferred(AgentDeferReason.ThermalSevere))
+            }
+            is HostUpdate.PausedThermalCritical -> {
+                emitEvent(update.agentId, AgentHostEvent.WakeDeferred(AgentDeferReason.ThermalCritical))
+            }
+            is HostUpdate.CancelThermalDefer -> {
+                process.work.cancel(deferWorkName(update.agentId))
+            }
+            is HostUpdate.Error -> {
+                synchronized(stateLock) { runningAgents.remove(update.agentId) }
+                syncRecoverWork()
+                emitEvent(update.agentId, AgentHostEvent.Error(update.error))
+            }
+        }
+    }
+
+    private fun applyStreamToLiveState(agentId: String, runId: String?, event: ModelStreamEvent) {
+        val sig = liveSignal(agentId)
+        val current =
+            sig.peek()
+                ?: AgentLiveState(agentId = agentId, status = AgentRunStatus.Running, runId = runId)
+        when (event) {
+            is ModelStreamEvent.ReasoningDelta -> {
+                if (event.text.isNotEmpty()) {
+                    sig.value =
+                        current.copy(
+                            streamingReasoning = current.streamingReasoning + event.text,
+                            resuming = false,
+                        )
+                }
+            }
+            is ModelStreamEvent.TextDelta -> {
+                if (event.text.isNotEmpty()) {
+                    val newTurn = turnBoundaries[agentId] == true
+                    val prefix =
+                        if (newTurn && current.streamingText.isNotEmpty()) "\n\n" else ""
+                    turnBoundaries[agentId] = false
+                    sig.value =
+                        current.copy(
+                            streamingText = current.streamingText + prefix + event.text,
+                            resuming = false,
+                        )
+                }
+            }
+            is ModelStreamEvent.Completed -> {
+                turnBoundaries[agentId] = true
+            }
+        }
+    }
+
+    private fun applyLoggedToLiveState(agentId: String, event: AgentEvent) {
+        val sig = liveSignal(agentId)
+        val current = sig.peek() ?: return
+        when (event) {
+            is AgentEvent.ToolCallRequested -> {
+                val updated =
+                    current.toolCalls +
+                        AgentToolCallState(
+                            callId = event.callId,
+                            toolName = event.toolName,
+                            argumentsJson = event.argumentsJson,
+                            status = AgentToolCallStatus.Running,
+                        )
+                sig.value = current.copy(toolCalls = updated)
+            }
+            is AgentEvent.ToolResult -> {
+                val idx =
+                    current.toolCalls.indexOfLast {
+                        it.callId == event.callId && it.status == AgentToolCallStatus.Running
+                    }
+                if (idx >= 0) {
+                    val nextStatus =
+                        if (event.isError) AgentToolCallStatus.Failed else AgentToolCallStatus.Done
+                    val updated =
+                        current.toolCalls.toMutableList().also {
+                            it[idx] = it[idx].copy(status = nextStatus)
+                        }
+                    sig.value = current.copy(toolCalls = updated)
+                }
+            }
+            is AgentEvent.ApprovalRequested -> {
+                sig.value =
+                    current.copy(
+                        pendingApproval =
+                            crow.agent.PendingApproval(
+                                approvalId = event.approvalId,
+                                runId = event.runId,
+                                callId = event.callId,
+                                toolName = event.toolName,
+                                argumentsJson = event.argumentsJson,
+                                reason = event.reason,
+                                tainted = event.tainted,
+                            )
+                    )
+            }
+            is AgentEvent.ApprovalResolved -> {
+                sig.value = current.copy(pendingApproval = null)
+            }
+            else -> Unit
+        }
+    }
+
+    private fun applySettledToLiveState(agentId: String, result: AgentRunResult) {
+        val sig = liveSignal(agentId)
+        val current =
+            sig.peek()
+                ?: AgentLiveState(
+                    agentId = agentId,
+                    status = result.status,
+                    runId = result.runId.ifEmpty { null },
+                )
+        val resolvedCalls =
+            if (result.status == AgentRunStatus.Stopped || result.status == AgentRunStatus.Failed) {
+                current.toolCalls.map { call ->
+                    if (call.status == AgentToolCallStatus.Running) {
+                        call.copy(status = AgentToolCallStatus.Failed)
+                    } else {
+                        call
+                    }
+                }
+            } else {
+                current.toolCalls
+            }
+        sig.value =
+            when (result.status) {
+                AgentRunStatus.Completed ->
+                    current.copy(
+                        status = AgentRunStatus.Completed,
+                        runId = result.runId.ifEmpty { current.runId },
+                        streamingText = current.streamingText.ifEmpty { result.finalText.orEmpty() },
+                        toolCalls = resolvedCalls,
+                        pendingApproval = null,
+                        lastError = null,
+                        lastErrorKind = null,
+                        resuming = false,
+                    )
+                AgentRunStatus.WaitingForApproval ->
+                    current.copy(
+                        status = AgentRunStatus.WaitingForApproval,
+                        runId = result.runId.ifEmpty { current.runId },
+                        toolCalls = resolvedCalls,
+                        pendingApproval = result.pendingApproval,
+                        resuming = false,
+                    )
+                AgentRunStatus.Stopped ->
+                    current.copy(
+                        status = AgentRunStatus.Stopped,
+                        runId = result.runId.ifEmpty { current.runId },
+                        toolCalls = resolvedCalls,
+                        pendingApproval = null,
+                        resuming = false,
+                    )
+                AgentRunStatus.Failed ->
+                    current.copy(
+                        status = AgentRunStatus.Failed,
+                        runId = result.runId.ifEmpty { current.runId },
+                        toolCalls = resolvedCalls,
+                        pendingApproval = null,
+                        lastError = result.error,
+                        lastErrorKind = result.errorKind,
+                        resuming = false,
+                    )
+                else ->
+                    current.copy(
+                        status = result.status,
+                        runId = result.runId.ifEmpty { current.runId },
+                        resuming = false,
+                    )
+            }
+    }
+
+    private fun emitEvent(agentId: String, event: AgentHostEvent) {
+        val snapshot = synchronized(stateLock) { listeners.toList() }
+        for (listener in snapshot) {
+            listener(agentId, event)
+        }
+    }
+
+    private fun liveSignal(agentId: String): Signal<AgentLiveState?> =
+        synchronized(stateLock) {
+            liveSignals.getOrPut(agentId) {
+                externalSignal(
+                    initial = null,
+                    equality = Equality.Structural,
+                    lane = Lane.Immediate,
+                )
+            }
+        }
+
+    private fun requireOpenSlot(agentId: String): AgentSlot =
+        synchronized(stateLock) {
+            check(!closed) { "AgentHost is closed" }
+            val existing = slots[agentId]
+            if (existing != null) {
+                check(!existing.closing && !existing.closed) {
+                    "Agent slot '$agentId' is closed"
+                }
+                existing
+            } else {
+                AgentSlot(agentId = agentId, root = directory.home(agentId).root).also {
+                    slots[agentId] = it
+                }
+            }
+        }
+
+    private fun getOrCreateSlotIfOpen(agentId: String): AgentSlot? =
+        synchronized(stateLock) {
+            if (closed) return null
+            val existing = slots[agentId]
+            if (existing != null) {
+                if (existing.closing || existing.closed) null else existing
+            } else {
+                AgentSlot(agentId = agentId, root = directory.home(agentId).root).also {
+                    slots[agentId] = it
+                }
+            }
+        }
+
+    private sealed interface HostUpdate {
+        class RunStarted(
+            val agentId: String,
+            val runId: String,
+            val resumed: Boolean,
+            val resumingInterrupted: Boolean,
+            val initialToolCalls: List<AgentToolCallState>,
+        ) : HostUpdate
+
+        class Stream(val agentId: String, val runId: String?, val event: ModelStreamEvent) :
+            HostUpdate
+
+        class Logged(val agentId: String, val event: AgentEvent) : HostUpdate
+
+        class RunSettled(val agentId: String, val result: AgentRunResult) : HostUpdate
+
+        class RunInterrupted(val agentId: String) : HostUpdate
+
+        class SeedState(val agentId: String, val state: AgentLiveState) : HostUpdate
+
+        class ClearState(val agentId: String) : HostUpdate
+
+        class RecoverWake(val agentId: String) : HostUpdate
+
+        class DeferThermalSevere(val agentId: String) : HostUpdate
+
+        class PausedThermalCritical(val agentId: String) : HostUpdate
+
+        class CancelThermalDefer(val agentId: String) : HostUpdate
+
+        class Error(val agentId: String, val error: Throwable) : HostUpdate
+    }
+
+    public companion object {
+        /** Name of the background recovery `Work` job kept scheduled while any agent is running. */
+        public const val RECOVER_WORK_NAME: String = "raven:recover"
+
+        /** Registered `WorkScheduler` handler name for [RECOVER_WORK_NAME]. */
+        public const val RECOVER_WORK_HANDLER: String = "raven.recover"
+
+        /** Registered `WorkScheduler` handler name for thermally deferred background wakes. */
+        public const val WAKE_WORK_HANDLER: String = "raven.wake"
+
+        /** Delay before [RECOVER_WORK_NAME] fires to recover an interrupted run (`RAVEN-R6.md` §3). */
+        public val RECOVER_DELAY: Duration = 30.seconds
+
+        /** Delay before a [ThermalStatus.Severe]-deferred background wake retries (`RAVEN-R6.md` §3). */
+        public val THERMAL_DEFER_DELAY: Duration = 15.minutes
+
+        /** Returns the deterministic `Work` job name used for a thermally deferred wake of [agentId]. */
+        public fun deferWorkName(agentId: String): String = "raven:defer:$agentId"
+
+        /**
+         * Determines whether an open [AgentRunStatus.Running] run should end with
+         * [AgentEvent.RunStopped] instead of resuming (`RAVEN-R6.md` §2):
+         *
+         * - When [lastExit] is present (API 30+), only trust it if [ProcessExit.timestampMillis] is
+         *   at or after [lastEventTimeMillis] (the newest durable event timestamp in `events.wal`).
+         *   Reboots and power losses leave no exit record, so an older stale `UserRequested` exit
+         *   from days ago must NOT stop a newer run.
+         * - When [lastExit] is `null` (API 26–29), force-stop clears all `JobScheduler` jobs
+         *   ([WorkStatus.Idle]), whereas crashes, `kill -9`, and reboots keep [RECOVER_WORK_NAME]
+         *   scheduled or running.
+         */
+        internal fun shouldStopOnRecovery(
+            lastExit: ProcessExit?,
+            lastEventTimeMillis: Long,
+            recoverWorkStatus: WorkStatus,
+        ): Boolean =
+            if (lastExit != null) {
+                lastExit.timestampMillis >= lastEventTimeMillis &&
+                    lastExit.reason == ProcessExitReason.UserRequested
+            } else {
+                recoverWorkStatus == WorkStatus.Idle
+            }
+
+        private fun InboxEvent.isInteractiveByDefault(): Boolean =
+            when (this) {
+                is InboxEvent.UserMessage,
+                is InboxEvent.ApprovalDecision -> true
+                is InboxEvent.TimerFired,
+                is InboxEvent.ExternalEvent -> false
+            }
+
+        private fun ThermalStatus.isCriticalOrHigher(): Boolean =
+            this == ThermalStatus.Critical ||
+                this == ThermalStatus.Emergency ||
+                this == ThermalStatus.Shutdown
+
+        private fun hasMatchingApproval(
+            state: AgentReplayState,
+            pendingInbox: List<InboxEntry>,
+        ): Boolean {
+            val awaiting = state.pendingApproval ?: return false
+            return pendingInbox.any {
+                it.event is InboxEvent.ApprovalDecision &&
+                    (it.event as InboxEvent.ApprovalDecision).approvalId == awaiting.approvalId
+            }
+        }
+
+        private fun liveStateFromReplay(
+            agentId: String,
+            entries: List<AgentEventEntry>,
+            state: AgentReplayState,
+        ): AgentLiveState =
+            AgentLiveState(
+                agentId = agentId,
+                status = state.status,
+                runId = state.activeRunId,
+                toolCalls = extractActiveRunToolCalls(entries, state.activeRunId),
+                pendingApproval = state.pendingApproval,
+                lastError = state.lastError,
+                lastErrorKind = state.lastErrorKind,
+            )
+
+        private fun extractActiveRunToolCalls(
+            entries: List<AgentEventEntry>,
+            runId: String?,
+        ): List<AgentToolCallState> {
+            if (runId == null) return emptyList()
+            val out = ArrayList<AgentToolCallState>()
+            for (entry in entries) {
+                when (val ev = entry.event) {
+                    is AgentEvent.ToolCallRequested ->
+                        if (ev.runId == runId) {
+                            out +=
+                                AgentToolCallState(
+                                    callId = ev.callId,
+                                    toolName = ev.toolName,
+                                    argumentsJson = ev.argumentsJson,
+                                    status = AgentToolCallStatus.Running,
+                                )
+                        }
+                    is AgentEvent.ToolResult ->
+                        if (ev.runId == runId) {
+                            val idx =
+                                out.indexOfLast {
+                                    it.callId == ev.callId &&
+                                        it.status == AgentToolCallStatus.Running
+                                }
+                            if (idx >= 0) {
+                                out[idx] =
+                                    out[idx].copy(
+                                        status =
+                                            if (ev.isError) AgentToolCallStatus.Failed
+                                            else AgentToolCallStatus.Done
+                                    )
+                            }
+                        }
+                    else -> Unit
+                }
+            }
+            return out
+        }
+    }
+}
