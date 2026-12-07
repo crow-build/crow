@@ -1,5 +1,7 @@
 package crow.agent
 
+import crow.schema.JsonParser
+import crow.schema.JsonValue
 import crow.schema.ParseResult
 import java.util.concurrent.atomic.AtomicLong
 import kotlinx.coroutines.CancellationException
@@ -1439,7 +1441,26 @@ public class AgentRunner(
                 }
             }
 
-            // Precedence 2 (VaultConsumerMode.Forbidden) arrives in R7d.
+            // Precedence 2 (RAVEN-R7.md §§4, 6): VaultConsumerMode.Forbidden — refuse any
+            // {{vault:...}} placeholder immediately with a trusted error before approval or
+            // execution (checking both raw JSON and decoded JSON strings against Unicode escapes).
+            if (
+                tool.vaultConsumer == VaultConsumerMode.Forbidden &&
+                    containsVaultPlaceholder(call.argumentsJson)
+            ) {
+                eventLog.append(
+                    AgentEvent.ToolResult(
+                        runId = runId,
+                        callId = call.callId,
+                        toolName = tool.name,
+                        output = "Tool '${tool.name}' cannot use vault items.",
+                        isError = true,
+                        provenance = Provenance.Trusted,
+                        timestampMillis = clock.nowMillis(),
+                    )
+                )
+                continue
+            }
 
             // A recorded denial always counts: a denied call is never run, even if policy changed.
             if (resolution != null && !resolution.approved) {
@@ -1604,7 +1625,6 @@ public class AgentRunner(
                     call = call,
                     alreadyStarted = callKey in state.startedToolCallIds,
                     context = ctx,
-                    runReceipts = runReceipts,
                 )
             val safeSource =
                 if (result.provenance == Provenance.Untrusted) {
@@ -1736,13 +1756,26 @@ public class AgentRunner(
         )
     }
 
+    private fun containsVaultPlaceholder(argumentsJson: String): Boolean {
+        if (VaultPlaceholders.findPlaceholders(argumentsJson).isNotEmpty()) return true
+        val parsed = (JsonParser.parse(argumentsJson) as? ParseResult.Success)?.value ?: return false
+        return jsonContainsVaultPlaceholder(parsed)
+    }
+
+    private fun jsonContainsVaultPlaceholder(value: JsonValue): Boolean =
+        when (value) {
+            is JsonValue.Str -> VaultPlaceholders.findPlaceholders(value.value).isNotEmpty()
+            is JsonValue.Arr -> value.elements.any { jsonContainsVaultPlaceholder(it) }
+            is JsonValue.Obj -> value.fields.values.any { jsonContainsVaultPlaceholder(it) }
+            else -> false
+        }
+
     private suspend fun <A> runOrRecoverCall(
         runId: String,
         tool: AgentTool<A>,
         call: AgentEvent.ToolCallRequested,
         alreadyStarted: Boolean,
         context: ToolCallContext,
-        runReceipts: MutableList<PrivacyReceipt>,
     ): ToolExecutionResult {
         val parsed =
             when (val res = tools.parseArguments(tool, call.argumentsJson)) {
@@ -1757,23 +1790,6 @@ public class AgentRunner(
                     isError = true,
                     provenance = Provenance.Trusted,
                 )
-        }
-
-        // Record any vault placeholders referenced in tool arguments in a redacted receipt!
-        val referencedSecrets = VaultPlaceholders.findPlaceholders(call.argumentsJson)
-        if (referencedSecrets.isNotEmpty()) {
-            val receipt =
-                PrivacyReceipt(
-                    runId = runId,
-                    provider = "tool",
-                    model = model,
-                    destination = "tool:${tool.name}",
-                    requestPayloadRedacted = call.argumentsJson,
-                    substitutedSecrets = referencedSecrets,
-                    timestampMillis = clock.nowMillis(),
-                )
-            eventLog.append(AgentEvent.PrivacyReceiptRecorded(receipt, receipt.timestampMillis))
-            runReceipts += receipt
         }
 
         eventLog.append(
