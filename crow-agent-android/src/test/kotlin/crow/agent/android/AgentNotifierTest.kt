@@ -35,6 +35,9 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.runBlocking
 
+/** The notifier's default durable-wake name ([AgentNotificationNames.outboxWork]). */
+private const val OUTBOX_WORK = "crow.agent.outbox"
+
 class AgentNotifierTest {
 
     private class Rig(
@@ -286,25 +289,25 @@ class AgentNotifierTest {
             useWorkClock = true,
         ).use { rig ->
             rig.notifier.enqueue(rig.message("msg:p1", text = "first"))
-            assertEquals(WorkStatus.Idle, rig.fakeWork.status(AgentNotifier.OUTBOX_WORK_NAME).peek())
-            assertTrue(rig.fakeWork.pendingWork.none { it.name == AgentNotifier.OUTBOX_WORK_NAME })
+            assertEquals(WorkStatus.Idle, rig.fakeWork.status(OUTBOX_WORK).peek())
+            assertTrue(rig.fakeWork.pendingWork.none { it.name == OUTBOX_WORK })
 
-            // Second message inside the 5-minute pacing gap schedules durable work "raven:outbox".
+            // Second message inside the 5-minute pacing gap schedules the durable outbox wake.
             rig.fakeWork.clock.advanceBy(1.minutes)
             rig.notifier.enqueue(rig.message("msg:p2", text = "second"))
-            assertEquals(WorkStatus.Scheduled, rig.fakeWork.status(AgentNotifier.OUTBOX_WORK_NAME).peek())
+            assertEquals(WorkStatus.Scheduled, rig.fakeWork.status(OUTBOX_WORK).peek())
             val scheduled =
-                rig.fakeWork.pendingWork.single { it.name == AgentNotifier.OUTBOX_WORK_NAME }
-            assertEquals(AgentNotifier.OUTBOX_WORK_HANDLER, scheduled.handler)
+                rig.fakeWork.pendingWork.single { it.name == OUTBOX_WORK }
+            assertEquals(OUTBOX_WORK, scheduled.handler)
             assertEquals(WorkSchedule.Once(delay = 4.minutes), scheduled.schedule)
 
             // Opening the agent clears pending items and cancels the durable wake.
             rig.viewing.value = "huginn"
             rig.process.setForeground(true)
             awaitCondition {
-                rig.fakeWork.status(AgentNotifier.OUTBOX_WORK_NAME).peek() == WorkStatus.Idle
+                rig.fakeWork.status(OUTBOX_WORK).peek() == WorkStatus.Idle
             }
-            assertTrue(rig.fakeWork.pendingWork.none { it.name == AgentNotifier.OUTBOX_WORK_NAME })
+            assertTrue(rig.fakeWork.pendingWork.none { it.name == OUTBOX_WORK })
         }
 
     @Test
@@ -320,7 +323,7 @@ class AgentNotifierTest {
                     rig.fake.posted.getValue("conversation:huginn").notification.style
                 )
             assertEquals(listOf("first"), before.messages.map { it.text })
-            assertEquals(WorkStatus.Scheduled, rig.fakeWork.status(AgentNotifier.OUTBOX_WORK_NAME).peek())
+            assertEquals(WorkStatus.Scheduled, rig.fakeWork.status(OUTBOX_WORK).peek())
 
             // Advance the WorkScheduler clock (in-process delay(5m) stays asleep): durable wake fires.
             rig.fakeWork.advanceBy(5.minutes)
@@ -333,7 +336,7 @@ class AgentNotifierTest {
                     rig.fake.posted.getValue("conversation:huginn").notification.style
                 )
             assertEquals(listOf("first", "second"), after.messages.map { it.text })
-            assertEquals(WorkStatus.Idle, rig.fakeWork.status(AgentNotifier.OUTBOX_WORK_NAME).peek())
+            assertEquals(WorkStatus.Idle, rig.fakeWork.status(OUTBOX_WORK).peek())
         }
 
     @Test
@@ -349,7 +352,7 @@ class AgentNotifierTest {
                 OutboxItem(approvalKey, "huginn", OutboxKind.Approval, "Huginn", "Run sh?", 60_000L, true)
             )
             assertTrue(approvalKey in rig.fake.posted, "approval must bypass pacing gap")
-            assertEquals(WorkStatus.Idle, rig.fakeWork.status(AgentNotifier.OUTBOX_WORK_NAME).peek())
+            assertEquals(WorkStatus.Idle, rig.fakeWork.status(OUTBOX_WORK).peek())
         }
 
     @Test
@@ -364,15 +367,15 @@ class AgentNotifierTest {
                 OutboxItem(approvalKey, "huginn", OutboxKind.Approval, "Huginn", "Run sh?", 1L, true)
             )
             assertNull(rig.fake.posted[approvalKey], "approval must obey quiet hours")
-            assertEquals(WorkStatus.Scheduled, rig.fakeWork.status(AgentNotifier.OUTBOX_WORK_NAME).peek())
+            assertEquals(WorkStatus.Scheduled, rig.fakeWork.status(OUTBOX_WORK).peek())
             val scheduled =
-                rig.fakeWork.pendingWork.single { it.name == AgentNotifier.OUTBOX_WORK_NAME }
+                rig.fakeWork.pendingWork.single { it.name == OUTBOX_WORK }
             assertEquals(WorkSchedule.Once(delay = 8.hours), scheduled.schedule)
 
             rig.notifier.resolve(approvalKey)
             awaitCondition {
-                rig.fakeWork.status(AgentNotifier.OUTBOX_WORK_NAME).peek() == WorkStatus.Idle
+                rig.fakeWork.status(OUTBOX_WORK).peek() == WorkStatus.Idle
             }
-            assertTrue(rig.fakeWork.pendingWork.none { it.name == AgentNotifier.OUTBOX_WORK_NAME })
+            assertTrue(rig.fakeWork.pendingWork.none { it.name == OUTBOX_WORK })
         }
 }

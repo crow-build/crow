@@ -49,6 +49,8 @@ import kotlinx.coroutines.withContext
  * @property denyLabel Label of the Deny button.
  * @property biometricNote Line appended to an approval notification's body when
  *   [OutboxItem.requiresBiometrics] is `true` (`RAVEN-R7.md` §5).
+ * @property outboxWork Work name and handler of the durable wake that re-checks held items
+ *   (registered by the notifier; `RAVEN-R8.md` §1).
  */
 public data class AgentNotificationNames(
     val channelPrefix: String = "agent:",
@@ -60,6 +62,7 @@ public data class AgentNotificationNames(
     val reviewLabel: String = "Review",
     val denyLabel: String = "Deny",
     val biometricNote: String = "Biometric confirmation required in app.",
+    val outboxWork: String = "crow.agent.outbox",
 )
 
 /**
@@ -73,7 +76,7 @@ public data class AgentNotificationNames(
  *   with the full details in front of the person.
  * - **Holds:** re-checks when Do Not Disturb, the screen or [viewingAgentId] change, and at the
  *   outbox's next due time via both an in-process timer and a durable `Work` wake
- *   (`"raven:outbox"`), cancelling that wake when nothing is held. A held item waiting across a
+ *   ([AgentNotificationNames.outboxWork]), cancelling that wake when nothing is held. A held item waiting across a
  *   process death also goes out at the next [evaluate], which the constructor runs.
  *
  * Construct once at process start (before any notification action can arrive), with the agents'
@@ -112,7 +115,7 @@ public class AgentNotifier(
     @Volatile private var closed: Boolean = false
 
     init {
-        work.register(OUTBOX_WORK_HANDLER) {
+        work.register(names.outboxWork) {
             if (!closed) {
                 scope.launch { mutex.withLock { evaluateLocked(fromWork = true) } }.join()
             }
@@ -230,15 +233,15 @@ public class AgentNotifier(
                 }
             work.enqueue(
                 Work(
-                    name = OUTBOX_WORK_NAME,
-                    handler = OUTBOX_WORK_HANDLER,
+                    name = names.outboxWork,
+                    handler = names.outboxWork,
                     schedule = WorkSchedule.Once(delay = delayMillis.milliseconds),
                 )
             )
         } else {
             timer = null
             if (!fromWork) {
-                work.cancel(OUTBOX_WORK_NAME)
+                work.cancel(names.outboxWork)
             }
         }
     }
@@ -357,11 +360,5 @@ public class AgentNotifier(
 
         /** Notification id of an agent's conversation: `"conversation:<agentId>"`. */
         public const val CONVERSATION_ID_PREFIX: String = "conversation:"
-
-        /** Unique `WorkScheduler` job name for durable outbox re-checks (`RAVEN-R8.md` §1). */
-        internal const val OUTBOX_WORK_NAME: String = "raven:outbox"
-
-        /** Registered `WorkScheduler` handler name for [OUTBOX_WORK_NAME]. */
-        internal const val OUTBOX_WORK_HANDLER: String = "raven.outbox"
     }
 }
