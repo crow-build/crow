@@ -39,6 +39,38 @@ public enum class ToolRisk {
 }
 
 /**
+ * What kind of action always pauses for the person, whatever the raven's scopes or the run's taint
+ * (`RAVEN-R7.md` §5). Approvals for these accept only Once.
+ *
+ * @property requiresBiometricsByDefault whether confirming needs the person's biometrics or screen
+ *   lock unless the tool says otherwise ([AgentTool.requiresBiometrics]).
+ */
+public enum class AlwaysAskCategory(public val requiresBiometricsByDefault: Boolean) {
+    /** Payments, transfers, checkout. */
+    Money(true),
+
+    /** Sending messages, emails, posts or calls as the person. */
+    ActingAsPerson(true),
+
+    /** Bulk or destructive actions that can't be undone; the default for [ToolRisk.Destructive]. */
+    Irreversible(false),
+
+    /** Using, handing off, creating or submitting credentials. */
+    Credentials(true),
+}
+
+/**
+ * How carefully one call must be confirmed ([AgentTool.callSafety]), so a tool can escalate by
+ * argument: a browser tool filling a password field becomes [AlwaysAskCategory.Credentials].
+ */
+public data class ToolCallSafety(
+    /** Why this call always asks, or `null` when the tool's scopes decide. */
+    val alwaysAskCategory: AlwaysAskCategory? = null,
+    /** `true` when only the person's biometrics or screen lock may approve this call. */
+    val requiresBiometrics: Boolean = alwaysAskCategory?.requiresBiometricsByDefault == true,
+)
+
+/**
  * Crash-recovery replay policy for an [AgentTool] (`RAVEN-R6.md` §2).
  *
  * Governs what [AgentRunner] does on resume when [AgentEvent.ToolCallStarted] was recorded for a
@@ -120,6 +152,27 @@ public interface AgentTool<A> {
     /** Explicit override requiring person approval even when untainted. */
     public val requiresApproval: Boolean
         get() = risk == ToolRisk.Destructive
+
+    /**
+     * Why every call to this tool pauses for the person (`RAVEN-R7.md` §5). Defaults to
+     * [AlwaysAskCategory.Irreversible] for [ToolRisk.Destructive] tools and `null` otherwise.
+     */
+    public val alwaysAskCategory: AlwaysAskCategory?
+        get() = if (risk == ToolRisk.Destructive) AlwaysAskCategory.Irreversible else null
+
+    /**
+     * `true` when only the person's biometrics or screen lock may approve a call, never a plain tap
+     * (`RAVEN-R7.md` §5). Defaults to the category's [AlwaysAskCategory.requiresBiometricsByDefault].
+     */
+    public val requiresBiometrics: Boolean
+        get() = alwaysAskCategory?.requiresBiometricsByDefault == true
+
+    /**
+     * Safety for one validated call with [args]; override to escalate by argument. Defaults to
+     * [alwaysAskCategory] and [requiresBiometrics].
+     */
+    public fun callSafety(args: A): ToolCallSafety =
+        ToolCallSafety(alwaysAskCategory = alwaysAskCategory, requiresBiometrics = requiresBiometrics)
 
     /** Optional human-readable approval prompt template; falls back to tool name and summary. */
     public val approvalReason: String?
