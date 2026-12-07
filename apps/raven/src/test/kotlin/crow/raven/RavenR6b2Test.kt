@@ -96,8 +96,8 @@ import org.robolectric.annotation.Config
  * - `RavenReplies` app adapter over `AgentHost` (`runId` bubble matching, resumed reply with
  *   dropped unlogged partial text, rebuilt durable steps, `"Resuming…"` indicator, same bubble,
  *   off-screen persistence with `store.flushDisk()`, force-stop staying `Stopped`).
- * - Mid-run composer steering (Stop + enabled Send for raven conversations; legacy single Stop
- *   button for `TurnRunner` chats).
+ * - Mid-run composer steering (one button for raven conversations: Stop, turning into Send once
+ *   text is typed; legacy `TurnRunner` chats keep Stop for the whole reply).
  * - Single `specialUse` foreground service lifecycle, raven names, `stoppable = true`, and
  *   `ForegroundStart.NotAllowed` expedited `Work` fallback.
  */
@@ -683,7 +683,7 @@ class RavenR6b2Test {
     }
 
     @Test
-    fun headlessComposerShowsStopAndEnabledSendForRavenRunAndOnlyStopForLegacyChat() {
+    fun headlessComposerShowsOneButtonStopUntilTypingThenSendForRavenRunAndOnlyStopForLegacyChat() {
         val store = ReactiveStore(InMemoryStoreBackend())
         val root = tempDir("r6b2-composer-ui")
         val mediaDir = tempDir("r6b2-composer-media")
@@ -763,20 +763,18 @@ class RavenR6b2Test {
                     fun findNode(matches: (String?, AccessibilityNodeInfo) -> Boolean): Pair<Rect, AccessibilityNodeInfo>? =
                         findVisibleNode(app, matches)
 
-                    // 1. Start a raven run: BOTH Stop AND Send are visible while running.
+                    // 1. Start a raven run: one button, Stop, while the composer is empty.
                     graph.conversation.send("Start long task")
                     awaitCondition { entered.isCompleted }
                     app.frames(4)
 
-                    val stopDuringRaven =
-                        findNode { label, info -> info.isClickable && label == "Stop" }
-                    val sendBlankDuringRaven =
-                        findNode { label, _ -> label == "Send" }
-                    assertNotNull(stopDuringRaven, "Stop must stay visible during active raven run")
-                    assertNotNull(sendBlankDuringRaven, "Send must stay visible during active raven run")
-                    assertFalse(sendBlankDuringRaven.second.isEnabled, "Send is disabled while blank")
+                    assertNotNull(
+                        findNode { label, info -> info.isClickable && label == "Stop" },
+                        "Stop shows during an active raven run",
+                    )
+                    assertNull(findNode { label, _ -> label == "Send" }, "Send never shows beside Stop")
 
-                    // Type non-blank text -> Send becomes enabled alongside Stop!
+                    // Type non-blank text -> the same button becomes Send, to steer the run.
                     val editor =
                         checkNotNull(findNode { _, info -> info.isEditable }) { "No composer field" }
                     app.tap(editor.first.exactCenterX() / app.density, editor.first.exactCenterY() / app.density)
@@ -787,7 +785,7 @@ class RavenR6b2Test {
                     val sendEnabledDuringRaven =
                         checkNotNull(findNode { label, _ -> label == "Send" })
                     assertTrue(sendEnabledDuringRaven.second.isEnabled, "Send must be enabled for non-blank text")
-                    assertNotNull(findNode { label, info -> info.isClickable && label == "Stop" })
+                    assertNull(findNode { label, _ -> label == "Stop" }, "Stop never shows beside Send")
 
                     // Tapping Send steers the active run.
                     app.tap(
