@@ -18,6 +18,7 @@ import crow.agent.PendingApproval
 import crow.agent.PhonePoolState
 import crow.agent.ScopeStore
 import crow.agent.SystemAgentClock
+import crow.agent.VaultStore
 import crow.runtime.ProcessHost
 import crow.signals.Disposable
 import crow.signals.Equality
@@ -114,6 +115,8 @@ import kotlinx.coroutines.withContext
  * @param approvalProofs Optional [ApprovalProofVerifier] (usually a [BiometricApprovalGate]) wired
  *   into every [AgentRunner]; without one, biometric-required calls can only be denied
  *   (`RAVEN-R7.md` §5).
+ * @param vaultStore Optional [VaultStore] whose per-item agent grants are automatically revoked
+ *   when [forget] deletes an agent (`RAVEN-R7.md` §§1, 6).
  */
 @OptIn(DelicateCoroutinesApi::class)
 public class AgentHost(
@@ -127,6 +130,7 @@ public class AgentHost(
     private val scopeStore: ScopeStore? = null,
     private val phonePool: (() -> PhonePoolState)? = null,
     private val approvalProofs: ApprovalProofVerifier? = null,
+    private val vaultStore: VaultStore? = null,
 ) : AutoCloseable {
 
     private class ForegroundSession(
@@ -425,6 +429,7 @@ public class AgentHost(
             // Off the caller thread like the draining path below: `then` usually deletes a folder.
             scope.launch(NonCancellable + io) {
                 scopeStore?.deleteAgent(agentId)
+                vaultStore?.revokeAgentEverywhere(agentId)
                 then()
             }
             return
@@ -468,6 +473,7 @@ public class AgentHost(
             try {
                 closingJob.join()
                 scopeStore?.deleteAgent(agentId)
+                vaultStore?.revokeAgentEverywhere(agentId)
                 then()
             } finally {
                 synchronized(stateLock) {
