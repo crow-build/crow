@@ -3,6 +3,7 @@ package crow.raven.safety
 import crow.agent.AgentProfile
 import crow.agent.Capability
 import crow.agent.CapabilityGrantState
+import crow.agent.VaultItemDescriptor
 import crow.lens.Badge
 import crow.lens.BadgeVariant
 import crow.lens.Button
@@ -57,6 +58,7 @@ import crow.ui.semantics
 import crow.ui.statusBarsPadding
 import crow.ui.verticalScroll
 import crow.ui.weight
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
@@ -80,12 +82,15 @@ private val FilterChipShape = RoundedCornerShape(LensRadius.sm)
 internal fun PermissionsMatrixScreen(
     @Once ravens: Ravens,
     @Once reactiveScopes: ReactiveScopeStore,
+    @Once reactiveVault: ReactiveVaultStore? = null,
     @Once initialRavenId: String? = null,
     @Once onOpenActivity: (ravenId: String?) -> Unit,
+    @Once onOpenVault: (() -> Unit)? = null,
     @Once onBack: () -> Unit,
 ) {
     val scope = currentCoroutineScope()
     val scopesByAgent = signal<Map<String, Map<Capability, CapabilityGrantState>>>(emptyMap())
+    val vaultDescriptors = signal<List<VaultItemDescriptor>>(emptyList())
     val filterTab = signal(0) // 0 = By raven, 1 = By capability
     val selectedRavenId = signal<String?>(initialRavenId)
     val selectedCapability = signal<Capability>(Capability.WorkspaceRead)
@@ -99,7 +104,26 @@ internal fun PermissionsMatrixScreen(
                 scopesByAgent.value = reactiveScopes.loadAll(ids)
             }
     }
-    onCleanup { loadJob?.cancel() }
+    var vaultLoadJob: Job? = null
+    if (reactiveVault != null) {
+        effect({ reactiveVault.version.value }) { _, _ ->
+            vaultLoadJob?.cancel()
+            vaultLoadJob =
+                scope.launch {
+                    try {
+                        vaultDescriptors.value = reactiveVault.loadDescriptors()
+                    } catch (ce: CancellationException) {
+                        throw ce
+                    } catch (_: Exception) {
+                        // Keep previous descriptors on transient read error.
+                    }
+                }
+        }
+    }
+    onCleanup {
+        loadJob?.cancel()
+        vaultLoadJob?.cancel()
+    }
 
     fun toggle(ravenId: String, capability: Capability, allow: Boolean) {
         val next = if (allow) CapabilityGrantState.Allowed else CapabilityGrantState.Denied
@@ -108,6 +132,34 @@ internal fun PermissionsMatrixScreen(
         updatedAgent[capability] = next
         scopesByAgent.value = current + (ravenId to updatedAgent)
         reactiveScopes.setGrantStateAsync(ravenId, capability, next)
+        // Turning Vault OFF also removes ravenId from every vault item's allowedAgents (`RAVEN-R7.md` §3).
+        if (!allow && capability == Capability.Vault && reactiveVault != null) {
+            scope.launch {
+                try {
+                    reactiveVault.revokeAgentEverywhereAsync(ravenId)
+                } catch (ce: CancellationException) {
+                    throw ce
+                } catch (_: Exception) {
+                    // Best-effort revocation; next vault load reconciles state.
+                }
+            }
+        }
+    }
+
+    fun revokeVaultItem(itemId: String, ravenId: String) {
+        val vault = reactiveVault ?: return
+        val desc = vaultDescriptors.peek().firstOrNull { it.id == itemId } ?: return
+        if (ravenId !in desc.policy.allowedAgents) return
+        val nextPolicy = desc.policy.copy(allowedAgents = desc.policy.allowedAgents - ravenId)
+        scope.launch {
+            try {
+                vault.updatePolicyAsync(itemId, nextPolicy)
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (_: Exception) {
+                // Keep last state on transient error.
+            }
+        }
     }
 
     Box(Modifier.fillMaxSize().background(Lens.colors.groupedBackground)) {
@@ -160,11 +212,15 @@ internal fun PermissionsMatrixScreen(
                 }
 
                 For(visibleRavens, key = { it.id }) { raven ->
+                    val ravenId = raven.id
                     RavenPermissionCard(
                         raven = raven,
                         agentScopes = scopesByAgent.value[raven.id].orEmpty(),
-                        onToggle = { cap, allow -> toggle(raven.id, cap, allow) },
-                        onOpenActivity = { onOpenActivity(raven.id) },
+                        sharedVaultItems =
+                            vaultDescriptors.value.filter { raven.id in it.policy.allowedAgents },
+                        onToggle = { cap, allow -> toggle(ravenId, cap, allow) },
+                        onRevokeVaultItem = { itemId -> revokeVaultItem(itemId, ravenId) },
+                        onOpenActivity = { onOpenActivity(ravenId) },
                     )
                 }
             } else {
@@ -188,7 +244,11 @@ internal fun PermissionsMatrixScreen(
                     info = CapabilityMeta.info(selectedCapability.value),
                     ravens = ravens.list.value,
                     scopesByAgent = scopesByAgent.value,
+                    vaultDescriptors =
+                        if (selectedCapability.value == Capability.Vault) vaultDescriptors.value
+                        else emptyList(),
                     onToggle = { ravenId, allow -> toggle(ravenId, selectedCapability.value, allow) },
+                    onOpenVault = onOpenVault,
                     onOpenActivity = onOpenActivity,
                 )
             }
@@ -223,7 +283,9 @@ internal fun PermissionsMatrixScreen(
 private fun RavenPermissionCard(
     raven: AgentProfile,
     agentScopes: Map<Capability, CapabilityGrantState>,
+    sharedVaultItems: List<VaultItemDescriptor>,
     @Once onToggle: (Capability, Boolean) -> Unit,
+    @Once onRevokeVaultItem: (itemId: String) -> Unit,
     @Once onOpenActivity: () -> Unit,
 ) {
     Column(
@@ -312,6 +374,53 @@ private fun RavenPermissionCard(
                 )
             }
         }
+        if (sharedVaultItems.isNotEmpty()) {
+            Box(Modifier.fillMaxWidth().height(0.5f.dp).background(Lens.colors.separator))
+            Column(
+                Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Text(
+                    text = "Shared vault items",
+                    style = Lens.typography.caption1,
+                    color = Lens.colors.mutedForeground,
+                )
+                For(sharedVaultItems, key = { it.id }) { item ->
+                    val itemId = item.id
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(
+                                text = item.label,
+                                style = Lens.typography.subheadline,
+                                color = Lens.colors.foreground,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            if (item.maskedHint.isNotBlank()) {
+                                Text(
+                                    text = item.maskedHint,
+                                    style = Lens.typography.caption1,
+                                    color = Lens.colors.mutedForeground,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+                        Button(
+                            onClick = { onRevokeVaultItem(itemId) },
+                            variant = ButtonVariant.Outline,
+                            size = ButtonSize.Sm,
+                        ) {
+                            Text("Revoke")
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -320,7 +429,9 @@ private fun CapabilityPermissionCard(
     info: CapabilityInfo,
     ravens: List<AgentProfile>,
     scopesByAgent: Map<String, Map<Capability, CapabilityGrantState>>,
+    vaultDescriptors: List<VaultItemDescriptor>,
     @Once onToggle: (ravenId: String, allow: Boolean) -> Unit,
+    @Once onOpenVault: (() -> Unit)?,
     @Once onOpenActivity: (ravenId: String) -> Unit,
 ) {
     Column(
@@ -357,6 +468,9 @@ private fun CapabilityPermissionCard(
 
         For(ravens, key = { it.id }) { raven ->
             val state by { scopesByAgent[raven.id]?.get(info.capability) ?: CapabilityGrantState.Ask }
+            val sharedCount by {
+                vaultDescriptors.count { raven.id in it.policy.allowedAgents }
+            }
             Row(
                 Modifier.fillMaxWidth()
                     .clickable { onOpenActivity(raven.id) }
@@ -374,7 +488,12 @@ private fun CapabilityPermissionCard(
                         overflow = TextOverflow.Ellipsis,
                     )
                     Text(
-                        text = CapabilityMeta.stateSubtitle(info.capability, state),
+                        text =
+                            if (info.capability == Capability.Vault && sharedCount > 0) {
+                                "${CapabilityMeta.stateSubtitle(info.capability, state)} · $sharedCount vault ${if (sharedCount == 1) "item" else "items"}"
+                            } else {
+                                CapabilityMeta.stateSubtitle(info.capability, state)
+                            },
                         style = Lens.typography.footnote,
                         color = Lens.colors.mutedForeground,
                     )
@@ -387,6 +506,19 @@ private fun CapabilityPermissionCard(
                             CapabilityMeta.switchLabel(raven.identity.name, info.capability)
                         ),
                 )
+            }
+        }
+        if (info.capability == Capability.Vault && onOpenVault != null) {
+            Box(Modifier.fillMaxWidth().height(0.5f.dp).background(Lens.colors.separator))
+            Box(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp)) {
+                Button(
+                    onClick = onOpenVault,
+                    variant = ButtonVariant.Outline,
+                    size = ButtonSize.Sm,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text("Manage vault")
+                }
             }
         }
     }

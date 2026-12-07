@@ -37,6 +37,7 @@ internal fun SafetySettingsSection(
     @Once ravens: Ravens,
     @Once reactiveScopes: ReactiveScopeStore,
     @Once onOpenPermissions: () -> Unit,
+    @Once onOpenVault: () -> Unit = {},
 ) {
     val resetFeedback = signal<String?>(null)
     val resetting = signal(false)
@@ -51,6 +52,11 @@ internal fun SafetySettingsSection(
             title = "Who can do what",
             subtitle = "Review and revoke each raven's permissions",
             onClick = onOpenPermissions,
+        )
+        ListRow(
+            title = "Vault",
+            subtitle = "Encrypted logins, cards, addresses, and notes",
+            onClick = onOpenVault,
         )
         Column(
             Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),

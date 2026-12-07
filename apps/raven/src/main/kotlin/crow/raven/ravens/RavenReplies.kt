@@ -29,6 +29,7 @@ import crow.agent.TimerTools
 import crow.agent.ToolCallContext
 import crow.agent.ToolExecutionResult
 import crow.agent.ToolRisk
+import crow.agent.VaultStore
 import crow.agent.WorkspaceTools
 import crow.agent.android.AgentForegroundConfig
 import crow.agent.android.AgentHost
@@ -143,6 +144,8 @@ public class RavenReplies(
     private val phonePool: () -> PhonePoolState = { PhonePoolState.Default },
     /** Extra tools appended to every raven's registry (used by tests to exercise custom tools). */
     private val extraTools: List<AgentTool<*>> = emptyList(),
+    /** Optional encrypted vault store revoked automatically when [AgentHost.forget] deletes a raven. */
+    private val vaultStore: VaultStore? = null,
 ) : AutoCloseable {
 
     private val providerFor: (BackendMode) -> ModelProvider =
@@ -237,6 +240,7 @@ public class RavenReplies(
                 scopeStore = scopeStore,
                 phonePool = phonePool,
                 approvalProofs = biometricGate,
+                vaultStore = vaultStore,
             )
         // Migrate existing ravens and seed newly created ones with Simple defaults on IO.
         if (!process.owner.isDisposed) {
