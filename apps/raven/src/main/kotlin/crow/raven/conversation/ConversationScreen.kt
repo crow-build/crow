@@ -1,6 +1,7 @@
 package crow.raven.conversation
 
 import crow.agent.AgentProfile
+import crow.agent.PrivacyReceipt
 import crow.lens.Button
 import crow.lens.ButtonSize
 import crow.lens.ButtonVariant
@@ -15,11 +16,14 @@ import crow.raven.data.MediaItem
 import crow.raven.notify.ApprovalFocusRequest
 import crow.raven.ravens.RavenAvatar
 import crow.raven.ravens.Ravens
+import crow.raven.safety.PrivacyReceiptSheet
 import crow.runtime.Once
 import crow.runtime.TextState
 import crow.runtime.Ui
 import crow.signals.Read
+import crow.signals.currentCoroutineScope
 import crow.signals.derived
+import crow.signals.onCleanup
 import crow.signals.renderEffect
 import crow.signals.signal
 import crow.symbols.Symbols
@@ -38,6 +42,8 @@ import crow.ui.LazyListState
 import crow.ui.Modifier
 import crow.ui.PaddingValues
 import crow.ui.Row
+import crow.ui.SheetDetent
+import crow.ui.SheetState
 import crow.ui.StickToBottomState
 import crow.ui.Text
 import crow.ui.TextAlign
@@ -64,6 +70,8 @@ import crow.ui.stickToBottom
 import crow.ui.weight
 import crow.ui.widthIn
 import crow.ui.windowInsets
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
 
 /**
  * The chat page: the open thread, one log, streaming with [StickToBottomState] (it follows the
@@ -88,6 +96,25 @@ internal fun ConversationScreen(
     val listState = LazyListState()
     val stickToBottom = StickToBottomState(listState)
     val composer = TextState("")
+    val scope = currentCoroutineScope()
+    val receiptSheet = SheetState(detents = listOf(SheetDetent.Medium, SheetDetent.Large))
+    val activeReceipts = signal<List<PrivacyReceipt>>(emptyList())
+    val loadingReceipts = signal(false)
+    var receiptLoadJob: Job? = null
+    onCleanup { receiptLoadJob?.cancel() }
+
+    fun openReceipt(runId: String) {
+        receiptLoadJob?.cancel()
+        activeReceipts.value = emptyList()
+        loadingReceipts.value = true
+        receiptSheet.show()
+        receiptLoadJob =
+            scope.launch {
+                val loaded = state.readReceipts(runId)
+                activeReceipts.value = loaded
+                loadingReceipts.value = false
+            }
+    }
     // The composer floats over the list; its height (without the inset padding) keeps the newest
     // line clear of it while the list itself runs under the status, navigation and IME areas.
     val composerHeightPx = signal(0)
@@ -175,6 +202,10 @@ internal fun ConversationScreen(
                         onStartFresh = {
                             haptics.perform(HapticType.Medium)
                             state.startFresh()
+                        },
+                        onOpenReceipt = { runId ->
+                            haptics.perform(HapticType.Light)
+                            openReceipt(runId)
                         },
                     )
                     if (msg.freshAfter.value) FreshDivider()
@@ -265,6 +296,13 @@ internal fun ConversationScreen(
                 onClick = onOpenMedia,
             )
         }
+
+        PrivacyReceiptSheet(
+            receipts = activeReceipts,
+            loading = loadingReceipts,
+            state = receiptSheet,
+            onDismiss = { receiptSheet.hide() },
+        )
     }
 }
 

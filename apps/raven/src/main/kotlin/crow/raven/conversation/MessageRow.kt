@@ -11,6 +11,7 @@ import crow.agent.ApprovalKind
 import crow.agent.GrantDuration
 import crow.agent.Provenance
 import crow.agent.ui.TraceStatus
+import crow.lens.agent.AgentActionButton
 import crow.lens.agent.AgentMarkdown
 import crow.lens.agent.ApprovalCard
 import crow.lens.agent.TraceRow
@@ -29,6 +30,7 @@ import crow.signals.getValue
 import crow.signals.provideDelegate
 import crow.symbols.Symbols
 import crow.symbols.rounded.Error
+import crow.symbols.rounded.ReceiptLong
 import crow.symbols.rounded.Refresh
 import crow.symbols.rounded.Schedule
 import crow.ui.Alignment
@@ -61,6 +63,8 @@ internal fun MessageRow(
     /** Answers the approval the reply waits for ([LiveMessage.approval]). */
     @Once onAnswer: (approved: Boolean, grantDuration: GrantDuration) -> Unit = { _, _ -> },
     @Once onStartFresh: () -> Unit = {},
+    /** Opens the per-run [PrivacyReceiptSheet] for this assistant reply (`RAVEN-R7.md` §7). */
+    @Once onOpenReceipt: ((runId: String) -> Unit)? = null,
 ) {
     if (message.role == MessageRole.User) {
         val userStatus by {
@@ -109,6 +113,22 @@ internal fun MessageRow(
             canRetry = !isStreaming,
             onCopy = onCopy,
             onRetry = onRetry,
+            actions =
+                if (onOpenReceipt != null) {
+                    {
+                        if (message.runId.value != null) {
+                            AgentActionButton(
+                                symbol = Symbols.Rounded.ReceiptLong,
+                                label = "Privacy receipt",
+                                onClick = {
+                                    message.runId.peek()?.let(onOpenReceipt)
+                                },
+                            )
+                        }
+                    }
+                } else {
+                    null
+                },
             traces = {
                 if (message.timerLabel.value != null) {
                     TimerWakePill(label = message.timerLabel.value.orEmpty())

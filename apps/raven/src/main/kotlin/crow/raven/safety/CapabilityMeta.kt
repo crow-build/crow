@@ -157,17 +157,19 @@ internal object CapabilityMeta {
     }
 }
 
-/** R7a2 Activity log filter pills (Vault and Receipts arrive in R7e/R7f). */
+/** Activity log filter pills (Vault arrives in R7e). */
 public enum class ActivityFilter(public val label: String) {
     All("All"),
     Actions("Actions"),
     Approvals("Approvals"),
+    Receipts("Receipts"),
 }
 
 /** Category of one formatted [ActivityItem]. */
 public enum class ActivityCategory {
     Action,
     Approval,
+    Receipt,
 }
 
 /** Visual tone for an [ActivityItem] row icon. */
@@ -187,6 +189,7 @@ public data class ActivityItem(
     val timestampMillis: Long,
     val category: ActivityCategory,
     val tone: ActivityTone,
+    val runId: String? = null,
 )
 
 /**
@@ -248,6 +251,7 @@ internal object ActivityFormatter {
                             timestampMillis = ev.timestampMillis,
                             category = ActivityCategory.Action,
                             tone = if (ev.isError) ActivityTone.Error else ActivityTone.Neutral,
+                            runId = ev.runId.takeIf { it.isNotBlank() },
                         )
                 }
                 is AgentEvent.ToolCallRequested -> {
@@ -262,6 +266,7 @@ internal object ActivityFormatter {
                                 timestampMillis = ev.timestampMillis,
                                 category = ActivityCategory.Action,
                                 tone = ActivityTone.Neutral,
+                                runId = ev.runId.takeIf { it.isNotBlank() },
                             )
                     }
                 }
@@ -275,6 +280,7 @@ internal object ActivityFormatter {
                             timestampMillis = ev.timestampMillis,
                             category = ActivityCategory.Approval,
                             tone = if (ev.tainted) ActivityTone.Warning else ActivityTone.Neutral,
+                            runId = ev.runId.takeIf { it.isNotBlank() },
                         )
                 }
                 is AgentEvent.CapabilityGranted -> {
@@ -287,6 +293,7 @@ internal object ActivityFormatter {
                             timestampMillis = ev.timestampMillis,
                             category = ActivityCategory.Approval,
                             tone = ActivityTone.Positive,
+                            runId = ev.runId.takeIf { it.isNotBlank() },
                         )
                 }
                 is AgentEvent.ApprovalResolved -> {
@@ -311,8 +318,29 @@ internal object ActivityFormatter {
                             tone = if (ev.approved) ActivityTone.Positive else ActivityTone.Warning,
                         )
                 }
-                // PrivacyReceipt rows arrive in R7f (don't surface raw payloads in R7a2).
-                is AgentEvent.PrivacyReceiptRecorded -> Unit
+                is AgentEvent.PrivacyReceiptRecorded -> {
+                    val r = ev.receipt
+                    if (r.provider != "tool") {
+                        val size = ReceiptFormatter.formatBytes(r.payloadBytes)
+                        val desc =
+                            if (r.provider == "fal") {
+                                "Sent image prompt to fal ($size)"
+                            } else {
+                                "Sent request to ${r.provider} ($size)"
+                            }
+                        items +=
+                            ActivityItem(
+                                id = id,
+                                agentId = entry.agentId,
+                                ravenName = ravenName,
+                                description = desc,
+                                timestampMillis = ev.timestampMillis,
+                                category = ActivityCategory.Receipt,
+                                tone = ActivityTone.Neutral,
+                                runId = r.runId.takeIf { it.isNotBlank() },
+                            )
+                    }
+                }
                 else -> Unit
             }
         }
@@ -324,6 +352,7 @@ internal object ActivityFormatter {
             ActivityFilter.All -> items
             ActivityFilter.Actions -> items.filter { it.category == ActivityCategory.Action }
             ActivityFilter.Approvals -> items.filter { it.category == ActivityCategory.Approval }
+            ActivityFilter.Receipts -> items.filter { it.category == ActivityCategory.Receipt }
         }
 
     /** Formats [timestampMillis] relative to [nowMillis] or as a localized clock/date string. */

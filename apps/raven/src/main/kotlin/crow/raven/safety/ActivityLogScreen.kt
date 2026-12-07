@@ -1,5 +1,6 @@
 package crow.raven.safety
 
+import crow.agent.PrivacyReceipt
 import crow.agent.android.AgentActivityEntry
 import crow.agent.android.AgentHost
 import crow.agent.android.AgentHostEvent
@@ -26,6 +27,7 @@ import crow.symbols.rounded.Cancel
 import crow.symbols.rounded.CheckCircle
 import crow.symbols.rounded.GppMaybe
 import crow.symbols.rounded.History
+import crow.symbols.rounded.ReceiptLong
 import crow.symbols.rounded.Shield
 import crow.ui.Alignment
 import crow.ui.Arrangement
@@ -37,10 +39,13 @@ import crow.ui.Modifier
 import crow.ui.PaddingValues
 import crow.ui.RoundedCornerShape
 import crow.ui.Row
+import crow.ui.SheetDetent
+import crow.ui.SheetState
 import crow.ui.Text
 import crow.ui.align
 import crow.ui.background
 import crow.ui.border
+import crow.ui.clickable
 import crow.ui.dp
 import crow.ui.fillMaxSize
 import crow.ui.fillMaxWidth
@@ -76,6 +81,23 @@ internal fun ActivityLogScreen(
     val loaded = signal(false)
     val refreshTick = signal(0L)
     val selectedFilter = signal(ActivityFilter.All)
+    val receiptSheet = SheetState(detents = listOf(SheetDetent.Medium, SheetDetent.Large))
+    val activeReceipts = signal<List<PrivacyReceipt>>(emptyList())
+    val loadingReceipts = signal(false)
+    var receiptLoadJob: Job? = null
+
+    fun openReceipt(targetAgentId: String, targetRunId: String) {
+        receiptLoadJob?.cancel()
+        activeReceipts.value = emptyList()
+        loadingReceipts.value = true
+        receiptSheet.show()
+        receiptLoadJob =
+            scope.launch {
+                val loadedReceipts = host.readReceipts(targetAgentId, targetRunId)
+                activeReceipts.value = loadedReceipts
+                loadingReceipts.value = false
+            }
+    }
 
     val title = derived {
         if (ravenId == null) {
@@ -105,7 +127,10 @@ internal fun ActivityLogScreen(
                 loaded.value = true
             }
     }
-    onCleanup { loadJob?.cancel() }
+    onCleanup {
+        loadJob?.cancel()
+        receiptLoadJob?.cancel()
+    }
 
     // Stay live when new activity events land while the log is open; AgentHost.onRunEvent
     // automatically unsubscribes on Owner cleanup.
@@ -151,6 +176,8 @@ internal fun ActivityLogScreen(
                                         "Tool calls run by your ravens will appear here."
                                     ActivityFilter.Approvals ->
                                         "Approval requests and capability grants will appear here."
+                                    ActivityFilter.Receipts ->
+                                        "Outbound model and image requests will appear here."
                                 },
                         )
                     }
@@ -168,6 +195,10 @@ internal fun ActivityLogScreen(
                                         nowMillis = clock(),
                                         zone = zone(),
                                     ),
+                                onOpenReceipt = {
+                                    val runId = item.runId
+                                    if (runId != null) openReceipt(item.agentId, runId)
+                                },
                             )
                         }
                     }
@@ -187,6 +218,13 @@ internal fun ActivityLogScreen(
                     .statusBarsPadding()
                     .padding(horizontal = 16.dp, vertical = 10.dp),
         )
+
+        PrivacyReceiptSheet(
+            receipts = activeReceipts,
+            loading = loadingReceipts,
+            state = receiptSheet,
+            onDismiss = { receiptSheet.hide() },
+        )
     }
 }
 
@@ -194,9 +232,11 @@ internal fun ActivityLogScreen(
 private fun ActivityRowCard(
     item: ActivityItem,
     formattedTime: String,
+    @Once onOpenReceipt: () -> Unit,
 ) {
     val icon by {
         when {
+            item.category == ActivityCategory.Receipt -> Symbols.Rounded.ReceiptLong
             item.category == ActivityCategory.Action && item.tone == ActivityTone.Error ->
                 Symbols.Rounded.Cancel
             item.category == ActivityCategory.Action -> Symbols.Rounded.Build
@@ -214,31 +254,62 @@ private fun ActivityRowCard(
         }
     }
     Box(Modifier.fillMaxWidth().padding(bottom = 8.dp)) {
-        Row(
-            Modifier.fillMaxWidth()
-                .background(Lens.colors.card, ActivityRowShape)
-                .border(1.dp, Lens.colors.border, ActivityRowShape)
-                .padding(horizontal = 14.dp, vertical = 12.dp),
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Icon(
-                symbol = icon,
-                size = 20.dp,
-                tint = tint,
-                contentDescription = null,
-            )
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(
-                    text = item.description,
-                    style = Lens.typography.body,
-                    color = Lens.colors.foreground,
+        if (item.runId != null) {
+            Row(
+                Modifier.fillMaxWidth()
+                    .background(Lens.colors.card, ActivityRowShape)
+                    .border(1.dp, Lens.colors.border, ActivityRowShape)
+                    .clickable(onClick = onOpenReceipt)
+                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(
+                    symbol = icon,
+                    size = 20.dp,
+                    tint = tint,
+                    contentDescription = null,
                 )
-                Text(
-                    text = "${item.ravenName} · $formattedTime",
-                    style = Lens.typography.footnote,
-                    color = Lens.colors.mutedForeground,
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(
+                        text = item.description,
+                        style = Lens.typography.body,
+                        color = Lens.colors.foreground,
+                    )
+                    Text(
+                        text = "${item.ravenName} · $formattedTime",
+                        style = Lens.typography.footnote,
+                        color = Lens.colors.mutedForeground,
+                    )
+                }
+            }
+        } else {
+            Row(
+                Modifier.fillMaxWidth()
+                    .background(Lens.colors.card, ActivityRowShape)
+                    .border(1.dp, Lens.colors.border, ActivityRowShape)
+                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(
+                    symbol = icon,
+                    size = 20.dp,
+                    tint = tint,
+                    contentDescription = null,
                 )
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(
+                        text = item.description,
+                        style = Lens.typography.body,
+                        color = Lens.colors.foreground,
+                    )
+                    Text(
+                        text = "${item.ravenName} · $formattedTime",
+                        style = Lens.typography.footnote,
+                        color = Lens.colors.mutedForeground,
+                    )
+                }
             }
         }
     }

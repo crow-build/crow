@@ -921,9 +921,9 @@ class RavenR7a2Test {
                     assertNotNull(onScreen(app, "All"))
                     assertNotNull(onScreen(app, "Actions"))
                     assertNotNull(onScreen(app, "Approvals"))
-                    // Vault & Receipts arrive later — must NOT render empty pills in R7a2.
-                    assertNull(onScreen(app, "Vault"), "Vault pill must not appear in R7a2 Activity log")
-                    assertNull(onScreen(app, "Receipts"), "Receipts pill must not appear in R7a2 Activity log")
+                    // Vault arrives in R7e; Receipts pill landed in R7f.
+                    assertNull(onScreen(app, "Vault"), "Vault pill must not appear before R7e")
+                    assertNotNull(onScreen(app, "Receipts"), "Receipts pill must appear in R7f Activity log")
 
                     assertNotNull(onScreen(app, "Asked to run sh"))
                     assertNotNull(onScreen(app, "You allowed Timers for this task"))

@@ -19,6 +19,7 @@ import crow.agent.ModelStreamEvent
 import crow.agent.OpenRouterProvider
 import crow.agent.PendingApproval
 import crow.agent.PhonePoolState
+import crow.agent.PrivacyReceipt
 import crow.agent.Provenance
 import crow.agent.ScopeStore
 import crow.agent.TaintSources
@@ -28,6 +29,7 @@ import crow.agent.TimerTools
 import crow.agent.ToolCallContext
 import crow.agent.ToolExecutionResult
 import crow.agent.ToolRisk
+import crow.agent.VaultPlaceholders
 import crow.agent.WorkspaceTools
 import crow.agent.android.AgentForegroundConfig
 import crow.agent.android.AgentHost
@@ -39,6 +41,7 @@ import crow.agent.android.AgentToolCallStatus
 import crow.raven.backend.BackendModelProvider
 import crow.raven.backend.ChatBackends
 import crow.raven.backend.ChatRequest
+import crow.raven.backend.FalImageBackend
 import crow.raven.backend.ImageEvent
 import crow.raven.backend.ImageRequest
 import crow.raven.conversation.LiveMessage
@@ -246,6 +249,15 @@ public class RavenReplies(
     public fun activeMessage(conversationId: String): LiveMessage? {
         val ravenId = Ravens.ravenIdOf(conversationId) ?: return null
         return bubbles[ravenId]?.message
+    }
+
+    /**
+     * Loads every durable [PrivacyReceipt] recorded for [runId] in [conversationId] off the main
+     * thread (`RAVEN-R7.md` §7).
+     */
+    public suspend fun readReceipts(conversationId: String, runId: String): List<PrivacyReceipt> {
+        val ravenId = Ravens.ravenIdOf(conversationId) ?: return emptyList()
+        return host.readReceipts(ravenId, runId)
     }
 
     /**
@@ -818,8 +830,33 @@ public class RavenReplies(
         }
         val backend = if (mode == BackendMode.Fake) backends.fakeImage else backends.image
         val outputFile = imageArtifactFile(store, idempotencyKey)
-        val request = ImageRequest(key, settings.imageModel.peek().id, prompt, outputFile)
-        reply.imagePrompt.value = prompt
+        val activeKeys = listOfNotNull(keys.openRouter.getKey().ifBlank { null }, key.ifBlank { null })
+        val safePrompt = VaultPlaceholders.redactSecrets(prompt, activeKeys)
+        val request = ImageRequest(key, settings.imageModel.peek().id, safePrompt, outputFile)
+        val destination =
+            if (mode == BackendMode.Fake) {
+                "fake://fal/${request.model}"
+            } else {
+                (backend as? FalImageBackend)?.endpointFor(request.model)
+                    ?: "${FalImageBackend.DEFAULT_QUEUE_BASE}/${request.model}"
+            }
+        val wireBody = FalImageBackend.submitBody(request.model, request.prompt)
+        host.recordReceipt(
+            agentId = ravenId,
+            receipt =
+                PrivacyReceipt(
+                    runId = runId,
+                    provider = "fal",
+                    model = request.model,
+                    destination = destination,
+                    requestPayloadRedacted = wireBody,
+                    substitutedSecrets = emptyList(),
+                    timestampMillis = clock(),
+                    turnIndex = 0,
+                    payloadBytes = wireBody.toByteArray(Charsets.UTF_8).size,
+                ),
+        )
+        reply.imagePrompt.value = safePrompt
         var outcome = imageFailed("The image couldn't be made.")
         try {
             backend.events(request).collect { event ->
