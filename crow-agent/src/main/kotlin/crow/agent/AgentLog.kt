@@ -28,6 +28,12 @@ public sealed interface AgentEvent {
         val text: String,
         val provenance: Provenance,
         override val timestampMillis: Long,
+        /**
+         * Optional normalized untrusted source label (for example `"notification:com.example"` or
+         * `"raven:shopping"`) for provenance attribution (`RAVEN-R7.md` §4). Never holds message
+         * contents or secrets.
+         */
+        val source: String? = null,
     ) : AgentEvent
 
     /** Completed assistant response from a model call. */
@@ -44,6 +50,12 @@ public sealed interface AgentEvent {
          * forward in the model's own words (`RAVEN-R5C.md` §3.1).
          */
         val tainted: Boolean = false,
+        /**
+         * Up to [TaintSources.MAX_SOURCES] distinct taint source labels (oldest-first) that
+         * tainted the request this reply answers, carried forward with assistant-reply percolation
+         * (`RAVEN-R7.md` §4).
+         */
+        val taintSources: List<String> = emptyList(),
     ) : AgentEvent
 
     /** Recorded request to execute a specific tool call (written before execution starts). */
@@ -85,6 +97,12 @@ public sealed interface AgentEvent {
         val kind: ApprovalKind = ApprovalKind.Action,
         /** Capabilities missing from the phone pool or currently set to [CapabilityGrantState.Ask]. */
         val missingCapabilities: Set<Capability> = emptySet(),
+        /**
+         * Up to [TaintSources.MAX_SOURCES] distinct untrusted source labels (oldest-first) explaining
+         * what tainted the run before this call (`RAVEN-R7.md` §4). Empty when [tainted] is `false`
+         * or when replaying legacy logs written before source attribution.
+         */
+        val taintSources: List<String> = emptyList(),
     ) : AgentEvent
 
     /** Person's approval or denial absorbed from the inbox. */
@@ -119,6 +137,11 @@ public sealed interface AgentEvent {
         val isError: Boolean,
         val provenance: Provenance,
         override val timestampMillis: Long,
+        /**
+         * Optional normalized untrusted source label (for example `"file:memory/clip.md"` or
+         * `"web:example.com"`) for provenance attribution (`RAVEN-R7.md` §4).
+         */
+        val source: String? = null,
     ) : AgentEvent
 
     /** Privacy receipt recording exact redacted outbound model request data. */
@@ -168,6 +191,11 @@ public sealed interface AgentEvent {
         override val timestampMillis: Long,
         /** `true` when [partialText] came from a tainted request ([AssistantMessage.tainted]). */
         val tainted: Boolean = false,
+        /**
+         * Up to [TaintSources.MAX_SOURCES] distinct taint source labels (oldest-first) that
+         * tainted the stopped request when [tainted] is `true` (`RAVEN-R7.md` §4).
+         */
+        val taintSources: List<String> = emptyList(),
     ) : AgentEvent
 
     /**
@@ -190,6 +218,11 @@ public sealed interface AgentEvent {
         val text: String,
         val provenance: Provenance = Provenance.Trusted,
         override val timestampMillis: Long,
+        /**
+         * Optional normalized untrusted source label (for example `"timer:Stretch"`) for
+         * provenance attribution (`RAVEN-R7.md` §4).
+         */
+        val source: String? = null,
     ) : AgentEvent
 }
 
@@ -457,6 +490,7 @@ internal object AgentJsonCodec {
                         "id" to str(event.id),
                         "text" to str(event.text),
                         "provenance" to str(event.provenance.name),
+                        "source" to strOrNull(event.source),
                         "ts" to num(event.timestampMillis),
                     )
                 is AgentEvent.AssistantMessage ->
@@ -468,6 +502,7 @@ internal object AgentJsonCodec {
                         "toolCalls" to arr(event.toolCalls.map(::encodeToolCall)),
                         "reasoningDetails" to strOrNull(event.reasoningDetailsJson),
                         "tainted" to bool(event.tainted),
+                        "taintSources" to arr(event.taintSources.map(::str)),
                         "ts" to num(event.timestampMillis),
                     )
                 is AgentEvent.ToolCallRequested ->
@@ -500,6 +535,7 @@ internal object AgentJsonCodec {
                         "tainted" to bool(event.tainted),
                         "kind" to str(event.kind.name),
                         "missingCapabilities" to arr(event.missingCapabilities.map { str(it.name) }),
+                        "taintSources" to arr(event.taintSources.map(::str)),
                         "ts" to num(event.timestampMillis),
                     )
                 is AgentEvent.ApprovalResolved ->
@@ -528,6 +564,7 @@ internal object AgentJsonCodec {
                         "output" to str(event.output),
                         "isError" to bool(event.isError),
                         "provenance" to str(event.provenance.name),
+                        "source" to strOrNull(event.source),
                         "ts" to num(event.timestampMillis),
                     )
                 is AgentEvent.PrivacyReceiptRecorded ->
@@ -570,6 +607,7 @@ internal object AgentJsonCodec {
                         "runId" to str(event.runId),
                         "partialText" to str(event.partialText),
                         "tainted" to bool(event.tainted),
+                        "taintSources" to arr(event.taintSources.map(::str)),
                         "ts" to num(event.timestampMillis),
                     )
                 is AgentEvent.ContextCleared ->
@@ -588,6 +626,7 @@ internal object AgentJsonCodec {
                         "id" to str(event.id),
                         "text" to str(event.text),
                         "provenance" to str(event.provenance.name),
+                        "source" to strOrNull(event.source),
                         "ts" to num(event.timestampMillis),
                     )
             }
@@ -604,6 +643,7 @@ internal object AgentJsonCodec {
                     text = o.reqString("text"),
                     provenance = Provenance.valueOf(o.reqString("provenance")),
                     timestampMillis = ts,
+                    source = o.optString("source"),
                 )
             "assistant_message" ->
                 AgentEvent.AssistantMessage(
@@ -621,6 +661,7 @@ internal object AgentJsonCodec {
                     reasoningDetailsJson = o.optString("reasoningDetails"),
                     // Written before taint was recorded per reply: assume the worst.
                     tainted = o.optBool("tainted") ?: true,
+                    taintSources = o.optStringList("taintSources"),
                 )
             "tool_call_requested" ->
                 AgentEvent.ToolCallRequested(
@@ -660,6 +701,7 @@ internal object AgentJsonCodec {
                                 Capability.entries.firstOrNull { it.name == name }
                             }
                             .toCollection(LinkedHashSet()),
+                    taintSources = o.optStringList("taintSources"),
                 )
             "approval_resolved" ->
                 AgentEvent.ApprovalResolved(
@@ -685,6 +727,7 @@ internal object AgentJsonCodec {
                     isError = o.reqBool("isError"),
                     provenance = Provenance.valueOf(o.reqString("provenance")),
                     timestampMillis = ts,
+                    source = o.optString("source"),
                 )
             "privacy_receipt" ->
                 AgentEvent.PrivacyReceiptRecorded(
@@ -725,6 +768,7 @@ internal object AgentJsonCodec {
                     partialText = o.reqString("partialText"),
                     timestampMillis = ts,
                     tainted = o.optBool("tainted") ?: true,
+                    taintSources = o.optStringList("taintSources"),
                 )
             "context_cleared" -> AgentEvent.ContextCleared(ts)
             "run_failed" ->
@@ -741,6 +785,7 @@ internal object AgentJsonCodec {
                     text = o.reqString("text"),
                     provenance = Provenance.valueOf(o.reqString("provenance")),
                     timestampMillis = ts,
+                    source = o.optString("source"),
                 )
             else -> throw IllegalStateException("Unknown AgentEvent type: '$type'")
         }
@@ -791,6 +836,11 @@ internal object AgentJsonCodec {
             is JsonValue.Arr -> v.elements
             else -> throw IllegalStateException("Field '$key' is not array/null")
         }
+
+    fun JsonValue.Obj.optStringList(key: String): List<String> =
+        optArray(key)
+            .orEmpty()
+            .mapNotNull { elem -> (elem as? JsonValue.Str)?.value }
 
     fun JsonValue.Obj.reqObject(key: String): JsonValue.Obj =
         (fields[key] as? JsonValue.Obj)

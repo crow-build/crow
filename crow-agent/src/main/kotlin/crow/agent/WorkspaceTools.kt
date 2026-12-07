@@ -159,9 +159,16 @@ public class WorkspaceTools(
                     if (after > 0)
                         append("…$after more lines (read on with offset ${from + shown.size})")
                 }
+                val source =
+                    if (provenance == Provenance.Untrusted) {
+                        TaintSources.file(if (isUserFile(file)) USER_FILE else relative(file))
+                    } else {
+                        null
+                    }
                 ToolExecutionResult(
                     text.capOutput().ifEmpty { "(empty file)" },
                     provenance = provenance,
+                    source = source,
                 )
             }
     }
@@ -299,8 +306,16 @@ public class WorkspaceTools(
                 // Names are content too: trusted only if a clean run or the person made every one,
                 // counted ones past the cap included.
                 val named = trust
-                val clean = named != null && found.all(named::nameTrusted)
-                ToolExecutionResult(text, provenance = if (clean) Provenance.Trusted else Provenance.Untrusted)
+                val firstUntrusted =
+                    if (named == null) found.firstOrNull()
+                    else found.firstOrNull { !named.nameTrusted(it) }
+                val clean = named != null && firstUntrusted == null
+                val source = if (clean) null else firstUntrusted?.let { TaintSources.file(relative(it)) }
+                ToolExecutionResult(
+                    text,
+                    provenance = if (clean) Provenance.Trusted else Provenance.Untrusted,
+                    source = source,
+                )
             }
     }
 
@@ -339,7 +354,7 @@ public class WorkspaceTools(
                 val hits = ArrayList<String>()
                 var total = 0
                 // Only files with a hit put text in front of the model.
-                var clean = true
+                var firstUntrusted: File? = null
                 for (file in files(args.glob)) {
                     if (file.length() > MAX_GREP_FILE_BYTES) continue
                     val bytes = file.readBytes()
@@ -351,12 +366,19 @@ public class WorkspaceTools(
                             if (hits.size < MAX_MATCHES) hits += "${relative(file)}:${i + 1}: ${line.take(300)}"
                         }
                     }
-                    if (hit && provenanceOf(file, bytes) == Provenance.Untrusted) clean = false
+                    if (hit && provenanceOf(file, bytes) == Provenance.Untrusted && firstUntrusted == null) {
+                        firstUntrusted = file
+                    }
                 }
+                val clean = firstUntrusted == null
                 val text =
                     if (hits.isEmpty()) "No matches for ${args.pattern}"
                     else hits.joinToString("\n") + more(total)
-                ToolExecutionResult(text.capOutput(), provenance = if (clean) Provenance.Trusted else Provenance.Untrusted)
+                ToolExecutionResult(
+                    text.capOutput(),
+                    provenance = if (clean) Provenance.Trusted else Provenance.Untrusted,
+                    source = firstUntrusted?.let { TaintSources.file(relative(it)) },
+                )
             }
     }
 
@@ -440,6 +462,7 @@ public class WorkspaceTools(
                     (if (text.isEmpty()) "" else text.trimEnd() + "\n") + "[exit ${result.exitCode}]",
                     isError = result.exitCode != 0,
                     provenance = if (result.tainted) Provenance.Untrusted else Provenance.Trusted,
+                    source = if (result.tainted) result.taintSource else null,
                 )
             }
     }

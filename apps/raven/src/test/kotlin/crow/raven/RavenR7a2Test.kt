@@ -784,7 +784,7 @@ class RavenR7a2Test {
                     kind = ApprovalKind.PhonePoolMissing,
                     missingCapabilities = setOf(Capability.Location),
                 )
-            val poolApproval = RavenReplies.approvalFor(poolPending, filesUntrusted = false)
+            val poolApproval = RavenReplies.approvalFor(poolPending)
             assertEquals(ApprovalKind.PhonePoolMissing, poolApproval.kind)
             assertTrue(poolApproval.grantDurations.isEmpty())
             assertTrue("device permission" in poolApproval.reason.lowercase())

@@ -49,7 +49,12 @@ internal interface ShellFs {
  * @property exitCode The last pipeline's status.
  * @property tainted Whether anything shown came from an untrusted file or name.
  */
-internal data class ShellResult(val text: String, val exitCode: Int, val tainted: Boolean)
+internal data class ShellResult(
+    val text: String,
+    val exitCode: Int,
+    val tainted: Boolean,
+    val taintSource: String? = null,
+)
 
 /**
  * Runs [ShellSyntax] commands in process, over [fs] (`RAVEN-R6.md` §6). No OS process: nothing
@@ -61,29 +66,48 @@ internal data class ShellResult(val text: String, val exitCode: Int, val tainted
  */
 internal class WorkspaceShell(private val fs: ShellFs, private val job: Job?) {
 
-    private data class Stream(val text: String, val tainted: Boolean) {
+    private data class Stream(
+        val text: String,
+        val tainted: Boolean,
+        val taintSource: String? = null,
+    ) {
         companion object {
-            val Empty = Stream("", false)
+            val Empty = Stream("", false, null)
         }
     }
 
-    private class Io(val stdin: Stream, val argsTainted: Boolean) {
+    private class Expanded(
+        val words: List<String>,
+        val clean: Boolean,
+        val taintSource: String? = null,
+    )
+
+    private class Io(val stdin: Stream, val argsTainted: Boolean, val argsTaintSource: String? = null) {
         val out = StringBuilder()
         val err = StringBuilder()
         var outTainted = argsTainted
         var errTainted = argsTainted
+        var outTaintSource: String? = if (argsTainted) argsTaintSource else null
+        var errTaintSource: String? = if (argsTainted) argsTaintSource else null
 
-        fun print(text: String, tainted: Boolean = false) {
+        fun print(text: String, tainted: Boolean = false, source: String? = null) {
             out.append(text)
-            if (tainted) outTainted = true
+            if (tainted) {
+                outTainted = true
+                if (outTaintSource == null && source != null) outTaintSource = source
+            }
             checkSize(out)
         }
 
-        fun println(text: String, tainted: Boolean = false) = print(text + "\n", tainted)
+        fun println(text: String, tainted: Boolean = false, source: String? = null) =
+            print(text + "\n", tainted, source)
 
-        fun error(text: String, tainted: Boolean = false) {
+        fun error(text: String, tainted: Boolean = false, source: String? = null) {
             err.append(text).append('\n')
-            if (tainted) errTainted = true
+            if (tainted) {
+                errTainted = true
+                if (errTaintSource == null && source != null) errTaintSource = source
+            }
             checkSize(err)
         }
 
@@ -92,6 +116,11 @@ internal class WorkspaceShell(private val fs: ShellFs, private val job: Job?) {
                 throw Limit("A command's output passed ${MAX_STREAM_CHARS / 1000} KB: narrow it (head, grep)")
             }
         }
+    }
+
+    private fun fileSourceOrNull(file: File): String? {
+        val rel = fs.relative(file)
+        return if (rel.isEmpty()) null else TaintSources.file(rel)
     }
 
     /** A limit that ends the whole call, not just one command. */
@@ -115,6 +144,7 @@ internal class WorkspaceShell(private val fs: ShellFs, private val job: Job?) {
 
         val shown = StringBuilder()
         var shownTainted = false
+        var shownTaintSource: String? = null
         var status = 0
         var skip = false
         for (step in steps) {
@@ -122,8 +152,13 @@ internal class WorkspaceShell(private val fs: ShellFs, private val job: Job?) {
                 val (out, err, code) = runPipeline(step.pipeline)
                 shown.append(out.text).append(err.text)
                 // Only text the model sees can carry anything.
-                if ((out.tainted && out.text.isNotEmpty()) || (err.tainted && err.text.isNotEmpty())) {
+                if (out.tainted && out.text.isNotEmpty()) {
                     shownTainted = true
+                    if (shownTaintSource == null && out.taintSource != null) shownTaintSource = out.taintSource
+                }
+                if (err.tainted && err.text.isNotEmpty()) {
+                    shownTainted = true
+                    if (shownTaintSource == null && err.taintSource != null) shownTaintSource = err.taintSource
                 }
                 status = code
                 if (shown.length > MAX_STREAM_CHARS) {
@@ -137,7 +172,7 @@ internal class WorkspaceShell(private val fs: ShellFs, private val job: Job?) {
                     Connector.Or -> status == 0
                 }
         }
-        return ShellResult(shown.toString(), status, shownTainted)
+        return ShellResult(shown.toString(), status, shownTainted, if (shownTainted) shownTaintSource else null)
     }
 
     private fun checkKnown(command: Command) {
@@ -157,6 +192,7 @@ internal class WorkspaceShell(private val fs: ShellFs, private val job: Job?) {
         var stdin = Stream.Empty
         val errors = StringBuilder()
         var errorsTainted = false
+        var errorsTaintSource: String? = null
         var code = 0
         commands.forEachIndexed { index, command ->
             tick()
@@ -166,9 +202,14 @@ internal class WorkspaceShell(private val fs: ShellFs, private val job: Job?) {
             val result = runCommand(command, stdin)
             code = result.code
             errors.append(result.err.text)
-            if (result.err.tainted) errorsTainted = true
+            if (result.err.tainted) {
+                errorsTainted = true
+                if (errorsTaintSource == null && result.err.taintSource != null) {
+                    errorsTaintSource = result.err.taintSource
+                }
+            }
             stdin = result.out
-            if (last) return Triple(result.out, Stream(errors.toString(), errorsTainted), code)
+            if (last) return Triple(result.out, Stream(errors.toString(), errorsTainted, errorsTaintSource), code)
         }
         error("empty pipeline")
     }
@@ -178,11 +219,17 @@ internal class WorkspaceShell(private val fs: ShellFs, private val job: Job?) {
     private fun runCommand(command: Command, pipedIn: Stream): CommandResult {
         // Expand words; a glob that finds an untrusted name taints everything this command says.
         var argsTainted = false
+        var argsTaintSource: String? = null
         val args = ArrayList<String>()
         for (word in command.words.drop(1)) {
-            val (expanded, clean) = expand(word)
-            if (!clean) argsTainted = true
-            args += expanded
+            val expanded = expand(word)
+            if (!expanded.clean) {
+                argsTainted = true
+                if (argsTaintSource == null && expanded.taintSource != null) {
+                    argsTaintSource = expanded.taintSource
+                }
+            }
+            args += expanded.words
         }
         var stdin = pipedIn
         var outTarget: Pair<File, Boolean>? = null
@@ -199,7 +246,7 @@ internal class WorkspaceShell(private val fs: ShellFs, private val job: Job?) {
                     val (file, _) = single(r.target!!) ?: return redirectFailure(command, r.target)
                     if (!file.isFile) return redirectFailure(command, r.target)
                     val (bytes, trusted) = fs.read(file)
-                    stdin = Stream(bytes.toString(Charsets.UTF_8), !trusted)
+                    stdin = Stream(bytes.toString(Charsets.UTF_8), !trusted, if (!trusted) fileSourceOrNull(file) else null)
                 }
                 RedirectKind.Out, RedirectKind.Append -> {
                     if (r.target!!.text == "/dev/null") {
@@ -222,7 +269,7 @@ internal class WorkspaceShell(private val fs: ShellFs, private val job: Job?) {
             }
         }
 
-        val io = Io(stdin, argsTainted)
+        val io = Io(stdin, argsTainted, argsTaintSource)
         val code =
             try {
                 execute(command.name, args, io)
@@ -233,10 +280,10 @@ internal class WorkspaceShell(private val fs: ShellFs, private val job: Job?) {
                 1
             }
 
-        var out = Stream(io.out.toString(), io.outTainted)
-        var err = Stream(io.err.toString(), io.errTainted)
+        var out = Stream(io.out.toString(), io.outTainted, io.outTaintSource)
+        var err = Stream(io.err.toString(), io.errTainted, io.errTaintSource)
         if (errToOut) {
-            out = Stream(out.text + err.text, out.tainted || err.tainted)
+            out = Stream(out.text + err.text, out.tainted || err.tainted, out.taintSource ?: err.taintSource)
             err = Stream.Empty
         }
         if (errDiscard) err = Stream.Empty
@@ -267,10 +314,10 @@ internal class WorkspaceShell(private val fs: ShellFs, private val job: Job?) {
 
     /** A redirect's one file (a glob must name exactly one), and whether its name is trusted. */
     private fun single(word: Word): Pair<File, Boolean>? {
-        val (names, clean) = expand(word)
-        if (names.size != 1) return null
+        val expanded = expand(word)
+        if (expanded.words.size != 1) return null
         return try {
-            fs.resolve(names.single()) to clean
+            fs.resolve(expanded.words.single()) to expanded.clean
         } catch (_: ToolArgumentException) {
             null
         }
@@ -279,8 +326,8 @@ internal class WorkspaceShell(private val fs: ShellFs, private val job: Job?) {
     // --- words -------------------------------------------------------------------------------
 
     /** [word]'s arguments, and whether every name a glob added is trusted. */
-    private fun expand(word: Word): Pair<List<String>, Boolean> {
-        if (!word.hasGlob) return listOf(word.text) to true
+    private fun expand(word: Word): Expanded {
+        if (!word.hasGlob) return Expanded(listOf(word.text), clean = true)
         val pattern =
             word.parts.joinToString("") { part ->
                 if (part.quoted) part.text.replace(Regex("""[*?\[\]{}\\,]""")) { "\\" + it.value }
@@ -302,9 +349,13 @@ internal class WorkspaceShell(private val fs: ShellFs, private val job: Job?) {
         val matches =
             walk(fs.root, maxDepth = depth, includeDirs = true, hidden = showHidden)
                 .filter { matcher.matches(Paths.get(fs.relative(it))) }
-        if (matches.isEmpty()) return listOf(word.text) to true
-        val clean = matches.all(::nameTrusted)
-        return matches.map { prefix + fs.relative(it) } to clean
+        if (matches.isEmpty()) return Expanded(listOf(word.text), clean = true)
+        val firstUntrusted = matches.firstOrNull { !nameTrusted(it) }
+        return Expanded(
+            words = matches.map { prefix + fs.relative(it) },
+            clean = firstUntrusted == null,
+            taintSource = firstUntrusted?.let(::fileSourceOrNull),
+        )
     }
 
     /** A folder's name is trusted when some trusted file below it is; a file's by its record. */
@@ -417,7 +468,7 @@ internal class WorkspaceShell(private val fs: ShellFs, private val job: Job?) {
                 !file.isFile -> io.error("$cmd: $name: no such file")
                 else -> {
                     val (bytes, trusted) = fs.read(file)
-                    out += Triple(name, Stream(bytes.toString(Charsets.UTF_8), !trusted), file)
+                    out += Triple(name, Stream(bytes.toString(Charsets.UTF_8), !trusted, if (!trusted) fileSourceOrNull(file) else null), file)
                 }
             }
         }
@@ -441,9 +492,9 @@ internal class WorkspaceShell(private val fs: ShellFs, private val job: Job?) {
         var n = 0
         for ((_, stream, _) in inputs("cat", opts.operands, io)) {
             if ('n' in opts.flags) {
-                for (line in lines(stream.text)) io.println("${++n}\t$line", stream.tainted)
+                for (line in lines(stream.text)) io.println("${++n}\t$line", stream.tainted, stream.taintSource)
             } else {
-                io.print(stream.text, stream.tainted)
+                io.print(stream.text, stream.tainted, stream.taintSource)
             }
         }
         return if (failedInputs(io)) 1 else 0
@@ -459,7 +510,12 @@ internal class WorkspaceShell(private val fs: ShellFs, private val job: Job?) {
         val inputs = inputs(cmd, opts.operands, io)
         inputs.forEachIndexed { i, (name, stream, file) ->
             if (inputs.size > 1) {
-                io.println((if (i > 0) "\n" else "") + "==> $name <==", file?.let { !nameTrusted(it) } ?: false)
+                val nameTainted = file?.let { !nameTrusted(it) } ?: false
+                io.println(
+                    (if (i > 0) "\n" else "") + "==> $name <==",
+                    nameTainted,
+                    if (nameTainted) fileSourceOrNull(file) else null,
+                )
             }
             val ls = lines(stream.text)
             val picked =
@@ -468,7 +524,7 @@ internal class WorkspaceShell(private val fs: ShellFs, private val job: Job?) {
                     fromStart -> ls.drop((count - 1).coerceAtLeast(0))
                     else -> ls.takeLast(count)
                 }
-            for (line in picked) io.println(line, stream.tainted)
+            for (line in picked) io.println(line, stream.tainted, stream.taintSource)
         }
         return if (failedInputs(io)) 1 else 0
     }
@@ -478,9 +534,9 @@ internal class WorkspaceShell(private val fs: ShellFs, private val job: Job?) {
         val all = opts.flags.isEmpty()
         val totals = LongArray(3)
         val inputs = inputs("wc", opts.operands, io)
-        fun row(counts: LongArray, label: String?, tainted: Boolean) {
+        fun row(counts: LongArray, label: String?, tainted: Boolean, source: String?) {
             val shown = listOf('l', 'w', 'c').indices.filter { all || "lwc"[it] in opts.flags }.map { counts[it] }
-            io.println((shown.map { it.toString() } + listOfNotNull(label)).joinToString(" "), tainted)
+            io.println((shown.map { it.toString() } + listOfNotNull(label)).joinToString(" "), tainted, source)
         }
         for ((name, stream, file) in inputs) {
             val text = stream.text
@@ -493,9 +549,15 @@ internal class WorkspaceShell(private val fs: ShellFs, private val job: Job?) {
             for (k in 0..2) totals[k] += counts[k]
             // Counts of untrusted text, or a label that is an untrusted name, are untrusted too:
             // asking too often beats trusting too much.
-            row(counts, if (file != null) name else null, stream.tainted || file?.let { !nameTrusted(it) } ?: false)
+            val nameTainted = file?.let { !nameTrusted(it) } ?: false
+            val lineTainted = stream.tainted || nameTainted
+            val lineSource = stream.taintSource ?: if (nameTainted) fileSourceOrNull(file) else null
+            row(counts, if (file != null) name else null, lineTainted, lineSource)
         }
-        if (inputs.size > 1) row(totals, "total", inputs.any { it.second.tainted })
+        if (inputs.size > 1) {
+            val firstTainted = inputs.firstOrNull { it.second.tainted }?.second
+            row(totals, "total", firstTainted != null, firstTainted?.taintSource)
+        }
         return if (failedInputs(io)) 1 else 0
     }
 
@@ -528,7 +590,11 @@ internal class WorkspaceShell(private val fs: ShellFs, private val job: Job?) {
                     files.mapNotNull { f ->
                         if (f.length() > MAX_GREP_FILE_BYTES) return@mapNotNull null
                         val (bytes, trusted) = fs.read(f)
-                        Triple(fs.relative(f), Stream(bytes.toString(Charsets.UTF_8), !trusted), f)
+                        Triple(
+                            fs.relative(f),
+                            Stream(bytes.toString(Charsets.UTF_8), !trusted, if (!trusted) fileSourceOrNull(f) else null),
+                            f,
+                        )
                     }
                 }
             } else {
@@ -548,17 +614,24 @@ internal class WorkspaceShell(private val fs: ShellFs, private val job: Job?) {
                 if ('q' in flags || 'c' in flags || 'l' in flags) return@forEachIndexed
                 val prefix = (if (showNames) "$name:" else "") + (if ('n' in flags) "${i + 1}:" else "")
                 val tainted = stream.tainted || (showNames && nameTainted)
+                val source = stream.taintSource ?: if (showNames && nameTainted) fileSourceOrNull(file) else null
                 if ('o' in flags && 'v' !in flags) {
-                    for (m in regex.findAll(line)) io.println(prefix + m.value, tainted)
+                    for (m in regex.findAll(line)) io.println(prefix + m.value, tainted, source)
                 } else {
-                    io.println(prefix + line, tainted)
+                    io.println(prefix + line, tainted, source)
                 }
             }
             // Which files match, and how often, depends on their text.
             if ('c' in flags && 'q' !in flags) {
-                io.println((if (showNames) "$name:" else "") + count, stream.tainted || (showNames && nameTainted))
+                val tainted = stream.tainted || (showNames && nameTainted)
+                val source = stream.taintSource ?: if (showNames && nameTainted) fileSourceOrNull(file) else null
+                io.println((if (showNames) "$name:" else "") + count, tainted, source)
             }
-            if ('l' in flags && count > 0 && 'q' !in flags) io.println(name, stream.tainted || nameTainted)
+            if ('l' in flags && count > 0 && 'q' !in flags) {
+                val tainted = stream.tainted || nameTainted
+                val source = stream.taintSource ?: if (nameTainted) fileSourceOrNull(file) else null
+                io.println(name, tainted, source)
+            }
         }
         if ('s' in flags) io.err.setLength(0)
         return when {
@@ -584,18 +657,18 @@ internal class WorkspaceShell(private val fs: ShellFs, private val job: Job?) {
                 val selected = program.address.matches(i + 1, ls.size, line, program)
                 if (selected) {
                     when (val c = program.command) {
-                        SedCommand.Print -> io.println(current, stream.tainted)
+                        SedCommand.Print -> io.println(current, stream.tainted, stream.taintSource)
                         SedCommand.Delete -> deleted = true
                         is SedCommand.Substitute -> {
                             val replaced =
                                 if (c.global) c.regex.replace(current, c.replacement)
                                 else c.regex.replaceFirst(current, c.replacement)
-                            if (replaced != current && c.print) io.println(replaced, stream.tainted)
+                            if (replaced != current && c.print) io.println(replaced, stream.tainted, stream.taintSource)
                             current = replaced
                         }
                     }
                 }
-                if (!quiet && !deleted) io.println(current, stream.tainted)
+                if (!quiet && !deleted) io.println(current, stream.tainted, stream.taintSource)
             }
         }
         return if (failedInputs(io)) 1 else 0
@@ -604,7 +677,9 @@ internal class WorkspaceShell(private val fs: ShellFs, private val job: Job?) {
     private fun sort(args: List<String>, io: Io): Int {
         val opts = options("sort", args, allowed = "rnuf")
         val all = inputs("sort", opts.operands, io)
-        val tainted = all.any { it.second.tainted }
+        val firstTainted = all.firstOrNull { it.second.tainted }?.second
+        val tainted = firstTainted != null
+        val source = firstTainted?.taintSource
         var ls = all.flatMap { lines(it.second.text) }
         val numeric = Comparator<String> { a, b ->
             val x = a.trim().takeWhile { it.isDigit() || it == '-' || it == '.' }.toDoubleOrNull() ?: 0.0
@@ -615,14 +690,16 @@ internal class WorkspaceShell(private val fs: ShellFs, private val job: Job?) {
         ls = ls.sortedWith(if ('n' in opts.flags) numeric.thenComparing(textual) else textual)
         if ('r' in opts.flags) ls = ls.reversed()
         if ('u' in opts.flags) ls = ls.distinct()
-        for (line in ls) io.println(line, tainted)
+        for (line in ls) io.println(line, tainted, source)
         return if (failedInputs(io)) 1 else 0
     }
 
     private fun uniq(args: List<String>, io: Io): Int {
         val opts = options("uniq", args, allowed = "cdu")
         val all = inputs("uniq", opts.operands.take(1), io)
-        val tainted = all.any { it.second.tainted }
+        val firstTainted = all.firstOrNull { it.second.tainted }?.second
+        val tainted = firstTainted != null
+        val source = firstTainted?.taintSource
         val runs = ArrayList<Pair<String, Int>>()
         for (line in all.flatMap { lines(it.second.text) }) {
             if (runs.isNotEmpty() && runs.last().first == line) runs[runs.lastIndex] = line to runs.last().second + 1
@@ -631,7 +708,7 @@ internal class WorkspaceShell(private val fs: ShellFs, private val job: Job?) {
         for ((line, n) in runs) {
             if ('d' in opts.flags && n < 2) continue
             if ('u' in opts.flags && n > 1) continue
-            io.println(if ('c' in opts.flags) "%7d %s".format(n, line) else line, tainted)
+            io.println(if ('c' in opts.flags) "%7d %s".format(n, line) else line, tainted, source)
         }
         return if (failedInputs(io)) 1 else 0
     }
@@ -648,13 +725,21 @@ internal class WorkspaceShell(private val fs: ShellFs, private val job: Job?) {
             for (line in lines(stream.text)) {
                 if (fields != null) {
                     if (delim !in line) {
-                        if ('s' !in opts.flags) io.println(line, stream.tainted)
+                        if ('s' !in opts.flags) io.println(line, stream.tainted, stream.taintSource)
                         continue
                     }
                     val parts = line.split(delim)
-                    io.println(parts.indices.filter { i -> ranges.any { i + 1 in it } }.joinToString(delim) { parts[it] }, stream.tainted)
+                    io.println(
+                        parts.indices.filter { i -> ranges.any { i + 1 in it } }.joinToString(delim) { parts[it] },
+                        stream.tainted,
+                        stream.taintSource,
+                    )
                 } else {
-                    io.println(line.indices.filter { i -> ranges.any { i + 1 in it } }.map { line[it] }.joinToString(""), stream.tainted)
+                    io.println(
+                        line.indices.filter { i -> ranges.any { i + 1 in it } }.map { line[it] }.joinToString(""),
+                        stream.tainted,
+                        stream.taintSource,
+                    )
                 }
             }
         }
@@ -696,7 +781,7 @@ internal class WorkspaceShell(private val fs: ShellFs, private val job: Job?) {
             lastSqueezed = mapped
             out.append(mapped)
         }
-        io.print(out.toString(), io.stdin.tainted)
+        io.print(out.toString(), io.stdin.tainted, io.stdin.taintSource)
         return 0
     }
 
@@ -743,7 +828,10 @@ internal class WorkspaceShell(private val fs: ShellFs, private val job: Job?) {
         targets.forEachIndexed { index, name ->
             val file = fs.resolve(name)
             when {
-                file.isFile -> io.println(describe(file, name, 'l' in opts.flags), !nameTrusted(file))
+                file.isFile -> {
+                    val tainted = !nameTrusted(file)
+                    io.println(describe(file, name, 'l' in opts.flags), tainted, if (tainted) fileSourceOrNull(file) else null)
+                }
                 file.isDirectory -> {
                     val entries =
                         if ('R' in opts.flags) walk(file, Int.MAX_VALUE, includeDirs = true, hidden = 'a' in opts.flags)
@@ -752,7 +840,8 @@ internal class WorkspaceShell(private val fs: ShellFs, private val job: Job?) {
                     val base = if (file.canonicalPath == fs.root.canonicalPath) "" else fs.relative(file) + "/"
                     for (entry in entries) {
                         val shown = fs.relative(entry).removePrefix(base) + if (entry.isDirectory) "/" else ""
-                        io.println(describe(entry, shown, 'l' in opts.flags), !nameTrusted(entry))
+                        val tainted = !nameTrusted(entry)
+                        io.println(describe(entry, shown, 'l' in opts.flags), tainted, if (tainted) fileSourceOrNull(entry) else null)
                     }
                 }
                 else -> {
@@ -813,7 +902,8 @@ internal class WorkspaceShell(private val fs: ShellFs, private val job: Job?) {
                 if (type == 'd' && !f.isDirectory) continue
                 if (namePattern != null && !namePattern.matches(f.name)) continue
                 val rel = f.canonicalPath.removePrefix(base).removePrefix(File.separator).replace(File.separatorChar, '/')
-                io.println(if (rel.isEmpty()) prefix else "$prefix/$rel", !nameTrusted(f))
+                val tainted = !nameTrusted(f)
+                io.println(if (rel.isEmpty()) prefix else "$prefix/$rel", tainted, if (tainted) fileSourceOrNull(f) else null)
             }
         }
         return if (failed) 1 else 0

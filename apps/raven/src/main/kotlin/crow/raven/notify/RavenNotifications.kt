@@ -426,7 +426,7 @@ public class RavenNotifications(
 
         /** Formats [pending] into concise notification body text matching the in-app approval card. */
         internal fun formatApprovalText(pending: PendingApproval): String {
-            val formatted = RavenReplies.approvalFor(pending, filesUntrusted = false)
+            val formatted = RavenReplies.approvalFor(pending)
             val summary = formatted.summary.trim()
             return if (summary.isEmpty()) formatted.title else "${formatted.title}\n$summary"
         }
