@@ -19,9 +19,14 @@ import crow.system.Notification
 import crow.system.NotificationAction
 import crow.system.NotificationStyle
 import crow.system.ReplyInput
+import crow.system.Work
+import crow.system.WorkResult
+import crow.system.WorkSchedule
 import crow.system.notifications
+import crow.system.work
 import java.time.LocalTime
 import kotlin.coroutines.CoroutineContext
+import kotlin.time.Duration.Companion.milliseconds
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -67,8 +72,9 @@ public data class AgentNotificationNames(
  *   (needs an unlocked phone). There is no Allow on a notification: allowing happens in the app,
  *   with the full details in front of the person.
  * - **Holds:** re-checks when Do Not Disturb, the screen or [viewingAgentId] change, and at the
- *   outbox's next due time while the process lives. A held item waiting across a process death goes
- *   out at the next [evaluate], which the constructor runs.
+ *   outbox's next due time via both an in-process timer and a durable `Work` wake
+ *   (`"raven:outbox"`), cancelling that wake when nothing is held. A held item waiting across a
+ *   process death also goes out at the next [evaluate], which the constructor runs.
  *
  * Construct once at process start (before any notification action can arrive), with the agents'
  * channels created through [syncChannel].
@@ -99,12 +105,19 @@ public class AgentNotifier(
     private val minuteOfDay: () -> Int = { LocalTime.now().let { it.hour * 60 + it.minute } },
 ) : AutoCloseable {
     private val notifications = process.notifications
+    private val work = process.work
     private val mutex = Mutex()
     private var timer: Job? = null
     private var observerDisposable: Disposable? = null
     @Volatile private var closed: Boolean = false
 
     init {
+        work.register(OUTBOX_WORK_HANDLER) {
+            if (!closed) {
+                scope.launch { mutex.withLock { evaluateLocked(fromWork = true) } }.join()
+            }
+            WorkResult.Success
+        }
         notifications.onAction(names.replyHandler) { event ->
             if (closed) return@onAction
             val agentId = event.payload
@@ -167,7 +180,12 @@ public class AgentNotifier(
     public fun deleteAgent(agentId: String) {
         notifications.cancel(conversationId(agentId))
         notifications.deleteChannel(names.channelPrefix + agentId)
-        scope.launch { withContext(io) { outbox.forget(agentId) } }
+        scope.launch {
+            mutex.withLock {
+                withContext(io) { outbox.forget(agentId) }
+                evaluateLocked()
+            }
+        }
     }
 
     /** Adds [item] to the outbox and shows it if it may notify now. */
@@ -186,6 +204,7 @@ public class AgentNotifier(
             mutex.withLock {
                 val wasShown = withContext(io) { outbox.resolve(key) }
                 if (wasShown) notifications.cancel(key)
+                evaluateLocked()
             }
         }
     }
@@ -195,20 +214,33 @@ public class AgentNotifier(
         scope.launch { mutex.withLock { evaluateLocked() } }
     }
 
-    private suspend fun evaluateLocked() {
+    private suspend fun evaluateLocked(fromWork: Boolean = false) {
         if (closed) return
         val conditions = conditions()
         val (plan, next) = withContext(io) { outbox.evaluate(conditions) to outbox.nextCheckAt(conditions) }
         if (closed) return
         apply(plan)
         timer?.cancel()
-        timer =
-            next?.let { at ->
+        if (next != null) {
+            val delayMillis = (next - clock()).coerceAtLeast(0L)
+            timer =
                 scope.launch {
-                    delay((at - clock()).coerceAtLeast(0))
+                    delay(delayMillis)
                     if (!closed) evaluate()
                 }
+            work.enqueue(
+                Work(
+                    name = OUTBOX_WORK_NAME,
+                    handler = OUTBOX_WORK_HANDLER,
+                    schedule = WorkSchedule.Once(delay = delayMillis.milliseconds),
+                )
+            )
+        } else {
+            timer = null
+            if (!fromWork) {
+                work.cancel(OUTBOX_WORK_NAME)
             }
+        }
     }
 
     private fun conditions(): OutboxConditions =
@@ -325,5 +357,11 @@ public class AgentNotifier(
 
         /** Notification id of an agent's conversation: `"conversation:<agentId>"`. */
         public const val CONVERSATION_ID_PREFIX: String = "conversation:"
+
+        /** Unique `WorkScheduler` job name for durable outbox re-checks (`RAVEN-R8.md` §1). */
+        internal const val OUTBOX_WORK_NAME: String = "raven:outbox"
+
+        /** Registered `WorkScheduler` handler name for [OUTBOX_WORK_NAME]. */
+        internal const val OUTBOX_WORK_HANDLER: String = "raven.outbox"
     }
 }
