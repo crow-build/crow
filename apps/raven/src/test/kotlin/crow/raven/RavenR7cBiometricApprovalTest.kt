@@ -6,6 +6,7 @@ import android.graphics.Rect
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityNodeProvider
 import crow.agent.AgentDirectory
+import crow.agent.AgentEvent
 import crow.agent.AgentIdentity
 import crow.agent.AgentRunStatus
 import crow.agent.AgentTool
@@ -20,6 +21,7 @@ import crow.agent.Provenance
 import crow.agent.ToolCallContext
 import crow.agent.ToolExecutionResult
 import crow.agent.ToolRisk
+import crow.agent.android.AgentHostEvent
 import crow.lens.LensTheme
 import crow.raven.backend.ChatBackends
 import crow.raven.backend.FakeImageBackend
@@ -206,6 +208,11 @@ class RavenR7cBiometricApprovalTest {
                 io = Dispatchers.IO,
             )
 
+        val asks = AtomicInteger()
+        replies.host.onRunEvent { _, event ->
+            if (event is AgentHostEvent.Logged && event.event is AgentEvent.ApprovalRequested) asks.incrementAndGet()
+        }
+
         try {
             val convId = Ravens.conversationId(primary.id)
 
@@ -267,6 +274,10 @@ class RavenR7cBiometricApprovalTest {
                     app.settle()
                     assertEquals(0, payRuns.get())
                     assertNotNull(onScreen(app, "Confirm with biometrics"))
+                    // Nothing was sent to the raven: it never had to ask again.
+                    Thread.sleep(150L)
+                    flush()
+                    assertEquals(1, asks.get(), "a cancelled prompt must not send a decision")
 
                     // 2b. Error from prompt keeps approval pending and shows the feedback message.
                     fakeBiometrics.nextResults(BiometricResult.Error(7, "Too many attempts"))
