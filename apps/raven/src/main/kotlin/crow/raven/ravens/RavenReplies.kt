@@ -7,6 +7,7 @@ import crow.agent.AgentRunResult
 import crow.agent.AgentRunStatus
 import crow.agent.AgentTool
 import crow.agent.AgentToolRegistry
+import crow.agent.FileTimerStore
 import crow.agent.InboxEvent
 import crow.agent.ModelErrorKind
 import crow.agent.ModelProvider
@@ -14,6 +15,8 @@ import crow.agent.ModelStreamEvent
 import crow.agent.OpenRouterProvider
 import crow.agent.PendingApproval
 import crow.agent.Provenance
+import crow.agent.TimerStore
+import crow.agent.TimerTools
 import crow.agent.ToolCallContext
 import crow.agent.ToolExecutionResult
 import crow.agent.ToolRisk
@@ -106,6 +109,15 @@ public class RavenReplies(
     providers: ((BackendMode) -> ModelProvider)? = null,
     /** Whether to scan and recover open runs immediately at construction time. */
     recoverOnStart: Boolean = true,
+    /** Durable timer store shared by `TimerTools` and `RavenTimers` (`RAVEN-R6.md` §4). */
+    public val timerStore: TimerStore =
+        FileTimerStore(
+            directory = ravens.directory,
+            clock =
+                object : AgentClock {
+                    override fun nowMillis(): Long = clock()
+                },
+        ),
 ) : AutoCloseable {
 
     private val providerFor: (BackendMode) -> ModelProvider =
@@ -673,10 +685,14 @@ public class RavenReplies(
                 home.workspace,
                 directory.userFile,
                 canWriteUser = profile.primary,
+                shell = true,
                 trust = home.trust,
                 userTrust = directory.userTrust,
             )
-        val tools = workspace.all() + listOfNotNull(if (images != null) ImageTool(profile.id) else null)
+        val tools =
+            workspace.all() +
+                listOfNotNull(if (images != null) ImageTool(profile.id) else null) +
+                TimerTools(profile.id, timerStore).all()
         return AgentRuntimeConfig(
             model = model,
             provider = providerFor(mode),
@@ -1096,6 +1112,9 @@ public class RavenReplies(
                     "edit" ->
                         "Change $path?" to
                             "Replace “${clip(args.text("old"), SUMMARY_LIMIT / 2)}” with “${clip(args.text("new"), SUMMARY_LIMIT / 2)}”"
+                    "sh" -> "Run command?" to clip(args.text("command"), SUMMARY_LIMIT)
+                    "set_timer" -> "Set timer “${args.text("label")}”?" to clip(args.text("prompt"), SUMMARY_LIMIT)
+                    "cancel_timer" -> "Cancel timer ${args.text("id")}?" to "Remove timer ${args.text("id")}."
                     IMAGE_TOOL -> "Make an image?" to clip(args.text("prompt"), SUMMARY_LIMIT)
                     else ->
                         "Let it use ${pending.toolName}?" to
@@ -1141,6 +1160,10 @@ public class RavenReplies(
                     "edit" -> "Edit ${args.text("path")}"
                     "glob" -> "Look for ${args.text("pattern")}"
                     "grep" -> "Search for “${args.text("pattern")}”"
+                    "sh" -> "Run ${args.text("command")}"
+                    "set_timer" -> "Set timer “${args.text("label")}”"
+                    "list_timers" -> "Check timers"
+                    "cancel_timer" -> "Cancel timer ${args.text("id")}"
                     else -> "Use $tool"
                 }
             return title.replace('\n', ' ').take(TITLE_LIMIT)

@@ -910,4 +910,84 @@ class RavenRepliesTest {
         s.send("Hello")
         assertEquals(MessageStatus.Error, s.reply().status.peek())
     }
+
+    // --- sh and timer tools -----------------------------------------------------------------------
+
+    @Test
+    fun aRavensToolListIncludesShAndTimerToolsWithoutReorderingExistingTools() {
+        val s = setup(listOf(ModelResponse(text = "Ready.")), withImages = true)
+        s.send("Hi")
+        val toolNames = s.requests().single().tools.map { it.name }
+        assertEquals(
+            listOf(
+                "read",
+                "write",
+                "edit",
+                "glob",
+                "grep",
+                "sh",
+                "generate_image",
+                "set_timer",
+                "list_timers",
+                "cancel_timer",
+            ),
+            toolNames,
+        )
+    }
+
+    @Test
+    fun aScriptedShCallAsksForApprovalThenRunsInTheRavensWorkspace() {
+        val s =
+            setup(
+                listOf(
+                    call("c1", "sh", """{"command":"echo hi > notes.txt && cat notes.txt"}"""),
+                    ModelResponse(text = "Ran it."),
+                )
+            )
+        s.send("Write and print a note")
+        val approval = assertNotNull(s.reply().approval.peek(), "sh is destructive and must ask")
+        assertEquals("Run command?", approval.title)
+        assertEquals("echo hi > notes.txt && cat notes.txt", approval.summary)
+        assertFalse(approval.untrusted)
+        assertFalse(File(s.home.workspace, "notes.txt").exists(), "sh must not run before approval")
+
+        s.chat.state.answer(true)
+        s.settle()
+        assertNull(s.reply().approval.peek())
+        assertEquals("Ran it.", s.reply().text.peek())
+        assertEquals("hi\n", File(s.home.workspace, "notes.txt").readText())
+        assertTrue("hi" in s.requestText(), "sh output should reach the model")
+        assertTrue("[exit 0]" in s.requestText(), "sh exit code should reach the model")
+        assertEquals(
+            listOf(ReplyStep("Run echo hi > notes.txt && cat notes.txt", StepState.Done, "c1")),
+            s.reply().steps.peek(),
+        )
+    }
+
+    @Test
+    fun aScriptedSetTimerCallLandsInTheTimerStoreAndShowsAStep() {
+        val s =
+            setup(
+                listOf(
+                    call(
+                        "c1",
+                        "set_timer",
+                        """{"label":"Tea break","prompt":"Remind me to stretch","in_minutes":15,"exact":true}""",
+                    ),
+                    ModelResponse(text = "Timer set."),
+                )
+            )
+        s.send("Remind me in 15 minutes")
+        assertEquals("Timer set.", s.reply().text.peek())
+        val timers = checkNotNull(s.chat.ravenReplies).timerStore.list(s.id)
+        assertEquals(1, timers.size)
+        val timer = timers.single()
+        assertEquals("Tea break", timer.label)
+        assertEquals("Remind me to stretch", timer.prompt)
+        assertTrue(timer.exact)
+        assertEquals(
+            listOf(ReplyStep("Set timer “Tea break”", StepState.Done, "c1")),
+            s.reply().steps.peek(),
+        )
+    }
 }
