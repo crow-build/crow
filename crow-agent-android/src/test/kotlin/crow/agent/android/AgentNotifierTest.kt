@@ -112,23 +112,23 @@ class AgentNotifierTest {
     fun anApprovalOffersReviewAndDenyButNeverAllow() = runBlocking {
         Rig().use { rig ->
             rig.notifier.enqueue(
-                OutboxItem("apr:a1", "huginn", OutboxKind.Approval, "Huginn", "Edit notes.md?", 1L, true)
+                OutboxItem(AgentNotifier.approvalKey("huginn", "a1"), "huginn", OutboxKind.Approval, "Huginn", "Edit notes.md?", 1L, true)
             )
-            val posted = rig.fake.posted.getValue("apr:a1").notification
+            val posted = rig.fake.posted.getValue(AgentNotifier.approvalKey("huginn", "a1")).notification
             assertEquals(listOf("Review", "Deny"), posted.actions.map { it.label })
             assertEquals("raven://agent/huginn/approval/a1", posted.actions[0].open)
             assertTrue(posted.actions[1].requireUnlocked)
 
-            rig.fake.tap("apr:a1", "Review")
+            rig.fake.tap(AgentNotifier.approvalKey("huginn", "a1"), "Review")
             assertEquals(listOf("raven://agent/huginn/approval/a1"), rig.fake.openedDeepLinks)
 
             rig.fake.setDeviceLocked(true)
-            rig.fake.tap("apr:a1", "Deny")
+            rig.fake.tap(AgentNotifier.approvalKey("huginn", "a1"), "Deny")
             assertTrue(rig.denies.isEmpty())
             rig.fake.setDeviceLocked(false)
-            rig.fake.tap("apr:a1", "Deny")
+            rig.fake.tap(AgentNotifier.approvalKey("huginn", "a1"), "Deny")
             assertEquals(listOf("huginn" to "a1"), rig.denies.toList())
-            awaitCondition { "apr:a1" !in rig.fake.posted }
+            awaitCondition { AgentNotifier.approvalKey("huginn", "a1") !in rig.fake.posted }
             assertTrue(rig.outbox.shown.isEmpty())
         }
     }

@@ -20,6 +20,7 @@ import crow.agent.ModelToolCall
 import crow.agent.NotificationLevel
 import crow.agent.Provenance
 import crow.agent.QuietHours
+import crow.agent.android.AgentNotifier
 import crow.inject.createGraph
 import crow.raven.backend.ChatBackends
 import crow.raven.backend.FakeBackend
@@ -66,6 +67,7 @@ import crow.ui.test.HeadlessApp
 import crow.ui.test.headless
 import java.io.File
 import java.nio.file.Files
+import java.util.Locale
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
@@ -324,7 +326,7 @@ class RavenR6dTest {
         }
 
         // First restart: AgentHost re-announces the recovered approval -> posts once with Review + Deny.
-        val expectedApprovalKey = RavenNotifications.approvalKey(primary.id, "apr_recover_1")
+        val expectedApprovalKey = AgentNotifier.approvalKey(primary.id, "apr_recover_1")
         NotifyRig(
             dir = dir,
             outboxFile = outboxFile,
@@ -875,11 +877,11 @@ class RavenR6dTest {
                     app.settle()
                     assertTrue(settings.quietHoursEnabled.peek())
                     scrollTo(app, "Quiet hours end")
-                    assertEquals("22:00", formatMinuteOfDay(settings.quietHoursStartMinute.peek()))
-                    assertEquals("07:00", formatMinuteOfDay(settings.quietHoursEndMinute.peek()))
+                    assertEquals("22:00", formatMinuteOfDay(settings.quietHoursStartMinute.peek(), Locale.UK))
+                    assertEquals("07:00", formatMinuteOfDay(settings.quietHoursEndMinute.peek(), Locale.UK))
                     tapVisible(app, "Later Quiet hours start")
                     app.settle()
-                    assertEquals("22:30", formatMinuteOfDay(settings.quietHoursStartMinute.peek()))
+                    assertEquals("22:30", formatMinuteOfDay(settings.quietHoursStartMinute.peek(), Locale.UK))
                     assertEquals(QuietHours(22 * 60 + 30, 7 * 60), settings.defaultQuietHours())
                 }
 
@@ -890,8 +892,10 @@ class RavenR6dTest {
                 .use { app ->
                     app.settle()
                     scrollTo(app, "NOTIFICATIONS")
-                    assertNotNull(onScreen(app, "Quiet · Quiet 22:30–07:00"))
-                    tapVisible(app, "Quiet · Quiet 22:30–07:00")
+                    // The row formats times in the device locale, so build the label the same way.
+                    val quietRow = "Quiet · Quiet ${formatMinuteOfDay(22 * 60 + 30)}–${formatMinuteOfDay(7 * 60)}"
+                    assertNotNull(onScreen(app, quietRow))
+                    tapVisible(app, quietRow)
                     app.settle()
                     scrollTo(app, "Chatty (20/day)")
                     tapVisible(app, "Chatty (20/day)")

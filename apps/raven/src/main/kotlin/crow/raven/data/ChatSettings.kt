@@ -8,6 +8,10 @@ import crow.store.ReactiveStore
 import crow.store.StoreCodec
 import crow.store.StoreCodecs
 import crow.store.StoreKeys
+import java.time.LocalTime
+import java.time.format.DateTimeFormatter
+import java.time.format.FormatStyle
+import java.util.Locale
 
 /**
  * Chat's non-secret settings, each a persisted signal: write one and it is saved.
@@ -123,14 +127,6 @@ public class ChatSettings(
         val current = ravenNotifications.peek()
         if (ravenId in current) ravenNotifications.value = current - ravenId
     }
-
-    /** Resolves the effective [OutboxPolicy] for [ravenId] from defaults and its override. Untracked. */
-    public fun outboxPolicyFor(ravenId: String): OutboxPolicy =
-        resolveOutboxPolicy(
-            defaultLevel = notificationLevel.peek(),
-            defaultQuietHours = defaultQuietHours(),
-            override = ravenNotifications.peek()[ravenId],
-        )
 }
 
 /** Default quiet hours start: 22:00 (minutes after local midnight). */
@@ -172,12 +168,12 @@ public fun validQuietHours(startMinute: Int, endMinute: Int): QuietHours? {
 /** Wraps [minute] into `0 until 1440`. */
 public fun normalizeMinuteOfDay(minute: Int): Int = ((minute % 1440) + 1440) % 1440
 
-/** Formats [minute] after local midnight as 24-hour `"HH:MM"`. */
-public fun formatMinuteOfDay(minute: Int): String {
+/** Formats [minute] after local midnight in [locale]'s own clock (12- or 24-hour). */
+public fun formatMinuteOfDay(minute: Int, locale: Locale = Locale.getDefault()): String {
     val normalized = normalizeMinuteOfDay(minute)
-    val hours = normalized / 60
-    val mins = normalized % 60
-    return "%02d:%02d".format(hours, mins)
+    return DateTimeFormatter.ofLocalizedTime(FormatStyle.SHORT)
+        .withLocale(locale)
+        .format(LocalTime.of(normalized / 60, normalized % 60))
 }
 
 /** Computes the effective [OutboxPolicy] from app defaults and an optional per-raven [override]. */
