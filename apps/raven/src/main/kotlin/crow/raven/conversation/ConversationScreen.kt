@@ -70,6 +70,7 @@ import crow.ui.stickToBottom
 import crow.ui.weight
 import crow.ui.widthIn
 import crow.ui.windowInsets
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
@@ -110,9 +111,16 @@ internal fun ConversationScreen(
         receiptSheet.show()
         receiptLoadJob =
             scope.launch {
-                val loaded = state.readReceipts(runId)
-                activeReceipts.value = loaded
-                loadingReceipts.value = false
+                try {
+                    val loaded = state.readReceipts(runId)
+                    activeReceipts.value = loaded
+                    loadingReceipts.value = false
+                } catch (ce: CancellationException) {
+                    throw ce
+                } catch (_: Exception) {
+                    activeReceipts.value = emptyList()
+                    loadingReceipts.value = false
+                }
             }
     }
     // The composer floats over the list; its height (without the inset padding) keeps the newest

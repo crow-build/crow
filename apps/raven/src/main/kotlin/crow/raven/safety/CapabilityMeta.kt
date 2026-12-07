@@ -316,6 +316,7 @@ internal object ActivityFormatter {
                             timestampMillis = ev.timestampMillis,
                             category = ActivityCategory.Approval,
                             tone = if (ev.approved) ActivityTone.Positive else ActivityTone.Warning,
+                            runId = req?.runId?.takeIf { it.isNotBlank() },
                         )
                 }
                 is AgentEvent.PrivacyReceiptRecorded -> {

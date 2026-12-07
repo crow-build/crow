@@ -15,6 +15,10 @@ import crow.lens.LensTheme
 import crow.raven.backend.ChatBackends
 import crow.raven.backend.FakeImageBackend
 import crow.raven.backend.FalImageBackend
+import crow.raven.backend.ImageBackend
+import crow.raven.backend.ImageEvent
+import crow.raven.backend.ImageRequest
+import crow.raven.backend.StreamHandle
 import crow.raven.conversation.ConversationScreen
 import crow.raven.conversation.ConversationState
 import crow.raven.data.ImageStore
@@ -154,6 +158,153 @@ class RavenR7fPrivacyReceiptTest {
                 payloadBytes = systemDocBody.toByteArray(Charsets.UTF_8).size,
             )
         assertTrue(ReceiptFormatter.summarize(listOf(docReceipt)).vaultPlaceholders.isEmpty())
+
+        // Synthetic legacy provider == "tool" receipts must never inflate counts or render sections.
+        val legacyToolReceipt =
+            PrivacyReceipt(
+                runId = "run_1",
+                provider = "tool",
+                model = "anthropic/claude-sonnet",
+                destination = "tool:sh",
+                requestPayloadRedacted = """{"cmd":"echo {{vault:secret_key}}"}""",
+                substitutedSecrets = listOf("secret_key"),
+                timestampMillis = 1_250L,
+                turnIndex = 0,
+                payloadBytes = 34,
+            )
+        val filteredSummary = ReceiptFormatter.summarize(receipts + legacyToolReceipt)
+        assertEquals(listOf("openrouter", "fal"), filteredSummary.providers)
+        assertEquals(listOf("openrouter.ai", "queue.fal.run"), filteredSummary.hosts)
+        assertEquals(1, filteredSummary.modelTurns)
+        assertEquals(1, filteredSummary.imageCalls)
+        assertEquals(summary.totalBytes, filteredSummary.totalBytes)
+        val filteredSections = ReceiptFormatter.sections(receipts + legacyToolReceipt)
+        assertEquals(2, filteredSections.size)
+        assertTrue(filteredSections.none { it.receipt.provider == "tool" })
+    }
+
+    @Test
+    fun makeImageScrubsActiveApiKeysFromRequestReceiptReplyAndPersistedMediaItem() {
+        val dataDir = tempDir("raven-r7f-scrub-media")
+        val ravens =
+            Ravens(AgentDirectory(File(File(dataDir, "raven"), "ravens"))).apply {
+                createPrimary(AgentIdentity("Huginn", "🐦‍⬛", Ravens.COLORS.first()), "Ada")
+            }
+        val primary = checkNotNull(ravens.primary())
+        val store = ReactiveStore(InMemoryStoreBackend())
+        val process = TestProcessHost(initialForeground = true, dataDir = dataDir.absolutePath)
+        val mediaRepo = MediaRepository(store)
+        val images = ImageStore(mediaRepo, File(dataDir, "media"))
+
+        val secretOpenRouterKey = "sk-or-v1-supersecret-openrouter-key-999"
+        val secretFalKey = "fal-supersecret-image-key-777"
+        var capturedRequest: ImageRequest? = null
+        val recordingBackend =
+            object : ImageBackend {
+                override fun generate(
+                    request: ImageRequest,
+                    onEvent: (ImageEvent) -> Unit,
+                ): StreamHandle {
+                    capturedRequest = request
+                    request.outputFile.parentFile?.mkdirs()
+                    request.outputFile.writeBytes(byteArrayOf(0x89.toByte(), 0x50, 0x4E, 0x47))
+                    onEvent(ImageEvent.Completed(request.outputFile, width = 512, height = 512))
+                    return StreamHandle {}
+                }
+            }
+
+        val provider =
+            FakeModelProvider { _, idx ->
+                when (idx) {
+                    0 ->
+                        ModelResponse(
+                            text = "",
+                            toolCalls =
+                                listOf(
+                                    ModelToolCall(
+                                        "img_secret",
+                                        "generate_image",
+                                        """{"prompt":"Poster with $secretOpenRouterKey and $secretFalKey"}""",
+                                    )
+                                ),
+                        )
+                    else -> ModelResponse("Image done.")
+                }
+            }
+        val chat =
+            TestChat(
+                store = store,
+                ravens = null,
+                provider = provider,
+                io = Dispatchers.IO,
+                process = process,
+            )
+        chat.keys.openRouter.setKey(secretOpenRouterKey)
+        chat.keys.fal.setKey(secretFalKey)
+
+        val replies =
+            RavenReplies(
+                process = process,
+                ravens = ravens,
+                repository = chat.repository,
+                store = store,
+                settings = chat.settings,
+                keys = chat.keys,
+                backends = ChatBackends(chat.chat, chat.chat, recordingBackend, recordingBackend),
+                images = images,
+                scope = process.owner.coroutineScope,
+                io = Dispatchers.IO,
+                providers = { provider },
+            )
+        val convState =
+            ConversationState(
+                repository = chat.repository,
+                runner = chat.runner,
+                ravenReplies = replies,
+                isRavenConversation = { Ravens.ravenIdOf(it) != null },
+            )
+
+        try {
+            convState.open(Ravens.conversationId(primary.id))
+            convState.send("Make a poster")
+            awaitCondition {
+                !convState.isStreaming.peek() &&
+                    convState.messages.peek().lastOrNull()?.text?.peek() == "Image done."
+            }
+
+            val req = checkNotNull(capturedRequest)
+            assertFalse(secretOpenRouterKey in req.prompt)
+            assertFalse(secretFalKey in req.prompt)
+            assertTrue("[redacted]" in req.prompt)
+
+            val replyMsg = convState.messages.peek().last()
+            val replyPrompt = checkNotNull(replyMsg.imagePrompt.peek())
+            assertFalse(secretOpenRouterKey in replyPrompt)
+            assertFalse(secretFalKey in replyPrompt)
+
+            val savedMedia = mediaRepo.items.peek().single()
+            assertFalse(
+                secretOpenRouterKey in savedMedia.prompt,
+                "Persisted MediaItem must never store an active OpenRouter key",
+            )
+            assertFalse(
+                secretFalKey in savedMedia.prompt,
+                "Persisted MediaItem must never store an active fal key",
+            )
+            assertEquals(req.prompt, savedMedia.prompt)
+
+            val runId = checkNotNull(replyMsg.runId.peek())
+            val falReceipt =
+                runBlocking { replies.host.readReceipts(primary.id, runId) }.single {
+                    it.provider == "fal"
+                }
+            assertFalse(secretOpenRouterKey in falReceipt.requestPayloadRedacted)
+            assertFalse(secretFalKey in falReceipt.requestPayloadRedacted)
+        } finally {
+            replies.close()
+            chat.close()
+            process.close()
+        }
     }
 
     @Test

@@ -3,14 +3,20 @@ package crow.agent.android
 import crow.agent.AgentDirectory
 import crow.agent.AgentIdentity
 import crow.agent.AgentProfile
+import crow.agent.AgentTool
 import crow.agent.AgentToolRegistry
 import crow.agent.FakeModelProvider
 import crow.agent.InboxEvent
 import crow.agent.ModelResponse
+import crow.agent.ModelToolCall
 import crow.agent.PrivacyReceipt
 import crow.agent.Provenance
 import crow.agent.TestAgentClock
+import crow.agent.ToolCallContext
+import crow.agent.ToolExecutionResult
 import crow.runtime.TestProcessHost
+import crow.schema.Schema
+import crow.schema.Schemas
 import crow.signals.flush
 import java.nio.file.Files
 import java.util.concurrent.CopyOnWriteArrayList
@@ -130,6 +136,116 @@ class AgentHostReceiptsTest {
                 // Still readable after close().
                 host.close()
                 assertEquals(2, host.readReceipts(id, run1Id).size)
+            } finally {
+                host.close()
+                process.close()
+            }
+        }
+
+    @Test
+    fun recordReceiptFromActiveToolDoesNotDeadlockAndReadReceiptsFiltersLegacyToolReceipts() =
+        runBlocking {
+            val root = Files.createTempDirectory("agent-host-tool-receipt").toFile().apply { deleteOnExit() }
+            val dir = AgentDirectory(root)
+            val id =
+                dir.create(
+                        AgentProfile(
+                            id = "",
+                            identity = AgentIdentity(name = "Muninn", avatar = "🐦‍⬛", color = 0),
+                            primary = true,
+                        )
+                    )
+                    .id
+            val process = TestProcessHost()
+            val clock = TestAgentClock(initialMillis = 20_000L)
+            lateinit var host: AgentHost
+            val tool =
+                object : AgentTool<String> {
+                    override val name: String = "external_fetch"
+                    override val description: String = "Calls an external API and records a receipt"
+                    override val parameters: Schema<String> =
+                        Schemas.objectOf {
+                            field("query", { it }, Schemas.string().nonBlank())
+                            construct { m -> m["query"] as String }
+                        }
+
+                    override suspend fun execute(
+                        args: String,
+                        context: ToolCallContext,
+                    ): ToolExecutionResult {
+                        val payload = """{"prompt":"$args"}"""
+                        host.recordReceipt(
+                            agentId = id,
+                            receipt =
+                                PrivacyReceipt(
+                                    runId = context.runId,
+                                    provider = "fal",
+                                    model = "fal-ai/flux/schnell",
+                                    destination = "https://queue.fal.run/fal-ai/flux/schnell",
+                                    requestPayloadRedacted = payload,
+                                    substitutedSecrets = emptyList(),
+                                    timestampMillis = context.clock.nowMillis(),
+                                    turnIndex = 0,
+                                    payloadBytes = payload.toByteArray(Charsets.UTF_8).size,
+                                ),
+                        )
+                        return ToolExecutionResult("ok", provenance = Provenance.Trusted)
+                    }
+                }
+            val provider =
+                FakeModelProvider(
+                    listOf(
+                        ModelResponse(
+                            text = "",
+                            toolCalls =
+                                listOf(
+                                    ModelToolCall(
+                                        "c1",
+                                        "external_fetch",
+                                        """{"query":"draw {{vault:demo_handle}}"}""",
+                                    )
+                                ),
+                        ),
+                        ModelResponse("All done."),
+                    )
+                )
+            host =
+                AgentHost(
+                    process = process,
+                    directory = dir,
+                    factory =
+                        AgentRuntimeFactory {
+                            AgentRuntimeConfig(
+                                model = "test/model",
+                                provider = provider,
+                                tools = AgentToolRegistry(listOf(tool)),
+                            )
+                        },
+                    scope = process.owner.coroutineScope,
+                    io = Dispatchers.IO,
+                    clock = clock,
+                )
+            fun await(predicate: () -> Boolean) {
+                val deadline = System.currentTimeMillis() + 10_000
+                while (true) {
+                    flush()
+                    if (predicate()) return
+                    check(System.currentTimeMillis() < deadline) { "timed out" }
+                    Thread.sleep(5)
+                }
+            }
+
+            try {
+                host.enqueue(id, InboxEvent.UserMessage("u1", "Run tool", Provenance.Trusted, 20_000L))
+                await { host.observe(id).peek()?.status == crow.agent.AgentRunStatus.Completed }
+                val runId = checkNotNull(host.observe(id).peek()?.runId)
+
+                val receipts = host.readReceipts(id, runId)
+                assertEquals(
+                    listOf("fake", "fal", "fake"),
+                    receipts.map { it.provider },
+                    "Active-tool fal receipt must be recorded without deadlock and synthetic 'tool' receipts must be filtered out",
+                )
             } finally {
                 host.close()
                 process.close()

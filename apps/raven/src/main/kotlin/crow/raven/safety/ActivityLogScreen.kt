@@ -54,6 +54,7 @@ import crow.ui.padding
 import crow.ui.statusBarsPadding
 import crow.ui.weight
 import java.time.ZoneId
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
@@ -64,8 +65,8 @@ private val ActivityRowShape = RoundedCornerShape(LensRadius.lg)
  * [AgentHost.readActivity] on `Dispatchers.IO` for one raven ([ravenId]) or across all ravens
  * (`ravenId == null`).
  *
- * Exposes `All` / `Actions` / `Approvals` filter pills in R7a2 (Vault and Receipts pills arrive
- * with R7e/R7f) and renders strictly human-readable descriptions with zero raw JSON or secrets.
+ * Exposes `All` / `Actions` / `Approvals` / `Receipts` filter pills (the `Vault` pill arrives with
+ * R7e) and renders strictly human-readable descriptions with zero raw JSON or secrets.
  */
 @Ui
 internal fun ActivityLogScreen(
@@ -93,9 +94,16 @@ internal fun ActivityLogScreen(
         receiptSheet.show()
         receiptLoadJob =
             scope.launch {
-                val loadedReceipts = host.readReceipts(targetAgentId, targetRunId)
-                activeReceipts.value = loadedReceipts
-                loadingReceipts.value = false
+                try {
+                    val loadedReceipts = host.readReceipts(targetAgentId, targetRunId)
+                    activeReceipts.value = loadedReceipts
+                    loadingReceipts.value = false
+                } catch (ce: CancellationException) {
+                    throw ce
+                } catch (_: Exception) {
+                    activeReceipts.value = emptyList()
+                    loadingReceipts.value = false
+                }
             }
     }
 

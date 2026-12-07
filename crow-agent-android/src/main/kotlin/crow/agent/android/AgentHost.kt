@@ -546,7 +546,7 @@ public class AgentHost(
                 }
             entries.mapNotNull { entry ->
                 val ev = entry.event as? AgentEvent.PrivacyReceiptRecorded ?: return@mapNotNull null
-                ev.receipt.takeIf { it.runId == runId }
+                ev.receipt.takeIf { it.runId == runId && it.provider != "tool" }
             }
         }
     }

@@ -124,6 +124,7 @@ internal object ReceiptFormatter {
         var totalBytes = 0
 
         for (r in receipts) {
+            if (r.provider == "tool") continue
             if (r.provider.isNotBlank()) providers += r.provider
             if (r.model.isNotBlank()) models += r.model
             hosts += extractHost(r.destination)
@@ -150,7 +151,9 @@ internal object ReceiptFormatter {
     }
 
     fun sections(receipts: List<PrivacyReceipt>): List<ReceiptSection> =
-        receipts.mapIndexed { idx, r ->
+        receipts
+            .filterNot { it.provider == "tool" }
+            .mapIndexed { idx, r ->
             val heading =
                 when {
                     r.provider == "fal" -> "Image request · fal"

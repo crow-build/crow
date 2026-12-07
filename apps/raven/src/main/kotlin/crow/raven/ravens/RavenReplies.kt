@@ -818,6 +818,7 @@ public class RavenReplies(
         runId: String,
         idempotencyKey: String,
         prompt: String,
+        extraSecrets: Collection<String> = emptyList(),
     ): ToolExecutionResult {
         val store = images ?: return imageFailed("Images aren't available here.")
         val bubble = bubbles[ravenId] ?: return imageFailed("The image couldn't be made.")
@@ -830,7 +831,12 @@ public class RavenReplies(
         }
         val backend = if (mode == BackendMode.Fake) backends.fakeImage else backends.image
         val outputFile = imageArtifactFile(store, idempotencyKey)
-        val activeKeys = listOfNotNull(keys.openRouter.getKey().ifBlank { null }, key.ifBlank { null })
+        val activeKeys =
+            buildList {
+                keys.openRouter.getKey().ifBlank { null }?.let { add(it) }
+                key.ifBlank { null }?.let { add(it) }
+                addAll(extraSecrets)
+            }
         val safePrompt = VaultPlaceholders.redactSecrets(prompt, activeKeys)
         val request = ImageRequest(key, settings.imageModel.peek().id, safePrompt, outputFile)
         val destination =
@@ -869,7 +875,7 @@ public class RavenReplies(
                                 id = ids(),
                                 threadId = reply.conversationId,
                                 messageId = reply.id,
-                                prompt = prompt,
+                                prompt = safePrompt,
                                 model = request.model,
                                 width = event.width,
                                 height = event.height,
@@ -928,7 +934,13 @@ public class RavenReplies(
         ): ToolExecutionResult =
             withContext(scopeDispatcher) {
                 try {
-                    makeImage(ravenId, context.runId, context.idempotencyKey, args.prompt.trim())
+                    makeImage(
+                        ravenId = ravenId,
+                        runId = context.runId,
+                        idempotencyKey = context.idempotencyKey,
+                        prompt = args.prompt.trim(),
+                        extraSecrets = context.vault.knownSecretValues(),
+                    )
                 } catch (ce: CancellationException) {
                     throw ce
                 } catch (_: Exception) {
