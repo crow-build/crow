@@ -103,6 +103,14 @@ class AgentHostRecoveryTest {
         Thread.sleep(2)
     }
 
+    private fun timer(id: String, payload: String, createdAtMillis: Long) =
+        InboxEvent.TimerFired(
+            timerId = id,
+            label = "Digest",
+            payload = payload,
+            createdAtMillis = createdAtMillis,
+        )
+
     private fun readEvents(dir: AgentDirectory, agentId: String): List<AgentEvent> {
         val file = File(dir.home(agentId).root, "events.wal")
         if (!file.isFile) return emptyList()
@@ -823,7 +831,7 @@ class AgentHostRecoveryTest {
     }
 
     @Test
-    fun criticalThermalPausesBackgroundLoopsUntilCoolerWhileInteractiveStillRuns() {
+    fun criticalThermalHoldsBackgroundWakesUntilCoolerButLetsAStartedRunFinish() {
         TestProcessHost().use { process ->
             val fakePower = FakePower(initialThermalStatus = ThermalStatus.None)
             val fakeWork = FakeWork(process)
@@ -835,14 +843,18 @@ class AgentHostRecoveryTest {
             val muninn = profiles[1].id
 
             val bgTurn1Entered = CompletableDeferred<Unit>()
+            val releaseTurn1 = CompletableDeferred<Unit>()
             val bgCalls = AtomicInteger(0)
             val huginnProvider =
                 FakeModelProvider { _, _ ->
-                    if (bgCalls.incrementAndGet() == 1) {
-                        bgTurn1Entered.complete(Unit)
-                        awaitCancellation()
+                    when (bgCalls.incrementAndGet()) {
+                        1 -> {
+                            bgTurn1Entered.complete(Unit)
+                            releaseTurn1.await()
+                            ModelResponse("digest done")
+                        }
+                        else -> ModelResponse("second digest after cool")
                     }
-                    ModelResponse("background resumed after cool")
                 }
             val muninnProvider = FakeModelProvider(listOf(ModelResponse("interactive during critical")))
             val deferredEvents = ConcurrentLinkedQueue<Pair<String, AgentDeferReason>>()
@@ -866,30 +878,28 @@ class AgentHostRecoveryTest {
                         }
                     }
 
-                    // Start a background run on Huginn while cool.
-                    host.enqueue(
-                        huginn,
-                        InboxEvent.TimerFired(
-                            timerId = "t1",
-                            label = "Digest",
-                            payload = "Build digest",
-                            createdAtMillis = 100L,
-                        ),
-                    )
+                    // A background run on Huginn starts while cool.
+                    host.enqueue(huginn, timer("t1", "Build digest", createdAtMillis = 100L))
                     awaitCondition { bgTurn1Entered.isCompleted }
 
-                    // Device hits Critical thermal: Huginn's background run is paused WITHOUT writing
-                    // RunStopped (so it stays resumable on disk).
+                    // Critical: the started run is NOT cancelled. Cancelling it would make it resume
+                    // like a crash and spend its resume budget on a pause.
                     fakePower.setThermalStatus(ThermalStatus.Critical)
-                    flush()
+                    drainBriefly()
+                    releaseTurn1.complete(Unit)
+                    awaitCondition { host.observe(huginn).peek()?.status == AgentRunStatus.Completed }
+                    assertEquals("digest done", host.observe(huginn).peek()?.streamingText)
+                    val afterRun1 = readEvents(dir, huginn)
+                    assertFalse(afterRun1.any { it is AgentEvent.RunResumed }, "$afterRun1")
+                    assertFalse(afterRun1.any { it is AgentEvent.RunStopped }, "$afterRun1")
+
+                    // A new background wake during Critical waits.
+                    host.enqueue(huginn, timer("t2", "Build digest again", createdAtMillis = 150L))
                     drainBriefly()
                     assertTrue((huginn to AgentDeferReason.ThermalCritical) in deferredEvents)
-                    assertFalse(
-                        readEvents(dir, huginn).any { it is AgentEvent.RunStopped },
-                        "Thermal pause must not write RunStopped",
-                    )
+                    assertEquals(1, bgCalls.get())
 
-                    // Interactive UserMessage on Muninn still runs even at Critical thermal!
+                    // Interactive UserMessage on Muninn still runs at Critical.
                     host.enqueue(
                         muninn,
                         InboxEvent.UserMessage("u1", "urgent", createdAtMillis = 200L),
@@ -897,18 +907,62 @@ class AgentHostRecoveryTest {
                     awaitCondition { host.observe(muninn).peek()?.status == AgentRunStatus.Completed }
                     assertEquals("interactive during critical", host.observe(muninn).peek()?.streamingText)
 
-                    // Cooling from Critical to Emergency/Shutdown keeps background paused.
+                    // Emergency keeps it waiting.
                     fakePower.setThermalStatus(ThermalStatus.Emergency)
-                    flush()
                     drainBriefly()
                     assertEquals(1, bgCalls.get())
 
-                    // Cooling down to Moderate automatically resumes Huginn's paused background loop!
+                    // Cooling to Moderate runs the held wake.
                     fakePower.setThermalStatus(ThermalStatus.Moderate)
-                    flush()
+                    awaitCondition { bgCalls.get() == 2 && host.observe(huginn).peek()?.status == AgentRunStatus.Completed }
+                    assertEquals("second digest after cool", host.observe(huginn).peek()?.streamingText)
+                }
+        }
+    }
+
+    @Test
+    fun criticalThermalCancelsAQueuedBackgroundTurnButNotTheInteractiveRunAhead() {
+        TestProcessHost().use { process ->
+            val fakePower = FakePower(initialThermalStatus = ThermalStatus.None)
+            process.put(PowerProcessKey, fakePower)
+            process.put(WorkProcessKey, FakeWork(process))
+
+            val (dir, profiles) = createDirectory(names = arrayOf("Huginn"))
+            val huginn = profiles[0].id
+            val entered = CompletableDeferred<Unit>()
+            val release = CompletableDeferred<Unit>()
+            val provider =
+                FakeModelProvider { _, _ ->
+                    entered.complete(Unit)
+                    release.await()
+                    ModelResponse("answered")
+                }
+            val deferredEvents = ConcurrentLinkedQueue<Pair<String, AgentDeferReason>>()
+
+            AgentHost(
+                    process = process,
+                    directory = dir,
+                    factory = { AgentRuntimeConfig(model = "test/m", provider = provider) },
+                    scope = process.owner.coroutineScope,
+                    io = Dispatchers.IO,
+                )
+                .use { host ->
+                    host.onRunEvent { agentId, ev ->
+                        if (ev is AgentHostEvent.WakeDeferred) deferredEvents += agentId to ev.reason
+                    }
+                    host.enqueue(huginn, InboxEvent.UserMessage("u1", "hi", createdAtMillis = 100L))
+                    awaitCondition { entered.isCompleted }
+                    // A background wake queues behind the interactive run.
+                    host.wake(huginn)
+
+                    fakePower.setThermalStatus(ThermalStatus.Critical)
+                    awaitCondition { (huginn to AgentDeferReason.ThermalCritical) in deferredEvents }
+
+                    // The interactive run ahead of it was not touched.
+                    release.complete(Unit)
                     awaitCondition { host.observe(huginn).peek()?.status == AgentRunStatus.Completed }
-                    assertEquals("background resumed after cool", host.observe(huginn).peek()?.streamingText)
-                    assertTrue(readEvents(dir, huginn).any { it is AgentEvent.RunResumed })
+                    assertEquals("answered", host.observe(huginn).peek()?.streamingText)
+                    assertFalse(readEvents(dir, huginn).any { it is AgentEvent.RunResumed })
                 }
         }
     }

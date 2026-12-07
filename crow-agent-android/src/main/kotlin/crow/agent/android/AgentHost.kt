@@ -12,6 +12,7 @@ import crow.agent.AgentRunner
 import crow.agent.InboxEntry
 import crow.agent.InboxEvent
 import crow.agent.ModelStreamEvent
+import crow.agent.PendingApproval
 import crow.agent.SystemAgentClock
 import crow.runtime.ProcessHost
 import crow.signals.Disposable
@@ -72,8 +73,9 @@ import kotlinx.coroutines.withContext
  *   scheduled while any agent is actively [AgentRunStatus.Running] and cancels it as soon as all
  *   agents become idle.
  * - **Thermal gating (`ProcessHost.power`):** Defers non-interactive wakes for 15 minutes via
- *   `Work` at [ThermalStatus.Severe] and pauses background loops at [ThermalStatus.Critical] and
- *   above until the device cools down, while always allowing interactive user wakes to run.
+ *   `Work` at [ThermalStatus.Severe]; at [ThermalStatus.Critical] and above, background wakes that
+ *   haven't started wait until the device cools down (a run already under way finishes, so a pause
+ *   never reads as a crash on resume). Interactive user wakes always run.
  * - **Reactive observation:** Exposes per-agent [observe] signals and an ordered [onRunEvent]
  *   callback stream updated exclusively on [scope]'s thread.
  *
@@ -135,8 +137,10 @@ public class AgentHost(
         if (!process.owner.isDisposed) {
             runWithOwner(process.owner) {
                 effect({ process.power.thermalStatus.value }) { status, prev ->
+                    // Handled on scope's thread, like every other update: listeners, Work and
+                    // recover-work bookkeeping are single-threaded there.
                     if (prev != null && status != prev) {
-                        onThermalStatusChanged(status)
+                        updates.trySend(HostUpdate.Thermal(status))
                     }
                 }
             }
@@ -182,7 +186,7 @@ public class AgentHost(
      * @param event Durable [InboxEvent] to append to the agent's inbox.
      * @param wake Whether to wake the agent after persisting [event].
      * @param canStartForeground Whether the caller holds an OS foreground-service start exemption
-     *   (reserved for foreground-service promotion).
+     *   (reserved for foreground-service promotion; ignored until then).
      * @param interactive Whether this wake is user-initiated and therefore exempt from thermal
      *   background deferral/pausing.
      * @throws IllegalStateException if this host is closed or [agentId]'s slot is currently closing
@@ -213,7 +217,6 @@ public class AgentHost(
         if (wake) {
             wakeSlot(
                 slot = slot,
-                canStartForeground = canStartForeground,
                 interactive = interactive,
                 waitForInbox = inboxJob,
             )
@@ -225,12 +228,13 @@ public class AgentHost(
      * interrupted run.
      *
      * Non-interactive wakes (`interactive = false`, the default) obey thermal gating:
-     * [ThermalStatus.Severe] defers the wake for 15 minutes via `Work`, and [ThermalStatus.Critical]
-     * and above pause background loops until cooler. Interactive wakes (`interactive = true`) run
-     * regardless of thermal status.
+     * [ThermalStatus.Severe] defers the wake for 15 minutes via `Work`, and at
+     * [ThermalStatus.Critical] and above it waits until cooler. Interactive wakes
+     * (`interactive = true`) run regardless of thermal status.
      *
      * @param agentId Target agent identifier.
-     * @param canStartForeground Whether the caller holds an OS foreground-service start exemption.
+     * @param canStartForeground Whether the caller holds an OS foreground-service start exemption
+     *   (reserved for foreground-service promotion; ignored until then).
      * @param interactive Whether this wake is user-initiated and exempt from thermal deferral.
      * @throws IllegalStateException if this host is closed or [agentId]'s slot is currently closing
      *   via [forget].
@@ -244,7 +248,6 @@ public class AgentHost(
         val lastInbox = synchronized(slot.queueLock) { slot.inboxTail }
         wakeSlot(
             slot = slot,
-            canStartForeground = canStartForeground,
             interactive = interactive,
             waitForInbox = lastInbox,
         )
@@ -330,7 +333,8 @@ public class AgentHost(
         val slot = synchronized(stateLock) { slots[agentId] }
         if (slot == null) {
             updates.trySend(HostUpdate.ClearState(agentId))
-            then()
+            // Off the caller thread like the draining path below: `then` usually deletes a folder.
+            scope.launch(NonCancellable + io) { then() }
             return
         }
 
@@ -399,12 +403,12 @@ public class AgentHost(
      */
     public fun recoverOpenRuns() {
         if (closed) return
-        // Capture exit record and initial recover-work status once before any resumed run modifies
-        // raven:recover.
-        val exitAtRecovery = process.lastExit
+        // Read before any resumed run reschedules raven:recover.
         val recoverWorkStatus = process.work.status(RECOVER_WORK_NAME).peek()
         scope.launch(io) {
             if (closed) return@launch
+            // ActivityManager is a binder call on API 30+: off the caller thread.
+            val exitAtRecovery = process.lastExit
             val profiles =
                 try {
                     directory.list()
@@ -472,7 +476,6 @@ public class AgentHost(
 
     private fun wakeSlot(
         slot: AgentSlot,
-        canStartForeground: Boolean,
         interactive: Boolean,
         waitForInbox: Job?,
     ) {
@@ -500,10 +503,6 @@ public class AgentHost(
                 }
             }
         }
-
-        // Preserve canStartForeground on the API for R6b2 foreground-service promotion.
-        @Suppress("UNUSED_VARIABLE")
-        val _fgs = canStartForeground
 
         synchronized(slot.queueLock) {
             check(!closed && !slot.closing && !slot.closed) {
@@ -821,8 +820,10 @@ public class AgentHost(
                     var pausedAny = false
                     synchronized(slot.queueLock) {
                         for (run in slot.pendingRuns) {
-                            if (!run.interactive) {
-                                // Cancel WITHOUT requestStop(): leaves events.wal Running for resume.
+                            // Only a background turn whose runner hasn't started pauses. A started
+                            // run finishes: cancelling it would resume as if it had crashed, spending
+                            // the run's resume budget (maxResumes) on a pause.
+                            if (!run.interactive && run.runner == null) {
                                 run.job.cancel()
                                 pausedAny = true
                             }
@@ -862,7 +863,6 @@ public class AgentHost(
                     val lastInbox = synchronized(slot.queueLock) { slot.inboxTail }
                     wakeSlot(
                         slot = slot,
-                        canStartForeground = false,
                         interactive = false,
                         waitForInbox = lastInbox,
                     )
@@ -894,7 +894,7 @@ public class AgentHost(
             thermal == ThermalStatus.Severe -> WorkResult.Retry
             thermal.isCriticalOrHigher() -> {
                 synchronized(stateLock) { pausedForThermal += agentId }
-                emitEvent(agentId, AgentHostEvent.WakeDeferred(AgentDeferReason.ThermalCritical))
+                updates.trySend(HostUpdate.PausedThermalCritical(agentId))
                 WorkResult.Success
             }
             else -> {
@@ -902,7 +902,6 @@ public class AgentHost(
                 val lastInbox = synchronized(slot.queueLock) { slot.inboxTail }
                 wakeSlot(
                     slot = slot,
-                    canStartForeground = false,
                     interactive = false,
                     waitForInbox = lastInbox,
                 )
@@ -1012,7 +1011,6 @@ public class AgentHost(
                 val lastInbox = synchronized(slot.queueLock) { slot.inboxTail }
                 wakeSlot(
                     slot = slot,
-                    canStartForeground = false,
                     interactive = false,
                     waitForInbox = lastInbox,
                 )
@@ -1024,6 +1022,7 @@ public class AgentHost(
             is HostUpdate.PausedThermalCritical -> {
                 emitEvent(update.agentId, AgentHostEvent.WakeDeferred(AgentDeferReason.ThermalCritical))
             }
+            is HostUpdate.Thermal -> onThermalStatusChanged(update.status)
             is HostUpdate.CancelThermalDefer -> {
                 process.work.cancel(deferWorkName(update.agentId))
             }
@@ -1103,7 +1102,7 @@ public class AgentHost(
                 sig.value =
                     current.copy(
                         pendingApproval =
-                            crow.agent.PendingApproval(
+                            PendingApproval(
                                 approvalId = event.approvalId,
                                 runId = event.runId,
                                 callId = event.callId,
@@ -1267,6 +1266,8 @@ public class AgentHost(
 
         class CancelThermalDefer(val agentId: String) : HostUpdate
 
+        class Thermal(val status: ThermalStatus) : HostUpdate
+
         class Error(val agentId: String, val error: Throwable) : HostUpdate
     }
 
@@ -1332,8 +1333,7 @@ public class AgentHost(
         ): Boolean {
             val awaiting = state.pendingApproval ?: return false
             return pendingInbox.any {
-                it.event is InboxEvent.ApprovalDecision &&
-                    (it.event as InboxEvent.ApprovalDecision).approvalId == awaiting.approvalId
+                (it.event as? InboxEvent.ApprovalDecision)?.approvalId == awaiting.approvalId
             }
         }
 

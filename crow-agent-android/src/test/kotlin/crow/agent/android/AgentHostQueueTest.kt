@@ -44,6 +44,7 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
@@ -652,6 +653,48 @@ class AgentHostQueueTest {
                     drainBriefly()
                     assertEquals("brief answer", host.observe(id).peek()?.streamingText)
                     assertEquals(listOf("run_1"), startedRuns.toList())
+                }
+        }
+    }
+
+    @Test
+    fun stopMidStreamKeepsWhatWasAlreadyShownInRunStopped() {
+        TestProcessHost().use { process ->
+            val (dir, profiles) = createDirectory()
+            val id = profiles.single().id
+            val streamed = CompletableDeferred<Unit>()
+            val provider =
+                object : ModelProvider {
+                    override val providerId = "stream"
+                    override val endpoint = "test://stream"
+
+                    override suspend fun complete(
+                        request: ModelRequest,
+                        onStream: ((ModelStreamEvent) -> Unit)?,
+                    ): ModelResponse {
+                        onStream?.invoke(ModelStreamEvent.TextDelta("Half an answer"))
+                        streamed.complete(Unit)
+                        awaitCancellation()
+                    }
+                }
+            AgentHost(
+                    process = process,
+                    directory = dir,
+                    factory = { AgentRuntimeConfig(model = "test/m", provider = provider) },
+                    scope = process.owner.coroutineScope,
+                    io = Dispatchers.IO,
+                )
+                .use { host ->
+                    host.enqueue(id, InboxEvent.UserMessage("u1", "go", createdAtMillis = 1L))
+                    awaitCondition { streamed.isCompleted }
+
+                    host.stop(id)
+                    awaitCondition { readEvents(dir, id).any { it is AgentEvent.RunStopped } }
+
+                    // The runner's own stop records the text the person already saw; a bare cancel
+                    // would leave the run for the host to close with nothing.
+                    val stopped = readEvents(dir, id).filterIsInstance<AgentEvent.RunStopped>()
+                    assertEquals(listOf("Half an answer"), stopped.map { it.partialText })
                 }
         }
     }
