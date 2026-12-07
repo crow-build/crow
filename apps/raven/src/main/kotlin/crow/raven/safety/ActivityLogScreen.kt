@@ -238,7 +238,7 @@ internal fun ActivityLogScreen(
 
 @Ui
 private fun ActivityRowCard(
-    item: ActivityItem,
+    @Once item: ActivityItem,
     formattedTime: String,
     @Once onOpenReceipt: () -> Unit,
 ) {
@@ -262,62 +262,33 @@ private fun ActivityRowCard(
         }
     }
     Box(Modifier.fillMaxWidth().padding(bottom = 8.dp)) {
-        if (item.runId != null) {
-            Row(
-                Modifier.fillMaxWidth()
-                    .background(Lens.colors.card, ActivityRowShape)
-                    .border(1.dp, Lens.colors.border, ActivityRowShape)
-                    .clickable(onClick = onOpenReceipt)
-                    .padding(horizontal = 14.dp, vertical = 12.dp),
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Icon(
-                    symbol = icon,
-                    size = 20.dp,
-                    tint = tint,
-                    contentDescription = null,
+        Row(
+            Modifier.fillMaxWidth()
+                .background(Lens.colors.card, ActivityRowShape)
+                .border(1.dp, Lens.colors.border, ActivityRowShape)
+                // A row from a run opens that run's privacy receipt.
+                .then(if (item.runId != null) Modifier.clickable(onClick = onOpenReceipt) else Modifier)
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(
+                symbol = icon,
+                size = 20.dp,
+                tint = tint,
+                contentDescription = null,
+            )
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    text = item.description,
+                    style = Lens.typography.body,
+                    color = Lens.colors.foreground,
                 )
-                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Text(
-                        text = item.description,
-                        style = Lens.typography.body,
-                        color = Lens.colors.foreground,
-                    )
-                    Text(
-                        text = "${item.ravenName} · $formattedTime",
-                        style = Lens.typography.footnote,
-                        color = Lens.colors.mutedForeground,
-                    )
-                }
-            }
-        } else {
-            Row(
-                Modifier.fillMaxWidth()
-                    .background(Lens.colors.card, ActivityRowShape)
-                    .border(1.dp, Lens.colors.border, ActivityRowShape)
-                    .padding(horizontal = 14.dp, vertical = 12.dp),
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Icon(
-                    symbol = icon,
-                    size = 20.dp,
-                    tint = tint,
-                    contentDescription = null,
+                Text(
+                    text = "${item.ravenName} · $formattedTime",
+                    style = Lens.typography.footnote,
+                    color = Lens.colors.mutedForeground,
                 )
-                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Text(
-                        text = item.description,
-                        style = Lens.typography.body,
-                        color = Lens.colors.foreground,
-                    )
-                    Text(
-                        text = "${item.ravenName} · $formattedTime",
-                        style = Lens.typography.footnote,
-                        color = Lens.colors.mutedForeground,
-                    )
-                }
             }
         }
     }
