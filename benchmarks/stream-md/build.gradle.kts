@@ -21,6 +21,8 @@ android {
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"))
+            // `-PstreamProfile` keeps names so simpleperf profiles read without a mapping file.
+            if (providers.gradleProperty("streamProfile").isPresent) proguardFiles("profile.pro")
             signingConfig = signingConfigs.getByName("debug")
         }
     }

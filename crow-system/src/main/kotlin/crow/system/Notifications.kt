@@ -44,23 +44,44 @@ public data class ReplyInput(val label: String) {
 /**
  * Interactive button or inline-reply action attached to a [Notification] (`SYSTEM.md` §1).
  *
- * Actions reference handlers by name (registered via [Notifications.onAction] at process start)
- * rather than capturing closures so taps and inline replies keep working after process death.
+ * An action either runs a named [handler] (registered via [Notifications.onAction] at process
+ * start, so taps and inline replies keep working after process death) or [open]s a deep link in the
+ * app, like [Notification.onTap] but as a button: give exactly one of the two.
  *
  * @param label User-visible button label (must not be blank).
- * @param handler Registered handler name from [Notifications.onAction] (must not be blank).
+ * @param handler Registered handler name from [Notifications.onAction]; blank only when [open] is
+ *   set.
  * @param payload Optional string data delivered in [ActionEvent.payload], at most 8 KB of UTF-8.
- * @param reply Optional [ReplyInput] that turns this action into an inline text reply field.
+ * @param reply Optional [ReplyInput] that turns this action into an inline text reply field (needs
+ *   a [handler]).
+ * @param requireUnlocked When `true`, the action only runs on an unlocked device, so someone holding
+ *   a locked phone can't answer or decide from the lock screen. Android 12+ asks the user to unlock
+ *   first; on Android 8–11 a tap while locked is refused with a short "Unlock to reply" / "Unlock to
+ *   continue" toast (string resources `crow_system_unlock_to_reply` and
+ *   `crow_system_unlock_to_continue`, translatable by the app) and the handler doesn't run.
+ * @param open Deep link opened in the app's launcher activity (delivered to `AppHost.onDeepLink`,
+ *   like [Notification.onTap]); mutually exclusive with [handler] and [reply].
  */
 public data class NotificationAction(
     val label: String,
-    val handler: String,
+    val handler: String = "",
     val payload: String = "",
     val reply: ReplyInput? = null,
+    val requireUnlocked: Boolean = false,
+    val open: String? = null,
 ) {
     init {
         require(label.isNotBlank()) { "NotificationAction label must not be blank" }
-        require(handler.isNotBlank()) { "NotificationAction handler must not be blank" }
+        if (open == null) {
+            require(handler.isNotBlank()) {
+                "NotificationAction needs a handler or an open deep link"
+            }
+        } else {
+            require(open.isNotBlank()) { "NotificationAction open deep link must not be blank" }
+            require(handler.isBlank() && reply == null) {
+                "NotificationAction open is a deep link: it can't also have a handler or a reply"
+            }
+        }
         checkPayloadSize(payload, label = "NotificationAction payload")
     }
 }
@@ -196,6 +217,13 @@ public interface Notifications {
      * foreground.
      */
     public val enabled: Read<Boolean>
+
+    /**
+     * `true` while the user has Do Not Disturb on (any interruption filter other than "all"). Apps
+     * that send proactive notifications can hold them until it turns off instead of posting into
+     * silence. Updates live from `ACTION_INTERRUPTION_FILTER_CHANGED` and on return to foreground.
+     */
+    public val isDoNotDisturb: Read<Boolean>
 
     /**
      * Creates or idempotently updates a notification channel.

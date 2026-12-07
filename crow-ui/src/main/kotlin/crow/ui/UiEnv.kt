@@ -178,6 +178,7 @@ public class UiEnv(
                 lineHeightPx = lineHeightPx,
                 letterSpacingEm = letterSpacingEm,
                 strikethrough = key.strikethrough,
+                monospace = key.monospace,
             )
         }
     }

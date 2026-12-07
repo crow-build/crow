@@ -261,30 +261,48 @@ internal class BaselineShiftSpan(val multiplier: Float) : MetricAffectingSpan() 
 /**
  * Merges [weight], [italic], and [monospace] onto the paint's current [Typeface] without clobbering
  * inherited weight/italic/family from enclosing [TextStyle] or outer [SpanStyle]s.
+ *
+ * Text layout calls this for every styled run on every measure and draw, and `Paint.setTypeface`
+ * is not free (some vendor builds hook it), so the span leaves the paint alone when it already has
+ * everything the span asks for.
  */
 internal class SpanTypefaceMetricSpan(
     val weight: Int?,
     val italic: Boolean,
     val monospace: Boolean,
 ) : MetricAffectingSpan() {
-    private fun apply(tp: TextPaint) {
-        val current = tp.typeface
+    private fun resolve(current: Typeface?): Typeface {
+        if (current != null && changesNothing(current)) return current
         val baseFamily = if (monospace) Typeface.MONOSPACE else (current ?: Typeface.DEFAULT)
         val resolvedItalic = italic || (current?.isItalic == true)
         if (Build.VERSION.SDK_INT >= 28) {
             val resolvedWeight = weight ?: (current?.weight ?: 400)
-            tp.typeface = Typeface.create(baseFamily, resolvedWeight, resolvedItalic)
-        } else {
-            val resolvedBold = (weight ?: if (current?.isBold == true) 700 else 400) >= 600
-            val styleBits =
-                when {
-                    resolvedBold && resolvedItalic -> Typeface.BOLD_ITALIC
-                    resolvedBold -> Typeface.BOLD
-                    resolvedItalic -> Typeface.ITALIC
-                    else -> Typeface.NORMAL
-                }
-            tp.typeface = Typeface.create(baseFamily, styleBits)
+            return Typeface.create(baseFamily, resolvedWeight, resolvedItalic)
         }
+        val resolvedBold = (weight ?: if (current?.isBold == true) 700 else 400) >= 600
+        val styleBits =
+            when {
+                resolvedBold && resolvedItalic -> Typeface.BOLD_ITALIC
+                resolvedBold -> Typeface.BOLD
+                resolvedItalic -> Typeface.ITALIC
+                else -> Typeface.NORMAL
+            }
+        return Typeface.create(baseFamily, styleBits)
+    }
+
+    /** `true` when [current] already has everything this span asks for (say, inline code in code). */
+    private fun changesNothing(current: Typeface): Boolean {
+        if (monospace && current !== Typeface.MONOSPACE) return false
+        if (italic && !current.isItalic) return false
+        if (weight == null) return true
+        return if (Build.VERSION.SDK_INT >= 28) current.weight == weight
+        else current.isBold == (weight >= 600)
+    }
+
+    private fun apply(tp: TextPaint) {
+        val current = tp.typeface
+        val resolved = resolve(current)
+        if (resolved !== current) tp.typeface = resolved
     }
 
     override fun updateDrawState(tp: TextPaint) = apply(tp)

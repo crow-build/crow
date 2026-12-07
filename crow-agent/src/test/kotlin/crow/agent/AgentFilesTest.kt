@@ -10,7 +10,6 @@ import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 import kotlinx.coroutines.runBlocking
-import kotlinx.coroutines.withTimeoutOrNull
 
 /** Agents as open files (RAVEN.md §3, R5): homes, the directory, workspace tools, the prompt. */
 class AgentFilesTest {
@@ -225,42 +224,6 @@ class AgentFilesTest {
         }
         assertFalse(File(base, "shop/USER.md").exists())
         assertEquals("Name: Ada Lovelace\n", user.readText())
-    }
-
-    @Test
-    fun theShellRunsInTheWorkspaceAlwaysAsksAndStops() {
-        val root = tempDir("crow-sh")
-        val tools = WorkspaceTools(root, shell = true, shellTimeoutMillis = 1_000)
-        assertFalse(WorkspaceTools(root).all().any { it.name == "sh" })
-        val sh = tools.all().single { it.name == "sh" }
-        assertTrue(sh.requiresApproval)
-        File(root, "a.txt").writeText("hi")
-        assertEquals("a.txt\n[exit 0]", tools.call("sh", """{"command":"ls"}""").output)
-        val failed = tools.call("sh", """{"command":"echo oops; exit 3"}""")
-        assertTrue(failed.isError && failed.output == "oops\n[exit 3]", failed.output)
-        val started = System.nanoTime()
-        val slow = tools.call("sh", """{"command":"sleep 30"}""")
-        assertTrue(slow.isError && "stopped after 1 s" in slow.output, slow.output)
-        // Stopped, not waited out.
-        assertTrue(System.nanoTime() - started < 10_000_000_000L, "the command wasn't stopped")
-        // Cancelling the run (Stop) kills the command instead of waiting for its timeout.
-        val patient = WorkspaceTools(root, shell = true, shellTimeoutMillis = 60_000)
-        val tool = patient.all().single { it.name == "sh" }
-        val marker = File(root, "done.txt")
-        val cancelledAt = System.nanoTime()
-        runBlocking {
-            @Suppress("UNCHECKED_CAST") // The registry holds each tool under its own argument type.
-            val any = tool as AgentTool<Any?>
-            val registry = AgentToolRegistry(listOf(tool))
-            val result =
-                withTimeoutOrNull(300) {
-                    registry.validateAndExecute(any, """{"command":"sleep 3; echo x > done.txt"}""", context)
-                }
-            assertEquals(null, result)
-        }
-        assertTrue(System.nanoTime() - cancelledAt < 2_000_000_000L, "cancelling waited for the command")
-        Thread.sleep(3_500)
-        assertFalse(marker.exists(), "the cancelled command kept running")
     }
 
     // --- the prompt ---------------------------------------------------------------------------

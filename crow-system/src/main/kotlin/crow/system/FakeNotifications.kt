@@ -78,6 +78,10 @@ private constructor(
     private class OsState {
         val lock = Any()
         var appEnabled: Boolean = true
+        var deviceLocked: Boolean = false
+        /** Do Not Disturb is the OS's, so it survives [simulateProcessRestart]. */
+        val doNotDisturb: Signal<Boolean> = externalSignal(false)
+        val lockedRefusals = ArrayList<ActionEvent>()
         val channels = LinkedHashMap<String, Channel>()
         val blockedChannels = HashSet<String>()
         val posted = LinkedHashMap<String, Posted>()
@@ -90,6 +94,7 @@ private constructor(
     private val allowedSource: NotificationsAllowedSource =
         process.notificationsAllowedSource.also { it.set(osState.appEnabled) }
     private val channelSignals = ConcurrentHashMap<String, Signal<Boolean>>()
+    private val doNotDisturb: Signal<Boolean> = osState.doNotDisturb
     private val deepLinkListeners = ArrayList<(String) -> Unit>()
 
     /** Shared [TestSystemClock] attached to this [ProcessHost]. */
@@ -97,6 +102,16 @@ private constructor(
 
     override val enabled: Read<Boolean>
         get() = allowedSource.allowed
+
+    override val isDoNotDisturb: Read<Boolean>
+        get() = doNotDisturb
+
+    /**
+     * Actions refused by [tap] or [reply] because they need an unlocked device
+     * ([NotificationAction.requireUnlocked]) while [setDeviceLocked] was `true`, oldest first.
+     */
+    public val lockedRefusals: List<ActionEvent>
+        get() = synchronized(osState.lock) { osState.lockedRefusals.toList() }
 
     /** Snapshot of currently posted notifications keyed by [Notification.id] in insertion order. */
     public val posted: Map<String, Posted>
@@ -166,7 +181,9 @@ private constructor(
     override fun post(notification: Notification): Boolean {
         for (action in notification.actions) {
             checkPayloadSize(action.payload, label = "NotificationAction payload")
-            registry.checkRegisteredInDebug(process, action.handler, "notifications.post")
+            if (action.open == null) {
+                registry.checkRegisteredInDebug(process, action.handler, "notifications.post")
+            }
         }
 
         val allowed =
@@ -225,6 +242,21 @@ private constructor(
         for ((id, signal) in channelSignals) {
             signal.value = computeChannelEnabled(id)
         }
+    }
+
+    /** Simulates the user turning Do Not Disturb on or off, updating [isDoNotDisturb]. */
+    public fun setDoNotDisturb(on: Boolean) {
+        doNotDisturb.value = on
+    }
+
+    /**
+     * Simulates a phone locked behind a PIN, pattern or password. While locked, [tap] and [reply]
+     * refuse actions with [NotificationAction.requireUnlocked]: the handler doesn't run and the
+     * event lands in [lockedRefusals] (Android 8–11 refuse with a toast; Android 12+ ask to unlock
+     * first, which a test models by unlocking before it taps).
+     */
+    public fun setDeviceLocked(locked: Boolean) {
+        synchronized(osState.lock) { osState.deviceLocked = locked }
     }
 
     /**
@@ -302,9 +334,27 @@ private constructor(
                 payload = found.payload,
                 replyText = null,
             )
+        if (refuseIfLocked(found, event)) return
+        val deepLink = found.open
+        if (deepLink != null) {
+            val listeners =
+                synchronized(osState.lock) {
+                    osState.openedDeepLinks += deepLink
+                    deepLinkListeners.toList()
+                }
+            for (listener in listeners) listener(deepLink)
+            return
+        }
         runActionWithBudget(event)
         flush()
     }
+
+    private fun refuseIfLocked(action: NotificationAction, event: ActionEvent): Boolean =
+        synchronized(osState.lock) {
+            if (!action.requireUnlocked || !osState.deviceLocked) return false
+            osState.lockedRefusals += event
+            true
+        }
 
     /**
      * Simulates submitting an inline [text] reply on the posted notification with [id].
@@ -330,11 +380,9 @@ private constructor(
                 require(act.reply != null) {
                     "Action '$action' on notification '$id' does not have a ReplyInput"
                 }
-                osState.posted[id] = current.copy(replySpinnerActive = true)
                 current to act
             }
 
-        val epochBefore = mutationEpoch(id)
         val event =
             ActionEvent(
                 notificationId = id,
@@ -342,6 +390,11 @@ private constructor(
                 payload = found.payload,
                 replyText = text,
             )
+        if (refuseIfLocked(found, event)) return
+        synchronized(osState.lock) {
+            osState.posted[id]?.let { osState.posted[id] = it.copy(replySpinnerActive = true) }
+        }
+        val epochBefore = mutationEpoch(id)
 
         try {
             runActionWithBudget(event)

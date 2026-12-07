@@ -1,0 +1,191 @@
+package crow.agent.android
+
+import crow.agent.AgentOutbox
+import crow.agent.OutboxItem
+import crow.agent.OutboxKind
+import crow.agent.OutboxPolicy
+import crow.runtime.TestProcessHost
+import crow.signals.flush
+import crow.signals.signal
+import crow.system.FakeNotifications
+import crow.system.Importance
+import crow.system.NotificationStyle
+import crow.system.notifications
+import java.nio.file.Files
+import java.util.concurrent.ConcurrentLinkedQueue
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertIs
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.runBlocking
+
+class AgentNotifierTest {
+
+    private class Rig(policy: OutboxPolicy = OutboxPolicy(), foreground: Boolean = false) : AutoCloseable {
+        val process = TestProcessHost(initialForeground = foreground)
+        val fake = process.notifications as FakeNotifications
+        val viewing = signal<String?>(null)
+        val replies = ConcurrentLinkedQueue<Pair<String, String>>()
+        val denies = ConcurrentLinkedQueue<Pair<String, String>>()
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        val outbox = AgentOutbox(Files.createTempDirectory("notifier").toFile().resolve("outbox.json")) { policy }
+        val notifier =
+            AgentNotifier(
+                process = process,
+                outbox = outbox,
+                names =
+                    AgentNotificationNames(
+                        agentLink = { "raven://agent/$it" },
+                        approvalLink = { agent, approval -> "raven://agent/$agent/approval/$approval" },
+                    ),
+                viewingAgentId = viewing,
+                onReply = { agent, text -> replies += agent to text },
+                onDeny = { agent, approval -> denies += agent to approval },
+                scope = scope,
+                io = Dispatchers.Unconfined,
+            )
+
+        init {
+            notifier.syncChannel("huginn", "Huginn", primary = true)
+        }
+
+        fun message(key: String, proactive: Boolean = true, text: String = "hello") =
+            OutboxItem(key, "huginn", OutboxKind.Message, "Huginn", text, 1L, proactive)
+
+        override fun close() {
+            scope.cancel()
+            process.close()
+        }
+    }
+
+    private fun awaitCondition(timeoutMs: Long = 5_000, predicate: () -> Boolean) {
+        val deadline = System.currentTimeMillis() + timeoutMs
+        while (true) {
+            flush()
+            if (predicate()) return
+            check(System.currentTimeMillis() < deadline) { "condition not met" }
+            Thread.sleep(2)
+        }
+    }
+
+    @Test
+    fun aReplyIsOneConversationNotificationWithAnUnlockOnlyInlineReply() =
+        Rig().use { rig ->
+            rig.notifier.enqueue(rig.message("msg:r1", proactive = false, text = "Done: booked."))
+            val posted = rig.fake.posted.getValue("conversation:huginn").notification
+            assertEquals("agent:huginn", posted.channel)
+            assertEquals("raven://agent/huginn", posted.onTap)
+            val style = assertIs<NotificationStyle.Messaging>(posted.style)
+            assertEquals(listOf("Huginn" to "Done: booked."), style.messages.map { it.sender to it.text })
+            val reply = posted.actions.single()
+            assertTrue(reply.requireUnlocked)
+            assertEquals("huginn", reply.payload)
+        }
+
+    @Test
+    fun anInlineReplyReachesTheAgentAndJoinsTheConversation() = runBlocking {
+        Rig().use { rig ->
+            rig.notifier.enqueue(rig.message("msg:r1", proactive = false, text = "Want me to book it?"))
+            rig.fake.reply("conversation:huginn", "Reply", "yes please")
+            assertEquals(listOf("huginn" to "yes please"), rig.replies.toList())
+            val after = rig.fake.posted.getValue("conversation:huginn")
+            assertFalse(after.replySpinnerActive)
+            val style = assertIs<NotificationStyle.Messaging>(after.notification.style)
+            assertEquals(null to "yes please", style.messages.last().let { it.sender to it.text })
+
+            rig.fake.setDeviceLocked(true)
+            rig.fake.reply("conversation:huginn", "Reply", "from the lock screen")
+            assertEquals(1, rig.replies.size, "a locked phone can't answer for its owner")
+        }
+    }
+
+    @Test
+    fun anApprovalOffersReviewAndDenyButNeverAllow() = runBlocking {
+        Rig().use { rig ->
+            rig.notifier.enqueue(
+                OutboxItem("apr:a1", "huginn", OutboxKind.Approval, "Huginn", "Edit notes.md?", 1L, true)
+            )
+            val posted = rig.fake.posted.getValue("apr:a1").notification
+            assertEquals(listOf("Review", "Deny"), posted.actions.map { it.label })
+            assertEquals("raven://agent/huginn/approval/a1", posted.actions[0].open)
+            assertTrue(posted.actions[1].requireUnlocked)
+
+            rig.fake.tap("apr:a1", "Review")
+            assertEquals(listOf("raven://agent/huginn/approval/a1"), rig.fake.openedDeepLinks)
+
+            rig.fake.setDeviceLocked(true)
+            rig.fake.tap("apr:a1", "Deny")
+            assertTrue(rig.denies.isEmpty())
+            rig.fake.setDeviceLocked(false)
+            rig.fake.tap("apr:a1", "Deny")
+            assertEquals(listOf("huginn" to "a1"), rig.denies.toList())
+            awaitCondition { "apr:a1" !in rig.fake.posted }
+            assertTrue(rig.outbox.shown.isEmpty())
+        }
+    }
+
+    @Test
+    fun doNotDisturbHoldsProactiveMessagesUntilItEnds() =
+        Rig().use { rig ->
+            rig.fake.setDoNotDisturb(true)
+            flush()
+            rig.notifier.enqueue(rig.message("msg:p1"))
+            assertNull(rig.fake.posted["conversation:huginn"])
+            rig.fake.setDoNotDisturb(false)
+            awaitCondition { "conversation:huginn" in rig.fake.posted }
+        }
+
+    @Test
+    fun theAgentOnScreenCountsAsSeenOnlyWhileTheAppIsInFront() =
+        Rig().use { rig ->
+            rig.notifier.enqueue(rig.message("msg:p1"))
+            assertTrue("conversation:huginn" in rig.fake.posted)
+            rig.viewing.value = "huginn"
+            flush()
+            assertTrue("conversation:huginn" in rig.fake.posted, "the app is in the background")
+            rig.process.setForeground(true)
+            awaitCondition { "conversation:huginn" !in rig.fake.posted }
+            rig.notifier.enqueue(rig.message("msg:p2", proactive = false))
+            assertNull(rig.fake.posted["conversation:huginn"], "seen on screen: no notification")
+        }
+
+    @Test
+    fun aHeldBurstGoesOutWhenThePacingGapEnds() =
+        Rig(OutboxPolicy(minIntervalMillis = 300)).use { rig ->
+            rig.notifier.enqueue(rig.message("msg:p1", text = "one"))
+            rig.notifier.enqueue(rig.message("msg:p2", text = "two"))
+            rig.notifier.enqueue(rig.message("msg:p3", text = "three"))
+            val first = assertIs<NotificationStyle.Messaging>(rig.fake.posted.getValue("conversation:huginn").notification.style)
+            assertEquals(listOf("one"), first.messages.map { it.text })
+            awaitCondition {
+                (rig.fake.posted["conversation:huginn"]?.notification?.style as? NotificationStyle.Messaging)
+                    ?.messages?.size == 3
+            }
+        }
+
+    @Test
+    fun theFirstAgentIsAudibleNewOnesStartQuietAndDeletingCleansUp() =
+        Rig().use { rig ->
+            rig.notifier.syncChannel("muninn", "Muninn", primary = false)
+            assertEquals(Importance.Default, rig.fake.channels.getValue("agent:huginn").importance)
+            assertEquals(Importance.Low, rig.fake.channels.getValue("agent:muninn").importance)
+            rig.notifier.enqueue(rig.message("msg:r1", proactive = false))
+            rig.notifier.deleteAgent("huginn")
+            assertNull(rig.fake.channels["agent:huginn"])
+            assertNull(rig.fake.posted["conversation:huginn"])
+            assertTrue(rig.outbox.shown.isEmpty())
+        }
+
+    @Test
+    fun aDenyPayloadSurvivesAnyIds() {
+        val target = AgentNotifier.DenyTarget("a/\"b\" c", "x\ny")
+        assertEquals(target, AgentNotifier.DenyTarget.decode(target.encode()))
+        assertNull(AgentNotifier.DenyTarget.decode("not json"))
+    }
+}

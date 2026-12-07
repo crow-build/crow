@@ -425,6 +425,18 @@ public final class crow/agent/AgentInbox$DefaultImpls {
 	public static fun close (Lcrow/agent/AgentInbox;)V
 }
 
+public final class crow/agent/AgentOutbox {
+	public fun <init> (Ljava/io/File;Lkotlin/jvm/functions/Function1;)V
+	public synthetic fun <init> (Ljava/io/File;Lkotlin/jvm/functions/Function1;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun enqueue (Lcrow/agent/OutboxItem;)Z
+	public final fun evaluate (Lcrow/agent/OutboxConditions;)Lcrow/agent/OutboxPlan;
+	public final fun forget (Ljava/lang/String;)V
+	public final fun getPending ()Ljava/util/List;
+	public final fun getShown ()Ljava/util/List;
+	public final fun nextCheckAt (Lcrow/agent/OutboxConditions;)Ljava/lang/Long;
+	public final fun resolve (Ljava/lang/String;)Z
+}
+
 public final class crow/agent/AgentProfile {
 	public fun <init> (Ljava/lang/String;Lcrow/agent/AgentIdentity;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Z)V
 	public synthetic fun <init> (Ljava/lang/String;Lcrow/agent/AgentIdentity;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;ZILkotlin/jvm/internal/DefaultConstructorMarker;)V
@@ -1085,12 +1097,129 @@ public final class crow/agent/ModelToolDefinition {
 	public fun toString ()Ljava/lang/String;
 }
 
+public final class crow/agent/NotificationLevel : java/lang/Enum {
+	public static final field Balanced Lcrow/agent/NotificationLevel;
+	public static final field Chatty Lcrow/agent/NotificationLevel;
+	public static final field Muted Lcrow/agent/NotificationLevel;
+	public static final field Quiet Lcrow/agent/NotificationLevel;
+	public final fun getDailyAlerts ()I
+	public static fun getEntries ()Lkotlin/enums/EnumEntries;
+	public static fun valueOf (Ljava/lang/String;)Lcrow/agent/NotificationLevel;
+	public static fun values ()[Lcrow/agent/NotificationLevel;
+}
+
 public final class crow/agent/OpenRouterProvider : crow/agent/ModelProvider {
 	public fun <init> (Lkotlin/jvm/functions/Function0;Ljava/lang/String;Ljava/lang/String;II)V
 	public synthetic fun <init> (Lkotlin/jvm/functions/Function0;Ljava/lang/String;Ljava/lang/String;IIILkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public fun complete (Lcrow/agent/ModelRequest;Lkotlin/jvm/functions/Function1;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public fun getEndpoint ()Ljava/lang/String;
 	public fun getProviderId ()Ljava/lang/String;
+}
+
+public final class crow/agent/OutboxConditions {
+	public fun <init> (JILjava/lang/String;Z)V
+	public synthetic fun <init> (JILjava/lang/String;ZILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()J
+	public final fun component2 ()I
+	public final fun component3 ()Ljava/lang/String;
+	public final fun component4 ()Z
+	public final fun copy (JILjava/lang/String;Z)Lcrow/agent/OutboxConditions;
+	public static synthetic fun copy$default (Lcrow/agent/OutboxConditions;JILjava/lang/String;ZILjava/lang/Object;)Lcrow/agent/OutboxConditions;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getDoNotDisturb ()Z
+	public final fun getMinuteOfDay ()I
+	public final fun getNowMillis ()J
+	public final fun getViewingAgentId ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class crow/agent/OutboxItem {
+	public fun <init> (Ljava/lang/String;Ljava/lang/String;Lcrow/agent/OutboxKind;Ljava/lang/String;Ljava/lang/String;JZ)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun component2 ()Ljava/lang/String;
+	public final fun component3 ()Lcrow/agent/OutboxKind;
+	public final fun component4 ()Ljava/lang/String;
+	public final fun component5 ()Ljava/lang/String;
+	public final fun component6 ()J
+	public final fun component7 ()Z
+	public final fun copy (Ljava/lang/String;Ljava/lang/String;Lcrow/agent/OutboxKind;Ljava/lang/String;Ljava/lang/String;JZ)Lcrow/agent/OutboxItem;
+	public static synthetic fun copy$default (Lcrow/agent/OutboxItem;Ljava/lang/String;Ljava/lang/String;Lcrow/agent/OutboxKind;Ljava/lang/String;Ljava/lang/String;JZILjava/lang/Object;)Lcrow/agent/OutboxItem;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getAgentId ()Ljava/lang/String;
+	public final fun getCreatedAtMillis ()J
+	public final fun getKey ()Ljava/lang/String;
+	public final fun getKind ()Lcrow/agent/OutboxKind;
+	public final fun getProactive ()Z
+	public final fun getText ()Ljava/lang/String;
+	public final fun getTitle ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class crow/agent/OutboxKind : java/lang/Enum {
+	public static final field Approval Lcrow/agent/OutboxKind;
+	public static final field Message Lcrow/agent/OutboxKind;
+	public static fun getEntries ()Lkotlin/enums/EnumEntries;
+	public static fun valueOf (Ljava/lang/String;)Lcrow/agent/OutboxKind;
+	public static fun values ()[Lcrow/agent/OutboxKind;
+}
+
+public final class crow/agent/OutboxPlan {
+	public fun <init> ()V
+	public fun <init> (Ljava/util/List;Ljava/util/List;Ljava/util/List;)V
+	public synthetic fun <init> (Ljava/util/List;Ljava/util/List;Ljava/util/List;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()Ljava/util/List;
+	public final fun component2 ()Ljava/util/List;
+	public final fun component3 ()Ljava/util/List;
+	public final fun copy (Ljava/util/List;Ljava/util/List;Ljava/util/List;)Lcrow/agent/OutboxPlan;
+	public static synthetic fun copy$default (Lcrow/agent/OutboxPlan;Ljava/util/List;Ljava/util/List;Ljava/util/List;ILjava/lang/Object;)Lcrow/agent/OutboxPlan;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getClearAgents ()Ljava/util/List;
+	public final fun getClearApprovals ()Ljava/util/List;
+	public final fun getPosts ()Ljava/util/List;
+	public fun hashCode ()I
+	public final fun isEmpty ()Z
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class crow/agent/OutboxPolicy {
+	public static final field Companion Lcrow/agent/OutboxPolicy$Companion;
+	public static final field DEFAULT_MIN_INTERVAL_MILLIS J
+	public fun <init> ()V
+	public fun <init> (Lcrow/agent/NotificationLevel;Lcrow/agent/QuietHours;J)V
+	public synthetic fun <init> (Lcrow/agent/NotificationLevel;Lcrow/agent/QuietHours;JILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()Lcrow/agent/NotificationLevel;
+	public final fun component2 ()Lcrow/agent/QuietHours;
+	public final fun component3 ()J
+	public final fun copy (Lcrow/agent/NotificationLevel;Lcrow/agent/QuietHours;J)Lcrow/agent/OutboxPolicy;
+	public static synthetic fun copy$default (Lcrow/agent/OutboxPolicy;Lcrow/agent/NotificationLevel;Lcrow/agent/QuietHours;JILjava/lang/Object;)Lcrow/agent/OutboxPolicy;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getLevel ()Lcrow/agent/NotificationLevel;
+	public final fun getMinIntervalMillis ()J
+	public final fun getQuietHours ()Lcrow/agent/QuietHours;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class crow/agent/OutboxPolicy$Companion {
+}
+
+public final class crow/agent/OutboxPost {
+	public fun <init> (Ljava/lang/String;Ljava/util/List;Ljava/util/List;Z)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun component2 ()Ljava/util/List;
+	public final fun component3 ()Ljava/util/List;
+	public final fun component4 ()Z
+	public final fun copy (Ljava/lang/String;Ljava/util/List;Ljava/util/List;Z)Lcrow/agent/OutboxPost;
+	public static synthetic fun copy$default (Lcrow/agent/OutboxPost;Ljava/lang/String;Ljava/util/List;Ljava/util/List;ZILjava/lang/Object;)Lcrow/agent/OutboxPost;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getAgentId ()Ljava/lang/String;
+	public final fun getAlert ()Z
+	public final fun getMessages ()Ljava/util/List;
+	public final fun getNewApprovals ()Ljava/util/List;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
 }
 
 public final class crow/agent/PendingApproval {
@@ -1145,6 +1274,20 @@ public final class crow/agent/Provenance : java/lang/Enum {
 	public static fun getEntries ()Lkotlin/enums/EnumEntries;
 	public static fun valueOf (Ljava/lang/String;)Lcrow/agent/Provenance;
 	public static fun values ()[Lcrow/agent/Provenance;
+}
+
+public final class crow/agent/QuietHours {
+	public fun <init> (II)V
+	public final fun component1 ()I
+	public final fun component2 ()I
+	public final fun contains (I)Z
+	public final fun copy (II)Lcrow/agent/QuietHours;
+	public static synthetic fun copy$default (Lcrow/agent/QuietHours;IIILjava/lang/Object;)Lcrow/agent/QuietHours;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getEndMinute ()I
+	public final fun getStartMinute ()I
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
 }
 
 public abstract interface class crow/agent/SecretVault {

@@ -12,21 +12,31 @@ import crow.lens.ListGroup
 import crow.lens.TextArea
 import crow.raven.chrome.GlassActionPill
 import crow.raven.chrome.StatusBarGlass
+import crow.raven.models.ModelCatalog
+import crow.raven.models.ModelPicker
+import crow.raven.models.SAME_AS_SETTINGS
 import crow.runtime.Once
 import crow.runtime.TextState
 import crow.runtime.Ui
+import crow.signals.Read
+import crow.signals.getValue
+import crow.signals.provideDelegate
 import crow.signals.signal
 import crow.symbols.Symbols
 import crow.symbols.rounded.ArrowBack
+import crow.symbols.rounded.ChevronRight
 import crow.ui.Alignment
 import crow.ui.Arrangement
 import crow.ui.Box
 import crow.ui.Column
+import crow.ui.Icon
 import crow.ui.Modifier
+import crow.ui.Row
 import crow.ui.ScrollState
 import crow.ui.Text
 import crow.ui.align
 import crow.ui.background
+import crow.ui.clickable
 import crow.ui.contentDescription
 import crow.ui.dp
 import crow.ui.fillMaxSize
@@ -36,17 +46,23 @@ import crow.ui.navigationBarsPadding
 import crow.ui.padding
 import crow.ui.statusBarsPadding
 import crow.ui.verticalScroll
+import crow.ui.weight
 
 /**
  * Makes a raven ([existing] `null`) or edits one: identity, soul (tone and values) and rules (job
  * and limits), as a form over the raven's open files. Saving goes back; [onCreated] opens a new
  * raven's conversation. Every raven but the primary can be deleted, with its memory and
- * conversation ([onDelete]).
+ * conversation ([onDelete]). [model] is the raven's own model, or `""` to follow Settings'
+ * ([appModel]); [onPickModel] opens the picker, which sets it.
  */
 @Ui
 internal fun RavenEditorScreen(
     @Once ravens: Ravens,
     @Once existing: AgentProfile?,
+    @Once models: ModelCatalog,
+    @Once appModel: Read<String>,
+    @Once model: Read<String>,
+    @Once onPickModel: () -> Unit,
     @Once onBack: () -> Unit,
     @Once onCreated: (AgentProfile) -> Unit,
     @Once onDelete: (AgentProfile) -> Unit,
@@ -74,11 +90,19 @@ internal fun RavenEditorScreen(
                         identity = identity,
                         soul = soul.text,
                         rules = rules.text,
+                        model = model.peek().ifEmpty { null },
                     )
                 )
             )
         } else {
-            ravens.update(existing.copy(identity = identity, soul = soul.text, rules = rules.text))
+            ravens.update(
+                existing.copy(
+                    identity = identity,
+                    soul = soul.text,
+                    rules = rules.text,
+                    model = model.peek().ifEmpty { null },
+                )
+            )
             onBack()
         }
     }
@@ -127,6 +151,33 @@ internal fun RavenEditorScreen(
                         placeholder = "Keep the shopping list and compare prices. Never buy.",
                         modifier = Modifier.contentDescription("Rules"),
                         maxLines = 10,
+                    )
+                }
+            }
+            ListGroup(header = "MODEL", footer = "Its replies use this model.") {
+                Row(
+                    Modifier.fillMaxWidth()
+                        .clickable(onClick = onPickModel)
+                        .padding(horizontal = 16.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        val own by { model.value.isNotEmpty() }
+                        Text(
+                            if (own) ModelPicker.name(model.value, models.models.value) else SAME_AS_SETTINGS,
+                            style = Lens.typography.body,
+                        )
+                        Text(
+                            if (own) model.value else ModelPicker.name(appModel.value, models.models.value),
+                            style = Lens.typography.subheadline,
+                            color = Lens.colors.mutedForeground,
+                        )
+                    }
+                    Icon(
+                        symbol = Symbols.Rounded.ChevronRight,
+                        size = 20.dp,
+                        tint = Lens.colors.mutedForeground,
+                        contentDescription = null,
                     )
                 }
             }

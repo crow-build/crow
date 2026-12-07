@@ -310,6 +310,7 @@ public val Double.sp: Sp
  * @param brush Optional [Brush] (gradient or [ShaderBrush]) used to paint the glyphs; overrides
  *   [color] for the glyph fill when non-null.
  * @param strikethrough Draws a strikethrough line through the text when `true`.
+ * @param monospace Renders the whole text in the platform monospace typeface when `true`.
  */
 public data class TextStyle(
     val fontSizeSp: Float = 14f,
@@ -334,6 +335,12 @@ public data class TextStyle(
     val brush: Brush? = null,
     /** Draws a strikethrough line through the text when `true`. */
     val strikethrough: Boolean = false,
+    /**
+     * Sets the platform monospace typeface on the text's base paint (code blocks, terminals).
+     * Prefer this to a whole-text `SpanStyle(monospace = true)`: a span re-applies the typeface to
+     * every styled run on each measure and draw, which costs real frames on long highlighted code.
+     */
+    val monospace: Boolean = false,
 )
 
 /**
@@ -349,6 +356,7 @@ public fun TextStyle(
     letterSpacing: Sp = Sp.Unspecified,
     brush: Brush? = null,
     strikethrough: Boolean = false,
+    monospace: Boolean = false,
 ): TextStyle =
     TextStyle(
         fontSizeSp = if (fontSize.value.isNaN()) 14f else fontSize.value,
@@ -359,6 +367,7 @@ public fun TextStyle(
         letterSpacingSp = letterSpacing.value,
         brush = brush,
         strikethrough = strikethrough,
+        monospace = monospace,
     )
 
 /**

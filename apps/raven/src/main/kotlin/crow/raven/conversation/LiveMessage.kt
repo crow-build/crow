@@ -25,6 +25,7 @@ public class LiveMessage(
     initialErrorKind: ChatErrorKind? = null,
     initialImagePrompt: String? = null,
     initialSteps: List<ReplyStep> = emptyList(),
+    initialFreshAfter: Boolean = false,
 ) {
     public val text: Signal<String> = signal(initialText)
     public val thinking: Signal<String> = signal(initialThinking)
@@ -47,6 +48,9 @@ public class LiveMessage(
 
     /** What the raven did while replying ([ReplyStep]). */
     public val steps: Signal<List<ReplyStep>> = signal(initialSteps)
+
+    /** The person started fresh right after this message ([ChatMessage.freshAfter]). */
+    public val freshAfter: Signal<Boolean> = signal(initialFreshAfter)
 
     /**
      * The approval this reply waits for, or `null`. Not stored: leaving the conversation stops the
@@ -78,6 +82,7 @@ public class LiveMessage(
             createdAtMs = createdAtMs,
             imagePrompt = imagePrompt.peek(),
             steps = steps.peek(),
+            freshAfter = freshAfter.peek(),
         )
 
     public companion object {
@@ -94,6 +99,7 @@ public class LiveMessage(
                 initialErrorKind = msg.errorKind,
                 initialImagePrompt = msg.imagePrompt,
                 initialSteps = msg.steps,
+                initialFreshAfter = msg.freshAfter,
             )
     }
 }
