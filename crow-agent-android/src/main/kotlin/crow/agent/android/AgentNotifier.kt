@@ -42,6 +42,8 @@ import kotlinx.coroutines.withContext
  * @property replyLabel Label of the Reply button and its input.
  * @property reviewLabel Label of the Review button.
  * @property denyLabel Label of the Deny button.
+ * @property biometricNote Line appended to an approval notification's body when
+ *   [OutboxItem.requiresBiometrics] is `true` (`RAVEN-R7.md` §5).
  */
 public data class AgentNotificationNames(
     val channelPrefix: String = "agent:",
@@ -52,6 +54,7 @@ public data class AgentNotificationNames(
     val replyLabel: String = "Reply",
     val reviewLabel: String = "Review",
     val denyLabel: String = "Deny",
+    val biometricNote: String = "Biometric confirmation required in app.",
 )
 
 /**
@@ -263,12 +266,18 @@ public class AgentNotifier(
     private fun postApproval(item: OutboxItem) {
         val approvalId = item.key.removePrefix(approvalKey(item.agentId, ""))
         val review = names.approvalLink(item.agentId, approvalId)
+        val body =
+            if (item.requiresBiometrics && names.biometricNote.isNotBlank()) {
+                if (item.text.isBlank()) names.biometricNote else "${item.text}\n${names.biometricNote}"
+            } else {
+                item.text
+            }
         notifications.post(
             Notification(
                 id = item.key,
                 channel = names.channelPrefix + item.agentId,
                 title = item.title,
-                text = item.text,
+                text = body,
                 style = NotificationStyle.BigText(),
                 onTap = review,
                 actions =
