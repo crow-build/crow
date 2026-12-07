@@ -869,8 +869,9 @@ public interface AppHost {
         get() = window.isInPictureInPicture
 
     /**
-     * Subscribes to incoming external deep-link URIs (consuming any buffered cold launch URI once,
-     * followed by warm `onNewIntent` / OS open-URL events). Automatically unsubscribes on the
+     * Subscribes to incoming external deep-link URIs: the cold launch URI (delivered to every
+     * handler that subscribes during the first mount, not only the first one), then warm
+     * `onNewIntent` / OS open-URL events. Automatically unsubscribes on the
      * current [Owner]'s cleanup when called inside an owner; returns an explicit unsubscribe
      * handle.
      */

@@ -1217,15 +1217,27 @@ internal class AndroidAppHost(
     }
 
     fun setInitialDeepLink(uri: String) {
-        pendingColdDeepLink = uri
+        bufferDeepLink(uri)
     }
 
     fun dispatchDeepLink(uri: String) {
         if (deepLinkListeners.isEmpty()) {
-            pendingColdDeepLink = uri
+            bufferDeepLink(uri)
             return
         }
         for (listener in deepLinkListeners.toList()) listener(uri)
+    }
+
+    /**
+     * Holds [uri] for every handler that subscribes before the main looper's next turn, which
+     * covers the whole first mount: an app may register several handlers (a release one and a
+     * debug one, say), and each must see the launch link, not only the first.
+     */
+    private fun bufferDeepLink(uri: String) {
+        pendingColdDeepLink = uri
+        Handler(Looper.getMainLooper()).post {
+            if (pendingColdDeepLink == uri) pendingColdDeepLink = null
+        }
     }
 
     fun dispatchMemoryPressure(pressure: MemoryPressure) {
@@ -1247,11 +1259,7 @@ internal class AndroidAppHost(
 
     override fun onDeepLink(handler: (uri: String) -> Unit): () -> Unit {
         deepLinkListeners += handler
-        val cold = pendingColdDeepLink
-        if (cold != null) {
-            pendingColdDeepLink = null
-            handler(cold)
-        }
+        pendingColdDeepLink?.let(handler)
         val remove: () -> Unit = { deepLinkListeners.remove(handler) }
         if (currentOwner() != null) onCleanup(remove)
         return remove
