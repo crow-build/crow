@@ -18,6 +18,7 @@ import crow.signals.runWithOwner
 import crow.ui.node.androidContext
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
+import javax.crypto.Cipher
 import kotlinx.coroutines.CompletableDeferred
 
 /** How this device can confirm it's the person holding it ([Biometrics.availability]). */
@@ -46,10 +47,18 @@ public data class BiometricRequest(
     /** Label of the button that cancels a biometric-only prompt. */
     val negativeButtonText: String = "Cancel",
     /**
-     * `true` to accept the device PIN, pattern or password as well as a biometric. When `false`,
-     * a device without a strong biometric gets [BiometricResult.Unavailable].
+     * `true` to accept the device PIN, pattern or password as well as a biometric. When `false`
+     * (or when [cryptoCipher] is non-null), a device without a strong biometric gets
+     * [BiometricResult.Unavailable].
      */
     val allowDeviceCredential: Boolean = true,
+    /**
+     * Optional initialized `AndroidKeyStore` [Cipher] bound to a per-use Strong biometric key
+     * (`BiometricPrompt.CryptoObject`, `RAVEN-R7.md` §§5–6). When non-null, only a Strong
+     * biometric prompt is permitted and the cipher is unlocked in place on
+     * [BiometricResult.Authenticated].
+     */
+    val cryptoCipher: Cipher? = null,
 )
 
 /** Outcome of [Biometrics.authenticate]. */
@@ -145,25 +154,27 @@ internal fun authPlan(
     sdkInt: Int,
     availability: BiometricAvailability,
     allowDeviceCredential: Boolean,
+    hasCrypto: Boolean = false,
 ): AuthPlan? {
     val strong = BiometricManager.Authenticators.BIOMETRIC_STRONG
     val credential = BiometricManager.Authenticators.DEVICE_CREDENTIAL
+    val allowCred = allowDeviceCredential && !hasCrypto
     return when (availability) {
         BiometricAvailability.NoDeviceLock,
         BiometricAvailability.Unavailable -> null
         BiometricAvailability.StrongBiometric ->
             when {
                 sdkInt >= 30 ->
-                    AuthPlan.Prompt(authenticators = if (allowDeviceCredential) strong or credential else strong)
-                sdkInt == 29 -> AuthPlan.Prompt(deviceCredentialAllowed = allowDeviceCredential)
+                    AuthPlan.Prompt(authenticators = if (allowCred) strong or credential else strong)
+                sdkInt == 29 -> AuthPlan.Prompt(deviceCredentialAllowed = allowCred)
                 sdkInt == 28 -> AuthPlan.Prompt()
                 // No platform prompt before API 28: availability never reports a biometric there.
-                allowDeviceCredential -> AuthPlan.ConfirmCredential
+                allowCred -> AuthPlan.ConfirmCredential
                 else -> null
             }
         BiometricAvailability.DeviceCredentialOnly ->
             when {
-                !allowDeviceCredential -> null
+                !allowCred -> null
                 sdkInt >= 30 -> AuthPlan.Prompt(authenticators = credential)
                 else -> AuthPlan.ConfirmCredential
             }
@@ -235,7 +246,12 @@ internal class AndroidBiometrics(
         // Asked fresh and synced to availability so the UI reflects lock changes made in foreground.
         val now = refresh()
         val plan =
-            authPlan(sdkInt, now, request.allowDeviceCredential)
+            authPlan(
+                sdkInt = sdkInt,
+                availability = now,
+                allowDeviceCredential = request.allowDeviceCredential,
+                hasCrypto = request.cryptoCipher != null,
+            )
                 ?: return BiometricResult.Unavailable(now, unavailableMessage(now))
         if (!process.isForeground.peek()) {
             return BiometricResult.Error(ERROR_NOT_FOREGROUND, "Open the app to confirm")

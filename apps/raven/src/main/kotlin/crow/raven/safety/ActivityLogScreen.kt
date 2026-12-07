@@ -1,6 +1,8 @@
 package crow.raven.safety
 
 import crow.agent.PrivacyReceipt
+import crow.agent.VaultAuditEntry
+import crow.agent.VaultItemDescriptor
 import crow.agent.android.AgentActivityEntry
 import crow.agent.android.AgentHost
 import crow.agent.android.AgentHostEvent
@@ -27,6 +29,7 @@ import crow.symbols.rounded.Cancel
 import crow.symbols.rounded.CheckCircle
 import crow.symbols.rounded.GppMaybe
 import crow.symbols.rounded.History
+import crow.symbols.rounded.Lock
 import crow.symbols.rounded.ReceiptLong
 import crow.symbols.rounded.Shield
 import crow.ui.Alignment
@@ -65,13 +68,14 @@ private val ActivityRowShape = RoundedCornerShape(LensRadius.lg)
  * [AgentHost.readActivity] on `Dispatchers.IO` for one raven ([ravenId]) or across all ravens
  * (`ravenId == null`).
  *
- * Exposes `All` / `Actions` / `Approvals` / `Receipts` filter pills (the `Vault` pill arrives with
- * R7e) and renders strictly human-readable descriptions with zero raw JSON or secrets.
+ * Exposes `All` / `Actions` / `Approvals` / `Vault` / `Receipts` filter pills and renders strictly
+ * human-readable descriptions with zero raw JSON or secrets.
  */
 @Ui
 internal fun ActivityLogScreen(
     @Once ravens: Ravens,
     @Once host: AgentHost,
+    @Once reactiveVault: ReactiveVaultStore? = null,
     @Once ravenId: String? = null,
     @Once onBack: () -> Unit,
     @Once clock: () -> Long = System::currentTimeMillis,
@@ -79,6 +83,8 @@ internal fun ActivityLogScreen(
 ) {
     val scope = currentCoroutineScope()
     val rawEntries = signal<List<AgentActivityEntry>>(emptyList())
+    val vaultAuditEntries = signal<List<VaultAuditEntry>>(emptyList())
+    val vaultDescriptors = signal<List<VaultItemDescriptor>>(emptyList())
     val loaded = signal(false)
     val refreshTick = signal(0L)
     val selectedFilter = signal(ActivityFilter.All)
@@ -118,7 +124,16 @@ internal fun ActivityLogScreen(
 
     val formattedItems = derived {
         val names = ravens.list.value.associate { it.id to it.identity.name }
-        ActivityFormatter.format(rawEntries.value, names)
+        val itemLabels = vaultDescriptors.value.associate { it.id to it.label }
+        val agentItems = ActivityFormatter.format(rawEntries.value, names)
+        val filteredVault =
+            if (ravenId == null) {
+                vaultAuditEntries.value
+            } else {
+                vaultAuditEntries.value.filter { it.agentId == ravenId }
+            }
+        val vaultItems = ActivityFormatter.formatVaultAudit(filteredVault, names, itemLabels)
+        (agentItems + vaultItems).sortedByDescending { it.timestampMillis }
     }
 
     val filteredItems = derived {
@@ -126,13 +141,24 @@ internal fun ActivityLogScreen(
     }
 
     var loadJob: Job? = null
-    effect({ refreshTick.value }) { _, _ ->
+    effect({ refreshTick.value to (reactiveVault?.version?.value ?: 0L) }) { _, _ ->
         loadJob?.cancel()
         loadJob =
             scope.launch {
-                val entries = host.readActivity(agentId = ravenId)
-                rawEntries.value = entries
-                loaded.value = true
+                try {
+                    val entries = host.readActivity(agentId = ravenId)
+                    val vaultAudit = reactiveVault?.loadAuditEntries(limit = 200).orEmpty()
+                    val descriptors = reactiveVault?.loadDescriptors().orEmpty()
+                    rawEntries.value = entries
+                    vaultAuditEntries.value = vaultAudit
+                    vaultDescriptors.value = descriptors
+                } catch (ce: CancellationException) {
+                    throw ce
+                } catch (_: Exception) {
+                    // Keep last snapshot rather than crashing the screen.
+                } finally {
+                    loaded.value = true
+                }
             }
     }
     onCleanup {
@@ -184,6 +210,8 @@ internal fun ActivityLogScreen(
                                         "Tool calls run by your ravens will appear here."
                                     ActivityFilter.Approvals ->
                                         "Approval requests and capability grants will appear here."
+                                    ActivityFilter.Vault ->
+                                        "Vault creations, unlocks, updates, and revocations will appear here."
                                     ActivityFilter.Receipts ->
                                         "Outbound model and image requests will appear here."
                                 },
@@ -244,6 +272,9 @@ private fun ActivityRowCard(
 ) {
     val icon by {
         when {
+            item.category == ActivityCategory.Vault && item.tone == ActivityTone.Warning ->
+                Symbols.Rounded.GppMaybe
+            item.category == ActivityCategory.Vault -> Symbols.Rounded.Lock
             item.category == ActivityCategory.Receipt -> Symbols.Rounded.ReceiptLong
             item.category == ActivityCategory.Action && item.tone == ActivityTone.Error ->
                 Symbols.Rounded.Cancel

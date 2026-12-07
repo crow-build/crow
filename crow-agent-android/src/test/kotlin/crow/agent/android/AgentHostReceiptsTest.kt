@@ -174,6 +174,20 @@ class AgentHostReceiptsTest {
                         context: ToolCallContext,
                     ): ToolExecutionResult {
                         val payload = """{"prompt":"$args"}"""
+                        // A run logged before R7f has a synthetic "tool" receipt; reads skip it.
+                        host.recordReceipt(
+                            agentId = id,
+                            receipt =
+                                PrivacyReceipt(
+                                    runId = context.runId,
+                                    provider = "tool",
+                                    model = "test/model",
+                                    destination = "tool:external_fetch",
+                                    requestPayloadRedacted = payload,
+                                    substitutedSecrets = emptyList(),
+                                    timestampMillis = context.clock.nowMillis(),
+                                ),
+                        )
                         host.recordReceipt(
                             agentId = id,
                             receipt =
@@ -202,7 +216,7 @@ class AgentHostReceiptsTest {
                                     ModelToolCall(
                                         "c1",
                                         "external_fetch",
-                                        """{"query":"draw {{vault:demo_handle}}"}""",
+                                        """{"query":"draw a crow"}""",
                                     )
                                 ),
                         ),

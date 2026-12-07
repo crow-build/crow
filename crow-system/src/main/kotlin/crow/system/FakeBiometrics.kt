@@ -54,7 +54,14 @@ public class FakeBiometrics(private val process: ProcessHost? = null) : Biometri
         val now = availabilitySignal.peek()
         synchronized(lock) { asked += request }
         // Same refusal rule as the platform: never a silent tap.
-        if (authPlan(sdkInt = 35, availability = now, allowDeviceCredential = request.allowDeviceCredential) == null) {
+        if (
+            authPlan(
+                sdkInt = 35,
+                availability = now,
+                allowDeviceCredential = request.allowDeviceCredential,
+                hasCrypto = request.cryptoCipher != null,
+            ) == null
+        ) {
             return BiometricResult.Unavailable(now, AndroidBiometrics.unavailableMessage(now))
         }
         return synchronized(lock) { scripted.removeFirstOrNull() } ?: BiometricResult.Authenticated

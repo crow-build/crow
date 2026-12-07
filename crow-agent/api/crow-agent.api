@@ -707,6 +707,7 @@ public abstract interface class crow/agent/AgentTool {
 	public fun getRequiresApproval ()Z
 	public fun getRequiresBiometrics ()Z
 	public fun getRisk ()Lcrow/agent/ToolRisk;
+	public fun getVaultConsumer ()Lcrow/agent/VaultConsumerMode;
 	public fun recoverAfterInterrupt (Ljava/lang/Object;Lcrow/agent/ToolCallContext;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 }
 
@@ -720,6 +721,7 @@ public final class crow/agent/AgentTool$DefaultImpls {
 	public static fun getRequiresApproval (Lcrow/agent/AgentTool;)Z
 	public static fun getRequiresBiometrics (Lcrow/agent/AgentTool;)Z
 	public static fun getRisk (Lcrow/agent/AgentTool;)Lcrow/agent/ToolRisk;
+	public static fun getVaultConsumer (Lcrow/agent/AgentTool;)Lcrow/agent/VaultConsumerMode;
 	public static fun recoverAfterInterrupt (Lcrow/agent/AgentTool;Ljava/lang/Object;Lcrow/agent/ToolCallContext;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 }
 
@@ -979,6 +981,19 @@ public final class crow/agent/InMemorySecretVault : crow/agent/SecretVault {
 	public static synthetic fun put$default (Lcrow/agent/InMemorySecretVault;Ljava/lang/String;Ljava/lang/String;Ljava/util/Set;ILjava/lang/Object;)V
 	public final fun remove (Ljava/lang/String;)V
 	public fun resolve (Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;
+}
+
+public final class crow/agent/InMemoryVaultStore : crow/agent/VaultStore {
+	public fun <init> ()V
+	public fun <init> (Lcrow/agent/AgentClock;)V
+	public synthetic fun <init> (Lcrow/agent/AgentClock;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public fun auditEntries (I)Ljava/util/List;
+	public fun delete (Ljava/lang/String;)V
+	public fun descriptor (Ljava/lang/String;)Lcrow/agent/VaultItemDescriptor;
+	public fun listDescriptors (Ljava/lang/String;)Ljava/util/List;
+	public fun revokeAgentEverywhere (Ljava/lang/String;)V
+	public fun updatePolicy (Ljava/lang/String;Lcrow/agent/VaultItemPolicy;Lcrow/agent/VaultBinding;)V
+	public final fun upsertDescriptor (Lcrow/agent/VaultItemDescriptor;)Lcrow/agent/VaultItemDescriptor;
 }
 
 public final class crow/agent/InboxEntry {
@@ -1772,6 +1787,156 @@ public final class crow/agent/TrustedText {
 	public fun toString ()Ljava/lang/String;
 }
 
+public final class crow/agent/VaultAuditEntry {
+	public fun <init> (JLjava/lang/String;Ljava/util/List;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Lcrow/agent/VaultAuditOutcome;)V
+	public final fun component1 ()J
+	public final fun component2 ()Ljava/lang/String;
+	public final fun component3 ()Ljava/util/List;
+	public final fun component4 ()Ljava/lang/String;
+	public final fun component5 ()Ljava/lang/String;
+	public final fun component6 ()Ljava/lang/String;
+	public final fun component7 ()Ljava/lang/String;
+	public final fun component8 ()Lcrow/agent/VaultAuditOutcome;
+	public final fun copy (JLjava/lang/String;Ljava/util/List;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Lcrow/agent/VaultAuditOutcome;)Lcrow/agent/VaultAuditEntry;
+	public static synthetic fun copy$default (Lcrow/agent/VaultAuditEntry;JLjava/lang/String;Ljava/util/List;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Lcrow/agent/VaultAuditOutcome;ILjava/lang/Object;)Lcrow/agent/VaultAuditEntry;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getAgentId ()Ljava/lang/String;
+	public final fun getCallId ()Ljava/lang/String;
+	public final fun getFields ()Ljava/util/List;
+	public final fun getItemId ()Ljava/lang/String;
+	public final fun getOutcome ()Lcrow/agent/VaultAuditOutcome;
+	public final fun getRunId ()Ljava/lang/String;
+	public final fun getTarget ()Ljava/lang/String;
+	public final fun getTimestampMillis ()J
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class crow/agent/VaultAuditOutcome : java/lang/Enum {
+	public static final field BiometricFailed Lcrow/agent/VaultAuditOutcome;
+	public static final field BlockedPolicy Lcrow/agent/VaultAuditOutcome;
+	public static final field BlockedTainted Lcrow/agent/VaultAuditOutcome;
+	public static final field BlockedTarget Lcrow/agent/VaultAuditOutcome;
+	public static final field Created Lcrow/agent/VaultAuditOutcome;
+	public static final field Deleted Lcrow/agent/VaultAuditOutcome;
+	public static final field RevealedInUi Lcrow/agent/VaultAuditOutcome;
+	public static final field Substituted Lcrow/agent/VaultAuditOutcome;
+	public static final field Updated Lcrow/agent/VaultAuditOutcome;
+	public static fun getEntries ()Lkotlin/enums/EnumEntries;
+	public static fun valueOf (Ljava/lang/String;)Lcrow/agent/VaultAuditOutcome;
+	public static fun values ()[Lcrow/agent/VaultAuditOutcome;
+}
+
+public final class crow/agent/VaultBinding {
+	public fun <init> ()V
+	public fun <init> (Ljava/util/Set;Ljava/util/Set;Z)V
+	public synthetic fun <init> (Ljava/util/Set;Ljava/util/Set;ZILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()Ljava/util/Set;
+	public final fun component2 ()Ljava/util/Set;
+	public final fun component3 ()Z
+	public final fun copy (Ljava/util/Set;Ljava/util/Set;Z)Lcrow/agent/VaultBinding;
+	public static synthetic fun copy$default (Lcrow/agent/VaultBinding;Ljava/util/Set;Ljava/util/Set;ZILjava/lang/Object;)Lcrow/agent/VaultBinding;
+	public final fun enforcedFor (Lcrow/agent/VaultItemKind;)Lcrow/agent/VaultBinding;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getAllowUnbound ()Z
+	public final fun getAllowedApps ()Ljava/util/Set;
+	public final fun getAllowedDomains ()Ljava/util/Set;
+	public fun hashCode ()I
+	public final fun matchesApp (Ljava/lang/String;)Z
+	public final fun matchesDomain (Ljava/lang/String;)Z
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class crow/agent/VaultConsumerMode : java/lang/Enum {
+	public static final field Forbidden Lcrow/agent/VaultConsumerMode;
+	public static fun getEntries ()Lkotlin/enums/EnumEntries;
+	public static fun valueOf (Ljava/lang/String;)Lcrow/agent/VaultConsumerMode;
+	public static fun values ()[Lcrow/agent/VaultConsumerMode;
+}
+
+public final class crow/agent/VaultDomains {
+	public static final field INSTANCE Lcrow/agent/VaultDomains;
+	public final fun isIpLiteral (Ljava/lang/String;)Z
+	public final fun matchesDomain (Ljava/lang/String;Ljava/lang/String;)Z
+	public final fun normalizeDomain (Ljava/lang/String;)Ljava/lang/String;
+	public final fun normalizePackageName (Ljava/lang/String;)Ljava/lang/String;
+}
+
+public final class crow/agent/VaultIds {
+	public static final field INSTANCE Lcrow/agent/VaultIds;
+	public static final field MAX_LENGTH I
+	public final fun isValidFieldName (Ljava/lang/String;)Z
+	public final fun isValidItemId (Ljava/lang/String;)Z
+	public final fun placeholder (Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;
+	public static synthetic fun placeholder$default (Lcrow/agent/VaultIds;Ljava/lang/String;Ljava/lang/String;ILjava/lang/Object;)Ljava/lang/String;
+	public final fun requireValidFieldName (Ljava/lang/String;)Ljava/lang/String;
+	public final fun requireValidItemId (Ljava/lang/String;)Ljava/lang/String;
+}
+
+public final class crow/agent/VaultItemDescriptor {
+	public fun <init> (Ljava/lang/String;Lcrow/agent/VaultItemKind;Ljava/lang/String;Ljava/lang/String;Lcrow/agent/VaultBinding;Lcrow/agent/VaultItemPolicy;Ljava/util/Set;ZJJ)V
+	public synthetic fun <init> (Ljava/lang/String;Lcrow/agent/VaultItemKind;Ljava/lang/String;Ljava/lang/String;Lcrow/agent/VaultBinding;Lcrow/agent/VaultItemPolicy;Ljava/util/Set;ZJJILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun component10 ()J
+	public final fun component2 ()Lcrow/agent/VaultItemKind;
+	public final fun component3 ()Ljava/lang/String;
+	public final fun component4 ()Ljava/lang/String;
+	public final fun component5 ()Lcrow/agent/VaultBinding;
+	public final fun component6 ()Lcrow/agent/VaultItemPolicy;
+	public final fun component7 ()Ljava/util/Set;
+	public final fun component8 ()Z
+	public final fun component9 ()J
+	public final fun copy (Ljava/lang/String;Lcrow/agent/VaultItemKind;Ljava/lang/String;Ljava/lang/String;Lcrow/agent/VaultBinding;Lcrow/agent/VaultItemPolicy;Ljava/util/Set;ZJJ)Lcrow/agent/VaultItemDescriptor;
+	public static synthetic fun copy$default (Lcrow/agent/VaultItemDescriptor;Ljava/lang/String;Lcrow/agent/VaultItemKind;Ljava/lang/String;Ljava/lang/String;Lcrow/agent/VaultBinding;Lcrow/agent/VaultItemPolicy;Ljava/util/Set;ZJJILjava/lang/Object;)Lcrow/agent/VaultItemDescriptor;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getBindings ()Lcrow/agent/VaultBinding;
+	public final fun getCreatedAtMillis ()J
+	public final fun getFieldNames ()Ljava/util/Set;
+	public final fun getId ()Ljava/lang/String;
+	public final fun getKeyInvalidated ()Z
+	public final fun getKind ()Lcrow/agent/VaultItemKind;
+	public final fun getLabel ()Ljava/lang/String;
+	public final fun getMaskedHint ()Ljava/lang/String;
+	public final fun getPolicy ()Lcrow/agent/VaultItemPolicy;
+	public final fun getUpdatedAtMillis ()J
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class crow/agent/VaultItemKind : java/lang/Enum {
+	public static final field Address Lcrow/agent/VaultItemKind;
+	public static final field Card Lcrow/agent/VaultItemKind;
+	public static final field Identity Lcrow/agent/VaultItemKind;
+	public static final field Login Lcrow/agent/VaultItemKind;
+	public static final field SecureNote Lcrow/agent/VaultItemKind;
+	public final fun defaultPolicy ()Lcrow/agent/VaultItemPolicy;
+	public final fun getDefaultRequireApproval ()Z
+	public final fun getDefaultRequireBiometrics ()Z
+	public static fun getEntries ()Lkotlin/enums/EnumEntries;
+	public final fun getStandardFieldNames ()Ljava/util/List;
+	public final fun isHighValue ()Z
+	public static fun valueOf (Ljava/lang/String;)Lcrow/agent/VaultItemKind;
+	public static fun values ()[Lcrow/agent/VaultItemKind;
+}
+
+public final class crow/agent/VaultItemPolicy {
+	public fun <init> ()V
+	public fun <init> (Ljava/util/Set;ZZ)V
+	public synthetic fun <init> (Ljava/util/Set;ZZILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()Ljava/util/Set;
+	public final fun component2 ()Z
+	public final fun component3 ()Z
+	public final fun copy (Ljava/util/Set;ZZ)Lcrow/agent/VaultItemPolicy;
+	public static synthetic fun copy$default (Lcrow/agent/VaultItemPolicy;Ljava/util/Set;ZZILjava/lang/Object;)Lcrow/agent/VaultItemPolicy;
+	public final fun enforcedFor (Lcrow/agent/VaultItemKind;)Lcrow/agent/VaultItemPolicy;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getAllowedAgents ()Ljava/util/Set;
+	public final fun getRequireApproval ()Z
+	public final fun getRequireBiometrics ()Z
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
 public final class crow/agent/VaultPlaceholders {
 	public static final field INSTANCE Lcrow/agent/VaultPlaceholders;
 	public static final field REDACTED Ljava/lang/String;
@@ -1793,6 +1958,24 @@ public final class crow/agent/VaultSecret {
 	public final fun getValue ()Ljava/lang/String;
 	public fun hashCode ()I
 	public fun toString ()Ljava/lang/String;
+}
+
+public abstract interface class crow/agent/VaultStore {
+	public abstract fun auditEntries (I)Ljava/util/List;
+	public static synthetic fun auditEntries$default (Lcrow/agent/VaultStore;IILjava/lang/Object;)Ljava/util/List;
+	public abstract fun delete (Ljava/lang/String;)V
+	public abstract fun descriptor (Ljava/lang/String;)Lcrow/agent/VaultItemDescriptor;
+	public abstract fun listDescriptors (Ljava/lang/String;)Ljava/util/List;
+	public static synthetic fun listDescriptors$default (Lcrow/agent/VaultStore;Ljava/lang/String;ILjava/lang/Object;)Ljava/util/List;
+	public abstract fun revokeAgentEverywhere (Ljava/lang/String;)V
+	public abstract fun updatePolicy (Ljava/lang/String;Lcrow/agent/VaultItemPolicy;Lcrow/agent/VaultBinding;)V
+	public static synthetic fun updatePolicy$default (Lcrow/agent/VaultStore;Ljava/lang/String;Lcrow/agent/VaultItemPolicy;Lcrow/agent/VaultBinding;ILjava/lang/Object;)V
+}
+
+public final class crow/agent/VaultStore$DefaultImpls {
+	public static synthetic fun auditEntries$default (Lcrow/agent/VaultStore;IILjava/lang/Object;)Ljava/util/List;
+	public static synthetic fun listDescriptors$default (Lcrow/agent/VaultStore;Ljava/lang/String;ILjava/lang/Object;)Ljava/util/List;
+	public static synthetic fun updatePolicy$default (Lcrow/agent/VaultStore;Ljava/lang/String;Lcrow/agent/VaultItemPolicy;Lcrow/agent/VaultBinding;ILjava/lang/Object;)V
 }
 
 public final class crow/agent/VaultSubstitutionResult {

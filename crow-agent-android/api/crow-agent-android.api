@@ -48,8 +48,8 @@ public final class crow/agent/android/AgentHost : java/lang/AutoCloseable {
 	public static final field RECOVER_WORK_HANDLER Ljava/lang/String;
 	public static final field RECOVER_WORK_NAME Ljava/lang/String;
 	public static final field WAKE_WORK_HANDLER Ljava/lang/String;
-	public fun <init> (Lcrow/runtime/ProcessHost;Lcrow/agent/AgentDirectory;Lcrow/agent/android/AgentRuntimeFactory;Lkotlinx/coroutines/CoroutineScope;Lkotlin/coroutines/CoroutineContext;Lcrow/agent/AgentClock;Lcrow/agent/android/AgentForegroundConfig;Lcrow/agent/ScopeStore;Lkotlin/jvm/functions/Function0;Lcrow/agent/ApprovalProofVerifier;)V
-	public synthetic fun <init> (Lcrow/runtime/ProcessHost;Lcrow/agent/AgentDirectory;Lcrow/agent/android/AgentRuntimeFactory;Lkotlinx/coroutines/CoroutineScope;Lkotlin/coroutines/CoroutineContext;Lcrow/agent/AgentClock;Lcrow/agent/android/AgentForegroundConfig;Lcrow/agent/ScopeStore;Lkotlin/jvm/functions/Function0;Lcrow/agent/ApprovalProofVerifier;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public fun <init> (Lcrow/runtime/ProcessHost;Lcrow/agent/AgentDirectory;Lcrow/agent/android/AgentRuntimeFactory;Lkotlinx/coroutines/CoroutineScope;Lkotlin/coroutines/CoroutineContext;Lcrow/agent/AgentClock;Lcrow/agent/android/AgentForegroundConfig;Lcrow/agent/ScopeStore;Lkotlin/jvm/functions/Function0;Lcrow/agent/ApprovalProofVerifier;Lcrow/agent/VaultStore;)V
+	public synthetic fun <init> (Lcrow/runtime/ProcessHost;Lcrow/agent/AgentDirectory;Lcrow/agent/android/AgentRuntimeFactory;Lkotlinx/coroutines/CoroutineScope;Lkotlin/coroutines/CoroutineContext;Lcrow/agent/AgentClock;Lcrow/agent/android/AgentForegroundConfig;Lcrow/agent/ScopeStore;Lkotlin/jvm/functions/Function0;Lcrow/agent/ApprovalProofVerifier;Lcrow/agent/VaultStore;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public fun close ()V
 	public final fun enqueue (Ljava/lang/String;Lcrow/agent/InboxEvent;ZZZ)V
 	public static synthetic fun enqueue$default (Lcrow/agent/android/AgentHost;Ljava/lang/String;Lcrow/agent/InboxEvent;ZZZILjava/lang/Object;)V
@@ -319,6 +319,31 @@ public final class crow/agent/android/AndroidTimerScheduler$Companion {
 	public final fun workName (Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;
 }
 
+public final class crow/agent/android/AndroidVaultStore : crow/agent/VaultStore, java/lang/AutoCloseable {
+	public fun <init> (Landroid/content/Context;Lcrow/agent/AgentClock;)V
+	public synthetic fun <init> (Landroid/content/Context;Lcrow/agent/AgentClock;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public fun <init> (Ljava/io/File;Lcrow/store/BiometricSecretStore;Lcrow/agent/AgentClock;Z)V
+	public synthetic fun <init> (Ljava/io/File;Lcrow/store/BiometricSecretStore;Lcrow/agent/AgentClock;ZILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public fun auditEntries (I)Ljava/util/List;
+	public fun close ()V
+	public fun delete (Ljava/lang/String;)V
+	public fun descriptor (Ljava/lang/String;)Lcrow/agent/VaultItemDescriptor;
+	public final fun getDir ()Ljava/io/File;
+	public final fun keyTierOf (Ljava/lang/String;)Lcrow/store/SecretKeyTier;
+	public fun listDescriptors (Ljava/lang/String;)Ljava/util/List;
+	public final fun prepareDecryptCipher (Ljava/lang/String;)Ljavax/crypto/Cipher;
+	public final fun prepareEncryptCipher (Lcrow/store/SecretKeyTier;)Ljavax/crypto/Cipher;
+	public final fun recordAudit (Lcrow/agent/VaultAuditEntry;)V
+	public final fun revealFields (Ljava/lang/String;Ljavax/crypto/Cipher;)Lcrow/agent/android/VaultFieldReadResult;
+	public static synthetic fun revealFields$default (Lcrow/agent/android/AndroidVaultStore;Ljava/lang/String;Ljavax/crypto/Cipher;ILjava/lang/Object;)Lcrow/agent/android/VaultFieldReadResult;
+	public fun revokeAgentEverywhere (Ljava/lang/String;)V
+	public final fun revokeAgentFromItem (Ljava/lang/String;Ljava/lang/String;)Z
+	public final fun saveItem (Ljava/lang/String;Lcrow/agent/VaultItemKind;Ljava/lang/String;Ljava/util/Map;Ljava/lang/String;Lcrow/agent/VaultBinding;Lcrow/agent/VaultItemPolicy;Lcrow/store/SecretKeyTier;Ljavax/crypto/Cipher;)Lcrow/agent/VaultItemDescriptor;
+	public static synthetic fun saveItem$default (Lcrow/agent/android/AndroidVaultStore;Ljava/lang/String;Lcrow/agent/VaultItemKind;Ljava/lang/String;Ljava/util/Map;Ljava/lang/String;Lcrow/agent/VaultBinding;Lcrow/agent/VaultItemPolicy;Lcrow/store/SecretKeyTier;Ljavax/crypto/Cipher;ILjava/lang/Object;)Lcrow/agent/VaultItemDescriptor;
+	public fun toString ()Ljava/lang/String;
+	public fun updatePolicy (Ljava/lang/String;Lcrow/agent/VaultItemPolicy;Lcrow/agent/VaultBinding;)V
+}
+
 public final class crow/agent/android/BiometricApprovalGate : crow/agent/ApprovalProofVerifier {
 	public static final field Companion Lcrow/agent/android/BiometricApprovalGate$Companion;
 	public static final field DEFAULT_VALIDITY_MILLIS J
@@ -329,5 +354,40 @@ public final class crow/agent/android/BiometricApprovalGate : crow/agent/Approva
 }
 
 public final class crow/agent/android/BiometricApprovalGate$Companion {
+}
+
+public abstract interface class crow/agent/android/VaultFieldReadResult {
+}
+
+public final class crow/agent/android/VaultFieldReadResult$AuthRequired : crow/agent/android/VaultFieldReadResult {
+	public static final field INSTANCE Lcrow/agent/android/VaultFieldReadResult$AuthRequired;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class crow/agent/android/VaultFieldReadResult$KeyInvalidated : crow/agent/android/VaultFieldReadResult {
+	public static final field INSTANCE Lcrow/agent/android/VaultFieldReadResult$KeyInvalidated;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class crow/agent/android/VaultFieldReadResult$Missing : crow/agent/android/VaultFieldReadResult {
+	public static final field INSTANCE Lcrow/agent/android/VaultFieldReadResult$Missing;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class crow/agent/android/VaultFieldReadResult$Value : crow/agent/android/VaultFieldReadResult {
+	public fun <init> (Ljava/util/Map;)V
+	public final fun component1 ()Ljava/util/Map;
+	public final fun copy (Ljava/util/Map;)Lcrow/agent/android/VaultFieldReadResult$Value;
+	public static synthetic fun copy$default (Lcrow/agent/android/VaultFieldReadResult$Value;Ljava/util/Map;ILjava/lang/Object;)Lcrow/agent/android/VaultFieldReadResult$Value;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getFields ()Ljava/util/Map;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
 }
 

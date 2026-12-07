@@ -339,7 +339,8 @@ class RavenR7a2Test {
                         graph.scopes.agentScopes(primary.id),
                         "Reset all specialists must never reset the primary raven",
                     )
-                    assertNotNull(onScreen(app, "Reset 1 specialist to Ask"))
+                    // The label follows the reset's write, which lands after the scopes do.
+                    awaitUiCondition(app) { onScreen(app, "Reset 1 specialist to Ask") != null }
                 }
         } finally {
             graph.close()
@@ -921,9 +922,8 @@ class RavenR7a2Test {
                     assertNotNull(onScreen(app, "All"))
                     assertNotNull(onScreen(app, "Actions"))
                     assertNotNull(onScreen(app, "Approvals"))
-                    // Vault arrives in R7e; Receipts pill landed in R7f.
-                    assertNull(onScreen(app, "Vault"), "Vault pill must not appear before R7e")
-                    assertNotNull(onScreen(app, "Receipts"), "Receipts pill must appear in R7f Activity log")
+                    assertNotNull(onScreen(app, "Vault"))
+                    assertNotNull(onScreen(app, "Receipts"))
 
                     assertNotNull(onScreen(app, "Asked to run sh"))
                     assertNotNull(onScreen(app, "You allowed Timers for this task"))

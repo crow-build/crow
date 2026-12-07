@@ -73,6 +73,26 @@ public final class crow/store/ArchivedLog {
 	public fun toString ()Ljava/lang/String;
 }
 
+public abstract interface class crow/store/BiometricSecretStore {
+	public abstract fun get (Ljava/lang/String;Ljavax/crypto/Cipher;)Lcrow/store/SecretReadResult;
+	public static synthetic fun get$default (Lcrow/store/BiometricSecretStore;Ljava/lang/String;Ljavax/crypto/Cipher;ILjava/lang/Object;)Lcrow/store/SecretReadResult;
+	public abstract fun prepareDecryptCipher (Ljava/lang/String;)Ljavax/crypto/Cipher;
+	public abstract fun prepareEncryptCipher (Lcrow/store/SecretKeyTier;)Ljavax/crypto/Cipher;
+	public abstract fun put (Ljava/lang/String;[BLcrow/store/SecretKeyTier;Ljavax/crypto/Cipher;)V
+	public static synthetic fun put$default (Lcrow/store/BiometricSecretStore;Ljava/lang/String;[BLcrow/store/SecretKeyTier;Ljavax/crypto/Cipher;ILjava/lang/Object;)V
+	public abstract fun remove (Ljava/lang/String;)V
+	public abstract fun tierOf (Ljava/lang/String;)Lcrow/store/SecretKeyTier;
+}
+
+public final class crow/store/BiometricSecretStore$DefaultImpls {
+	public static synthetic fun get$default (Lcrow/store/BiometricSecretStore;Ljava/lang/String;Ljavax/crypto/Cipher;ILjava/lang/Object;)Lcrow/store/SecretReadResult;
+	public static synthetic fun put$default (Lcrow/store/BiometricSecretStore;Ljava/lang/String;[BLcrow/store/SecretKeyTier;Ljavax/crypto/Cipher;ILjava/lang/Object;)V
+}
+
+public final class crow/store/BiometricSecretStoreKt {
+	public static final fun openBiometricSecretStore (Landroid/content/Context;)Lcrow/store/BiometricSecretStore;
+}
+
 public final class crow/store/DecodedLogEntry {
 	public fun <init> (JJLjava/lang/Object;)V
 	public final fun component1 ()J
@@ -134,6 +154,19 @@ public final class crow/store/InMemoryAppendOnlyLog : crow/store/AppendOnlyLog {
 	public fun readFrom (JI)Ljava/util/List;
 	public fun restore (Ljava/util/List;J)V
 	public fun truncateBefore (J)V
+}
+
+public final class crow/store/InMemoryBiometricSecretStore : crow/store/BiometricSecretStore {
+	public fun <init> ()V
+	public fun get (Ljava/lang/String;Ljavax/crypto/Cipher;)Lcrow/store/SecretReadResult;
+	public final fun invalidateTier (Lcrow/store/SecretKeyTier;)V
+	public fun prepareDecryptCipher (Ljava/lang/String;)Ljavax/crypto/Cipher;
+	public fun prepareEncryptCipher (Lcrow/store/SecretKeyTier;)Ljavax/crypto/Cipher;
+	public fun put (Ljava/lang/String;[BLcrow/store/SecretKeyTier;Ljavax/crypto/Cipher;)V
+	public fun remove (Ljava/lang/String;)V
+	public final fun setDeviceCredentialUnlocked (Z)V
+	public fun tierOf (Ljava/lang/String;)Lcrow/store/SecretKeyTier;
+	public fun toString ()Ljava/lang/String;
 }
 
 public final class crow/store/InMemorySecretStore : crow/store/SecretStore {
@@ -210,6 +243,50 @@ public final class crow/store/ReactiveStore : java/lang/AutoCloseable {
 	public final fun set (Lcrow/store/StoreKey;Ljava/lang/Object;)V
 	public final fun state (Lcrow/store/StoreKey;)Lcrow/signals/Signal;
 	public final fun transaction (Lkotlin/jvm/functions/Function0;)V
+}
+
+public final class crow/store/SecretKeyTier : java/lang/Enum {
+	public static final field Biometric Lcrow/store/SecretKeyTier;
+	public static final field DeviceCredential Lcrow/store/SecretKeyTier;
+	public static final field Standard Lcrow/store/SecretKeyTier;
+	public static fun getEntries ()Lkotlin/enums/EnumEntries;
+	public static fun valueOf (Ljava/lang/String;)Lcrow/store/SecretKeyTier;
+	public static fun values ()[Lcrow/store/SecretKeyTier;
+}
+
+public abstract interface class crow/store/SecretReadResult {
+}
+
+public final class crow/store/SecretReadResult$AuthRequired : crow/store/SecretReadResult {
+	public static final field INSTANCE Lcrow/store/SecretReadResult$AuthRequired;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class crow/store/SecretReadResult$KeyInvalidated : crow/store/SecretReadResult {
+	public static final field INSTANCE Lcrow/store/SecretReadResult$KeyInvalidated;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class crow/store/SecretReadResult$Missing : crow/store/SecretReadResult {
+	public static final field INSTANCE Lcrow/store/SecretReadResult$Missing;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class crow/store/SecretReadResult$Value : crow/store/SecretReadResult {
+	public fun <init> ([B)V
+	public final fun component1 ()[B
+	public final fun copy ([B)Lcrow/store/SecretReadResult$Value;
+	public static synthetic fun copy$default (Lcrow/store/SecretReadResult$Value;[BILjava/lang/Object;)Lcrow/store/SecretReadResult$Value;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getPlaintext ()[B
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
 }
 
 public abstract interface class crow/store/SecretStore {

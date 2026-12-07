@@ -193,6 +193,16 @@ public interface AgentTool<A> {
     public fun callCapabilities(args: A): Set<Capability> = requiredCapabilities
 
     /**
+     * Whether this tool may accept `{{vault:...}}` placeholders (`RAVEN-R7.md` §§6, 9).
+     *
+     * Defaults to [VaultConsumerMode.Forbidden], causing [AgentRunner] to reject any invocation
+     * referencing a `{{vault:...}}` placeholder with an immediate trusted error before approval or
+     * execution.
+     */
+    public val vaultConsumer: VaultConsumerMode
+        get() = VaultConsumerMode.Forbidden
+
+    /**
      * Crash-recovery policy when a process dies after this tool started executing (`RAVEN-R6.md`
      * §2). Defaults to [ToolReplayPolicy.AtLeastOnce] for [ToolRisk.ReadOnly] tools and
      * [ToolReplayPolicy.AtMostOnce] for [ToolRisk.SideEffect] and [ToolRisk.Destructive] tools.
