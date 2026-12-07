@@ -102,10 +102,15 @@ read_store_messages_json() {
 import json, sys, zlib
 
 def unpack_fields(raw):
+    # StoreCodecs.packFields: "<count>|" then "<len>:<text>" per field.
     out = []
-    pos = 0
+    bar = raw.find("|")
+    if bar <= 0:
+        return out
+    count = int(raw[:bar])
+    pos = bar + 1
     n = len(raw)
-    while pos < n:
+    while pos < n and len(out) < count:
         colon = raw.find(":", pos)
         if colon <= pos:
             break
@@ -198,7 +203,7 @@ for k, v in store.items():
         "role": f[2],
         "text": f[3],
         "status": f[5],
-        "runId": f[14] if len(f) > 14 and f[14] else None,
+        "runId": f[15] if len(f) > 15 and f[15] else None,  # MessageCodec field 15
     })
 print(json.dumps(messages))
 PY
@@ -271,7 +276,7 @@ FAILURES=0
 # ------------------------------------------------------------------------------
 echo "=== Case 1: kill -9 resume ==="
 adb_s shell am start -W -n "$ACTIVITY" \
-  -d "raven-debug://run?backend=fake&prompt=trigger:twostep+5000" >/dev/null
+  -d "'raven-debug://run?backend=fake&prompt=trigger:twostep+5000'" >/dev/null
 
 if ! wait_for_wal_condition "step1_call ToolResult in run_1" 30 \
   "any(e.get('type')=='tool_result' and e.get('runId')=='run_1' and e.get('callId')=='step1_call' for e in events)"; then
@@ -345,7 +350,7 @@ fi
 # ------------------------------------------------------------------------------
 echo "=== Case 2: am force-stop stays Stopped ==="
 adb_s shell am start -W -n "$ACTIVITY" \
-  -d "raven-debug://run?backend=fake&prompt=trigger:twostep+5000" >/dev/null
+  -d "'raven-debug://run?backend=fake&prompt=trigger:twostep+5000'" >/dev/null
 
 if ! wait_for_wal_condition "step1_call ToolResult in run_2" 30 \
   "any(e.get('type')=='tool_result' and e.get('runId')=='run_2' and e.get('callId')=='step1_call' for e in events)"; then

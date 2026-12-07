@@ -24,6 +24,7 @@ import crow.raven.models.OpenRouterModelSource
 import crow.raven.notify.RavenNotifications
 import crow.raven.ravens.RavenReplies
 import crow.raven.ravens.Ravens
+import crow.raven.timers.RavenTimers
 import crow.runtime.CrowApplication
 import crow.runtime.ProcessHost
 import crow.signals.effect
@@ -48,6 +49,7 @@ public interface RavenGraph {
     public val ravens: Ravens
     public val ravenReplies: RavenReplies
     public val notifications: RavenNotifications
+    public val timers: RavenTimers
 }
 
 /**
@@ -59,10 +61,11 @@ public interface RavenGraph {
 @CrowApplication
 public fun createRavenGraph(process: ProcessHost): RavenGraph {
     val graph = createGraph<RavenGraph>(process)
-    // Eagerly initialize RavenReplies + AgentHost and RavenNotifications so Work / notification
-    // action handlers register and recoverOpenRuns() runs on cold starts even when no Activity is
-    // created (RAVEN-R6.md §§1, 5).
+    // Eagerly initialize RavenReplies + AgentHost, RavenTimers and RavenNotifications so Work,
+    // alarm and notification action handlers register, and recoverOpenRuns() / rearmAll() run, on
+    // cold background starts (RAVEN-R6.md §§1, 4, 5).
     graph.ravenReplies
+    graph.timers
     graph.notifications
     runWithOwner(process.owner) {
         effect({ process.isForeground.value }) { foreground, previous ->
@@ -144,6 +147,19 @@ public fun ravenReplies(
         keys = keys,
         backends = backends,
         images = images,
+    )
+
+/** Process-scoped timer scheduler sharing [RavenReplies]'s `AgentHost` and `FileTimerStore`. */
+@Provides(App::class)
+public fun ravenTimers(
+    process: ProcessHost,
+    ravenReplies: RavenReplies,
+): RavenTimers =
+    RavenTimers(
+        process = process,
+        store = ravenReplies.timerStore,
+        host = ravenReplies.host,
+        scope = process.owner.coroutineScope,
     )
 
 /** A raven's conversation replies through [RavenReplies]; a chat from before ravens, [TurnRunner]. */

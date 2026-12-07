@@ -10,6 +10,7 @@ import crow.agent.AgentProfile
 import crow.agent.AgentRunStatus
 import crow.agent.FakeModelProvider
 import crow.agent.FileAgentEventLog
+import crow.agent.InboxEvent
 import crow.agent.ModelProvider
 import crow.agent.ModelRequest
 import crow.agent.ModelResponse
@@ -120,6 +121,12 @@ class RavenR6b2Test {
             Thread.sleep(2)
         }
     }
+
+    private fun readEvents(ravens: Ravens, ravenId: String): List<AgentEvent> =
+        FileAgentEventLog(File(ravens.directory.home(ravenId).root, "events.wal"), fsync = false).use {
+            log ->
+            log.readFrom(0L).map { it.event }
+        }
 
     private fun seedOpenTwoStepRun(
         ravens: Ravens,
@@ -345,6 +352,63 @@ class RavenR6b2Test {
             assertEquals("run_1", reply.runId.peek())
             assertEquals("Step 1 noted.\n\nRecovered cleanly.", reply.text.peek())
             assertEquals(listOf(ReplyStep("Save memory/s1.md", StepState.Done, "c1")), reply.steps.peek())
+        } finally {
+            chat.close()
+        }
+    }
+
+    @Test
+    fun aResumedRunThatTakesInATimerIsNotTaggedAsTimerWoken() {
+        val root = tempDir("r6c-resume-timer")
+        val ravens = Ravens(AgentDirectory(root))
+        val primary = ravens.createPrimary(AgentIdentity("Huginn", "🐦‍⬛", 0xFF4F46E5.toInt()), "Ada")
+        val convId = Ravens.conversationId(primary.id)
+        seedOpenTwoStepRun(ravens, primary.id, runId = "run_1", lastEventMs = 10_000L)
+
+        val process = TestProcessHost()
+        process.put(
+            LastExitProcessKey,
+            FakeProcessExit(ProcessExit(ProcessExitReason.Crash, timestampMillis = 11_000L)),
+        )
+        val provider = FakeModelProvider(listOf(ModelResponse("Recovered cleanly.")))
+        val chat =
+            TestChat(
+                ravens = ravens,
+                provider = provider,
+                io = Dispatchers.IO,
+                process = process,
+                recoverOnStart = false,
+            )
+        try {
+            val replies = checkNotNull(chat.ravenReplies)
+            // A timer waits in the inbox; the resumed run (led by the person's message before the
+            // kill) takes it in at its next safe point.
+            replies.host.enqueue(
+                agentId = primary.id,
+                event =
+                    InboxEvent.TimerFired(
+                        timerId = "tmr_1",
+                        label = "Chime",
+                        payload = "Ping",
+                        createdAtMillis = 10_500L,
+                    ),
+                wake = false,
+            )
+            chat.state.open(convId)
+            replies.host.recoverOpenRuns()
+            awaitCondition {
+                chat.repository.loadMessages(convId).lastOrNull()?.let {
+                    it.role == MessageRole.Assistant && it.status == MessageStatus.Complete
+                } == true
+            }
+            val events = readEvents(ravens, primary.id)
+            assertTrue(
+                events.any { it is AgentEvent.SystemNote && it.text.startsWith("[Timer: Chime]") },
+                "the resumed run took the timer in",
+            )
+            val reply = chat.state.messages.peek().last()
+            assertEquals("run_1", reply.runId.peek())
+            assertNull(reply.timerLabel.peek(), "the person's message led this run, not the timer")
         } finally {
             chat.close()
         }

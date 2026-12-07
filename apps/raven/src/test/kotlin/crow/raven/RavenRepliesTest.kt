@@ -727,6 +727,11 @@ class RavenRepliesTest {
             s.reply().steps.peek(),
         )
         assertEquals("Ada likes tea", File(s.home.workspace, "memory/notes.md").readText())
+        s.send("trigger:timer 5 Stretch")
+        assertEquals("Done.", s.reply().text.peek())
+        val timer = checkNotNull(s.chat.ravenReplies).timerStore.list(s.id).single()
+        assertEquals("Stretch", timer.label)
+        assertEquals(crow.agent.TimerStatus.Active, timer.status)
     }
 
     // --- deleting ---------------------------------------------------------------------------------
@@ -909,5 +914,228 @@ class RavenRepliesTest {
         s.idle()
         s.send("Hello")
         assertEquals(MessageStatus.Error, s.reply().status.peek())
+    }
+
+    // --- sh and timer tools -----------------------------------------------------------------------
+
+    @Test
+    fun aRavensToolListIncludesShAndTimerToolsWithoutReorderingExistingTools() {
+        val s = setup(listOf(ModelResponse(text = "Ready.")), withImages = true)
+        s.send("Hi")
+        val toolNames = s.requests().single().tools.map { it.name }
+        assertEquals(
+            listOf(
+                "read",
+                "write",
+                "edit",
+                "glob",
+                "grep",
+                "sh",
+                "generate_image",
+                "set_timer",
+                "list_timers",
+                "cancel_timer",
+            ),
+            toolNames,
+        )
+    }
+
+    @Test
+    fun aScriptedShCallAsksForApprovalThenRunsInTheRavensWorkspace() {
+        val s =
+            setup(
+                listOf(
+                    call("c1", "sh", """{"command":"echo hi > notes.txt && cat notes.txt"}"""),
+                    ModelResponse(text = "Ran it."),
+                )
+            )
+        s.send("Write and print a note")
+        val approval = assertNotNull(s.reply().approval.peek(), "sh is destructive and must ask")
+        assertEquals("Run command?", approval.title)
+        assertEquals("echo hi > notes.txt && cat notes.txt", approval.summary)
+        assertFalse(approval.untrusted)
+        assertFalse(File(s.home.workspace, "notes.txt").exists(), "sh must not run before approval")
+
+        s.chat.state.answer(true)
+        s.settle()
+        assertNull(s.reply().approval.peek())
+        assertEquals("Ran it.", s.reply().text.peek())
+        assertEquals("hi\n", File(s.home.workspace, "notes.txt").readText())
+        assertTrue("hi" in s.requestText(), "sh output should reach the model")
+        assertTrue("[exit 0]" in s.requestText(), "sh exit code should reach the model")
+        assertEquals(
+            listOf(ReplyStep("Run echo hi > notes.txt && cat notes.txt", StepState.Done, "c1")),
+            s.reply().steps.peek(),
+        )
+    }
+
+    @Test
+    fun aScriptedSetTimerCallLandsInTheTimerStoreAndShowsAStep() {
+        val s =
+            setup(
+                listOf(
+                    call(
+                        "c1",
+                        "set_timer",
+                        """{"label":"Tea break","prompt":"Remind me to stretch","in_minutes":15,"exact":true}""",
+                    ),
+                    ModelResponse(text = "Timer set."),
+                )
+            )
+        s.send("Remind me in 15 minutes")
+        assertEquals("Timer set.", s.reply().text.peek())
+        val timers = checkNotNull(s.chat.ravenReplies).timerStore.list(s.id)
+        assertEquals(1, timers.size)
+        val timer = timers.single()
+        assertEquals("Tea break", timer.label)
+        assertEquals("Remind me to stretch", timer.prompt)
+        assertTrue(timer.exact)
+        assertEquals(
+            listOf(ReplyStep("Set timer “Tea break”", StepState.Done, "c1")),
+            s.reply().steps.peek(),
+        )
+    }
+
+    @Test
+    fun messageCodecPreservesTimerLabelInField16AndDecodesOlderRowsWithoutIt() {
+        val older15Fields =
+            crow.store.StoreCodecs.packFields(
+                listOf(
+                    "m1",
+                    "raven:huginn",
+                    "Assistant",
+                    "Old reply",
+                    "",
+                    "Complete",
+                    "",
+                    "",
+                    "100",
+                    "",
+                    "",
+                    "",
+                    "",
+                    "",
+                    "1",
+                    "run_4",
+                )
+            )
+        val decodedOld = MessageCodec.decode(older15Fields)
+        assertEquals("Old reply", decodedOld.text)
+        assertEquals(true, decodedOld.freshAfter)
+        assertEquals("run_4", decodedOld.runId)
+        assertNull(decodedOld.timerLabel, "rows without field 16 must decode with null timerLabel")
+
+        val tagged =
+            ChatMessage(
+                id = "m2",
+                conversationId = "raven:huginn",
+                role = MessageRole.Assistant,
+                text = "Morning briefing ready.",
+                status = MessageStatus.Complete,
+                createdAtMs = 200L,
+                runId = "run_5",
+                timerLabel = "Morning brief",
+            )
+        val roundTrip = MessageCodec.decode(MessageCodec.encode(tagged))
+        assertEquals("run_5", roundTrip.runId)
+        assertEquals("Morning brief", roundTrip.timerLabel)
+        assertNull(MessageCodec.decode(MessageCodec.encode(tagged.copy(timerLabel = null))).timerLabel)
+    }
+
+    @Test
+    fun aTimerFiredWakeTagsTheReplyWithItsLabelAndSurvivesReopening() {
+        val s = setup(listOf(ModelResponse(text = "Time for tea.")))
+        val replies = checkNotNull(s.chat.ravenReplies)
+        replies.host.enqueue(
+            agentId = s.id,
+            event =
+                crow.agent.InboxEvent.TimerFired(
+                    timerId = "tmr_1",
+                    label = "Tea break",
+                    payload = "Remind Ada to stretch",
+                    createdAtMillis = 50_000L,
+                ),
+            wake = true,
+        )
+        s.awaitCondition {
+            s.chat.state.messages.peek().lastOrNull()?.let {
+                it.role == MessageRole.Assistant && it.status.peek() == MessageStatus.Complete
+            } == true
+        }
+        assertEquals("Time for tea.", s.reply().text.peek())
+        assertEquals("Tea break", s.reply().timerLabel.peek())
+
+        // Persisted in field 16 and survives reopening the conversation.
+        val stored = s.chat.repository.loadMessages(s.conversationId).last()
+        assertEquals("Tea break", stored.timerLabel)
+        s.chat.state.open(s.conversationId)
+        assertEquals("Tea break", s.reply().timerLabel.peek())
+        assertEquals("Time for tea.", s.reply().text.peek())
+    }
+
+    @Test
+    fun aMidRunTimerFiredDuringAUserRunDoesNotTagTheUserReplyAsTimerWoken() {
+        val gate = Gate()
+        val s =
+            setup(
+                handler = { _, idx ->
+                    if (idx == 0) {
+                        gate.hold()
+                    } else {
+                        ModelResponse(text = "Handled both.")
+                    }
+                },
+                io = kotlinx.coroutines.Dispatchers.IO,
+            )
+        s.chat.send("Check my notes")
+        s.awaitCondition { gate.entered.isCompleted }
+        checkNotNull(s.chat.ravenReplies).host.enqueue(
+            agentId = s.id,
+            event =
+                crow.agent.InboxEvent.TimerFired(
+                    timerId = "tmr_2",
+                    label = "Mid-run chime",
+                    payload = "Check inbox",
+                    createdAtMillis = 60_000L,
+                ),
+            wake = false,
+        )
+        gate.release.complete(Unit)
+        s.settle()
+        assertNull(
+            s.reply().timerLabel.peek(),
+            "only a run whose first inbox event is TimerFired should get the timer pill",
+        )
+    }
+
+    @Test
+    fun aTimerThatJoinsThePersonsMessageInOneRunDoesNotTagTheReply() {
+        val s = setup(handler = { _, _ -> ModelResponse(text = "Both, then.") })
+        val host = checkNotNull(s.chat.ravenReplies).host
+        // Both wait in the inbox, the person's message first, so one run takes them together.
+        host.enqueue(
+            agentId = s.id,
+            event =
+                crow.agent.InboxEvent.UserMessage(
+                    id = "u_1",
+                    text = "What's on today?",
+                    createdAtMillis = 60_000L,
+                ),
+            wake = false,
+        )
+        host.enqueue(
+            agentId = s.id,
+            event =
+                crow.agent.InboxEvent.TimerFired(
+                    timerId = "tmr_3",
+                    label = "Morning brief",
+                    payload = "Summarize the day",
+                    createdAtMillis = 60_001L,
+                ),
+        )
+        s.settle()
+        val reply = s.reply()
+        assertEquals("Both, then.", reply.text.peek())
+        assertNull(reply.timerLabel.peek(), "the person's message led this run, not the timer")
     }
 }
