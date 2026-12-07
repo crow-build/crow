@@ -45,13 +45,13 @@ public enum class Capability {
     /** Reserved for R9 in-app browser automation. */
     Browser,
 
-    /** Reserved for R8 device location permission. */
+    /** Reading foreground device location (`DeviceDataTools` `get_location`). */
     Location,
 
-    /** Reserved for R8 contacts permission. */
+    /** Searching device contacts (`DeviceDataTools` `search_contacts`). */
     Contacts,
 
-    /** Reserved for R8 calendar permission. */
+    /** Listing calendar events (`DeviceDataTools` `list_calendar_events`). */
     Calendar,
 
     /** Reserved for R8 camera permission. */
