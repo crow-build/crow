@@ -6,13 +6,34 @@ public final class crow/agent/android/AgentDeferReason : java/lang/Enum {
 	public static fun values ()[Lcrow/agent/android/AgentDeferReason;
 }
 
+public final class crow/agent/android/AgentForegroundConfig {
+	public fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Lcrow/system/ForegroundType;Lkotlin/jvm/functions/Function1;)V
+	public synthetic fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Lcrow/system/ForegroundType;Lkotlin/jvm/functions/Function1;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun component2 ()Ljava/lang/String;
+	public final fun component3 ()Ljava/lang/String;
+	public final fun component4 ()Lcrow/system/ForegroundType;
+	public final fun component5 ()Lkotlin/jvm/functions/Function1;
+	public final fun copy (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Lcrow/system/ForegroundType;Lkotlin/jvm/functions/Function1;)Lcrow/agent/android/AgentForegroundConfig;
+	public static synthetic fun copy$default (Lcrow/agent/android/AgentForegroundConfig;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Lcrow/system/ForegroundType;Lkotlin/jvm/functions/Function1;ILjava/lang/Object;)Lcrow/agent/android/AgentForegroundConfig;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getChannelId ()Ljava/lang/String;
+	public final fun getFormatText ()Lkotlin/jvm/functions/Function1;
+	public final fun getNotificationId ()Ljava/lang/String;
+	public final fun getTitle ()Ljava/lang/String;
+	public final fun getType ()Lcrow/system/ForegroundType;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
 public final class crow/agent/android/AgentHost : java/lang/AutoCloseable {
 	public static final field Companion Lcrow/agent/android/AgentHost$Companion;
+	public static final field EXPEDITED_WORK_HANDLER Ljava/lang/String;
 	public static final field RECOVER_WORK_HANDLER Ljava/lang/String;
 	public static final field RECOVER_WORK_NAME Ljava/lang/String;
 	public static final field WAKE_WORK_HANDLER Ljava/lang/String;
-	public fun <init> (Lcrow/runtime/ProcessHost;Lcrow/agent/AgentDirectory;Lcrow/agent/android/AgentRuntimeFactory;Lkotlinx/coroutines/CoroutineScope;Lkotlin/coroutines/CoroutineContext;Lcrow/agent/AgentClock;)V
-	public synthetic fun <init> (Lcrow/runtime/ProcessHost;Lcrow/agent/AgentDirectory;Lcrow/agent/android/AgentRuntimeFactory;Lkotlinx/coroutines/CoroutineScope;Lkotlin/coroutines/CoroutineContext;Lcrow/agent/AgentClock;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public fun <init> (Lcrow/runtime/ProcessHost;Lcrow/agent/AgentDirectory;Lcrow/agent/android/AgentRuntimeFactory;Lkotlinx/coroutines/CoroutineScope;Lkotlin/coroutines/CoroutineContext;Lcrow/agent/AgentClock;Lcrow/agent/android/AgentForegroundConfig;)V
+	public synthetic fun <init> (Lcrow/runtime/ProcessHost;Lcrow/agent/AgentDirectory;Lcrow/agent/android/AgentRuntimeFactory;Lkotlinx/coroutines/CoroutineScope;Lkotlin/coroutines/CoroutineContext;Lcrow/agent/AgentClock;Lcrow/agent/android/AgentForegroundConfig;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public fun close ()V
 	public final fun enqueue (Ljava/lang/String;Lcrow/agent/InboxEvent;ZZZ)V
 	public static synthetic fun enqueue$default (Lcrow/agent/android/AgentHost;Ljava/lang/String;Lcrow/agent/InboxEvent;ZZZILjava/lang/Object;)V
@@ -30,6 +51,7 @@ public final class crow/agent/android/AgentHost : java/lang/AutoCloseable {
 
 public final class crow/agent/android/AgentHost$Companion {
 	public final fun deferWorkName (Ljava/lang/String;)Ljava/lang/String;
+	public final fun expeditedWorkName (Ljava/lang/String;)Ljava/lang/String;
 	public final fun getRECOVER_DELAY-UwyO8pc ()J
 	public final fun getTHERMAL_DEFER_DELAY-UwyO8pc ()J
 }

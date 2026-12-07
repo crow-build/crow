@@ -44,21 +44,21 @@ public class TurnRunner(
     private val scope: CoroutineScope,
     private val clock: () -> Long = System::currentTimeMillis,
     private val ids: () -> String = { java.util.UUID.randomUUID().toString() },
-) : Replier, AutoCloseable {
+) : AutoCloseable {
     private val running = signal(false)
     private var job: Job? = null
     private var reply: LiveMessage? = null
     private var persist: ((LiveMessage) -> Unit)? = null
 
     /** `true` while a reply streams or its image is being made. */
-    override val isRunning: Read<Boolean>
+    public val isRunning: Read<Boolean>
         get() = running
 
     /**
      * Streams [reply] (status `Streaming`) as the answer to [history], calling [persist] with it
      * once it settles: completed, refused, failed or stopped. A running turn is stopped first.
      */
-    override fun start(
+    public fun start(
         reply: LiveMessage,
         history: List<LiveMessage>,
         persist: (LiveMessage) -> Unit,
@@ -89,7 +89,7 @@ public class TurnRunner(
     }
 
     /** Stops the running turn now: what streamed so far is kept and saved as `Stopped`. */
-    override fun stop() {
+    public fun stop() {
         val current = reply ?: return
         job?.cancel()
         if (current.status.peek() == MessageStatus.Streaming)

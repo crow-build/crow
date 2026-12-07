@@ -13,7 +13,38 @@ import crow.agent.ModelStreamEvent
 import crow.agent.PendingApproval
 import crow.agent.SecretVault
 import crow.agent.TrustedText
+import crow.system.ForegroundType
 import crow.system.ThermalStatus
+
+/**
+ * Configuration describing the single foreground-service notification maintained by [AgentHost]
+ * while one or more agents are actively running (`RAVEN-R6.md` §3).
+ *
+ * When supplied to [AgentHost], the host starts one foreground task of [type] (default
+ * [ForegroundType.SpecialUse]) with `stoppable = true` (wired to [AgentHost.stopAll]) as soon as
+ * an eligible wake begins, updates its body text via [formatText] whenever the set of running
+ * agents changes, stops it immediately as soon as no agent is running, and falls back to expedited
+ * `Work` (`WorkSchedule.Once(expedited = true)`, `Constraints(network = Network.Connected)`)
+ * whenever starting foreground work is ineligible (for example from `BOOT_COMPLETED`) or returns
+ * [crow.system.ForegroundStart.NotAllowed].
+ *
+ * @property channelId Notification channel id (must be created via `process.notifications.channel`).
+ * @property notificationId Stable notification id/tag for the foreground task (defaults to
+ *   [channelId]).
+ * @property title Notification title (for example `"Raven"`).
+ * @property type Manifest-declared foreground service type (defaults to
+ *   [ForegroundType.SpecialUse]).
+ * @property formatText Formats the live notification body text for the non-empty list of active
+ *   agent IDs. May be invoked on the caller thread of `enqueue`/`wake` or on the host's scope
+ *   thread, so implementations should use lock-free/untracked reads (such as `Signal.peek()`).
+ */
+public data class AgentForegroundConfig(
+    public val channelId: String,
+    public val notificationId: String = channelId,
+    public val title: String,
+    public val type: ForegroundType = ForegroundType.SpecialUse,
+    public val formatText: (runningAgentIds: List<String>) -> String,
+)
 
 /**
  * Runtime configuration produced by [AgentRuntimeFactory] for one agent wake-up (`RAVEN-R6.md`

@@ -26,7 +26,12 @@ import crow.signals.externalSignal
 import crow.signals.onCleanup
 import crow.signals.runWithOwner
 import crow.system.Constraints
+import crow.system.ForegroundHandle
+import crow.system.ForegroundScope
+import crow.system.ForegroundStart
+import crow.system.ForegroundState
 import crow.system.Network
+import crow.system.Notification
 import crow.system.ProcessExit
 import crow.system.ProcessExitReason
 import crow.system.ThermalStatus
@@ -34,9 +39,11 @@ import crow.system.Work
 import crow.system.WorkResult
 import crow.system.WorkSchedule
 import crow.system.WorkStatus
+import crow.system.foreground
 import crow.system.lastExit
 import crow.system.power
 import crow.system.work
+import java.util.concurrent.atomic.AtomicLong
 import kotlin.coroutines.ContinuationInterceptor
 import kotlin.coroutines.CoroutineContext
 import kotlin.coroutines.EmptyCoroutineContext
@@ -44,6 +51,7 @@ import kotlin.time.Duration
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.DelicateCoroutinesApi
@@ -91,6 +99,9 @@ import kotlinx.coroutines.withContext
  * @param io Background [CoroutineContext] (default [Dispatchers.IO]) where all WAL/inbox disk I/O,
  *   model calls, and tool executions run.
  * @param clock Deterministic [AgentClock] used for durable event timestamps.
+ * @param foreground Optional [AgentForegroundConfig] enabling automatic single-task foreground
+ *   service management (`RAVEN-R6.md` §3) with expedited `Work` fallback on
+ *   [ForegroundStart.NotAllowed]. When `null`, the host does not start a foreground service.
  */
 @OptIn(DelicateCoroutinesApi::class)
 public class AgentHost(
@@ -100,7 +111,23 @@ public class AgentHost(
     private val scope: CoroutineScope,
     private val io: CoroutineContext = Dispatchers.IO,
     private val clock: AgentClock = SystemAgentClock,
+    private val foreground: AgentForegroundConfig? = null,
 ) : AutoCloseable {
+
+    private class ForegroundSession(
+        val release: CompletableDeferred<Unit>,
+    ) {
+        @Volatile var handle: ForegroundHandle? = null
+        @Volatile var scope: ForegroundScope? = null
+        @Volatile var stateDisposable: Disposable? = null
+        @Volatile var stoppedByHost: Boolean = false
+    }
+
+    private sealed interface WakeExecutionMode {
+        class RunNow(val wakeToken: Long?) : WakeExecutionMode
+
+        data object FallbackExpedited : WakeExecutionMode
+    }
 
     private val stateLock: Any = Any()
     private val slots = HashMap<String, AgentSlot>()
@@ -110,6 +137,23 @@ public class AgentHost(
 
     /** Agents currently executing an active run; guarded by [stateLock]. */
     private val runningAgents = LinkedHashSet<String>()
+
+    /**
+     * In-flight wake tokens that started or joined a foreground session and have not yet reached
+     * `RunStarted` or exited; guarded by [stateLock].
+     */
+    private val pendingForegroundWakes = LinkedHashMap<Long, String>()
+
+    /**
+     * Agents deferred to expedited `Work` because foreground service start was ineligible or
+     * [ForegroundStart.NotAllowed]; maps `agentId` to `interactive`. Guarded by [stateLock].
+     */
+    private val waitingForExpedited = LinkedHashMap<String, Boolean>()
+
+    /** Active foreground task hosting all currently running agents, if any; guarded by [stateLock]. */
+    private var foregroundSession: ForegroundSession? = null
+
+    private val nextWakeToken = AtomicLong(1L)
 
     /** Agents whose background runs are paused at [ThermalStatus.Critical]+; guarded by [stateLock]. */
     private val pausedForThermal = LinkedHashSet<String>()
@@ -148,9 +192,23 @@ public class AgentHost(
             null
         }
 
+    private val foregroundDisposable: Disposable? =
+        if (foreground != null && !process.owner.isDisposed) {
+            runWithOwner(process.owner) {
+                effect({ process.isForeground.value }) { isFg, prev ->
+                    if (prev != null && isFg != prev) {
+                        updates.trySend(HostUpdate.AppForegroundChanged(isFg))
+                    }
+                }
+            }
+        } else {
+            null
+        }
+
     init {
         process.work.register(RECOVER_WORK_HANDLER) { handleRecoverWork() }
         process.work.register(WAKE_WORK_HANDLER) { agentId -> handleDeferredWakeWork(agentId) }
+        process.work.register(EXPEDITED_WORK_HANDLER) { agentId -> handleExpeditedWork(agentId) }
     }
 
     /**
@@ -186,7 +244,9 @@ public class AgentHost(
      * @param event Durable [InboxEvent] to append to the agent's inbox.
      * @param wake Whether to wake the agent after persisting [event].
      * @param canStartForeground Whether the caller holds an OS foreground-service start exemption
-     *   (reserved for foreground-service promotion; ignored until then).
+     *   (such as an active UI, notification action, or live exact alarm). When `false` and the
+     *   process is in the background, foreground-service start is skipped and the host falls back
+     *   to expedited `Work` (`RAVEN-R6.md` §3).
      * @param interactive Whether this wake is user-initiated and therefore exempt from thermal
      *   background deferral/pausing.
      * @throws IllegalStateException if this host is closed or [agentId]'s slot is currently closing
@@ -219,6 +279,7 @@ public class AgentHost(
                 slot = slot,
                 interactive = interactive,
                 waitForInbox = inboxJob,
+                canStartForeground = canStartForeground,
             )
         }
     }
@@ -234,7 +295,9 @@ public class AgentHost(
      *
      * @param agentId Target agent identifier.
      * @param canStartForeground Whether the caller holds an OS foreground-service start exemption
-     *   (reserved for foreground-service promotion; ignored until then).
+     *   (such as an active UI, notification action, or live exact alarm). When `false` and the
+     *   process is in the background, foreground-service start is skipped and the host falls back
+     *   to expedited `Work` (`RAVEN-R6.md` §3).
      * @param interactive Whether this wake is user-initiated and exempt from thermal deferral.
      * @throws IllegalStateException if this host is closed or [agentId]'s slot is currently closing
      *   via [forget].
@@ -250,6 +313,7 @@ public class AgentHost(
             slot = slot,
             interactive = interactive,
             waitForInbox = lastInbox,
+            canStartForeground = canStartForeground,
         )
     }
 
@@ -264,6 +328,7 @@ public class AgentHost(
     public fun stop(agentId: String) {
         if (closed) return
         clearThermalWait(agentId)
+        clearExpeditedWait(agentId)
         val slot = getOrCreateSlotIfOpen(agentId) ?: return
         stopSlot(slot)
     }
@@ -271,12 +336,18 @@ public class AgentHost(
     /** Stops every active or paused agent known to this host with zero caller-thread disk I/O. */
     public fun stopAll() {
         if (closed) return
-        val activeSlots =
-            synchronized(stateLock) {
-                pausedForThermal.clear()
-                thermalPausedOpenRuns.clear()
-                slots.values.filter { !it.closing && !it.closed }
-            }
+        val activeSlots: List<AgentSlot>
+        val expeditedToCancel: List<String>
+        synchronized(stateLock) {
+            pausedForThermal.clear()
+            thermalPausedOpenRuns.clear()
+            expeditedToCancel = waitingForExpedited.keys.toList()
+            waitingForExpedited.clear()
+            activeSlots = slots.values.filter { !it.closing && !it.closed }
+        }
+        for (agentId in expeditedToCancel) {
+            updates.trySend(HostUpdate.CancelExpeditedWork(agentId))
+        }
         for (slot in activeSlots) {
             updates.trySend(HostUpdate.CancelThermalDefer(slot.agentId))
             stopSlot(slot)
@@ -330,6 +401,7 @@ public class AgentHost(
      */
     public fun forget(agentId: String, then: () -> Unit = {}) {
         clearThermalWait(agentId)
+        clearExpeditedWait(agentId)
         val slot = synchronized(stateLock) { slots[agentId] }
         if (slot == null) {
             updates.trySend(HostUpdate.ClearState(agentId))
@@ -402,6 +474,10 @@ public class AgentHost(
      *   resumes it.
      */
     public fun recoverOpenRuns() {
+        recoverOpenRunsInternal(fromWorkHandler = false)
+    }
+
+    private fun recoverOpenRunsInternal(fromWorkHandler: Boolean) {
         if (closed) return
         // Read before any resumed run reschedules raven:recover.
         val recoverWorkStatus = process.work.status(RECOVER_WORK_NAME).peek()
@@ -419,7 +495,7 @@ public class AgentHost(
                 }
             for (profile in profiles) {
                 if (closed) return@launch
-                recoverAgent(profile.id, exitAtRecovery, recoverWorkStatus)
+                recoverAgent(profile.id, exitAtRecovery, recoverWorkStatus, fromWorkHandler)
             }
         }
     }
@@ -434,15 +510,27 @@ public class AgentHost(
      */
     override fun close() {
         val slotsToClose: List<AgentSlot>
+        val fgToStop: ForegroundSession?
         synchronized(stateLock) {
             if (closed) return
             closed = true
             pausedForThermal.clear()
             thermalPausedOpenRuns.clear()
+            pendingForegroundWakes.clear()
+            waitingForExpedited.clear()
+            fgToStop = foregroundSession.also { foregroundSession = null }
             slotsToClose = slots.values.toList()
             slots.clear()
         }
         thermalDisposable?.dispose()
+        foregroundDisposable?.dispose()
+        if (fgToStop != null) {
+            fgToStop.stoppedByHost = true
+            fgToStop.stateDisposable?.dispose()
+            fgToStop.stateDisposable = null
+            fgToStop.release.complete(Unit)
+            fgToStop.handle?.cancel()
+        }
         for (slot in slotsToClose) {
             synchronized(slot.queueLock) {
                 if (slot.closingJob != null) continue
@@ -478,19 +566,21 @@ public class AgentHost(
         slot: AgentSlot,
         interactive: Boolean,
         waitForInbox: Job?,
-    ) {
+        canStartForeground: Boolean = false,
+        allowExpeditedFallback: Boolean = true,
+    ): Job? {
         val agentId = slot.agentId
         if (!interactive) {
             val thermal = process.power.thermalStatus.peek()
             when {
                 thermal == ThermalStatus.Severe -> {
                     updates.trySend(HostUpdate.DeferThermalSevere(agentId))
-                    return
+                    return null
                 }
                 thermal.isCriticalOrHigher() -> {
                     synchronized(stateLock) { pausedForThermal += agentId }
                     updates.trySend(HostUpdate.PausedThermalCritical(agentId))
-                    return
+                    return null
                 }
             }
         } else {
@@ -504,7 +594,26 @@ public class AgentHost(
             }
         }
 
-        synchronized(slot.queueLock) {
+        val wakeToken: Long? =
+            if (foreground != null && allowExpeditedFallback) {
+                when (val mode = ensureForegroundForWake(agentId, canStartForeground)) {
+                    is WakeExecutionMode.RunNow -> mode.wakeToken
+                    WakeExecutionMode.FallbackExpedited -> {
+                        synchronized(stateLock) {
+                            waitingForExpedited[agentId] =
+                                (waitingForExpedited[agentId] == true) || interactive
+                        }
+                        enqueueExpeditedWork(agentId)
+                        return null
+                    }
+                }
+            } else {
+                null
+            }
+
+        synchronized(stateLock) { waitingForExpedited.remove(agentId) }
+
+        return synchronized(slot.queueLock) {
             check(!closed && !slot.closing && !slot.closed) {
                 "Agent slot '$agentId' is closed"
             }
@@ -521,22 +630,26 @@ public class AgentHost(
                         }
                         ensureActive()
                         check(!slot.closed) { "Agent slot '$agentId' is closed" }
-                        executeWakeTurn(slot, activeRun)
+                        executeWakeTurn(slot, activeRun, wakeToken)
                     } catch (ce: CancellationException) {
                         throw ce
                     } catch (e: Exception) {
                         updates.trySend(HostUpdate.Error(agentId, e))
                     } finally {
                         synchronized(slot.queueLock) { slot.pendingRuns.remove(activeRun) }
+                        if (wakeToken != null) {
+                            updates.trySend(HostUpdate.WakeTokenReleased(wakeToken))
+                        }
                     }
                 }
             activeRun.job = turnJob
             slot.pendingRuns += activeRun
             slot.tail = turnJob
+            turnJob
         }
     }
 
-    private suspend fun executeWakeTurn(slot: AgentSlot, activeRun: ActiveRun) {
+    private suspend fun executeWakeTurn(slot: AgentSlot, activeRun: ActiveRun, wakeToken: Long?) {
         val agentId = slot.agentId
         val rawEvents = slot.events()
         val rawInbox = slot.inbox()
@@ -626,6 +739,8 @@ public class AgentHost(
             }
         if (stoppedBeforeStart) return
 
+        val initialText =
+            if (resumed) extractActiveRunAssistantText(entries, runId) else ""
         val initialToolCalls =
             if (resumed) extractActiveRunToolCalls(entries, runId) else emptyList()
         updates.trySend(
@@ -634,7 +749,9 @@ public class AgentHost(
                 runId = runId,
                 resumed = resumed,
                 resumingInterrupted = resumingInterrupted,
+                initialText = initialText,
                 initialToolCalls = initialToolCalls,
+                wakeToken = wakeToken,
             )
         )
 
@@ -741,6 +858,7 @@ public class AgentHost(
         agentId: String,
         exitAtRecovery: ProcessExit?,
         recoverWorkStatus: WorkStatus,
+        fromWorkHandler: Boolean,
     ) {
         val slot = getOrCreateSlotIfOpen(agentId) ?: return
         slot.enqueueTurn { before ->
@@ -794,7 +912,12 @@ public class AgentHost(
                                     )
                                 )
                             } else {
-                                updates.trySend(HostUpdate.RecoverWake(agentId))
+                                updates.trySend(
+                                    HostUpdate.RecoverWake(
+                                        agentId = agentId,
+                                        fromWorkHandler = fromWorkHandler,
+                                    )
+                                )
                             }
                         }
                         else -> Unit
@@ -883,11 +1006,11 @@ public class AgentHost(
         if (anyActive) {
             return WorkResult.Retry
         }
-        recoverOpenRuns()
+        recoverOpenRunsInternal(fromWorkHandler = true)
         return WorkResult.Success
     }
 
-    private fun handleDeferredWakeWork(agentId: String): WorkResult {
+    private suspend fun handleDeferredWakeWork(agentId: String): WorkResult {
         if (closed || agentId.isBlank()) return WorkResult.Success
         val thermal = process.power.thermalStatus.peek()
         return when {
@@ -900,14 +1023,46 @@ public class AgentHost(
             else -> {
                 val slot = getOrCreateSlotIfOpen(agentId) ?: return WorkResult.Success
                 val lastInbox = synchronized(slot.queueLock) { slot.inboxTail }
-                wakeSlot(
-                    slot = slot,
-                    interactive = false,
-                    waitForInbox = lastInbox,
-                )
+                val job =
+                    wakeSlot(
+                        slot = slot,
+                        interactive = false,
+                        waitForInbox = lastInbox,
+                        canStartForeground = false,
+                        allowExpeditedFallback = false,
+                    )
+                job?.join()
                 WorkResult.Success
             }
         }
+    }
+
+    private suspend fun handleExpeditedWork(agentId: String): WorkResult {
+        if (closed || agentId.isBlank()) return WorkResult.Success
+        val wasInteractive = synchronized(stateLock) { waitingForExpedited.remove(agentId) } ?: false
+        if (!wasInteractive) {
+            val thermal = process.power.thermalStatus.peek()
+            when {
+                thermal == ThermalStatus.Severe -> return WorkResult.Retry
+                thermal.isCriticalOrHigher() -> {
+                    synchronized(stateLock) { pausedForThermal += agentId }
+                    updates.trySend(HostUpdate.PausedThermalCritical(agentId))
+                    return WorkResult.Success
+                }
+            }
+        }
+        val slot = getOrCreateSlotIfOpen(agentId) ?: return WorkResult.Success
+        val lastInbox = synchronized(slot.queueLock) { slot.inboxTail }
+        val job =
+            wakeSlot(
+                slot = slot,
+                interactive = wasInteractive,
+                waitForInbox = lastInbox,
+                canStartForeground = false,
+                allowExpeditedFallback = false,
+            )
+        job?.join()
+        return WorkResult.Success
     }
 
     private fun clearThermalWait(agentId: String) {
@@ -916,6 +1071,208 @@ public class AgentHost(
             thermalPausedOpenRuns.remove(agentId)
         }
         updates.trySend(HostUpdate.CancelThermalDefer(agentId))
+    }
+
+    private fun clearExpeditedWait(agentId: String) {
+        val removed = synchronized(stateLock) { waitingForExpedited.remove(agentId) != null }
+        if (removed) {
+            updates.trySend(HostUpdate.CancelExpeditedWork(agentId))
+        }
+    }
+
+    private fun enqueueExpeditedWork(agentId: String) {
+        if (closed) return
+        process.work.enqueue(
+            Work(
+                name = expeditedWorkName(agentId),
+                handler = EXPEDITED_WORK_HANDLER,
+                payload = agentId,
+                schedule = WorkSchedule.Once(expedited = true),
+                constraints = Constraints(network = Network.Connected),
+            )
+        )
+    }
+
+    private fun ensureForegroundForWake(
+        agentId: String,
+        canStartForeground: Boolean,
+    ): WakeExecutionMode {
+        val fgConfig = foreground ?: return WakeExecutionMode.RunNow(wakeToken = null)
+        synchronized(stateLock) {
+            if (closed) return WakeExecutionMode.RunNow(wakeToken = null)
+            if (foregroundSession != null) {
+                val token = nextWakeToken.getAndIncrement()
+                pendingForegroundWakes[token] = agentId
+                return WakeExecutionMode.RunNow(wakeToken = token)
+            }
+        }
+        // Never attempt startForegroundService from background without an explicit OS exemption
+        // (such as BOOT_COMPLETED or an inexact alarm).
+        if (!canStartForeground && !process.isForeground.peek()) {
+            return WakeExecutionMode.FallbackExpedited
+        }
+        val initialIds = synchronized(stateLock) { (runningAgents + agentId).toList() }
+        val startedSession = startForegroundSession(fgConfig, initialIds) ?: return WakeExecutionMode.FallbackExpedited
+        val token = nextWakeToken.getAndIncrement()
+        val installed =
+            synchronized(stateLock) {
+                if (closed) {
+                    false
+                } else if (foregroundSession == null) {
+                    foregroundSession = startedSession
+                    pendingForegroundWakes[token] = agentId
+                    true
+                } else {
+                    pendingForegroundWakes[token] = agentId
+                    false
+                }
+            }
+        if (!installed) {
+            startedSession.stoppedByHost = true
+            startedSession.stateDisposable?.dispose()
+            startedSession.stateDisposable = null
+            startedSession.release.complete(Unit)
+            startedSession.handle?.cancel()
+            if (closed) return WakeExecutionMode.RunNow(wakeToken = null)
+        }
+        return WakeExecutionMode.RunNow(wakeToken = token)
+    }
+
+    private fun startForegroundSession(
+        fgConfig: AgentForegroundConfig,
+        initialIds: List<String>,
+    ): ForegroundSession? {
+        val session = ForegroundSession(release = CompletableDeferred())
+        val initialText = fgConfig.formatText(initialIds)
+        val start =
+            process.foreground.start(
+                type = fgConfig.type,
+                notification =
+                    Notification(
+                        id = fgConfig.notificationId,
+                        channel = fgConfig.channelId,
+                        title = fgConfig.title,
+                        text = initialText,
+                        onlyAlertOnce = true,
+                    ),
+                stoppable = true,
+            ) { fgScope ->
+                session.scope = fgScope
+                val activeNow = synchronized(stateLock) { runningAgents.toList() }
+                if (activeNow.isNotEmpty()) {
+                    fgScope.update(text = fgConfig.formatText(activeNow))
+                }
+                try {
+                    session.release.await()
+                } catch (ce: CancellationException) {
+                    if (
+                        !session.stoppedByHost &&
+                            session.handle?.result?.peek() != ForegroundState.TimedOut
+                    ) {
+                        stopAll()
+                    }
+                    throw ce
+                } finally {
+                    updates.trySend(HostUpdate.ForegroundEnded(session))
+                }
+            }
+        val handle =
+            when (start) {
+                ForegroundStart.NotAllowed -> return null
+                is ForegroundStart.Started -> start.handle
+            }
+        session.handle = handle
+        if (!process.owner.isDisposed) {
+            val disposable =
+                runWithOwner(process.owner) {
+                    effect({ handle.result.value }) { state, _ ->
+                        if (state != ForegroundState.Running) {
+                            session.stateDisposable?.dispose()
+                            session.stateDisposable = null
+                            if (state == ForegroundState.Cancelled && !session.stoppedByHost) {
+                                stopAll()
+                            }
+                            updates.trySend(HostUpdate.ForegroundEnded(session))
+                        }
+                    }
+                }
+            session.stateDisposable = disposable
+            if (handle.result.peek() != ForegroundState.Running) {
+                disposable.dispose()
+                session.stateDisposable = null
+            }
+        }
+        return session
+    }
+
+    private fun stopForegroundSession(session: ForegroundSession) {
+        synchronized(stateLock) {
+            if (foregroundSession === session) {
+                foregroundSession = null
+            }
+        }
+        session.stoppedByHost = true
+        session.stateDisposable?.dispose()
+        session.stateDisposable = null
+        session.release.complete(Unit)
+    }
+
+    private fun syncForeground() {
+        val fgConfig = foreground ?: return
+        if (closed) return
+        val activeIds: List<String>
+        val hasPending: Boolean
+        val session: ForegroundSession?
+        synchronized(stateLock) {
+            activeIds = runningAgents.toList()
+            hasPending = pendingForegroundWakes.isNotEmpty()
+            session = foregroundSession
+        }
+        if (activeIds.isNotEmpty()) {
+            if (session != null) {
+                session.scope?.update(text = fgConfig.formatText(activeIds))
+            } else if (process.isForeground.peek()) {
+                val started = startForegroundSession(fgConfig, activeIds)
+                if (started != null) {
+                    synchronized(stateLock) {
+                        if (!closed && foregroundSession == null) {
+                            foregroundSession = started
+                        } else {
+                            started.stoppedByHost = true
+                            started.stateDisposable?.dispose()
+                            started.release.complete(Unit)
+                            started.handle?.cancel()
+                        }
+                    }
+                }
+            }
+        } else if (!hasPending && session != null) {
+            stopForegroundSession(session)
+        }
+    }
+
+    private fun onAppForegroundChanged(isForeground: Boolean) {
+        if (closed || !isForeground) return
+        // Promote any agents waiting for expedited Work (for example from cold-start recovery
+        // before Activity.onStart) now that the app is in the foreground.
+        val promoted =
+            synchronized(stateLock) {
+                waitingForExpedited.entries.map { it.key to it.value }.also {
+                    waitingForExpedited.clear()
+                }
+            }
+        for ((agentId, interactive) in promoted) {
+            process.work.cancel(expeditedWorkName(agentId))
+            val slot = getOrCreateSlotIfOpen(agentId) ?: continue
+            val lastInbox = synchronized(slot.queueLock) { slot.inboxTail }
+            wakeSlot(
+                slot = slot,
+                interactive = interactive,
+                waitForInbox = lastInbox,
+                canStartForeground = true,
+            )
+        }
+        syncForeground()
     }
 
     private fun scheduleThermalDeferWork(agentId: String) {
@@ -960,17 +1317,22 @@ public class AgentHost(
                 synchronized(stateLock) {
                     runningAgents += update.agentId
                     thermalPausedOpenRuns.remove(update.agentId)
+                    if (update.wakeToken != null) {
+                        pendingForegroundWakes.remove(update.wakeToken)
+                    }
                 }
-                turnBoundaries[update.agentId] = false
+                turnBoundaries[update.agentId] = update.initialText.isNotEmpty()
                 liveSignal(update.agentId).value =
                     AgentLiveState(
                         agentId = update.agentId,
                         status = AgentRunStatus.Running,
                         runId = update.runId,
+                        streamingText = update.initialText,
                         toolCalls = update.initialToolCalls,
                         resuming = update.resumingInterrupted,
                     )
                 syncRecoverWork()
+                syncForeground()
                 emitEvent(update.agentId, AgentHostEvent.RunStarted(update.runId, update.resumed))
             }
             is HostUpdate.Stream -> {
@@ -988,14 +1350,29 @@ public class AgentHost(
                 }
                 applySettledToLiveState(update.agentId, update.result)
                 syncRecoverWork()
+                syncForeground()
                 emitEvent(update.agentId, AgentHostEvent.RunSettled(update.result))
             }
             is HostUpdate.RunInterrupted -> {
                 synchronized(stateLock) { runningAgents.remove(update.agentId) }
                 syncRecoverWork()
+                syncForeground()
             }
             is HostUpdate.SeedState -> {
                 liveSignal(update.agentId).value = update.state
+                val pending = update.state.pendingApproval
+                if (update.state.status == AgentRunStatus.WaitingForApproval && pending != null) {
+                    emitEvent(
+                        update.agentId,
+                        AgentHostEvent.RunSettled(
+                            AgentRunResult(
+                                runId = update.state.runId.orEmpty(),
+                                status = AgentRunStatus.WaitingForApproval,
+                                pendingApproval = pending,
+                            )
+                        ),
+                    )
+                }
             }
             is HostUpdate.ClearState -> {
                 synchronized(stateLock) {
@@ -1005,6 +1382,7 @@ public class AgentHost(
                 turnBoundaries.remove(update.agentId)
                 liveSignal(update.agentId).value = null
                 syncRecoverWork()
+                syncForeground()
             }
             is HostUpdate.RecoverWake -> {
                 val slot = getOrCreateSlotIfOpen(update.agentId) ?: return
@@ -1013,6 +1391,8 @@ public class AgentHost(
                     slot = slot,
                     interactive = false,
                     waitForInbox = lastInbox,
+                    canStartForeground = false,
+                    allowExpeditedFallback = !update.fromWorkHandler,
                 )
             }
             is HostUpdate.DeferThermalSevere -> {
@@ -1026,9 +1406,33 @@ public class AgentHost(
             is HostUpdate.CancelThermalDefer -> {
                 process.work.cancel(deferWorkName(update.agentId))
             }
+            is HostUpdate.CancelExpeditedWork -> {
+                process.work.cancel(expeditedWorkName(update.agentId))
+            }
+            is HostUpdate.WakeTokenReleased -> {
+                synchronized(stateLock) { pendingForegroundWakes.remove(update.token) }
+                syncForeground()
+            }
+            is HostUpdate.ForegroundEnded -> {
+                val cleared =
+                    synchronized(stateLock) {
+                        if (foregroundSession === update.session) {
+                            foregroundSession = null
+                            true
+                        } else {
+                            false
+                        }
+                    }
+                if (cleared) {
+                    update.session.stateDisposable?.dispose()
+                    update.session.stateDisposable = null
+                }
+            }
+            is HostUpdate.AppForegroundChanged -> onAppForegroundChanged(update.isForeground)
             is HostUpdate.Error -> {
                 synchronized(stateLock) { runningAgents.remove(update.agentId) }
                 syncRecoverWork()
+                syncForeground()
                 emitEvent(update.agentId, AgentHostEvent.Error(update.error))
             }
         }
@@ -1242,7 +1646,9 @@ public class AgentHost(
             val runId: String,
             val resumed: Boolean,
             val resumingInterrupted: Boolean,
+            val initialText: String,
             val initialToolCalls: List<AgentToolCallState>,
+            val wakeToken: Long?,
         ) : HostUpdate
 
         class Stream(val agentId: String, val runId: String?, val event: ModelStreamEvent) :
@@ -1258,13 +1664,21 @@ public class AgentHost(
 
         class ClearState(val agentId: String) : HostUpdate
 
-        class RecoverWake(val agentId: String) : HostUpdate
+        class RecoverWake(val agentId: String, val fromWorkHandler: Boolean) : HostUpdate
 
         class DeferThermalSevere(val agentId: String) : HostUpdate
 
         class PausedThermalCritical(val agentId: String) : HostUpdate
 
         class CancelThermalDefer(val agentId: String) : HostUpdate
+
+        class CancelExpeditedWork(val agentId: String) : HostUpdate
+
+        class WakeTokenReleased(val token: Long) : HostUpdate
+
+        class ForegroundEnded(val session: ForegroundSession) : HostUpdate
+
+        class AppForegroundChanged(val isForeground: Boolean) : HostUpdate
 
         class Thermal(val status: ThermalStatus) : HostUpdate
 
@@ -1281,6 +1695,13 @@ public class AgentHost(
         /** Registered `WorkScheduler` handler name for thermally deferred background wakes. */
         public const val WAKE_WORK_HANDLER: String = "raven.wake"
 
+        /**
+         * Registered `WorkScheduler` handler name for expedited background wakes used when
+         * foreground-service promotion is ineligible or returns [ForegroundStart.NotAllowed]
+         * (`RAVEN-R6.md` §3).
+         */
+        public const val EXPEDITED_WORK_HANDLER: String = "raven.expedited"
+
         /** Delay before [RECOVER_WORK_NAME] fires to recover an interrupted run (`RAVEN-R6.md` §3). */
         public val RECOVER_DELAY: Duration = 30.seconds
 
@@ -1289,6 +1710,12 @@ public class AgentHost(
 
         /** Returns the deterministic `Work` job name used for a thermally deferred wake of [agentId]. */
         public fun deferWorkName(agentId: String): String = "raven:defer:$agentId"
+
+        /**
+         * Returns the deterministic `Work` job name used for an expedited fallback wake of
+         * [agentId] when foreground-service start is not allowed (`RAVEN-R6.md` §3).
+         */
+        public fun expeditedWorkName(agentId: String): String = "raven:expedited:$agentId"
 
         /**
          * Determines whether an open [AgentRunStatus.Running] run should end with
@@ -1346,11 +1773,27 @@ public class AgentHost(
                 agentId = agentId,
                 status = state.status,
                 runId = state.activeRunId,
+                streamingText = extractActiveRunAssistantText(entries, state.activeRunId),
                 toolCalls = extractActiveRunToolCalls(entries, state.activeRunId),
                 pendingApproval = state.pendingApproval,
                 lastError = state.lastError,
                 lastErrorKind = state.lastErrorKind,
             )
+
+        private fun extractActiveRunAssistantText(
+            entries: List<AgentEventEntry>,
+            runId: String?,
+        ): String {
+            if (runId == null) return ""
+            val parts = ArrayList<String>()
+            for (entry in entries) {
+                val ev = entry.event
+                if (ev is AgentEvent.AssistantMessage && ev.runId == runId && ev.text.isNotEmpty()) {
+                    parts += ev.text
+                }
+            }
+            return parts.joinToString("\n\n")
+        }
 
         private fun extractActiveRunToolCalls(
             entries: List<AgentEventEntry>,

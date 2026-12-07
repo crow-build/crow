@@ -40,6 +40,12 @@ import crow.ui.weight
 internal fun ChatComposerBar(
     @Once composer: TextState,
     isStreaming: Boolean,
+    /**
+     * When `true` (raven conversations), Stop stays visible AND Send stays enabled for non-blank
+     * text while a run is active so the person can steer mid-run (`RAVEN-R6.md` §2). Legacy chats
+     * keep the single Stop/Send button.
+     */
+    canSteer: Boolean = false,
     @Once onSend: () -> Unit,
     @Once onStop: () -> Unit,
 ) {
@@ -96,7 +102,8 @@ internal fun ChatComposerBar(
                             .background(0xFFFFFFFF.toInt(), RoundedCornerShape(3.dp))
                     )
                 }
-            } else {
+            }
+            if (!isStreaming || canSteer) {
                 ButtonBase(
                     onClick = onSend,
                     modifier =

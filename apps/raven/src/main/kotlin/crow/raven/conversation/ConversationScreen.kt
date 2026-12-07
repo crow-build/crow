@@ -121,7 +121,7 @@ internal fun ConversationScreen(
 
     fun submitComposer() {
         val text = composer.text.trim()
-        if (text.isEmpty() || state.isStreaming.peek()) return
+        if (text.isEmpty() || (state.isStreaming.peek() && !state.canSteer.peek())) return
         haptics.perform(HapticType.Light)
         composer.setText("")
         stickToBottom.jumpToBottom(animate = false)
@@ -201,6 +201,7 @@ internal fun ConversationScreen(
                 ChatComposerBar(
                     composer = composer,
                     isStreaming = state.isStreaming.value,
+                    canSteer = state.canSteer.value,
                     onSend = ::submitComposer,
                     onStop = {
                         haptics.perform(HapticType.Medium)

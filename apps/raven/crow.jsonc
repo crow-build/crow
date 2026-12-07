@@ -28,12 +28,21 @@
     "backup": {
       // Generated images would fill the user's Drive quota; they still move in a device transfer.
       "excludeFromCloud": ["file:raven/media/"]
+    },
+    // One specialUse foreground service keeps active raven runs alive while Raven is backgrounded.
+    "system": {
+      "foreground": {
+        "types": ["specialUse"],
+        "specialUseReason": "Keeps active user-initiated and scheduled AI assistant runs working while Raven is in the background."
+      }
     }
   },
   "dependencies": {
     "crow-ui": "bom",
     "crow-agent": "bom",
+    "crow-agent-android": "bom",
     "crow-agent-ui": "bom",
+    "crow-system": "bom",
     "crow-lens": "bom",
     "crow-lens-agent": "bom",
     "crow-markdown": "bom",
@@ -43,6 +52,7 @@
     "crow-inject": "bom"
   },
   "testDependencies": {
-    "crow-ui-test": "bom"
+    "crow-ui-test": "bom",
+    "crow-runtime-test": "bom"
   }
 }

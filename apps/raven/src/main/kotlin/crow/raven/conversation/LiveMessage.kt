@@ -25,6 +25,8 @@ public class LiveMessage(
     initialErrorKind: ChatErrorKind? = null,
     initialImagePrompt: String? = null,
     initialSteps: List<ReplyStep> = emptyList(),
+    initialRunId: String? = null,
+    initialResuming: Boolean = false,
     initialFreshAfter: Boolean = false,
 ) {
     public val text: Signal<String> = signal(initialText)
@@ -49,12 +51,20 @@ public class LiveMessage(
     /** What the raven did while replying ([ReplyStep]). */
     public val steps: Signal<List<ReplyStep>> = signal(initialSteps)
 
+    /** Durable agent run identifier linking this bubble to its `crow-agent` run, if any. */
+    public val runId: Signal<String?> = signal(initialRunId)
     /** The person started fresh right after this message ([ChatMessage.freshAfter]). */
     public val freshAfter: Signal<Boolean> = signal(initialFreshAfter)
 
     /**
-     * The approval this reply waits for, or `null`. Not stored: leaving the conversation stops the
-     * reply, and a stopped reply asks nothing.
+     * `true` while a recovered run is resuming after a process kill before new stream deltas arrive
+     * (`RAVEN-R6.md` §2).
+     */
+    public val resuming: Signal<Boolean> = signal(initialResuming)
+
+    /**
+     * The approval this reply waits for, or `null`. Rehydrated from `events.wal` on restart when a
+     * run paused for approval.
      */
     public val approval: Signal<ReplyApproval?> = signal(null)
 
@@ -82,6 +92,7 @@ public class LiveMessage(
             createdAtMs = createdAtMs,
             imagePrompt = imagePrompt.peek(),
             steps = steps.peek(),
+            runId = runId.peek(),
             freshAfter = freshAfter.peek(),
         )
 
@@ -99,6 +110,7 @@ public class LiveMessage(
                 initialErrorKind = msg.errorKind,
                 initialImagePrompt = msg.imagePrompt,
                 initialSteps = msg.steps,
+                initialRunId = msg.runId,
                 initialFreshAfter = msg.freshAfter,
             )
     }
