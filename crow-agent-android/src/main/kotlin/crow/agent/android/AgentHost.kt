@@ -13,6 +13,8 @@ import crow.agent.InboxEntry
 import crow.agent.InboxEvent
 import crow.agent.ModelStreamEvent
 import crow.agent.PendingApproval
+import crow.agent.PhonePoolState
+import crow.agent.ScopeStore
 import crow.agent.SystemAgentClock
 import crow.runtime.ProcessHost
 import crow.signals.Disposable
@@ -102,6 +104,10 @@ import kotlinx.coroutines.withContext
  * @param foreground Optional [AgentForegroundConfig] enabling automatic single-task foreground
  *   service management (`RAVEN-R6.md` §3) with expedited `Work` fallback on
  *   [ForegroundStart.NotAllowed]. When `null`, the host does not start a foreground service.
+ * @param scopeStore Optional live per-agent [ScopeStore] wired into every [AgentRunner] and
+ *   cleaned up automatically when [forget] deletes an agent (`RAVEN-R7.md` §§1–2).
+ * @param phonePool Optional live [PhonePoolState] provider wired into every [AgentRunner]
+ *   (`RAVEN-R7.md` §2).
  */
 @OptIn(DelicateCoroutinesApi::class)
 public class AgentHost(
@@ -112,6 +118,8 @@ public class AgentHost(
     private val io: CoroutineContext = Dispatchers.IO,
     private val clock: AgentClock = SystemAgentClock,
     private val foreground: AgentForegroundConfig? = null,
+    private val scopeStore: ScopeStore? = null,
+    private val phonePool: (() -> PhonePoolState)? = null,
 ) : AutoCloseable {
 
     private class ForegroundSession(
@@ -392,12 +400,14 @@ public class AgentHost(
 
     /**
      * Stops any active run for [agentId], rejects further work on its slot, waits for all already
-     * queued turns and inbox writes to drain on [io], closes `events.wal` and `inbox/`, and only
-     * then invokes [then] (`RAVEN-R5C.md` §7, `RAVEN-R6.md` §1).
+     * queued turns and inbox writes to drain on [io], closes `events.wal` and `inbox/`, revokes
+     * [agentId]'s capability scopes in [scopeStore] (when configured), and only then invokes
+     * [then] (`RAVEN-R5C.md` §7, `RAVEN-R6.md` §1, `RAVEN-R7.md` §1).
      *
      * Safe to use immediately before deleting an agent's directory: even if [scope] is cancelled
-     * while the slot drains, closing and [then] still complete on [io]. If no slot is open for
-     * [agentId], [then] is invoked immediately.
+     * while the slot drains, closing, scope cleanup, and [then] still complete on [io], so a
+     * future agent reusing the same slug never inherits prior scopes. If no slot is open for
+     * [agentId], scope cleanup and [then] still run on [io].
      */
     public fun forget(agentId: String, then: () -> Unit = {}) {
         clearThermalWait(agentId)
@@ -406,7 +416,10 @@ public class AgentHost(
         if (slot == null) {
             updates.trySend(HostUpdate.ClearState(agentId))
             // Off the caller thread like the draining path below: `then` usually deletes a folder.
-            scope.launch(NonCancellable + io) { then() }
+            scope.launch(NonCancellable + io) {
+                scopeStore?.deleteAgent(agentId)
+                then()
+            }
             return
         }
 
@@ -442,10 +455,12 @@ public class AgentHost(
 
         updates.trySend(HostUpdate.ClearState(agentId))
 
-        // Runs on NonCancellable + io so deletion completes even if the app scope closes meanwhile.
+        // Runs on NonCancellable + io so scope cleanup and deletion complete even if the app scope
+        // closes meanwhile.
         scope.launch(NonCancellable + io) {
             try {
                 closingJob.join()
+                scopeStore?.deleteAgent(agentId)
                 then()
             } finally {
                 synchronized(stateLock) {
@@ -454,6 +469,54 @@ public class AgentHost(
                     }
                 }
             }
+        }
+    }
+
+    /**
+     * Reads durable activity events (`ToolCallRequested`, `ApprovalRequested`, `ApprovalResolved`,
+     * `ToolResult`, `CapabilityGranted`, and `PrivacyReceiptRecorded`) from [agentId]'s
+     * `events.wal` — or merged across every agent in [directory] when [agentId] is `null` —
+     * strictly on [io], sorted newest first and capped at [limit] (`RAVEN-R7.md` §3).
+     *
+     * Never creates empty WAL files for agents that have not logged any events.
+     */
+    public suspend fun readActivity(
+        agentId: String? = null,
+        limit: Int = DEFAULT_ACTIVITY_LIMIT,
+    ): List<AgentActivityEntry> {
+        require(limit >= 0) { "limit must be non-negative: $limit" }
+        if (limit == 0) return emptyList()
+        return withContext(io) {
+            val targetIds =
+                if (agentId != null) {
+                    if (AgentDirectory.isValidId(agentId)) listOf(agentId) else emptyList()
+                } else {
+                    directory.list().map { it.id }
+                }
+            val collected = ArrayList<AgentActivityEntry>()
+            for (id in targetIds) {
+                currentCoroutineContext().ensureActive()
+                val homeRoot = directory.home(id).root
+                val walFile = java.io.File(homeRoot, "events.wal")
+                if (!walFile.isFile) continue
+                val entries =
+                    if (closed) {
+                        crow.agent.FileAgentEventLog(walFile, fsync = false).use { it.readFrom(0L) }
+                    } else {
+                        getOrCreateSlotIfOpen(id)?.readEventsIfPresent().orEmpty()
+                    }
+                for (entry in entries) {
+                    if (isActivityEvent(entry.event)) {
+                        collected += AgentActivityEntry(agentId = id, seq = entry.seq, event = entry.event)
+                    }
+                }
+            }
+            collected.sortWith(
+                compareByDescending<AgentActivityEntry> { it.event.timestampMillis }
+                    .thenByDescending { it.seq }
+                    .thenBy { it.agentId }
+            )
+            if (collected.size > limit) collected.subList(0, limit).toList() else collected
         }
     }
 
@@ -725,6 +788,8 @@ public class AgentHost(
                 contextExchanges = config.contextExchanges,
                 contextChars = config.contextChars,
                 maxResumes = config.maxResumes,
+                scopeStore = config.scopeStore ?: scopeStore,
+                phonePool = config.phonePool ?: phonePool,
             )
 
         val stoppedBeforeStart =
@@ -1514,6 +1579,8 @@ public class AgentHost(
                                 argumentsJson = event.argumentsJson,
                                 reason = event.reason,
                                 tainted = event.tainted,
+                                kind = event.kind,
+                                missingCapabilities = event.missingCapabilities,
                             )
                     )
             }
@@ -1707,6 +1774,20 @@ public class AgentHost(
 
         /** Delay before a [ThermalStatus.Severe]-deferred background wake retries (`RAVEN-R6.md` §3). */
         public val THERMAL_DEFER_DELAY: Duration = 15.minutes
+
+        /** Default maximum number of entries returned by [readActivity] (`RAVEN-R7.md` §3). */
+        public const val DEFAULT_ACTIVITY_LIMIT: Int = 200
+
+        private fun isActivityEvent(event: AgentEvent): Boolean =
+            when (event) {
+                is AgentEvent.ToolCallRequested,
+                is AgentEvent.ApprovalRequested,
+                is AgentEvent.ApprovalResolved,
+                is AgentEvent.ToolResult,
+                is AgentEvent.CapabilityGranted,
+                is AgentEvent.PrivacyReceiptRecorded -> true
+                else -> false
+            }
 
         /** Returns the deterministic `Work` job name used for a thermally deferred wake of [agentId]. */
         public fun deferWorkName(agentId: String): String = "raven:defer:$agentId"
