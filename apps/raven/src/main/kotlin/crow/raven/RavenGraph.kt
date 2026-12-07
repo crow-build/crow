@@ -1,6 +1,9 @@
 package crow.raven
 
 import crow.agent.AgentDirectory
+import crow.agent.FileScopeStore
+import crow.agent.ScopeStore
+import crow.raven.ravens.RavenScopes
 import crow.inject.App
 import crow.inject.AppGraph
 import crow.inject.Provides
@@ -46,6 +49,7 @@ public interface RavenGraph {
     public val images: ImageStore
     public val conversation: ConversationState
     public val models: ModelCatalog
+    public val scopes: ScopeStore
     public val ravens: Ravens
     public val ravenReplies: RavenReplies
     public val notifications: RavenNotifications
@@ -126,11 +130,17 @@ public fun turnRunner(
 public fun ravens(process: ProcessHost): Ravens =
     Ravens(AgentDirectory(File(chatDir(process), "ravens")))
 
+/** Per-raven capability scopes in `files/raven/scopes.json` (`RAVEN-R7.md` §2). */
+@Provides(App::class)
+public fun scopeStore(process: ProcessHost, ravens: Ravens): ScopeStore =
+    FileScopeStore(RavenScopes.file(process, ravens))
+
 /** A raven's replies run on `crow-agent-android`'s `AgentHost` at process scope. */
 @Provides(App::class)
 public fun ravenReplies(
     process: ProcessHost,
     ravens: Ravens,
+    scopes: ScopeStore,
     repository: ConversationRepository,
     store: ReactiveStore,
     settings: ChatSettings,
@@ -147,6 +157,7 @@ public fun ravenReplies(
         keys = keys,
         backends = backends,
         images = images,
+        scopeStore = scopes,
     )
 
 /** Process-scoped timer scheduler sharing [RavenReplies]'s `AgentHost` and `FileTimerStore`. */

@@ -39,6 +39,12 @@ public sealed interface InboxEvent {
         val approved: Boolean,
         val note: String? = null,
         override val createdAtMillis: Long,
+        /**
+         * Duration requested when [approved] is `true` (`RAVEN-R7.md` §2). Ignored on denial and
+         * refused by [AgentRunner] when [GrantDuration.ForThisTask] or [GrantDuration.Always] is
+         * supplied for a tainted run or an always-ask tool.
+         */
+        val grantDuration: GrantDuration = GrantDuration.Once,
     ) : InboxEvent
 
     /**
@@ -302,6 +308,7 @@ public class FileAgentInbox(
                         "approvalId" to str(event.approvalId),
                         "approved" to bool(event.approved),
                         "note" to strOrNull(event.note),
+                        "grantDuration" to str(event.grantDuration.name),
                         "ts" to num(event.createdAtMillis),
                     )
                 is InboxEvent.TimerFired ->
@@ -341,6 +348,11 @@ public class FileAgentInbox(
                         approved = o.reqBool("approved"),
                         note = o.optString("note"),
                         createdAtMillis = ts,
+                        // Entries written before R7a1 omit grantDuration and were one-shot approvals.
+                        grantDuration =
+                            o.optString("grantDuration")?.let { name ->
+                                GrantDuration.entries.firstOrNull { it.name == name }
+                            } ?: GrantDuration.Once,
                     )
                 "timer_fired" ->
                     InboxEvent.TimerFired(

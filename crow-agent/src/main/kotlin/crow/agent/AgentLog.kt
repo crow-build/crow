@@ -81,6 +81,10 @@ public sealed interface AgentEvent {
         val reason: String,
         val tainted: Boolean,
         override val timestampMillis: Long,
+        /** Why the run paused (`RAVEN-R7.md` §§2, 4). */
+        val kind: ApprovalKind = ApprovalKind.Action,
+        /** Capabilities missing from the phone pool or currently set to [CapabilityGrantState.Ask]. */
+        val missingCapabilities: Set<Capability> = emptySet(),
     ) : AgentEvent
 
     /** Person's approval or denial absorbed from the inbox. */
@@ -89,6 +93,20 @@ public sealed interface AgentEvent {
         val callId: String,
         val approved: Boolean,
         val note: String? = null,
+        override val timestampMillis: Long,
+    ) : AgentEvent
+
+    /**
+     * Capability grant recorded when an approval authorizes [capability] with [duration]
+     * (`RAVEN-R7.md` §2).
+     *
+     * [GrantDuration.ForThisTask] entries are scoped to [runId] so they survive crash and resume,
+     * and expire automatically when the run finishes, stops, or fails.
+     */
+    public data class CapabilityGranted(
+        val runId: String,
+        val capability: Capability,
+        val duration: GrantDuration,
         override val timestampMillis: Long,
     ) : AgentEvent
 
@@ -480,6 +498,8 @@ internal object AgentJsonCodec {
                         "argumentsJson" to str(event.argumentsJson),
                         "reason" to str(event.reason),
                         "tainted" to bool(event.tainted),
+                        "kind" to str(event.kind.name),
+                        "missingCapabilities" to arr(event.missingCapabilities.map { str(it.name) }),
                         "ts" to num(event.timestampMillis),
                     )
                 is AgentEvent.ApprovalResolved ->
@@ -489,6 +509,14 @@ internal object AgentJsonCodec {
                         "callId" to str(event.callId),
                         "approved" to bool(event.approved),
                         "note" to strOrNull(event.note),
+                        "ts" to num(event.timestampMillis),
+                    )
+                is AgentEvent.CapabilityGranted ->
+                    obj(
+                        "type" to str("capability_granted"),
+                        "runId" to str(event.runId),
+                        "capability" to str(event.capability.name),
+                        "duration" to str(event.duration.name),
                         "ts" to num(event.timestampMillis),
                     )
                 is AgentEvent.ToolResult ->
@@ -620,6 +648,18 @@ internal object AgentJsonCodec {
                     reason = o.reqString("reason"),
                     tainted = o.reqBool("tainted"),
                     timestampMillis = ts,
+                    kind =
+                        o.optString("kind")?.let { name ->
+                            ApprovalKind.entries.firstOrNull { it.name == name }
+                        } ?: ApprovalKind.Action,
+                    missingCapabilities =
+                        o.optArray("missingCapabilities")
+                            .orEmpty()
+                            .mapNotNull { elem ->
+                                val name = (elem as? JsonValue.Str)?.value ?: return@mapNotNull null
+                                Capability.entries.firstOrNull { it.name == name }
+                            }
+                            .toCollection(LinkedHashSet()),
                 )
             "approval_resolved" ->
                 AgentEvent.ApprovalResolved(
@@ -627,6 +667,13 @@ internal object AgentJsonCodec {
                     callId = o.reqString("callId"),
                     approved = o.reqBool("approved"),
                     note = o.optString("note"),
+                    timestampMillis = ts,
+                )
+            "capability_granted" ->
+                AgentEvent.CapabilityGranted(
+                    runId = o.reqString("runId"),
+                    capability = Capability.valueOf(o.reqString("capability")),
+                    duration = GrantDuration.valueOf(o.reqString("duration")),
                     timestampMillis = ts,
                 )
             "tool_result" ->
@@ -737,6 +784,13 @@ internal object AgentJsonCodec {
     fun JsonValue.Obj.reqArray(key: String): List<JsonValue> =
         (fields[key] as? JsonValue.Arr)?.elements
             ?: throw IllegalStateException("Missing array field '$key'")
+
+    fun JsonValue.Obj.optArray(key: String): List<JsonValue>? =
+        when (val v = fields[key]) {
+            null, JsonValue.Null -> null
+            is JsonValue.Arr -> v.elements
+            else -> throw IllegalStateException("Field '$key' is not array/null")
+        }
 
     fun JsonValue.Obj.reqObject(key: String): JsonValue.Obj =
         (fields[key] as? JsonValue.Obj)

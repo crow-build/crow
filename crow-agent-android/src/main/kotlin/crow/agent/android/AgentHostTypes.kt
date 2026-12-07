@@ -11,6 +11,8 @@ import crow.agent.ModelErrorKind
 import crow.agent.ModelProvider
 import crow.agent.ModelStreamEvent
 import crow.agent.PendingApproval
+import crow.agent.PhonePoolState
+import crow.agent.ScopeStore
 import crow.agent.SecretVault
 import crow.agent.TrustedText
 import crow.system.ForegroundType
@@ -69,6 +71,10 @@ public data class AgentForegroundConfig(
  * @property contextChars Character cap on the recent-exchange context window.
  * @property maxResumes Maximum consecutive resumes of an interrupted [AgentRunStatus.Running] run
  *   before failing cleanly (`RAVEN-R6.md` §2).
+ * @property scopeStore Optional live per-agent [ScopeStore] overriding [AgentHost]'s store for
+ *   this wake-up (`RAVEN-R7.md` §2).
+ * @property phonePool Optional live [PhonePoolState] provider overriding [AgentHost]'s provider
+ *   for this wake-up (`RAVEN-R7.md` §2).
  */
 public data class AgentRuntimeConfig(
     public val model: String,
@@ -84,6 +90,8 @@ public data class AgentRuntimeConfig(
     public val contextExchanges: Int = AgentRunner.DEFAULT_CONTEXT_EXCHANGES,
     public val contextChars: Int = AgentRunner.DEFAULT_CONTEXT_CHARS,
     public val maxResumes: Int = AgentRunner.DEFAULT_MAX_RESUMES,
+    public val scopeStore: ScopeStore? = null,
+    public val phonePool: (() -> PhonePoolState)? = null,
 )
 
 /**
@@ -220,3 +228,16 @@ public sealed interface AgentHostEvent {
         public val error: Throwable,
     ) : AgentHostEvent
 }
+
+/**
+ * One durable activity record returned by [AgentHost.readActivity] (`RAVEN-R7.md` §3).
+ *
+ * Wraps an activity [AgentEvent] (`ToolCallRequested`, `ApprovalRequested`, `ApprovalResolved`,
+ * `ToolResult`, `CapabilityGranted`, or `PrivacyReceiptRecorded`) from [agentId]'s `events.wal`
+ * alongside its monotonic WAL [seq].
+ */
+public data class AgentActivityEntry(
+    public val agentId: String,
+    public val seq: Long,
+    public val event: AgentEvent,
+)

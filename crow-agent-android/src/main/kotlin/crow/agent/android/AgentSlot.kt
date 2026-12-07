@@ -1,6 +1,7 @@
 package crow.agent.android
 
 import crow.agent.AgentEvent
+import crow.agent.AgentEventEntry
 import crow.agent.AgentEventLog
 import crow.agent.AgentRunner
 import crow.agent.FileAgentEventLog
@@ -81,6 +82,24 @@ internal class AgentSlot(
 
     /** `true` if `events.wal` already exists on disk (avoiding creating empty WALs on probe). */
     fun hasEventLogFile(): Boolean = File(root, "events.wal").isFile
+
+    /**
+     * Reads all entries from `events.wal` if it exists on disk, reusing the open [FileAgentEventLog]
+     * under [filesLock] so concurrent appends or closes never race with a second handle. Never
+     * creates an empty WAL file. Call only on `io`.
+     */
+    fun readEventsIfPresent(): List<AgentEventEntry> =
+        synchronized(filesLock) {
+            if (closed) return emptyList()
+            val open = events
+            if (open != null) {
+                open.readFrom(0L)
+            } else {
+                val wal = File(root, "events.wal")
+                if (!wal.isFile) return emptyList()
+                FileAgentEventLog(wal, fsync = fsync).use { it.readFrom(0L) }
+            }
+        }
 
     /** Lazily opens `events.wal`; call only on the `io` context inside a queued turn. */
     fun events(): FileAgentEventLog =

@@ -119,6 +119,7 @@ public class WorkspaceTools(
         override val description =
             "Reads a text file from your workspace (or USER.md), with line numbers. " +
                 "offset is the first line (from 1), limit the number of lines."
+        override val requiredCapabilities: Set<Capability> = setOf(Capability.WorkspaceRead)
         override val parameters: Schema<ReadArgs> = Schemas.objectOf {
             field("path", ReadArgs::path, Schemas.string().nonBlank())
             field("offset", ReadArgs::offset, Schemas.int().default(1), required = false)
@@ -175,6 +176,7 @@ public class WorkspaceTools(
             "Writes a text file in your workspace, replacing it if it exists (folders are made as " +
                 "needed). Keep memory notes in memory/ and list each in memory/INDEX.md."
         override val risk = ToolRisk.SideEffect
+        override val requiredCapabilities: Set<Capability> = setOf(Capability.WorkspaceWrite)
         // Full atomic overwrite with identical bytes and provenance is safe to repeat after a crash.
         override val replayPolicy = ToolReplayPolicy.AtLeastOnce
         override val parameters: Schema<WriteArgs> = Schemas.objectOf {
@@ -218,6 +220,7 @@ public class WorkspaceTools(
             "Replaces exact text in a workspace file. old must appear exactly once unless all is " +
                 "true; include enough surrounding text to make it unique."
         override val risk = ToolRisk.SideEffect
+        override val requiredCapabilities: Set<Capability> = setOf(Capability.WorkspaceWrite)
         override val parameters: Schema<EditArgs> = Schemas.objectOf {
             field("path", EditArgs::path, Schemas.string().nonBlank())
             field("old", EditArgs::old, Schemas.string().nonBlank())
@@ -277,6 +280,7 @@ public class WorkspaceTools(
         override val name = "glob"
         override val description =
             "Lists workspace files matching a glob such as **/*.md or memory/*, sorted by path."
+        override val requiredCapabilities: Set<Capability> = setOf(Capability.WorkspaceRead)
         override val parameters: Schema<GlobArgs> = Schemas.objectOf {
             field("pattern", GlobArgs::pattern, Schemas.string().nonBlank())
             construct { m -> GlobArgs(m["pattern"] as String) }
@@ -309,6 +313,7 @@ public class WorkspaceTools(
         override val description =
             "Searches workspace text files for a regular expression; prints path:line: text. " +
                 "glob narrows the files (default: all)."
+        override val requiredCapabilities: Set<Capability> = setOf(Capability.WorkspaceRead)
         override val parameters: Schema<GrepArgs> = Schemas.objectOf {
             field("pattern", GrepArgs::pattern, Schemas.string().nonBlank())
             field(
@@ -407,6 +412,7 @@ public class WorkspaceTools(
                 "&&, ||, ;, > >> < 2> 2>&1 and globs. No variables, \$(…), subshells, cd, & or " +
                 "other programs; every path starts at your workspace. Prints output and the exit code."
         override val risk = ToolRisk.Destructive
+        override val requiredCapabilities: Set<Capability> = setOf(Capability.WorkspaceShell)
         override val approvalReason =
             "Run a command over this raven's workspace (it can change or delete files there)"
         override val parameters: Schema<ShellArgs> = Schemas.objectOf {

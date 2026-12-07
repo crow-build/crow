@@ -119,6 +119,20 @@ public interface AgentTool<A> {
         get() = null
 
     /**
+     * Capabilities required to invoke this tool (`RAVEN-R7.md` §2). Defaults to empty for pure
+     * utility tools with no phone-pool or scope-store gate.
+     */
+    public val requiredCapabilities: Set<Capability>
+        get() = emptySet()
+
+    /**
+     * Capabilities required for a specific validated invocation with [args] (`RAVEN-R7.md` §2).
+     * Defaults to [requiredCapabilities]; override when optional arguments request additional
+     * capabilities.
+     */
+    public fun callCapabilities(args: A): Set<Capability> = requiredCapabilities
+
+    /**
      * Crash-recovery policy when a process dies after this tool started executing (`RAVEN-R6.md`
      * §2). Defaults to [ToolReplayPolicy.AtLeastOnce] for [ToolRisk.ReadOnly] tools and
      * [ToolReplayPolicy.AtMostOnce] for [ToolRisk.SideEffect] and [ToolRisk.Destructive] tools.
@@ -168,8 +182,26 @@ public class AgentToolRegistry(initial: Collection<AgentTool<*>> = emptyList()) 
 
     /** Exports every allowed tool as a [ModelToolDefinition] with its JSON Schema. */
     public fun definitions(scope: AgentScope): List<ModelToolDefinition> =
+        definitions(scope = scope, scopeStore = null, agentId = "")
+
+    /**
+     * Exports every allowed tool as a [ModelToolDefinition] with its JSON Schema, omitting any
+     * tool whose [AgentTool.requiredCapabilities] contains a [CapabilityGrantState.Denied]
+     * capability for [agentId] in [scopeStore] (`RAVEN-R7.md` §2).
+     */
+    public fun definitions(
+        scope: AgentScope,
+        scopeStore: ScopeStore?,
+        agentId: String,
+    ): List<ModelToolDefinition> =
         tools.values
-            .filter { scope.isToolAllowed(it.name) }
+            .filter { tool ->
+                scope.isToolAllowed(tool.name) &&
+                    (scopeStore == null ||
+                        tool.requiredCapabilities.none { cap ->
+                            scopeStore.grantState(agentId, cap) == CapabilityGrantState.Denied
+                        })
+            }
             .map { tool ->
                 ModelToolDefinition(
                     name = tool.name,

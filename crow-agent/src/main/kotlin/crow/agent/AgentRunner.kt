@@ -51,6 +51,10 @@ public data class PendingApproval(
     val reason: String,
     /** `true` if the run observed [Provenance.Untrusted] data before this call. */
     val tainted: Boolean,
+    /** Why the run paused (`RAVEN-R7.md` §§2, 4). */
+    val kind: ApprovalKind = ApprovalKind.Action,
+    /** Capabilities missing from the phone pool or currently set to [CapabilityGrantState.Ask]. */
+    val missingCapabilities: Set<Capability> = emptySet(),
 )
 
 /** Outcome of one [AgentRunner.runPending] wake-up. */
@@ -121,6 +125,8 @@ public data class AgentReplayState(
     val startedToolCallIds: Set<String> = emptySet(),
     /** Number of [AgentEvent.RunResumed] attempts recorded for the currently active run. */
     val resumeAttempts: Int = 0,
+    /** Capabilities granted with [GrantDuration.ForThisTask] for the currently active run. */
+    val taskGrantedCapabilities: Set<Capability> = emptySet(),
 ) {
     /** Returns the turn-scoped key identifying [callId] within [currentTurnSeq]. */
     public fun turnCallKey(callId: String): String = "$currentTurnSeq:$callId"
@@ -200,6 +206,7 @@ public object AgentReplay {
         val approvalTurnSeq = LinkedHashMap<String, Long>()
         val resolvedByCallKey = LinkedHashMap<String, AgentEvent.ApprovalResolved>()
         val resolvedApprovalIds = LinkedHashSet<String>()
+        val taskGrantedCapabilities = LinkedHashSet<Capability>()
 
         var activeRunId: String? = null
         var currentTurnSeq = 0L
@@ -251,6 +258,7 @@ public object AgentReplay {
                     status = AgentRunStatus.Running
                     runCount++
                     resumeAttempts = 0
+                    taskGrantedCapabilities.clear()
                 }
                 is AgentEvent.RunResumed -> {
                     if (e.runId == activeRunId) {
@@ -322,6 +330,8 @@ public object AgentReplay {
                                 argumentsJson = e.argumentsJson,
                                 reason = e.reason,
                                 tainted = e.tainted,
+                                kind = e.kind,
+                                missingCapabilities = e.missingCapabilities,
                             )
                     }
                 }
@@ -334,6 +344,11 @@ public object AgentReplay {
                     // dies before the tool runs, replay must see Running rather than a headless pause.
                     if (activeRunId != null && status == AgentRunStatus.WaitingForApproval && pendingApprovals.isEmpty()) {
                         status = AgentRunStatus.Running
+                    }
+                }
+                is AgentEvent.CapabilityGranted -> {
+                    if (e.duration == GrantDuration.ForThisTask && e.runId == activeRunId) {
+                        taskGrantedCapabilities += e.capability
                     }
                 }
                 is AgentEvent.ToolResult -> {
@@ -364,6 +379,7 @@ public object AgentReplay {
                     status = AgentRunStatus.Completed
                     lastFinalText = e.finalText
                     resumeAttempts = 0
+                    taskGrantedCapabilities.clear()
                     requestedCalls.clear()
                     pendingApprovals.clear()
                     flushDeferredIfReady()
@@ -372,6 +388,7 @@ public object AgentReplay {
                     activeRunId = null
                     status = AgentRunStatus.Stopped
                     resumeAttempts = 0
+                    taskGrantedCapabilities.clear()
                     answerCutOffCalls(STOPPED_TOOL_RESULT)
                     if (e.partialText.isNotBlank()) {
                         add(ModelMessage(role = ModelRole.Assistant, content = e.partialText), e.tainted)
@@ -383,6 +400,7 @@ public object AgentReplay {
                     lastError = e.message
                     lastErrorKind = e.kind
                     resumeAttempts = 0
+                    taskGrantedCapabilities.clear()
                     // A dead run's unfinished calls never run, and later runs never resurrect them.
                     answerCutOffCalls(FAILED_TOOL_RESULT)
                 }
@@ -421,6 +439,7 @@ public object AgentReplay {
             contextStart = contextStart,
             startedToolCallIds = startedCallKeys,
             resumeAttempts = resumeAttempts,
+            taskGrantedCapabilities = taskGrantedCapabilities,
         )
     }
 }
@@ -490,6 +509,16 @@ public class AgentRunner(
      * count toward this cap.
      */
     private val maxResumes: Int = DEFAULT_MAX_RESUMES,
+    /**
+     * Optional live per-agent [ScopeStore] queried before every model turn and every tool call so
+     * capability grants and revocations take effect immediately, even mid-run (`RAVEN-R7.md` §2).
+     */
+    private val scopeStore: ScopeStore? = null,
+    /**
+     * Optional live [PhonePoolState] provider queried before every tool call (`RAVEN-R7.md` §2).
+     * When `null`, phone-pool checks are skipped.
+     */
+    private val phonePool: (() -> PhonePoolState)? = null,
 ) {
     init {
         require(contextExchanges > 0) { "contextExchanges must be at least 1" }
@@ -537,6 +566,7 @@ public class AgentRunner(
         approvalId: String,
         approved: Boolean,
         note: String? = null,
+        grantDuration: GrantDuration = GrantDuration.Once,
     ): Long =
         inbox.enqueue(
             InboxEvent.ApprovalDecision(
@@ -544,6 +574,7 @@ public class AgentRunner(
                 approved = approved,
                 note = note,
                 createdAtMillis = clock.nowMillis(),
+                grantDuration = grantDuration,
             )
         )
 
@@ -911,7 +942,7 @@ public class AgentRunner(
                         ModelRequest(
                             model = model,
                             messages = modelMessages,
-                            tools = tools.definitions(scope),
+                            tools = tools.definitions(scope, scopeStore, agentId),
                             reasoningEffort = reasoningEffort,
                             maxTokens = maxTokens,
                         )
@@ -1130,18 +1161,72 @@ public class AgentRunner(
                     val target = activeApprovalsById[ev.approvalId]
                     val targetKey = target?.let { state.turnCallKey(it.callId) }
                     if (target != null && targetKey != null && seenResolvedCallKeys.add(targetKey)) {
-                        val safeNote =
-                            ev.note?.let { VaultPlaceholders.redactSecrets(it, secretValues) }
-                        eventLog.append(
-                            AgentEvent.ApprovalResolved(
-                                approvalId = ev.approvalId,
-                                callId = target.callId,
-                                approved = ev.approved,
-                                note = safeNote,
-                                timestampMillis = ev.createdAtMillis,
+                        val tool = tools.find(target.toolName)
+                        val isAlwaysAsk =
+                            target.kind == ApprovalKind.AlwaysAsk ||
+                                tool == null ||
+                                tool.requiresApproval ||
+                                tool.name in scope.alwaysAskTools
+                        val escalationForbidden = target.tainted || isAlwaysAsk
+                        if (ev.approved && ev.grantDuration != GrantDuration.Once && escalationForbidden) {
+                            // Harness-level refusal: a tainted run or an always-ask tool only ever
+                            // gets Once or Deny; ForThisTask and Always are refused without
+                            // touching ScopeStore or recording CapabilityGranted (RAVEN-R7.md §2).
+                            eventLog.append(
+                                AgentEvent.ApprovalResolved(
+                                    approvalId = ev.approvalId,
+                                    callId = target.callId,
+                                    approved = false,
+                                    note =
+                                        "Grant duration '${ev.grantDuration.name}' is not allowed for tainted or always-ask actions",
+                                    timestampMillis = ev.createdAtMillis,
+                                )
                             )
-                        )
-                        appendedAny = true
+                            appendedAny = true
+                        } else {
+                            if (ev.approved && ev.grantDuration != GrantDuration.Once) {
+                                val store = scopeStore
+                                val poolNow =
+                                    if (target.kind == ApprovalKind.PhonePoolMissing) phonePool?.invoke()
+                                    else null
+                                // Persist grants before ApprovalResolved so a crash before inbox
+                                // ack never drops a ForThisTask/Always grant while marking the
+                                // approval resolved. Never overwrite a capability revoked to Denied,
+                                // and never upgrade a PhonePoolMissing capability that is still
+                                // absent from the phone pool.
+                                val grantable =
+                                    target.missingCapabilities.filter { cap ->
+                                        (poolNow == null || cap in poolNow.granted) &&
+                                            (store == null ||
+                                                store.grantState(agentId, cap) == CapabilityGrantState.Ask)
+                                    }
+                                for (cap in grantable) {
+                                    if (ev.grantDuration == GrantDuration.Always && store != null) {
+                                        store.setGrantState(agentId, cap, CapabilityGrantState.Allowed)
+                                    }
+                                    eventLog.append(
+                                        AgentEvent.CapabilityGranted(
+                                            runId = target.runId,
+                                            capability = cap,
+                                            duration = ev.grantDuration,
+                                            timestampMillis = ev.createdAtMillis,
+                                        )
+                                    )
+                                }
+                            }
+                            val safeNote =
+                                ev.note?.let { VaultPlaceholders.redactSecrets(it, secretValues) }
+                            eventLog.append(
+                                AgentEvent.ApprovalResolved(
+                                    approvalId = ev.approvalId,
+                                    callId = target.callId,
+                                    approved = ev.approved,
+                                    note = safeNote,
+                                    timestampMillis = ev.createdAtMillis,
+                                )
+                            )
+                            appendedAny = true
+                        }
                     }
                     lastAckSeq = entry.seq
                 }
@@ -1206,73 +1291,30 @@ public class AgentRunner(
                 continue
             }
 
-            val taintedNow = runTainted || call.tainted
-            val needsApproval =
-                tool.requiresApproval ||
-                    tool.name in scope.alwaysAskTools ||
-                    (scope.requireApprovalWhenTainted && taintedNow && tool.risk != ToolRisk.ReadOnly)
-
-            // A recorded answer always counts: a denial is never run, even if this call no longer
-            // looks like it needs asking.
+            val callCaps = resolveCallCapabilities(tool, call.argumentsJson)
+            val liveScopeStore = scopeStore
             val resolution = state.resolvedApprovals[callKey]
-            if (needsApproval || resolution != null) {
-                if (resolution == null) {
-                    val approvalId = "apr_${runId}_t${state.currentTurnSeq}_${call.callId}"
-                    val reason =
-                        tool.approvalReason
-                            ?: buildString {
-                                append("Allow tool '${tool.name}'")
-                                if (taintedNow) append(" (triggered after reading untrusted external content)")
-                            }
-                    val pending =
-                        PendingApproval(
-                            approvalId = approvalId,
-                            runId = runId,
-                            callId = call.callId,
-                            toolName = tool.name,
-                            argumentsJson = call.argumentsJson,
-                            reason = reason,
-                            tainted = taintedNow,
-                        )
-                    eventLog.append(
-                        AgentEvent.ApprovalRequested(
-                            approvalId = approvalId,
-                            runId = runId,
-                            callId = call.callId,
-                            toolName = tool.name,
-                            argumentsJson = call.argumentsJson,
-                            reason = reason,
-                            tainted = taintedNow,
-                            timestampMillis = clock.nowMillis(),
-                        )
-                    )
-                    eventLog.append(
-                        AgentEvent.RunPaused(
-                            runId = runId,
-                            approvalId = approvalId,
-                            timestampMillis = clock.nowMillis(),
-                        )
-                    )
-                    return AgentRunResult(
-                        runId = runId,
-                        status = AgentRunStatus.WaitingForApproval,
-                        pendingApproval = pending,
-                        receipts = runReceipts,
-                        turnsExecuted = turnsExecuted,
-                    )
-                }
-                if (!resolution.approved) {
-                    val safeNote =
-                        resolution.note
-                            ?.takeIf { it.isNotBlank() }
-                            ?.let { ": ${VaultPlaceholders.redactSecrets(it, secretValues)}" }
-                            .orEmpty()
+
+            // Precedence 1 (RAVEN-R7.md §4): Capability Denied — immediate trusted error; never
+            // asks, never executes, and overrides any in-run ForThisTask grant or prior approval.
+            if (liveScopeStore != null && callCaps.isNotEmpty()) {
+                val denied =
+                    callCaps.filter {
+                        liveScopeStore.grantState(agentId, it) == CapabilityGrantState.Denied
+                    }
+                if (denied.isNotEmpty()) {
+                    val msg =
+                        if (denied.size == 1) {
+                            "Capability '${denied.first().name}' is disabled for this raven."
+                        } else {
+                            "Capabilities ${denied.joinToString(", ") { "'${it.name}'" }} are disabled for this raven."
+                        }
                     eventLog.append(
                         AgentEvent.ToolResult(
                             runId = runId,
                             callId = call.callId,
                             toolName = tool.name,
-                            output = "The person denied approval for '${tool.name}'$safeNote.",
+                            output = msg,
                             isError = true,
                             provenance = Provenance.Trusted,
                             timestampMillis = clock.nowMillis(),
@@ -1281,6 +1323,134 @@ public class AgentRunner(
                     continue
                 }
             }
+
+            // Precedence 2 (VaultConsumerMode.Forbidden) arrives in R7d.
+
+            // A recorded denial always counts: a denied call is never run, even if policy changed.
+            if (resolution != null && !resolution.approved) {
+                val safeNote =
+                    resolution.note
+                        ?.takeIf { it.isNotBlank() }
+                        ?.let { ": ${VaultPlaceholders.redactSecrets(it, secretValues)}" }
+                        .orEmpty()
+                eventLog.append(
+                    AgentEvent.ToolResult(
+                        runId = runId,
+                        callId = call.callId,
+                        toolName = tool.name,
+                        output = "The person denied approval for '${tool.name}'$safeNote.",
+                        isError = true,
+                        provenance = Provenance.Trusted,
+                        timestampMillis = clock.nowMillis(),
+                    )
+                )
+                continue
+            }
+
+            val taintedNow = runTainted || call.tainted
+            val askCaps =
+                if (liveScopeStore != null && callCaps.isNotEmpty()) {
+                    callCaps.filterTo(LinkedHashSet()) { cap ->
+                        liveScopeStore.grantState(agentId, cap) == CapabilityGrantState.Ask &&
+                            cap !in state.taskGrantedCapabilities
+                    }
+                } else {
+                    emptySet()
+                }
+
+            // Precedence 3: Missing from Phone Pool.
+            val livePool = phonePool?.invoke()
+            val missingFromPool =
+                if (livePool != null && callCaps.isNotEmpty()) {
+                    callCaps.filterTo(LinkedHashSet()) { it !in livePool.granted }
+                } else {
+                    emptySet()
+                }
+            if (missingFromPool.isNotEmpty()) {
+                if (resolution == null) {
+                    return pauseForApproval(
+                        runId = runId,
+                        state = state,
+                        tool = tool,
+                        call = call,
+                        taintedNow = taintedNow,
+                        kind = ApprovalKind.PhonePoolMissing,
+                        missingCapabilities = missingFromPool,
+                        runReceipts = runReceipts,
+                        turnsExecuted = turnsExecuted,
+                    )
+                }
+                val missingNames = missingFromPool.joinToString(", ") { "'${it.name}'" }
+                eventLog.append(
+                    AgentEvent.ToolResult(
+                        runId = runId,
+                        callId = call.callId,
+                        toolName = tool.name,
+                        output =
+                            if (missingFromPool.size == 1) {
+                                "Capability $missingNames is not granted on this device."
+                            } else {
+                                "Capabilities $missingNames are not granted on this device."
+                            },
+                        isError = true,
+                        provenance = Provenance.Trusted,
+                        timestampMillis = clock.nowMillis(),
+                    )
+                )
+                continue
+            }
+
+            // Precedence 4: Always-ask tool (Once only).
+            val isAlwaysAsk = tool.requiresApproval || tool.name in scope.alwaysAskTools
+            if (isAlwaysAsk) {
+                if (resolution == null) {
+                    return pauseForApproval(
+                        runId = runId,
+                        state = state,
+                        tool = tool,
+                        call = call,
+                        taintedNow = taintedNow,
+                        kind = ApprovalKind.AlwaysAsk,
+                        missingCapabilities = askCaps,
+                        runReceipts = runReceipts,
+                        turnsExecuted = turnsExecuted,
+                    )
+                }
+            } else if (scope.requireApprovalWhenTainted && taintedNow && tool.risk != ToolRisk.ReadOnly) {
+                // Precedence 5: Tainted SideEffect/Destructive always pauses (Once only), overriding
+                // both GrantDuration.Always and GrantDuration.ForThisTask.
+                if (resolution == null) {
+                    return pauseForApproval(
+                        runId = runId,
+                        state = state,
+                        tool = tool,
+                        call = call,
+                        taintedNow = true,
+                        kind = ApprovalKind.Action,
+                        missingCapabilities = askCaps,
+                        runReceipts = runReceipts,
+                        turnsExecuted = turnsExecuted,
+                    )
+                }
+            } else if (askCaps.isNotEmpty()) {
+                // Precedence 6: Capability is Ask (not Allowed and not granted ForThisTask).
+                // Clean runs offer Once / ForThisTask / Always; tainted ReadOnly runs also pause
+                // here with tainted = true so ForThisTask and Always remain refused by the harness.
+                if (resolution == null) {
+                    return pauseForApproval(
+                        runId = runId,
+                        state = state,
+                        tool = tool,
+                        call = call,
+                        taintedNow = taintedNow,
+                        kind = ApprovalKind.ScopeGrant,
+                        missingCapabilities = askCaps,
+                        runReceipts = runReceipts,
+                        turnsExecuted = turnsExecuted,
+                    )
+                }
+            }
+            // Precedence 7: Clean Allowed (or approved Once / ForThisTask) — execute.
 
             val ctx =
                 ToolCallContext(
@@ -1316,6 +1486,91 @@ public class AgentRunner(
             )
         }
         return null
+    }
+
+    private fun <A> resolveCallCapabilities(
+        tool: AgentTool<A>,
+        argumentsJson: String,
+    ): Set<Capability> =
+        when (val parsed = tools.parseArguments(tool, argumentsJson)) {
+            is ParseResult.Success -> tool.callCapabilities(parsed.value)
+            is ParseResult.Failure -> tool.requiredCapabilities
+        }
+
+    private fun pauseForApproval(
+        runId: String,
+        state: AgentReplayState,
+        tool: AgentTool<*>,
+        call: AgentEvent.ToolCallRequested,
+        taintedNow: Boolean,
+        kind: ApprovalKind,
+        missingCapabilities: Set<Capability>,
+        runReceipts: List<PrivacyReceipt>,
+        turnsExecuted: Int,
+    ): AgentRunResult {
+        val approvalId = "apr_${runId}_t${state.currentTurnSeq}_${call.callId}"
+        val capsLabel = missingCapabilities.joinToString(", ") { it.name }
+        val reason =
+            when (kind) {
+                ApprovalKind.PhonePoolMissing ->
+                    buildString {
+                        append("Grant device permission for $capsLabel to run '${tool.name}'")
+                        if (taintedNow) append(" (triggered after reading untrusted external content)")
+                    }
+                ApprovalKind.ScopeGrant ->
+                    tool.approvalReason
+                        ?: buildString {
+                            append("Allow '${tool.name}' (requires $capsLabel)")
+                            if (taintedNow) append(" (triggered after reading untrusted external content)")
+                        }
+                ApprovalKind.AlwaysAsk,
+                ApprovalKind.Action ->
+                    tool.approvalReason
+                        ?: buildString {
+                            append("Allow tool '${tool.name}'")
+                            if (taintedNow) append(" (triggered after reading untrusted external content)")
+                        }
+            }
+        val pending =
+            PendingApproval(
+                approvalId = approvalId,
+                runId = runId,
+                callId = call.callId,
+                toolName = tool.name,
+                argumentsJson = call.argumentsJson,
+                reason = reason,
+                tainted = taintedNow,
+                kind = kind,
+                missingCapabilities = missingCapabilities,
+            )
+        eventLog.append(
+            AgentEvent.ApprovalRequested(
+                approvalId = approvalId,
+                runId = runId,
+                callId = call.callId,
+                toolName = tool.name,
+                argumentsJson = call.argumentsJson,
+                reason = reason,
+                tainted = taintedNow,
+                timestampMillis = clock.nowMillis(),
+                kind = kind,
+                missingCapabilities = missingCapabilities,
+            )
+        )
+        eventLog.append(
+            AgentEvent.RunPaused(
+                runId = runId,
+                approvalId = approvalId,
+                timestampMillis = clock.nowMillis(),
+            )
+        )
+        return AgentRunResult(
+            runId = runId,
+            status = AgentRunStatus.WaitingForApproval,
+            pendingApproval = pending,
+            receipts = runReceipts,
+            turnsExecuted = turnsExecuted,
+        )
     }
 
     private suspend fun <A> runOrRecoverCall(
