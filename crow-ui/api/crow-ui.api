@@ -665,8 +665,8 @@ public final class crow/ui/ComponentsKt {
 	public static synthetic fun Text-Ebv2pwA$default (Ljava/lang/String;Lcrow/ui/TextStyle;Lcrow/ui/Modifier;IIIZLcrow/ui/TextOverflow;FLcrow/ui/FontWeight;Lcrow/ui/TextAlign;FFLcrow/signals/Prop;Lcrow/signals/Prop;Lcrow/signals/IntProp;Lcrow/signals/IntProp;Lcrow/signals/IntProp;Lcrow/signals/BooleanProp;Lcrow/signals/Prop;Lcrow/runtime/UiScope;ILjava/lang/Object;)V
 	public static final fun TextLeaf-T7l7rxM (Lcrow/runtime/UiScope;Ljava/lang/String;Lcrow/ui/TextStyle;Lcrow/ui/Modifier;IIIZLcrow/ui/TextOverflow;FLcrow/ui/FontWeight;Lcrow/ui/TextAlign;FFLkotlin/jvm/functions/Function2;)Lcrow/ui/node/TextNode;
 	public static synthetic fun TextLeaf-T7l7rxM$default (Lcrow/runtime/UiScope;Ljava/lang/String;Lcrow/ui/TextStyle;Lcrow/ui/Modifier;IIIZLcrow/ui/TextOverflow;FLcrow/ui/FontWeight;Lcrow/ui/TextAlign;FFLkotlin/jvm/functions/Function2;ILjava/lang/Object;)Lcrow/ui/node/TextNode;
-	public static final fun TextStyle-FXsNb_M (FIILcrow/ui/TextAlign;FFLcrow/ui/Brush;Z)Lcrow/ui/TextStyle;
-	public static synthetic fun TextStyle-FXsNb_M$default (FIILcrow/ui/TextAlign;FFLcrow/ui/Brush;ZILjava/lang/Object;)Lcrow/ui/TextStyle;
+	public static final fun TextStyle-7VvSncc (FIILcrow/ui/TextAlign;FFLcrow/ui/Brush;ZZ)Lcrow/ui/TextStyle;
+	public static synthetic fun TextStyle-7VvSncc$default (FIILcrow/ui/TextAlign;FFLcrow/ui/Brush;ZZILjava/lang/Object;)Lcrow/ui/TextStyle;
 	public static final fun VerticalScroll (Lcrow/ui/Modifier;Lcrow/ui/ScrollState;Lkotlin/jvm/functions/Function1;Lcrow/runtime/UiScope;)V
 	public static synthetic fun VerticalScroll$default (Lcrow/ui/Modifier;Lcrow/ui/ScrollState;Lkotlin/jvm/functions/Function1;Lcrow/runtime/UiScope;ILjava/lang/Object;)V
 	public static final fun VerticalScrollFused (Lcrow/ui/Modifier;Lcrow/ui/ScrollState;Lkotlin/jvm/functions/Function2;Lkotlin/jvm/functions/Function1;Lcrow/runtime/UiScope;)V
@@ -3313,8 +3313,8 @@ public final class crow/ui/TextSelectionState {
 
 public final class crow/ui/TextStyle {
 	public fun <init> ()V
-	public synthetic fun <init> (FIILcrow/ui/TextAlign;FFLcrow/ui/Brush;ZILkotlin/jvm/internal/DefaultConstructorMarker;)V
-	public synthetic fun <init> (FIILcrow/ui/TextAlign;FFLcrow/ui/Brush;ZLkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public synthetic fun <init> (FIILcrow/ui/TextAlign;FFLcrow/ui/Brush;ZZILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public synthetic fun <init> (FIILcrow/ui/TextAlign;FFLcrow/ui/Brush;ZZLkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public final fun component1 ()F
 	public final fun component2 ()I
 	public final fun component3-BlUbTPE ()I
@@ -3323,8 +3323,9 @@ public final class crow/ui/TextStyle {
 	public final fun component6 ()F
 	public final fun component7 ()Lcrow/ui/Brush;
 	public final fun component8 ()Z
-	public final fun copy-ml3SR08 (FIILcrow/ui/TextAlign;FFLcrow/ui/Brush;Z)Lcrow/ui/TextStyle;
-	public static synthetic fun copy-ml3SR08$default (Lcrow/ui/TextStyle;FIILcrow/ui/TextAlign;FFLcrow/ui/Brush;ZILjava/lang/Object;)Lcrow/ui/TextStyle;
+	public final fun component9 ()Z
+	public final fun copy-HuahVTQ (FIILcrow/ui/TextAlign;FFLcrow/ui/Brush;ZZ)Lcrow/ui/TextStyle;
+	public static synthetic fun copy-HuahVTQ$default (Lcrow/ui/TextStyle;FIILcrow/ui/TextAlign;FFLcrow/ui/Brush;ZZILjava/lang/Object;)Lcrow/ui/TextStyle;
 	public fun equals (Ljava/lang/Object;)Z
 	public final fun getBrush ()Lcrow/ui/Brush;
 	public final fun getColor ()I
@@ -3332,6 +3333,7 @@ public final class crow/ui/TextStyle {
 	public final fun getFontWeight-BlUbTPE ()I
 	public final fun getLetterSpacingSp ()F
 	public final fun getLineHeightSp ()F
+	public final fun getMonospace ()Z
 	public final fun getStrikethrough ()Z
 	public final fun getTextAlign ()Lcrow/ui/TextAlign;
 	public fun hashCode ()I
@@ -4061,8 +4063,8 @@ public final class crow/ui/node/TextNodeStyle {
 	public static final field ALIGN_END I
 	public static final field ALIGN_START I
 	public static final field Companion Lcrow/ui/node/TextNodeStyle$Companion;
-	public fun <init> (FIIIFFZ)V
-	public synthetic fun <init> (FIIIFFZILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public fun <init> (FIIIFFZZ)V
+	public synthetic fun <init> (FIIIFFZZILkotlin/jvm/internal/DefaultConstructorMarker;)V
 }
 
 public final class crow/ui/node/TextNodeStyle$Companion {

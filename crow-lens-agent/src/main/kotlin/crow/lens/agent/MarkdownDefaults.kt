@@ -129,7 +129,7 @@ public object LensAgentMarkdownDefaults {
             heading1 = t.title2.copy(fontWeight = FontWeight.Bold),
             heading2 = t.title3.copy(fontWeight = FontWeight.SemiBold),
             heading3 = t.headline.copy(fontWeight = FontWeight.SemiBold),
-            code = t.footnote,
+            code = t.footnote.copy(monospace = true),
             caption = t.caption1,
         )
     }

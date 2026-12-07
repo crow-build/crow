@@ -199,10 +199,12 @@ public class IncrementalCodeHighlighter(
                     spans.add(
                         SpanRange(
                             item =
+                                // Color (and italic comments) only: the code text's base
+                                // style is already monospace. A typeface on every token made
+                                // each run re-set the paint's typeface on every measure and draw.
                                 SpanStyle(
                                     color = color,
                                     italic = tok.type == SyntaxTokenType.Comment,
-                                    monospace = true,
                                 ),
                             start = offset + tok.start,
                             end = offset + tok.end,
