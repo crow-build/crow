@@ -339,7 +339,10 @@ class RavenR6cTimersTest {
                     }
                     app.settle()
                     tapRect(checkNotNull(onScreen("Cancel Broken sync")))
-                    awaitCondition { h.timerStore.list(h.primaryId).isEmpty() }
+                    awaitCondition {
+                        h.timerStore.list(h.primaryId).isEmpty() &&
+                            h.graph.timers.timers(h.primaryId).peek().isEmpty()
+                    }
                     app.settle()
 
                     assertNotNull(onScreen("No upcoming timers"), "Empty state must render once all timers are cancelled")

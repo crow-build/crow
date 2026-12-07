@@ -294,11 +294,14 @@ internal fun openRaven(graph: RavenGraph, ravenId: String) {
  * conversation closes; [RavenRoot]'s effect then opens the primary's.
  */
 internal fun deleteRaven(graph: RavenGraph, ravenId: String) {
+    // Capture timers on the graph thread before entering forget()'s IO callback, since
+    // RavenTimers initializes AndroidTimerScheduler's reactive thermal observer on process.owner.
+    val timers = graph.timers
     // Gone from the list and the screen now; its timers are cancelled and its log closes before
     // its files go (RAVEN-R6.md §§1, 4).
     graph.ravens.delete(ravenId)
     graph.conversation.delete(Ravens.conversationId(ravenId)) {
-        graph.timers.cancelAllBeforeDelete(ravenId)
+        timers.cancelAllBeforeDelete(ravenId)
         graph.ravens.deleteFiles(ravenId)
     }
 }
