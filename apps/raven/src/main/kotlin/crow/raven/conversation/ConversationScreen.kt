@@ -168,9 +168,9 @@ internal fun ConversationScreen(
                         onCopy = { context.copyToClipboard(msg.text.peek()) },
                         onOpenSettings = onOpenSettings,
                         onOpenImage = onOpenImage,
-                        onAnswer = { approved ->
+                        onAnswer = { approved, duration ->
                             haptics.perform(HapticType.Light)
-                            state.answer(approved)
+                            state.answer(approved, duration)
                         },
                         onStartFresh = {
                             haptics.perform(HapticType.Medium)

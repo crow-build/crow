@@ -3,18 +3,40 @@ package crow.raven.ravens
 import crow.agent.AgentProfile
 import crow.agent.Capability
 import crow.agent.CapabilityGrantState
+import crow.agent.ScopeMode
 import crow.agent.ScopeStore
 import crow.runtime.ProcessHost
 import java.io.File
 
 /**
- * Simple-mode default capability templates and lazy migration helper for Raven (`RAVEN-R7.md` §2).
+ * Capability templates, active R7 capability list, and lazy migration helper for Raven
+ * (`RAVEN-R7.md` §2).
  *
  * Existing ravens from R5/R6 without an entry in `files/raven/scopes.json`, as well as newly
  * created ravens under Simple mode, inherit these templates so existing workflows keep working
- * without surprise approval prompts.
+ * without surprise approval prompts. Under [ScopeMode.Strict], new ravens start with [ALL_ASK]
+ * (every active capability explicitly recorded as [CapabilityGrantState.Ask] so lazy default
+ * seeding via [ScopeStore.setAgentScopesIfAbsent] never overwrites them).
  */
 internal object RavenScopes {
+    /**
+     * The six active R7 capabilities exposed in Raven's safety UI (`RAVEN-R7.md` §§2–3). Reserved
+     * R8/R9 capabilities stay hidden until tools register for them.
+     */
+    val ACTIVE_CAPABILITIES: List<Capability> =
+        listOf(
+            Capability.WorkspaceRead,
+            Capability.WorkspaceWrite,
+            Capability.WorkspaceShell,
+            Capability.Timers,
+            Capability.ImageGeneration,
+            Capability.Vault,
+        )
+
+    /** Strict-mode scope map: every active R7 capability explicitly stored as [CapabilityGrantState.Ask]. */
+    val ALL_ASK: Map<Capability, CapabilityGrantState> =
+        ACTIVE_CAPABILITIES.associateWithTo(LinkedHashMap()) { CapabilityGrantState.Ask }
+
     /** Simple-mode default scopes for the primary raven (`sh` remains always-ask at runtime). */
     val PRIMARY_SIMPLE: Map<Capability, CapabilityGrantState> =
         linkedMapOf(
@@ -40,6 +62,16 @@ internal object RavenScopes {
     /** Returns the Simple-mode default scope map for [profile]. */
     fun defaultFor(profile: AgentProfile): Map<Capability, CapabilityGrantState> =
         if (profile.primary) PRIMARY_SIMPLE else SPECIALIST_SIMPLE
+
+    /** Returns the initial proposed scope map for a new raven under [mode]. */
+    fun proposedFor(
+        mode: ScopeMode,
+        primary: Boolean = false,
+    ): Map<Capability, CapabilityGrantState> =
+        when (mode) {
+            ScopeMode.Strict -> LinkedHashMap(ALL_ASK)
+            ScopeMode.Simple -> LinkedHashMap(if (primary) PRIMARY_SIMPLE else SPECIALIST_SIMPLE)
+        }
 
     /**
      * Seeds [scopeStore] with [defaultFor] for [profile] if [profile] has no persisted scopes yet,

@@ -3,6 +3,7 @@ package crow.raven.data
 import crow.agent.NotificationLevel
 import crow.agent.OutboxPolicy
 import crow.agent.QuietHours
+import crow.agent.ScopeMode
 import crow.signals.Signal
 import crow.store.ReactiveStore
 import crow.store.StoreCodec
@@ -102,6 +103,15 @@ public class ChatSettings(
     /** Whether Raven has already requested `POST_NOTIFICATIONS` on a raven's first foreground run. */
     public val notificationPermissionPrompted: Signal<Boolean> =
         store.state(StoreKeys.boolean("settings.notificationPermissionPrompted", false))
+
+    /**
+     * Default capability scope policy for newly created ravens (`RAVEN-R7.md` §2):
+     * [ScopeMode.Simple] (default, starts from role templates) or [ScopeMode.Strict] (every active
+     * capability starts at [crow.agent.CapabilityGrantState.Ask]). Existing ravens keep their
+     * scopes when this setting changes.
+     */
+    public val scopeMode: Signal<ScopeMode> =
+        store.state(StoreKeys.enum("settings.scopeMode", ScopeMode.entries, ScopeMode.Simple))
 
     /** Effective app-wide quiet hours, or `null` when disabled or empty. Untracked. */
     public fun defaultQuietHours(): QuietHours? =

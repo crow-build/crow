@@ -7,6 +7,8 @@ import android.graphics.Canvas as AndroidCanvas
 import android.graphics.Color
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityNodeProvider
+import crow.agent.ApprovalKind
+import crow.agent.GrantDuration
 import crow.agent.Provenance
 import crow.agent.ui.ApprovalDecision
 import crow.agent.ui.MessageRole
@@ -290,6 +292,79 @@ class LensAgentComponentsTest {
                 assertEquals(ApprovalDecision.Denied, decision.value)
                 assertNotNull(app.findOrNull("Denied"))
                 assertNull(app.findOrNull("Approve"))
+            }
+    }
+
+    @Test
+    fun lensApprovalCardShowsGrantDurationsOnlyForCleanScopeGrant() {
+        val kind = signal(ApprovalKind.ScopeGrant)
+        val provenance = signal(Provenance.Trusted)
+        val durations =
+            signal(listOf(GrantDuration.Once, GrantDuration.ForThisTask, GrantDuration.Always))
+        val mounted = signal(true)
+        val picked = ArrayList<GrantDuration>()
+        var plainApproves = 0
+        var denials = 0
+
+        headless(widthDp = 400, heightDp = 640, density = 1f) {
+                LensTheme(dark = true) {
+                    if (mounted.value) {
+                        Column(Modifier.padding(16.dp)) {
+                            ApprovalCard(
+                                title = "Set timer “Tea”?",
+                                actionSummary = "Steep tea in 5 minutes",
+                                onApprove = { plainApproves++ },
+                                onDeny = { denials++ },
+                                provenance = provenance.value,
+                                approveLabel = "Allow",
+                                kind = kind.value,
+                                grantDurations = durations.value,
+                                onApproveWithDuration = { picked += it },
+                            )
+                        }
+                    }
+                }
+            }
+            .use { app ->
+                app.settle()
+                assertNotNull(app.findOrNull("Once"))
+                assertNotNull(app.findOrNull("For this task"))
+                assertNotNull(app.findOrNull("Always"))
+                assertNotNull(app.findOrNull("Deny"))
+                assertNull(app.findOrNull("Allow"))
+
+                app.tap("For this task")
+                app.tap("Always")
+                app.settle()
+                assertEquals(listOf(GrantDuration.ForThisTask, GrantDuration.Always), picked)
+
+                // Tainted hides duration choices.
+                provenance.value = Provenance.Untrusted
+                app.settle()
+                assertNull(app.findOrNull("For this task"))
+                assertNull(app.findOrNull("Always"))
+                assertNotNull(app.findOrNull("Allow"))
+                assertNotNull(app.findOrNull("Deny"))
+
+                // AlwaysAsk hides duration choices even when clean.
+                provenance.value = Provenance.Trusted
+                kind.value = ApprovalKind.AlwaysAsk
+                app.settle()
+                assertNull(app.findOrNull("For this task"))
+                assertNull(app.findOrNull("Always"))
+                assertNotNull(app.findOrNull("Allow"))
+
+                app.tap("Allow")
+                app.tap("Deny")
+                app.settle()
+                assertEquals(1, plainApproves)
+                assertEquals(1, denials)
+
+                mounted.value = false
+                app.settle()
+                assertEquals(0, subscriberCount(kind))
+                assertEquals(0, subscriberCount(provenance))
+                assertEquals(0, subscriberCount(durations))
             }
     }
 

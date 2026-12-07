@@ -7,9 +7,11 @@ import crow.agent.AgentRunResult
 import crow.agent.AgentRunStatus
 import crow.agent.AgentTool
 import crow.agent.AgentToolRegistry
+import crow.agent.ApprovalKind
 import crow.agent.Capability
 import crow.agent.FileScopeStore
 import crow.agent.FileTimerStore
+import crow.agent.GrantDuration
 import crow.agent.InboxEvent
 import crow.agent.ModelErrorKind
 import crow.agent.ModelProvider
@@ -56,6 +58,7 @@ import crow.raven.data.MessageRole
 import crow.raven.data.MessageStatus
 import crow.raven.data.ReplyStep
 import crow.raven.data.StepState
+import crow.raven.safety.CapabilityMeta
 import crow.runtime.ProcessHost
 import crow.schema.JsonParser
 import crow.schema.JsonValue
@@ -377,8 +380,18 @@ public class RavenReplies(
         host.stop(ravenId)
     }
 
-    /** Answers the pending approval shown on [conversationId]'s paused raven run. */
-    public fun answer(conversationId: String, approved: Boolean) {
+    /**
+     * Answers the pending approval shown on [conversationId]'s paused raven run.
+     *
+     * [grantDuration] is forwarded into [InboxEvent.ApprovalDecision] when [approved] is `true`
+     * (tainted runs and always-ask tools still refuse non-[GrantDuration.Once] durations in
+     * `AgentRunner` at the harness level; `RAVEN-R7.md` §2).
+     */
+    public fun answer(
+        conversationId: String,
+        approved: Boolean,
+        grantDuration: GrantDuration = GrantDuration.Once,
+    ) {
         val ravenId = Ravens.ravenIdOf(conversationId) ?: return
         val bubble = bubbles[ravenId] ?: return
         val approvalId = bubble.pendingApprovalId ?: return
@@ -390,6 +403,7 @@ public class RavenReplies(
                 InboxEvent.ApprovalDecision(
                     approvalId = approvalId,
                     approved = approved,
+                    grantDuration = if (approved) grantDuration else GrantDuration.Once,
                     createdAtMillis = clock(),
                 ),
             wake = true,
@@ -1169,50 +1183,74 @@ public class RavenReplies(
                 }
 
         /** What the approval card shows for [pending], and why it asks (`RAVEN-R5C.md` §3.4, `RAVEN-R7.md` §4). */
-        fun approvalFor(pending: PendingApproval, filesUntrusted: Boolean = false): ReplyApproval {
+        fun approvalFor(pending: PendingApproval): ReplyApproval {
             val args = jsonFields(pending.argumentsJson)
             val path = args.text("path")
             val (title, summary) =
                 when (pending.toolName) {
+                    "read" -> "Read $path?" to "Read workspace file $path."
                     "write" -> "Save $path?" to clip(args.text("content"), SUMMARY_LIMIT)
                     "edit" ->
                         "Change $path?" to
                             "Replace “${clip(args.text("old"), SUMMARY_LIMIT / 2)}” with “${clip(args.text("new"), SUMMARY_LIMIT / 2)}”"
+                    "glob" -> "Look for files?" to clip(args.text("pattern"), SUMMARY_LIMIT)
+                    "grep" -> "Search files?" to clip(args.text("pattern"), SUMMARY_LIMIT)
                     "sh" -> "Run command?" to clip(args.text("command"), SUMMARY_LIMIT)
                     "set_timer" -> "Set timer “${args.text("label")}”?" to clip(args.text("prompt"), SUMMARY_LIMIT)
+                    "list_timers" -> "Check timers?" to "List this raven's scheduled timers."
                     "cancel_timer" -> "Cancel timer ${args.text("id")}?" to "Remove timer ${args.text("id")}."
                     IMAGE_TOOL -> "Make an image?" to clip(args.text("prompt"), SUMMARY_LIMIT)
                     else ->
                         "Let it use ${pending.toolName}?" to
                             clip(pending.argumentsJson, SUMMARY_LIMIT)
                 }
-            val (reason, canStartFresh) =
-                if (!pending.tainted) {
-                    "It asks before this every time." to false
+            val missingLabels =
+                pending.missingCapabilities.joinToString(", ") { CapabilityMeta.label(it) }
+            val cleanScopeGrant = !pending.tainted && pending.kind == ApprovalKind.ScopeGrant
+            val (taintReason, taintFresh) =
+                if (pending.tainted) taintExplanation(pending.taintSources) else ("" to false)
+            val reason =
+                when {
+                    pending.kind == ApprovalKind.PhonePoolMissing -> {
+                        val base =
+                            if (missingLabels.isNotEmpty()) {
+                                "Raven doesn't have device permission for $missingLabels yet."
+                            } else {
+                                "Raven doesn't have the device permission needed for this action yet."
+                            }
+                        if (pending.tainted) "$base $taintReason" else base
+                    }
+                    pending.tainted -> taintReason
+                    cleanScopeGrant ->
+                        if (missingLabels.isNotEmpty()) {
+                            "This raven doesn't have $missingLabels enabled yet. Allow it once, for this task, or always."
+                        } else {
+                            "Allow this once, for this task, or always."
+                        }
+                    else -> "It asks before this every time."
+                }
+            val durations =
+                if (cleanScopeGrant) {
+                    listOf(GrantDuration.Once, GrantDuration.ForThisTask, GrantDuration.Always)
                 } else {
-                    taintExplanation(pending.taintSources, filesUntrusted)
+                    emptyList()
                 }
             return ReplyApproval(
                 title = title,
                 summary = summary,
                 reason = reason,
                 untrusted = pending.tainted,
-                canStartFresh = canStartFresh,
+                canStartFresh = taintFresh,
+                kind = pending.kind,
+                grantDurations = durations,
             )
         }
 
         /** Formats [taintSources] into `(reason, canStartFresh)` for a tainted approval (`RAVEN-R7.md` §4). */
-        internal fun taintExplanation(
-            taintSources: List<String>,
-            legacyFilesUntrusted: Boolean = false,
-        ): Pair<String, Boolean> {
+        internal fun taintExplanation(taintSources: List<String>): Pair<String, Boolean> {
+            // Empty only on approvals logged before R7b named their sources.
             if (taintSources.isEmpty()) {
-                return if (legacyFilesUntrusted) {
-                    "What it knows about you, or its memory, has text you haven't reviewed. " +
-                        "Review it and save it to stop it asking." to false
-                } else {
-                    "It read something from outside in this conversation. Start fresh to stop it asking." to true
-                }
+                return "It read something from outside in this conversation. Start fresh to stop it asking." to true
             }
             val promptFiles = taintSources.filter { it in PROMPT_FILE_SOURCES }
             val otherSources = taintSources.filter { it !in PROMPT_FILE_SOURCES }

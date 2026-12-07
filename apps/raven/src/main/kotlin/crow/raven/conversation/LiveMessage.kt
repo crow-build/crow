@@ -1,5 +1,7 @@
 package crow.raven.conversation
 
+import crow.agent.ApprovalKind
+import crow.agent.GrantDuration
 import crow.raven.data.ChatErrorKind
 import crow.raven.data.ChatMessage
 import crow.raven.data.MediaItem
@@ -125,8 +127,10 @@ public class LiveMessage(
 /**
  * A raven asking before it acts: [title] says what ("Save memory/tea.md?"), [summary] shows it (the
  * text it would save), [reason] says why it asks and how to stop it asking, [untrusted] marks a
- * request made after reading something from outside, and [canStartFresh] whether starting fresh
- * would stop it asking (it read outside text in this conversation, not in its files).
+ * request made after reading something from outside, [canStartFresh] whether starting fresh would
+ * stop it asking (it read outside text in this conversation, not in its files), [kind] classifies
+ * why the run paused (`RAVEN-R7.md` §2), and [grantDurations] lists the duration choices offered
+ * (non-empty only for a clean [ApprovalKind.ScopeGrant]).
  */
 public data class ReplyApproval(
     public val title: String,
@@ -134,4 +138,6 @@ public data class ReplyApproval(
     public val reason: String,
     public val untrusted: Boolean,
     public val canStartFresh: Boolean = false,
+    public val kind: ApprovalKind = ApprovalKind.Action,
+    public val grantDurations: List<GrantDuration> = emptyList(),
 )

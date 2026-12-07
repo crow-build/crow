@@ -478,6 +478,26 @@ class ChatScreenSmokeTest {
                     scrollTo("Create raven")
                     tapVisible("Create raven")
                     app.settle()
+                    assertNotNull(onScreen("Create Shopper?"), "scope confirmation card appears")
+                    tap(
+                        app,
+                        checkNotNull(
+                            visibleBounds(app) { label, info ->
+                                info.isClickable && label == "Create"
+                            }
+                        ) {
+                            "no Create button on confirmation card"
+                        },
+                    )
+                    val createDeadline = System.currentTimeMillis() + 5_000L
+                    while (ravens.byId("shopper") == null) {
+                        check(System.currentTimeMillis() < createDeadline) {
+                            "Shopper was not created"
+                        }
+                        app.settle()
+                        Thread.sleep(5)
+                    }
+                    app.settle()
                     assertNotNull(
                         onScreen("Hi, I'm Shopper."),
                         "a new raven opens its conversation",

@@ -7,6 +7,8 @@ import crow.lens.ButtonSize
 import crow.lens.ButtonVariant
 import crow.lens.Lens
 import crow.lens.LensRadius
+import crow.agent.ApprovalKind
+import crow.agent.GrantDuration
 import crow.agent.Provenance
 import crow.agent.ui.TraceStatus
 import crow.lens.agent.AgentMarkdown
@@ -57,7 +59,7 @@ internal fun MessageRow(
     @Once onOpenSettings: () -> Unit,
     @Once onOpenImage: (MediaItem) -> Unit,
     /** Answers the approval the reply waits for ([LiveMessage.approval]). */
-    @Once onAnswer: (approved: Boolean) -> Unit = {},
+    @Once onAnswer: (approved: Boolean, grantDuration: GrantDuration) -> Unit = { _, _ -> },
     @Once onStartFresh: () -> Unit = {},
 ) {
     if (message.role == MessageRole.User) {
@@ -211,16 +213,19 @@ private fun TimerWakePill(label: String) {
 @Ui
 private fun ApprovalPrompt(
     @Once message: LiveMessage,
-    @Once onAnswer: (approved: Boolean) -> Unit,
+    @Once onAnswer: (approved: Boolean, grantDuration: GrantDuration) -> Unit,
     @Once onStartFresh: () -> Unit,
 ) {
     ApprovalCard(
         title = message.approval.value?.title.orEmpty(),
         actionSummary = message.approval.value?.summary.orEmpty(),
-        onApprove = { onAnswer(true) },
-        onDeny = { onAnswer(false) },
+        onApprove = { onAnswer(true, GrantDuration.Once) },
+        onDeny = { onAnswer(false, GrantDuration.Once) },
         provenance = if (message.approval.value?.untrusted == true) Provenance.Untrusted else Provenance.Trusted,
         approveLabel = "Allow",
+        kind = message.approval.value?.kind ?: ApprovalKind.Action,
+        grantDurations = message.approval.value?.grantDurations.orEmpty(),
+        onApproveWithDuration = { duration -> onAnswer(true, duration) },
         details = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(

@@ -27,6 +27,7 @@ import crow.raven.models.OpenRouterModelSource
 import crow.raven.notify.RavenNotifications
 import crow.raven.ravens.RavenReplies
 import crow.raven.ravens.Ravens
+import crow.raven.safety.ReactiveScopeStore
 import crow.raven.timers.RavenTimers
 import crow.runtime.CrowApplication
 import crow.runtime.ProcessHost
@@ -50,6 +51,7 @@ public interface RavenGraph {
     public val conversation: ConversationState
     public val models: ModelCatalog
     public val scopes: ScopeStore
+    public val reactiveScopes: ReactiveScopeStore
     public val ravens: Ravens
     public val ravenReplies: RavenReplies
     public val notifications: RavenNotifications
@@ -135,12 +137,20 @@ public fun ravens(process: ProcessHost): Ravens =
 public fun scopeStore(process: ProcessHost, ravens: Ravens): ScopeStore =
     FileScopeStore(RavenScopes.file(process, ravens))
 
+/** Reactive UI wrapper over [scopes] keeping all disk I/O off the UI thread (`RAVEN-R7.md` §§1–3). */
+@Provides(App::class)
+public fun reactiveScopeStore(
+    scopes: ScopeStore,
+    process: ProcessHost,
+): ReactiveScopeStore =
+    ReactiveScopeStore(delegate = scopes, scope = process.owner.coroutineScope)
+
 /** A raven's replies run on `crow-agent-android`'s `AgentHost` at process scope. */
 @Provides(App::class)
 public fun ravenReplies(
     process: ProcessHost,
     ravens: Ravens,
-    scopes: ScopeStore,
+    reactiveScopes: ReactiveScopeStore,
     repository: ConversationRepository,
     store: ReactiveStore,
     settings: ChatSettings,
@@ -157,7 +167,7 @@ public fun ravenReplies(
         keys = keys,
         backends = backends,
         images = images,
-        scopeStore = scopes,
+        scopeStore = reactiveScopes,
     )
 
 /** Process-scoped timer scheduler sharing [RavenReplies]'s `AgentHost` and `FileTimerStore`. */
