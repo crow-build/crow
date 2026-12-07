@@ -19,6 +19,9 @@ Status: design proposal, 2026-12-07; reviewed 2026-12-08 (see Review decisions, 
     - **C. Screen text from the assistant ships in R8, default off,** as §4.3 says; screenshots wait for R9.
     - **D. Order after R8a2: intents (R8d), notifications (R8b), device data (R8e), assistant (R8c).**
 
+11. **R8a2 shrinks (2026-12-08):** it wires R8a1 into Raven (the "Hide 2FA codes and money amounts" switch, the runner's filter mode, hidden-item counts on receipts) and nothing else. `Permissions.openAppSettings()`, `AndroidPhonePool`, the Grant button and the phone-permission chips move to the first slice whose capability needs an OS grant (R8b1 or R8e1, whichever comes first), since intents (R8d) need none and a Grant button with nothing to grant has no user.
+12. **Background intent launches escalate through a new `AlwaysAskCategory.OpensApp`** (no biometrics; label "Opens an app"): Android blocks starting another app's screen from the background, so a backgrounded intent tool always asks, and the person allows it in the foreground (decision 8).
+
 ## 1. Ownership, layering, threading, and open R6/R7 device findings
 
 **Decision: zero new modules.** Pure-JVM safety/triage/tool contracts stay in `crow-agent`, reusable Android OS bindings (`NotificationListenerService`, `VoiceInteractionService`, `Permissions.openAppSettings()`, `SpecialAccess` extensions) live in `crow-system`, opt-in manifest generation lives in `crow-codegen` / `crow-build` / `build-logic` (`checkBuildParity`), agent-body bridges and Android tool implementations live in `crow-agent-android`, unstyled approval CTA extensions live in `crow-agent-ui` + `crow-lens-agent`, and Raven screens/wiring live in `apps/raven`.

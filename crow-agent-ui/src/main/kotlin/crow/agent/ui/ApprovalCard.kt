@@ -87,6 +87,7 @@ public fun AlwaysAskCategory.defaultLabel(): String =
         AlwaysAskCategory.ActingAsPerson -> "Acts as you"
         AlwaysAskCategory.Irreversible -> "Can't be undone"
         AlwaysAskCategory.Credentials -> "Credentials"
+        AlwaysAskCategory.OpensApp -> "Opens an app"
     }
 
 /** Default button and TalkBack label for [this] capability grant duration (`RAVEN-R7.md` §2). */

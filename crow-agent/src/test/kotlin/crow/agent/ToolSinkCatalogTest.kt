@@ -55,6 +55,16 @@ class ToolSinkCatalogTest {
             "set_timer" to ToolSinkClass.LocalOnly,
             "list_timers" to ToolSinkClass.LocalOnly,
             "cancel_timer" to ToolSinkClass.LocalOnly,
+            // IntentTools (hand model-chosen text and targets to other apps, RAVEN-R8.md §5).
+            "set_alarm" to ToolSinkClass.OffDeviceSink,
+            "set_countdown" to ToolSinkClass.OffDeviceSink,
+            "insert_calendar_event" to ToolSinkClass.OffDeviceSink,
+            "compose_email" to ToolSinkClass.OffDeviceSink,
+            "share_text" to ToolSinkClass.OffDeviceSink,
+            "dial_number" to ToolSinkClass.OffDeviceSink,
+            "open_maps" to ToolSinkClass.OffDeviceSink,
+            "open_app" to ToolSinkClass.OffDeviceSink,
+            "open_settings" to ToolSinkClass.OffDeviceSink,
         )
 
     private fun buildShippedTools(): List<AgentTool<*>> {
@@ -73,7 +83,15 @@ class ToolSinkCatalogTest {
                 agentId = "catalog-agent",
                 store = FileTimerStore(AgentDirectory(dir)),
             ).all()
-        return workspaceTools + timerTools
+        val intentTools =
+            IntentTools(
+                object : IntentBackend {
+                    override val isForeground: Boolean = true
+
+                    override suspend fun launch(request: IntentRequest): IntentLaunch = IntentLaunch.Opened()
+                }
+            ).all()
+        return workspaceTools + timerTools + intentTools
     }
 
     @Test
