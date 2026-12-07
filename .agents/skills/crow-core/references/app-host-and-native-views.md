@@ -71,7 +71,7 @@ crowApp {
 ## `AppHost`, `ProcessHost` & Declarative Window APIs (`crow.runtime`, `crow.ui`)
 
 - **Host queries (`@Ui`):** `windowSize()` (`width: Dp`, `height: Dp` — independent signals), `displayDensity(): Float`, `appContext(): Context`, `systemDarkTheme(): Read<Boolean>`, `userInteractionClock(): () -> Long`.
-- **Ambient hosts:** `LocalAppHost.current` (`lifecycle`, `config: SystemConfig`, `window`, `onDeepLink`, `onMemoryPressure`, `checkPermission`, `requestPermission`) and `LocalProcessHost.current` (`owner`, `isForeground: Read<Boolean>`, `isDebug`, `isMainProcess`, `processName`, `onMemoryPressure`, `getOrPut(ProcessKey<T>) { ... }`).
+- **Ambient hosts:** `LocalAppHost.current` (`lifecycle`, `config: SystemConfig`, `window`, `onDeepLink` (every handler the first mount registers gets the launch link; declare the links in `crow.jsonc` `android.deepLinks`), `onMemoryPressure`, `checkPermission`, `requestPermission`) and `LocalProcessHost.current` (`owner`, `isForeground: Read<Boolean>`, `isDebug`, `isMainProcess`, `processName`, `onMemoryPressure`, `getOrPut(ProcessKey<T>) { ... }`).
   - Android extensions (`crow.ui.node`): `processHost.androidContext`, `context.crowProcessHost`.
 - **Declarative window effects (`@Ui`):**
   ```kotlin
