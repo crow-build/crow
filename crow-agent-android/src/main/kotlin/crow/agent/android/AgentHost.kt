@@ -1583,6 +1583,7 @@ public class AgentHost(
                                 tainted = event.tainted,
                                 kind = event.kind,
                                 missingCapabilities = event.missingCapabilities,
+                                taintSources = event.taintSources,
                             )
                     )
             }

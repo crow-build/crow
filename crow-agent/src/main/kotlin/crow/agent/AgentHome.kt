@@ -284,7 +284,13 @@ public class AgentDirectory(public val root: File) {
                     workspaceTools = workspaceTools,
                 )
             val untrusted = user.untrusted || index.untrusted
-            TrustedText(text, if (untrusted) Provenance.Untrusted else Provenance.Trusted)
+            val sources =
+                if (untrusted) {
+                    TaintSources.collect(user.taintSources + index.taintSources)
+                } else {
+                    emptyList()
+                }
+            TrustedText(text, if (untrusted) Provenance.Untrusted else Provenance.Trusted, sources)
         }
 
     public companion object {

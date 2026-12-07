@@ -19,6 +19,7 @@ import crow.agent.PendingApproval
 import crow.agent.PhonePoolState
 import crow.agent.Provenance
 import crow.agent.ScopeStore
+import crow.agent.TaintSources
 import crow.agent.TimerBudget
 import crow.agent.TimerStore
 import crow.agent.TimerTools
@@ -693,7 +694,7 @@ public class RavenReplies(
                 bubbles[ravenId] = bubble
                 runningSignal(ravenId).value = true
                 bubble.pendingApprovalId = pending.approvalId
-                showApproval(ravenId, bubble, pending)
+                showApproval(bubble, pending)
                 persistMessage(reply, flush = true)
                 notifyAttached(reply)
             }
@@ -1058,26 +1059,8 @@ public class RavenReplies(
             }
         }
 
-    private fun showApproval(ravenId: String, bubble: RunBubble, pending: PendingApproval) {
-        if (!pending.tainted) {
-            bubble.message.approval.value = approvalFor(pending, filesUntrusted = false)
-            return
-        }
-        val expectedId = pending.approvalId
-        scope.launch(io) {
-            val filesUntrusted =
-                try {
-                    ravens.directory.prompt(ravenId).untrusted
-                } catch (_: Exception) {
-                    false
-                }
-            val approval = approvalFor(pending, filesUntrusted)
-            withContext(scopeDispatcher) {
-                if (bubble.pendingApprovalId == expectedId) {
-                    bubble.message.approval.value = approval
-                }
-            }
-        }
+    private fun showApproval(bubble: RunBubble, pending: PendingApproval) {
+        bubble.message.approval.value = approvalFor(pending)
     }
 
     private fun settleBubble(ravenId: String, bubble: RunBubble, clearRunning: Boolean) {
@@ -1185,8 +1168,8 @@ public class RavenReplies(
                     )
                 }
 
-        /** What the approval card shows for [pending], and why it asks (`RAVEN-R5C.md` §3.4). */
-        fun approvalFor(pending: PendingApproval, filesUntrusted: Boolean): ReplyApproval {
+        /** What the approval card shows for [pending], and why it asks (`RAVEN-R5C.md` §3.4, `RAVEN-R7.md` §4). */
+        fun approvalFor(pending: PendingApproval, filesUntrusted: Boolean = false): ReplyApproval {
             val args = jsonFields(pending.argumentsJson)
             val path = args.text("path")
             val (title, summary) =
@@ -1203,23 +1186,107 @@ public class RavenReplies(
                         "Let it use ${pending.toolName}?" to
                             clip(pending.argumentsJson, SUMMARY_LIMIT)
                 }
-            val reason =
-                when {
-                    !pending.tainted -> "It asks before this every time."
-                    filesUntrusted ->
-                        "What it knows about you, or its memory, has text you haven't reviewed. " +
-                            "Review it and save it to stop it asking."
-                    else ->
-                        "It read something from outside in this conversation. Start fresh to stop it asking."
+            val (reason, canStartFresh) =
+                if (!pending.tainted) {
+                    "It asks before this every time." to false
+                } else {
+                    taintExplanation(pending.taintSources, filesUntrusted)
                 }
             return ReplyApproval(
                 title = title,
                 summary = summary,
                 reason = reason,
                 untrusted = pending.tainted,
-                canStartFresh = pending.tainted && !filesUntrusted,
+                canStartFresh = canStartFresh,
             )
         }
+
+        /** Formats [taintSources] into `(reason, canStartFresh)` for a tainted approval (`RAVEN-R7.md` §4). */
+        internal fun taintExplanation(
+            taintSources: List<String>,
+            legacyFilesUntrusted: Boolean = false,
+        ): Pair<String, Boolean> {
+            if (taintSources.isEmpty()) {
+                return if (legacyFilesUntrusted) {
+                    "What it knows about you, or its memory, has text you haven't reviewed. " +
+                        "Review it and save it to stop it asking." to false
+                } else {
+                    "It read something from outside in this conversation. Start fresh to stop it asking." to true
+                }
+            }
+            val promptFiles = taintSources.filter { it in PROMPT_FILE_SOURCES }
+            val otherSources = taintSources.filter { it !in PROMPT_FILE_SOURCES }
+            if (promptFiles.isNotEmpty()) {
+                val hasUser = TaintSources.FILE_USER in promptFiles
+                val hasIndex = TaintSources.FILE_MEMORY_INDEX in promptFiles
+                val lead =
+                    when {
+                        hasUser && hasIndex -> "USER.md and memory/INDEX.md have text you haven't reviewed."
+                        hasUser -> "USER.md has text you haven't reviewed."
+                        else -> "Its memory index (memory/INDEX.md) has text you haven't reviewed."
+                    }
+                val also =
+                    if (otherSources.isNotEmpty()) {
+                        " Also saw ${otherSources.joinToString(", ", transform = ::shortTaintLabel)}."
+                    } else {
+                        ""
+                    }
+                val action =
+                    if (hasUser && hasIndex) " Review and save them to stop it asking."
+                    else " Review it and save it to stop it asking."
+                return (lead + also + action) to false
+            }
+            val lead =
+                if (otherSources.size > 1 && otherSources.all { it.startsWith(TaintSources.PREFIX_FILE) }) {
+                    val paths = otherSources.joinToString(", ") { it.removePrefix(TaintSources.PREFIX_FILE) }
+                    "It read unreviewed notes ($paths) in this conversation"
+                } else {
+                    val primary = describeTaintSource(otherSources.first())
+                    if (otherSources.size > 1) {
+                        val extras = otherSources.drop(1).joinToString(", ", transform = ::shortTaintLabel)
+                        "$primary; also: $extras"
+                    } else {
+                        primary
+                    }
+                }
+            return "$lead. Start fresh to stop it asking." to true
+        }
+
+        private val PROMPT_FILE_SOURCES: Set<String> =
+            setOf(TaintSources.FILE_USER, TaintSources.FILE_MEMORY_INDEX)
+
+        private fun describeTaintSource(source: String): String =
+            when {
+                source.startsWith(TaintSources.PREFIX_FILE) ->
+                    "It read an unreviewed note (${source.removePrefix(TaintSources.PREFIX_FILE)}) in this conversation"
+                source.startsWith(TaintSources.PREFIX_TIMER) ->
+                    "A timer set after outside text woke it (${source.removePrefix(TaintSources.PREFIX_TIMER)})"
+                source.startsWith(TaintSources.PREFIX_NOTIFICATION) ->
+                    "It read a notification (${source.removePrefix(TaintSources.PREFIX_NOTIFICATION)}) in this conversation"
+                source.startsWith(TaintSources.PREFIX_SCREEN) ->
+                    "It read screen text (${source.removePrefix(TaintSources.PREFIX_SCREEN)}) in this conversation"
+                source.startsWith(TaintSources.PREFIX_WEB) ->
+                    "It read a web page (${source.removePrefix(TaintSources.PREFIX_WEB)}) in this conversation"
+                source.startsWith(TaintSources.PREFIX_RAVEN) ->
+                    "It received a message from another raven (${source.removePrefix(TaintSources.PREFIX_RAVEN)}) in this conversation"
+                source == TaintSources.UNLABELED -> "It read something from outside in this conversation"
+                else -> "It read outside text ($source) in this conversation"
+            }
+
+        private fun shortTaintLabel(source: String): String =
+            when {
+                source.startsWith(TaintSources.PREFIX_FILE) -> source.removePrefix(TaintSources.PREFIX_FILE)
+                source.startsWith(TaintSources.PREFIX_TIMER) -> "timer ${source.removePrefix(TaintSources.PREFIX_TIMER)}"
+                source.startsWith(TaintSources.PREFIX_NOTIFICATION) ->
+                    "notification ${source.removePrefix(TaintSources.PREFIX_NOTIFICATION)}"
+                source.startsWith(TaintSources.PREFIX_SCREEN) ->
+                    "screen ${source.removePrefix(TaintSources.PREFIX_SCREEN)}"
+                source.startsWith(TaintSources.PREFIX_WEB) -> source.removePrefix(TaintSources.PREFIX_WEB)
+                source.startsWith(TaintSources.PREFIX_RAVEN) ->
+                    "raven ${source.removePrefix(TaintSources.PREFIX_RAVEN)}"
+                source == TaintSources.UNLABELED -> "something from outside"
+                else -> source
+            }
 
         /** [text], cut to [limit] characters with a note of how much more there is. */
         fun clip(text: String, limit: Int): String =

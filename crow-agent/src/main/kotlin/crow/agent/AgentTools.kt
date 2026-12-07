@@ -88,6 +88,13 @@ public data class ToolExecutionResult(
     val isError: Boolean = false,
     /** Trust classification of [output] for provenance propagation. */
     val provenance: Provenance = Provenance.Untrusted,
+    /**
+     * Optional normalized label naming the untrusted origin of [output] (for example
+     * `"file:memory/clip.md"`, `"timer:Stretch"`, or `"web:example.com"`), carried into approval
+     * prompts when [provenance] is [Provenance.Untrusted] (`RAVEN-R7.md` §4). Never contains file
+     * contents or secrets.
+     */
+    val source: String? = null,
 )
 
 /**

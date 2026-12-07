@@ -13,6 +13,11 @@ public data class TrustedText(
     val text: String,
     /** [Provenance.Trusted] only when every byte of [text] came from the person or a clean run. */
     val provenance: Provenance = Provenance.Trusted,
+    /**
+     * Normalized taint source labels (for example `"file:USER.md"`, `"file:memory/INDEX.md"`) that
+     * made [provenance] [Provenance.Untrusted], in oldest-first order (`RAVEN-R7.md` §4).
+     */
+    val taintSources: List<String> = emptyList(),
 ) {
     /** `true` when [provenance] is [Provenance.Untrusted]. */
     val untrusted: Boolean
@@ -47,7 +52,14 @@ public class FileTrust(
      */
     public fun read(file: File): TrustedText {
         val bytes = if (file.isFile) file.readBytes() else ByteArray(0)
-        return TrustedText(bytes.toString(Charsets.UTF_8), provenanceOf(file, bytes))
+        val provenance = provenanceOf(file, bytes)
+        val sources =
+            if (provenance == Provenance.Untrusted) {
+                listOfNotNull(keyOf(file)?.let { TaintSources.file(it) })
+            } else {
+                emptyList()
+            }
+        return TrustedText(bytes.toString(Charsets.UTF_8), provenance, sources)
     }
 
     /** Whether [bytes], read from [file], are what was recorded as trusted. */

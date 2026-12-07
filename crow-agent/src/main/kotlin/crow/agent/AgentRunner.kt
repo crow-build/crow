@@ -55,6 +55,12 @@ public data class PendingApproval(
     val kind: ApprovalKind = ApprovalKind.Action,
     /** Capabilities missing from the phone pool or currently set to [CapabilityGrantState.Ask]. */
     val missingCapabilities: Set<Capability> = emptySet(),
+    /**
+     * Up to [TaintSources.MAX_SOURCES] distinct untrusted source labels (oldest-first) explaining
+     * what tainted the run before this call (`RAVEN-R7.md` §4). Empty when [tainted] is `false` or
+     * when replaying legacy logs written before source attribution.
+     */
+    val taintSources: List<String> = emptyList(),
 )
 
 /** Outcome of one [AgentRunner.runPending] wake-up. */
@@ -127,6 +133,12 @@ public data class AgentReplayState(
     val resumeAttempts: Int = 0,
     /** Capabilities granted with [GrantDuration.ForThisTask] for the currently active run. */
     val taskGrantedCapabilities: Set<Capability> = emptySet(),
+    /**
+     * Per message in [messages]: normalized taint source labels carried by that message (oldest-first,
+     * capped at [TaintSources.MAX_SOURCES]). Empty for trusted messages or unattributed legacy
+     * messages. Aligned 1-to-1 with [messages] (`RAVEN-R7.md` §4).
+     */
+    val messageTaintSources: List<List<String>> = List(messages.size) { emptyList() },
 ) {
     /** Returns the turn-scoped key identifying [callId] within [currentTurnSeq]. */
     public fun turnCallKey(callId: String): String = "$currentTurnSeq:$callId"
@@ -196,7 +208,8 @@ public object AgentReplay {
     public fun replay(entries: List<AgentEventEntry>): AgentReplayState {
         val messages = ArrayList<ModelMessage>()
         val messageTainted = ArrayList<Boolean>()
-        val deferredUserMessages = ArrayList<Pair<ModelMessage, Boolean>>()
+        val messageTaintSources = ArrayList<List<String>>()
+        val deferredUserMessages = ArrayList<Triple<ModelMessage, Boolean, List<String>>>()
         val receipts = ArrayList<PrivacyReceipt>()
         val absorbedIds = LinkedHashSet<String>()
         val requestedCalls = LinkedHashMap<String, AgentEvent.ToolCallRequested>()
@@ -218,14 +231,17 @@ public object AgentReplay {
         var runCount = 0
         var resumeAttempts = 0
 
-        fun add(message: ModelMessage, tainted: Boolean) {
+        fun add(message: ModelMessage, tainted: Boolean, sources: List<String> = emptyList()) {
             messages += message
             messageTainted += tainted
+            messageTaintSources +=
+                if (tainted) TaintSources.collect(sources).ifEmpty { listOf(TaintSources.UNLABELED) }
+                else emptyList()
         }
 
         fun flushDeferredIfReady() {
             if (requestedCalls.isEmpty() && deferredUserMessages.isNotEmpty()) {
-                for ((message, tainted) in deferredUserMessages) add(message, tainted)
+                for ((message, tainted, sources) in deferredUserMessages) add(message, tainted, sources)
                 deferredUserMessages.clear()
             }
         }
@@ -269,15 +285,19 @@ public object AgentReplay {
                     absorbedIds += e.id
                     val msg = ModelMessage(role = ModelRole.User, content = e.text)
                     val tainted = e.provenance == Provenance.Untrusted
+                    val sources = if (tainted && e.source != null) listOf(e.source) else emptyList()
                     // Never interleave a user message between an Assistant(toolCalls) turn and its
                     // pending Tool results; buffer it until the turn's tool calls finish.
-                    if (requestedCalls.isNotEmpty()) deferredUserMessages += msg to tainted else add(msg, tainted)
+                    if (requestedCalls.isNotEmpty()) deferredUserMessages += Triple(msg, tainted, sources)
+                    else add(msg, tainted, sources)
                 }
                 is AgentEvent.SystemNote -> {
                     absorbedIds += e.id
                     val msg = ModelMessage(role = ModelRole.User, content = e.text)
                     val tainted = e.provenance == Provenance.Untrusted
-                    if (requestedCalls.isNotEmpty()) deferredUserMessages += msg to tainted else add(msg, tainted)
+                    val sources = if (tainted && e.source != null) listOf(e.source) else emptyList()
+                    if (requestedCalls.isNotEmpty()) deferredUserMessages += Triple(msg, tainted, sources)
+                    else add(msg, tainted, sources)
                 }
                 is AgentEvent.AssistantMessage -> {
                     flushDeferredIfReady()
@@ -290,6 +310,7 @@ public object AgentReplay {
                             reasoningDetailsJson = e.reasoningDetailsJson,
                         ),
                         e.tainted,
+                        e.taintSources,
                     )
                     // Ensure tool calls declared on AssistantMessage are tracked even if a crash
                     // occurred before individual ToolCallRequested events were appended.
@@ -332,6 +353,7 @@ public object AgentReplay {
                                 tainted = e.tainted,
                                 kind = e.kind,
                                 missingCapabilities = e.missingCapabilities,
+                                taintSources = e.taintSources,
                             )
                     }
                 }
@@ -355,6 +377,8 @@ public object AgentReplay {
                     val key = "$currentTurnSeq:${e.callId}"
                     completedCallKeys += key
                     requestedCalls.remove(key)
+                    val tainted = e.provenance == Provenance.Untrusted
+                    val sources = if (tainted && e.source != null) listOf(e.source) else emptyList()
                     add(
                         ModelMessage(
                             role = ModelRole.Tool,
@@ -362,7 +386,8 @@ public object AgentReplay {
                             toolCallId = e.callId,
                             toolName = e.toolName,
                         ),
-                        e.provenance == Provenance.Untrusted,
+                        tainted,
+                        sources,
                     )
                     flushDeferredIfReady()
                 }
@@ -391,7 +416,11 @@ public object AgentReplay {
                     taskGrantedCapabilities.clear()
                     answerCutOffCalls(STOPPED_TOOL_RESULT)
                     if (e.partialText.isNotBlank()) {
-                        add(ModelMessage(role = ModelRole.Assistant, content = e.partialText), e.tainted)
+                        add(
+                            ModelMessage(role = ModelRole.Assistant, content = e.partialText),
+                            e.tainted,
+                            e.taintSources,
+                        )
                     }
                 }
                 is AgentEvent.RunFailed -> {
@@ -440,6 +469,7 @@ public object AgentReplay {
             startedToolCallIds = startedCallKeys,
             resumeAttempts = resumeAttempts,
             taskGrantedCapabilities = taskGrantedCapabilities,
+            messageTaintSources = messageTaintSources,
         )
     }
 }
@@ -535,6 +565,8 @@ public class AgentRunner(
     private val streamed = StringBuilder()
     /** Whether the request [streamed] answers was tainted. */
     @Volatile private var streamingTainted = false
+    /** Taint source labels for the request [streamed] answers, carried into [AgentEvent.RunStopped]. */
+    @Volatile private var streamingTaintSources: List<String> = emptyList()
     private val messageCounter = AtomicLong(0L)
     @Volatile private var currentStatus = AgentReplay.replay(eventLog).status
 
@@ -708,6 +740,8 @@ public class AgentRunner(
             } finally {
                 synchronized(stopGate) { activeJob = null }
                 synchronized(streamed) { streamed.clear() }
+                streamingTainted = false
+                streamingTaintSources = emptyList()
             }
         }
 
@@ -716,7 +750,17 @@ public class AgentRunner(
         val runId = AgentReplay.replay(eventLog).activeRunId
         if (runId != null) {
             val safePartial = VaultPlaceholders.redactSecrets(partialText, vault.knownSecretValues())
-            eventLog.append(AgentEvent.RunStopped(runId, safePartial, clock.nowMillis(), streamingTainted))
+            val stoppedTainted = safePartial.isNotEmpty() && streamingTainted
+            val stoppedSources = if (stoppedTainted) streamingTaintSources else emptyList()
+            eventLog.append(
+                AgentEvent.RunStopped(
+                    runId = runId,
+                    partialText = safePartial,
+                    timestampMillis = clock.nowMillis(),
+                    tainted = stoppedTainted,
+                    taintSources = stoppedSources,
+                )
+            )
         }
         val status = AgentReplay.replay(eventLog).status
         currentStatus = status
@@ -932,6 +976,21 @@ public class AgentRunner(
                     val requestTainted =
                         runSystemPrompt.untrusted ||
                             state.messageTainted.subList(windowStart, state.messageTainted.size).any { it }
+                    val requestTaintSources =
+                        if (requestTainted) {
+                            val rawSources = ArrayList<String>()
+                            if (runSystemPrompt.untrusted) {
+                                rawSources += runSystemPrompt.taintSources.ifEmpty { listOf(TaintSources.UNLABELED) }
+                            }
+                            for (i in windowStart until state.messageTaintSources.size) {
+                                if (state.messageTainted[i]) {
+                                    rawSources += state.messageTaintSources[i]
+                                }
+                            }
+                            TaintSources.collect(rawSources, secretValues = secretValues)
+                        } else {
+                            emptyList()
+                        }
                     val modelMessages = buildList {
                         if (safeSystemPrompt.isNotBlank()) {
                             add(ModelMessage(role = ModelRole.System, content = safeSystemPrompt))
@@ -966,12 +1025,15 @@ public class AgentRunner(
 
                     synchronized(streamed) { streamed.clear() }
                     streamingTainted = requestTainted
+                    streamingTaintSources = requestTaintSources
                     val response = provider.complete(request, streamTo)
                     // A reply that comes back after a Stop (a provider that noticed it late) is not
                     // logged: the person never saw it. The Stop keeps what had streamed.
                     currentCoroutineContext().ensureActive()
                     // Logged below as the assistant message: no longer partial.
                     synchronized(streamed) { streamed.clear() }
+                    streamingTainted = false
+                    streamingTaintSources = emptyList()
                     turnsExecuted++
 
                     val safeText =
@@ -1003,6 +1065,7 @@ public class AgentRunner(
                             toolCalls = safeCalls,
                             reasoningDetailsJson = safeDetails,
                             tainted = requestTainted,
+                            taintSources = requestTaintSources,
                             timestampMillis = clock.nowMillis(),
                         )
                     )
@@ -1126,12 +1189,19 @@ public class AgentRunner(
                                 "[${ev.source}] ${ev.text}",
                                 secretValues,
                             )
+                        val source =
+                            if (ev.provenance == Provenance.Untrusted) {
+                                TaintSources.normalize(ev.source, secretValues)
+                            } else {
+                                null
+                            }
                         eventLog.append(
                             AgentEvent.UserMessage(
                                 id = ev.id,
                                 text = safeText,
                                 provenance = ev.provenance,
                                 timestampMillis = ev.createdAtMillis,
+                                source = source,
                             )
                         )
                         appendedAny = true
@@ -1145,12 +1215,19 @@ public class AgentRunner(
                             if (ev.payload.isNullOrBlank()) "[Timer: ${ev.label}]"
                             else "[Timer: ${ev.label}] ${ev.payload}"
                         val safeBody = VaultPlaceholders.redactSecrets(rawBody, secretValues)
+                        val source =
+                            if (ev.provenance == Provenance.Untrusted) {
+                                TaintSources.timer(ev.label, secretValues)
+                            } else {
+                                null
+                            }
                         eventLog.append(
                             AgentEvent.SystemNote(
                                 id = noteId,
                                 text = safeBody,
                                 provenance = ev.provenance,
                                 timestampMillis = ev.createdAtMillis,
+                                source = source,
                             )
                         )
                         appendedAny = true
@@ -1250,10 +1327,16 @@ public class AgentRunner(
         // assistant message).
         // Calls run in order, so every result recorded for this turn came before the open calls.
         val turnStart = state.messages.indexOfLast { it.role == ModelRole.Assistant }
-        var runTainted =
-            (turnStart + 1 until state.messages.size).any {
-                state.messages[it].role == ModelRole.Tool && state.messageTainted[it]
+        val turnTaintSources =
+            if (turnStart >= 0) state.messageTaintSources[turnStart] else emptyList()
+        var runTainted = false
+        val runTaintSources = ArrayList<String>()
+        for (i in turnStart + 1 until state.messages.size) {
+            if (state.messages[i].role == ModelRole.Tool && state.messageTainted[i]) {
+                runTainted = true
+                runTaintSources += state.messageTaintSources[i]
             }
+        }
         val secretValues = vault.knownSecretValues()
         for (call in state.pendingToolCalls) {
             currentCoroutineContext().ensureActive()
@@ -1348,6 +1431,15 @@ public class AgentRunner(
             }
 
             val taintedNow = runTainted || call.tainted
+            val taintSourcesNow =
+                if (taintedNow) {
+                    val combined = ArrayList<String>()
+                    if (call.tainted) combined += turnTaintSources
+                    combined += runTaintSources
+                    TaintSources.collect(combined, secretValues = secretValues)
+                } else {
+                    emptyList()
+                }
             val askCaps =
                 if (liveScopeStore != null && callCaps.isNotEmpty()) {
                     callCaps.filterTo(LinkedHashSet()) { cap ->
@@ -1374,6 +1466,7 @@ public class AgentRunner(
                         tool = tool,
                         call = call,
                         taintedNow = taintedNow,
+                        taintSources = taintSourcesNow,
                         kind = ApprovalKind.PhonePoolMissing,
                         missingCapabilities = missingFromPool,
                         runReceipts = runReceipts,
@@ -1410,6 +1503,7 @@ public class AgentRunner(
                         tool = tool,
                         call = call,
                         taintedNow = taintedNow,
+                        taintSources = taintSourcesNow,
                         kind = ApprovalKind.AlwaysAsk,
                         missingCapabilities = askCaps,
                         runReceipts = runReceipts,
@@ -1426,6 +1520,7 @@ public class AgentRunner(
                         tool = tool,
                         call = call,
                         taintedNow = true,
+                        taintSources = taintSourcesNow,
                         kind = ApprovalKind.Action,
                         missingCapabilities = askCaps,
                         runReceipts = runReceipts,
@@ -1443,6 +1538,7 @@ public class AgentRunner(
                         tool = tool,
                         call = call,
                         taintedNow = taintedNow,
+                        taintSources = taintSourcesNow,
                         kind = ApprovalKind.ScopeGrant,
                         missingCapabilities = askCaps,
                         runReceipts = runReceipts,
@@ -1470,8 +1566,15 @@ public class AgentRunner(
                     context = ctx,
                     runReceipts = runReceipts,
                 )
+            val safeSource =
+                if (result.provenance == Provenance.Untrusted) {
+                    TaintSources.normalize(result.source, secretValues)
+                } else {
+                    null
+                }
             if (result.provenance == Provenance.Untrusted) {
                 runTainted = true
+                runTaintSources += safeSource ?: TaintSources.UNLABELED
             }
             eventLog.append(
                 AgentEvent.ToolResult(
@@ -1482,6 +1585,7 @@ public class AgentRunner(
                     isError = result.isError,
                     provenance = result.provenance,
                     timestampMillis = clock.nowMillis(),
+                    source = safeSource,
                 )
             )
         }
@@ -1503,12 +1607,14 @@ public class AgentRunner(
         tool: AgentTool<*>,
         call: AgentEvent.ToolCallRequested,
         taintedNow: Boolean,
+        taintSources: List<String>,
         kind: ApprovalKind,
         missingCapabilities: Set<Capability>,
         runReceipts: List<PrivacyReceipt>,
         turnsExecuted: Int,
     ): AgentRunResult {
         val approvalId = "apr_${runId}_t${state.currentTurnSeq}_${call.callId}"
+        val effectiveSources = if (taintedNow) taintSources else emptyList()
         val capsLabel = missingCapabilities.joinToString(", ") { it.name }
         val reason =
             when (kind) {
@@ -1542,6 +1648,7 @@ public class AgentRunner(
                 tainted = taintedNow,
                 kind = kind,
                 missingCapabilities = missingCapabilities,
+                taintSources = effectiveSources,
             )
         eventLog.append(
             AgentEvent.ApprovalRequested(
@@ -1555,6 +1662,7 @@ public class AgentRunner(
                 timestampMillis = clock.nowMillis(),
                 kind = kind,
                 missingCapabilities = missingCapabilities,
+                taintSources = effectiveSources,
             )
         )
         eventLog.append(
