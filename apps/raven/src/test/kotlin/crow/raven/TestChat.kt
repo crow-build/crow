@@ -1,5 +1,6 @@
 package crow.raven
 
+import crow.agent.ModelProvider
 import crow.raven.backend.ChatBackend
 import crow.raven.backend.ChatBackends
 import crow.raven.backend.FakeBackend
@@ -15,17 +16,17 @@ import crow.raven.data.ImageStore
 import crow.raven.data.InMemoryApiKeyStore
 import crow.raven.ravens.RavenReplies
 import crow.raven.ravens.Ravens
-import crow.agent.ModelProvider
-import kotlin.coroutines.EmptyCoroutineContext
-import crow.signals.currentOwner
-import crow.signals.detachedRoot
+import crow.runtime.TestProcessHost
 import crow.signals.flush
 import crow.store.InMemoryStoreBackend
 import crow.store.ReactiveStore
+import kotlin.coroutines.CoroutineContext
+import kotlin.coroutines.EmptyCoroutineContext
 
 /**
- * Chat's state classes wired with fakes, a fixed clock and sequential ids. Replies run on a root
- * owner's coroutine scope, so a test sends and then calls [flush] (as [send] does).
+ * Chat's state classes wired with fakes, a fixed clock, a controllable [TestProcessHost], and
+ * sequential ids. Replies run on [process]'s owner coroutine scope, so a test sends and then calls
+ * [flush] (as [send] does).
  */
 internal class TestChat(
     val chat: ChatBackend = FakeBackend(synchronous = true),
@@ -36,14 +37,17 @@ internal class TestChat(
     openRouterKey: String = "",
     falKey: String = "",
     customClock: (() -> Long)? = null,
-    /** The person's ravens; a raven's conversation replies on `crow-agent` through them. */
+    /** The person's ravens; a raven's conversation replies on `AgentHost` through [RavenReplies]. */
     val ravens: Ravens? = null,
     /** The model a raven runs on; FakeBackend mode's adapter when `null`. */
     provider: ModelProvider? = null,
     /** Where a raven's run works; the owner's scope (so [flush] drives it) unless a test needs real threads. */
-    io: kotlin.coroutines.CoroutineContext = EmptyCoroutineContext,
+    io: CoroutineContext = EmptyCoroutineContext,
+    /** Controllable process host providing `foreground`, `work`, `lastExit`, `power`, and `notifications`. */
+    val process: TestProcessHost = TestProcessHost(),
+    /** Whether [RavenReplies] runs `host.recoverOpenRuns()` on construction. */
+    recoverOnStart: Boolean = true,
 ) {
-    private val owner = detachedRoot { checkNotNull(currentOwner()) }
     // Atomic: with real IO threads, raven replies read these off the test's thread.
     private val now = java.util.concurrent.atomic.AtomicLong(1_000L)
     private val nextId = java.util.concurrent.atomic.AtomicInteger(1)
@@ -59,24 +63,29 @@ internal class TestChat(
             keys,
             ChatBackends(chat, chat, imageBackend, imageBackend),
             images,
-            owner.coroutineScope,
+            process.owner.coroutineScope,
             clock,
             ids,
         )
-    /** Raven replies run on the owner's scope too, and on [io], so [flush] drives them unless [io] is a real dispatcher. */
+
+    /** Raven replies run on `AgentHost` at [process] scope. */
     val ravenReplies: RavenReplies? =
         ravens?.let {
             RavenReplies(
-                it,
-                settings,
-                keys,
-                ChatBackends(chat, chat, imageBackend, imageBackend),
-                images,
-                owner.coroutineScope,
+                process = process,
+                ravens = it,
+                repository = repository,
+                store = store,
+                settings = settings,
+                keys = keys,
+                backends = ChatBackends(chat, chat, imageBackend, imageBackend),
+                images = images,
+                scope = process.owner.coroutineScope,
                 io = io,
                 clock = clock,
                 ids = ids,
                 providers = provider?.let { model -> { _ -> model } },
+                recoverOnStart = recoverOnStart,
             )
         }
     val state =
@@ -92,10 +101,10 @@ internal class TestChat(
     /** Sends [text] and lets the reply's queued work run. */
     fun send(text: String): Boolean = state.send(text).also { flush() }
 
-    /** As the app shuts down: the owner (and its scope) goes first, then the graph closes. */
+    /** Closes [ravenReplies], disposes [process], and closes [store]. */
     fun close() {
-        owner.dispose()
         ravenReplies?.close()
+        process.close()
         flush()
         store.close()
     }
