@@ -1001,7 +1001,10 @@ public interface ProcessHost {
      * [create] (under [owner]) on first access. If the created instance implements [AutoCloseable],
      * it is closed automatically when [owner] is disposed (for example, in
      * `TestProcessHost.close()`). Implementations must be thread-safe so background workers and the
-     * UI thread share one instance cleanly.
+     * UI thread share one instance cleanly, and must not enter [owner] off the graph thread (the
+     * reactive runtime is confined to it): created there, [create] runs without an owner, so a
+     * capability whose creation builds reactive state (effects) must first be reached on the graph
+     * thread.
      */
     public fun <T : Any> getOrPut(key: ProcessKey<T>, create: () -> T): T
 

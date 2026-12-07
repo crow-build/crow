@@ -144,4 +144,34 @@ class RuntimeTestHarnessTest {
             unsubscribe()
         }
     }
+
+    @Test
+    fun aCapabilityCreatedOnAWorkerLeavesTheGraphThreadsOwnerAlone() {
+        val process = TestProcessHost()
+        run {
+            val inCreate = java.util.concurrent.CountDownLatch(1)
+            val release = java.util.concurrent.CountDownLatch(1)
+            val closed = java.util.concurrent.atomic.AtomicBoolean(false)
+            val key = ProcessKey<AutoCloseable>("crow.test.worker-cap")
+            root { _ ->
+                val screen = currentOwner()
+                val worker = Thread {
+                    process.getOrPut(key) {
+                        inCreate.countDown()
+                        release.await()
+                        AutoCloseable { closed.set(true) }
+                    }
+                }
+                worker.start()
+                assertTrue(inCreate.await(5, java.util.concurrent.TimeUnit.SECONDS))
+                // The runtime is one-threaded: a worker creating a capability must not swap the
+                // owner this thread is building under.
+                assertSame(screen, currentOwner())
+                release.countDown()
+                worker.join(5_000)
+            }
+            process.close()
+            assertTrue(closed.get(), "a capability made on a worker still closes with the host")
+        }
+    }
 }

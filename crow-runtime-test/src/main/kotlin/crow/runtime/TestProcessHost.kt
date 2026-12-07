@@ -38,6 +38,12 @@ public class TestProcessHost(
     private val memoryListeners = ArrayList<(MemoryPressure) -> Unit>()
     private val capabilities = LinkedHashMap<ProcessKey<*>, Any>()
 
+    /** The thread that built this host, where the test drives the reactive graph. */
+    private val graphThread: Thread = Thread.currentThread()
+
+    /** Capabilities first created off [graphThread]; closed by [close] after [owner]'s cleanups. */
+    private val closeAfterOwner = ArrayList<AutoCloseable>()
+
     override val isDebug: Boolean
         get() = debugFlag
 
@@ -94,10 +100,16 @@ public class TestProcessHost(
             val existing = capabilities[key]
             if (existing != null) return existing as T
             val created =
-                runWithOwner(owner) {
-                    val value = create()
-                    if (value is AutoCloseable) onCleanup { value.close() }
-                    value
+                if (Thread.currentThread() === graphThread) {
+                    runWithOwner(owner) {
+                        val value = create()
+                        if (value is AutoCloseable) onCleanup { value.close() }
+                        value
+                    }
+                } else {
+                    // The reactive runtime is confined to one thread: entering the owner from a
+                    // worker would swap the owner the test thread is building UI under.
+                    create().also { if (it is AutoCloseable) closeAfterOwner += it }
                 }
             capabilities[key] = created
             return created
@@ -116,10 +128,13 @@ public class TestProcessHost(
             // flush.
             flush()
         } finally {
-            synchronized(lock) {
-                capabilities.clear()
-                memoryListeners.clear()
-            }
+            val late =
+                synchronized(lock) {
+                    capabilities.clear()
+                    memoryListeners.clear()
+                    closeAfterOwner.toList().also { closeAfterOwner.clear() }
+                }
+            for (closeable in late) closeable.close()
         }
     }
 }
