@@ -2,12 +2,10 @@ package crow.raven
 
 import crow.agent.AgentIdentity
 import crow.lens.LensTheme
-import crow.markdown.LocalMarkdownComponents
 import crow.motion.Spring
 import crow.raven.chrome.lens
 import crow.raven.chrome.resolveAccent
 import crow.raven.conversation.ConversationScreen
-import crow.raven.conversation.RavenMarkdownComponents
 import crow.raven.data.BackendMode
 import crow.raven.data.MediaItem
 import crow.raven.data.ThemeMode
@@ -213,7 +211,6 @@ public fun RavenRoot(
         accent = resolveAccent(settings.accent.value, wallpaper.value),
         glass = settings.glass.value.lens(),
     ) {
-        LocalMarkdownComponents(RavenMarkdownComponents) {
         // Drag a pushed screen back from anywhere, iOS-style. An edge-only zone never fires on
         // Android 13 with gesture navigation: the system claims the edge for its own back. Only
         // pushed screens get it: on Home it would capture the pager's own swipes.
@@ -394,7 +391,6 @@ public fun RavenRoot(
                     }
                 }
             }
-        }
     }
 }
 
