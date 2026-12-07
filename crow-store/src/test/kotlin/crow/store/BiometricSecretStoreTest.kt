@@ -317,6 +317,26 @@ class BiometricSecretStoreTest {
     }
 
     @Test
+    fun anUnreadableFileIsKeptAsideBeforeTheNextWriteReplacesIt() {
+        val provider = SimulatedKeyProvider()
+        val garbage = "not a vault file".encodeToByteArray()
+        File(testDir, AndroidBiometricSecretStore.STANDARD_FILE_NAME).writeBytes(garbage)
+        File(testDir, AndroidBiometricSecretStore.LOCKED_FILE_NAME).writeBytes(garbage)
+
+        val store = AndroidBiometricSecretStore(testDir, provider)
+        assertEquals(SecretReadResult.Missing, store.get("alpha"))
+        store.put("alpha", "secret-alpha".encodeToByteArray(), SecretKeyTier.Standard)
+        store.put("beta", "secret-beta".encodeToByteArray(), SecretKeyTier.DeviceCredential)
+
+        for (name in listOf(AndroidBiometricSecretStore.STANDARD_FILE_NAME, AndroidBiometricSecretStore.LOCKED_FILE_NAME)) {
+            assertContentEquals(garbage, File(testDir, name + AndroidBiometricSecretStore.CORRUPT_SUFFIX).readBytes(), name)
+        }
+        val reopened = AndroidBiometricSecretStore(testDir, provider)
+        assertEquals(SecretReadResult.Value("secret-alpha".encodeToByteArray()), reopened.get("alpha"))
+        assertEquals(SecretReadResult.Value("secret-beta".encodeToByteArray()), reopened.get("beta"))
+    }
+
+    @Test
     fun inMemoryBiometricSecretStoreModelsTiersInvalidationAndRedactedToString() {
         val store = InMemoryBiometricSecretStore()
         store.put("addr", "Main St".encodeToByteArray(), SecretKeyTier.Standard)

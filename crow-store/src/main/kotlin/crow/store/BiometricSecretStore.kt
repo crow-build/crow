@@ -1006,6 +1006,9 @@ internal constructor(
         val parsed = parseStandardFile(raw)
         if (parsed != null) {
             for (rec in parsed) standardEntries[rec.name] = rec
+        } else {
+            // Unreadable: start empty, but keep the bytes, since the next write replaces the file.
+            preserveCorruptLocked(standardFile, raw)
         }
         standardLoaded = true
         return true
@@ -1026,9 +1029,20 @@ internal constructor(
         val parsed = parseLockedFile(raw)
         if (parsed != null) {
             for (rec in parsed) lockedEntries[rec.name] = rec
+        } else {
+            // Unreadable: start empty, but keep the bytes, since the next write replaces the file.
+            preserveCorruptLocked(lockedFile, raw)
         }
         lockedLoaded = true
         return true
+    }
+
+    private fun preserveCorruptLocked(file: File, raw: ByteArray) {
+        try {
+            File(file.path + CORRUPT_SUFFIX).writeBytes(raw)
+        } catch (_: IOException) {
+            // Best effort, like a corrupt meta.json; the store stays usable either way.
+        }
     }
 
     private fun writeStandardLocked() {
@@ -1084,6 +1098,7 @@ internal constructor(
     internal companion object {
         internal const val STANDARD_FILE_NAME = "standard.bin"
         internal const val LOCKED_FILE_NAME = "locked.bin"
+        internal const val CORRUPT_SUFFIX = ".corrupt"
         private const val STANDARD_MAGIC = 0x43525653 // "CRVS"
         private const val LOCKED_MAGIC = 0x4352564C // "CRVL"
         private const val FORMAT_VERSION: Short = 1
