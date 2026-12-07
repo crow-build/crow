@@ -236,19 +236,19 @@ public class LensTypography(
 
 /**
  * Lens's corner radii (dp), the only corners Lens components use. A text control's corner is about
- * a quarter of its height ([ButtonSize.Sm] 32 dp → [sm], [ButtonSize.Md] 44 dp → [md],
- * [ButtonSize.Lg] 52 dp → [lg]), so text never sits between semicircle ends; icon-only controls are
- * circles, and bars, fields and tracks are [LensShape.Capsule]. Nested surfaces stay concentric:
- * an inner radius is the outer minus the inset ([concentric]).
+ * a third of its height ([ButtonSize.Sm] 32 dp → [sm], [ButtonSize.Md] 44 dp → [md],
+ * [ButtonSize.Lg] 52 dp → [lg]): soft, yet short of half, so text never sits between semicircle
+ * ends. Icon-only controls are circles, and bars, fields and tracks are [LensShape.Capsule].
+ * Nested surfaces stay concentric: an inner radius is the outer minus the inset ([concentric]).
  */
 public object LensRadius {
     /** Small badges and chips. */
-    public val xs: crow.ui.Dp = 6.dp
-    public val sm: crow.ui.Dp = 8.dp
-    public val md: crow.ui.Dp = 12.dp
-    public val lg: crow.ui.Dp = 16.dp
-    public val xl: crow.ui.Dp = 22.dp
-    public val xxl: crow.ui.Dp = 28.dp
+    public val xs: crow.ui.Dp = 8.dp
+    public val sm: crow.ui.Dp = 11.dp
+    public val md: crow.ui.Dp = 16.dp
+    public val lg: crow.ui.Dp = 22.dp
+    public val xl: crow.ui.Dp = 28.dp
+    public val xxl: crow.ui.Dp = 34.dp
 
     /**
      * Sheets inset 8 dp from the screen edge: close to a phone display's own corner, so the sheet

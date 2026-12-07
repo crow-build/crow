@@ -42,8 +42,8 @@ import crow.ui.semantics
 import crow.ui.size
 
 private const val COPY_FEEDBACK_MS = 2_000L
-private val UserBubbleShape = RoundedCornerShape(LensRadius.lg)
-private val SystemNoteShape = RoundedCornerShape(LensRadius.md)
+private val UserBubbleShape = RoundedCornerShape(LensRadius.md)
+private val SystemNoteShape = RoundedCornerShape(LensRadius.sm)
 private const val USER_BUBBLE_MAX_WIDTH_FRACTION = 0.85f
 
 private val GhostActionButtonStyle: Style = style {
