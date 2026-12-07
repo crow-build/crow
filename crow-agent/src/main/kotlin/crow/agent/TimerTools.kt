@@ -69,6 +69,7 @@ public class TimerTools(
                 "Set exact=true for wall-clock precision; leave exact=false for flexible battery-friendly work. " +
                 "Its result and list_timers give the current time in the person's time zone."
         override val risk: ToolRisk = ToolRisk.SideEffect
+        override val requiredCapabilities: Set<Capability> = setOf(Capability.Timers)
         // Keyed on ToolCallContext.idempotencyKey in TimerStore so crash replay returns the
         // existing timer id without creating a duplicate (RAVEN-R6.md §2).
         override val replayPolicy: ToolReplayPolicy = ToolReplayPolicy.AtLeastOnce
@@ -204,6 +205,7 @@ public class TimerTools(
             "Lists this agent's scheduled and paused timers with their IDs, labels, next run " +
                 "times, and remaining daily wake budget, and the current time in the person's time zone."
         override val risk: ToolRisk = ToolRisk.ReadOnly
+        override val requiredCapabilities: Set<Capability> = setOf(Capability.Timers)
         override val parameters: Schema<Unit> = Schemas.objectOf { construct {} }
 
         override suspend fun execute(
@@ -283,6 +285,7 @@ public class TimerTools(
         override val description: String =
             "Cancels a timer by its ID. Safe to call again if the timer was already cancelled."
         override val risk: ToolRisk = ToolRisk.SideEffect
+        override val requiredCapabilities: Set<Capability> = setOf(Capability.Timers)
         // Idempotent delete is safe to repeat after a crash (RAVEN-R6.md §2).
         override val replayPolicy: ToolReplayPolicy = ToolReplayPolicy.AtLeastOnce
         override val parameters: Schema<CancelTimerArgs> = Schemas.objectOf {
