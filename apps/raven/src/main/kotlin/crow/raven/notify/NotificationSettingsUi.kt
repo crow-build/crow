@@ -135,7 +135,7 @@ internal fun NotificationSettingsSection(@Once settings: ChatSettings) {
                         Build.VERSION.SDK_INT >= 33 &&
                             appHost != null &&
                             permStatus != PermissionStatus.PermanentlyDenied &&
-                            (permStatus != PermissionStatus.Granted || allowed),
+                            permStatus != PermissionStatus.Granted,
                     onAllow = {
                         settings.notificationPermissionPrompted.value = true
                         appHost?.requestPermission(RavenNotifications.POST_NOTIFICATIONS_PERMISSION) {}
@@ -167,14 +167,9 @@ internal fun NotificationSettingsSection(@Once settings: ChatSettings) {
                             .coerceAtLeast(0),
                     onSelect = { idx ->
                         val picked = NotificationLevel.entries.getOrNull(idx) ?: return@SegmentedControl
-                        val previous = settings.notificationLevel.peek()
                         settings.notificationLevel.value = picked
-                        if (picked != NotificationLevel.Muted && previous == NotificationLevel.Muted) {
-                            requestNotificationPermissionIfNeeded(appHost, process, settings)
-                        } else if (
-                            picked != NotificationLevel.Muted &&
-                                notificationsAllowed?.peek() == false
-                        ) {
+                        // Returns early when notifications are already allowed.
+                        if (picked != NotificationLevel.Muted) {
                             requestNotificationPermissionIfNeeded(appHost, process, settings)
                         }
                     },
@@ -305,14 +300,8 @@ internal fun RavenNotificationRow(
                             RadioItem(
                                 selected = override.value.level == level,
                                 onClick = {
-                                    val prevEffective =
-                                        override.peek().level ?: settings.notificationLevel.peek()
                                     override.value = override.peek().copy(level = level)
-                                    if (
-                                        level != NotificationLevel.Muted &&
-                                            (prevEffective == NotificationLevel.Muted ||
-                                                process?.permissions?.special(SpecialAccess.Notifications)?.peek() == false)
-                                    ) {
+                                    if (level != NotificationLevel.Muted) {
                                         requestNotificationPermissionIfNeeded(appHost, process, settings)
                                     }
                                 },
