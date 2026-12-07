@@ -7,6 +7,7 @@ import crow.agent.AgentRunResult
 import crow.agent.AgentRunStatus
 import crow.agent.AgentTool
 import crow.agent.AgentToolRegistry
+import crow.agent.FileTimerStore
 import crow.agent.InboxEvent
 import crow.agent.ModelErrorKind
 import crow.agent.ModelProvider
@@ -14,6 +15,9 @@ import crow.agent.ModelStreamEvent
 import crow.agent.OpenRouterProvider
 import crow.agent.PendingApproval
 import crow.agent.Provenance
+import crow.agent.TimerBudget
+import crow.agent.TimerStore
+import crow.agent.TimerTools
 import crow.agent.ToolCallContext
 import crow.agent.ToolExecutionResult
 import crow.agent.ToolRisk
@@ -106,6 +110,15 @@ public class RavenReplies(
     providers: ((BackendMode) -> ModelProvider)? = null,
     /** Whether to scan and recover open runs immediately at construction time. */
     recoverOnStart: Boolean = true,
+    /** Durable timer store shared by `TimerTools` and `RavenTimers` (`RAVEN-R6.md` §4). */
+    public val timerStore: TimerStore =
+        FileTimerStore(
+            directory = ravens.directory,
+            clock =
+                object : AgentClock {
+                    override fun nowMillis(): Long = clock()
+                },
+        ),
 ) : AutoCloseable {
 
     private val providerFor: (BackendMode) -> ModelProvider =
@@ -127,6 +140,12 @@ public class RavenReplies(
 
     /** Ravens whose context was cleared by [startFresh] since the person's last user message. */
     private val clearedAfterLastUser = HashSet<String>()
+
+    /**
+     * The run each raven is logging, for events without a runId field. Set by a logged `RunStarted`
+     * only: a resumed run never takes a timer pill, since what led it was logged before the kill.
+     */
+    private val activeLoggedRunId = HashMap<String, String>()
 
     private var attachedConversationId: String? = null
     private var onAttachedMessage: ((LiveMessage) -> Unit)? = null
@@ -370,6 +389,7 @@ public class RavenReplies(
         }
         bubbles.remove(ravenId)
         clearedAfterLastUser.remove(ravenId)
+        activeLoggedRunId.remove(ravenId)
         runningSignal(ravenId).value = false
         host.forget(ravenId, then)
     }
@@ -382,6 +402,7 @@ public class RavenReplies(
         unsubscribeEvents()
         detach()
         bubbles.clear()
+        activeLoggedRunId.clear()
         host.close()
     }
 
@@ -484,16 +505,42 @@ public class RavenReplies(
     }
 
     private fun onLogged(ravenId: String, event: AgentEvent) {
-        val runId =
-            when (event) {
-                is AgentEvent.ToolCallRequested -> event.runId
-                is AgentEvent.ToolResult -> event.runId
-                else -> return
-            }
-        val bubble = bubbleForRun(ravenId, runId) ?: return
-        val reply = bubble.message
         when (event) {
+            is AgentEvent.RunStarted -> {
+                activeLoggedRunId[ravenId] = event.runId
+                return
+            }
+            is AgentEvent.RunFinished,
+            is AgentEvent.RunStopped,
+            is AgentEvent.RunFailed -> {
+                activeLoggedRunId.remove(ravenId)
+                return
+            }
+            is AgentEvent.UserMessage -> {
+                bubbleForRun(ravenId, activeLoggedRunId[ravenId])?.firstInboxSeen = true
+                return
+            }
+            is AgentEvent.SystemNote -> {
+                val bubble = bubbleForRun(ravenId, activeLoggedRunId[ravenId]) ?: return
+                if (!bubble.firstInboxSeen) {
+                    bubble.firstInboxSeen = true
+                    if (TimerBudget.parseTimerIdFromDedupKey(event.id) != null) {
+                        val label = parseTimerLabel(event.text)
+                        if (label != null) {
+                            bubble.message.timerLabel.value = label
+                            persistMessage(bubble.message, flush = false)
+                        }
+                    }
+                }
+                return
+            }
+            is AgentEvent.AssistantMessage -> {
+                bubbleForRun(ravenId, event.runId)?.firstInboxSeen = true
+                return
+            }
             is AgentEvent.ToolCallRequested -> {
+                val bubble = bubbleForRun(ravenId, event.runId) ?: return
+                val reply = bubble.message
                 if (event.toolName != IMAGE_TOOL) {
                     val existing = reply.steps.peek()
                     if (existing.none { it.callId == event.callId }) {
@@ -508,6 +555,8 @@ public class RavenReplies(
                 }
             }
             is AgentEvent.ToolResult -> {
+                val bubble = bubbleForRun(ravenId, event.runId) ?: return
+                val reply = bubble.message
                 val steps = reply.steps.peek()
                 val idx =
                     steps.indexOfLast {
@@ -519,7 +568,7 @@ public class RavenReplies(
                         steps.toMutableList().also { it[idx] = it[idx].copy(state = state) }
                 }
             }
-            else -> Unit
+            else -> return
         }
     }
 
@@ -673,10 +722,14 @@ public class RavenReplies(
                 home.workspace,
                 directory.userFile,
                 canWriteUser = profile.primary,
+                shell = true,
                 trust = home.trust,
                 userTrust = directory.userTrust,
             )
-        val tools = workspace.all() + listOfNotNull(if (images != null) ImageTool(profile.id) else null)
+        val tools =
+            workspace.all() +
+                listOfNotNull(if (images != null) ImageTool(profile.id) else null) +
+                TimerTools(profile.id, timerStore).all()
         return AgentRuntimeConfig(
             model = model,
             provider = providerFor(mode),
@@ -826,6 +879,7 @@ public class RavenReplies(
         var thinkingStartedAtMs: Long? = null
         var newTurn: Boolean = false
         var pendingApprovalId: String? = null
+        var firstInboxSeen: Boolean = false
     }
 
     private fun runningSignal(ravenId: String): Signal<Boolean> =
@@ -1096,6 +1150,9 @@ public class RavenReplies(
                     "edit" ->
                         "Change $path?" to
                             "Replace “${clip(args.text("old"), SUMMARY_LIMIT / 2)}” with “${clip(args.text("new"), SUMMARY_LIMIT / 2)}”"
+                    "sh" -> "Run command?" to clip(args.text("command"), SUMMARY_LIMIT)
+                    "set_timer" -> "Set timer “${args.text("label")}”?" to clip(args.text("prompt"), SUMMARY_LIMIT)
+                    "cancel_timer" -> "Cancel timer ${args.text("id")}?" to "Remove timer ${args.text("id")}."
                     IMAGE_TOOL -> "Make an image?" to clip(args.text("prompt"), SUMMARY_LIMIT)
                     else ->
                         "Let it use ${pending.toolName}?" to
@@ -1141,6 +1198,10 @@ public class RavenReplies(
                     "edit" -> "Edit ${args.text("path")}"
                     "glob" -> "Look for ${args.text("pattern")}"
                     "grep" -> "Search for “${args.text("pattern")}”"
+                    "sh" -> "Run ${args.text("command")}"
+                    "set_timer" -> "Set timer “${args.text("label")}”"
+                    "list_timers" -> "Check timers"
+                    "cancel_timer" -> "Cancel timer ${args.text("id")}"
                     else -> "Use $tool"
                 }
             return title.replace('\n', ' ').take(TITLE_LIMIT)
@@ -1153,6 +1214,17 @@ public class RavenReplies(
 
         private fun Map<String, JsonValue>.text(key: String): String =
             (this[key] as? JsonValue.Str)?.value.orEmpty()
+
+        /** Extracts `<label>` from `AgentRunner`'s `"[Timer: <label>] ..."` system note text. */
+        internal fun parseTimerLabel(noteText: String): String? {
+            if (!noteText.startsWith(TIMER_NOTE_PREFIX)) return null
+            val rest = noteText.removePrefix(TIMER_NOTE_PREFIX)
+            val end = rest.indexOf(']')
+            if (end <= 0) return null
+            return rest.substring(0, end).trim().ifEmpty { null }
+        }
+
+        private const val TIMER_NOTE_PREFIX = "[Timer: "
 
         fun chatErrorKind(kind: ModelErrorKind?): ChatErrorKind =
             when (kind) {

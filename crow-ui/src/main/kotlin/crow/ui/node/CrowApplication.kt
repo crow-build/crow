@@ -6,6 +6,7 @@ import android.content.ComponentCallbacks2
 import android.content.Context
 import android.content.pm.ApplicationInfo
 import android.os.Build
+import android.os.Looper
 import android.os.Bundle
 import crow.runtime.MemoryPressure
 import crow.runtime.ProcessHost
@@ -214,10 +215,17 @@ internal class AndroidProcessHost(val application: Application) : ProcessHost {
             val existing = capabilities[key]
             if (existing != null) return existing as T
             val created =
-                runWithOwner(owner) {
-                    val value = create()
-                    if (value is AutoCloseable) onCleanup { value.close() }
-                    value
+                if (Looper.getMainLooper().isCurrentThread) {
+                    runWithOwner(owner) {
+                        val value = create()
+                        if (value is AutoCloseable) onCleanup { value.close() }
+                        value
+                    }
+                } else {
+                    // The reactive runtime is confined to the main thread: entering the owner here
+                    // would swap the owner the main thread is building UI under. The process owner
+                    // lives as long as the process, so there's no cleanup to register.
+                    create()
                 }
             capabilities[key] = created
             return created

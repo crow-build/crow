@@ -174,6 +174,28 @@ class CrowApplicationAndroidTest {
         assertEquals(1, created)
         assertNotNull(process.get(key))
 
+        // Created on a worker, a capability leaves the main thread's current owner alone: the
+        // reactive runtime is one-threaded, and the worker must not swap the owner UI builds under.
+        val inCreate = java.util.concurrent.CountDownLatch(1)
+        val release = java.util.concurrent.CountDownLatch(1)
+        val workerKey = ProcessKey<String>("crow.test.worker-cap")
+        crow.signals.root { _ ->
+            val screen = crow.signals.currentOwner()
+            val worker = Thread {
+                process.getOrPut(workerKey) {
+                    inCreate.countDown()
+                    release.await()
+                    "made on a worker"
+                }
+            }
+            worker.start()
+            assertTrue(inCreate.await(5, java.util.concurrent.TimeUnit.SECONDS))
+            assertSame(screen, crow.signals.currentOwner())
+            release.countDown()
+            worker.join(5_000)
+        }
+        assertEquals("made on a worker", process.get(workerKey))
+
         ctrlA2.pause().stop().destroy()
     }
 
