@@ -115,7 +115,7 @@ public class AgentNotifier(
             if (closed) return@onAction
             val target = DenyTarget.decode(event.payload) ?: return@onAction
             onDeny(target.agentId, target.approvalId)
-            resolve(APPROVAL_KEY_PREFIX + target.approvalId)
+            resolve(target.key)
         }
         if (!process.owner.isDisposed) {
             observerDisposable =
@@ -261,7 +261,7 @@ public class AgentNotifier(
     }
 
     private fun postApproval(item: OutboxItem) {
-        val approvalId = item.key.removePrefix(APPROVAL_KEY_PREFIX)
+        val approvalId = approvalIdFromKey(item.key, item.agentId)
         val review = names.approvalLink(item.agentId, approvalId)
         notifications.post(
             Notification(
@@ -277,7 +277,7 @@ public class AgentNotifier(
                         NotificationAction(
                             label = names.denyLabel,
                             handler = names.denyHandler,
-                            payload = DenyTarget(item.agentId, approvalId).encode(),
+                            payload = DenyTarget(item.agentId, approvalId, item.key).encode(),
                             requireUnlocked = true,
                         ),
                     ),
@@ -285,12 +285,31 @@ public class AgentNotifier(
         )
     }
 
+    private fun approvalIdFromKey(key: String, agentId: String): String {
+        val scopedPrefix = "$APPROVAL_KEY_PREFIX$agentId:"
+        return if (key.startsWith(scopedPrefix)) {
+            key.removePrefix(scopedPrefix)
+        } else {
+            key.removePrefix(APPROVAL_KEY_PREFIX)
+        }
+    }
+
     private fun conversationId(agentId: String): String = CONVERSATION_ID_PREFIX + agentId
 
-    /** The agent and approval a Deny button is for, carried in its payload. */
-    internal data class DenyTarget(val agentId: String, val approvalId: String) {
+    /** The agent, approval id, and outbox key a Deny button is for, carried in its payload. */
+    internal data class DenyTarget(
+        val agentId: String,
+        val approvalId: String,
+        val key: String = APPROVAL_KEY_PREFIX + approvalId,
+    ) {
         fun encode(): String =
-            JsonValue.Obj(linkedMapOf("agent" to JsonValue.Str(agentId), "approval" to JsonValue.Str(approvalId)))
+            JsonValue.Obj(
+                    linkedMapOf(
+                        "agent" to JsonValue.Str(agentId),
+                        "approval" to JsonValue.Str(approvalId),
+                        "key" to JsonValue.Str(key),
+                    )
+                )
                 .toJsonString()
 
         companion object {
@@ -298,7 +317,8 @@ public class AgentNotifier(
                 val obj = (JsonParser.parse(payload) as? ParseResult.Success)?.value as? JsonValue.Obj ?: return null
                 val agent = (obj["agent"] as? JsonValue.Str)?.value ?: return null
                 val approval = (obj["approval"] as? JsonValue.Str)?.value ?: return null
-                return DenyTarget(agent, approval)
+                val key = (obj["key"] as? JsonValue.Str)?.value ?: (APPROVAL_KEY_PREFIX + approval)
+                return DenyTarget(agent, approval, key)
             }
         }
     }

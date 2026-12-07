@@ -149,6 +149,9 @@ public fun RavenRoot(
         if (ravens.list.peek().none { it.id == link.ravenId }) return@onDeepLink
         untrack {
             while (stack.canPop) stack.pop()
+            if (stack.top.route != ChatRoute.Home) {
+                stack.replace(ChatRoute.Home)
+            }
         }
         openRaven(graph, link.ravenId)
         pager.scrollToPage(HomePage.CHAT)

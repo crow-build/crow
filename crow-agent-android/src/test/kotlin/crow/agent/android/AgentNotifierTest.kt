@@ -203,4 +203,26 @@ class AgentNotifierTest {
             assertEquals(0, subscriberCount(rig.fake.isDoNotDisturb))
             assertEquals(0, subscriberCount(rig.process.isForeground))
         }
+
+    @Test
+    fun scopedApprovalKeysKeepPerAgentApprovalsIndependent() = runBlocking {
+        Rig().use { rig ->
+            rig.notifier.syncChannel("muninn", "Muninn", primary = false)
+            rig.notifier.enqueue(
+                OutboxItem("apr:huginn:a1", "huginn", OutboxKind.Approval, "Huginn", "Save a?", 1L, true)
+            )
+            rig.notifier.enqueue(
+                OutboxItem("apr:muninn:a1", "muninn", OutboxKind.Approval, "Muninn", "Save b?", 2L, true)
+            )
+            val huginnNotif = rig.fake.posted.getValue("apr:huginn:a1").notification
+            val muninnNotif = rig.fake.posted.getValue("apr:muninn:a1").notification
+            assertEquals("raven://agent/huginn/approval/a1", huginnNotif.onTap)
+            assertEquals("raven://agent/muninn/approval/a1", muninnNotif.onTap)
+
+            rig.fake.tap("apr:muninn:a1", "Deny")
+            assertEquals(listOf("muninn" to "a1"), rig.denies.toList())
+            awaitCondition { "apr:muninn:a1" !in rig.fake.posted }
+            assertTrue("apr:huginn:a1" in rig.fake.posted)
+        }
+    }
 }

@@ -140,8 +140,8 @@ public class RavenNotifications(
         if (!process.owner.isDisposed) {
             ravensDisposable =
                 runWithOwner(process.owner) {
-                    effect({ ravens.list.value }) { profiles, previous ->
-                        if (!closed && previous != null) {
+                    effect({ ravens.list.value }) { profiles, _ ->
+                        if (!closed) {
                             syncChannels(profiles)
                         }
                     }
@@ -156,10 +156,13 @@ public class RavenNotifications(
                             settings.quietHoursEndMinute.value,
                             settings.ravenNotifications.value,
                         )
-                    }) { _, previous ->
-                        if (!closed && previous != null) {
-                            policySnapshot = readPolicySnapshot()
-                            notifier.evaluate()
+                    }) { _, _ ->
+                        if (!closed) {
+                            val next = readPolicySnapshot()
+                            if (next != policySnapshot) {
+                                policySnapshot = next
+                                notifier.evaluate()
+                            }
                         }
                     }
                 }
@@ -268,7 +271,7 @@ public class RavenNotifications(
                     runOrigins[key] = RunOrigin()
                 }
                 pendingApprovals.remove(key)?.let { approvalId ->
-                    notifier.resolve(AgentNotifier.APPROVAL_KEY_PREFIX + approvalId)
+                    notifier.resolve(approvalKey(agentId, approvalId))
                 }
             }
             is AgentHostEvent.Logged -> onLogged(agentId, event.event)
@@ -296,7 +299,7 @@ public class RavenNotifications(
                 origin.hasAutonomousEvent = true
             }
             is AgentEvent.ApprovalResolved -> {
-                notifier.resolve(AgentNotifier.APPROVAL_KEY_PREFIX + event.approvalId)
+                notifier.resolve(approvalKey(agentId, event.approvalId))
                 val matchingKey =
                     pendingApprovals.entries
                         .firstOrNull { (k, v) -> k.first == agentId && v == event.approvalId }
@@ -317,13 +320,13 @@ public class RavenNotifications(
             AgentRunStatus.Completed -> {
                 runOrigins.remove(key)
                 pendingApprovals.remove(key)?.let { approvalId ->
-                    notifier.resolve(AgentNotifier.APPROVAL_KEY_PREFIX + approvalId)
+                    notifier.resolve(approvalKey(agentId, approvalId))
                 }
                 val finalText = result.finalText?.trim().orEmpty()
                 if (result.runId.isNotEmpty() && finalText.isNotEmpty()) {
                     notifier.enqueue(
                         OutboxItem(
-                            key = AgentNotifier.MESSAGE_KEY_PREFIX + result.runId,
+                            key = messageKey(agentId, result.runId),
                             agentId = agentId,
                             kind = OutboxKind.Message,
                             title = ravenName(agentId),
@@ -342,7 +345,7 @@ public class RavenNotifications(
             AgentRunStatus.Failed -> {
                 runOrigins.remove(key)
                 pendingApprovals.remove(key)?.let { approvalId ->
-                    notifier.resolve(AgentNotifier.APPROVAL_KEY_PREFIX + approvalId)
+                    notifier.resolve(approvalKey(agentId, approvalId))
                 }
                 // Spec does not notify for failed or stopped runs.
             }
@@ -360,7 +363,7 @@ public class RavenNotifications(
         pendingApprovals[agentId to runId] = pending.approvalId
         notifier.enqueue(
             OutboxItem(
-                key = AgentNotifier.APPROVAL_KEY_PREFIX + pending.approvalId,
+                key = approvalKey(agentId, pending.approvalId),
                 agentId = agentId,
                 kind = OutboxKind.Approval,
                 title = ravenName(agentId),
@@ -423,6 +426,14 @@ public class RavenNotifications(
         /** Android 13+ runtime permission required to post notifications. */
         public const val POST_NOTIFICATIONS_PERMISSION: String =
             "android.permission.POST_NOTIFICATIONS"
+
+        /** Outbox dedup key for a completed run message (`"msg:<agentId>:<runId>"`). */
+        internal fun messageKey(agentId: String, runId: String): String =
+            "${AgentNotifier.MESSAGE_KEY_PREFIX}$agentId:$runId"
+
+        /** Outbox dedup key for a pending approval (`"apr:<agentId>:<approvalId>"`). */
+        internal fun approvalKey(agentId: String, approvalId: String): String =
+            "${AgentNotifier.APPROVAL_KEY_PREFIX}$agentId:$approvalId"
 
         /** Formats [pending] into concise notification body text matching the in-app approval card. */
         internal fun formatApprovalText(pending: PendingApproval): String {

@@ -126,12 +126,16 @@ internal fun NotificationSettingsSection(@Once settings: ChatSettings) {
         Column(Modifier.fillMaxWidth()) {
             val allowed by { notificationsAllowed?.value ?: true }
             val permStatus by { runtimeStatus?.value ?: PermissionStatus.Denied }
-            if (!allowed || permStatus == PermissionStatus.PermanentlyDenied) {
+            val denied by {
+                !allowed || (Build.VERSION.SDK_INT >= 33 && permStatus != PermissionStatus.Granted)
+            }
+            if (denied) {
                 NotificationDeniedRow(
                     canRequestRuntime =
                         Build.VERSION.SDK_INT >= 33 &&
                             appHost != null &&
-                            permStatus != PermissionStatus.PermanentlyDenied,
+                            permStatus != PermissionStatus.PermanentlyDenied &&
+                            (permStatus != PermissionStatus.Granted || allowed),
                     onAllow = {
                         settings.notificationPermissionPrompted.value = true
                         appHost?.requestPermission(RavenNotifications.POST_NOTIFICATIONS_PERMISSION) {}
@@ -394,7 +398,7 @@ private fun NotificationDeniedRow(
     ) {
         Text("Notifications are off", style = Lens.typography.body)
         Text(
-            "Allow notifications so ravens can let you know when a reply finishes or needs approval in the background.",
+            "Turn on notifications so ravens can let you know when a reply finishes or needs approval in the background.",
             style = Lens.typography.subheadline,
             color = Lens.colors.mutedForeground,
         )
