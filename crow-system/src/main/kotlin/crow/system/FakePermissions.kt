@@ -45,6 +45,7 @@ public class FakePermissions(private val process: ProcessHost? = null) :
     private val statuses = LinkedHashMap<String, PermissionStatus>()
     private val statusSignals = LinkedHashMap<String, Signal<PermissionStatus>>()
     private val openedHistory = ArrayList<SpecialAccess>()
+    private var appSettingsOpenedCount: Int = 0
 
     private val fallbackNotificationsSignal =
         externalSignal(
@@ -74,8 +75,8 @@ public class FakePermissions(private val process: ProcessHost? = null) :
     private var permissionUnsub: (() -> Unit)? = null
 
     /**
-     * Controls whether [openSettings] succeeds when the process is in the foreground. Set to
-     * `false` to simulate missing Settings handlers or blocked launches.
+     * Controls whether [openSettings] and [openAppSettings] succeed when the process is in the
+     * foreground. Set to `false` to simulate missing Settings handlers or blocked launches.
      */
     public var canOpenSettings: Boolean = true
 
@@ -86,6 +87,10 @@ public class FakePermissions(private val process: ProcessHost? = null) :
     /** Most recent [SpecialAccess] screen opened via [openSettings], or `null` if none. */
     public val lastOpenedSettings: SpecialAccess?
         get() = synchronized(lock) { openedHistory.lastOrNull() }
+
+    /** Number of times [openAppSettings] succeeded. */
+    public val appSettingsOpenCount: Int
+        get() = synchronized(lock) { appSettingsOpenedCount }
 
     init {
         if (process != null && !process.owner.isDisposed) {
@@ -178,9 +183,12 @@ public class FakePermissions(private val process: ProcessHost? = null) :
         }
     }
 
-    /** Clears [openedSettings] and resets [lastOpenedSettings] to `null`. */
+    /** Clears [openedSettings], resets [lastOpenedSettings] to `null`, and zeroes [appSettingsOpenCount]. */
     public fun clearOpenedSettings() {
-        synchronized(lock) { openedHistory.clear() }
+        synchronized(lock) {
+            openedHistory.clear()
+            appSettingsOpenedCount = 0
+        }
     }
 
     override fun status(permission: String): Read<PermissionStatus> {
@@ -212,6 +220,15 @@ public class FakePermissions(private val process: ProcessHost? = null) :
         if (process != null && !process.isForeground.peek()) return false
         synchronized(lock) {
             openedHistory += access
+        }
+        return true
+    }
+
+    override fun openAppSettings(): Boolean {
+        if (!canOpenSettings) return false
+        if (process != null && !process.isForeground.peek()) return false
+        synchronized(lock) {
+            appSettingsOpenedCount++
         }
         return true
     }

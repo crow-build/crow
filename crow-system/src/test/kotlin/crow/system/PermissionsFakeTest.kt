@@ -238,6 +238,31 @@ class PermissionsFakeTest {
             fake.clearOpenedSettings()
             assertTrue(fake.openedSettings.isEmpty())
             assertNull(fake.lastOpenedSettings)
+            assertEquals(0, fake.appSettingsOpenCount)
+        }
+    }
+
+    @Test
+    fun fakeOpenAppSettingsCountsLaunchesRespectsForegroundAndCanBeBlocked() {
+        TestProcessHost(initialForeground = true).use { process ->
+            val fake = assertIs<FakePermissions>(process.permissions)
+            assertEquals(0, fake.appSettingsOpenCount)
+
+            assertTrue(process.permissions.openAppSettings())
+            assertTrue(process.permissions.openAppSettings())
+            assertEquals(2, fake.appSettingsOpenCount)
+
+            process.setForeground(false)
+            assertFalse(process.permissions.openAppSettings())
+            assertEquals(2, fake.appSettingsOpenCount)
+
+            process.setForeground(true)
+            fake.canOpenSettings = false
+            assertFalse(process.permissions.openAppSettings())
+            assertEquals(2, fake.appSettingsOpenCount)
+
+            fake.clearOpenedSettings()
+            assertEquals(0, fake.appSettingsOpenCount)
         }
     }
 

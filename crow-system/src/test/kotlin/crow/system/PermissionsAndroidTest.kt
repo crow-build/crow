@@ -455,6 +455,67 @@ class PermissionsAndroidTest {
         }
     }
 
+    @Test
+    fun openAppSettingsLaunchesAppInfoIntentInForegroundAndFailsSafelyOtherwise() {
+        val app = RuntimeEnvironment.getApplication() as CrowApplication
+        val process = app.processHost
+        val perms = process.permissions
+        registerSettingsHandler(
+            app,
+            Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+            withPackageUri = true,
+        )
+
+        // 1. Backgrounded -> returns false and launches nothing.
+        assertFalse(process.isForeground.peek())
+        assertFalse(perms.openAppSettings())
+        assertNull(shadowOf(app).nextStartedActivity)
+
+        // 2. Foregrounded -> launches App Info for this app's package URI.
+        val ctrl = Robolectric.buildActivity(TestCrowActivity::class.java).setup()
+        val activity = ctrl.get()
+        try {
+            assertTrue(perms.openAppSettings())
+            val intent = shadowOf(activity).nextStartedActivity
+            assertNotNull(intent)
+            assertEquals(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, intent.action)
+            assertEquals(Uri.fromParts("package", app.packageName, null), intent.data)
+
+            // 3. startActivity throws -> returns false without throwing.
+            activity.throwOnStartActivity = ActivityNotFoundException("missing app info")
+            assertFalse(perms.openAppSettings())
+            activity.throwOnStartActivity = SecurityException("blocked")
+            assertFalse(perms.openAppSettings())
+            activity.throwOnStartActivity = null
+        } finally {
+            ctrl.pause().stop().destroy()
+        }
+    }
+
+    @Test
+    fun openAppSettingsWorksWhenPermissionsAccessedLazilyAfterActivityStarted() {
+        val app = RuntimeEnvironment.getApplication() as CrowApplication
+        val process = app.processHost
+        registerSettingsHandler(
+            app,
+            Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+            withPackageUri = true,
+        )
+
+        val ctrl = Robolectric.buildActivity(TestCrowActivity::class.java).setup()
+        try {
+            assertTrue(process.isForeground.peek())
+            assertTrue(process.permissions.openAppSettings())
+            val started = shadowOf(app).nextStartedActivity
+            assertNotNull(started)
+            assertEquals(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, started.action)
+            assertEquals(Uri.fromParts("package", app.packageName, null), started.data)
+            assertTrue((started.flags and Intent.FLAG_ACTIVITY_NEW_TASK) != 0)
+        } finally {
+            ctrl.pause().stop().destroy()
+        }
+    }
+
     @OptIn(SignalInspection::class)
     @Test
     fun disposingProcessOwnerUnregistersObserversAndLeavesZeroSubscribers() {

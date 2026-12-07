@@ -65,6 +65,10 @@ class ToolSinkCatalogTest {
             "open_maps" to ToolSinkClass.OffDeviceSink,
             "open_app" to ToolSinkClass.OffDeviceSink,
             "open_settings" to ToolSinkClass.OffDeviceSink,
+            // DeviceDataTools (local phone reads; send nothing off-device themselves, RAVEN-R8.md decision 10A).
+            "get_location" to ToolSinkClass.LocalOnly,
+            "search_contacts" to ToolSinkClass.LocalOnly,
+            "list_calendar_events" to ToolSinkClass.LocalOnly,
         )
 
     private fun buildShippedTools(): List<AgentTool<*>> {
@@ -91,7 +95,28 @@ class ToolSinkCatalogTest {
                     override suspend fun launch(request: IntentRequest): IntentLaunch = IntentLaunch.Opened()
                 }
             ).all()
-        return workspaceTools + timerTools + intentTools
+        val deviceDataTools =
+            DeviceDataTools(
+                location =
+                    object : LocationBackend {
+                        override suspend fun currentLocation(precision: LocationPrecision): LocationOutcome =
+                            LocationOutcome.Unavailable
+                    },
+                contacts =
+                    object : ContactsBackend {
+                        override suspend fun search(query: String, limit: Int): ContactsOutcome =
+                            ContactsOutcome.Found(emptyList())
+                    },
+                calendar =
+                    object : CalendarBackend {
+                        override suspend fun listEvents(
+                            fromMillis: Long,
+                            toMillis: Long,
+                            limit: Int,
+                        ): CalendarOutcome = CalendarOutcome.Found(emptyList())
+                    },
+            ).all()
+        return workspaceTools + timerTools + intentTools + deviceDataTools
     }
 
     @Test

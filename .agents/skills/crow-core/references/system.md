@@ -158,6 +158,7 @@ interface Permissions
     fun status(permission: String): Read<PermissionStatus>
     fun special(access: SpecialAccess): Read<Boolean>
     fun openSettings(access: SpecialAccess): Boolean
+    fun openAppSettings(): Boolean
 val ProcessHost.power: PowerState
 val ProcessHost.lastExit: ProcessExit?
 class TestSystemClock(initialTimeMillis: Long = DEFAULT_INITIAL_TIME_MILLIS)

@@ -361,9 +361,11 @@ public final class crow/system/FakePermissions : crow/system/Permissions, java/l
 	public fun close ()V
 	public final fun deliverPermissionResult (Ljava/lang/String;Lcrow/runtime/PermissionStatus;)V
 	public final fun deliverPermissionResult (Ljava/util/Map;)V
+	public final fun getAppSettingsOpenCount ()I
 	public final fun getCanOpenSettings ()Z
 	public final fun getLastOpenedSettings ()Lcrow/system/SpecialAccess;
 	public final fun getOpenedSettings ()Ljava/util/List;
+	public fun openAppSettings ()Z
 	public fun openSettings (Lcrow/system/SpecialAccess;)Z
 	public final fun setCanOpenSettings (Z)V
 	public final fun setSpecialAccess (Lcrow/system/SpecialAccess;Z)V
@@ -712,6 +714,7 @@ public final class crow/system/NotificationsKt {
 }
 
 public abstract interface class crow/system/Permissions {
+	public abstract fun openAppSettings ()Z
 	public abstract fun openSettings (Lcrow/system/SpecialAccess;)Z
 	public abstract fun special (Lcrow/system/SpecialAccess;)Lcrow/signals/Read;
 	public abstract fun status (Ljava/lang/String;)Lcrow/signals/Read;
