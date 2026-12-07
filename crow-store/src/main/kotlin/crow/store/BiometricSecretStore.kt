@@ -90,7 +90,7 @@ public sealed interface SecretReadResult {
  * Tiered, AES-256-GCM encrypted binary secret store supporting standard, per-use biometric
  * (`CryptoObject`), and timed device-credential keys (`RAVEN-R7.md` §§5–6, 9).
  *
- * On Android ([openBiometricSecretStore]), entries live under `context.noBackupFilesDir/crow-vault/`
+ * On Android ([openBiometricSecretStore]), entries live under `context.noBackupFilesDir/crow-secret-vault/`
  * split into `standard.bin` ([SecretKeyTier.Standard]) and `locked.bin` ([SecretKeyTier.Biometric]
  * and [SecretKeyTier.DeviceCredential]), so they never reach cloud backup or device-to-device
  * transfer and editing one tier never touches the other.
@@ -160,7 +160,7 @@ public interface BiometricSecretStore {
 
 /**
  * Opens the app's tiered encrypted [BiometricSecretStore] stored under
- * `context.noBackupFilesDir/crow-vault/` (`RAVEN-R7.md` §§6, 9).
+ * `context.noBackupFilesDir/crow-secret-vault/` (`RAVEN-R7.md` §§6, 9).
  */
 public fun openBiometricSecretStore(context: Context): BiometricSecretStore =
     AndroidBiometricSecretStore(context)
@@ -433,12 +433,18 @@ internal object AndroidKeyStoreBiometricKeyProvider : BiometricKeyProvider {
     }
 }
 
+/**
+ * Directory of [openBiometricSecretStore]. Not `crow-vault`: crow-ui's saved-state spill owns that
+ * one and deletes, at every start, any file it didn't write.
+ */
+internal const val VAULT_DIR_NAME: String = "crow-secret-vault"
+
 internal fun defaultVaultDirectory(context: Context): File =
-    File(context.noBackupFilesDir, "crow-vault")
+    File(context.noBackupFilesDir, VAULT_DIR_NAME)
 
 /**
  * File-backed [BiometricSecretStore] storing `standard.bin` and `locked.bin` separately under
- * `context.noBackupFilesDir/crow-vault/`.
+ * `context.noBackupFilesDir/crow-secret-vault/`.
  *
  * Raw encrypted records are kept per entry without decrypting sibling entries on write, so:
  * - Editing a [SecretKeyTier.Standard] entry never touches `locked.bin`.

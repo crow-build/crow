@@ -212,7 +212,7 @@ public object AgentArchive {
     }
 
     private val DEFAULT_EXCLUDED_PATHS =
-        setOf("vault", "crow-vault", "secrets", "crow-secrets", "keys", ".secrets")
+        setOf("vault", "crow-vault", "crow-secret-vault", "secrets", "crow-secrets", "keys", ".secrets")
     private const val MAX_ENTRY_BYTES = 64 * 1024 * 1024
     private const val MAX_TOTAL_ARCHIVE_BYTES = 128L * 1024 * 1024
 

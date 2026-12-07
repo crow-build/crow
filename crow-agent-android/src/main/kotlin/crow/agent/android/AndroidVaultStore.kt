@@ -53,7 +53,7 @@ public sealed interface VaultFieldReadResult {
 }
 
 /**
- * Android encrypted [VaultStore] persisted under `context.noBackupFilesDir/crow-vault/`
+ * Android encrypted [VaultStore] persisted under `context.noBackupFilesDir/crow-secret-vault/`
  * (`RAVEN-R7.md` §§1, 6, 8–9).
  *
  * Storage layout:
@@ -68,14 +68,14 @@ public sealed interface VaultFieldReadResult {
  * Lazy-loaded on first access so constructing on the UI thread performs zero disk I/O. Thread-safe.
  */
 public class AndroidVaultStore(
-    /** Backing directory (default `context.noBackupFilesDir/crow-vault/`). */
+    /** Backing directory (default `context.noBackupFilesDir/crow-secret-vault/`). */
     public val dir: File,
     private val secretStore: BiometricSecretStore,
     private val clock: AgentClock = SystemAgentClock,
     private val fsync: Boolean = true,
 ) : VaultStore, AutoCloseable {
 
-    /** Opens the default encrypted vault under `context.noBackupFilesDir/crow-vault/`. */
+    /** Opens the default encrypted vault under `context.noBackupFilesDir/crow-secret-vault/`. */
     public constructor(
         context: Context,
         clock: AgentClock = SystemAgentClock,
@@ -557,7 +557,9 @@ public class AndroidVaultStore(
     }
 
     private companion object {
-        const val VAULT_DIR_NAME = "crow-vault"
+        // Not `crow-vault`: crow-ui's saved-state spill owns that directory and deletes, at every
+        // start, any file it didn't write.
+        const val VAULT_DIR_NAME = "crow-secret-vault"
         const val META_FILE_NAME = "meta.json"
         const val AUDIT_FILE_NAME = "audit.wal"
         const val META_VERSION = 1

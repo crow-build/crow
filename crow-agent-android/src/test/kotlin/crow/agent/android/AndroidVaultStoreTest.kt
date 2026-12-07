@@ -32,6 +32,7 @@ import kotlin.test.assertTrue
 import kotlinx.coroutines.Dispatchers
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 
 /**
@@ -47,6 +48,16 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
 class AndroidVaultStoreTest {
+
+    @Test
+    fun theDefaultVaultStaysOutOfCrowUisSavedStateDirectory() {
+        val context = RuntimeEnvironment.getApplication()
+        // crow-ui spills saved state to noBackupFilesDir/crow-vault and, at every start, deletes any
+        // file there it didn't write: sharing that directory wiped the whole vault on relaunch.
+        AndroidVaultStore(context).use { store ->
+            assertEquals(File(context.noBackupFilesDir, "crow-secret-vault"), store.dir)
+        }
+    }
 
     private fun tempDir(prefix: String): File =
         Files.createTempDirectory(prefix).toFile().apply { deleteOnExit() }
