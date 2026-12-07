@@ -288,7 +288,7 @@ class AndroidDeviceDataBackendsTest {
                 listOf(
                     ContactDataRow(1L, "Alice Smith", ContactsContract.CommonDataKinds.Phone.CONTENT_ITEM_TYPE, "+1-555-0101", null),
                     ContactDataRow(1L, "Alice Smith", ContactsContract.CommonDataKinds.Phone.CONTENT_ITEM_TYPE, "+1-555-0102", null),
-                    ContactDataRow(1L, "Alice Smith", ContactsContract.CommonDataKinds.Email.CONTENT_ITEM_TYPE, "alice@acme.test", null),
+                    ContactDataRow(1L, "Alice Smith", ContactsContract.CommonDataKinds.Email.CONTENT_ITEM_TYPE, "alice@example.com", null),
                     ContactDataRow(1L, "Alice Smith", ContactsContract.CommonDataKinds.Organization.CONTENT_ITEM_TYPE, "Acme Corp", "Engineer"),
                     ContactDataRow(2L, "Bob Jones", ContactsContract.CommonDataKinds.Phone.CONTENT_ITEM_TYPE, "+1-555-0199", null),
                     ContactDataRow(2L, "Bob Jones", ContactsContract.CommonDataKinds.Organization.CONTENT_ITEM_TYPE, "Beta LLC", null),
@@ -310,7 +310,7 @@ class AndroidDeviceDataBackendsTest {
                 ContactSummary(
                     displayName = "Alice Smith",
                     phones = listOf("+1-555-0101", "+1-555-0102"),
-                    emails = listOf("alice@acme.test"),
+                    emails = listOf("alice@example.com"),
                     organization = "Acme Corp (Engineer)",
                 )
             ),
