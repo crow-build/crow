@@ -198,6 +198,10 @@ public fun RavenRoot(
                                     models = graph.models,
                                     appModel = settings.modelId,
                                     model = model,
+                                    timers = existing?.let { graph.timers.timers(it.id) },
+                                    onCancelTimer = { timerId ->
+                                        if (existing != null) graph.timers.cancel(existing.id, timerId)
+                                    },
                                     onPickModel = { pickModel.launch(ChatRoute.RavenModel(model.peek())) },
                                     onBack = { stack.pop() },
                                     onCreated = { raven ->
@@ -290,10 +294,13 @@ internal fun openRaven(graph: RavenGraph, ravenId: String) {
  * conversation closes; [RavenRoot]'s effect then opens the primary's.
  */
 internal fun deleteRaven(graph: RavenGraph, ravenId: String) {
-    // Gone from the list and the screen now; its files go once its log has closed (work a stopped
-    // reply left on it finishes first).
+    // Gone from the list and the screen now; its timers are cancelled and its log closes before
+    // its files go (RAVEN-R6.md §§1, 4).
     graph.ravens.delete(ravenId)
-    graph.conversation.delete(Ravens.conversationId(ravenId)) { graph.ravens.deleteFiles(ravenId) }
+    graph.conversation.delete(Ravens.conversationId(ravenId)) {
+        graph.timers.cancelAllBeforeDelete(ravenId)
+        graph.ravens.deleteFiles(ravenId)
+    }
 }
 
 /**

@@ -3,6 +3,7 @@ package crow.raven.ravens
 import crow.agent.AgentHome
 import crow.agent.AgentIdentity
 import crow.agent.AgentProfile
+import crow.agent.AgentTimer
 import crow.lens.AlertDialog
 import crow.lens.Button
 import crow.lens.ButtonSize
@@ -15,6 +16,8 @@ import crow.raven.chrome.StatusBarGlass
 import crow.raven.models.ModelCatalog
 import crow.raven.models.ModelPicker
 import crow.raven.models.SAME_AS_SETTINGS
+import crow.raven.timers.TimerFormatting
+import crow.raven.timers.TimersSheet
 import crow.runtime.Once
 import crow.runtime.TextState
 import crow.runtime.Ui
@@ -33,6 +36,8 @@ import crow.ui.Icon
 import crow.ui.Modifier
 import crow.ui.Row
 import crow.ui.ScrollState
+import crow.ui.SheetDetent
+import crow.ui.SheetState
 import crow.ui.Text
 import crow.ui.align
 import crow.ui.background
@@ -62,6 +67,8 @@ internal fun RavenEditorScreen(
     @Once models: ModelCatalog,
     @Once appModel: Read<String>,
     @Once model: Read<String>,
+    @Once timers: Read<List<AgentTimer>>? = null,
+    @Once onCancelTimer: (timerId: String) -> Unit = {},
     @Once onPickModel: () -> Unit,
     @Once onBack: () -> Unit,
     @Once onCreated: (AgentProfile) -> Unit,
@@ -74,6 +81,7 @@ internal fun RavenEditorScreen(
     val rules = TextState(existing?.rules.orEmpty())
     val nameError = signal<String?>(null)
     val confirmDelete = signal(false)
+    val timersSheet = SheetState(detents = listOf(SheetDetent.Medium, SheetDetent.Large))
 
     fun save() {
         val trimmed = name.text.trim()
@@ -181,6 +189,31 @@ internal fun RavenEditorScreen(
                     )
                 }
             }
+            if (existing != null && timers != null) {
+                ListGroup(header = "TIMERS", footer = "Scheduled follow-ups and recurring check-ins.") {
+                    Row(
+                        Modifier.fillMaxWidth()
+                            .clickable { timersSheet.show() }
+                            .padding(horizontal = 16.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            Text("Timers", style = Lens.typography.body)
+                            Text(
+                                TimerFormatting.countSummary(timers.value),
+                                style = Lens.typography.subheadline,
+                                color = Lens.colors.mutedForeground,
+                            )
+                        }
+                        Icon(
+                            symbol = Symbols.Rounded.ChevronRight,
+                            size = 20.dp,
+                            tint = Lens.colors.mutedForeground,
+                            contentDescription = null,
+                        )
+                    }
+                }
+            }
             if (existing != null && !existing.primary) {
                 Box(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp)) {
                     Button(
@@ -225,6 +258,16 @@ internal fun RavenEditorScreen(
             dismiss = "Cancel",
             destructive = true,
         )
+
+        if (existing != null && timers != null) {
+            TimersSheet(
+                ravenName = existing.identity.name,
+                timers = timers,
+                state = timersSheet,
+                onCancel = onCancelTimer,
+                onDismiss = { timersSheet.hide() },
+            )
+        }
     }
 }
 
