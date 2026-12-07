@@ -8,6 +8,7 @@ import crow.lens.Lens
 import crow.lens.ListGroup
 import crow.lens.ListRow
 import crow.lens.SegmentedControl
+import crow.lens.Switch
 import crow.raven.data.ChatSettings
 import crow.raven.ravens.Ravens
 import crow.runtime.Once
@@ -19,6 +20,7 @@ import crow.ui.Column
 import crow.ui.Modifier
 import crow.ui.Text
 import crow.ui.background
+import crow.ui.contentDescription
 import crow.ui.dp
 import crow.ui.fillMaxWidth
 import crow.ui.height
@@ -57,6 +59,17 @@ internal fun SafetySettingsSection(
             title = "Vault",
             subtitle = "Encrypted logins, cards, addresses, and notes",
             onClick = onOpenVault,
+        )
+        ListRow(
+            title = "Hide 2FA codes and money amounts",
+            subtitle = "In web pages and other outside text, before a model reads it",
+            trailing = {
+                Switch(
+                    modifier = Modifier.contentDescription("Hide 2FA codes and money amounts"),
+                    checked = settings.hideSensitive.value,
+                    onCheckedChange = { settings.hideSensitive.value = it },
+                )
+            },
         )
         Column(
             Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),

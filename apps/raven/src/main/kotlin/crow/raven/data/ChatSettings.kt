@@ -4,6 +4,7 @@ import crow.agent.NotificationLevel
 import crow.agent.OutboxPolicy
 import crow.agent.QuietHours
 import crow.agent.ScopeMode
+import crow.agent.SensitiveFilterMode
 import crow.signals.Signal
 import crow.store.ReactiveStore
 import crow.store.StoreCodec
@@ -112,6 +113,18 @@ public class ChatSettings(
      */
     public val scopeMode: Signal<ScopeMode> =
         store.state(StoreKeys.enum("settings.scopeMode", ScopeMode.entries, ScopeMode.Simple))
+
+    /**
+     * Whether 2FA codes, money amounts, card numbers and credentials in outside text (web pages,
+     * tool results, events from other apps) are replaced before a model sees them (`RAVEN-R8.md`
+     * §2.1). On by default; the person can turn it off to let a raven read such values.
+     */
+    public val hideSensitive: Signal<Boolean> =
+        store.state(StoreKeys.boolean("settings.hideSensitive", true))
+
+    /** The runner's filter mode for [hideSensitive]. Untracked, so runners may call it from IO. */
+    public fun sensitiveFilterMode(): SensitiveFilterMode =
+        if (hideSensitive.peek()) SensitiveFilterMode.ExternalOnly else SensitiveFilterMode.Off
 
     /** Effective app-wide quiet hours, or `null` when disabled or empty. Untracked. */
     public fun defaultQuietHours(): QuietHours? =

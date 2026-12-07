@@ -18,6 +18,7 @@ import crow.agent.PendingApproval
 import crow.agent.PhonePoolState
 import crow.agent.PrivacyReceipt
 import crow.agent.ScopeStore
+import crow.agent.SensitiveFilterMode
 import crow.agent.SystemAgentClock
 import crow.agent.VaultStore
 import crow.runtime.ProcessHost
@@ -118,6 +119,9 @@ import kotlinx.coroutines.withContext
  *   (`RAVEN-R7.md` §5).
  * @param vaultStore Optional [VaultStore] whose per-item agent grants are automatically revoked
  *   when [forget] deletes an agent (`RAVEN-R7.md` §§1, 6).
+ * @param sensitiveFilterMode Live [SensitiveFilterMode] supplier wired into every [AgentRunner]
+ *   (`RAVEN-R8.md` §2.1). Must be safe to invoke from [io]; defaults to
+ *   [SensitiveFilterMode.ExternalOnly].
  */
 @OptIn(DelicateCoroutinesApi::class)
 public class AgentHost(
@@ -132,6 +136,7 @@ public class AgentHost(
     private val phonePool: (() -> PhonePoolState)? = null,
     private val approvalProofs: ApprovalProofVerifier? = null,
     private val vaultStore: VaultStore? = null,
+    private val sensitiveFilterMode: () -> SensitiveFilterMode = { SensitiveFilterMode.ExternalOnly },
 ) : AutoCloseable {
 
     private class ForegroundSession(
@@ -849,6 +854,7 @@ public class AgentHost(
                 scopeStore = config.scopeStore ?: scopeStore,
                 phonePool = config.phonePool ?: phonePool,
                 approvalProofs = approvalProofs,
+                sensitiveFilterMode = sensitiveFilterMode,
             )
 
         val stoppedBeforeStart =

@@ -1,5 +1,7 @@
 package crow.raven.safety
 
+import crow.agent.HiddenItem
+import crow.agent.HiddenItemKind
 import crow.agent.PrivacyReceipt
 import crow.agent.VaultPlaceholders
 import crow.lens.Badge
@@ -76,6 +78,11 @@ internal data class ReceiptSummary(
     val imageCalls: Int,
     val totalBytes: Int,
     val vaultPlaceholders: List<String>,
+    /**
+     * Per kind, the most items any one request hid. Each request re-sends earlier messages, so
+     * summing across requests would count the same code once per turn.
+     */
+    val hidden: List<HiddenItem> = emptyList(),
 ) {
     fun countLine(): String {
         val parts = ArrayList<String>(3)
@@ -122,6 +129,7 @@ internal object ReceiptFormatter {
         var modelTurns = 0
         var imageCalls = 0
         var totalBytes = 0
+        val hiddenMax = IntArray(HiddenItemKind.entries.size)
 
         for (r in receipts) {
             if (r.provider == "tool") continue
@@ -134,6 +142,9 @@ internal object ReceiptFormatter {
                 modelTurns++
             }
             totalBytes += r.payloadBytes
+            for (item in r.hiddenItems) {
+                hiddenMax[item.kind.ordinal] = maxOf(hiddenMax[item.kind.ordinal], item.count)
+            }
             for (msg in parseMessages(r)) {
                 vaultHandles += msg.vaultPlaceholders
             }
@@ -147,7 +158,23 @@ internal object ReceiptFormatter {
             imageCalls = imageCalls,
             totalBytes = totalBytes,
             vaultPlaceholders = vaultHandles.toList(),
+            hidden =
+                HiddenItemKind.entries.mapNotNull { kind ->
+                    hiddenMax[kind.ordinal].takeIf { it > 0 }?.let { HiddenItem(kind, it) }
+                },
         )
+    }
+
+    /** A badge label such as `"2 codes hidden"` for one [HiddenItem]. */
+    fun hiddenLabel(item: HiddenItem): String {
+        val (one, many) =
+            when (item.kind) {
+                HiddenItemKind.OtpCode -> "2FA code" to "2FA codes"
+                HiddenItemKind.MoneyAmount -> "money detail" to "money details"
+                HiddenItemKind.CardNumber -> "card number" to "card numbers"
+                HiddenItemKind.RawCredential -> "credential" to "credentials"
+            }
+        return "${item.count} ${if (item.count == 1) one else many} hidden"
     }
 
     fun sections(receipts: List<PrivacyReceipt>): List<ReceiptSection> =
@@ -401,6 +428,9 @@ internal fun PrivacyReceiptSheet(
                             verticalArrangement = Arrangement.spacedBy(6.dp),
                         ) {
                             Badge(text = "API key header omitted", variant = BadgeVariant.Secondary)
+                            For(summary.value.hidden, key = { it.kind }) { item ->
+                                Badge(text = ReceiptFormatter.hiddenLabel(item), variant = BadgeVariant.Outline)
+                            }
                             if (summary.value.vaultPlaceholders.isNotEmpty()) {
                                 Box(
                                     modifier =
@@ -472,6 +502,17 @@ private fun ReceiptMessagesSection(section: ReceiptSection) {
                     style = Lens.typography.caption1,
                     color = Lens.colors.mutedForeground,
                 )
+            }
+        }
+        // Exact counts for this request; the header shows the largest across requests.
+        if (section.receipt.hiddenItems.isNotEmpty()) {
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                For(section.receipt.hiddenItems, key = { it.kind }) { item ->
+                    Badge(text = ReceiptFormatter.hiddenLabel(item), variant = BadgeVariant.Outline)
+                }
             }
         }
         For(section.messages, key = { it.key }) { msg ->
