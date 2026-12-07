@@ -317,6 +317,41 @@ class BiometricSecretStoreTest {
     }
 
     @Test
+    fun aBiometricCipherIsGoodForOneOperationOnTheExactEntryItWasPreparedFor() {
+        val provider = SimulatedKeyProvider()
+        val store = AndroidBiometricSecretStore(testDir, provider)
+        fun save(name: String, value: String) =
+            store.put(
+                name,
+                value.encodeToByteArray(),
+                SecretKeyTier.Biometric,
+                provider.authenticate(checkNotNull(store.prepareEncryptCipher(SecretKeyTier.Biometric))),
+            )
+        save("item-a", "secret-A")
+
+        // One read per prompt: the same unlocked cipher can't read again.
+        val dec = provider.authenticate(checkNotNull(store.prepareDecryptCipher("item-a")))
+        assertTrue(store.get("item-a", dec) is SecretReadResult.Value)
+        assertEquals(SecretReadResult.AuthRequired, store.get("item-a", dec))
+
+        // A cipher prepared before the entry was saved again holds the old IV: not this entry.
+        val stale = provider.authenticate(checkNotNull(store.prepareDecryptCipher("item-a")))
+        save("item-a", "secret-A2")
+        assertEquals(SecretReadResult.AuthRequired, store.get("item-a", stale))
+
+        // Only an encrypt cipher this store prepared may write, even one under the same key.
+        val foreign =
+            Cipher.getInstance("AES/GCM/NoPadding").apply {
+                init(Cipher.ENCRYPT_MODE, provider.getExistingKey(SecretKeyTier.Biometric))
+            }
+        provider.authenticate(foreign)
+        assertFailsWith<IllegalStateException> {
+            store.put("item-x", "secret-X".encodeToByteArray(), SecretKeyTier.Biometric, foreign)
+        }
+        assertNull(store.tierOf("item-x"))
+    }
+
+    @Test
     fun anUnreadableFileIsKeptAsideBeforeTheNextWriteReplacesIt() {
         val provider = SimulatedKeyProvider()
         val garbage = "not a vault file".encodeToByteArray()
