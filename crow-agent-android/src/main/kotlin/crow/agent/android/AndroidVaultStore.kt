@@ -119,9 +119,15 @@ public class AndroidVaultStore(
             ensureMetaLoadedLocked()
             val current = items[id] ?: throw IllegalArgumentException("Unknown vault item '$id'")
             val nextPolicy = policy.enforcedFor(current.kind)
-            if (nextPolicy.requireBiometrics && secretStore.tierOf(id) == SecretKeyTier.Standard) {
+            val currentTier = secretStore.tierOf(id)
+            if (nextPolicy.requireBiometrics && currentTier == SecretKeyTier.Standard) {
                 throw IllegalArgumentException(
                     "Vault item '$id' is stored in Standard tier; re-encrypt via saveItem(..., tier = Biometric/DeviceCredential) to require biometrics"
+                )
+            }
+            if (!nextPolicy.requireBiometrics && currentTier != null && currentTier != SecretKeyTier.Standard) {
+                throw IllegalArgumentException(
+                    "Vault item '$id' is stored in $currentTier tier; unlock and re-save via saveItem(..., tier = Standard) to remove biometric protection"
                 )
             }
             val nextBindings = bindings?.enforcedFor(current.kind) ?: current.bindings

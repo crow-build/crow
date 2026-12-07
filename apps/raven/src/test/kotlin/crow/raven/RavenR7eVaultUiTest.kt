@@ -251,9 +251,15 @@ class RavenR7eVaultUiTest {
         val process = TestProcessHost(initialForeground = true)
         val ctx = ApplicationProvider.getApplicationContext<Context>()
         val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-        val clipboard = SensitiveClipboard(process.owner.coroutineScope, clearDelayMs = 60L)
+        val clipboard =
+            SensitiveClipboard(
+                scope = process.owner.coroutineScope,
+                isForeground = process.isForeground,
+                owner = process.owner,
+                clearDelayMs = 60L,
+            )
         try {
-            // 1. Secret copied -> auto-cleared after delay.
+            // 1. Secret copied -> auto-cleared after delay while foregrounded.
             clipboard.copy(ctx, "secret-pass-123", label = "Password")
             assertEquals("secret-pass-123", cm.primaryClip?.getItemAt(0)?.text?.toString())
             val deadline = System.currentTimeMillis() + 3_000L
@@ -264,7 +270,27 @@ class RavenR7eVaultUiTest {
                 Thread.sleep(10L)
             }
 
-            // 2. If user copies something else before delay expires, auto-clear must NOT wipe it.
+            // 2. If timer expires while backgrounded (Android 10+ hides clipboard reads), clear
+            //    stays armed and executes immediately when returning to foreground!
+            clipboard.copy(ctx, "secret-bg-456", label = "PIN")
+            process.setForeground(false)
+            flush()
+            Shadows.shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(120L))
+            flush()
+            Thread.sleep(100L)
+            Shadows.shadowOf(Looper.getMainLooper()).idle()
+            // Still armed because we were backgrounded when the timer fired.
+            assertEquals("secret-bg-456", cm.primaryClip?.getItemAt(0)?.text?.toString())
+            // Returning to foreground immediately clears the matching secret!
+            process.setForeground(true)
+            flush()
+            Shadows.shadowOf(Looper.getMainLooper()).idle()
+            assertFalse(
+                cm.primaryClip?.getItemAt(0)?.text?.toString() == "secret-bg-456",
+                "Deferred clipboard clear must run immediately upon foreground return",
+            )
+
+            // 3. If user copies something else before delay expires, auto-clear must NOT wipe it.
             clipboard.copy(ctx, "secret-cvv-999", label = "CVV")
             cm.setPrimaryClip(android.content.ClipData.newPlainText("Note", "hello user"))
             Shadows.shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(120L))
@@ -273,7 +299,7 @@ class RavenR7eVaultUiTest {
             Shadows.shadowOf(Looper.getMainLooper()).idle()
             assertEquals("hello user", cm.primaryClip?.getItemAt(0)?.text?.toString())
         } finally {
-            clipboard.cancelPendingClear()
+            clipboard.close()
             process.close()
         }
     }
@@ -334,6 +360,49 @@ class RavenR7eVaultUiTest {
                     assertTrue(stored.policy.requireBiometrics)
                     assertEquals(SecretKeyTier.Biometric, vault.keyTierOf(stored.id))
                 }
+
+            // Editing a biometric-locked SecureNote without unlocking MUST refuse downgrading
+            // requireBiometrics -> false (both in UI and in AndroidVaultStore.updatePolicy).
+            val noteEnc = checkNotNull(vault.prepareEncryptCipher(SecretKeyTier.Biometric))
+            vault.saveItem(
+                id = "recovery-codes",
+                kind = VaultItemKind.SecureNote,
+                label = "Recovery Codes",
+                fields = mapOf("body" to "ABCD-1234"),
+                policy = VaultItemPolicy(requireApproval = true, requireBiometrics = true),
+                tier = SecretKeyTier.Biometric,
+                authenticatedCipher = noteEnc,
+            )
+            kotlin.test.assertFailsWith<IllegalArgumentException> {
+                vault.updatePolicy(
+                    id = "recovery-codes",
+                    policy = VaultItemPolicy(requireApproval = true, requireBiometrics = false),
+                )
+            }
+            var noteSaved = 0
+            headless(widthDp = 411, heightDp = 1600, density = 1f, processHost = process) {
+                LensTheme(dark = true) {
+                    VaultItemEditorScreen(
+                        ravens = ravens,
+                        reactiveVault = reactiveVault,
+                        existingId = "recovery-codes",
+                        onSaved = { noteSaved++ },
+                        onBack = {},
+                    )
+                }
+            }
+                .use { app ->
+                    app.setReducedMotion(true)
+                    awaitUiCondition(app) { onScreen(app, "Recovery Codes") != null }
+                    tapVisible(app, "Require biometrics / screen lock")
+                    app.settle()
+                    tapVisible(app, "Save access & bindings")
+                    awaitUiCondition(app) {
+                        onScreen(app, "Unlock secret fields first to remove biometric protection") != null
+                    }
+                    assertEquals(0, noteSaved)
+                    assertTrue(checkNotNull(vault.descriptor("recovery-codes")).policy.requireBiometrics)
+                }
         } finally {
             reactiveVault.close()
             process.close()
@@ -366,6 +435,7 @@ class RavenR7eVaultUiTest {
         val reactiveVault = ReactiveVaultStore(vault, process.owner.coroutineScope, io = Dispatchers.IO)
 
         val enc = checkNotNull(vault.prepareEncryptCipher(SecretKeyTier.Biometric))
+        val primary = checkNotNull(ravens.primary())
         vault.saveItem(
             id = "visa-main",
             kind = VaultItemKind.Card,
@@ -373,35 +443,55 @@ class RavenR7eVaultUiTest {
             fields = mapOf("number" to "4111222233334242"),
             maskedHint = "•••• 4242",
             bindings = VaultBinding(allowedDomains = setOf("amazon.com")),
-            policy = VaultItemPolicy(allowedAgents = setOf(shopping.id)),
+            policy = VaultItemPolicy(allowedAgents = setOf(primary.id, shopping.id)),
             tier = SecretKeyTier.Biometric,
             authenticatedCipher = enc,
         )
 
         val chat = TestChat(ravens = ravens, process = process, io = Dispatchers.IO)
         try {
-            // 1. PermissionsMatrixScreen shows Visa Main under Shopping and revoking removes access!
-            headless(widthDp = 411, heightDp = 891, density = 1f, processHost = process) {
-                LensTheme(dark = true) {
-                    PermissionsMatrixScreen(
-                        ravens = ravens,
-                        reactiveScopes = reactiveScopes,
-                        reactiveVault = reactiveVault,
-                        initialRavenId = shopping.id,
-                        onOpenActivity = {},
-                        onOpenVault = {},
-                        onBack = {},
-                    )
+            // 1. PermissionsMatrixScreen shows Visa Main under both ravens; rapid back-to-back
+            //    revokes + immediate screen unmount still persist BOTH revocations on process scope!
+            val matrixMounted = signal(true)
+            headless(widthDp = 411, heightDp = 1800, density = 1f, processHost = process) {
+                if (matrixMounted.value) {
+                    LensTheme(dark = true) {
+                        PermissionsMatrixScreen(
+                            ravens = ravens,
+                            reactiveScopes = reactiveScopes,
+                            reactiveVault = reactiveVault,
+                            initialRavenId = null,
+                            onOpenActivity = {},
+                            onOpenVault = {},
+                            onBack = {},
+                        )
+                    }
                 }
             }
                 .use { app ->
                     app.setReducedMotion(true)
-                    awaitUiCondition(app) { onScreen(app, "Visa Main") != null }
-                    assertNotNull(onScreen(app, "Shared vault items"))
+                    awaitUiCondition(app) { onScreen(app, "Revoke Visa Main from Shopping") != null }
+                    assertNotNull(onScreen(app, "Revoke Visa Main from Huginn"))
                     assertNull(onScreen(app, "4111222233334242"))
 
-                    tapVisible(app, "Revoke")
-                    awaitUiCondition(app) { onScreen(app, "Visa Main") == null }
+                    tapVisible(app, "Revoke Visa Main from Huginn")
+                    tapVisible(app, "Revoke Visa Main from Shopping")
+                    // Immediately unmount (simulating pressing Back right after revoking).
+                    matrixMounted.value = false
+                    app.settle()
+
+                    val deadline = System.currentTimeMillis() + 5_000L
+                    while (
+                        vault.listDescriptors(primary.id).isNotEmpty() ||
+                            vault.listDescriptors(shopping.id).isNotEmpty()
+                    ) {
+                        check(System.currentTimeMillis() < deadline) {
+                            "Process-scoped vault revocations did not persist after unmount"
+                        }
+                        flush()
+                        Thread.sleep(10L)
+                    }
+                    assertTrue(vault.listDescriptors(primary.id).isEmpty())
                     assertTrue(vault.listDescriptors(shopping.id).isEmpty())
                 }
 

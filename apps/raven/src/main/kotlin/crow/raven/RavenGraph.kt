@@ -182,7 +182,11 @@ public fun reactiveVaultStore(
 /** Process-scoped sensitive clipboard helper with API 33+ `EXTRA_IS_SENSITIVE` and 60s auto-clear. */
 @Provides(App::class)
 public fun sensitiveClipboard(process: ProcessHost): SensitiveClipboard =
-    SensitiveClipboard(scope = process.owner.coroutineScope)
+    SensitiveClipboard(
+        scope = process.owner.coroutineScope,
+        isForeground = process.isForeground,
+        owner = process.owner,
+    )
 
 /** A raven's replies run on `crow-agent-android`'s `AgentHost` at process scope. */
 @Provides(App::class)

@@ -1,5 +1,7 @@
 package crow.raven.safety
 
+import crow.agent.VaultAuditEntry
+import crow.agent.VaultAuditOutcome
 import crow.agent.VaultBinding
 import crow.agent.VaultDomains
 import crow.agent.VaultItemDescriptor
@@ -90,6 +92,7 @@ internal fun VaultItemEditorScreen(
     @Once existingId: String? = null,
     @Once onSaved: () -> Unit,
     @Once onBack: () -> Unit,
+    @Once clock: () -> Long = System::currentTimeMillis,
 ) {
     SecureWindow()
 
@@ -230,8 +233,13 @@ internal fun VaultItemEditorScreen(
                             val bio = process?.biometrics
                             val avail = bio?.availability?.peek() ?: BiometricAvailability.Unavailable
                             if (bio == null || avail == BiometricAvailability.NoDeviceLock || avail == BiometricAvailability.Unavailable) {
-                                needsScreenLock.value = true
-                                errorText.value = "Set a screen lock in Android Settings to edit locked fields."
+                                needsScreenLock.value = avail == BiometricAvailability.NoDeviceLock
+                                errorText.value =
+                                    if (avail == BiometricAvailability.NoDeviceLock) {
+                                        "Set a screen lock in Android Settings to edit locked fields."
+                                    } else {
+                                        "Biometric confirmation is unavailable on this device."
+                                    }
                                 return@launch
                             }
                             if (tier == SecretKeyTier.Biometric) {
@@ -253,14 +261,40 @@ internal fun VaultItemEditorScreen(
                                         BiometricResult.Authenticated ->
                                             reactiveVault.revealFieldsAsync(desc.id, cipher)
                                         BiometricResult.Cancelled -> {
+                                            reactiveVault.recordAuditAsync(
+                                                VaultAuditEntry(
+                                                    timestampMillis = clock(),
+                                                    itemId = desc.id,
+                                                    fields = desc.fieldNames.sorted(),
+                                                    agentId = null,
+                                                    runId = null,
+                                                    callId = null,
+                                                    target = "ui",
+                                                    outcome = VaultAuditOutcome.BiometricFailed,
+                                                )
+                                            )
                                             errorText.value = "Unlock cancelled."
                                             return@launch
                                         }
                                         is BiometricResult.Unavailable -> {
+                                            needsScreenLock.value =
+                                                auth.availability == BiometricAvailability.NoDeviceLock
                                             errorText.value = auth.message
                                             return@launch
                                         }
                                         is BiometricResult.Error -> {
+                                            reactiveVault.recordAuditAsync(
+                                                VaultAuditEntry(
+                                                    timestampMillis = clock(),
+                                                    itemId = desc.id,
+                                                    fields = desc.fieldNames.sorted(),
+                                                    agentId = null,
+                                                    runId = null,
+                                                    callId = null,
+                                                    target = "ui",
+                                                    outcome = VaultAuditOutcome.BiometricFailed,
+                                                )
+                                            )
                                             errorText.value = auth.message
                                             return@launch
                                         }
@@ -280,14 +314,40 @@ internal fun VaultItemEditorScreen(
                                     BiometricResult.Authenticated ->
                                         reactiveVault.revealFieldsAsync(desc.id)
                                     BiometricResult.Cancelled -> {
+                                        reactiveVault.recordAuditAsync(
+                                            VaultAuditEntry(
+                                                timestampMillis = clock(),
+                                                itemId = desc.id,
+                                                fields = desc.fieldNames.sorted(),
+                                                agentId = null,
+                                                runId = null,
+                                                callId = null,
+                                                target = "ui",
+                                                outcome = VaultAuditOutcome.BiometricFailed,
+                                            )
+                                        )
                                         errorText.value = "Unlock cancelled."
                                         return@launch
                                     }
                                     is BiometricResult.Unavailable -> {
+                                        needsScreenLock.value =
+                                            auth.availability == BiometricAvailability.NoDeviceLock
                                         errorText.value = auth.message
                                         return@launch
                                     }
                                     is BiometricResult.Error -> {
+                                        reactiveVault.recordAuditAsync(
+                                            VaultAuditEntry(
+                                                timestampMillis = clock(),
+                                                itemId = desc.id,
+                                                fields = desc.fieldNames.sorted(),
+                                                agentId = null,
+                                                runId = null,
+                                                callId = null,
+                                                target = "ui",
+                                                outcome = VaultAuditOutcome.BiometricFailed,
+                                            )
+                                        )
                                         errorText.value = auth.message
                                         return@launch
                                     }
@@ -297,6 +357,8 @@ internal fun VaultItemEditorScreen(
 
                     when (result) {
                         is VaultFieldReadResult.Value -> {
+                            // Never populate unlocked plaintext fields if Raven was backgrounded mid-IO.
+                            if (process?.isForeground?.peek() == false) return@launch
                             for ((k, v) in result.fields) {
                                 fieldStates[k]?.value = v
                             }
@@ -354,9 +416,15 @@ internal fun VaultItemEditorScreen(
             scope.launch {
                 try {
                     if (updatePolicyOnly) {
-                        if (policy.requireBiometrics && existingTier.peek() == SecretKeyTier.Standard) {
+                        val currentTier = existingTier.peek()
+                        if (policy.requireBiometrics && currentTier == SecretKeyTier.Standard) {
                             errorText.value =
                                 "Unlock secret fields first to upgrade this item to biometric protection."
+                            return@launch
+                        }
+                        if (!policy.requireBiometrics && currentTier != null && currentTier != SecretKeyTier.Standard) {
+                            errorText.value =
+                                "Unlock secret fields first to remove biometric protection."
                             return@launch
                         }
                         reactiveVault.updatePolicyAsync(
@@ -412,18 +480,22 @@ internal fun VaultItemEditorScreen(
 
                     val bio = process?.biometrics
                     if (bio == null) {
-                        needsScreenLock.value = true
-                        errorText.value =
-                            "Set a screen lock in Android Settings to save locked vault items."
+                        needsScreenLock.value = false
+                        errorText.value = "Biometric confirmation is unavailable on this device."
                         return@launch
                     }
                     val avail = bio.availability.peek()
                     when (avail) {
-                        BiometricAvailability.NoDeviceLock,
-                        BiometricAvailability.Unavailable -> {
+                        BiometricAvailability.NoDeviceLock -> {
                             needsScreenLock.value = true
                             errorText.value =
                                 "Set a screen lock in Android Settings to save locked vault items."
+                            return@launch
+                        }
+                        BiometricAvailability.Unavailable -> {
+                            needsScreenLock.value = false
+                            errorText.value =
+                                "Biometric confirmation is unavailable on this device."
                             return@launch
                         }
                         BiometricAvailability.StrongBiometric -> {

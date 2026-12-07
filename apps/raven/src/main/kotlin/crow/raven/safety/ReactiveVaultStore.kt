@@ -18,8 +18,10 @@ import java.util.Locale
 import java.util.concurrent.atomic.AtomicLong
 import javax.crypto.Cipher
 import kotlin.coroutines.CoroutineContext
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -148,6 +150,47 @@ public class ReactiveVaultStore(
         notifyChangedAsync()
     }
 
+    /**
+     * Process-scoped revocation of [agentId] across all vault items on [io], safe to invoke from
+     * UI toggles without risking cancellation when the user presses Back (`RAVEN-R7.md` §3).
+     */
+    public fun revokeAgentEverywhereInBackground(agentId: String): Job =
+        scope.launch {
+            try {
+                withContext(io) { delegate.revokeAgentEverywhere(agentId) }
+                bumpVersionOnScopeThread()
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (_: Exception) {
+                // Best-effort revocation; next load reconciles state.
+            }
+        }
+
+    /**
+     * Process-scoped atomic revocation of [agentId] from a single vault item [itemId] on [io].
+     * Reads the latest persisted descriptor on [io] before updating so rapid concurrent revokes of
+     * different agents on the same item never overwrite each other.
+     */
+    public fun revokeAgentFromItemInBackground(itemId: String, agentId: String): Job =
+        scope.launch {
+            try {
+                val changed =
+                    withContext(io) {
+                        val current = delegate.descriptor(itemId) ?: return@withContext false
+                        if (agentId !in current.policy.allowedAgents) return@withContext false
+                        val nextPolicy =
+                            current.policy.copy(allowedAgents = current.policy.allowedAgents - agentId)
+                        delegate.updatePolicy(itemId, nextPolicy)
+                        true
+                    }
+                if (changed) bumpVersionOnScopeThread()
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (_: Exception) {
+                // Best-effort revocation; next load reconciles state.
+            }
+        }
+
     /** Deletes item [id] on [io] and bumps [version]. */
     public suspend fun deleteAsync(id: String) {
         withContext(io) { delegate.delete(id) }
@@ -165,6 +208,11 @@ public class ReactiveVaultStore(
         scope.launch {
             if (_version.peek() < next) _version.value = next
         }
+    }
+
+    private fun bumpVersionOnScopeThread() {
+        val next = revision.incrementAndGet()
+        if (_version.peek() < next) _version.value = next
     }
 }
 

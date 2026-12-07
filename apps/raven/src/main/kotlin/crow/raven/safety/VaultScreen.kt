@@ -62,6 +62,7 @@ import crow.ui.align
 import crow.ui.appContext
 import crow.ui.background
 import crow.ui.border
+import crow.ui.contentDescription
 import crow.ui.dp
 import crow.ui.fillMaxSize
 import crow.ui.fillMaxWidth
@@ -121,6 +122,7 @@ internal fun VaultScreen(
     val loaded = signal(false)
     val revealedItemId = signal<String?>(null)
     val revealedFields = signal<Map<String, String>>(emptyMap())
+    val pendingDeleteId = signal<String?>(null)
     val busyItemId = signal<String?>(null)
     val statusBanner = signal<String?>(null)
     val copiedFeedback = signal<String?>(null)
@@ -220,7 +222,11 @@ internal fun VaultScreen(
                             val avail = bio?.availability?.peek() ?: BiometricAvailability.Unavailable
                             if (bio == null || avail == BiometricAvailability.NoDeviceLock || avail == BiometricAvailability.Unavailable) {
                                 statusBanner.value =
-                                    "Set a screen lock in Android Settings to unlock ${item.label}."
+                                    if (avail == BiometricAvailability.NoDeviceLock) {
+                                        "Set a screen lock in Android Settings to unlock ${item.label}."
+                                    } else {
+                                        "Biometric confirmation is unavailable on this device."
+                                    }
                                 return@launch
                             }
                             if (tier == SecretKeyTier.Biometric) {
@@ -335,6 +341,8 @@ internal fun VaultScreen(
 
                     when (result) {
                         is VaultFieldReadResult.Value -> {
+                            // Never expose decrypted plaintext if Raven was backgrounded mid-IO.
+                            if (process?.isForeground?.peek() == false) return@launch
                             revealedItemId.value = item.id
                             revealedFields.value = result.fields
                             startAutoHideTimer()
@@ -362,6 +370,7 @@ internal fun VaultScreen(
 
     fun deleteItem(itemId: String) {
         val item = descriptors.peek().firstOrNull { it.id == itemId } ?: return
+        pendingDeleteId.value = null
         if (revealedItemId.peek() == item.id) hideRevealed()
         scope.launch {
             try {
@@ -393,7 +402,11 @@ internal fun VaultScreen(
                 SegmentedControl(
                     items = listOf("Items", "Audit"),
                     selected = selectedTab.value,
-                    onSelect = { selectedTab.value = it },
+                    onSelect = { idx ->
+                        if (idx != 0) hideRevealed()
+                        pendingDeleteId.value = null
+                        selectedTab.value = idx
+                    },
                     modifier = Modifier.fillMaxWidth(),
                 )
             }
@@ -463,7 +476,10 @@ internal fun VaultScreen(
                                     "Store encrypted logins, payment cards, identities, addresses, and secure notes on this device. Never backed up.",
                             )
                             Button(
-                                onClick = onAddItem,
+                                onClick = {
+                                    hideRevealed()
+                                    onAddItem()
+                                },
                                 variant = ButtonVariant.Default,
                                 size = ButtonSize.Md,
                             ) {
@@ -479,13 +495,22 @@ internal fun VaultScreen(
                             ravenNames = ravenNames,
                             isRevealed = revealedItemId.value == item.id,
                             isBusy = busyItemId.value == item.id,
+                            confirmingDelete = pendingDeleteId.value == item.id,
                             fields =
                                 if (revealedItemId.value == item.id) revealedFields.value
                                 else emptyMap(),
                             onRevealToggle = { revealItem(itemId) },
                             onCopyField = { name -> copyField(name) },
-                            onEdit = { onEditItem(itemId) },
-                            onDelete = { deleteItem(itemId) },
+                            onEdit = {
+                                hideRevealed()
+                                pendingDeleteId.value = null
+                                onEditItem(itemId)
+                            },
+                            onRequestDelete = { pendingDeleteId.value = itemId },
+                            onCancelDelete = {
+                                if (pendingDeleteId.peek() == itemId) pendingDeleteId.value = null
+                            },
+                            onConfirmDelete = { deleteItem(itemId) },
                         )
                     }
                 }
@@ -544,7 +569,10 @@ internal fun VaultScreen(
             GlassIconButton(
                 symbol = Symbols.Rounded.Add,
                 contentDescription = "Add vault item",
-                onClick = onAddItem,
+                onClick = {
+                    hideRevealed()
+                    onAddItem()
+                },
             )
         }
     }
@@ -556,11 +584,14 @@ private fun VaultItemCard(
     ravenNames: Map<String, String>,
     isRevealed: Boolean,
     isBusy: Boolean,
+    confirmingDelete: Boolean,
     fields: Map<String, String>,
     @Once onRevealToggle: () -> Unit,
     @Once onCopyField: (fieldName: String) -> Unit,
     @Once onEdit: () -> Unit,
-    @Once onDelete: () -> Unit,
+    @Once onRequestDelete: () -> Unit,
+    @Once onCancelDelete: () -> Unit,
+    @Once onConfirmDelete: () -> Unit,
 ) {
     Column(
         Modifier.fillMaxWidth()
@@ -670,6 +701,7 @@ private fun VaultItemCard(
                             onClick = { onCopyField(fieldName) },
                             variant = ButtonVariant.Outline,
                             size = ButtonSize.Sm,
+                            modifier = Modifier.contentDescription("Copy ${VaultMeta.fieldLabel(fieldName)}"),
                         ) {
                             Text("Copy")
                         }
@@ -683,59 +715,88 @@ private fun VaultItemCard(
             }
         }
 
-        // Action bar: Reveal/Hide + Edit + Delete
-        Row(
-            Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            if (isRevealed) {
+        // Action bar: Reveal/Hide + Edit + two-step Delete confirmation
+        if (confirmingDelete) {
+            Row(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
                 Button(
-                    onClick = onRevealToggle,
+                    onClick = onConfirmDelete,
+                    variant = ButtonVariant.Destructive,
+                    size = ButtonSize.Sm,
+                    modifier = Modifier.contentDescription("Confirm delete ${item.label}"),
+                ) {
+                    Text("Confirm delete")
+                }
+                Button(
+                    onClick = onCancelDelete,
                     variant = ButtonVariant.Outline,
                     size = ButtonSize.Sm,
+                    modifier = Modifier.contentDescription("Cancel delete ${item.label}"),
                 ) {
-                    Text("Hide")
+                    Text("Cancel")
                 }
-            } else {
+            }
+        } else {
+            Row(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                if (isRevealed) {
+                    Button(
+                        onClick = onRevealToggle,
+                        variant = ButtonVariant.Outline,
+                        size = ButtonSize.Sm,
+                        modifier = Modifier.contentDescription("Hide ${item.label}"),
+                    ) {
+                        Text("Hide")
+                    }
+                } else {
+                    Button(
+                        onClick = onRevealToggle,
+                        variant = ButtonVariant.Default,
+                        size = ButtonSize.Sm,
+                        enabled = !isBusy,
+                        modifier = Modifier.contentDescription("Reveal ${item.label}"),
+                    ) {
+                        Text(if (isBusy) "Unlocking…" else "Reveal")
+                    }
+                }
                 Button(
-                    onClick = onRevealToggle,
-                    variant = ButtonVariant.Default,
+                    onClick = onEdit,
+                    variant = ButtonVariant.Outline,
                     size = ButtonSize.Sm,
-                    enabled = !isBusy,
+                    modifier = Modifier.contentDescription("Edit ${item.label}"),
                 ) {
-                    Text(if (isBusy) "Unlocking…" else "Reveal")
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(symbol = Symbols.Rounded.Edit, size = 14.dp, contentDescription = null)
+                        Text("Edit")
+                    }
                 }
-            }
-            Button(
-                onClick = onEdit,
-                variant = ButtonVariant.Outline,
-                size = ButtonSize.Sm,
-            ) {
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
+                Button(
+                    onClick = onRequestDelete,
+                    variant = ButtonVariant.Ghost,
+                    size = ButtonSize.Sm,
+                    modifier = Modifier.contentDescription("Delete ${item.label}"),
                 ) {
-                    Icon(symbol = Symbols.Rounded.Edit, size = 14.dp, contentDescription = null)
-                    Text("Edit")
-                }
-            }
-            Button(
-                onClick = onDelete,
-                variant = ButtonVariant.Ghost,
-                size = ButtonSize.Sm,
-            ) {
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Icon(
-                        symbol = Symbols.Rounded.Delete,
-                        size = 14.dp,
-                        tint = Lens.colors.destructive,
-                        contentDescription = null,
-                    )
-                    Text("Delete", color = Lens.colors.destructive)
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(
+                            symbol = Symbols.Rounded.Delete,
+                            size = 14.dp,
+                            tint = Lens.colors.destructive,
+                            contentDescription = null,
+                        )
+                        Text("Delete", color = Lens.colors.destructive)
+                    }
                 }
             }
         }

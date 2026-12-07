@@ -132,34 +132,32 @@ internal fun PermissionsMatrixScreen(
         updatedAgent[capability] = next
         scopesByAgent.value = current + (ravenId to updatedAgent)
         reactiveScopes.setGrantStateAsync(ravenId, capability, next)
-        // Turning Vault OFF also removes ravenId from every vault item's allowedAgents (`RAVEN-R7.md` §3).
+        // Turning Vault OFF also removes ravenId from every vault item's allowedAgents on process scope
+        // so pressing Back cannot cancel vault revocation (`RAVEN-R7.md` §3).
         if (!allow && capability == Capability.Vault && reactiveVault != null) {
-            scope.launch {
-                try {
-                    reactiveVault.revokeAgentEverywhereAsync(ravenId)
-                } catch (ce: CancellationException) {
-                    throw ce
-                } catch (_: Exception) {
-                    // Best-effort revocation; next vault load reconciles state.
+            vaultDescriptors.value =
+                vaultDescriptors.peek().map { desc ->
+                    if (ravenId in desc.policy.allowedAgents) {
+                        desc.copy(policy = desc.policy.copy(allowedAgents = desc.policy.allowedAgents - ravenId))
+                    } else {
+                        desc
+                    }
                 }
-            }
+            reactiveVault.revokeAgentEverywhereInBackground(ravenId)
         }
     }
 
     fun revokeVaultItem(itemId: String, ravenId: String) {
         val vault = reactiveVault ?: return
-        val desc = vaultDescriptors.peek().firstOrNull { it.id == itemId } ?: return
-        if (ravenId !in desc.policy.allowedAgents) return
-        val nextPolicy = desc.policy.copy(allowedAgents = desc.policy.allowedAgents - ravenId)
-        scope.launch {
-            try {
-                vault.updatePolicyAsync(itemId, nextPolicy)
-            } catch (ce: CancellationException) {
-                throw ce
-            } catch (_: Exception) {
-                // Keep last state on transient error.
+        vaultDescriptors.value =
+            vaultDescriptors.peek().map { desc ->
+                if (desc.id == itemId && ravenId in desc.policy.allowedAgents) {
+                    desc.copy(policy = desc.policy.copy(allowedAgents = desc.policy.allowedAgents - ravenId))
+                } else {
+                    desc
+                }
             }
-        }
+        vault.revokeAgentFromItemInBackground(itemId, ravenId)
     }
 
     Box(Modifier.fillMaxSize().background(Lens.colors.groupedBackground)) {
@@ -414,6 +412,10 @@ private fun RavenPermissionCard(
                             onClick = { onRevokeVaultItem(itemId) },
                             variant = ButtonVariant.Outline,
                             size = ButtonSize.Sm,
+                            modifier =
+                                Modifier.contentDescription(
+                                    "Revoke ${item.label} from ${raven.identity.name}"
+                                ),
                         ) {
                             Text("Revoke")
                         }
