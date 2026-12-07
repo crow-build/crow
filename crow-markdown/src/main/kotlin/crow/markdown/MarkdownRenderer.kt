@@ -1,6 +1,8 @@
 package crow.markdown
 
+import android.net.Uri
 import crow.markdown.parser.MarkdownParser
+import java.util.Locale
 import crow.runtime.For
 import crow.runtime.LayoutDirection
 import crow.runtime.Once
@@ -696,10 +698,39 @@ private fun ParagraphBlockView(
                         imageContent(img)
                     }
                 } else {
-                    DefaultMarkdownImage(img, linkUrl, style, callbacks)
+                    DefaultMarkdownImage(img, linkUrl, style, components, callbacks)
                 }
             }
         }
+    }
+}
+
+internal fun isLocalImageUrl(url: String): Boolean {
+    val trimmed = url.trim()
+    if (trimmed.isEmpty()) return false
+    val uri = Uri.parse(trimmed)
+    val scheme = uri.scheme?.lowercase(Locale.ROOT) ?: return false
+    return when (scheme) {
+        "file" -> uri.host.isNullOrEmpty() || uri.host.equals("localhost", ignoreCase = true)
+        "content", "android.resource" -> true
+        else -> false
+    }
+}
+
+internal fun extractRemoteImageHost(url: String): String? {
+    val trimmed = url.trim()
+    if (trimmed.isEmpty()) return null
+    val host = Uri.parse(trimmed).host?.trim()?.lowercase(Locale.ROOT)
+    if (host.isNullOrEmpty() || host.any { it.isISOControl() || it.isWhitespace() }) return null
+    return host
+}
+
+internal fun remoteImagePlaceholderLabel(url: String): String {
+    val host = extractRemoteImageHost(url)
+    return if (host != null) {
+        "Image from $host · Tap to load"
+    } else {
+        "Remote image · Tap to load"
     }
 }
 
@@ -708,48 +739,99 @@ private fun DefaultMarkdownImage(
     image: MarkdownInline.Image,
     linkUrl: String?,
     @Once style: MarkdownStyle,
+    @Once components: MarkdownComponents,
     @Once callbacks: MarkdownCallbacks,
 ) {
     val shape = RoundedCornerShape(style.cornerRadius)
-    val canClick = callbacks.onImageClick != null || (untrack { linkUrl != null } && callbacks.onLinkClick != null)
-    Column(
-        modifier =
-            Modifier.fillMaxWidth()
-                .let { base ->
-                    if (canClick) {
-                        base.clickable {
-                            val targetLink = untrack { linkUrl }
-                            if (targetLink != null && callbacks.onLinkClick != null) {
-                                callbacks.onLinkClick.invoke(targetLink)
-                            } else {
-                                callbacks.onImageClick?.invoke(untrack { image })
-                            }
-                        }
-                    } else {
-                        base
-                    }
-                },
-        verticalArrangement = Arrangement.spacedBy(4.dp),
-    ) {
-        Image(
-            source = image.url,
-            contentDescription = untrack { image.alt.ifEmpty { "Image" } },
+    var loadedUrl by signal<String?>(null)
+    val requiresTap by {
+        components.remoteImages == RemoteImagePolicy.OnTap && !isLocalImageUrl(image.url)
+    }
+    val showImage by { !requiresTap || loadedUrl == image.url }
+    val captionText by { image.title?.ifEmpty { null } ?: image.alt.ifEmpty { null } ?: "" }
+
+    if (showImage) {
+        val canClick =
+            callbacks.onImageClick != null ||
+                (untrack { linkUrl != null } && callbacks.onLinkClick != null)
+        val imageSource: Any by {
+            val trimmed = image.url.trim()
+            if (isLocalImageUrl(trimmed)) Uri.parse(trimmed) else image.url
+        }
+        Column(
             modifier =
                 Modifier.fillMaxWidth()
-                    .height(180.dp)
-                    .clip(shape)
-                    .background(style.codeBackground, shape),
-            contentScale = ContentScale.Fit,
-            placeholder = style.codeBackground,
-            error = style.codeHeaderBackground,
-        )
-        val captionText by { image.title?.ifEmpty { null } ?: image.alt.ifEmpty { null } ?: "" }
-        if (captionText.isNotEmpty()) {
-            Text(
-                text = captionText,
-                style = style.captionStyle,
-                color = style.mutedTextColor,
+                    .let { base ->
+                        if (canClick) {
+                            base.clickable {
+                                val targetLink = untrack { linkUrl }
+                                if (targetLink != null && callbacks.onLinkClick != null) {
+                                    callbacks.onLinkClick.invoke(targetLink)
+                                } else {
+                                    callbacks.onImageClick?.invoke(untrack { image })
+                                }
+                            }
+                        } else {
+                            base
+                        }
+                    },
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            Image(
+                source = imageSource,
+                contentDescription = untrack { image.alt.ifEmpty { "Image" } },
+                modifier =
+                    Modifier.fillMaxWidth()
+                        .height(180.dp)
+                        .clip(shape)
+                        .background(style.codeBackground, shape),
+                contentScale = ContentScale.Fit,
+                placeholder = style.codeBackground,
+                error = style.codeHeaderBackground,
             )
+            if (captionText.isNotEmpty()) {
+                Text(
+                    text = captionText,
+                    style = style.captionStyle,
+                    color = style.mutedTextColor,
+                )
+            }
+        }
+    } else {
+        val placeholderLabel by { remoteImagePlaceholderLabel(image.url) }
+        val accessibilityLabel by {
+            if (captionText.isNotEmpty()) "$placeholderLabel. $captionText" else placeholderLabel
+        }
+        ButtonBase(
+            onClick = { loadedUrl = untrack { image.url } },
+            modifier =
+                Modifier.fillMaxWidth()
+                    .heightIn(min = 48.dp)
+                    .clip(shape)
+                    .background(style.codeBackground, shape)
+                    .border(1.dp, style.codeBorderColor, shape)
+                    .semantics(mergeDescendants = true) {
+                        role = Role.Button
+                        contentDescription { accessibilityLabel }
+                    },
+        ) {
+            Column(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                Text(
+                    text = placeholderLabel,
+                    style = style.captionStyle.copy(fontWeight = FontWeight.Medium),
+                    color = style.textColor,
+                )
+                if (captionText.isNotEmpty()) {
+                    Text(
+                        text = captionText,
+                        style = style.captionStyle,
+                        color = style.mutedTextColor,
+                    )
+                }
+            }
         }
     }
 }
