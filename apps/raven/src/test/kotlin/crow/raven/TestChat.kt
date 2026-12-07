@@ -1,5 +1,7 @@
 package crow.raven
 
+import crow.agent.IntentBackend
+
 import crow.agent.ModelProvider
 import crow.raven.backend.ChatBackend
 import crow.raven.backend.ChatBackends
@@ -47,6 +49,8 @@ internal class TestChat(
     val process: TestProcessHost = TestProcessHost(),
     /** Whether [RavenReplies] runs `host.recoverOpenRuns()` on construction. */
     recoverOnStart: Boolean = true,
+    /** Opens other apps for the intent tools; `null` offers ravens none. */
+    intents: IntentBackend? = null,
 ) {
     // Atomic: with real IO threads, raven replies read these off the test's thread.
     private val now = java.util.concurrent.atomic.AtomicLong(1_000L)
@@ -86,6 +90,7 @@ internal class TestChat(
                 ids = ids,
                 providers = provider?.let { model -> { _ -> model } },
                 recoverOnStart = recoverOnStart,
+                intents = intents,
             )
         }
     val state =

@@ -538,6 +538,7 @@ public class AndroidBuildPipeline(private val k2Compiler: K2BuildCompiler = K2Bu
                             ),
                         system = systemConfig,
                         deepLinks = manifest.android.deepLinks,
+                        queryLauncherApps = manifest.android.queryLauncherApps,
                     )
                 generatedManifestXml =
                     generateCrowAppManifest(
@@ -559,6 +560,7 @@ public class AndroidBuildPipeline(private val k2Compiler: K2BuildCompiler = K2Bu
                             existingAppAttrs =
                                 parseSourceManifestApplicationAttributes(userManifestXml),
                             deepLinks = manifest.android.deepLinks,
+                            queryLauncherApps = manifest.android.queryLauncherApps,
                         )
                     )
             }

@@ -348,6 +348,7 @@ public object TestResourcesBuilder {
                             ),
                         system = systemConfig,
                         deepLinks = manifest.android.deepLinks,
+                        queryLauncherApps = manifest.android.queryLauncherApps,
                     )
                 generateCrowAppManifest(
                     plan = crowPlan,
@@ -365,6 +366,7 @@ public object TestResourcesBuilder {
                         system = systemConfig,
                         existingAppAttrs = parseSourceManifestApplicationAttributes(userManifestXml),
                         deepLinks = manifest.android.deepLinks,
+                        queryLauncherApps = manifest.android.queryLauncherApps,
                     )
                 )
             else -> null

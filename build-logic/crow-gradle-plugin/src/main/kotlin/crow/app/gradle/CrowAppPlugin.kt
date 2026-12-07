@@ -521,6 +521,9 @@ public class CrowAppPlugin : Plugin<Project> {
                         deepLinks.set(
                             (variantAndroid ?: manifestPlan?.manifest?.android)?.deepLinks.orEmpty()
                         )
+                        queryLauncherApps.set(
+                            (variantAndroid ?: manifestPlan?.manifest?.android)?.queryLauncherApps ?: false
+                        )
                         if (mainManifest.asFile.exists()) {
                             sourceManifest.set(mainManifest)
                         }
@@ -1557,6 +1560,9 @@ public abstract class GenerateCrowAppManifest : DefaultTask() {
     /** `crow.jsonc` `android.deepLinks`, opened by the generated launch activity. */
     @get:Input public abstract val deepLinks: ListProperty<String>
 
+    /** `crow.jsonc` `android.queryLauncherApps`: a `MAIN`/`LAUNCHER` `<queries>` entry. */
+    @get:Input public abstract val queryLauncherApps: Property<Boolean>
+
     @get:InputFile
     @get:Optional
     @get:PathSensitive(PathSensitivity.RELATIVE)
@@ -1630,6 +1636,7 @@ public abstract class GenerateCrowAppManifest : DefaultTask() {
                                 existingAppAttrs =
                                     parseSourceManifestApplicationAttributes(manifestXml),
                                 deepLinks = deepLinks.getOrElse(emptyList()),
+                                queryLauncherApps = queryLauncherApps.getOrElse(false),
                             )
                         )
                     } catch (e: CrowAppException) {
@@ -1685,6 +1692,7 @@ public abstract class GenerateCrowAppManifest : DefaultTask() {
                     ),
                 system = systemConfig,
                 deepLinks = deepLinks.getOrElse(emptyList()),
+                queryLauncherApps = queryLauncherApps.getOrElse(false),
             )
         val xml =
             try {

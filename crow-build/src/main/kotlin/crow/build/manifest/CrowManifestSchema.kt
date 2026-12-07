@@ -421,6 +421,15 @@ public object CrowManifestSchema {
                         ),
                     required = false,
                 )
+                field(
+                    "queryLauncherApps",
+                    AndroidConfig::queryLauncherApps,
+                    Schemas.boolean()
+                        .describe(
+                            "Lets the app list installed apps that have a launcher icon (a MAIN/LAUNCHER <queries> entry, never QUERY_ALL_PACKAGES)"
+                        ),
+                    required = false,
+                )
                 field("media", AndroidConfig::media, androidMediaSchema, required = false)
                 field("system", AndroidConfig::system, androidSystemSchema, required = false)
                 field(

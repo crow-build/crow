@@ -61,6 +61,12 @@ internal object CapabilityMeta {
                 description = "Schedule and cancel follow-up timers",
             ),
             CapabilityInfo(
+                capability = Capability.Intents,
+                label = "Open apps",
+                shortLabel = "Apps",
+                description = "Alarms, calendar and email drafts, maps, the dialer, apps and settings",
+            ),
+            CapabilityInfo(
                 capability = Capability.ImageGeneration,
                 label = "Images",
                 shortLabel = "Images",
@@ -138,6 +144,7 @@ internal object CapabilityMeta {
             writeAllowed -> parts += "Write files"
         }
         if (states[Capability.Timers] == CapabilityGrantState.Allowed) parts += "Timers"
+        if (states[Capability.Intents] == CapabilityGrantState.Allowed) parts += "Apps"
         if (states[Capability.ImageGeneration] == CapabilityGrantState.Allowed) parts += "Images"
         if (states[Capability.Vault] == CapabilityGrantState.Allowed) parts += "Vault"
         val shellState = states[Capability.WorkspaceShell]
@@ -205,6 +212,30 @@ public data class ActivityItem(
  */
 internal object ActivityFormatter {
     private const val LABEL_LIMIT = 48
+
+    /** Wording for one intent tool: pending, done, failed, and as an action ("Asked to …"). */
+    private class IntentWords(val pending: String, val done: String, val failed: String, val action: String)
+
+    // Fixed wording only: phone numbers, addresses and draft text never reach the log.
+    private val INTENT_WORDS: Map<String, IntentWords> =
+        mapOf(
+            "set_alarm" to
+                IntentWords("Setting an alarm", "Set an alarm in the clock app", "Couldn't set the alarm", "set an alarm"),
+            "set_countdown" to
+                IntentWords("Starting a countdown", "Started a countdown in the clock app", "Couldn't start the countdown", "start a countdown"),
+            "insert_calendar_event" to
+                IntentWords("Drafting a calendar event", "Opened a calendar event draft", "Couldn't open the calendar", "draft a calendar event"),
+            "compose_email" to
+                IntentWords("Drafting an email", "Opened an email draft", "Couldn't open an email draft", "draft an email"),
+            "share_text" to
+                IntentWords("Sharing text", "Opened the share sheet", "Couldn't open the share sheet", "share text"),
+            "dial_number" to
+                IntentWords("Filling in the dialer", "Opened the dialer", "Couldn't open the dialer", "fill in the dialer"),
+            "open_maps" to IntentWords("Opening maps", "Opened maps", "Couldn't open maps", "open maps"),
+            "open_app" to IntentWords("Opening an app", "Opened an app", "Couldn't open the app", "open an app"),
+            "open_settings" to
+                IntentWords("Opening settings", "Opened settings", "Couldn't open settings", "open a settings page"),
+        )
 
     fun format(
         entries: List<AgentActivityEntry>,
@@ -433,7 +464,7 @@ internal object ActivityFormatter {
                 "list_timers" -> "Couldn't check timers"
                 "cancel_timer" -> "Couldn't cancel timer"
                 "generate_image" -> "Couldn't generate image"
-                else -> "Couldn't use $toolName"
+                else -> INTENT_WORDS[toolName]?.failed ?: "Couldn't use $toolName"
             }
         } else {
             when (toolName) {
@@ -448,7 +479,7 @@ internal object ActivityFormatter {
                 "list_timers" -> "Checked timers"
                 "cancel_timer" -> "Cancelled a timer"
                 "generate_image" -> "Generated an image"
-                else -> "Used $toolName"
+                else -> INTENT_WORDS[toolName]?.done ?: "Used $toolName"
             }
         }
     }
@@ -466,7 +497,7 @@ internal object ActivityFormatter {
             "list_timers" -> "Checking timers"
             "cancel_timer" -> "Cancelling a timer"
             "generate_image" -> "Generating an image"
-            else -> "Using $toolName"
+            else -> INTENT_WORDS[toolName]?.pending ?: "Using $toolName"
         }
     }
 
@@ -498,7 +529,7 @@ internal object ActivityFormatter {
             "cancel_timer" -> "cancel a timer"
             "generate_image" -> "generate an image"
             null -> "run an action"
-            else -> "use $toolName"
+            else -> INTENT_WORDS[toolName]?.action ?: "use $toolName"
         }
     }
 

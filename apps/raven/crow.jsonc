@@ -20,8 +20,12 @@
     "versionName": "0.1.0",
     "permissions": [
       "android.permission.INTERNET",
-      "android.permission.ACCESS_NETWORK_STATE"
+      "android.permission.ACCESS_NETWORK_STATE",
+      // set_alarm and set_countdown open the clock app's own screen (normal permission, no dialog).
+      "com.android.alarm.permission.SET_ALARM"
     ],
+    // open_app finds installed apps by name (launcher apps only, never QUERY_ALL_PACKAGES).
+    "queryLauncherApps": true,
     // Notification taps and links open a raven or its approval card (raven://agent/<id>[/approval/<id>]).
     "deepLinks": ["raven://agent"],
     // Chats and settings back up to the user's Google account and move to a new phone.
