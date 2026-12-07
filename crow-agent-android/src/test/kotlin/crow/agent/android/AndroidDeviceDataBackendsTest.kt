@@ -348,6 +348,15 @@ class AndroidDeviceDataBackendsTest {
         // Caller asks for 3 -> honors 3.
         val limited = assertIs<ContactsOutcome.Found>(backend.search("Person", limit = 3)).contacts
         assertEquals(3, limited.size)
+
+        // One contact with 15 numbers -> at most 10 phones reach the model.
+        val busy =
+            (1..15).map { n ->
+                ContactDataRow(99L, "Switchboard", ContactsContract.CommonDataKinds.Phone.CONTENT_ITEM_TYPE, "+1-555-02%02d".format(n), null)
+            }
+        ShadowContentResolver.registerProviderInternal(ContactsContract.AUTHORITY, FakeContactsProvider(busy))
+        val board = assertIs<ContactsOutcome.Found>(backend.search("Switchboard", limit = 1)).contacts.single()
+        assertEquals((1..10).map { "+1-555-02%02d".format(it) }, board.phones)
     }
 
     // --- AndroidCalendarBackend ---------------------------------------------------------------
