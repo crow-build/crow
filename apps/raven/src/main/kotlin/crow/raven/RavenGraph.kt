@@ -154,7 +154,7 @@ public fun reactiveScopeStore(
     ReactiveScopeStore(delegate = scopes, scope = process.owner.coroutineScope)
 
 /**
- * Encrypted vault under `noBackupFilesDir/crow-vault/` on Android, or an in-memory-keyed store in
+ * Encrypted vault under `noBackupFilesDir/crow-secret-vault/` on Android, or an in-memory-keyed store in
  * `TestProcessHost` (`RAVEN-R7.md` §§6, 8).
  */
 @Provides(App::class)
@@ -164,7 +164,7 @@ public fun vaultStore(process: ProcessHost, ravens: Ravens): AndroidVaultStore {
         AndroidVaultStore(ctx)
     } else {
         AndroidVaultStore(
-            dir = File(process.dataDir?.let { File(it, "raven") } ?: ravens.directory.root, "crow-vault"),
+            dir = File(process.dataDir?.let { File(it, "raven") } ?: ravens.directory.root, "crow-secret-vault"),
             secretStore = InMemoryBiometricSecretStore(),
             fsync = false,
         )
