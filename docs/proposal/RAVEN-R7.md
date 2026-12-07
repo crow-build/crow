@@ -118,3 +118,138 @@ Reuses `AgentHost`, `ScopeStore` (§2), `VaultStore` (§6), and `FileAgentEventL
      - *Does not stop:* Spelled-out codes ("four two seven one"), non-standard foreign bank wording not matching the rule set, or sensitive text embedded in images/screenshots (OCR filtering belongs to R8/R9).
 
 4. **Quarantined reader (Q-LLM):** Deferred to **R8** (first real consumer: notification triage). In CaMeL, a Q-LLM only safely de-taints outputs constrained to bounded non-instruction types (booleans, enums, numbers, finite caller-supplied IDs); free-form strings must remain `Untrusted`. Building it alongside R8's notification extractor avoids designing schemas without a caller (see §11 Question 3).
+
+## 5. Always-ask with biometrics
+
+Builds on `AgentTool` (`crow-agent/src/main/kotlin/crow/agent/AgentTools.kt`), `PendingApproval` (`crow-agent/src/main/kotlin/crow/agent/AgentRunner.kt`), `AgentNotifier` (`crow-agent-android/src/main/kotlin/crow/agent/android/AgentNotifier.kt`), `ApprovalCardBase` (`crow-agent-ui/src/main/kotlin/crow/agent/ui/ApprovalCard.kt`), and `ApprovalCard` (`crow-lens-agent/src/main/kotlin/crow/lens/agent/ApprovalCard.kt`).
+
+- **Tool declaration (`crow-agent`):**
+  - `AlwaysAskCategory` enum classifies actions that **always** pause for in-app approval regardless of raven scope or clean provenance (`RAVEN.md` §4):
+    - `Money` (`requiresBiometricsByDefault = true`): payments, transfers, checkout submission.
+    - `ActingAsPerson` (`requiresBiometricsByDefault = true`): sending messages, emails, replies, posts, or calls as the person (R8+).
+    - `Irreversible` (`requiresBiometricsByDefault = false`, overridable to `true` per tool): bulk/destructive local actions such as `WorkspaceTools.ShellTool` (`sh`, `WorkspaceTools.kt:409`), account/external deletions.
+    - `Credentials` (`requiresBiometricsByDefault = true`): vault substitution, clipboard handoff, credential creation/submission.
+  - Note: `RavenReplies.ImageTool` (`generate_image`, `RavenReplies.kt:826`) spends fal.ai API credits like model calls spend OpenRouter credits; it remains `ToolRisk.SideEffect` (not `AlwaysAskCategory.Money`).
+  - `AgentTool<A>` exposes `alwaysAskCategory: AlwaysAskCategory?` (default: `AlwaysAskCategory.Irreversible` if `risk == ToolRisk.Destructive`, else `null`), `requiresBiometrics: Boolean` (default: `alwaysAskCategory?.requiresBiometricsByDefault == true`), and `callSafety(args: A): ToolCallSafety` for argument-dependent escalation (for example, an R9 browser tool escalating to `Credentials` when filling a password field). `requiresApproval` defaults to `risk == ToolRisk.Destructive || alwaysAskCategory != null || requiresBiometrics`.
+  - `AgentRunner` unconditionally forces `requiresBiometrics = true` whenever `callSafety.requiresBiometrics` is true, any referenced vault item policy sets `requireBiometrics = true`, or a tainted run references **any** vault item.
+- **How the approval card triggers authentication and binds proof:**
+  1. `AgentRunner` appends `AgentEvent.ApprovalRequested` (adding `alwaysAskCategory`, `requiresBiometrics`, `vaultItemIds`, `taintSources`, `approvalKind`) and `AgentEvent.RunPaused`.
+  2. `AgentNotifier` (`AgentNotifier.kt:263-286`) keeps R6d's rule: **only `Review` and `Deny`**, never `Allow`. When `requiresBiometrics == true`, the notification body notes `"Biometric confirmation required in app."`
+  3. In the app, `ApprovalPrompt` (`apps/raven/src/main/kotlin/crow/raven/conversation/MessageRow.kt:212`) renders `ApprovalCard` with the `AlwaysAskCategory` badge, biometric lock icon, exact target/item summary, and **`[Confirm with biometrics]`** (or **`[Confirm with screen lock]`** on credential-only devices) + **`[Deny]`**. `For this task` and `Always` are never rendered.
+  4. Tapping confirm runs `process.biometrics.authenticate(...)` (`crow-system`, §9) from the foreground `Activity`:
+     - **Without a biometric-locked vault item:** On `BiometricResult.Authenticated`, `BiometricApprovalGate` mints an **in-process, non-persisted, single-use `ApprovalGrantToken`** bound to `(agentId, approvalId, sha256(argumentsJson), expiresAt = now + 30s)`, then calls `AgentHost.enqueue(..., InboxEvent.ApprovalDecision(approvalId, approved = true))`.
+     - **With a biometric-locked vault item:** The card obtains an initialized decrypt `Cipher` for that item from `AndroidVaultStore` and passes it inside `BiometricRequest.cryptoCipher` (`CryptoObject`). On `BiometricResult.Authenticated(cipher)`, `AndroidVaultStore` decrypts the item with that OS-authenticated `Cipher` on `Dispatchers.IO`, stores the plaintext in an in-memory single-use `EphemeralVaultLease` (bound to `(agentId, runId, callId, itemId, target)`, TTL 30 s), mints the `ApprovalGrantToken`, and enqueues `ApprovalDecision(approved = true)`.
+  5. When `AgentRunner` wakes to execute the call, it validates and atomically consumes `ApprovalGrantToken` via `ApprovalProofVerifier`. **If the process died between biometric confirmation and execution** (or if `inbox.wal` was tampered with on disk), no in-memory token exists: `AgentRunner` refuses to run the tool silently, clears the stale approval state, and re-pauses for fresh biometric confirmation.
+- **Platform matrix: API 26–36 and devices with no biometrics enrolled (`crow-system`, zero AndroidX):**
+  `crow-system` adds `<uses-permission android:name="android.permission.USE_BIOMETRIC" />` (normal permission, no Play declaration) and an internal translucent `CrowCredentialAuthActivity` (`exported="false"`, `excludeFromRecents="true"`) used solely for pre-API-30 device-credential fallback:
+
+| Device / OS state | Enrollment detection | Prompt API (platform only) | Keystore binding for locked vault items | Approval card behavior |
+|---|---|---|---|---|
+| **API 30+ with Strong (Class 3) biometrics** | `BiometricManager.canAuthenticate(BIOMETRIC_STRONG) == BIOMETRIC_SUCCESS` | `android.hardware.biometrics.BiometricPrompt` with `BIOMETRIC_STRONG` + `CryptoObject` (or `BIOMETRIC_STRONG \| DEVICE_CREDENTIAL` for non-crypto approvals) | `crow.vault.biometric.v1`: `setUserAuthenticationRequired(true)`, `setUserAuthenticationParameters(0, AUTH_BIOMETRIC_STRONG)`, `setInvalidatedByBiometricEnrollment(true)` | Full hardware-backed per-use biometric check. |
+| **API 30+ with Weak-only (Class 2) or no biometrics, device lock set** | `canAuthenticate(BIOMETRIC_STRONG) != SUCCESS` and `canAuthenticate(DEVICE_CREDENTIAL) == SUCCESS` | `BiometricPrompt` with `setAllowedAuthenticators(DEVICE_CREDENTIAL)` (never falls back to weak 2D face unlock for Keystore keys) | `crow.vault.credential.v1`: `setUserAuthenticationRequired(true)`, `setUserAuthenticationParameters(15, AUTH_DEVICE_CREDENTIAL \| AUTH_BIOMETRIC_STRONG)` (15 s unlock window) | Prompts OS PIN/pattern/password; button reads `"Confirm with screen lock"`. |
+| **API 29 with biometrics enrolled** | `BiometricManager.canAuthenticate() == BIOMETRIC_SUCCESS` | `BiometricPrompt` with `setNegativeButton` + `CryptoObject` (vault) or `setDeviceCredentialAllowed(true)` (non-crypto) | `crow.vault.biometric.v1`: `setUserAuthenticationRequired(true)`, `setUserAuthenticationValidityDurationSeconds(-1)`, `setInvalidatedByBiometricEnrollment(true)` | Per-use biometric prompt. |
+| **API 28 with biometrics enrolled** | `FingerprintManager.isHardwareDetected && hasEnrolledFingerprints` (guarded) | `BiometricPrompt` (API 28) with `setNegativeButton` + `CryptoObject` | Same as API 29 (`validityDuration = -1`, `setInvalidatedByBiometricEnrollment(true)`) | Per-use biometric prompt. |
+| **API 26–27 (any lock), or API 28–29 with no biometrics + device lock set** | `KeyguardManager.isDeviceSecure == true` | `KeyguardManager.createConfirmDeviceCredentialIntent(title, subtitle)` hosted via internal `CrowCredentialAuthActivity` | `crow.vault.credential.v1`: `setUserAuthenticationRequired(true)`, `setUserAuthenticationValidityDurationSeconds(15)` | Prompts OS lock-screen PIN/pattern/password/fingerprint; unlocks Keystore for 15 s, decrypts immediately, zeroes buffer after use. |
+| **Any API with no biometrics AND no screen lock (`!KeyguardManager.isDeviceSecure`)** | `BiometricAvailability.NoDeviceLock` | Cannot authenticate | **Refused** for high-value locked items (creation blocked with Settings link) | Approve is **disabled**; card shows `"Set a screen lock in Android Settings"` (`Settings.ACTION_SECURITY_SETTINGS`) + `Deny`. **Never silently downgrades to a plain tap.** |
+
+- **Threat model:**
+  - *Stops:* Unattended/borrowed-phone approval taps; forged `inbox.wal` approvals bypassing biometrics; silent downgrade to tap-to-approve on lockless devices; weak Class 2 face unlock decrypting payment cards; newly enrolled attacker fingerprints decrypting old cards (`setInvalidatedByBiometricEnrollment(true)`).
+  - *Does not stop:* An attacker who already knows the device PIN/pattern/password on a credential-only device; a coerced user authenticating the prompt; OS/TEE firmware vulnerabilities.
+
+## 6. The vault
+
+Builds on `SecretVault`, `VaultPlaceholders` (`crow-agent/src/main/kotlin/crow/agent/AgentSafety.kt`), `AndroidSecretStore` (`crow-store/src/main/kotlin/crow/store/AndroidSecretStore.kt`), `ApiKeyStore` (`apps/raven/src/main/kotlin/crow/raven/data/ApiKeyStore.kt`), and `SecureWindow` (`crow-ui/src/main/kotlin/crow/ui/Window.kt:129`).
+
+- **Separation from BYOK API keys:** `openrouter.apiKey` and `fal.apiKey` stay in `ProcessHost.secrets` (`noBackupFilesDir/crow-secrets/secrets.bin`, key `crow.secrets.v1`, no biometric requirement) because unattended background/timer runs need the model key without waking the user. API keys are **never** exposed as `{{vault:...}}` items, while their plaintext values continue to be passed into outbound error/log scrubbing (`OpenRouterProvider.kt:134`).
+- **Vault item model (`crow-agent`, pure JVM):**
+  - `VaultItemKind`:
+    - `Login` (`username`, `password`, optional `notes`) — `requireApproval` and `requireBiometrics` **locked `true`** (high-value).
+    - `Card` (`holder_name`, `number`, `exp_month`, `exp_year`, `cvv`, `billing_zip`) — `requireApproval` and `requireBiometrics` **locked `true`** (high-value).
+    - `Identity` (`full_name`, `email`, `phone`, `date_of_birth`, `id_number`) — default `requireApproval = true`, `requireBiometrics = true` (both configurable).
+    - `Address` (`recipient`, `line1`, `line2`, `city`, `region`, `postal_code`, `country`) — default `requireApproval = true`, `requireBiometrics = false` (both configurable).
+    - `SecureNote` (`body`) — default `requireApproval = true`, `requireBiometrics = true` (both configurable).
+  - **Placeholder addressing:** Item IDs are slugs matching `[a-z0-9][a-z0-9_-]{0,39}` (no dots). Field placeholders use `{{vault:<itemId>.<field>}}` (e.g. `{{vault:visa-main.number}}`, `{{vault:amazon-login.password}}`); single-payload items (`SecureNote`, formatted `Address`) also accept `{{vault:<itemId>}}`. This matches `VaultPlaceholders.PLACEHOLDER_REGEX` (`AgentSafety.kt:132`) without breaking existing R2 tests.
+  - **Domain and app bindings (`VaultBinding`):**
+    - `allowedDomains: Set<String>` (normalized ASCII/IDNA lowercase hosts, no ports or userinfo). Matching rule: exact host or proper subdomain (`host == d || host.endsWith(".$d")`); rejects suffix spoofing (`evil-amazon.com`), userinfo (`amazon.com@evil.com`), and IP literals unless explicitly bound.
+    - `allowedApps: Set<String>` (exact Android package names, e.g. `com.amazon.mShop.android.shopping`).
+    - `allowUnbound: Boolean = false` — **locked `false` for `Login` and `Card`** (they can never be substituted into an unbound target).
+  - **Per-item policy (`VaultItemPolicy`):** `allowedAgents: Set<String>` (default **empty** — least privilege; no raven sees an item exists until explicitly granted), `requireApproval: Boolean`, `requireBiometrics: Boolean`.
+  - **Model visibility (`AgentPrompt.compose`):** Only items whose `policy.allowedAgents` contains this raven appear in a short `# Vault handles` prompt section listing `(id, kind, placeholder names, bound domains/apps)` — **never values, never masked digits, never items belonging to other ravens** (no existence oracle).
+- **Encrypted storage & key lifecycle (`crow-store` + `crow-agent-android`):**
+  - Stored entirely under `context.noBackupFilesDir/crow-vault/`:
+    - `meta.json`: atomic non-secret descriptors (`id`, `kind`, `label`, `bindings`, `policy`, `maskedHint` e.g. `•••• 4242` for UI only, `keyTier: Standard | Biometric | Credential`, `createdAt`, `updatedAt`). Updating raven access or domain bindings touches only `meta.json` and never prompts for biometrics.
+    - `standard.bin`: AES-256-GCM encrypted JSON field maps for `Standard` items (`crow.vault.standard.v1`, no auth requirement, random 12-byte IV, AAD = `"crow.vault.standard.v1\u0000$itemId"`).
+    - `locked.bin`: AES-256-GCM encrypted JSON field maps for `Biometric` / `Credential` items (`crow.vault.biometric.v1` or `crow.vault.credential.v1`, random 12-byte IV, AAD = `"crow.vault.locked.v1\u0000$itemId"`). Encrypting all fields of one item into a single blob under one IV means filling a full card or login takes **one** `BiometricPrompt`, and editing a standard item never re-encrypts locked items.
+    - `audit.wal`: CRC32-framed append-only log (`VaultAuditEntry`: `timestampMillis`, `itemId`, `fieldNames`, `agentId`, `runId`, `callId`, `target`, `outcome: Created | Updated | Deleted | RevealedInUi | Substituted | BlockedPolicy | BlockedTarget | BlockedTainted | BiometricFailed`) — **zero secret values**.
+  - **Key invalidation recovery:** If `KeyPermanentlyInvalidatedException` occurs (for example, after enrolling a new fingerprint), `BiometricSecretStore` never crashes and never wipes `meta.json` or `standard.bin`; affected items report `VaultItemStatus.KeyInvalidated` so the Vault UI prompts the person to re-enter or delete them.
+- **Solving `SecretVault.knownSecretValues()` for biometric-locked keys:**
+  - Today `AgentRunner` calls `vault.knownSecretValues()` (`AgentSafety.kt:72`, `AgentRunner.kt:895,947,1070,1172`) on every turn to scrub accidental echoes. Biometric-locked items **cannot** be decrypted at rest to populate `knownSecretValues()`.
+  - Solution: `AndroidVaultStore` returns only currently active **`EphemeralVaultLease`** values (populated solely for the single tool call that just unlocked them, plus any unlocked standard-tier lease) from `knownSecretValues()`. Because a locked item is never decrypted outside an active call lease, it cannot exist in memory during any other turn; during the call that unlocked it, `AgentToolRegistry.runGuarded` (`AgentTools.kt:246-261`) scrubs any echo from tool stdout/errors using that active lease and `AgentRunner` zeroes and drops the lease in `finally` immediately after `ToolResult` is appended.
+- **Which R7 tools may consume vault items vs R9 browser API:**
+  - Every `AgentTool<A>` declares `public val vaultConsumer: VaultConsumerMode` (default **`VaultConsumerMode.Forbidden`**):
+    - **`Forbidden` (all existing R5/R6 tools):** `read`, `write`, `edit`, `glob`, `grep`, `sh`, `set_timer`, `list_timers`, `cancel_timer`, `generate_image`. If `call.argumentsJson` contains any `{{vault:...}}` placeholder, `AgentRunner` rejects the call immediately with a trusted error (`"Tool '<name>' cannot use vault items"`) before approval, lease creation, or execution. This fixes `AgentRunner.kt:1345-1359`, which previously logged a `"tool"` receipt for unresolved placeholders.
+    - **`BoundaryBound` (R7 tool + R8/R9 API):** Tools resolve placeholders strictly at their execution boundary through `ToolCallContext.vaultBoundary.resolve(placeholder, target: VaultTarget)` where `VaultTarget` is:
+      ```kotlin
+      public sealed interface VaultTarget {
+          public data class WebDomain(val host: String) : VaultTarget      // R9 crow-browser (derived from WebView URL, never model args)
+          public data class AndroidApp(val packageName: String) : VaultTarget // R8 intents / accessibility
+          public data object LocalClipboard : VaultTarget                   // R7 local user handoff
+      }
+      ```
+    - **R7 consumer tool (`vault_copy_to_clipboard`):** Copies a single authorized vault field to the Android clipboard on the person's behalf (`AlwaysAskCategory.Credentials`, `requiresBiometrics = true`, `VaultConsumerMode.BoundaryBound`), sets `ClipDescription.EXTRA_IS_SENSITIVE = true` on API 33+, schedules a 60-second automatic clipboard clear, and returns fixed trusted text (`"Copied {{vault:<id>.<field>}} to clipboard (clears in 60s)."` — never the value). See §11 Question 4 on whether to enable this tool in R7 or keep R7 UI-reveal-only until R8/R9.
+    - **R7 metadata tool (`vault_list`):** `ToolRisk.ReadOnly`, `VaultConsumerMode.Forbidden`; lists only handles/labels/bindings permitted for this raven (never values).
+    - **R9 `crow-browser` contract (ready in R7, tested with `FakeBoundFillTool`):** `browser_fill` / `browser_type` will declare `VaultConsumerMode.BoundaryBound`, pass `VaultTarget.WebDomain(webViewCurrentHost)` read from the browser engine itself (never from the model's arguments), and call `context.vaultBoundary.resolve(...)` immediately before dispatching text into the DOM input.
+- **Preventing tainted runs from laundering vault use:**
+  1. `Forbidden` tools never accept `{{vault:...}}` placeholders — a tainted model cannot write secrets to workspace files, timers, `sh`, or `generate_image`.
+  2. When `context.tainted == true`, **every** vault use forces explicit in-app approval + biometric confirmation + untrusted warning naming the exact item, target (`WebDomain`/`AndroidApp`/`LocalClipboard`), and `taintSources` — even for `Address` items with `requireApproval = false` / `requireBiometrics = false`.
+  3. Target host/package is supplied by the trusted execution boundary (`VaultTarget`), never trusted from model text, and verified against `VaultBinding` at resolution time inside `VaultBoundaryResolver` (failing closed and logging `BlockedTarget` to `audit.wal`).
+  4. Leases are single-use, call-bound, in-memory only, 30 s TTL, and zeroed in `finally`; at most one distinct locked vault item per tool call (multi-field items like a card share one encrypted blob and one biometric prompt).
+- **Backup exclusions (`apps/raven/crow.jsonc`) & UI window security:**
+  - `apps/raven/crow.jsonc` currently has `"allowBackup": true` and `"excludeFromCloud": ["file:raven/media/"]` (`apps/raven/crow.jsonc:27-31`).
+  - R7 adds `"exclude"` (out of both cloud backup and device-to-device transfer) and extends `"excludeFromCloud"`:
+    ```jsonc
+    "backup": {
+      "exclude": [
+        "file:raven/vault/",
+        "file:raven/ravens/provenance"
+      ],
+      "excludeFromCloud": [
+        "file:raven/media/",
+        "file:raven/outbox.json"
+      ]
+    }
+    ```
+  - Why each rule:
+    - `noBackupFilesDir/crow-secrets/` and `noBackupFilesDir/crow-vault/` are already excluded by Android from Auto Backup and D2D transfer; `file:raven/vault/` is defense-in-depth so no vault file can ever be backed up if misrouted.
+    - `file:raven/ravens/provenance` excluded from backup ensures a tampered cloud backup cannot forge `FileTrust` SHA-256 hashes (restored `USER.md` / memory files fail closed as `Untrusted` until the person reviews and saves them).
+    - `AgentArchive.export` (`crow-agent/src/main/kotlin/crow/agent/AgentArchive.kt:214`) already excludes `vault`, `secrets`, `keys`, `.secrets` and asserts zero `forbiddenSecretValues`.
+  - **Vault UI (`VaultScreen`, `VaultItemEditorScreen`):** Mounts `SecureWindow()` (`FLAG_SECURE`, `crow-ui/src/main/kotlin/crow/ui/Window.kt:129`) to block screenshots and Recents thumbnails; revealing a locked field requires biometrics and auto-hides after 30 s or when the app backgrounds (`ProcessHost.isForeground == false`).
+- **Threat model:**
+  - *Stops:* Model prompt extraction of passwords/cards; vault exfiltration into workspace files, timers, logs, receipts, archives, or cloud backups; phishing/subdomain substitution; tainted runs silently using low-value vault items; screenshot/Recents capture of Vault screens.
+  - *Does not stop:* A compromised legitimate bound website (XSS on `amazon.com`) stealing a validly filled credential; a clipboard-reading app with foreground focus on API < 33 during the 60 s window if `vault_copy_to_clipboard` is used; rooted devices or privileged system spyware inspecting live memory during substitution.
+
+## 7. Privacy receipts
+
+Builds on `PrivacyReceipt` (`crow-agent/src/main/kotlin/crow/agent/AgentSafety.kt:24-39`), `AgentEvent.PrivacyReceiptRecorded` (`AgentLog.kt:107-110`), `AgentRunner` (`AgentRunner.kt:894-934`), `OpenRouterProvider.buildRequestJson` (`OpenRouterProvider.kt:264-341`), and `AgentMessage` (`crow-lens-agent/src/main/kotlin/crow/lens/agent/AgentMessage.kt:89-105`).
+
+- **Closing the wire-parity gap in `AgentRunner`:**
+  - Today `AgentRunner.kt:904-922` redacts `safeSystemPrompt` and `redactedPayload` for `PrivacyReceipt`, **but passes `state.messages` directly into `ModelRequest`** without re-scrubbing active secrets/filters across every message in the window. If a secret was added to the vault after an older message landed, the receipt would show `[redacted]` while the wire payload sent the old text.
+  - R7 fixes this at the source:
+    1. Scrub every message (`content` and `toolCalls.argumentsJson`) in `modelMessages` with `VaultPlaceholders.redactSecrets(..., secretValues)` **before** constructing `ModelRequest`.
+    2. Add `public fun formatWirePayload(request: ModelRequest): String` on `ModelProvider` (defaulting to `OpenRouterProvider.buildRequestJson(request, stream = true)`), and have `OpenRouterProvider.complete` transmit the **exact UTF-8 string** produced by `formatWirePayload(request)`. Only the `Authorization: Bearer <key>` HTTP header is excluded (explicitly labeled in the receipt UI: `"API key header omitted"`).
+    3. Remove `AgentRunner.kt:1345-1359`'s synthetic `provider = "tool"` `PrivacyReceipt` (vault uses are now recorded cleanly in `VaultAuditEntry`, keeping `PrivacyReceipt` strictly "what left this phone to an external provider").
+    4. Record a `PrivacyReceipt(provider = "fal", model = imageModel, destination = endpoint, ...)` inside `RavenReplies.makeImage` (`RavenReplies.kt:762`) via a helper event or `AgentHost` callback so image prompts sent to fal.ai are equally visible word for word.
+- **Hidden-item metadata on `PrivacyReceipt`:**
+  - Extend `PrivacyReceipt` (backward-compatible in `AgentJsonCodec`, default empty/0):
+    - `turnIndex: Int = 0` (1-based turn within `runId`),
+    - `hiddenItems: List<HiddenItem> = emptyList()` (`HiddenItem(kind: HiddenItemKind, count: Int)` aggregated from the messages in this request's window — never the hidden text),
+    - `payloadBytes: Int = requestPayloadRedacted.toByteArray(Charsets.UTF_8).size`.
+- **Per-run Privacy Receipt UI (`PrivacyReceiptSheet` in `apps/raven`):**
+  - Every raven assistant reply with a non-null `runId` gains a compact footer action in `MessageRow.kt` (`AgentMessage.actions` slot, `Symbols.Rounded.ReceiptLong` / `"Privacy receipt"`) and is also reachable from any run row in `ActivityLogScreen` (§3).
+  - Tapping loads all `PrivacyReceipt`s for `(ravenId, runId)` on `Dispatchers.IO` via `AgentHost.readReceipts(agentId, runId)`.
+  - Displays:
+    - **Header summary:** provider (`openrouter` / `fal`), model, destination host, turn count, total bytes sent, `"API key header omitted"`, and colored chips for every `HiddenItem` (e.g. `"1 2FA code hidden"`, `"1 bank alert hidden"`) and any opaque `{{vault:...}}` handles present in the text (`"Kept as placeholder — never sent"`).
+    - **Segmented toggle:** **`Messages`** (readable System / User / Tool / Assistant cards with `[hidden:...]` and `{{vault:...}}` spans highlighted) vs **`Raw JSON`** (exact monospace wire payload sent to the provider, with Copy button).
+- **Threat model:**
+  - *Stops:* Silent prompt/context exfiltration; discrepancy between what the user inspects and what actually crossed the wire; hidden-filter bugs going unnoticed.
+  - *Does not stop:* Cloud provider logging or retention after the bytes leave the device; network MITM via a user-trusted root CA; any future tool making direct HTTP calls outside `ModelProvider` unless that tool also logs a `PrivacyReceipt` (enforced by code review and tool-interface convention).
