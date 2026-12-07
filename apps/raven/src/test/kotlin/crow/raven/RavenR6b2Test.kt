@@ -899,6 +899,39 @@ class RavenR6b2Test {
         }
     }
 
+    @Test
+    fun fakeBackendTwoStepCueRunsBothToolsOffline() {
+        val root = tempDir("r6b2-twostep-cue")
+        val ravens = Ravens(AgentDirectory(root))
+        val huginn = ravens.createPrimary(AgentIdentity("Huginn", "🐦‍⬛", 0xFF4F46E5.toInt()), "Ada")
+        val convId = Ravens.conversationId(huginn.id)
+        val chat = TestChat(ravens = ravens, provider = null, io = Dispatchers.IO)
+        try {
+            chat.state.open(convId)
+            assertTrue(chat.send("trigger:twostep 0"))
+            awaitCondition {
+                chat.repository.loadMessages(convId).lastOrNull()?.let {
+                    it.role == MessageRole.Assistant && it.status == MessageStatus.Complete
+                } == true
+            }
+            val ws = ravens.directory.home(huginn.id).workspace
+            assertEquals("step1", File(ws, "memory/step1.txt").readText())
+            assertEquals("step2", File(ws, "memory/step2.txt").readText())
+            val reply = chat.repository.loadMessages(convId).last()
+            assertEquals("run_1", reply.runId)
+            assertTrue("Both steps finished." in reply.text, reply.text)
+            assertEquals(
+                listOf(
+                    "Save memory/step1.txt" to StepState.Done,
+                    "Save memory/step2.txt" to StepState.Done,
+                ),
+                reply.steps.map { it.title to it.state },
+            )
+        } finally {
+            chat.close()
+        }
+    }
+
     private fun findVisibleNode(
         app: HeadlessApp,
         matches: (label: String?, info: AccessibilityNodeInfo) -> Boolean,

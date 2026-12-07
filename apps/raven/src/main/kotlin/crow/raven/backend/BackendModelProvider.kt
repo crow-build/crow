@@ -14,13 +14,18 @@ import crow.raven.data.ChatEffort
 import crow.raven.data.ChatErrorKind
 import crow.raven.data.MessageRole
 import crow.schema.JsonValue
+import kotlinx.coroutines.delay
 
 /**
  * A [ChatBackend] as a `crow-agent` [ModelProvider], so FakeBackend mode drives a raven offline:
- * its canned replies, `trigger:` cues and images, plus two cues of its own for the agent's side:
+ * its canned replies, `trigger:` cues and images, plus three cues of its own for the agent's side:
  * - a message ending in `trigger:remember <text>` saves `<text>` to `memory/notes.md` (the `write`
  *   tool, so the reply shows a step);
- * - after a tool runs, it answers "Done." rather than replying to the tool's output.
+ * - a message containing `trigger:twostep [delayMs]` executes a scripted two-step tool turn
+ *   (`step1_call` writes `memory/step1.txt`, Turn 2 streams partial text and waits `delayMs`
+ *   milliseconds before `step2_call` writes `memory/step2.txt`, then answers `"Both steps finished."`),
+ *   used by device `kill -9` and `am force-stop` verification (`RAVEN-R6.md` §2);
+ * - after any other tool runs, it answers "Done." rather than replying to the tool's output.
  */
 public class BackendModelProvider(private val backend: ChatBackend) : ModelProvider {
     override val providerId: String = "fake"
@@ -30,6 +35,7 @@ public class BackendModelProvider(private val backend: ChatBackend) : ModelProvi
         request: ModelRequest,
         onStream: ((ModelStreamEvent) -> Unit)?,
     ): ModelResponse {
+        handleTwoStepCue(request, onStream)?.let { return it }
         val last = request.messages.lastOrNull()
         if (last?.role == ModelRole.Tool) return respond(ModelResponse("Done.", finishReason = "stop"), onStream)
         val remember = REMEMBER.find(last?.content.orEmpty().lines().lastOrNull { it.isNotBlank() }.orEmpty())
@@ -89,6 +95,63 @@ public class BackendModelProvider(private val backend: ChatBackend) : ModelProvi
         return response
     }
 
+    private suspend fun handleTwoStepCue(
+        request: ModelRequest,
+        onStream: ((ModelStreamEvent) -> Unit)?,
+    ): ModelResponse? {
+        val userIdx = request.messages.indexOfLast { it.role == ModelRole.User }
+        if (userIdx < 0) return null
+        val match = TWOSTEP.find(request.messages[userIdx].content) ?: return null
+        val delayMs = match.groupValues[1].toLongOrNull()?.coerceIn(0L, 30_000L) ?: DEFAULT_TWOSTEP_DELAY_MS
+        val toolCallIds =
+            request.messages
+                .subList(userIdx + 1, request.messages.size)
+                .filter { it.role == ModelRole.Tool }
+                .mapNotNull { it.toolCallId }
+                .toSet()
+        return when {
+            STEP1_CALL_ID !in toolCallIds -> {
+                val args =
+                    JsonValue.Obj(
+                        mapOf(
+                            "path" to JsonValue.Str("memory/step1.txt"),
+                            "content" to JsonValue.Str("step1"),
+                        )
+                    )
+                respond(
+                    ModelResponse(
+                        text = "Step 1 starting.",
+                        toolCalls = listOf(ModelToolCall(STEP1_CALL_ID, "write", args.toJsonString())),
+                        finishReason = "tool_calls",
+                    ),
+                    onStream,
+                )
+            }
+            STEP2_CALL_ID !in toolCallIds -> {
+                // Stream unlogged partial text, then pause so a device kill -9 / am force-stop can
+                // land cleanly between step 1 (already durable in events.wal) and step 2.
+                onStream?.invoke(ModelStreamEvent.TextDelta("Streaming step 2…"))
+                if (delayMs > 0L) delay(delayMs)
+                val args =
+                    JsonValue.Obj(
+                        mapOf(
+                            "path" to JsonValue.Str("memory/step2.txt"),
+                            "content" to JsonValue.Str("step2"),
+                        )
+                    )
+                val response =
+                    ModelResponse(
+                        text = "Step 2 starting.",
+                        toolCalls = listOf(ModelToolCall(STEP2_CALL_ID, "write", args.toJsonString())),
+                        finishReason = "tool_calls",
+                    )
+                onStream?.invoke(ModelStreamEvent.Completed(response))
+                response
+            }
+            else -> respond(ModelResponse(text = "Both steps finished.", finishReason = "stop"), onStream)
+        }
+    }
+
     private fun respond(response: ModelResponse, onStream: ((ModelStreamEvent) -> Unit)?): ModelResponse {
         if (response.text.isNotEmpty()) onStream?.invoke(ModelStreamEvent.TextDelta(response.text))
         onStream?.invoke(ModelStreamEvent.Completed(response))
@@ -97,7 +160,11 @@ public class BackendModelProvider(private val backend: ChatBackend) : ModelProvi
 
     private companion object {
         const val IMAGE_TOOL = "generate_image"
+        const val STEP1_CALL_ID = "step1_call"
+        const val STEP2_CALL_ID = "step2_call"
+        const val DEFAULT_TWOSTEP_DELAY_MS = 5_000L
         val REMEMBER = Regex("trigger:remember\\s+(.+)", RegexOption.IGNORE_CASE)
+        val TWOSTEP = Regex("trigger:twostep(?:\\s+(\\d+))?", RegexOption.IGNORE_CASE)
 
         fun modelErrorKind(kind: ChatErrorKind): ModelErrorKind =
             when (kind) {

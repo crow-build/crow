@@ -1,10 +1,12 @@
 package crow.raven
 
+import crow.agent.AgentIdentity
 import crow.lens.LensTheme
 import crow.motion.Spring
 import crow.raven.chrome.lens
 import crow.raven.chrome.resolveAccent
 import crow.raven.conversation.ConversationScreen
+import crow.raven.data.BackendMode
 import crow.raven.data.MediaItem
 import crow.raven.data.ThemeMode
 import crow.raven.media.ImageViewer
@@ -16,10 +18,14 @@ import crow.raven.ravens.RavenEditorScreen
 import crow.raven.ravens.Ravens
 import crow.raven.ravens.RavensScreen
 import crow.raven.settings.SettingsScreen
+import crow.runtime.AppHost
 import crow.runtime.BackStack
 import crow.runtime.CrowApp
+import crow.runtime.LocalAppHost
+import crow.runtime.LocalProcessHost
 import crow.runtime.NavHost
 import crow.runtime.Once
+import crow.runtime.ProcessHost
 import crow.runtime.Ui
 import crow.runtime.onBack
 import crow.signals.currentCoroutineScope
@@ -116,6 +122,10 @@ public fun RavenRoot(
     val settings = graph.settings
     val conversation = graph.conversation
     val ravens = graph.ravens
+
+    // Debug-only deep link (`raven-debug://run?backend=fake&prompt=...`) for automated device
+    // kill/force-stop verification scripts; completely disabled in release builds.
+    registerDebugDeepLink(LocalProcessHost.current, LocalAppHost.current, graph)
     // The open raven's conversation shows whenever no other is open: at launch, right after
     // onboarding, and after the open chat or raven is deleted.
     effect({ ravens.selectedId.value to (conversation.activeConversationId.value == null) }) {
@@ -319,3 +329,44 @@ internal fun HomePager(
 
 /** A few frames for the chat page to lay out the opened thread before the viewer closes onto it. */
 private const val OPEN_THREAD_SETTLE_MS = 50L
+
+private const val DEBUG_RUN_PREFIX = "raven-debug://run"
+
+private fun registerDebugDeepLink(processHost: ProcessHost?, appHost: AppHost?, graph: RavenGraph) {
+    if (processHost?.isDebug == true && appHost != null) {
+        appHost.onDeepLink { uri -> handleDebugDeepLink(uri, graph) }
+    }
+}
+
+/**
+ * Debug-only deep link driving offline device tests (`apps/raven/scripts/device-kill-test.sh`):
+ * `raven-debug://run?backend=fake&prompt=trigger:twostep+5000`.
+ */
+private fun handleDebugDeepLink(uri: String, graph: RavenGraph) {
+    if (!uri.startsWith(DEBUG_RUN_PREFIX)) return
+    val query = uri.substringAfter('?', "")
+    val params =
+        query
+            .split('&')
+            .filter { it.isNotEmpty() }
+            .associate { pair ->
+                val k = pair.substringBefore('=')
+                val v = java.net.URLDecoder.decode(pair.substringAfter('=', ""), "UTF-8")
+                k to v
+            }
+    if (params["backend"] == "fake") {
+        graph.settings.backend.value = BackendMode.Fake
+    }
+    val primary =
+        graph.ravens.primary()
+            ?: graph.ravens.createPrimary(
+                AgentIdentity("Huginn", "🐦‍⬛", Ravens.COLORS.first()),
+                "",
+            )
+    openRaven(graph, primary.id)
+    val prompt = params["prompt"]?.trim().orEmpty()
+    if (prompt.isNotEmpty()) {
+        graph.conversation.send(prompt)
+        graph.store.flushDisk()
+    }
+}
