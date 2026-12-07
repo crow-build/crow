@@ -107,6 +107,16 @@ public interface Permissions {
      * [SpecialAccess.ExactAlarms] on API < 31). Never throws.
      */
     public fun openSettings(access: SpecialAccess): Boolean
+
+    /**
+     * Opens this app's system App Info screen (`Settings.ACTION_APPLICATION_DETAILS_SETTINGS`),
+     * where the person can grant permanently denied permissions or enable restricted settings
+     * (`RAVEN-R8.md` §6.2). Call from a foreground screen (for example, an `onClick` handler).
+     *
+     * Returns `true` if the screen was launched, or `false` if it could not be opened (no
+     * foreground activity, background launch blocked, or no handler for the intent). Never throws.
+     */
+    public fun openAppSettings(): Boolean
 }
 
 /**
@@ -252,7 +262,21 @@ internal class AndroidPermissions(
         // No resolveActivity pre-check: on Android 11+ package visibility can hide the Settings
         // app from it even though the launch works. A missing screen throws and returns false.
         val intent = buildSettingsIntent(access, context.packageName, sdkInt) ?: return false
+        return launchSettingsIntent(intent, "settings for $access")
+    }
 
+    override fun openAppSettings(): Boolean {
+        if (closed) return false
+        if (!process.isForeground.peek()) return false
+        val intent =
+            Intent(
+                Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                Uri.fromParts("package", context.packageName, null),
+            )
+        return launchSettingsIntent(intent, "app settings")
+    }
+
+    private fun launchSettingsIntent(intent: Intent, description: String): Boolean {
         val activity = currentForegroundActivity()
         return try {
             if (activity != null) {
@@ -265,7 +289,7 @@ internal class AndroidPermissions(
             }
             true
         } catch (err: Exception) {
-            SystemLog.warn(TAG, "Failed to open settings for $access", err)
+            SystemLog.warn(TAG, "Failed to open $description", err)
             false
         }
     }

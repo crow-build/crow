@@ -779,6 +779,64 @@ public final class crow/agent/ApprovalProofVerifier$Companion {
 	public final fun argumentsSha256 (Ljava/lang/String;)Ljava/lang/String;
 }
 
+public abstract interface class crow/agent/CalendarBackend {
+	public abstract fun listEvents (JJILkotlin/coroutines/Continuation;)Ljava/lang/Object;
+}
+
+public final class crow/agent/CalendarEventSummary {
+	public fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;ZLjava/lang/String;Ljava/lang/String;Ljava/lang/String;)V
+	public synthetic fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;ZLjava/lang/String;Ljava/lang/String;Ljava/lang/String;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun component2 ()Ljava/lang/String;
+	public final fun component3 ()Ljava/lang/String;
+	public final fun component4 ()Ljava/lang/String;
+	public final fun component5 ()Z
+	public final fun component6 ()Ljava/lang/String;
+	public final fun component7 ()Ljava/lang/String;
+	public final fun component8 ()Ljava/lang/String;
+	public final fun copy (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;ZLjava/lang/String;Ljava/lang/String;Ljava/lang/String;)Lcrow/agent/CalendarEventSummary;
+	public static synthetic fun copy$default (Lcrow/agent/CalendarEventSummary;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;ZLjava/lang/String;Ljava/lang/String;Ljava/lang/String;ILjava/lang/Object;)Lcrow/agent/CalendarEventSummary;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getAllDay ()Z
+	public final fun getCalendarName ()Ljava/lang/String;
+	public final fun getDescriptionSnippet ()Ljava/lang/String;
+	public final fun getEndIso ()Ljava/lang/String;
+	public final fun getId ()Ljava/lang/String;
+	public final fun getLocation ()Ljava/lang/String;
+	public final fun getStartIso ()Ljava/lang/String;
+	public final fun getTitle ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public abstract interface class crow/agent/CalendarOutcome {
+}
+
+public final class crow/agent/CalendarOutcome$Found : crow/agent/CalendarOutcome {
+	public fun <init> (Ljava/util/List;)V
+	public final fun component1 ()Ljava/util/List;
+	public final fun copy (Ljava/util/List;)Lcrow/agent/CalendarOutcome$Found;
+	public static synthetic fun copy$default (Lcrow/agent/CalendarOutcome$Found;Ljava/util/List;ILjava/lang/Object;)Lcrow/agent/CalendarOutcome$Found;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getEvents ()Ljava/util/List;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class crow/agent/CalendarOutcome$PermissionDenied : crow/agent/CalendarOutcome {
+	public static final field INSTANCE Lcrow/agent/CalendarOutcome$PermissionDenied;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class crow/agent/CalendarOutcome$Unavailable : crow/agent/CalendarOutcome {
+	public static final field INSTANCE Lcrow/agent/CalendarOutcome$Unavailable;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
 public final class crow/agent/Capability : java/lang/Enum {
 	public static final field Browser Lcrow/agent/Capability;
 	public static final field Calendar Lcrow/agent/Capability;
@@ -809,6 +867,56 @@ public final class crow/agent/CapabilityGrantState : java/lang/Enum {
 	public static fun values ()[Lcrow/agent/CapabilityGrantState;
 }
 
+public final class crow/agent/ContactSummary {
+	public fun <init> (Ljava/lang/String;Ljava/util/List;Ljava/util/List;Ljava/lang/String;)V
+	public synthetic fun <init> (Ljava/lang/String;Ljava/util/List;Ljava/util/List;Ljava/lang/String;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun component2 ()Ljava/util/List;
+	public final fun component3 ()Ljava/util/List;
+	public final fun component4 ()Ljava/lang/String;
+	public final fun copy (Ljava/lang/String;Ljava/util/List;Ljava/util/List;Ljava/lang/String;)Lcrow/agent/ContactSummary;
+	public static synthetic fun copy$default (Lcrow/agent/ContactSummary;Ljava/lang/String;Ljava/util/List;Ljava/util/List;Ljava/lang/String;ILjava/lang/Object;)Lcrow/agent/ContactSummary;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getDisplayName ()Ljava/lang/String;
+	public final fun getEmails ()Ljava/util/List;
+	public final fun getOrganization ()Ljava/lang/String;
+	public final fun getPhones ()Ljava/util/List;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public abstract interface class crow/agent/ContactsBackend {
+	public abstract fun search (Ljava/lang/String;ILkotlin/coroutines/Continuation;)Ljava/lang/Object;
+}
+
+public abstract interface class crow/agent/ContactsOutcome {
+}
+
+public final class crow/agent/ContactsOutcome$Found : crow/agent/ContactsOutcome {
+	public fun <init> (Ljava/util/List;)V
+	public final fun component1 ()Ljava/util/List;
+	public final fun copy (Ljava/util/List;)Lcrow/agent/ContactsOutcome$Found;
+	public static synthetic fun copy$default (Lcrow/agent/ContactsOutcome$Found;Ljava/util/List;ILjava/lang/Object;)Lcrow/agent/ContactsOutcome$Found;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getContacts ()Ljava/util/List;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class crow/agent/ContactsOutcome$PermissionDenied : crow/agent/ContactsOutcome {
+	public static final field INSTANCE Lcrow/agent/ContactsOutcome$PermissionDenied;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class crow/agent/ContactsOutcome$Unavailable : crow/agent/ContactsOutcome {
+	public static final field INSTANCE Lcrow/agent/ContactsOutcome$Unavailable;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
 public final class crow/agent/CreateTimerResult {
 	public fun <init> (Lcrow/agent/AgentTimer;Z)V
 	public final fun component1 ()Lcrow/agent/AgentTimer;
@@ -818,6 +926,42 @@ public final class crow/agent/CreateTimerResult {
 	public fun equals (Ljava/lang/Object;)Z
 	public final fun getDeduplicated ()Z
 	public final fun getTimer ()Lcrow/agent/AgentTimer;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class crow/agent/DeviceDataTools {
+	public static final field Companion Lcrow/agent/DeviceDataTools$Companion;
+	public static final field DEFAULT_CONTACTS_LIMIT I
+	public static final field MAX_CALENDAR_LIMIT I
+	public static final field MAX_CALENDAR_WINDOW_DAYS I
+	public static final field MAX_CALENDAR_WINDOW_MILLIS J
+	public static final field MAX_CONTACTS_RESULTS I
+	public static final field MAX_DESCRIPTION_SNIPPET I
+	public fun <init> (Lcrow/agent/LocationBackend;Lcrow/agent/ContactsBackend;Lcrow/agent/CalendarBackend;Lkotlin/jvm/functions/Function0;)V
+	public synthetic fun <init> (Lcrow/agent/LocationBackend;Lcrow/agent/ContactsBackend;Lcrow/agent/CalendarBackend;Lkotlin/jvm/functions/Function0;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun all ()Ljava/util/List;
+}
+
+public final class crow/agent/DeviceDataTools$Companion {
+}
+
+public final class crow/agent/DeviceLocation {
+	public fun <init> (DDFJLjava/lang/String;)V
+	public synthetic fun <init> (DDFJLjava/lang/String;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()D
+	public final fun component2 ()D
+	public final fun component3 ()F
+	public final fun component4 ()J
+	public final fun component5 ()Ljava/lang/String;
+	public final fun copy (DDFJLjava/lang/String;)Lcrow/agent/DeviceLocation;
+	public static synthetic fun copy$default (Lcrow/agent/DeviceLocation;DDFJLjava/lang/String;ILjava/lang/Object;)Lcrow/agent/DeviceLocation;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getAccuracyMeters ()F
+	public final fun getAgeSeconds ()J
+	public final fun getLatitude ()D
+	public final fun getLongitude ()D
+	public final fun getProvider ()Ljava/lang/String;
 	public fun hashCode ()I
 	public fun toString ()Ljava/lang/String;
 }
@@ -1325,6 +1469,60 @@ public final class crow/agent/IntentTools {
 	public fun <init> (Lcrow/agent/IntentBackend;Lkotlin/jvm/functions/Function0;)V
 	public synthetic fun <init> (Lcrow/agent/IntentBackend;Lkotlin/jvm/functions/Function0;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public final fun all ()Ljava/util/List;
+}
+
+public abstract interface class crow/agent/LocationBackend {
+	public abstract fun currentLocation (Lcrow/agent/LocationPrecision;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+}
+
+public abstract interface class crow/agent/LocationOutcome {
+}
+
+public final class crow/agent/LocationOutcome$Available : crow/agent/LocationOutcome {
+	public fun <init> (Lcrow/agent/DeviceLocation;)V
+	public final fun component1 ()Lcrow/agent/DeviceLocation;
+	public final fun copy (Lcrow/agent/DeviceLocation;)Lcrow/agent/LocationOutcome$Available;
+	public static synthetic fun copy$default (Lcrow/agent/LocationOutcome$Available;Lcrow/agent/DeviceLocation;ILjava/lang/Object;)Lcrow/agent/LocationOutcome$Available;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getLocation ()Lcrow/agent/DeviceLocation;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class crow/agent/LocationOutcome$BackgroundNotAllowed : crow/agent/LocationOutcome {
+	public static final field INSTANCE Lcrow/agent/LocationOutcome$BackgroundNotAllowed;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class crow/agent/LocationOutcome$PermissionDenied : crow/agent/LocationOutcome {
+	public static final field INSTANCE Lcrow/agent/LocationOutcome$PermissionDenied;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class crow/agent/LocationOutcome$ProvidersDisabled : crow/agent/LocationOutcome {
+	public static final field INSTANCE Lcrow/agent/LocationOutcome$ProvidersDisabled;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class crow/agent/LocationOutcome$Unavailable : crow/agent/LocationOutcome {
+	public static final field INSTANCE Lcrow/agent/LocationOutcome$Unavailable;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class crow/agent/LocationPrecision : java/lang/Enum {
+	public static final field Approximate Lcrow/agent/LocationPrecision;
+	public static final field Precise Lcrow/agent/LocationPrecision;
+	public static fun getEntries ()Lkotlin/enums/EnumEntries;
+	public static fun valueOf (Ljava/lang/String;)Lcrow/agent/LocationPrecision;
+	public static fun values ()[Lcrow/agent/LocationPrecision;
 }
 
 public final class crow/agent/ModelErrorKind : java/lang/Enum {
