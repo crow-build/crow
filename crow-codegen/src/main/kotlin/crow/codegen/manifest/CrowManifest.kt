@@ -154,6 +154,13 @@ public data class AndroidConfig(
      * [crow.codegen.app.CrowDeepLinks]), so an app needs no hand-written `AndroidManifest.xml`.
      */
     public val deepLinks: List<String> = emptyList(),
+    /**
+     * Lets the app see installed apps that have a launcher icon: a `<queries>` entry for
+     * `MAIN`/`LAUNCHER` intents. Android 11+ hides other apps without it; this is the narrow,
+     * Play-allowed way to list them (never `QUERY_ALL_PACKAGES`). Off by default, so apps that
+     * don't list apps declare nothing.
+     */
+    public val queryLauncherApps: Boolean = false,
     public val media: AndroidMediaConfig = AndroidMediaConfig(),
     public val system: AndroidSystemConfig = AndroidSystemConfig(),
     public val proguardFiles: List<String> = emptyList(),
@@ -563,6 +570,7 @@ public data class CrowManifest(
                 "permissions" to
                     ConfigNode.ArrayNode(android.permissions.sorted().map(ConfigNode::StringNode)),
                 "deepLinks" to ConfigNode.ArrayNode(android.deepLinks.map(ConfigNode::StringNode)),
+                "queryLauncherApps" to ConfigNode.BoolNode(android.queryLauncherApps),
                 "media" to
                     ConfigNode.ObjectNode(
                         linkedMapOf(
@@ -889,6 +897,7 @@ public object ManifestLoader {
             "backup",
             "permissions",
             "deepLinks",
+            "queryLauncherApps",
             "media",
             "system",
             "proguardFiles",
@@ -1399,6 +1408,7 @@ public object ManifestLoader {
                     },
                 permissions = androidObj?.let { optStrList(it, "permissions") } ?: emptyList(),
                 deepLinks = androidObj?.let { optStrList(it, "deepLinks") } ?: emptyList(),
+                queryLauncherApps = androidObj?.let { optBool(it, "queryLauncherApps") } ?: false,
                 media =
                     AndroidMediaConfig(
                         backgroundAudio = mediaObj?.let { optBool(it, "backgroundAudio") } ?: false,

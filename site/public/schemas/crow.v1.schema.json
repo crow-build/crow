@@ -195,6 +195,10 @@
           },
           "type": "array"
         },
+        "queryLauncherApps": {
+          "description": "Lets the app list installed apps that have a launcher icon (a MAIN/LAUNCHER <queries> entry, never QUERY_ALL_PACKAGES)",
+          "type": "boolean"
+        },
         "roundIcon": {
           "anyOf": [
             {

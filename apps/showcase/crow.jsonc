@@ -27,6 +27,8 @@
     ],
     // crow://showcase/<demo> opens a demo; also keeps deep-link generation under checkBuildParity.
     "deepLinks": ["crow://showcase"],
+    // Keeps <queries> generation under checkBuildParity (the showcase itself lists no apps).
+    "queryLauncherApps": true,
     // Demo state stays on this device (device transfer still runs with allowBackup off).
     // It also keeps backup-rule generation under checkBuildParity.
     "backup": {

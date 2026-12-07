@@ -373,7 +373,17 @@ public data class CrowManifestOptions(
     public val contributors: List<CrowManifestContributor> = emptyList(),
     /** `android.deepLinks` entries the launch activity opens ([CrowDeepLinks]). */
     public val deepLinks: List<String> = emptyList(),
+    /** `android.queryLauncherApps`: adds [LAUNCHER_APPS_QUERY] so the app can list launcher apps. */
+    public val queryLauncherApps: Boolean = false,
 )
+
+/**
+ * The `<queries>` child `android.queryLauncherApps` adds: apps with a `MAIN`/`LAUNCHER` activity
+ * become visible on Android 11+, the narrow alternative to `QUERY_ALL_PACKAGES`.
+ */
+public const val LAUNCHER_APPS_QUERY: String =
+    "<intent><action android:name=\"android.intent.action.MAIN\" />" +
+        "<category android:name=\"android.intent.category.LAUNCHER\" /></intent>"
 
 /** Thrown when `@CrowApp` / `@CrowApplication` scanning or manifest validation fails. */
 public class CrowAppException(public val errors: List<String>) :
@@ -817,6 +827,7 @@ public fun buildCrowManifestModel(
                 true.takeUnless { "android:enableOnBackInvokedCallback" in existingAppAttrs },
             activities = activities,
             permissions = options.permissions.distinct(),
+            queries = launcherQueries(options.queryLauncherApps),
         )
     val allContributors = buildList {
         if (options.media.backgroundAudio || options.media.pictureInPicture) {
@@ -844,6 +855,7 @@ public fun buildSourceManifestOverlayModel(
     system: CrowSystemManifestConfig,
     existingAppAttrs: Set<String>,
     deepLinks: List<String> = emptyList(),
+    queryLauncherApps: Boolean = false,
 ): CrowManifestModel {
     // Such apps declare their own activities, so there is no generated one to give the links to.
     if (deepLinks.isNotEmpty()) throw CrowAppException(listOf(CrowDeepLinks.NEEDS_CROW_APP))
@@ -855,6 +867,7 @@ public fun buildSourceManifestOverlayModel(
                     ?.takeUnless { "android:theme" in existingAppAttrs },
             enableOnBackInvokedCallback = null,
             permissions = permissions,
+            queries = launcherQueries(queryLauncherApps),
         )
     val withMedia =
         CrowMediaManifestContributor(
@@ -863,6 +876,9 @@ public fun buildSourceManifestOverlayModel(
             .contribute(base)
     return CrowSystemManifestContributor(system).contribute(withMedia)
 }
+
+private fun launcherQueries(enabled: Boolean): List<String> =
+    if (enabled) listOf(LAUNCHER_APPS_QUERY) else emptyList()
 
 /** Renders [model] into a deterministic AndroidManifest.xml overlay. */
 public fun renderCrowManifest(model: CrowManifestModel): String = buildString {

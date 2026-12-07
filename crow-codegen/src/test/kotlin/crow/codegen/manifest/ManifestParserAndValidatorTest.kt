@@ -5,6 +5,7 @@ import java.nio.file.Files
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
 import kotlin.test.assertNotEquals
 import kotlin.test.assertTrue
 
@@ -364,6 +365,18 @@ class ManifestParserAndValidatorTest {
             ex.message,
         )
         assertTrue(ex.issues.none { it.pathString == "android.deepLinks[0]" }, ex.message)
+    }
+
+    @Test
+    fun queryLauncherAppsParsesAndDefaultsOff() {
+        fun parse(android: String) =
+            ManifestLoader.parseString(
+                """{ "name": "demo", "package": "com.example.demo", "android": { $android } }""",
+                ManifestFormat.Jsonc,
+                "crow.jsonc",
+            )
+        assertTrue(parse(""""queryLauncherApps": true""").android.queryLauncherApps)
+        assertFalse(parse(""""label": "Demo"""").android.queryLauncherApps)
     }
 
     @Test

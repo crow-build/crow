@@ -493,6 +493,58 @@ class CrowAppGeneratorTest {
     }
 
     @Test
+    fun queryLauncherAppsAddsOneLauncherQueryAndNothingWhenOff() {
+        val plan =
+            findCrowAppPlan(
+                listOf(
+                    AppSource(
+                        "com/example/App.kt",
+                        """
+                        package com.example
+                        import crow.runtime.CrowApp
+                        import crow.runtime.Ui
+
+                        @CrowApp
+                        @Ui fun Root() {}
+                        """
+                            .trimIndent(),
+                    )
+                )
+            )
+        val query =
+            """
+            |    <queries>
+            |        <intent><action android:name="android.intent.action.MAIN" /><category android:name="android.intent.category.LAUNCHER" /></intent>
+            |    </queries>
+            """
+                .trimMargin()
+        val on =
+            generateCrowAppManifest(
+                plan = plan,
+                targetPackage = "com.example",
+                options = CrowManifestOptions(queryLauncherApps = true),
+            )
+        assertTrue(query in on, on)
+        assertTrue("QUERY_ALL_PACKAGES" !in on, on)
+        val off = generateCrowAppManifest(plan = plan, targetPackage = "com.example")
+        assertTrue("<queries>" !in off, off)
+
+        // A hand-written manifest gets it through the overlay too; it needs no @CrowApp.
+        val overlay =
+            renderCrowManifest(
+                buildSourceManifestOverlayModel(
+                    theme = CrowThemeResources.THEME,
+                    permissions = emptyList(),
+                    backgroundAudio = false,
+                    system = CrowSystemManifestConfig(),
+                    existingAppAttrs = emptySet(),
+                    queryLauncherApps = true,
+                )
+            )
+        assertTrue(query in overlay, overlay)
+    }
+
+    @Test
     fun deepLinkParserTakesSchemeHostAndPathAndRefusesWhatAFilterCannotMatch() {
         assertEquals(DeepLink("raven", "agent", null), CrowDeepLinks.parse("raven://agent"))
         assertEquals(DeepLink("raven", "agent", null), CrowDeepLinks.parse("raven://agent/"))
