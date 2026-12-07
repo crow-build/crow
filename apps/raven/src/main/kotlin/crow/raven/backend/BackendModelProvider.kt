@@ -24,6 +24,8 @@ import kotlinx.coroutines.delay
  *   tool, so the reply shows a step);
  * - a message ending in `trigger:timer <minutes> <label>` sets a one-shot timer (`set_timer`), so a
  *   device check can watch it fire and wake the raven offline;
+ * - a message ending in `trigger:tool <name> <json args>` calls that tool if the raven has it, so
+ *   a device check can drive any tool offline (e.g. `trigger:tool set_alarm {"hour":7,"minute":30}`);
  * - a message containing `trigger:twostep [delayMs]` executes a scripted two-step tool turn
  *   (`step1_call` writes `memory/step1.txt`, Turn 2 streams partial text and waits `delayMs`
  *   milliseconds before `step2_call` writes `memory/step2.txt`, then answers `"Both steps finished."`),
@@ -65,6 +67,17 @@ public class BackendModelProvider(private val backend: ChatBackend) : ModelProvi
                 ModelResponse(
                     "",
                     toolCalls = listOf(ModelToolCall("fake_biometric", DEBUG_BIOMETRIC_TOOL, args.toJsonString())),
+                    finishReason = "tool_calls",
+                ),
+                onStream,
+            )
+        }
+        val toolCue = TOOL.find(last?.content.orEmpty().lines().lastOrNull { it.isNotBlank() }.orEmpty())
+        if (toolCue != null && request.tools.any { it.name == toolCue.groupValues[1] }) {
+            return respond(
+                ModelResponse(
+                    "",
+                    toolCalls = listOf(ModelToolCall("fake_tool", toolCue.groupValues[1], toolCue.groupValues[2].trim())),
                     finishReason = "tool_calls",
                 ),
                 onStream,
@@ -212,6 +225,7 @@ public class BackendModelProvider(private val backend: ChatBackend) : ModelProvi
         const val DEFAULT_TWOSTEP_DELAY_MS = 5_000L
         val REMEMBER = Regex("trigger:remember\\s+(.+)", RegexOption.IGNORE_CASE)
         val TIMER = Regex("trigger:timer\\s+(\\d+)\\s+(.+)", RegexOption.IGNORE_CASE)
+        val TOOL = Regex("trigger:tool\\s+([a-z_]+)\\s+(\\{.*\\})", RegexOption.IGNORE_CASE)
         val TWOSTEP = Regex("trigger:twostep(?:\\s+(\\d+))?", RegexOption.IGNORE_CASE)
         val BIOMETRIC = Regex("trigger:biometric(?:\\s+(.*))?", RegexOption.IGNORE_CASE)
 

@@ -3,6 +3,7 @@ package crow.raven
 import crow.agent.AgentDirectory
 import crow.agent.FileScopeStore
 import crow.agent.ScopeStore
+import crow.agent.android.AndroidIntentExecutor
 import crow.agent.android.AndroidVaultStore
 import crow.raven.ravens.RavenScopes
 import crow.inject.App
@@ -213,6 +214,10 @@ public fun ravenReplies(
         images = images,
         scopeStore = reactiveScopes,
         vaultStore = reactiveVault,
+        intents =
+            runCatching { process.androidContext }.getOrNull()?.let { context ->
+                AndroidIntentExecutor(context, isForegroundNow = { process.isForeground.peek() })
+            },
     )
 
 /** Process-scoped timer scheduler sharing [RavenReplies]'s `AgentHost` and `FileTimerStore`. */

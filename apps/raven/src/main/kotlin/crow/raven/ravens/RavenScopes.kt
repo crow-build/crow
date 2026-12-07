@@ -20,8 +20,8 @@ import java.io.File
  */
 internal object RavenScopes {
     /**
-     * The six active R7 capabilities exposed in Raven's safety UI (`RAVEN-R7.md` §§2–3). Reserved
-     * R8/R9 capabilities stay hidden until tools register for them.
+     * The capabilities shown in Raven's safety UI (`RAVEN-R7.md` §§2–3, plus R8's intents).
+     * Reserved R8/R9 capabilities stay hidden until tools register for them.
      */
     val ACTIVE_CAPABILITIES: List<Capability> =
         listOf(
@@ -29,6 +29,7 @@ internal object RavenScopes {
             Capability.WorkspaceWrite,
             Capability.WorkspaceShell,
             Capability.Timers,
+            Capability.Intents,
             Capability.ImageGeneration,
             Capability.Vault,
         )
@@ -44,6 +45,9 @@ internal object RavenScopes {
             Capability.WorkspaceWrite to CapabilityGrantState.Allowed,
             Capability.WorkspaceShell to CapabilityGrantState.Allowed,
             Capability.Timers to CapabilityGrantState.Allowed,
+            // Each intent opens the other app's own screen to confirm; drafts in the person's
+            // name and background launches ask anyway (RAVEN-R8.md §5).
+            Capability.Intents to CapabilityGrantState.Allowed,
             Capability.ImageGeneration to CapabilityGrantState.Allowed,
             Capability.Vault to CapabilityGrantState.Ask,
         )
@@ -56,6 +60,7 @@ internal object RavenScopes {
             Capability.Timers to CapabilityGrantState.Allowed,
             Capability.ImageGeneration to CapabilityGrantState.Allowed,
             Capability.WorkspaceShell to CapabilityGrantState.Ask,
+            Capability.Intents to CapabilityGrantState.Ask,
             Capability.Vault to CapabilityGrantState.Ask,
         )
 

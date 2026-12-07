@@ -27,6 +27,8 @@ import crow.agent.TaintSources
 import crow.agent.TimerBudget
 import crow.agent.TimerStore
 import crow.agent.TimerTools
+import crow.agent.IntentBackend
+import crow.agent.IntentTools
 import crow.agent.ToolCallContext
 import crow.agent.ToolExecutionResult
 import crow.agent.ToolRisk
@@ -149,6 +151,8 @@ public class RavenReplies(
     private val extraTools: List<AgentTool<*>> = emptyList(),
     /** Optional encrypted vault store revoked automatically when [AgentHost.forget] deletes a raven. */
     private val vaultStore: VaultStore? = null,
+    /** Opens other apps for the intent tools (`RAVEN-R8.md` §5); `null` offers ravens none. */
+    private val intents: IntentBackend? = null,
 ) : AutoCloseable {
 
     private val providerFor: (BackendMode) -> ModelProvider =
@@ -929,6 +933,7 @@ public class RavenReplies(
             workspace.all() +
                 listOfNotNull(if (images != null) ImageTool(profile.id) else null) +
                 TimerTools(profile.id, timerStore).all() +
+                (intents?.let { IntentTools(it).all() } ?: emptyList()) +
                 listOfNotNull(
                     if (process.isDebug && debugBiometricEnabled && mode == BackendMode.Fake) {
                         DebugBiometricCheckTool
@@ -1430,8 +1435,8 @@ public class RavenReplies(
                         "Confirm ${args.text("action").ifBlank { "sensitive action" }}?" to
                             clip(args.text("summary").ifBlank { "Biometric confirmation check." }, SUMMARY_LIMIT)
                     else ->
-                        "Let it use ${pending.toolName}?" to
-                            clip(pending.argumentsJson, SUMMARY_LIMIT)
+                        intentApproval(pending.toolName, args)
+                            ?: ("Let it use ${pending.toolName}?" to clip(pending.argumentsJson, SUMMARY_LIMIT))
                 }
             val missingLabels =
                 pending.missingCapabilities.joinToString(", ") { CapabilityMeta.label(it) }
@@ -1586,10 +1591,83 @@ public class RavenReplies(
                     "set_timer" -> "Set timer “${args.text("label")}”"
                     "list_timers" -> "Check timers"
                     "cancel_timer" -> "Cancel timer ${args.text("id")}"
+                    "set_alarm" -> "Set alarm ${clockTime(args)}"
+                    "set_countdown" -> "Countdown ${duration(args.number("seconds"))}"
+                    "insert_calendar_event" -> "Draft event “${args.text("title")}”"
+                    "compose_email" -> "Draft email"
+                    "share_text" -> "Share text"
+                    "dial_number" -> "Fill in dialer"
+                    "open_maps" -> "Open maps"
+                    "open_app" -> "Open ${args.text("name")}"
+                    "open_settings" -> "Open ${args.text("page")} settings"
                     else -> "Use $tool"
                 }
             return title.replace('\n', ' ').take(TITLE_LIMIT)
         }
+
+        /**
+         * Title and summary for an intent tool's approval (`RAVEN-R8.md` §5), or `null` for any
+         * other tool. Each says which app opens, since the person confirms there too.
+         */
+        private fun intentApproval(tool: String, args: Map<String, JsonValue>): Pair<String, String>? =
+            when (tool) {
+                "set_alarm" -> {
+                    val days = (args["days"] as? JsonValue.Arr)?.elements.orEmpty()
+                        .mapNotNull { (it as? JsonValue.Str)?.value?.lowercase()?.replaceFirstChar(Char::uppercaseChar)?.take(3) }
+                    val details = listOfNotNull(args.text("label").ifBlank { null }?.let { "“$it”" }, days.joinToString(" ").ifBlank { null })
+                    "Set an alarm for ${clockTime(args)}?" to
+                        (details + "Opens the clock app to confirm.").joinToString(" · ")
+                }
+                "set_countdown" ->
+                    "Start a ${duration(args.number("seconds"))} countdown?" to "Opens the clock app to confirm."
+                "insert_calendar_event" ->
+                    "Draft “${clip(args.text("title"), SUMMARY_LIMIT / 2)}”?" to
+                        listOf(args.text("start"), args.text("location"))
+                            .filter { it.isNotBlank() }
+                            .plus("Opens your calendar to review and save.")
+                            .joinToString(" · ")
+                "compose_email" -> {
+                    val to = (args["to"] as? JsonValue.Arr)?.elements.orEmpty().mapNotNull { (it as? JsonValue.Str)?.value }
+                    "Draft an email to ${to.joinToString(", ").ifBlank { "no one yet" }}?" to
+                        clip(listOf(args.text("subject"), args.text("body")).filter { it.isNotBlank() }.joinToString(" — "), SUMMARY_LIMIT)
+                            .ifBlank { "Opens your email app with an empty draft." }
+                }
+                "share_text" -> "Share this text?" to clip(args.text("text"), SUMMARY_LIMIT)
+                "dial_number" ->
+                    "Fill in the dialer with ${args.text("number")}?" to "Opens the dialer. You place the call yourself."
+                "open_maps" -> {
+                    val query = args.text("query")
+                    val place =
+                        if (query.isNotBlank()) "“${clip(query, SUMMARY_LIMIT / 2)}”"
+                        else "${args.number("latitude")}, ${args.number("longitude")}"
+                    "Open maps for $place?" to "Opens your maps app."
+                }
+                "open_app" -> "Open ${clip(args.text("name"), SUMMARY_LIMIT / 2)}?" to "Opens the app on screen."
+                "open_settings" -> "Open ${args.text("page")} settings?" to "Opens Android's settings."
+                else -> null
+            }
+
+        private fun clockTime(args: Map<String, JsonValue>): String {
+            val hour = args.number("hour").toIntOrNull() ?: 0
+            val minute = args.number("minute").toIntOrNull() ?: 0
+            return "%02d:%02d".format(java.util.Locale.ROOT, hour, minute)
+        }
+
+        private fun duration(rawSeconds: String): String {
+            val seconds = rawSeconds.toIntOrNull() ?: return "$rawSeconds s"
+            val h = seconds / 3600
+            val m = seconds % 3600 / 60
+            val s = seconds % 60
+            return listOfNotNull(
+                    h.takeIf { it > 0 }?.let { "$it h" },
+                    m.takeIf { it > 0 }?.let { "$it min" },
+                    s.takeIf { it > 0 }?.let { "$it s" },
+                )
+                .joinToString(" ")
+        }
+
+        private fun Map<String, JsonValue>.number(key: String): String =
+            (this[key] as? JsonValue.Number)?.raw.orEmpty()
 
         private fun jsonFields(json: String): Map<String, JsonValue> =
             ((JsonParser.parse(json) as? ParseResult.Success)?.value as? JsonValue.Obj)
