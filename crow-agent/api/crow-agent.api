@@ -753,6 +753,7 @@ public final class crow/agent/AlwaysAskCategory : java/lang/Enum {
 	public static final field Credentials Lcrow/agent/AlwaysAskCategory;
 	public static final field Irreversible Lcrow/agent/AlwaysAskCategory;
 	public static final field Money Lcrow/agent/AlwaysAskCategory;
+	public static final field OpensApp Lcrow/agent/AlwaysAskCategory;
 	public static fun getEntries ()Lkotlin/enums/EnumEntries;
 	public final fun getRequiresBiometricsByDefault ()Z
 	public static fun valueOf (Ljava/lang/String;)Lcrow/agent/AlwaysAskCategory;
@@ -1120,6 +1121,210 @@ public final class crow/agent/InboxEvent$UserMessage : crow/agent/InboxEvent {
 	public final fun getText ()Ljava/lang/String;
 	public fun hashCode ()I
 	public fun toString ()Ljava/lang/String;
+}
+
+public abstract interface class crow/agent/IntentBackend {
+	public abstract fun isForeground ()Z
+	public abstract fun launch (Lcrow/agent/IntentRequest;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+}
+
+public abstract interface class crow/agent/IntentLaunch {
+}
+
+public final class crow/agent/IntentLaunch$AppAmbiguous : crow/agent/IntentLaunch {
+	public fun <init> (Ljava/util/List;)V
+	public final fun component1 ()Ljava/util/List;
+	public final fun copy (Ljava/util/List;)Lcrow/agent/IntentLaunch$AppAmbiguous;
+	public static synthetic fun copy$default (Lcrow/agent/IntentLaunch$AppAmbiguous;Ljava/util/List;ILjava/lang/Object;)Lcrow/agent/IntentLaunch$AppAmbiguous;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getCandidates ()Ljava/util/List;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class crow/agent/IntentLaunch$AppNotFound : crow/agent/IntentLaunch {
+	public fun <init> ()V
+	public fun <init> (Ljava/util/List;)V
+	public synthetic fun <init> (Ljava/util/List;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()Ljava/util/List;
+	public final fun copy (Ljava/util/List;)Lcrow/agent/IntentLaunch$AppNotFound;
+	public static synthetic fun copy$default (Lcrow/agent/IntentLaunch$AppNotFound;Ljava/util/List;ILjava/lang/Object;)Lcrow/agent/IntentLaunch$AppNotFound;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getCandidates ()Ljava/util/List;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class crow/agent/IntentLaunch$NoApp : crow/agent/IntentLaunch {
+	public static final field INSTANCE Lcrow/agent/IntentLaunch$NoApp;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class crow/agent/IntentLaunch$NotForeground : crow/agent/IntentLaunch {
+	public static final field INSTANCE Lcrow/agent/IntentLaunch$NotForeground;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class crow/agent/IntentLaunch$Opened : crow/agent/IntentLaunch {
+	public fun <init> ()V
+	public fun <init> (Ljava/lang/String;)V
+	public synthetic fun <init> (Ljava/lang/String;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun copy (Ljava/lang/String;)Lcrow/agent/IntentLaunch$Opened;
+	public static synthetic fun copy$default (Lcrow/agent/IntentLaunch$Opened;Ljava/lang/String;ILjava/lang/Object;)Lcrow/agent/IntentLaunch$Opened;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getPackageName ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class crow/agent/IntentLaunch$Refused : crow/agent/IntentLaunch {
+	public static final field INSTANCE Lcrow/agent/IntentLaunch$Refused;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public abstract interface class crow/agent/IntentRequest {
+}
+
+public final class crow/agent/IntentRequest$ComposeEmail : crow/agent/IntentRequest {
+	public fun <init> (Ljava/util/List;Ljava/lang/String;Ljava/lang/String;)V
+	public final fun component1 ()Ljava/util/List;
+	public final fun component2 ()Ljava/lang/String;
+	public final fun component3 ()Ljava/lang/String;
+	public final fun copy (Ljava/util/List;Ljava/lang/String;Ljava/lang/String;)Lcrow/agent/IntentRequest$ComposeEmail;
+	public static synthetic fun copy$default (Lcrow/agent/IntentRequest$ComposeEmail;Ljava/util/List;Ljava/lang/String;Ljava/lang/String;ILjava/lang/Object;)Lcrow/agent/IntentRequest$ComposeEmail;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getBody ()Ljava/lang/String;
+	public final fun getSubject ()Ljava/lang/String;
+	public final fun getTo ()Ljava/util/List;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class crow/agent/IntentRequest$DialNumber : crow/agent/IntentRequest {
+	public fun <init> (Ljava/lang/String;)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun copy (Ljava/lang/String;)Lcrow/agent/IntentRequest$DialNumber;
+	public static synthetic fun copy$default (Lcrow/agent/IntentRequest$DialNumber;Ljava/lang/String;ILjava/lang/Object;)Lcrow/agent/IntentRequest$DialNumber;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getNumber ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class crow/agent/IntentRequest$InsertCalendarEvent : crow/agent/IntentRequest {
+	public fun <init> (Ljava/lang/String;JJZLjava/lang/String;Ljava/lang/String;)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun component2 ()J
+	public final fun component3 ()J
+	public final fun component4 ()Z
+	public final fun component5 ()Ljava/lang/String;
+	public final fun component6 ()Ljava/lang/String;
+	public final fun copy (Ljava/lang/String;JJZLjava/lang/String;Ljava/lang/String;)Lcrow/agent/IntentRequest$InsertCalendarEvent;
+	public static synthetic fun copy$default (Lcrow/agent/IntentRequest$InsertCalendarEvent;Ljava/lang/String;JJZLjava/lang/String;Ljava/lang/String;ILjava/lang/Object;)Lcrow/agent/IntentRequest$InsertCalendarEvent;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getAllDay ()Z
+	public final fun getDescription ()Ljava/lang/String;
+	public final fun getEndMillis ()J
+	public final fun getLocation ()Ljava/lang/String;
+	public final fun getStartMillis ()J
+	public final fun getTitle ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class crow/agent/IntentRequest$OpenApp : crow/agent/IntentRequest {
+	public fun <init> (Ljava/lang/String;)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun copy (Ljava/lang/String;)Lcrow/agent/IntentRequest$OpenApp;
+	public static synthetic fun copy$default (Lcrow/agent/IntentRequest$OpenApp;Ljava/lang/String;ILjava/lang/Object;)Lcrow/agent/IntentRequest$OpenApp;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getName ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class crow/agent/IntentRequest$OpenMaps : crow/agent/IntentRequest {
+	public fun <init> (Ljava/lang/String;Ljava/lang/Double;Ljava/lang/Double;Ljava/lang/String;)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun component2 ()Ljava/lang/Double;
+	public final fun component3 ()Ljava/lang/Double;
+	public final fun component4 ()Ljava/lang/String;
+	public final fun copy (Ljava/lang/String;Ljava/lang/Double;Ljava/lang/Double;Ljava/lang/String;)Lcrow/agent/IntentRequest$OpenMaps;
+	public static synthetic fun copy$default (Lcrow/agent/IntentRequest$OpenMaps;Ljava/lang/String;Ljava/lang/Double;Ljava/lang/Double;Ljava/lang/String;ILjava/lang/Object;)Lcrow/agent/IntentRequest$OpenMaps;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getLabel ()Ljava/lang/String;
+	public final fun getLatitude ()Ljava/lang/Double;
+	public final fun getLongitude ()Ljava/lang/Double;
+	public final fun getQuery ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class crow/agent/IntentRequest$OpenSettings : crow/agent/IntentRequest {
+	public fun <init> (Lcrow/agent/SettingsPage;)V
+	public final fun component1 ()Lcrow/agent/SettingsPage;
+	public final fun copy (Lcrow/agent/SettingsPage;)Lcrow/agent/IntentRequest$OpenSettings;
+	public static synthetic fun copy$default (Lcrow/agent/IntentRequest$OpenSettings;Lcrow/agent/SettingsPage;ILjava/lang/Object;)Lcrow/agent/IntentRequest$OpenSettings;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getPage ()Lcrow/agent/SettingsPage;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class crow/agent/IntentRequest$SetAlarm : crow/agent/IntentRequest {
+	public fun <init> (IILjava/lang/String;Ljava/util/List;)V
+	public final fun component1 ()I
+	public final fun component2 ()I
+	public final fun component3 ()Ljava/lang/String;
+	public final fun component4 ()Ljava/util/List;
+	public final fun copy (IILjava/lang/String;Ljava/util/List;)Lcrow/agent/IntentRequest$SetAlarm;
+	public static synthetic fun copy$default (Lcrow/agent/IntentRequest$SetAlarm;IILjava/lang/String;Ljava/util/List;ILjava/lang/Object;)Lcrow/agent/IntentRequest$SetAlarm;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getDays ()Ljava/util/List;
+	public final fun getHour ()I
+	public final fun getLabel ()Ljava/lang/String;
+	public final fun getMinute ()I
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class crow/agent/IntentRequest$SetCountdown : crow/agent/IntentRequest {
+	public fun <init> (ILjava/lang/String;)V
+	public final fun component1 ()I
+	public final fun component2 ()Ljava/lang/String;
+	public final fun copy (ILjava/lang/String;)Lcrow/agent/IntentRequest$SetCountdown;
+	public static synthetic fun copy$default (Lcrow/agent/IntentRequest$SetCountdown;ILjava/lang/String;ILjava/lang/Object;)Lcrow/agent/IntentRequest$SetCountdown;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getLabel ()Ljava/lang/String;
+	public final fun getSeconds ()I
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class crow/agent/IntentRequest$ShareText : crow/agent/IntentRequest {
+	public fun <init> (Ljava/lang/String;Ljava/lang/String;)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun component2 ()Ljava/lang/String;
+	public final fun copy (Ljava/lang/String;Ljava/lang/String;)Lcrow/agent/IntentRequest$ShareText;
+	public static synthetic fun copy$default (Lcrow/agent/IntentRequest$ShareText;Ljava/lang/String;Ljava/lang/String;ILjava/lang/Object;)Lcrow/agent/IntentRequest$ShareText;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getSubject ()Ljava/lang/String;
+	public final fun getText ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class crow/agent/IntentTools {
+	public fun <init> (Lcrow/agent/IntentBackend;Lkotlin/jvm/functions/Function0;)V
+	public synthetic fun <init> (Lcrow/agent/IntentBackend;Lkotlin/jvm/functions/Function0;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun all ()Ljava/util/List;
 }
 
 public final class crow/agent/ModelErrorKind : java/lang/Enum {
@@ -1636,6 +1841,23 @@ public final class crow/agent/SensitiveFilterResult {
 	public final fun getText ()Ljava/lang/String;
 	public fun hashCode ()I
 	public fun toString ()Ljava/lang/String;
+}
+
+public final class crow/agent/SettingsPage : java/lang/Enum {
+	public static final field Accessibility Lcrow/agent/SettingsPage;
+	public static final field AppInfo Lcrow/agent/SettingsPage;
+	public static final field Battery Lcrow/agent/SettingsPage;
+	public static final field Bluetooth Lcrow/agent/SettingsPage;
+	public static final field Date Lcrow/agent/SettingsPage;
+	public static final field Display Lcrow/agent/SettingsPage;
+	public static final field Location Lcrow/agent/SettingsPage;
+	public static final field Notifications Lcrow/agent/SettingsPage;
+	public static final field Security Lcrow/agent/SettingsPage;
+	public static final field Sound Lcrow/agent/SettingsPage;
+	public static final field Wifi Lcrow/agent/SettingsPage;
+	public static fun getEntries ()Lkotlin/enums/EnumEntries;
+	public static fun valueOf (Ljava/lang/String;)Lcrow/agent/SettingsPage;
+	public static fun values ()[Lcrow/agent/SettingsPage;
 }
 
 public final class crow/agent/SystemAgentClock : crow/agent/AgentClock {
