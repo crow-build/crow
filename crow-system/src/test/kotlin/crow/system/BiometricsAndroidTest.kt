@@ -280,4 +280,42 @@ class BiometricsAndroidTest {
         assertFalse(FakeBiometrics(host).openSecuritySettings())
     }
 
+    @Test
+    @Config(sdk = [35])
+    fun cryptoCipherForcesStrongBiometricOnlyAcrossPlanAndFake() = bounded {
+        val strong = BiometricManager.Authenticators.BIOMETRIC_STRONG
+        assertEquals(
+            AuthPlan.Prompt(authenticators = strong),
+            authPlan(sdkInt = 35, availability = BiometricAvailability.StrongBiometric, allowDeviceCredential = true, hasCrypto = true),
+        )
+        assertEquals(
+            AuthPlan.Prompt(deviceCredentialAllowed = false),
+            authPlan(sdkInt = 29, availability = BiometricAvailability.StrongBiometric, allowDeviceCredential = true, hasCrypto = true),
+        )
+        assertEquals(
+            AuthPlan.Prompt(),
+            authPlan(sdkInt = 28, availability = BiometricAvailability.StrongBiometric, allowDeviceCredential = true, hasCrypto = true),
+        )
+        assertEquals(
+            null,
+            authPlan(sdkInt = 35, availability = BiometricAvailability.DeviceCredentialOnly, allowDeviceCredential = true, hasCrypto = true),
+        )
+        assertEquals(
+            null,
+            authPlan(sdkInt = 27, availability = BiometricAvailability.StrongBiometric, allowDeviceCredential = true, hasCrypto = true),
+        )
+
+        val cipher = javax.crypto.Cipher.getInstance("AES/GCM/NoPadding")
+        val fake = FakeBiometrics()
+        fake.setAvailability(BiometricAvailability.DeviceCredentialOnly)
+        assertIs<BiometricResult.Unavailable>(
+            fake.authenticate(BiometricRequest(title = "Unlock", allowDeviceCredential = true, cryptoCipher = cipher))
+        )
+        fake.setAvailability(BiometricAvailability.StrongBiometric)
+        assertEquals(
+            BiometricResult.Authenticated,
+            fake.authenticate(BiometricRequest(title = "Unlock", allowDeviceCredential = true, cryptoCipher = cipher)),
+        )
+    }
+
 }
