@@ -658,6 +658,34 @@ class AgentHostQueueTest {
     }
 
     @Test
+    fun aWakeTurnThatStartsBeforeLaunchReturnsStillRuns() {
+        // Unconfined io starts the turn inside launch(), before launch returns: the same order a
+        // busy Dispatchers.IO thread can produce. The turn must already have its ActiveRun.
+        TestProcessHost().use { process ->
+            val (dir, profiles) = createDirectory()
+            val id = profiles.single().id
+            val provider = FakeModelProvider(listOf(ModelResponse("ran")))
+            AgentHost(
+                    process = process,
+                    directory = dir,
+                    factory = { AgentRuntimeConfig(model = "test/m", provider = provider) },
+                    scope = process.owner.coroutineScope,
+                    io = Dispatchers.Unconfined,
+                )
+                .use { host ->
+                    val errors = ConcurrentLinkedQueue<Throwable>()
+                    host.onRunEvent { _, ev -> if (ev is AgentHostEvent.Error) errors += ev.error }
+                    host.enqueue(id, InboxEvent.UserMessage("u1", "go", createdAtMillis = 1L))
+                    awaitCondition(message = { "errors=$errors" }) {
+                        host.observe(id).peek()?.status == AgentRunStatus.Completed
+                    }
+                    assertEquals("ran", host.observe(id).peek()?.streamingText)
+                    assertTrue(errors.isEmpty(), "$errors")
+                }
+        }
+    }
+
+    @Test
     fun stopMidStreamKeepsWhatWasAlreadyShownInRunStopped() {
         TestProcessHost().use { process ->
             val (dir, profiles) = createDirectory()

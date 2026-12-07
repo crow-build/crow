@@ -509,7 +509,7 @@ public class AgentHost(
                 "Agent slot '$agentId' is closed"
             }
             val before = slot.tail
-            lateinit var activeRun: ActiveRun
+            val activeRun = ActiveRun(interactive = interactive)
             // CoroutineStart.ATOMIC ensures a turn cancelled before `io` starts it still waits for
             // `before` inside NonCancellable, preserving strict per-agent queue ordering.
             val turnJob =
@@ -530,7 +530,7 @@ public class AgentHost(
                         synchronized(slot.queueLock) { slot.pendingRuns.remove(activeRun) }
                     }
                 }
-            activeRun = ActiveRun(interactive = interactive, job = turnJob)
+            activeRun.job = turnJob
             slot.pendingRuns += activeRun
             slot.tail = turnJob
         }

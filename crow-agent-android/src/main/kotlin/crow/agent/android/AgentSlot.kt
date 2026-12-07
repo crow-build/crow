@@ -14,10 +14,14 @@ import kotlinx.coroutines.Job
  * [runner] and [stoppedByUser] are coordinated under [AgentSlot.queueLock] so [AgentHost.stop] can
  * signal `requestStop()` without blocking or performing disk I/O on the caller thread.
  */
-internal class ActiveRun(
-    @Volatile var interactive: Boolean,
-    val job: Job,
-) {
+internal class ActiveRun(@Volatile var interactive: Boolean) {
+    /**
+     * The turn running this wake-up. Set under [AgentSlot.queueLock] right after the turn launches,
+     * and only read under it (to cancel), so every reader sees it set. The turn itself gets this
+     * object before it launches: it may start on another thread before `launch` even returns.
+     */
+    lateinit var job: Job
+
     @Volatile var runner: AgentRunner? = null
     @Volatile var stoppedByUser: Boolean = false
 }
