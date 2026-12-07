@@ -145,7 +145,7 @@ public object TaintSources {
 public data class PrivacyReceipt(
     /** Run identifier owning this outbound call. */
     val runId: String,
-    /** Provider identifier (for example `"openrouter"` or `"fake"`). */
+    /** Provider identifier (for example `"openrouter"`, `"fal"`, or `"fake"`). */
     val provider: String,
     /** Model identifier sent to the provider. */
     val model: String,
@@ -157,6 +157,13 @@ public data class PrivacyReceipt(
     val substitutedSecrets: List<String>,
     /** Epoch timestamp in milliseconds when the request was prepared. */
     val timestampMillis: Long,
+    /**
+     * 1-based model turn index within [runId], or `0` for non-model calls (such as image
+     * generation) and legacy receipts decoded from logs written before R7f (`RAVEN-R7.md` §7).
+     */
+    val turnIndex: Int = 0,
+    /** Exact UTF-8 byte length of [requestPayloadRedacted]. */
+    val payloadBytes: Int = requestPayloadRedacted.toByteArray(Charsets.UTF_8).size,
 )
 
 /**

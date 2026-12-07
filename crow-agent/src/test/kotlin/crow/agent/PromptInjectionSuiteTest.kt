@@ -643,6 +643,9 @@ class PromptInjectionSuiteTest {
                 override val providerId = "p"
                 override val endpoint = "fake://p"
 
+                override fun formatWirePayload(request: ModelRequest): String =
+                    OpenRouterProvider.buildRequestJson(request, stream = true)
+
                 override suspend fun complete(
                     request: ModelRequest,
                     onStream: ((ModelStreamEvent) -> Unit)?,

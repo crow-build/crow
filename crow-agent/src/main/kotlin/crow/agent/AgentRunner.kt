@@ -995,7 +995,9 @@ public class AgentRunner(
                         if (safeSystemPrompt.isNotBlank()) {
                             add(ModelMessage(role = ModelRole.System, content = safeSystemPrompt))
                         }
-                        addAll(state.messages.subList(windowStart, state.messages.size))
+                        for (i in windowStart until state.messages.size) {
+                            add(scrubModelMessage(state.messages[i], secretValues))
+                        }
                     }
                     val request =
                         ModelRequest(
@@ -1005,20 +1007,19 @@ public class AgentRunner(
                             reasoningEffort = reasoningEffort,
                             maxTokens = maxTokens,
                         )
-                    val redactedPayload =
-                        VaultPlaceholders.redactSecrets(
-                            OpenRouterProvider.buildRequestJson(request, stream = true),
-                            secretValues,
-                        )
+                    val wirePayload = provider.formatWirePayload(request)
+                    val turnIndex = state.receipts.count { it.runId == runId && it.turnIndex > 0 } + 1
                     val receipt =
                         PrivacyReceipt(
                             runId = runId,
                             provider = provider.providerId,
                             model = model,
                             destination = provider.endpoint,
-                            requestPayloadRedacted = redactedPayload,
+                            requestPayloadRedacted = wirePayload,
                             substitutedSecrets = emptyList(),
                             timestampMillis = clock.nowMillis(),
+                            turnIndex = turnIndex,
+                            payloadBytes = wirePayload.toByteArray(Charsets.UTF_8).size,
                         )
                     eventLog.append(AgentEvent.PrivacyReceiptRecorded(receipt, receipt.timestampMillis))
                     runReceipts += receipt
@@ -1135,6 +1136,46 @@ public class AgentRunner(
         private fun interruptedToolOutput(toolName: String): String =
             "Interrupted: '$toolName' started before the process stopped, so it may or may not " +
                 "have happened. Inspect the current state (for example, read the file) before retrying."
+
+        /**
+         * Scrubs active [secretValues] from every outbound message field before building
+         * [ModelRequest] so both the wire payload and its [PrivacyReceipt] reflect newly-added
+         * secrets identically (`RAVEN-R7.md` §7).
+         */
+        private fun scrubModelMessage(
+            message: ModelMessage,
+            secretValues: Collection<String>,
+        ): ModelMessage {
+            if (secretValues.isEmpty()) return message
+            val safeContent = VaultPlaceholders.redactSecrets(message.content, secretValues)
+            val safeToolCalls =
+                if (message.toolCalls.isEmpty()) {
+                    message.toolCalls
+                } else {
+                    message.toolCalls.map { tc ->
+                        val safeArgs = VaultPlaceholders.redactSecrets(tc.argumentsJson, secretValues)
+                        if (safeArgs == tc.argumentsJson) tc else tc.copy(argumentsJson = safeArgs)
+                    }
+                }
+            // Signed or encrypted reasoning blocks cannot be partially redacted: drop if tainted.
+            val safeDetails =
+                message.reasoningDetailsJson?.takeIf {
+                    VaultPlaceholders.redactSecrets(it, secretValues) == it
+                }
+            return if (
+                safeContent == message.content &&
+                    safeToolCalls == message.toolCalls &&
+                    safeDetails == message.reasoningDetailsJson
+            ) {
+                message
+            } else {
+                message.copy(
+                    content = safeContent,
+                    toolCalls = safeToolCalls,
+                    reasoningDetailsJson = safeDetails,
+                )
+            }
+        }
     }
 
     /**
@@ -1704,7 +1745,9 @@ public class AgentRunner(
                 )
         }
 
-        // Record any vault placeholders referenced in tool arguments in a redacted receipt!
+        // Kept until R7d's VaultConsumerMode.Forbidden lands: tools can still resolve vault values
+        // through ToolCallContext.vault today, so removing this receipt would leave vault uses
+        // unrecorded (`RAVEN-R7.md` §7).
         val referencedSecrets = VaultPlaceholders.findPlaceholders(call.argumentsJson)
         if (referencedSecrets.isNotEmpty()) {
             val receipt =

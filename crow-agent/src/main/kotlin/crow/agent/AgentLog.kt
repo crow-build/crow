@@ -464,22 +464,29 @@ internal object AgentJsonCodec {
             "requestPayloadRedacted" to str(r.requestPayloadRedacted),
             "substitutedSecrets" to arr(r.substitutedSecrets.map(::str)),
             "timestampMillis" to num(r.timestampMillis),
+            "turnIndex" to num(r.turnIndex.toLong()),
+            "payloadBytes" to num(r.payloadBytes.toLong()),
         )
 
-    fun decodeReceipt(o: JsonValue.Obj): PrivacyReceipt =
-        PrivacyReceipt(
+    fun decodeReceipt(o: JsonValue.Obj): PrivacyReceipt {
+        val payload = o.reqString("requestPayloadRedacted")
+        return PrivacyReceipt(
             runId = o.reqString("runId"),
             provider = o.reqString("provider"),
             model = o.reqString("model"),
             destination = o.reqString("destination"),
-            requestPayloadRedacted = o.reqString("requestPayloadRedacted"),
+            requestPayloadRedacted = payload,
             substitutedSecrets =
                 o.reqArray("substitutedSecrets").map { elem ->
                     (elem as? JsonValue.Str)?.value
                         ?: throw IllegalStateException("Expected string in substitutedSecrets")
                 },
             timestampMillis = o.reqLong("timestampMillis"),
+            turnIndex = o.optLong("turnIndex")?.toInt() ?: 0,
+            payloadBytes =
+                o.optLong("payloadBytes")?.toInt() ?: payload.toByteArray(Charsets.UTF_8).size,
         )
+    }
 
     fun encodeEvent(event: AgentEvent): String {
         val json =
@@ -814,6 +821,14 @@ internal object AgentJsonCodec {
     fun JsonValue.Obj.reqLong(key: String): Long =
         (fields[key] as? JsonValue.Number)?.asLongOrNull()
             ?: throw IllegalStateException("Missing long field '$key'")
+
+    fun JsonValue.Obj.optLong(key: String): Long? =
+        when (val v = fields[key]) {
+            null, JsonValue.Null -> null
+            is JsonValue.Number ->
+                v.asLongOrNull() ?: throw IllegalStateException("Field '$key' is not an integer")
+            else -> throw IllegalStateException("Field '$key' is not number/null")
+        }
 
     fun JsonValue.Obj.optBool(key: String): Boolean? =
         when (val v = fields[key]) {

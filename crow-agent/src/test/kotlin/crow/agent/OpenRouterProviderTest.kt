@@ -351,6 +351,9 @@ class OpenRouterProviderTest {
                 override val providerId = "f"
                 override val endpoint = "fake://f"
 
+                override fun formatWirePayload(request: ModelRequest): String =
+                    OpenRouterProvider.buildRequestJson(request, stream = true)
+
                 override suspend fun complete(request: ModelRequest, onStream: ((ModelStreamEvent) -> Unit)?): ModelResponse =
                     throw ModelProviderException("Rate limit reached.", 429, kind = ModelErrorKind.RateLimit, retryAfterSeconds = 3)
             }

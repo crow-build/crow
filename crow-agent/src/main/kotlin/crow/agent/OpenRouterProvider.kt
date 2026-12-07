@@ -58,6 +58,9 @@ public class OpenRouterProvider(
 ) : ModelProvider {
     override val providerId: String = "openrouter"
 
+    override fun formatWirePayload(request: ModelRequest): String =
+        buildRequestJson(request, stream = true)
+
     override suspend fun complete(
         request: ModelRequest,
         onStream: ((ModelStreamEvent) -> Unit)?,
@@ -67,7 +70,7 @@ public class OpenRouterProvider(
             if (apiKey.isEmpty()) {
                 throw ModelProviderException("OpenRouter API key is missing", kind = ModelErrorKind.Auth)
             }
-            val requestBody = buildRequestJson(request, stream = true)
+            val requestBody = formatWirePayload(request)
             // Set on this thread, read by the cancel hook on the cancelling one.
             val opened = AtomicReference<HttpURLConnection?>(null)
             val cancelHook =
