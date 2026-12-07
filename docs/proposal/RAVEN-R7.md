@@ -2,6 +2,18 @@
 
 Status: design proposal, 2026-12-07. Covers [RAVEN.md](RAVEN.md) slice R7 ("Safety": phone pool and per-raven scopes, "Who can do what", remaining provenance rules and sensitive-input filtering, always-ask with biometrics, the Keystore-backed vault, and privacy receipts). Builds on `crow-agent`'s R5c provenance/taint engine ([RAVEN-R5C.md](RAVEN-R5C.md)), R6's `AgentHost` and `AgentNotifier` ([RAVEN-R6.md](RAVEN-R6.md)), `crow-store`'s `SecretStore`, and `crow-system`'s `Permissions` ([SYSTEM.md](SYSTEM.md)).
 
+## Review decisions (Claude, 2026-12-07)
+
+Gemini wrote this plan; Claude reviewed it against the code. These decisions override any sentence below that disagrees; the slice table (§8), core gaps (§9) and questions (§11) are already updated to match.
+
+1. **No `Notifications` or `ExactAlarms` capability.** Proactive alerts already have a per-raven level (R6d: Muted to Chatty), and `set_timer(exact = true)` already falls back to an inexact alarm when Android hasn't granted exact alarms (R6c). Pausing a run to ask for either would only add friction. R7 therefore has no OS-backed capability: `PhonePoolState` and the "not in the pool" check land in R7a1 (tested with a fake capability), and the grant button, `Permissions.openAppSettings()` and the pool chips land in R8 with the first runtime-permission tool (location, contacts, calendar).
+2. **The sensitive-input filter moves to R8.** R7 has no notification, SMS or web source, the filter's first real input; keyword rules for bank alerts would hide ordinary text a raven reads from its own notes. `AllInputs` is dropped: Raven never rewrites what the person typed. R8 ships it with `ExternalOnly` as the default.
+3. **No model-facing vault consumer in R7.** Nothing in R7 can use a vault value (no browser, no app filling), so the boundary resolver, leases, `VaultTarget`, `vault_list`, the `# Vault handles` prompt section and `vault_copy_to_clipboard` move to R9, where `crow-browser` is their first caller (the plan's own rule: a core addition lands in the first slice that uses it). R7 keeps the encrypted store, the vault screens (the person reveals and copies a field by hand, behind biometrics), the audit log, and refusing `{{vault:...}}` in every existing tool (`VaultConsumerMode.Forbidden`, which also replaces the synthetic `"tool"` receipt at `AgentRunner.kt` `referencedSecrets`).
+4. **Backup rules:** `file:raven/vault/` is dropped (the vault lives in `noBackupFilesDir`, which Android never backs up; a rule for a path that doesn't exist is dead config). The provenance rule is dropped too: trust records live per raven (`AgentHome.trust` at `<home>/provenance`, `AgentDirectory` `userTrust`), not at one path, and leaving them out would make every restored note untrusted after a phone move. `file:raven/outbox.json` goes in `exclude` (both cloud and transfer): an alert pending on the old phone is stale on any new one.
+5. **Receipts come from the bytes sent.** `ModelProvider` gets an abstract-by-contract `formatWirePayload(request)` that each provider implements and uses for the body it transmits; there is no default that re-serializes as OpenRouter.
+6. **Founder questions, decided (the founder may override):** no screen lock means locked vault items and biometric approvals are refused with a link to Android's security settings (a dev device can set a PIN; a tap-to-approve fallback would make the lock meaningless); the filter and Q-LLM wait for R8; no clipboard tool in R7.
+7. **Credential prompt on API 26–29:** before adding `CrowCredentialAuthActivity`, check whether `crow-ui`'s activity-result support (`activityResult`, `ActivityContracts`) can host `createConfirmDeviceCredentialIntent`; add the internal activity only if it can't.
+
 ## 1. Ownership, layering, and threading
 
 **Decision: zero new modules; every safety primitive stays pure JVM in `crow-agent`, Android OS/Keystore/Biometric bindings live in `crow-system`, `crow-store`, and `crow-agent-android`, unstyled approval UI lives in `crow-agent-ui`, Lens styling in `crow-lens-agent`, and screens/policy wiring in `apps/raven`.**
@@ -25,14 +37,14 @@ Status: design proposal, 2026-12-07. Covers [RAVEN.md](RAVEN.md) slice R7 ("Safe
 Builds on `AgentScope` (`crow-agent/src/main/kotlin/crow/agent/AgentSafety.kt`), `AgentRunner.processPendingToolCalls` (`crow-agent/src/main/kotlin/crow/agent/AgentRunner.kt`), `Permissions` (`crow-system/src/main/kotlin/crow/system/Permissions.kt`), and `AndroidAppHost.requestPermission` (`crow-ui/src/main/kotlin/crow/ui/node/CrowActivity.kt`).
 
 - **Capability taxonomy (`crow-agent`):** A closed `Capability` enum keeps `crow-agent` free of Android permission strings while covering R7's real tools and reserving stable slots for R8/R9:
-  - **Active in R7 (have registered tools or OS settings):** `WorkspaceRead` (`read`, `glob`, `grep`), `WorkspaceWrite` (`write`, `edit`), `WorkspaceShell` (`sh` — still `AlwaysAsk`), `Timers` (`set_timer`, `list_timers`, `cancel_timer`), `ExactAlarms` (`set_timer(exact = true)`), `ImageGeneration` (`generate_image`), `Notifications` (proactive alerts), `Vault` (item-scoped; requires both this capability and the item's `allowedAgents`).
+  - **Active in R7 (have registered tools or OS settings):** `WorkspaceRead` (`read`, `glob`, `grep`), `WorkspaceWrite` (`write`, `edit`), `WorkspaceShell` (`sh` — still `AlwaysAsk`), `Timers` (`set_timer`, `list_timers`, `cancel_timer`; an exact timer falls back to inexact without the special access), `ImageGeneration` (`generate_image`), `Vault` (item-scoped; requires both this capability and the item's `allowedAgents`).
   - **Reserved for R8/R9 (hidden in R7 UI until a tool registers for them):** `NotificationListener`, `ScreenContext`, `Intents`, `Browser`, `Location`, `Contacts`, `Calendar`, `Camera`, `Photos`.
-  - Every `AgentTool<A>` declares `public val requiredCapabilities: Set<Capability>` (default empty for pure utility tools; `WorkspaceTools` declares `WorkspaceRead`/`WorkspaceWrite`/`WorkspaceShell`, `TimerTools` declares `Timers`, `SetTimerTool` dynamically adds `ExactAlarms` when `args.exact == true` via `callCapabilities(args)`, `ImageTool` declares `ImageGeneration`).
+  - Every `AgentTool<A>` declares `public val requiredCapabilities: Set<Capability>` (default empty for pure utility tools; `WorkspaceTools` declares `WorkspaceRead`/`WorkspaceWrite`/`WorkspaceShell`, `TimerTools` declares `Timers`, `callCapabilities(args)` lets a later tool depend on its arguments, `ImageTool` declares `ImageGeneration`).
 - **Phone pool (`PhonePoolState` in `crow-agent`, `AndroidPhonePool` in `crow-agent-android`):**
   - Android grants each OS permission **once, to the app** (`build.crow.raven`). `AndroidPhonePool` derives a reactive `Read<PhonePoolState>` live from `ProcessHost.permissions.status(...)`, `ProcessHost.permissions.special(...)`, and pluggable R8/R9 special-access sources. OS state is never duplicated to disk.
   - Capabilities with no OS gate (`WorkspaceRead`, `WorkspaceWrite`, `WorkspaceShell`, `Timers`, `ImageGeneration`, `Vault`) are in the phone pool by default (and may still be gated by missing API keys as `RavenReplies.makeImage` already checks).
-  - Capabilities backed by Android (`Notifications` → `SpecialAccess.Notifications` / `POST_NOTIFICATIONS`; `ExactAlarms` → `SpecialAccess.ExactAlarms`; R8 runtime permissions → `PermissionStatus.Granted`) are in the phone pool iff Android currently grants them.
-  - `apps/raven/crow.jsonc` adds **no** speculative R8 dangerous permissions in R7; `Notifications` (runtime on API 33+) and `ExactAlarms` (special access on API 31+) exercise both OS-backed pool paths on device, and Robolectric tests exercise arbitrary runtime permissions including `PermanentlyDenied` → `Permissions.openAppSettings()`.
+  - Capabilities backed by Android (R8's runtime permissions → `PermissionStatus.Granted`) are in the phone pool iff Android currently grants them. R7 has none (review decision 1).
+  - `apps/raven/crow.jsonc` adds **no** speculative R8 dangerous permissions in R7; the pool check is tested with a fake capability until R8 brings a real one.
 - **Per-raven scopes (`ScopeStore` / `FileScopeStore` at `files/raven/scopes.json`, atomic temp+fsync+move):**
   - Each `(agentId, capability)` has one durable state:
     - `Allowed` (`GrantDuration.Always`): raven may borrow this capability whenever it is in the phone pool (subject to taint and `AlwaysAsk`).
@@ -196,7 +208,7 @@ Builds on `SecretVault`, `VaultPlaceholders` (`crow-agent/src/main/kotlin/crow/a
           public data object LocalClipboard : VaultTarget                   // R7 local user handoff
       }
       ```
-    - **R7 consumer tool (`vault_copy_to_clipboard`):** Copies a single authorized vault field to the Android clipboard on the person's behalf (`AlwaysAskCategory.Credentials`, `requiresBiometrics = true`, `VaultConsumerMode.BoundaryBound`), sets `ClipDescription.EXTRA_IS_SENSITIVE = true` on API 33+, schedules a 60-second automatic clipboard clear, and returns fixed trusted text (`"Copied {{vault:<id>.<field>}} to clipboard (clears in 60s)."` — never the value). See §11 Question 4 on whether to enable this tool in R7 or keep R7 UI-reveal-only until R8/R9.
+    - **No model-facing consumer in R7** (review decision 3): the person reveals or copies a field in the Vault screen, behind biometrics.
     - **R7 metadata tool (`vault_list`):** `ToolRisk.ReadOnly`, `VaultConsumerMode.Forbidden`; lists only handles/labels/bindings permitted for this raven (never values).
     - **R9 `crow-browser` contract (ready in R7, tested with `FakeBoundFillTool`):** `browser_fill` / `browser_type` will declare `VaultConsumerMode.BoundaryBound`, pass `VaultTarget.WebDomain(webViewCurrentHost)` read from the browser engine itself (never from the model's arguments), and call `context.resolveVault(placeholder, target)` immediately before dispatching text into the DOM input.
 - **Preventing tainted runs from laundering vault use:**
@@ -260,13 +272,13 @@ Rule: **every core addition lands in the first slice that uses it.** Each slice 
 
 | Slice | Modules | Scope & dependencies | Verification / tests |
 |---|---|---|---|
-| **R7a1** Capabilities, Phone Pool & live scopes (core + host) | `crow-agent` (core), `crow-system` (core), `crow-agent-android` | `Capability`, `GrantDuration`, `ScopeMode`, `CapabilityGrantState`, `ScopeStore`/`FileScopeStore`, `AgentEvent.CapabilityGranted`, `AgentTool.requiredCapabilities`/`callCapabilities`, live `scopeProvider` + `phonePoolSnapshot` in `AgentRunner`/`AgentHost`, taint × capability precedence, `Permissions.openAppSettings()` (`FakePermissions`), `AndroidPhonePool`, `AgentHost.readActivity`. Depends on: R6. | JVM unit + **property test** over random `(pool, scope, grantDuration, taint, revoke-mid-run, kill-resume)` sequences verifying precedence and zero escalation when tainted; Robolectric `AndroidPhonePoolTest` & `PermissionsOpenAppSettingsTest` (`PermanentlyDenied` → App Info); `checkCorePurity`, `checkCoreIndependence`, `checkApi`/`updateApi`. |
-| **R7a2** Scope confirmation, "Who can do what" & Activity log UI | `crow-agent-ui`, `crow-lens-agent`, `apps/raven` | `ApprovalCardBase`/`ApprovalCard` grant-duration (`Once`/`For this task`/`Always`) and missing-pool OS-grant CTA; Simple/Strict setting; one-card scope confirmation on raven creation; `PermissionsMatrixScreen` ("Who can do what", phone-pool bar, live revocable switches) and `ActivityLogScreen` (one tap away); raven-delete scope cleanup. Depends on: R7a1. | `crow-ui-test` headless tests (Simple vs Strict creation card, matrix toggle revocation, hidden `Always` on tainted card, TalkBack semantics, zero signal leaks); emulator check (mid-task `ExactAlarms` / `Notifications` pool ask, live revoke mid-run, activity log navigation). |
-| **R7b** Provenance sources, sensitive-input filter & prompt-injection suite | `crow-agent` (core), `apps/raven` | `source` on `AgentEvent`/`ToolExecutionResult` + `taintSources` on `PendingApproval`/`ApprovalRequested`; `SensitiveContentFilter` (2FA/OTP, bank alerts, Luhn cards, raw credentials) with `HiddenItem` recorded before WAL/model; Settings toggle; updated `RavenReplies.approvalFor` showing exact taint source. Depends on: R7a1. | JVM unit + **fuzz test** (20,000 random/adversarial strings for `SensitiveContentFilter` — no catastrophic regex backtracking, Luhn check accuracy, zero false-negative leaks); **Prompt-injection test suite (`PromptInjectionSuiteTest`)**: adversarial payloads embedded in simulated notifications (`ExternalEvent`), web snippets, untrusted workspace files, and tainted timers attempting to call `write`, `edit`, `sh`, `set_timer`, `generate_image`, widen scopes to `Always`, or exfiltrate OTP codes — proving zero unapproved actions execute. |
+| **R7a1** Capabilities, Phone Pool & live scopes (core + host) | `crow-agent` (core), `crow-system` (core), `crow-agent-android` | `Capability`, `GrantDuration`, `ScopeMode`, `CapabilityGrantState`, `ScopeStore`/`FileScopeStore`, `AgentEvent.CapabilityGranted`, `AgentTool.requiredCapabilities`/`callCapabilities`, live `scopeProvider` + `phonePoolSnapshot` in `AgentRunner`/`AgentHost`, taint × capability precedence, `AgentHost.readActivity`. No OS-backed capability yet (review decision 1). Depends on: R6. | JVM unit + **property test** over random `(pool, scope, grantDuration, taint, revoke-mid-run, kill-resume)` sequences verifying precedence and zero escalation when tainted (the pool path with a fake capability); `checkCorePurity`, `checkCoreIndependence`, `checkApi`/`updateApi`. |
+| **R7a2** Scope confirmation, "Who can do what" & Activity log UI | `crow-agent-ui`, `crow-lens-agent`, `apps/raven` | `ApprovalCardBase`/`ApprovalCard` grant-duration (`Once`/`For this task`/`Always`); Simple/Strict setting; one-card scope confirmation on raven creation; `PermissionsMatrixScreen` ("Who can do what", phone-pool bar, live revocable switches) and `ActivityLogScreen` (one tap away); raven-delete scope cleanup. Depends on: R7a1. | `crow-ui-test` headless tests (Simple vs Strict creation card, matrix toggle revocation, hidden `Always` on tainted card, TalkBack semantics, zero signal leaks); emulator check (an `Ask` scope approved `For this task`, live revoke mid-run, activity log navigation). |
+| **R7b** Provenance sources & prompt-injection suite | `crow-agent` (core), `apps/raven` | `source` on `AgentEvent`/`ToolExecutionResult` + `taintSources` on `PendingApproval`/`ApprovalRequested`; updated `RavenReplies.approvalFor` showing exact taint source. The sensitive-input filter waits for R8 (review decision 2). Depends on: R7a1. | JVM unit; **Prompt-injection test suite (`PromptInjectionSuiteTest`)**: adversarial payloads embedded in simulated notifications (`ExternalEvent`), web snippets, untrusted workspace files, and tainted timers attempting to call `write`, `edit`, `sh`, `set_timer`, `generate_image`, or widen scopes to `Always` — proving zero unapproved actions execute. |
 | **R7c** Biometrics (`crow-system`) & Always-Ask biometric approvals | `crow-system` (core), `crow-agent` (core), `crow-agent-android`, `crow-agent-ui`, `crow-lens-agent`, `apps/raven` | `ProcessHost.biometrics` (`Biometrics`, `AndroidBiometrics`, `CrowCredentialAuthActivity`, `FakeBiometrics`, `USE_BIOMETRIC` in `crow-system` manifest); `AlwaysAskCategory`, `ToolCallSafety`, `AgentTool.requiresBiometrics`, `ApprovalGrantToken` + `ApprovalProofVerifier`, `BiometricApprovalGate`; biometric approval card + no-screen-lock refusal state; `AgentNotifier` biometric label. Depends on: R7a2. | Robolectric tests across **API 26, 28, 29, 30, 35** (`@Config(sdk = [...])`) covering Strong biometrics, Weak-only → `DEVICE_CREDENTIAL`, API 26–27 `createConfirmDeviceCredentialIntent`, and `NoDeviceLock` hard block; JVM crash test proving a killed process after biometric approval cannot bypass re-confirmation; emulator check with enrolled fingerprint (`adb -s <serial> emu finger touch 1`) and lockless profile. |
-| **R7d** Encrypted Vault storage & boundary substitution (core) | `crow-store` (core), `crow-agent` (core), `crow-agent-android` | `BiometricSecretStore` (`standard.bin` + `locked.bin`, `crow.vault.standard.v1` / `.biometric.v1` / `.credential.v1`, `KeyPermanentlyInvalidatedException` recovery, `InMemoryBiometricSecretStore`); `VaultItem`/`VaultItemKind`/`VaultBinding`/`VaultItemPolicy`/`VaultStore`/`VaultBoundaryResolver`/`VaultConsumerMode`/`EphemeralVaultLease`/`VaultAuditEntry`; `AndroidVaultStore` in `noBackupFilesDir/crow-vault/`; `Forbidden` enforcement on all R5/R6 tools; call-scoped `knownSecretValues()` scrubbing & zeroing. Depends on: R7c. | JVM **property/fuzz tests** for domain/subdomain binding (`evil-amazon.com`, `amazon.com@evil.com`, IDNA/punycode, IP literals, ports), placeholder parsing, tainted-run vault escalation, and zero plaintext in `events.wal`/`audit.wal`/`AgentArchive`; Robolectric tests for `BiometricSecretStore` key-tier isolation, invalidation recovery, and `FakeBoundFillTool` R9 contract; `checkCorePurity`, `checkApi`. |
-| **R7e** Vault UI, local consumer & backup exclusions | `crow-agent-android`, `apps/raven` | `VaultScreen` & `VaultItemEditorScreen` (logins, cards, identities, addresses, secure notes; `SecureWindow()`, biometric reveal with 30 s + background auto-hide, per-item raven & domain/app policy, audit tab); `"Vault items"` section in "Who can do what"; `vault_list` and `vault_copy_to_clipboard` (API 33+ `EXTRA_IS_SENSITIVE` + 60 s clear, pending §11 Q4); `apps/raven/crow.jsonc` `android.backup.exclude` rules (`checkBuildParity`). Depends on: R7d. | `crow-ui-test` headless tests (CRUD, `SecureWindow` flag active, masked hint only when locked, policy revocation reflected in matrix); `gradle checkBuildParity` verifying generated `dataExtractionRules` + `fullBackupContent`; emulator check (create card with fingerprint, background app auto-hides, inspect backup rules XML in APK). |
-| **R7f** Privacy receipts (wire parity, hidden markers & UI) | `crow-agent` (core), `crow-agent-android`, `apps/raven` | Pre-`ModelRequest` message scrubbing, `ModelProvider.formatWirePayload`, `PrivacyReceipt` (`turnIndex`, `hiddenItems`, `payloadBytes`), removal of synthetic `"tool"` receipt, fal.ai `generate_image` receipt, `AgentHost.readReceipts(agentId, runId)`, `PrivacyReceiptSheet` (`Messages` vs `Raw JSON` toggle, hidden/vault badges, footer button in `MessageRow.kt`). Depends on: R7b. | JVM wire-parity test asserting `PrivacyReceipt.requestPayloadRedacted == actualHttpBodySent` byte-for-byte with both newly added secrets and filtered 2FA codes; `crow-ui-test` headless test opening `PrivacyReceiptSheet` from reply footer and Activity log; emulator visual check in light and dark themes. |
+| **R7d** Encrypted vault storage (core) | `crow-store` (core), `crow-agent` (core), `crow-agent-android` | `BiometricSecretStore` (`standard.bin` + `locked.bin`, `crow.vault.standard.v1` / `.biometric.v1` / `.credential.v1`, `KeyPermanentlyInvalidatedException` recovery, `InMemoryBiometricSecretStore`); `VaultItem`/`VaultItemKind`/`VaultBinding`/`VaultItemPolicy`/`VaultStore`/`VaultConsumerMode.Forbidden`/`VaultAuditEntry`; `AndroidVaultStore` in `noBackupFilesDir/crow-vault/`; `Forbidden` enforcement on every tool (the resolver, leases and `VaultTarget` wait for R9, review decision 3). Depends on: R7c. | JVM **property/fuzz tests** for domain binding normalization (`evil-amazon.com`, `amazon.com@evil.com`, IDNA/punycode, IP literals, ports; stored now, enforced in R9), placeholder refusal in every tool, and zero plaintext in `events.wal`/`audit.wal`/`AgentArchive`; Robolectric tests for `BiometricSecretStore` key-tier isolation and invalidation recovery; `checkCorePurity`, `checkApi`. |
+| **R7e** Vault UI & backup exclusions | `crow-agent-android`, `apps/raven` | `VaultScreen` & `VaultItemEditorScreen` (logins, cards, identities, addresses, secure notes; `SecureWindow()`, biometric reveal with 30 s + background auto-hide, per-item raven & domain/app policy, audit tab); copy a revealed field (API 33+ `EXTRA_IS_SENSITIVE`, cleared after 60 s); `apps/raven/crow.jsonc` `android.backup.exclude` for `file:raven/outbox.json` (review decision 4) (`checkBuildParity`). Depends on: R7d. | `crow-ui-test` headless tests (CRUD, `SecureWindow` flag active, masked hint only when locked, policy revocation reflected in matrix); `gradle checkBuildParity` verifying generated `dataExtractionRules` + `fullBackupContent`; emulator check (create card with fingerprint, background app auto-hides, inspect backup rules XML in APK). |
+| **R7f** Privacy receipts (wire parity, hidden markers & UI) | `crow-agent` (core), `crow-agent-android`, `apps/raven` | Pre-`ModelRequest` message scrubbing, `ModelProvider.formatWirePayload` (each provider's own, review decision 5), `PrivacyReceipt` (`turnIndex`, `payloadBytes`; `hiddenItems` arrives with R8's filter), removal of synthetic `"tool"` receipt, fal.ai `generate_image` receipt, `AgentHost.readReceipts(agentId, runId)`, `PrivacyReceiptSheet` (`Messages` vs `Raw JSON` toggle, hidden/vault badges, footer button in `MessageRow.kt`). Depends on: R7b. | JVM wire-parity test asserting `PrivacyReceipt.requestPayloadRedacted == actualHttpBodySent` byte-for-byte, including a secret added to the vault after the message that contains it; `crow-ui-test` headless test opening `PrivacyReceiptSheet` from reply footer and Activity log; emulator visual check in light and dark themes. |
 
 ## 9. Core gaps (by slice)
 
@@ -274,13 +286,10 @@ No workarounds in `crow-agent-android` or `apps/raven`; every core API lands in 
 
 - **R7a1 (`crow-agent` & `crow-system`):**
   ```kotlin
-  // crow-system (crow.system.Permissions + FakePermissions):
-  public fun Permissions.openAppSettings(): Boolean // Settings.ACTION_APPLICATION_DETAILS_SETTINGS
-
-  // crow-agent (crow.agent):
+  // crow-agent (crow.agent). Permissions.openAppSettings() waits for R8 (review decision 1).
   public enum class Capability {
-      WorkspaceRead, WorkspaceWrite, WorkspaceShell, Timers, ExactAlarms,
-      ImageGeneration, Notifications, Vault,
+      WorkspaceRead, WorkspaceWrite, WorkspaceShell, Timers,
+      ImageGeneration, Vault,
       NotificationListener, ScreenContext, Intents, Browser,
       Location, Contacts, Calendar, Camera, Photos,
   }
@@ -322,21 +331,11 @@ No workarounds in `crow-agent-android` or `apps/raven`; every core API lands in 
   ```
 - **R7b (`crow-agent`):**
   ```kotlin
-  public enum class SensitiveFilterMode { Off, ExternalOnly, AllInputs }
-  public enum class HiddenItemKind { OtpCode, BankAlert, CardNumber, RawCredential }
-  public data class HiddenItem(val kind: HiddenItemKind, val count: Int)
-  public data class SensitiveFilterResult(val text: String, val hidden: List<HiddenItem>)
-  public interface SensitiveContentFilter {
-      public fun filter(text: String, source: String?, provenance: Provenance): SensitiveFilterResult
-  }
-  public class DefaultSensitiveContentFilter(
-      private val mode: () -> SensitiveFilterMode = { SensitiveFilterMode.ExternalOnly },
-      private val blockedSenders: () -> Set<String> = { emptySet() },
-  ) : SensitiveContentFilter
   // AgentEvent.UserMessage, SystemNote, ToolResult & ToolExecutionResult gain:
-  //   val source: String? = null, val hiddenItems: List<HiddenItem> = emptyList()
+  //   val source: String? = null
   // PendingApproval & AgentEvent.ApprovalRequested gain:
   //   val taintSources: List<String> = emptyList()
+  // SensitiveContentFilter, HiddenItem and SensitiveFilterMode wait for R8 (review decision 2).
   ```
 - **R7c (`crow-system`, `crow-agent`, `crow-agent-ui`):**
   ```kotlin
@@ -410,12 +409,9 @@ No workarounds in `crow-agent-android` or `apps/raven`; every core API lands in 
 
   // crow-agent (crow.agent):
   public enum class VaultItemKind { Login, Card, Identity, Address, SecureNote }
-  public enum class VaultConsumerMode { Forbidden, BoundaryBound }
-  public sealed interface VaultTarget {
-      public data class WebDomain(val host: String) : VaultTarget
-      public data class AndroidApp(val packageName: String) : VaultTarget
-      public data object LocalClipboard : VaultTarget
-  }
+  public enum class VaultConsumerMode { Forbidden } // BoundaryBound arrives with R9
+  // VaultTarget, VaultBoundaryResolver, EphemeralVaultLease and ToolCallContext.resolveVault
+  // wait for R9's crow-browser (review decision 3).
   public data class VaultBinding(
       val allowedDomains: Set<String> = emptySet(),
       val allowedApps: Set<String> = emptySet(),
@@ -452,16 +448,6 @@ No workarounds in `crow-agent-android` or `apps/raven`; every core API lands in 
       val target: String?,
       val outcome: VaultAuditOutcome,
   )
-  public interface VaultBoundaryResolver {
-      public fun resolveForCall(
-          agentId: String,
-          runId: String,
-          callId: String,
-          placeholder: String,
-          target: VaultTarget,
-          tainted: Boolean,
-      ): CharArray? // caller zeroes immediately in finally
-  }
   public interface VaultStore {
       public fun listDescriptors(agentId: String? = null): List<VaultItemDescriptor>
       public fun descriptor(id: String): VaultItemDescriptor?
@@ -471,18 +457,13 @@ No workarounds in `crow-agent-android` or `apps/raven`; every core API lands in 
       public fun auditEntries(limit: Int = 200): List<VaultAuditEntry>
   }
   // AgentTool<A> gains: public val vaultConsumer: VaultConsumerMode get() = VaultConsumerMode.Forbidden
-  // ToolCallContext gains:
-  //   val agentId: String = "",
-  //   val vaultBoundary: VaultBoundaryResolver = EmptyVaultBoundaryResolver,
-  //   public fun resolveVault(placeholder: String, target: VaultTarget): CharArray?
   ```
 - **R7f (`crow-agent`):**
   ```kotlin
-  // ModelProvider:
-  public fun ModelProvider.formatWirePayload(request: ModelRequest): String // default OpenRouterProvider.buildRequestJson
+  // ModelProvider member each provider implements and transmits (review decision 5):
+  public fun formatWirePayload(request: ModelRequest): String
   // PrivacyReceipt gains backward-compatible fields:
   //   val turnIndex: Int = 0,
-  //   val hiddenItems: List<HiddenItem> = emptyList(),
   //   val payloadBytes: Int = requestPayloadRedacted.toByteArray(Charsets.UTF_8).size,
   ```
 
@@ -490,14 +471,12 @@ No workarounds in `crow-agent-android` or `apps/raven`; every core API lands in 
 
 - Notification listener, assistant role, screen context, intent tools, Android runtime-permission tools (location, contacts, calendar), and raven-to-raven inbox messaging (**R8**).
 - `crow-browser` WebView automation, form cards, and password-manager autofill (**R9**; R7 ships the `VaultConsumerMode.BoundaryBound` + `VaultTarget.WebDomain` contract it will call).
-- Quarantined reader / Q-LLM (**R8**, unless requested in §11 Q3).
+- Quarantined reader / Q-LLM, the sensitive-input filter, the phone-pool grant button and `Permissions.openAppSettings()` (**R8**).
+- The vault boundary resolver, leases, `VaultTarget`, `vault_list` and the prompt's vault handles (**R9**, with `crow-browser`).
 - Image/screenshot OCR redaction for 2FA codes (**R8/R9**).
 - Generative native UI (`crow-genui`, **R10**); manual export/import UI (**R11**); encrypted Google Drive backup (**post-v1**); `SKILL.md` frontmatter capability enforcement (**post-v1**); Shizuku / device-owner Tier 3 (**post-v1**).
 - Per-raven cost/budget caps (`RAVEN.md` §3) and soul/rules diff proposals (`RAVEN-R5C.md` §10 item 8).
 
 ## 11. Questions for the founder
 
-1. **Devices with no screen lock (`!KeyguardManager.isDeviceSecure`):** This plan hard-blocks biometric-required approvals and locked vault items until a PIN/pattern/password is set in Android Settings (never downgrading to tap-to-approve). Confirm hard block, or should a Settings opt-out exist for lockless dev/test devices? (Automated tests already use `FakeBiometrics`.)
-2. **Sensitive-input filter default (`RAVEN.md` §5):** Default to **`ExternalOnly` (ON for external/untrusted inputs, OFF for direct user messages)**, or **`Off`** until the person turns it on in Settings?
-3. **Quarantined reader (Q-LLM, `RAVEN-R5C.md` §3.2):** Defer to **R8** (when the notification listener provides the first real caller) or land a minimal pure-JVM `QuarantinedReader` primitive at the end of R7?
-4. **R7 local vault consumer (`vault_copy_to_clipboard`):** Ship `vault_copy_to_clipboard` (biometric-gated copy with API 33+ `EXTRA_IS_SENSITIVE` and 60 s auto-clear) so ravens can hand off vault fields before R9's browser exists, or keep R7 vault consumption **UI-reveal-only** (testing `VaultConsumerMode.BoundaryBound` via `FakeBoundFillTool` until R8/R9)?
+All four questions Gemini raised are decided in the review decisions above (6); the founder may override any of them. None is left open.
