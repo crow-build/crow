@@ -125,7 +125,7 @@ public interface NotificationListener {
     /**
      * Registers [listener] to be called whenever a non-secret notification is posted or updated.
      *
-     * Callbacks run on Android's main binder thread; keep them fast and hand off disk or network
+     * Callbacks run on the main thread; keep them fast and hand off disk or network
      * work to a background dispatcher. Returns an idempotent unsubscribe function.
      */
     public fun onPosted(listener: (PostedNotification) -> Unit): () -> Unit

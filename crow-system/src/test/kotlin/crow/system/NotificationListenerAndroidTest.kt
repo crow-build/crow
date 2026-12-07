@@ -115,6 +115,16 @@ class NotificationListenerAndroidTest {
             ctrl.restart().resume()
             assertFalse(special.peek())
 
+            // Another listener class in our own package is not ours either.
+            ctrl.pause().stop()
+            Settings.Secure.putString(
+                app.contentResolver,
+                NotificationListenerAllowedSource.ENABLED_NOTIFICATION_LISTENERS,
+                "${app.packageName}/${app.packageName}.SomeOtherListener",
+            )
+            ctrl.restart().resume()
+            assertFalse(special.peek())
+
             // Adding our component in colon-separated list grants access on foreground return.
             ctrl.pause().stop()
             Settings.Secure.putString(
@@ -249,6 +259,34 @@ class NotificationListenerAndroidTest {
             assertEquals("Already waiting", active.single().text)
         } finally {
             service.onListenerDisconnected()
+        }
+    }
+
+    @Test
+    fun rebindReplacesStaleEntriesAndALateDisconnectFromTheOldInstanceIsIgnored() {
+        val app = RuntimeEnvironment.getApplication() as CrowApplication
+        val listener = app.processHost.notificationListener
+        val first = buildSbn(packageName = "com.chat.app", id = 1, title = "Old", text = "Gone now")
+        val second = buildSbn(packageName = "com.chat.app", id = 2, title = "New", text = "Still here")
+        val oldService =
+            Robolectric.buildService(CrowNotificationListenerService::class.java).create().get()
+        val newService =
+            Robolectric.buildService(CrowNotificationListenerService::class.java).create().get()
+        oldService.activeNotificationsProvider = { arrayOf(first) }
+        newService.activeNotificationsProvider = { arrayOf(second) }
+        try {
+            oldService.onListenerConnected()
+            assertEquals(listOf(first.key), listener.active().map { it.key })
+
+            // Android rebinds: the new instance seeds from the shade, dropping what was dismissed.
+            newService.onListenerConnected()
+            assertEquals(listOf(second.key), listener.active().map { it.key })
+
+            // The old instance's disconnect arrives late and must not wipe the live connection.
+            oldService.onListenerDisconnected()
+            assertEquals(listOf(second.key), listener.active().map { it.key })
+        } finally {
+            newService.onListenerDisconnected()
         }
     }
 

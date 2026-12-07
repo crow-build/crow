@@ -99,7 +99,7 @@ public class CrowNotificationListenerService : NotificationListenerService() {
  * Android implementation of [NotificationListener] bridging [CrowNotificationListenerService]
  * callbacks into [ProcessHost].
  *
- * Extracts minimal primitive fields on the binder callback thread (never retaining
+ * Extracts minimal primitive fields on the main thread (never retaining
  * `StatusBarNotification`, `Bundle`, or `Bitmap` instances), unconditionally skips
  * `Notification.VISIBILITY_SECRET` notifications (Decision 5), caps app labels at 50 characters
  * (Decision 6), and dispatches replies via `RemoteInput.addResultsToIntent` + `PendingIntent.send`.
