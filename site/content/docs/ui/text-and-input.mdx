@@ -46,6 +46,8 @@ fun ArticleSummary(title: String, excerpt: String) {
 
 Use [`buildAnnotatedText`](/api/crow-ui/crow.ui/build-annotated-text.html) to mix inline [`SpanStyle`](/api/crow-ui/crow.ui/index.html) runs (bold, italic, monospace, color, background highlight, underline, strikethrough) and semantic annotations inside a single [`Text`](/api/crow-ui/crow.ui/-text.html).
 
+For text that is monospace throughout (code, logs, a terminal), set `TextStyle(monospace = true)` instead of one span over the whole text. The style sets the typeface once; a span sets it again for every styled run on every measure and draw, which shows up as dropped frames on long highlighted code.
+
 When you pass `onLinkClick`, tapping any annotated span resolves the character offset from the laid-out `StaticLayout` and calls `onLinkClick(tag, value)`. Crow also exposes every annotated span as a custom TalkBack action labeled with its span text so assistive technologies can activate links without pointer coordinates.
 
 ```kotlin title="TermsNotice.kt"
