@@ -141,7 +141,10 @@ public class RavenReplies(
     /** Ravens whose context was cleared by [startFresh] since the person's last user message. */
     private val clearedAfterLastUser = HashSet<String>()
 
-    /** Run ID currently logging durable events per raven (for events without a runId field). */
+    /**
+     * The run each raven is logging, for events without a runId field. Set by a logged `RunStarted`
+     * only: a resumed run never takes a timer pill, since what led it was logged before the kill.
+     */
     private val activeLoggedRunId = HashMap<String, String>()
 
     private var attachedConversationId: String? = null
@@ -421,7 +424,6 @@ public class RavenReplies(
         val conversationId = Ravens.conversationId(ravenId)
         val bubble = obtainBubbleForRun(ravenId, conversationId, event.runId)
         bubble.runId = event.runId
-        bubble.firstInboxSeen = event.resumed
         bubble.message.runId.value = event.runId
         runningSignal(ravenId).value = true
 

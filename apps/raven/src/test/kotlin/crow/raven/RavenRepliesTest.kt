@@ -1102,4 +1102,35 @@ class RavenRepliesTest {
             "only a run whose first inbox event is TimerFired should get the timer pill",
         )
     }
+
+    @Test
+    fun aTimerThatJoinsThePersonsMessageInOneRunDoesNotTagTheReply() {
+        val s = setup(handler = { _, _ -> ModelResponse(text = "Both, then.") })
+        val host = checkNotNull(s.chat.ravenReplies).host
+        // Both wait in the inbox, the person's message first, so one run takes them together.
+        host.enqueue(
+            agentId = s.id,
+            event =
+                crow.agent.InboxEvent.UserMessage(
+                    id = "u_1",
+                    text = "What's on today?",
+                    createdAtMillis = 60_000L,
+                ),
+            wake = false,
+        )
+        host.enqueue(
+            agentId = s.id,
+            event =
+                crow.agent.InboxEvent.TimerFired(
+                    timerId = "tmr_3",
+                    label = "Morning brief",
+                    payload = "Summarize the day",
+                    createdAtMillis = 60_001L,
+                ),
+        )
+        s.settle()
+        val reply = s.reply()
+        assertEquals("Both, then.", reply.text.peek())
+        assertNull(reply.timerLabel.peek(), "the person's message led this run, not the timer")
+    }
 }
