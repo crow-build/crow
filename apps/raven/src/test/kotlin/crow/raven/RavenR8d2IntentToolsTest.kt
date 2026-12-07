@@ -87,7 +87,7 @@ class RavenR8d2IntentToolsTest {
 
         approval("set_alarm", """{"hour":7,"minute":5,"label":"Gym","days":["MONDAY","FRIDAY"]}""").run {
             assertEquals("Set an alarm for 07:05?", title)
-            assertEquals("“Gym” · Mon Fri · Opens the clock app to confirm.", summary)
+            assertEquals("“Gym” · Mon Fri · The clock app adds it and shows it.", summary)
         }
         assertEquals("Start a 1 h 30 s countdown?", approval("set_countdown", """{"seconds":3630}""").title)
         approval("dial_number", """{"number":"+1 555 0100"}""").run {

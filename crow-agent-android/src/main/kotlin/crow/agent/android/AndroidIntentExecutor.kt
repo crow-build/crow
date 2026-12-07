@@ -20,9 +20,9 @@ import kotlinx.coroutines.withContext
 /**
  * Opens [IntentRequest]s as Android intents for `crow.agent.IntentTools` (`RAVEN-R8.md` §5).
  *
- * Each request becomes one fixed intent (the clock's new-alarm screen, the calendar editor, a
- * `mailto:` draft, the share sheet, the dialer, a `geo:` link, a launcher activity, or one settings
- * page), started only while the app is on screen: Android blocks background activity starts, and
+ * Each request becomes one fixed intent (an alarm or countdown in the clock app, the calendar
+ * editor, a `mailto:` draft, the share sheet, the dialer, a `geo:` link, a launcher activity, or
+ * one settings page), started only while the app is on screen: Android blocks background activity starts, and
  * `IntentTools` asks the person first in that case. A missing app comes back as
  * [IntentLaunch.NoApp], never as an exception.
  *

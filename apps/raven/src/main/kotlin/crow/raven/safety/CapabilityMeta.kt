@@ -220,9 +220,9 @@ internal object ActivityFormatter {
     private val INTENT_WORDS: Map<String, IntentWords> =
         mapOf(
             "set_alarm" to
-                IntentWords("Setting an alarm", "Opened the clock to set an alarm", "Couldn't open the clock", "set an alarm"),
+                IntentWords("Setting an alarm", "Set an alarm in the clock app", "Couldn't set the alarm", "set an alarm"),
             "set_countdown" to
-                IntentWords("Starting a countdown", "Opened the clock for a countdown", "Couldn't open the clock", "start a countdown"),
+                IntentWords("Starting a countdown", "Started a countdown in the clock app", "Couldn't start the countdown", "start a countdown"),
             "insert_calendar_event" to
                 IntentWords("Drafting a calendar event", "Opened a calendar event draft", "Couldn't open the calendar", "draft a calendar event"),
             "compose_email" to

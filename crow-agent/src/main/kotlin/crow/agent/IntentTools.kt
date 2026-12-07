@@ -10,6 +10,7 @@ import java.time.OffsetDateTime
 import java.time.ZoneId
 import java.time.ZoneOffset
 import java.time.format.DateTimeParseException
+import java.util.Locale
 
 /**
  * A system settings screen `open_settings` may open (`RAVEN-R8.md` §5). A closed set, so a model
@@ -55,7 +56,10 @@ public enum class SettingsPage {
  * arguments after validation; an [IntentBackend] turns each into exactly one Android intent.
  */
 public sealed interface IntentRequest {
-    /** Opens the clock app's new-alarm screen prefilled; the person saves it there. */
+    /**
+     * Asks the clock app to add an alarm. Most clock apps (Google Clock among them) add it at once
+     * and show it, so the person sees it and can change or delete it there.
+     */
     public data class SetAlarm(
         val hour: Int,
         val minute: Int,
@@ -64,7 +68,7 @@ public sealed interface IntentRequest {
         val days: List<DayOfWeek>,
     ) : IntentRequest
 
-    /** Opens the clock app's countdown prefilled with [seconds]. */
+    /** Asks the clock app to start a countdown of [seconds]; most start it at once and show it. */
     public data class SetCountdown(val seconds: Int, val label: String?) : IntentRequest
 
     /**
@@ -234,9 +238,9 @@ public class IntentTools(
     private inner class SetAlarmTool : IntentTool<AlarmArgs>() {
         override val name: String = "set_alarm"
         override val description: String =
-            "Opens the phone's clock app with a new alarm filled in (24-hour time, optional label " +
-                "and repeat days); the person confirms it there. For reminders that should wake " +
-                "you (the agent), use set_timer instead."
+            "Asks the phone's clock app to add an alarm (24-hour time, optional label and repeat " +
+                "days). Most clock apps add it right away and show it. For reminders that should " +
+                "wake you (the agent), use set_timer instead."
         override val target: String = "the clock app"
         override val parameters: Schema<AlarmArgs> = Schemas.objectOf {
             field("hour", AlarmArgs::hour, Schemas.int().min(0).max(23))
@@ -265,8 +269,8 @@ public class IntentTools(
         override fun opened(request: IntentRequest, launch: IntentLaunch.Opened): String {
             val r = request as IntentRequest.SetAlarm
             val days = if (r.days.isEmpty()) "" else " repeating ${r.days.joinToString { it.name.lowercase() }}"
-            return "Opened the clock app with an alarm for %02d:%02d$days. The person confirms it there."
-                .format(r.hour, r.minute)
+            return "Asked the clock app to add an alarm for %02d:%02d$days. It shows the alarm, so the person can change or delete it."
+                .format(Locale.ROOT, r.hour, r.minute)
         }
     }
 
@@ -277,8 +281,9 @@ public class IntentTools(
     private inner class SetCountdownTool : IntentTool<CountdownArgs>() {
         override val name: String = "set_countdown"
         override val description: String =
-            "Opens the phone's clock app with a countdown of 'seconds' (1 to 86400) filled in. " +
-                "This is the clock app's kitchen timer, not set_timer (which wakes you later)."
+            "Asks the phone's clock app to start a countdown of 'seconds' (1 to 86400); most clock " +
+                "apps start it right away. This is the clock app's kitchen timer, not set_timer " +
+                "(which wakes you later)."
         override val target: String = "the clock app"
         override val parameters: Schema<CountdownArgs> = Schemas.objectOf {
             field("seconds", CountdownArgs::seconds, Schemas.int().min(1).max(MAX_COUNTDOWN_SECONDS))
@@ -291,7 +296,7 @@ public class IntentTools(
         override fun request(args: CountdownArgs): IntentRequest = IntentRequest.SetCountdown(args.seconds, args.label)
 
         override fun opened(request: IntentRequest, launch: IntentLaunch.Opened): String =
-            "Opened the clock app with a ${formatSeconds((request as IntentRequest.SetCountdown).seconds)} countdown."
+            "Asked the clock app to start a ${formatSeconds((request as IntentRequest.SetCountdown).seconds)} countdown."
     }
 
     // --- insert_calendar_event ----------------------------------------------------------------
@@ -484,7 +489,7 @@ public class IntentTools(
 
         override fun opened(request: IntentRequest, launch: IntentLaunch.Opened): String {
             val r = request as IntentRequest.OpenMaps
-            val where = r.query?.let { "\"$it\"" } ?: "%.5f, %.5f".format(r.latitude, r.longitude)
+            val where = r.query?.let { "\"$it\"" } ?: "%.5f, %.5f".format(Locale.ROOT, r.latitude, r.longitude)
             return "Opened maps at $where."
         }
     }

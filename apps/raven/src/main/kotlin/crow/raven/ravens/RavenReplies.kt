@@ -1616,10 +1616,10 @@ public class RavenReplies(
                         .mapNotNull { (it as? JsonValue.Str)?.value?.lowercase()?.replaceFirstChar(Char::uppercaseChar)?.take(3) }
                     val details = listOfNotNull(args.text("label").ifBlank { null }?.let { "“$it”" }, days.joinToString(" ").ifBlank { null })
                     "Set an alarm for ${clockTime(args)}?" to
-                        (details + "Opens the clock app to confirm.").joinToString(" · ")
+                        (details + "The clock app adds it and shows it.").joinToString(" · ")
                 }
                 "set_countdown" ->
-                    "Start a ${duration(args.number("seconds"))} countdown?" to "Opens the clock app to confirm."
+                    "Start a ${duration(args.number("seconds"))} countdown?" to "The clock app starts it and shows it."
                 "insert_calendar_event" ->
                     "Draft “${clip(args.text("title"), SUMMARY_LIMIT / 2)}”?" to
                         listOf(args.text("start"), args.text("location"))
