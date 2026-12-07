@@ -69,6 +69,8 @@ public data class ActivityManifestEntry(
     public val windowSoftInputMode: String = "adjustResize",
     public val configChanges: String = DEFAULT_CONFIG_CHANGES,
     public val supportsPictureInPicture: Boolean = false,
+    /** Links this activity opens, each as a `VIEW` + `BROWSABLE` intent filter. */
+    public val deepLinks: List<DeepLink> = emptyList(),
 )
 
 /**
@@ -369,6 +371,8 @@ public data class CrowManifestOptions(
     public val media: CrowMediaManifestConfig = CrowMediaManifestConfig(),
     public val system: CrowSystemManifestConfig = CrowSystemManifestConfig(),
     public val contributors: List<CrowManifestContributor> = emptyList(),
+    /** `android.deepLinks` entries the launch activity opens ([CrowDeepLinks]). */
+    public val deepLinks: List<String> = emptyList(),
 )
 
 /** Thrown when `@CrowApp` / `@CrowApplication` scanning or manifest validation fails. */
@@ -765,12 +769,21 @@ public fun buildCrowManifestModel(
     val appName = plan.process?.let { qualifyClassName(targetPackage, it.className) }
     val resolvedLabel =
         options.label?.takeIf { it.isNotEmpty() } ?: plan.app?.label?.takeIf { it.isNotEmpty() }
+    if (options.deepLinks.isNotEmpty() && plan.app == null) {
+        throw CrowAppException(listOf(CrowDeepLinks.NEEDS_CROW_APP))
+    }
+    val deepLinks =
+        options.deepLinks.map { raw ->
+            CrowDeepLinks.parse(raw)
+                ?: throw CrowAppException(listOf("android.deepLinks: ${CrowDeepLinks.ERROR} (got '$raw')"))
+        }
     val activities =
         plan.app?.let { entry ->
             listOf(
                 ActivityManifestEntry(
                     name = qualifyClassName(targetPackage, entry.activityName),
                     label = entry.label,
+                    deepLinks = deepLinks,
                 )
             )
         } ?: emptyList()
@@ -830,7 +843,10 @@ public fun buildSourceManifestOverlayModel(
     backgroundAudio: Boolean,
     system: CrowSystemManifestConfig,
     existingAppAttrs: Set<String>,
+    deepLinks: List<String> = emptyList(),
 ): CrowManifestModel {
+    // Such apps declare their own activities, so there is no generated one to give the links to.
+    if (deepLinks.isNotEmpty()) throw CrowAppException(listOf(CrowDeepLinks.NEEDS_CROW_APP))
     val base =
         CrowManifestModel(
             applicationTheme =
@@ -905,6 +921,23 @@ public fun renderCrowManifest(model: CrowManifestModel): String = buildString {
                 )
                 appendLine(
                     """                <category android:name="android.intent.category.LAUNCHER" />"""
+                )
+                appendLine("""            </intent-filter>""")
+            }
+            for (link in act.deepLinks) {
+                val verify = if (link.autoVerify) """ android:autoVerify="true"""" else ""
+                val path =
+                    link.pathPrefix?.let { """ android:pathPrefix="${escapeXml(it)}"""" } ?: ""
+                appendLine("""            <intent-filter$verify>""")
+                appendLine("""                <action android:name="android.intent.action.VIEW" />""")
+                appendLine(
+                    """                <category android:name="android.intent.category.DEFAULT" />"""
+                )
+                appendLine(
+                    """                <category android:name="android.intent.category.BROWSABLE" />"""
+                )
+                appendLine(
+                    """                <data android:scheme="${escapeXml(link.scheme)}" android:host="${escapeXml(link.host)}"$path />"""
                 )
                 appendLine("""            </intent-filter>""")
             }

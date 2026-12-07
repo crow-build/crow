@@ -2,6 +2,7 @@ package crow.build.manifest
 
 import crow.codegen.app.CrowBackupResources
 import crow.codegen.app.CrowConfigGenerator
+import crow.codegen.app.CrowDeepLinks
 import crow.codegen.app.CrowSystemManifestContributor
 import crow.codegen.app.CrowThemeResources
 import crow.codegen.manifest.AndroidBackupConfig
@@ -407,6 +408,17 @@ public object CrowManifestSchema {
                     "permissions",
                     AndroidConfig::permissions,
                     Schemas.list(Schemas.string().nonBlank()),
+                    required = false,
+                )
+                field(
+                    "deepLinks",
+                    AndroidConfig::deepLinks,
+                    Schemas.list(
+                            Schemas.string().matches(CrowDeepLinks.PATTERN, CrowDeepLinks.ERROR)
+                        )
+                        .describe(
+                            "Links the launch activity opens, like raven://agent or https://example.com/app (scheme://host[/path]); needs @CrowApp"
+                        ),
                     required = false,
                 )
                 field("media", AndroidConfig::media, androidMediaSchema, required = false)

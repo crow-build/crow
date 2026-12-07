@@ -384,4 +384,137 @@ class CrowAppGeneratorTest {
             """<manifest><application android:name=".MyCrowApplication" /></manifest>""",
         )
     }
+
+    @Test
+    fun deepLinksBecomeViewIntentFiltersOnTheLaunchActivity() {
+        val plan =
+            findCrowAppPlan(
+                listOf(
+                    AppSource(
+                        "com/example/App.kt",
+                        """
+                        package com.example
+                        import crow.runtime.CrowApp
+                        import crow.runtime.Ui
+
+                        @CrowApp
+                        @Ui fun Root() {}
+                        """
+                            .trimIndent(),
+                    )
+                )
+            )
+        val xml =
+            generateCrowAppManifest(
+                plan = plan,
+                targetPackage = "com.example",
+                options =
+                    CrowManifestOptions(
+                        deepLinks = listOf("raven://agent", "https://example.com/app")
+                    ),
+            )
+        val custom =
+            """
+            |            <intent-filter>
+            |                <action android:name="android.intent.action.VIEW" />
+            |                <category android:name="android.intent.category.DEFAULT" />
+            |                <category android:name="android.intent.category.BROWSABLE" />
+            |                <data android:scheme="raven" android:host="agent" />
+            |            </intent-filter>
+            """
+                .trimMargin()
+        val web =
+            """
+            |            <intent-filter android:autoVerify="true">
+            |                <action android:name="android.intent.action.VIEW" />
+            |                <category android:name="android.intent.category.DEFAULT" />
+            |                <category android:name="android.intent.category.BROWSABLE" />
+            |                <data android:scheme="https" android:host="example.com" android:pathPrefix="/app" />
+            |            </intent-filter>
+            """
+                .trimMargin()
+        assertTrue(custom in xml, xml)
+        assertTrue(web in xml, xml)
+        // Both sit inside the launch activity, after its MAIN/LAUNCHER filter.
+        val activity = xml.substringAfter("<activity").substringBefore("</activity>")
+        assertTrue("android.intent.category.LAUNCHER" in activity, xml)
+        assertTrue(custom in activity && web in activity, xml)
+
+        // A malformed entry fails the build instead of being dropped.
+        val bad =
+            assertFailsWith<CrowAppException> {
+                generateCrowAppManifest(
+                    plan = plan,
+                    targetPackage = "com.example",
+                    options = CrowManifestOptions(deepLinks = listOf("raven://agent?x=1")),
+                )
+            }
+        assertTrue("raven://agent?x=1" in bad.errors.single(), bad.errors.toString())
+
+        // Without @CrowApp there is no generated activity to give the links to.
+        val processOnly =
+            findCrowAppPlan(
+                listOf(
+                    AppSource(
+                        "com/example/Process.kt",
+                        """
+                        package com.example
+                        import crow.runtime.CrowApplication
+                        import crow.runtime.ProcessHost
+
+                        @CrowApplication
+                        fun initProcess(process: ProcessHost) {}
+                        """
+                            .trimIndent(),
+                    )
+                )
+            )
+        val noApp =
+            assertFailsWith<CrowAppException> {
+                generateCrowAppManifest(
+                    plan = processOnly,
+                    targetPackage = "com.example",
+                    options = CrowManifestOptions(deepLinks = listOf("raven://agent")),
+                )
+            }
+        assertEquals(listOf(CrowDeepLinks.NEEDS_CROW_APP), noApp.errors)
+        val noAppOverlay =
+            assertFailsWith<CrowAppException> {
+                buildSourceManifestOverlayModel(
+                    theme = CrowThemeResources.THEME,
+                    permissions = emptyList(),
+                    backgroundAudio = false,
+                    system = CrowSystemManifestConfig(),
+                    existingAppAttrs = emptySet(),
+                    deepLinks = listOf("raven://agent"),
+                )
+            }
+        assertEquals(listOf(CrowDeepLinks.NEEDS_CROW_APP), noAppOverlay.errors)
+    }
+
+    @Test
+    fun deepLinkParserTakesSchemeHostAndPathAndRefusesWhatAFilterCannotMatch() {
+        assertEquals(DeepLink("raven", "agent", null), CrowDeepLinks.parse("raven://agent"))
+        assertEquals(DeepLink("raven", "agent", null), CrowDeepLinks.parse("raven://agent/"))
+        assertEquals(
+            DeepLink("https", "shop.example.com", "/orders/new"),
+            CrowDeepLinks.parse("https://shop.example.com/orders/new"),
+        )
+        assertTrue(DeepLink("http", "a.b", null).autoVerify)
+        assertTrue(!DeepLink("raven", "agent", null).autoVerify)
+        for (bad in
+            listOf(
+                "raven://", // no host: would claim every raven:// link
+                "raven:agent",
+                "Raven://agent", // Android matches schemes case-sensitively
+                "raven://Agent",
+                "raven://agent?tab=1",
+                "raven://agent#top",
+                "raven://agent/a b",
+                "1raven://agent",
+                "",
+            )) {
+            assertNull(CrowDeepLinks.parse(bad), bad)
+        }
+    }
 }

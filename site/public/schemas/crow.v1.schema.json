@@ -130,6 +130,14 @@
             }
           ]
         },
+        "deepLinks": {
+          "description": "Links the launch activity opens, like raven://agent or https://example.com/app (scheme://host[/path]); needs @CrowApp",
+          "items": {
+            "pattern": "[a-z][a-z0-9+.-]*://[a-z0-9-]+(\\.[a-z0-9-]+)*(/[^\\s?#]*)?",
+            "type": "string"
+          },
+          "type": "array"
+        },
         "hotReload": {
           "type": "boolean"
         },

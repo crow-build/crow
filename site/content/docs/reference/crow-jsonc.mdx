@@ -64,6 +64,7 @@ Android APK & manifest build settings.
 | `android.backgroundDark` | `string \| null` | No | pattern `#([0-9a-fA-F]{6}|[0-9a-fA-F]{8})` |
 | `android.backup` | `object \| null` | No | What stays out of Android backup |
 | `android.compileSdk` | `integer \| string` | No | Android compileSdk integer (e.g. 37) or '&lt;major&gt;.&lt;minor&gt;' string (e.g. '37.2'). integer `26..40`; string `^\d+(\.\d+)?$` |
+| `android.deepLinks` | `array<string>` | No | Links the launch activity opens, like raven://agent or https://example.com/app (scheme://host[/path]); needs @CrowApp |
 | `android.hotReload` | `boolean` | No | — |
 | `android.icon` | `string \| null` | No | minLength `1` |
 | `android.label` | `string \| null` | No | minLength `1` |

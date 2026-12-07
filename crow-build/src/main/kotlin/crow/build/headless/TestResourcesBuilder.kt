@@ -347,6 +347,7 @@ public object TestResourcesBuilder {
                                 pictureInPicture = manifest.android.media.pictureInPicture,
                             ),
                         system = systemConfig,
+                        deepLinks = manifest.android.deepLinks,
                     )
                 generateCrowAppManifest(
                     plan = crowPlan,
@@ -363,6 +364,7 @@ public object TestResourcesBuilder {
                         backgroundAudio = manifest.android.media.backgroundAudio,
                         system = systemConfig,
                         existingAppAttrs = parseSourceManifestApplicationAttributes(userManifestXml),
+                        deepLinks = manifest.android.deepLinks,
                     )
                 )
             else -> null

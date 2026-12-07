@@ -518,6 +518,9 @@ public class CrowAppPlugin : Plugin<Project> {
                         systemExactAlarms.set(systemExtension.exactAlarms)
                         systemForegroundTypes.set(systemExtension.foregroundTypes)
                         systemSpecialUseReason.set(systemExtension.specialUseReason)
+                        deepLinks.set(
+                            (variantAndroid ?: manifestPlan?.manifest?.android)?.deepLinks.orEmpty()
+                        )
                         if (mainManifest.asFile.exists()) {
                             sourceManifest.set(mainManifest)
                         }
@@ -1551,6 +1554,9 @@ public abstract class GenerateCrowAppManifest : DefaultTask() {
 
     @get:Input @get:Optional public abstract val systemSpecialUseReason: Property<String>
 
+    /** `crow.jsonc` `android.deepLinks`, opened by the generated launch activity. */
+    @get:Input public abstract val deepLinks: ListProperty<String>
+
     @get:InputFile
     @get:Optional
     @get:PathSensitive(PathSensitivity.RELATIVE)
@@ -1614,16 +1620,24 @@ public abstract class GenerateCrowAppManifest : DefaultTask() {
         if (plan == null) {
             if (manifestXml != null) {
                 val overlay =
-                    renderCrowManifest(
-                        buildSourceManifestOverlayModel(
-                            theme = theme.get(),
-                            permissions = permissions.getOrElse(emptyList()),
-                            backgroundAudio = mediaBackgroundAudio.getOrElse(false),
-                            system = systemConfig,
-                            existingAppAttrs =
-                                parseSourceManifestApplicationAttributes(manifestXml),
+                    try {
+                        renderCrowManifest(
+                            buildSourceManifestOverlayModel(
+                                theme = theme.get(),
+                                permissions = permissions.getOrElse(emptyList()),
+                                backgroundAudio = mediaBackgroundAudio.getOrElse(false),
+                                system = systemConfig,
+                                existingAppAttrs =
+                                    parseSourceManifestApplicationAttributes(manifestXml),
+                                deepLinks = deepLinks.getOrElse(emptyList()),
+                            )
                         )
-                    )
+                    } catch (e: CrowAppException) {
+                        throw GradleException(
+                            "@CrowApp manifest validation failed:\n" +
+                                e.errors.joinToString("\n") { "  $it" }
+                        )
+                    }
                 val file = outputFile.get().asFile
                 file.parentFile.mkdirs()
                 file.writeText(overlay)
@@ -1670,8 +1684,16 @@ public abstract class GenerateCrowAppManifest : DefaultTask() {
                         pictureInPicture = mediaPictureInPicture.getOrElse(false),
                     ),
                 system = systemConfig,
+                deepLinks = deepLinks.getOrElse(emptyList()),
             )
-        val xml = generateCrowAppManifest(plan, pkg, options, existingAttrs)
+        val xml =
+            try {
+                generateCrowAppManifest(plan, pkg, options, existingAttrs)
+            } catch (e: CrowAppException) {
+                throw GradleException(
+                    "@CrowApp manifest validation failed:\n" + e.errors.joinToString("\n") { "  $it" }
+                )
+            }
         val file = outputFile.get().asFile
         file.parentFile.mkdirs()
         file.writeText(xml)
