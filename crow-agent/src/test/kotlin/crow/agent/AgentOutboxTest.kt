@@ -215,4 +215,37 @@ class AgentOutboxTest {
             )
         }
     }
+
+    @Test
+    fun biometricFlagPersistsAcrossRestartAndDefaultsFalse() {
+        val file = Files.createTempDirectory("outbox-bio").toFile().resolve("outbox.json")
+        val first = AgentOutbox(file) { OutboxPolicy() }
+        first.enqueue(
+            OutboxItem(
+                key = "apr:a:1",
+                agentId = "a",
+                kind = OutboxKind.Approval,
+                title = "Huginn",
+                text = "Pay $24?",
+                createdAtMillis = 100L,
+                proactive = true,
+                requiresBiometrics = true,
+            )
+        )
+        first.enqueue(
+            OutboxItem(
+                key = "apr:a:2",
+                agentId = "a",
+                kind = OutboxKind.Approval,
+                title = "Huginn",
+                text = "Run sh?",
+                createdAtMillis = 200L,
+                proactive = true,
+            )
+        )
+
+        val reloaded = AgentOutbox(file) { OutboxPolicy() }
+        assertEquals(true, reloaded.pending.first { it.key == "apr:a:1" }.requiresBiometrics)
+        assertEquals(false, reloaded.pending.first { it.key == "apr:a:2" }.requiresBiometrics)
+    }
 }

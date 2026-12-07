@@ -367,6 +367,7 @@ public class RavenNotifications(
                 text = formatApprovalText(pending),
                 createdAtMillis = clock(),
                 proactive = proactive,
+                requiresBiometrics = pending.requiresBiometrics,
             )
         )
     }

@@ -53,6 +53,88 @@ public final class crow/system/AlarmsKt {
 	public static final fun getAlarmsProcessKey ()Lcrow/runtime/ProcessKey;
 }
 
+public final class crow/system/BiometricAvailability : java/lang/Enum {
+	public static final field DeviceCredentialOnly Lcrow/system/BiometricAvailability;
+	public static final field NoDeviceLock Lcrow/system/BiometricAvailability;
+	public static final field StrongBiometric Lcrow/system/BiometricAvailability;
+	public static final field Unavailable Lcrow/system/BiometricAvailability;
+	public static fun getEntries ()Lkotlin/enums/EnumEntries;
+	public static fun valueOf (Ljava/lang/String;)Lcrow/system/BiometricAvailability;
+	public static fun values ()[Lcrow/system/BiometricAvailability;
+}
+
+public final class crow/system/BiometricRequest {
+	public fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Z)V
+	public synthetic fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;ZILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun component2 ()Ljava/lang/String;
+	public final fun component3 ()Ljava/lang/String;
+	public final fun component4 ()Z
+	public final fun copy (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Z)Lcrow/system/BiometricRequest;
+	public static synthetic fun copy$default (Lcrow/system/BiometricRequest;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;ZILjava/lang/Object;)Lcrow/system/BiometricRequest;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getAllowDeviceCredential ()Z
+	public final fun getNegativeButtonText ()Ljava/lang/String;
+	public final fun getSubtitle ()Ljava/lang/String;
+	public final fun getTitle ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public abstract interface class crow/system/BiometricResult {
+}
+
+public final class crow/system/BiometricResult$Authenticated : crow/system/BiometricResult {
+	public static final field INSTANCE Lcrow/system/BiometricResult$Authenticated;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class crow/system/BiometricResult$Cancelled : crow/system/BiometricResult {
+	public static final field INSTANCE Lcrow/system/BiometricResult$Cancelled;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class crow/system/BiometricResult$Error : crow/system/BiometricResult {
+	public fun <init> (ILjava/lang/String;)V
+	public final fun component1 ()I
+	public final fun component2 ()Ljava/lang/String;
+	public final fun copy (ILjava/lang/String;)Lcrow/system/BiometricResult$Error;
+	public static synthetic fun copy$default (Lcrow/system/BiometricResult$Error;ILjava/lang/String;ILjava/lang/Object;)Lcrow/system/BiometricResult$Error;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getCode ()I
+	public final fun getMessage ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class crow/system/BiometricResult$Unavailable : crow/system/BiometricResult {
+	public fun <init> (Lcrow/system/BiometricAvailability;Ljava/lang/String;)V
+	public final fun component1 ()Lcrow/system/BiometricAvailability;
+	public final fun component2 ()Ljava/lang/String;
+	public final fun copy (Lcrow/system/BiometricAvailability;Ljava/lang/String;)Lcrow/system/BiometricResult$Unavailable;
+	public static synthetic fun copy$default (Lcrow/system/BiometricResult$Unavailable;Lcrow/system/BiometricAvailability;Ljava/lang/String;ILjava/lang/Object;)Lcrow/system/BiometricResult$Unavailable;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getAvailability ()Lcrow/system/BiometricAvailability;
+	public final fun getMessage ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public abstract interface class crow/system/Biometrics {
+	public abstract fun authenticate (Lcrow/system/BiometricRequest;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public abstract fun getAvailability ()Lcrow/signals/Read;
+	public abstract fun openSecuritySettings ()Z
+}
+
+public final class crow/system/BiometricsKt {
+	public static final fun getBiometrics (Lcrow/runtime/ProcessHost;)Lcrow/system/Biometrics;
+	public static final fun getBiometricsProcessKey ()Lcrow/runtime/ProcessKey;
+}
+
 public final class crow/system/Constraints {
 	public fun <init> ()V
 	public fun <init> (Lcrow/system/Network;ZZ)V
@@ -110,6 +192,19 @@ public final class crow/system/FakeAlarms : crow/system/Alarms, java/lang/AutoCl
 	public static synthetic fun restart-dWUq8MI$default (Lcrow/system/FakeAlarms;Lcrow/runtime/ProcessHost;JZLkotlin/jvm/functions/Function1;ILjava/lang/Object;)Lcrow/system/FakeAlarms;
 	public fun set (Lcrow/system/Alarm;)V
 	public final fun setExactAllowed (Z)V
+}
+
+public final class crow/system/FakeBiometrics : crow/system/Biometrics {
+	public fun <init> ()V
+	public fun <init> (Lcrow/runtime/ProcessHost;)V
+	public synthetic fun <init> (Lcrow/runtime/ProcessHost;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public fun authenticate (Lcrow/system/BiometricRequest;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public fun getAvailability ()Lcrow/signals/Read;
+	public final fun getRequests ()Ljava/util/List;
+	public final fun getSecuritySettingsOpened ()I
+	public final fun nextResults ([Lcrow/system/BiometricResult;)V
+	public fun openSecuritySettings ()Z
+	public final fun setAvailability (Lcrow/system/BiometricAvailability;)V
 }
 
 public final class crow/system/FakeForeground : crow/system/Foreground, java/lang/AutoCloseable {

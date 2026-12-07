@@ -7,9 +7,11 @@ import android.graphics.Canvas as AndroidCanvas
 import android.graphics.Color
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityNodeProvider
+import crow.agent.AlwaysAskCategory
 import crow.agent.ApprovalKind
 import crow.agent.GrantDuration
 import crow.agent.Provenance
+import crow.agent.ui.ApprovalConfirmation
 import crow.agent.ui.ApprovalDecision
 import crow.agent.ui.MessageRole
 import crow.agent.ui.MessageStatus
@@ -365,6 +367,110 @@ class LensAgentComponentsTest {
                 assertEquals(0, subscriberCount(kind))
                 assertEquals(0, subscriberCount(provenance))
                 assertEquals(0, subscriberCount(durations))
+            }
+    }
+
+    @Test
+    fun lensApprovalCardBiometricsScreenLockNoLockAndAlwaysAskCategoryWithZeroLeaks() {
+        val confirmation = signal(ApprovalConfirmation.Biometrics)
+        val category = signal<AlwaysAskCategory?>(AlwaysAskCategory.Money)
+        val provenance = signal(Provenance.Trusted)
+        val decision = signal(ApprovalDecision.Pending)
+        val mounted = signal(true)
+        var approves = 0
+        var denials = 0
+        var lockOpened = 0
+
+        headless(widthDp = 400, heightDp = 640, density = 1f) {
+                LensTheme(dark = true) {
+                    if (mounted.value) {
+                        Column(Modifier.padding(16.dp)) {
+                            ApprovalCard(
+                                title = "Send payment?",
+                                actionSummary = "Pay $24.00 to Acme Coffee",
+                                onApprove = { approves++ },
+                                onDeny = { denials++ },
+                                decision = decision.value,
+                                provenance = provenance.value,
+                                approveLabel = "Allow",
+                                kind = ApprovalKind.ScopeGrant,
+                                grantDurations =
+                                    listOf(
+                                        GrantDuration.Once,
+                                        GrantDuration.ForThisTask,
+                                        GrantDuration.Always,
+                                    ),
+                                confirmation = confirmation.value,
+                                alwaysAskCategory = category.value,
+                                onSetScreenLock = { lockOpened++ },
+                            )
+                        }
+                    }
+                }
+            }
+            .use { app ->
+                app.settle()
+                // Biometrics hides grant durations and Allow, shows Money badge and biometric CTA.
+                assertNotNull(app.findOrNull("Money"))
+                assertNotNull(app.findOrNull("Confirm with biometrics"))
+                assertNotNull(app.findOrNull("Deny"))
+                assertNull(app.findOrNull("Allow"))
+                assertNull(app.findOrNull("For this task"))
+                assertNull(app.findOrNull("Always"))
+
+                app.tap("Confirm with biometrics")
+                app.settle()
+                assertEquals(1, approves)
+
+                // Screen lock mode + tainted shows both category and Untrusted source badges.
+                provenance.value = Provenance.Untrusted
+                category.value = AlwaysAskCategory.ActingAsPerson
+                confirmation.value = ApprovalConfirmation.ScreenLock
+                app.settle()
+                assertNotNull(app.findOrNull("Acts as you"))
+                assertNotNull(app.findOrNull("Untrusted source"))
+                assertNotNull(app.findOrNull("Confirm with screen lock"))
+                app.tap("Confirm with screen lock")
+                app.settle()
+                assertEquals(2, approves)
+
+                // No screen lock refuses approval, explains how to fix it, and opens settings.
+                category.value = AlwaysAskCategory.Credentials
+                confirmation.value = ApprovalConfirmation.NoScreenLock
+                app.settle()
+                assertNotNull(app.findOrNull("Credentials"))
+                assertNotNull(
+                    app.findOrNull("Set a screen lock in Android Settings to confirm this action.")
+                )
+                assertNotNull(app.findOrNull("Set a screen lock"))
+                assertNull(app.findOrNull("Confirm with biometrics"))
+                assertNull(app.findOrNull("Confirm with screen lock"))
+                assertNull(app.findOrNull("Allow"))
+
+                app.tap("Set a screen lock")
+                app.tap("Deny")
+                app.settle()
+                assertEquals(2, approves)
+                assertEquals(1, lockOpened)
+                assertEquals(1, denials)
+
+                // Resolved state hides notice and actions while preserving badges.
+                decision.value = ApprovalDecision.Denied
+                app.settle()
+                assertNotNull(app.findOrNull("Denied"))
+                assertNotNull(app.findOrNull("Credentials"))
+                assertNotNull(app.findOrNull("Untrusted source"))
+                assertNull(app.findOrNull("Set a screen lock"))
+                assertNull(
+                    app.findOrNull("Set a screen lock in Android Settings to confirm this action.")
+                )
+
+                mounted.value = false
+                app.settle()
+                assertEquals(0, subscriberCount(confirmation))
+                assertEquals(0, subscriberCount(category))
+                assertEquals(0, subscriberCount(provenance))
+                assertEquals(0, subscriberCount(decision))
             }
     }
 

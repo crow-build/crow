@@ -480,6 +480,9 @@ private fun handleDebugDeepLink(uri: String, graph: RavenGraph) {
     if (params["backend"] == "fake") {
         graph.settings.backend.value = BackendMode.Fake
     }
+    if (params["biometric"] == "1") {
+        graph.ravenReplies.enableDebugBiometricTool()
+    }
     val primary =
         graph.ravens.primary()
             ?: graph.ravens.createPrimary(

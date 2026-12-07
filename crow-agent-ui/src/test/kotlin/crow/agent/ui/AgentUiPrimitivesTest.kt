@@ -7,6 +7,7 @@ import android.graphics.Canvas as AndroidCanvas
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityNodeProvider
 import crow.agent.AgentEvent
+import crow.agent.AlwaysAskCategory
 import crow.agent.ApprovalKind
 import crow.agent.GrantDuration
 import crow.agent.Provenance
@@ -465,6 +466,126 @@ class AgentUiPrimitivesTest {
                 assertEquals(0, subscriberCount(kind))
                 assertEquals(0, subscriberCount(provenance))
                 assertEquals(0, subscriberCount(durations))
+            }
+    }
+
+    @Test
+    fun approvalCardBaseBiometricStatesApproveOnceOrNotAtAll() {
+        val confirmation = signal(ApprovalConfirmation.Biometrics)
+        val category = signal<AlwaysAskCategory?>(AlwaysAskCategory.Money)
+        val mounted = signal(true)
+        val chosen = ArrayList<GrantDuration>()
+        var approves = 0
+        var lockOpened = 0
+        var denials = 0
+
+        headless(widthDp = 360, heightDp = 640, density = 1f) {
+                if (mounted.value) {
+                    ApprovalCardBase(
+                        title = "Pay 250?",
+                        actionSummary = "Pays the plumber",
+                        onApprove = { approves++ },
+                        onDeny = { denials++ },
+                        kind = ApprovalKind.ScopeGrant,
+                        grantDurations = listOf(GrantDuration.Once, GrantDuration.ForThisTask, GrantDuration.Always),
+                        onApproveWithDuration = { chosen += it },
+                        confirmation = confirmation.value,
+                        onSetScreenLock = { lockOpened++ },
+                        alwaysAskCategory = category.value,
+                    )
+                }
+            }
+            .use { app ->
+                app.settle()
+                // Even a clean scope grant offers no durations when biometrics confirm it.
+                assertNull(app.findOrNull("For this task"))
+                assertNull(app.findOrNull("Always"))
+                assertNull(app.findOrNull("Once"))
+                assertNotNull(app.findOrNull("Money"))
+                app.tap("Confirm with biometrics")
+                app.settle()
+                assertEquals(1, approves)
+                assertTrue(
+                    allStateDescriptions(app).any {
+                        it.contains("money") && it.contains("confirm with biometrics")
+                    }
+                )
+
+                category.value = AlwaysAskCategory.Credentials
+                confirmation.value = ApprovalConfirmation.ScreenLock
+                app.settle()
+                assertNotNull(app.findOrNull("Credentials"))
+                assertNull(app.findOrNull("Confirm with biometrics"))
+                app.tap("Confirm with screen lock")
+                app.settle()
+                assertEquals(2, approves)
+
+                // No screen lock: approving is impossible; the card offers the settings and Deny.
+                confirmation.value = ApprovalConfirmation.NoScreenLock
+                app.settle()
+                assertNull(app.findOrNull("Confirm with screen lock"))
+                assertNull(app.findOrNull("Approve"))
+                app.tap("Set a screen lock")
+                app.tap("Deny")
+                app.settle()
+                assertEquals(2, approves)
+                assertEquals(1, lockOpened)
+                assertEquals(1, denials)
+                assertTrue(allStateDescriptions(app).any { it.contains("needs a screen lock") })
+
+                // Back to a tap: the durations return.
+                category.value = null
+                confirmation.value = ApprovalConfirmation.Tap
+                app.settle()
+                app.tap("For this task")
+                app.settle()
+                assertEquals(listOf(GrantDuration.ForThisTask), chosen)
+
+                mounted.value = false
+                app.settle()
+                assertEquals(0, subscriberCount(confirmation))
+                assertEquals(0, subscriberCount(category))
+            }
+    }
+
+    @Test
+    fun approvalActionsRefuseApprovalWithoutAScreenLockAndClampDurations() {
+        val confirmation = signal(ApprovalConfirmation.NoScreenLock)
+        var captured: ApprovalActions? = null
+        val chosen = ArrayList<GrantDuration>()
+        var approves = 0
+        var lockOpened = 0
+
+        headless(widthDp = 360, heightDp = 640, density = 1f) {
+                ApprovalCardBase(
+                    title = "Pay?",
+                    actionSummary = "Pays",
+                    onApprove = { approves++ },
+                    onDeny = {},
+                    kind = ApprovalKind.ScopeGrant,
+                    grantDurations = listOf(GrantDuration.Once, GrantDuration.Always),
+                    onApproveWithDuration = { chosen += it },
+                    confirmation = confirmation.value,
+                    onSetScreenLock = { lockOpened++ },
+                    actionsSlot = { _, _, actions -> captured = actions },
+                )
+            }
+            .use { app ->
+                app.settle()
+                val actions = assertNotNull(captured)
+                actions.approve()
+                actions.approveWithDuration(GrantDuration.Always)
+                assertEquals(0, approves)
+                assertTrue(chosen.isEmpty())
+                assertNotNull(actions.setScreenLock).invoke()
+                assertEquals(1, lockOpened)
+
+                confirmation.value = ApprovalConfirmation.Biometrics
+                app.settle()
+                actions.approveWithDuration(GrantDuration.Always)
+                assertEquals(listOf(GrantDuration.Once), chosen, "a biometric approval is Once only")
+                assertNotNull(actions.setScreenLock).invoke()
+                assertEquals(1, lockOpened, "the settings link is for the no-lock state only")
             }
     }
 

@@ -94,6 +94,7 @@ interface Alarms
     fun register(name: String, handler: suspend AlarmScope.(payload: String) -> Unit)
     fun set(alarm: Alarm)
     fun cancel(name: String)
+val ProcessHost.biometrics: Biometrics
 class FakeAlarms
     constructor(process: ProcessHost, initialExactAllowed: Boolean = true)
     fun advanceBy(duration: Duration)

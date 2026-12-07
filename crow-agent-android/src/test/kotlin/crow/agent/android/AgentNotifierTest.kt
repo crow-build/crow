@@ -225,4 +225,42 @@ class AgentNotifierTest {
             assertTrue("apr:huginn:a1" in rig.fake.posted)
         }
     }
+
+    @Test
+    fun aBiometricApprovalNotesItInTheBodyAndStillOnlyOffersReviewAndDeny() =
+        Rig().use { rig ->
+            val bioKey = AgentNotifier.approvalKey("huginn", "bio1")
+            val plainKey = AgentNotifier.approvalKey("huginn", "plain1")
+            rig.notifier.enqueue(
+                OutboxItem(
+                    key = bioKey,
+                    agentId = "huginn",
+                    kind = OutboxKind.Approval,
+                    title = "Huginn",
+                    text = "Pay $24.00?",
+                    createdAtMillis = 1L,
+                    proactive = false,
+                    requiresBiometrics = true,
+                )
+            )
+            rig.notifier.enqueue(
+                OutboxItem(
+                    key = plainKey,
+                    agentId = "huginn",
+                    kind = OutboxKind.Approval,
+                    title = "Huginn",
+                    text = "Save note?",
+                    createdAtMillis = 2L,
+                    proactive = false,
+                    requiresBiometrics = false,
+                )
+            )
+
+            val bio = rig.fake.posted.getValue(bioKey).notification
+            assertEquals(listOf("Review", "Deny"), bio.actions.map { it.label })
+            assertEquals("Pay $24.00?\nBiometric confirmation required in app.", bio.text)
+
+            val plain = rig.fake.posted.getValue(plainKey).notification
+            assertEquals("Save note?", plain.text)
+        }
 }

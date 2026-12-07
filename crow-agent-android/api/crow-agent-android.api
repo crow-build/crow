@@ -48,8 +48,8 @@ public final class crow/agent/android/AgentHost : java/lang/AutoCloseable {
 	public static final field RECOVER_WORK_HANDLER Ljava/lang/String;
 	public static final field RECOVER_WORK_NAME Ljava/lang/String;
 	public static final field WAKE_WORK_HANDLER Ljava/lang/String;
-	public fun <init> (Lcrow/runtime/ProcessHost;Lcrow/agent/AgentDirectory;Lcrow/agent/android/AgentRuntimeFactory;Lkotlinx/coroutines/CoroutineScope;Lkotlin/coroutines/CoroutineContext;Lcrow/agent/AgentClock;Lcrow/agent/android/AgentForegroundConfig;Lcrow/agent/ScopeStore;Lkotlin/jvm/functions/Function0;)V
-	public synthetic fun <init> (Lcrow/runtime/ProcessHost;Lcrow/agent/AgentDirectory;Lcrow/agent/android/AgentRuntimeFactory;Lkotlinx/coroutines/CoroutineScope;Lkotlin/coroutines/CoroutineContext;Lcrow/agent/AgentClock;Lcrow/agent/android/AgentForegroundConfig;Lcrow/agent/ScopeStore;Lkotlin/jvm/functions/Function0;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public fun <init> (Lcrow/runtime/ProcessHost;Lcrow/agent/AgentDirectory;Lcrow/agent/android/AgentRuntimeFactory;Lkotlinx/coroutines/CoroutineScope;Lkotlin/coroutines/CoroutineContext;Lcrow/agent/AgentClock;Lcrow/agent/android/AgentForegroundConfig;Lcrow/agent/ScopeStore;Lkotlin/jvm/functions/Function0;Lcrow/agent/ApprovalProofVerifier;)V
+	public synthetic fun <init> (Lcrow/runtime/ProcessHost;Lcrow/agent/AgentDirectory;Lcrow/agent/android/AgentRuntimeFactory;Lkotlinx/coroutines/CoroutineScope;Lkotlin/coroutines/CoroutineContext;Lcrow/agent/AgentClock;Lcrow/agent/android/AgentForegroundConfig;Lcrow/agent/ScopeStore;Lkotlin/jvm/functions/Function0;Lcrow/agent/ApprovalProofVerifier;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public fun close ()V
 	public final fun enqueue (Ljava/lang/String;Lcrow/agent/InboxEvent;ZZZ)V
 	public static synthetic fun enqueue$default (Lcrow/agent/android/AgentHost;Ljava/lang/String;Lcrow/agent/InboxEvent;ZZZILjava/lang/Object;)V
@@ -178,8 +178,8 @@ public final class crow/agent/android/AgentLiveState {
 }
 
 public final class crow/agent/android/AgentNotificationNames {
-	public fun <init> (Ljava/lang/String;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function2;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)V
-	public synthetic fun <init> (Ljava/lang/String;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function2;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public fun <init> (Ljava/lang/String;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function2;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)V
+	public synthetic fun <init> (Ljava/lang/String;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function2;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public final fun component1 ()Ljava/lang/String;
 	public final fun component2 ()Lkotlin/jvm/functions/Function1;
 	public final fun component3 ()Lkotlin/jvm/functions/Function2;
@@ -188,11 +188,13 @@ public final class crow/agent/android/AgentNotificationNames {
 	public final fun component6 ()Ljava/lang/String;
 	public final fun component7 ()Ljava/lang/String;
 	public final fun component8 ()Ljava/lang/String;
-	public final fun copy (Ljava/lang/String;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function2;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)Lcrow/agent/android/AgentNotificationNames;
-	public static synthetic fun copy$default (Lcrow/agent/android/AgentNotificationNames;Ljava/lang/String;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function2;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;ILjava/lang/Object;)Lcrow/agent/android/AgentNotificationNames;
+	public final fun component9 ()Ljava/lang/String;
+	public final fun copy (Ljava/lang/String;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function2;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)Lcrow/agent/android/AgentNotificationNames;
+	public static synthetic fun copy$default (Lcrow/agent/android/AgentNotificationNames;Ljava/lang/String;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function2;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;ILjava/lang/Object;)Lcrow/agent/android/AgentNotificationNames;
 	public fun equals (Ljava/lang/Object;)Z
 	public final fun getAgentLink ()Lkotlin/jvm/functions/Function1;
 	public final fun getApprovalLink ()Lkotlin/jvm/functions/Function2;
+	public final fun getBiometricNote ()Ljava/lang/String;
 	public final fun getChannelPrefix ()Ljava/lang/String;
 	public final fun getDenyHandler ()Ljava/lang/String;
 	public final fun getDenyLabel ()Ljava/lang/String;
@@ -313,5 +315,17 @@ public final class crow/agent/android/AndroidTimerScheduler$Companion {
 	public final fun fireWorkName (Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;
 	public final fun getTHERMAL_DEFER_DELAY-UwyO8pc ()J
 	public final fun workName (Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;
+}
+
+public final class crow/agent/android/BiometricApprovalGate : crow/agent/ApprovalProofVerifier {
+	public static final field Companion Lcrow/agent/android/BiometricApprovalGate$Companion;
+	public static final field DEFAULT_VALIDITY_MILLIS J
+	public fun <init> (Lcrow/system/Biometrics;Lcrow/agent/AgentClock;J)V
+	public synthetic fun <init> (Lcrow/system/Biometrics;Lcrow/agent/AgentClock;JILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun confirm (Ljava/lang/String;Lcrow/agent/PendingApproval;Lcrow/system/BiometricRequest;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public fun consumeBiometricProof (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)Z
+}
+
+public final class crow/agent/android/BiometricApprovalGate$Companion {
 }
 
