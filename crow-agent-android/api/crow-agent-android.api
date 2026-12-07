@@ -297,6 +297,13 @@ public final class crow/agent/android/AgentToolCallStatus : java/lang/Enum {
 	public static fun values ()[Lcrow/agent/android/AgentToolCallStatus;
 }
 
+public final class crow/agent/android/AndroidIntentExecutor : crow/agent/IntentBackend {
+	public fun <init> (Landroid/content/Context;Lkotlin/jvm/functions/Function0;Lkotlin/coroutines/CoroutineContext;)V
+	public synthetic fun <init> (Landroid/content/Context;Lkotlin/jvm/functions/Function0;Lkotlin/coroutines/CoroutineContext;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public fun isForeground ()Z
+	public fun launch (Lcrow/agent/IntentRequest;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+}
+
 public final class crow/agent/android/AndroidTimerScheduler : java/lang/AutoCloseable {
 	public static final field ALARM_HANDLER Ljava/lang/String;
 	public static final field Companion Lcrow/agent/android/AndroidTimerScheduler$Companion;
