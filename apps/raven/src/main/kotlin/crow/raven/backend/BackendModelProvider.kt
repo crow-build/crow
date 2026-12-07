@@ -18,9 +18,11 @@ import kotlinx.coroutines.delay
 
 /**
  * A [ChatBackend] as a `crow-agent` [ModelProvider], so FakeBackend mode drives a raven offline:
- * its canned replies, `trigger:` cues and images, plus three cues of its own for the agent's side:
+ * its canned replies, `trigger:` cues and images, plus four cues of its own for the agent's side:
  * - a message ending in `trigger:remember <text>` saves `<text>` to `memory/notes.md` (the `write`
  *   tool, so the reply shows a step);
+ * - a message ending in `trigger:timer <minutes> <label>` sets a one-shot timer (`set_timer`), so a
+ *   device check can watch it fire and wake the raven offline;
  * - a message containing `trigger:twostep [delayMs]` executes a scripted two-step tool turn
  *   (`step1_call` writes `memory/step1.txt`, Turn 2 streams partial text and waits `delayMs`
  *   milliseconds before `step2_call` writes `memory/step2.txt`, then answers `"Both steps finished."`),
@@ -39,6 +41,21 @@ public class BackendModelProvider(private val backend: ChatBackend) : ModelProvi
         val last = request.messages.lastOrNull()
         if (last?.role == ModelRole.Tool) return respond(ModelResponse("Done.", finishReason = "stop"), onStream)
         val remember = REMEMBER.find(last?.content.orEmpty().lines().lastOrNull { it.isNotBlank() }.orEmpty())
+        val timer = TIMER.find(last?.content.orEmpty().lines().lastOrNull { it.isNotBlank() }.orEmpty())
+        if (timer != null) {
+            val args =
+                JsonValue.Obj(
+                    mapOf(
+                        "label" to JsonValue.Str(timer.groupValues[2]),
+                        "prompt" to JsonValue.Str("Check in about ${timer.groupValues[2]}"),
+                        "in_minutes" to JsonValue.Number(timer.groupValues[1]),
+                    )
+                )
+            return respond(
+                ModelResponse("", toolCalls = listOf(ModelToolCall("fake_timer", "set_timer", args.toJsonString())), finishReason = "tool_calls"),
+                onStream,
+            )
+        }
         if (remember != null) {
             val args = JsonValue.Obj(mapOf("path" to JsonValue.Str("memory/notes.md"), "content" to JsonValue.Str(remember.groupValues[1])))
             return respond(
@@ -164,6 +181,7 @@ public class BackendModelProvider(private val backend: ChatBackend) : ModelProvi
         const val STEP2_CALL_ID = "step2_call"
         const val DEFAULT_TWOSTEP_DELAY_MS = 5_000L
         val REMEMBER = Regex("trigger:remember\\s+(.+)", RegexOption.IGNORE_CASE)
+        val TIMER = Regex("trigger:timer\\s+(\\d+)\\s+(.+)", RegexOption.IGNORE_CASE)
         val TWOSTEP = Regex("trigger:twostep(?:\\s+(\\d+))?", RegexOption.IGNORE_CASE)
 
         fun modelErrorKind(kind: ChatErrorKind): ModelErrorKind =

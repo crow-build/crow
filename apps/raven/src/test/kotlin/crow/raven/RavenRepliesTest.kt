@@ -727,6 +727,11 @@ class RavenRepliesTest {
             s.reply().steps.peek(),
         )
         assertEquals("Ada likes tea", File(s.home.workspace, "memory/notes.md").readText())
+        s.send("trigger:timer 5 Stretch")
+        assertEquals("Done.", s.reply().text.peek())
+        val timer = checkNotNull(s.chat.ravenReplies).timerStore.list(s.id).single()
+        assertEquals("Stretch", timer.label)
+        assertEquals(crow.agent.TimerStatus.Active, timer.status)
     }
 
     // --- deleting ---------------------------------------------------------------------------------
