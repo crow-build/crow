@@ -2,6 +2,7 @@ package crow.raven.backend
 
 import crow.raven.data.ChatErrorKind
 import crow.raven.data.ImageSize
+import crow.schema.JsonValue
 import java.io.File
 import java.io.IOException
 import java.net.HttpURLConnection
@@ -42,6 +43,9 @@ public class FalImageBackend(
         } else {
             Executors.newCachedThreadPool { r -> Thread(r, "raven-fal").apply { isDaemon = true } }
         }
+
+    /** Full submission URL used for [model] (`RAVEN-R7.md` §7 privacy receipt destination). */
+    public fun endpointFor(model: String): String = "$queueBase/$model"
 
     override fun generate(request: ImageRequest, onEvent: (ImageEvent) -> Unit): StreamHandle {
         val cancelled = AtomicBoolean(false)
@@ -243,15 +247,14 @@ public class FalImageBackend(
          * since their size inputs differ (and a field a model doesn't know can be rejected).
          */
         internal fun submitBody(model: String, prompt: String): String {
-            val body = JSONObject().put("prompt", prompt)
+            val fields = linkedMapOf<String, JsonValue>("prompt" to JsonValue.Str(prompt))
             if (model.startsWith("openai/gpt-image")) {
-                body
-                    .put("image_size", "auto")
-                    .put("quality", "high")
-                    .put("num_images", 1)
-                    .put("output_format", "png")
+                fields["image_size"] = JsonValue.Str("auto")
+                fields["quality"] = JsonValue.Str("high")
+                fields["num_images"] = JsonValue.Number("1")
+                fields["output_format"] = JsonValue.Str("png")
             }
-            return body.toString()
+            return JsonValue.Obj(fields).toJsonString()
         }
 
         private fun open(

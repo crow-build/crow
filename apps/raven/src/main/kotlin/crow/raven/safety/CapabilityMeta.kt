@@ -5,6 +5,8 @@ import crow.agent.Capability
 import crow.agent.CapabilityGrantState
 import crow.agent.GrantDuration
 import crow.agent.ScopeMode
+import crow.agent.VaultAuditEntry
+import crow.agent.VaultAuditOutcome
 import crow.agent.android.AgentActivityEntry
 import crow.raven.ravens.RavenScopes
 import crow.schema.JsonParser
@@ -157,17 +159,21 @@ internal object CapabilityMeta {
     }
 }
 
-/** R7a2 Activity log filter pills (Vault and Receipts arrive in R7e/R7f). */
+/** Activity log filter pills. */
 public enum class ActivityFilter(public val label: String) {
     All("All"),
     Actions("Actions"),
     Approvals("Approvals"),
+    Vault("Vault"),
+    Receipts("Receipts"),
 }
 
 /** Category of one formatted [ActivityItem]. */
 public enum class ActivityCategory {
     Action,
     Approval,
+    Vault,
+    Receipt,
 }
 
 /** Visual tone for an [ActivityItem] row icon. */
@@ -187,6 +193,7 @@ public data class ActivityItem(
     val timestampMillis: Long,
     val category: ActivityCategory,
     val tone: ActivityTone,
+    val runId: String? = null,
 )
 
 /**
@@ -248,6 +255,7 @@ internal object ActivityFormatter {
                             timestampMillis = ev.timestampMillis,
                             category = ActivityCategory.Action,
                             tone = if (ev.isError) ActivityTone.Error else ActivityTone.Neutral,
+                            runId = ev.runId.takeIf { it.isNotBlank() },
                         )
                 }
                 is AgentEvent.ToolCallRequested -> {
@@ -262,6 +270,7 @@ internal object ActivityFormatter {
                                 timestampMillis = ev.timestampMillis,
                                 category = ActivityCategory.Action,
                                 tone = ActivityTone.Neutral,
+                                runId = ev.runId.takeIf { it.isNotBlank() },
                             )
                     }
                 }
@@ -275,6 +284,7 @@ internal object ActivityFormatter {
                             timestampMillis = ev.timestampMillis,
                             category = ActivityCategory.Approval,
                             tone = if (ev.tainted) ActivityTone.Warning else ActivityTone.Neutral,
+                            runId = ev.runId.takeIf { it.isNotBlank() },
                         )
                 }
                 is AgentEvent.CapabilityGranted -> {
@@ -287,6 +297,7 @@ internal object ActivityFormatter {
                             timestampMillis = ev.timestampMillis,
                             category = ActivityCategory.Approval,
                             tone = ActivityTone.Positive,
+                            runId = ev.runId.takeIf { it.isNotBlank() },
                         )
                 }
                 is AgentEvent.ApprovalResolved -> {
@@ -309,21 +320,77 @@ internal object ActivityFormatter {
                             timestampMillis = ev.timestampMillis,
                             category = ActivityCategory.Approval,
                             tone = if (ev.approved) ActivityTone.Positive else ActivityTone.Warning,
+                            runId = req?.runId?.takeIf { it.isNotBlank() },
                         )
                 }
-                // PrivacyReceipt rows arrive in R7f (don't surface raw payloads in R7a2).
-                is AgentEvent.PrivacyReceiptRecorded -> Unit
+                is AgentEvent.PrivacyReceiptRecorded -> {
+                    val r = ev.receipt
+                    if (r.provider != "tool") {
+                        val size = ReceiptFormatter.formatBytes(r.payloadBytes)
+                        val desc =
+                            if (r.provider == "fal") {
+                                "Sent image prompt to fal ($size)"
+                            } else {
+                                "Sent request to ${r.provider} ($size)"
+                            }
+                        items +=
+                            ActivityItem(
+                                id = id,
+                                agentId = entry.agentId,
+                                ravenName = ravenName,
+                                description = desc,
+                                timestampMillis = ev.timestampMillis,
+                                category = ActivityCategory.Receipt,
+                                tone = ActivityTone.Neutral,
+                                runId = r.runId.takeIf { it.isNotBlank() },
+                            )
+                    }
+                }
                 else -> Unit
             }
         }
         return items
     }
 
+    fun formatVaultAudit(
+        entries: List<VaultAuditEntry>,
+        ravenNames: Map<String, String>,
+        itemLabels: Map<String, String>,
+    ): List<ActivityItem> =
+        entries.mapIndexed { idx, entry ->
+            val agentId = entry.agentId.orEmpty()
+            val actorName =
+                entry.agentId?.let { ravenNames[it] ?: it } ?: "Vault"
+            val tone =
+                when (entry.outcome) {
+                    VaultAuditOutcome.Created,
+                    VaultAuditOutcome.Substituted -> ActivityTone.Positive
+                    VaultAuditOutcome.BiometricFailed,
+                    VaultAuditOutcome.BlockedPolicy,
+                    VaultAuditOutcome.BlockedTarget,
+                    VaultAuditOutcome.BlockedTainted -> ActivityTone.Warning
+                    VaultAuditOutcome.Deleted -> ActivityTone.Error
+                    VaultAuditOutcome.Updated,
+                    VaultAuditOutcome.RevealedInUi -> ActivityTone.Neutral
+                }
+            ActivityItem(
+                id = "vault:${entry.timestampMillis}:${entry.itemId}:${entry.outcome.name}:$idx",
+                agentId = agentId,
+                ravenName = actorName,
+                description = VaultMeta.formatAuditDescription(entry, itemLabels, ravenNames),
+                timestampMillis = entry.timestampMillis,
+                category = ActivityCategory.Vault,
+                tone = tone,
+            )
+        }
+
     fun filter(items: List<ActivityItem>, filter: ActivityFilter): List<ActivityItem> =
         when (filter) {
             ActivityFilter.All -> items
             ActivityFilter.Actions -> items.filter { it.category == ActivityCategory.Action }
             ActivityFilter.Approvals -> items.filter { it.category == ActivityCategory.Approval }
+            ActivityFilter.Vault -> items.filter { it.category == ActivityCategory.Vault }
+            ActivityFilter.Receipts -> items.filter { it.category == ActivityCategory.Receipt }
         }
 
     /** Formats [timestampMillis] relative to [nowMillis] or as a localized clock/date string. */

@@ -136,6 +136,17 @@ public interface ModelProvider {
     /** Outbound endpoint URL recorded in [PrivacyReceipt.destination]. */
     public val endpoint: String
 
+    /**
+     * Formats [request] into the exact UTF-8 wire payload transmitted by [complete] (`RAVEN-R7.md`
+     * §7, review decision 5).
+     *
+     * [AgentRunner] records this exact string (and its UTF-8 byte count) in
+     * [PrivacyReceipt.requestPayloadRedacted] so receipts match the transmitted body byte-for-byte
+     * (excluding only the HTTP `Authorization` header). Every provider implements its own wire
+     * format with no default implementation.
+     */
+    public fun formatWirePayload(request: ModelRequest): String
+
     /** Executes [request], optionally invoking [onStream] with incremental deltas. */
     public suspend fun complete(
         request: ModelRequest,
@@ -158,6 +169,9 @@ public class FakeModelProvider(
 
     override val providerId: String = "fake"
     override val endpoint: String = "fake://local"
+
+    override fun formatWirePayload(request: ModelRequest): String =
+        OpenRouterProvider.buildRequestJson(request, stream = true)
 
     /** Every [ModelRequest] sent to this fake in order. */
     public val recordedRequests: MutableList<ModelRequest> = ArrayList()

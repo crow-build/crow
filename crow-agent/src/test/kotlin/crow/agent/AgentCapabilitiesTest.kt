@@ -483,6 +483,9 @@ class AgentCapabilitiesTest {
                         override val endpoint = "fake://test"
                         private var turn = 0
 
+                        override fun formatWirePayload(request: ModelRequest): String =
+                            OpenRouterProvider.buildRequestJson(request, stream = true)
+
                         override suspend fun complete(
                             request: ModelRequest,
                             onStream: ((ModelStreamEvent) -> Unit)?,
@@ -954,6 +957,9 @@ class AgentCapabilitiesTest {
                 object : ModelProvider {
                     override val providerId = "fake"
                     override val endpoint = "fake://prop"
+
+                    override fun formatWirePayload(request: ModelRequest): String =
+                        OpenRouterProvider.buildRequestJson(request, stream = true)
 
                     override suspend fun complete(
                         request: ModelRequest,

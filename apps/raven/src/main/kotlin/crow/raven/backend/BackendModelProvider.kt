@@ -8,6 +8,7 @@ import crow.agent.ModelResponse
 import crow.agent.ModelRole
 import crow.agent.ModelStreamEvent
 import crow.agent.ModelToolCall
+import crow.agent.OpenRouterProvider
 import crow.raven.conversation.Turns
 import crow.raven.conversation.events
 import crow.raven.data.ChatEffort
@@ -32,6 +33,9 @@ import kotlinx.coroutines.delay
 public class BackendModelProvider(private val backend: ChatBackend) : ModelProvider {
     override val providerId: String = "fake"
     override val endpoint: String = "fake://raven"
+
+    override fun formatWirePayload(request: ModelRequest): String =
+        WIRE_FORMATTER.formatWirePayload(request)
 
     override suspend fun complete(
         request: ModelRequest,
@@ -200,6 +204,7 @@ public class BackendModelProvider(private val backend: ChatBackend) : ModelProvi
     }
 
     private companion object {
+        val WIRE_FORMATTER: OpenRouterProvider = OpenRouterProvider(apiKeyProvider = { "" })
         const val IMAGE_TOOL = "generate_image"
         const val DEBUG_BIOMETRIC_TOOL = "debug_biometric_check"
         const val STEP1_CALL_ID = "step1_call"

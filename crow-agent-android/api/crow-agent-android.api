@@ -59,6 +59,8 @@ public final class crow/agent/android/AgentHost : java/lang/AutoCloseable {
 	public final fun onRunEvent (Lkotlin/jvm/functions/Function2;)Lkotlin/jvm/functions/Function0;
 	public final fun readActivity (Ljava/lang/String;ILkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public static synthetic fun readActivity$default (Lcrow/agent/android/AgentHost;Ljava/lang/String;ILkotlin/coroutines/Continuation;ILjava/lang/Object;)Ljava/lang/Object;
+	public final fun readReceipts (Ljava/lang/String;Ljava/lang/String;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public final fun recordReceipt (Ljava/lang/String;Lcrow/agent/PrivacyReceipt;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public final fun recoverOpenRuns ()V
 	public final fun startFresh (Ljava/lang/String;)V
 	public final fun stop (Ljava/lang/String;)V
@@ -335,6 +337,7 @@ public final class crow/agent/android/AndroidVaultStore : crow/agent/VaultStore,
 	public final fun revealFields (Ljava/lang/String;Ljavax/crypto/Cipher;)Lcrow/agent/android/VaultFieldReadResult;
 	public static synthetic fun revealFields$default (Lcrow/agent/android/AndroidVaultStore;Ljava/lang/String;Ljavax/crypto/Cipher;ILjava/lang/Object;)Lcrow/agent/android/VaultFieldReadResult;
 	public fun revokeAgentEverywhere (Ljava/lang/String;)V
+	public final fun revokeAgentFromItem (Ljava/lang/String;Ljava/lang/String;)Z
 	public final fun saveItem (Ljava/lang/String;Lcrow/agent/VaultItemKind;Ljava/lang/String;Ljava/util/Map;Ljava/lang/String;Lcrow/agent/VaultBinding;Lcrow/agent/VaultItemPolicy;Lcrow/store/SecretKeyTier;Ljavax/crypto/Cipher;)Lcrow/agent/VaultItemDescriptor;
 	public static synthetic fun saveItem$default (Lcrow/agent/android/AndroidVaultStore;Ljava/lang/String;Lcrow/agent/VaultItemKind;Ljava/lang/String;Ljava/util/Map;Ljava/lang/String;Lcrow/agent/VaultBinding;Lcrow/agent/VaultItemPolicy;Lcrow/store/SecretKeyTier;Ljavax/crypto/Cipher;ILjava/lang/Object;)Lcrow/agent/VaultItemDescriptor;
 	public fun toString ()Ljava/lang/String;

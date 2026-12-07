@@ -20,6 +20,7 @@ import crow.agent.ModelStreamEvent
 import crow.agent.OpenRouterProvider
 import crow.agent.PendingApproval
 import crow.agent.PhonePoolState
+import crow.agent.PrivacyReceipt
 import crow.agent.Provenance
 import crow.agent.ScopeStore
 import crow.agent.TaintSources
@@ -29,6 +30,8 @@ import crow.agent.TimerTools
 import crow.agent.ToolCallContext
 import crow.agent.ToolExecutionResult
 import crow.agent.ToolRisk
+import crow.agent.VaultPlaceholders
+import crow.agent.VaultStore
 import crow.agent.WorkspaceTools
 import crow.agent.android.AgentForegroundConfig
 import crow.agent.android.AgentHost
@@ -41,6 +44,7 @@ import crow.agent.android.BiometricApprovalGate
 import crow.raven.backend.BackendModelProvider
 import crow.raven.backend.ChatBackends
 import crow.raven.backend.ChatRequest
+import crow.raven.backend.FalImageBackend
 import crow.raven.backend.ImageEvent
 import crow.raven.backend.ImageRequest
 import crow.raven.conversation.LiveMessage
@@ -143,6 +147,8 @@ public class RavenReplies(
     private val phonePool: () -> PhonePoolState = { PhonePoolState.Default },
     /** Extra tools appended to every raven's registry (used by tests to exercise custom tools). */
     private val extraTools: List<AgentTool<*>> = emptyList(),
+    /** Optional encrypted vault store revoked automatically when [AgentHost.forget] deletes a raven. */
+    private val vaultStore: VaultStore? = null,
 ) : AutoCloseable {
 
     private val providerFor: (BackendMode) -> ModelProvider =
@@ -237,6 +243,7 @@ public class RavenReplies(
                 scopeStore = scopeStore,
                 phonePool = phonePool,
                 approvalProofs = biometricGate,
+                vaultStore = vaultStore,
             )
         // Migrate existing ravens and seed newly created ones with Simple defaults on IO.
         if (!process.owner.isDisposed) {
@@ -282,6 +289,15 @@ public class RavenReplies(
     public fun activeMessage(conversationId: String): LiveMessage? {
         val ravenId = Ravens.ravenIdOf(conversationId) ?: return null
         return bubbles[ravenId]?.message
+    }
+
+    /**
+     * Loads every durable [PrivacyReceipt] recorded for [runId] in [conversationId] off the main
+     * thread (`RAVEN-R7.md` §7).
+     */
+    public suspend fun readReceipts(conversationId: String, runId: String): List<PrivacyReceipt> {
+        val ravenId = Ravens.ravenIdOf(conversationId) ?: return emptyList()
+        return host.readReceipts(ravenId, runId)
     }
 
     /**
@@ -943,8 +959,37 @@ public class RavenReplies(
         }
         val backend = if (mode == BackendMode.Fake) backends.fakeImage else backends.image
         val outputFile = imageArtifactFile(store, idempotencyKey)
-        val request = ImageRequest(key, settings.imageModel.peek().id, prompt, outputFile)
-        reply.imagePrompt.value = prompt
+        val activeKeys =
+            buildList {
+                keys.openRouter.getKey().ifBlank { null }?.let { add(it) }
+                key.ifBlank { null }?.let { add(it) }
+            }
+        val safePrompt = VaultPlaceholders.redactSecrets(prompt, activeKeys)
+        val request = ImageRequest(key, settings.imageModel.peek().id, safePrompt, outputFile)
+        val destination =
+            if (mode == BackendMode.Fake) {
+                "fake://fal/${request.model}"
+            } else {
+                (backend as? FalImageBackend)?.endpointFor(request.model)
+                    ?: "${FalImageBackend.DEFAULT_QUEUE_BASE}/${request.model}"
+            }
+        val wireBody = FalImageBackend.submitBody(request.model, request.prompt)
+        host.recordReceipt(
+            agentId = ravenId,
+            receipt =
+                PrivacyReceipt(
+                    runId = runId,
+                    provider = "fal",
+                    model = request.model,
+                    destination = destination,
+                    requestPayloadRedacted = wireBody,
+                    substitutedSecrets = emptyList(),
+                    timestampMillis = clock(),
+                    turnIndex = 0,
+                    payloadBytes = wireBody.toByteArray(Charsets.UTF_8).size,
+                ),
+        )
+        reply.imagePrompt.value = safePrompt
         var outcome = imageFailed("The image couldn't be made.")
         try {
             backend.events(request).collect { event ->
@@ -957,7 +1002,7 @@ public class RavenReplies(
                                 id = ids(),
                                 threadId = reply.conversationId,
                                 messageId = reply.id,
-                                prompt = prompt,
+                                prompt = safePrompt,
                                 model = request.model,
                                 width = event.width,
                                 height = event.height,
@@ -1016,7 +1061,12 @@ public class RavenReplies(
         ): ToolExecutionResult =
             withContext(scopeDispatcher) {
                 try {
-                    makeImage(ravenId, context.runId, context.idempotencyKey, args.prompt.trim())
+                    makeImage(
+                        ravenId = ravenId,
+                        runId = context.runId,
+                        idempotencyKey = context.idempotencyKey,
+                        prompt = args.prompt.trim(),
+                    )
                 } catch (ce: CancellationException) {
                     throw ce
                 } catch (_: Exception) {
