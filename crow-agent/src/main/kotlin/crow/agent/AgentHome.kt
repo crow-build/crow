@@ -53,6 +53,9 @@ public class AgentHome(public val root: File) {
     /** Which workspace files hold only clean text; kept outside the workspace ([FileTrust]). */
     public val trust: FileTrust = FileTrust(workspace, File(root, "provenance"))
 
+    /** Durable timer store file (`timers.json`) for this agent (`RAVEN-R6.md` §4). */
+    public val timersFile: File = File(root, "timers.json")
+
     private val identityFile = File(root, "IDENTITY.md")
     private val soulFile = File(root, "SOUL.md")
     private val rulesFile = File(root, "RULES.md")
@@ -157,7 +160,7 @@ public class AgentDirectory(public val root: File) {
     /** Whether `USER.md` holds only text the person saved or a clean run wrote ([FileTrust]). */
     public val userTrust: FileTrust = FileTrust(root, File(root, "provenance"))
 
-    private val agentsDir = File(root, "agents")
+    internal val agentsDir: File = File(root, "agents")
 
     /** Where a deleted agent's home goes to be deleted, outside [agentsDir]. */
     private val trashDir = File(root, "trash")

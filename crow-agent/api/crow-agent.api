@@ -382,6 +382,7 @@ public final class crow/agent/AgentHome {
 	public final fun getMemory ()Ljava/io/File;
 	public final fun getMemoryIndex ()Ljava/io/File;
 	public final fun getRoot ()Ljava/io/File;
+	public final fun getTimersFile ()Ljava/io/File;
 	public final fun getTrust ()Lcrow/agent/FileTrust;
 	public final fun getWorkspace ()Ljava/io/File;
 	public final fun memoryIndexText (I)Lcrow/agent/TrustedText;
@@ -612,6 +613,42 @@ public final class crow/agent/AgentScope {
 	public fun toString ()Ljava/lang/String;
 }
 
+public final class crow/agent/AgentTimer {
+	public fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Lcrow/agent/TimerSchedule;ZLcrow/agent/Provenance;Lcrow/agent/TimerStatus;JLjava/lang/Long;ILjava/lang/String;Ljava/lang/String;)V
+	public synthetic fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Lcrow/agent/TimerSchedule;ZLcrow/agent/Provenance;Lcrow/agent/TimerStatus;JLjava/lang/Long;ILjava/lang/String;Ljava/lang/String;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun component10 ()Ljava/lang/Long;
+	public final fun component11 ()I
+	public final fun component12 ()Ljava/lang/String;
+	public final fun component13 ()Ljava/lang/String;
+	public final fun component2 ()Ljava/lang/String;
+	public final fun component3 ()Ljava/lang/String;
+	public final fun component4 ()Ljava/lang/String;
+	public final fun component5 ()Lcrow/agent/TimerSchedule;
+	public final fun component6 ()Z
+	public final fun component7 ()Lcrow/agent/Provenance;
+	public final fun component8 ()Lcrow/agent/TimerStatus;
+	public final fun component9 ()J
+	public final fun copy (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Lcrow/agent/TimerSchedule;ZLcrow/agent/Provenance;Lcrow/agent/TimerStatus;JLjava/lang/Long;ILjava/lang/String;Ljava/lang/String;)Lcrow/agent/AgentTimer;
+	public static synthetic fun copy$default (Lcrow/agent/AgentTimer;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Lcrow/agent/TimerSchedule;ZLcrow/agent/Provenance;Lcrow/agent/TimerStatus;JLjava/lang/Long;ILjava/lang/String;Ljava/lang/String;ILjava/lang/Object;)Lcrow/agent/AgentTimer;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getAgentId ()Ljava/lang/String;
+	public final fun getConsecutiveFailures ()I
+	public final fun getCreatedAtMillis ()J
+	public final fun getExact ()Z
+	public final fun getId ()Ljava/lang/String;
+	public final fun getIdempotencyKey ()Ljava/lang/String;
+	public final fun getLabel ()Ljava/lang/String;
+	public final fun getLastFiredAtMillis ()Ljava/lang/Long;
+	public final fun getPauseReason ()Ljava/lang/String;
+	public final fun getPrompt ()Ljava/lang/String;
+	public final fun getProvenance ()Lcrow/agent/Provenance;
+	public final fun getSchedule ()Lcrow/agent/TimerSchedule;
+	public final fun getStatus ()Lcrow/agent/TimerStatus;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
 public abstract interface class crow/agent/AgentTool {
 	public abstract fun execute (Ljava/lang/Object;Lcrow/agent/ToolCallContext;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public fun getApprovalReason ()Ljava/lang/String;
@@ -644,6 +681,19 @@ public final class crow/agent/AgentToolRegistry {
 
 public final class crow/agent/AgentToolsKt {
 	public static final fun requireArgument (ZLkotlin/jvm/functions/Function0;)V
+}
+
+public final class crow/agent/CreateTimerResult {
+	public fun <init> (Lcrow/agent/AgentTimer;Z)V
+	public final fun component1 ()Lcrow/agent/AgentTimer;
+	public final fun component2 ()Z
+	public final fun copy (Lcrow/agent/AgentTimer;Z)Lcrow/agent/CreateTimerResult;
+	public static synthetic fun copy$default (Lcrow/agent/CreateTimerResult;Lcrow/agent/AgentTimer;ZILjava/lang/Object;)Lcrow/agent/CreateTimerResult;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getDeduplicated ()Z
+	public final fun getTimer ()Lcrow/agent/AgentTimer;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
 }
 
 public final class crow/agent/EmptySecretVault : crow/agent/SecretVault {
@@ -685,6 +735,25 @@ public final class crow/agent/FileAgentInbox : crow/agent/AgentInbox {
 	public fun pending ()Ljava/util/List;
 }
 
+public final class crow/agent/FileTimerStore : crow/agent/TimerStore {
+	public fun <init> (Lcrow/agent/AgentDirectory;Lcrow/agent/AgentClock;)V
+	public synthetic fun <init> (Lcrow/agent/AgentDirectory;Lcrow/agent/AgentClock;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public fun activeCount (Ljava/lang/String;)I
+	public fun addListener (Lkotlin/jvm/functions/Function1;)Lkotlin/jvm/functions/Function0;
+	public fun cancel (Ljava/lang/String;Ljava/lang/String;)Z
+	public fun cancelAll (Ljava/lang/String;)Ljava/util/List;
+	public fun create (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Lcrow/agent/TimerSchedule;ZLcrow/agent/Provenance;Ljava/lang/String;J)Lcrow/agent/CreateTimerResult;
+	public fun find (Ljava/lang/String;Ljava/lang/String;)Lcrow/agent/AgentTimer;
+	public final fun getClock ()Lcrow/agent/AgentClock;
+	public final fun getDirectory ()Lcrow/agent/AgentDirectory;
+	public fun list (Ljava/lang/String;)Ljava/util/List;
+	public fun listAll ()Ljava/util/List;
+	public fun recentWakeCount (Ljava/lang/String;J)I
+	public fun recordFire (Ljava/lang/String;Ljava/lang/String;Ljava/lang/Long;J)Lcrow/agent/FireTimerOutcome;
+	public fun recordRunOutcome (Ljava/lang/String;Ljava/lang/String;Z)Lcrow/agent/AgentTimer;
+	public fun totalActiveCount ()I
+}
+
 public final class crow/agent/FileTrust {
 	public fun <init> (Ljava/io/File;Ljava/io/File;)V
 	public final fun distrust (Ljava/io/File;)V
@@ -693,6 +762,46 @@ public final class crow/agent/FileTrust {
 	public final fun provenanceOf (Ljava/io/File;[B)Lcrow/agent/Provenance;
 	public final fun read (Ljava/io/File;)Lcrow/agent/TrustedText;
 	public final fun trust (Ljava/io/File;[B)V
+}
+
+public abstract interface class crow/agent/FireTimerOutcome {
+}
+
+public final class crow/agent/FireTimerOutcome$BudgetExhausted : crow/agent/FireTimerOutcome {
+	public fun <init> (Lcrow/agent/AgentTimer;Lcrow/agent/AgentTimer;J)V
+	public final fun component1 ()Lcrow/agent/AgentTimer;
+	public final fun component2 ()Lcrow/agent/AgentTimer;
+	public final fun component3 ()J
+	public final fun copy (Lcrow/agent/AgentTimer;Lcrow/agent/AgentTimer;J)Lcrow/agent/FireTimerOutcome$BudgetExhausted;
+	public static synthetic fun copy$default (Lcrow/agent/FireTimerOutcome$BudgetExhausted;Lcrow/agent/AgentTimer;Lcrow/agent/AgentTimer;JILjava/lang/Object;)Lcrow/agent/FireTimerOutcome$BudgetExhausted;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getRescheduled ()Lcrow/agent/AgentTimer;
+	public final fun getRetryAfterMillis ()J
+	public final fun getTimer ()Lcrow/agent/AgentTimer;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class crow/agent/FireTimerOutcome$DuplicateOrInactive : crow/agent/FireTimerOutcome {
+	public static final field INSTANCE Lcrow/agent/FireTimerOutcome$DuplicateOrInactive;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class crow/agent/FireTimerOutcome$Fired : crow/agent/FireTimerOutcome {
+	public fun <init> (Lcrow/agent/AgentTimer;JLcrow/agent/AgentTimer;)V
+	public final fun component1 ()Lcrow/agent/AgentTimer;
+	public final fun component2 ()J
+	public final fun component3 ()Lcrow/agent/AgentTimer;
+	public final fun copy (Lcrow/agent/AgentTimer;JLcrow/agent/AgentTimer;)Lcrow/agent/FireTimerOutcome$Fired;
+	public static synthetic fun copy$default (Lcrow/agent/FireTimerOutcome$Fired;Lcrow/agent/AgentTimer;JLcrow/agent/AgentTimer;ILjava/lang/Object;)Lcrow/agent/FireTimerOutcome$Fired;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getDueAtMillis ()J
+	public final fun getRescheduled ()Lcrow/agent/AgentTimer;
+	public final fun getTimer ()Lcrow/agent/AgentTimer;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
 }
 
 public final class crow/agent/InMemoryAgentEventLog : crow/agent/AgentEventLog {
@@ -1205,6 +1314,139 @@ public final class crow/agent/TestAgentClock : crow/agent/AgentClock {
 	public final fun advanceBy (J)J
 	public fun nowMillis ()J
 	public final fun set (J)V
+}
+
+public final class crow/agent/TimerBudget {
+	public static final field INSTANCE Lcrow/agent/TimerBudget;
+	public final fun advanceNextAtPast (JJJ)J
+	public final fun dedupKey (Ljava/lang/String;J)Ljava/lang/String;
+	public final fun maxOneShotsInRollingDay (Ljava/util/Collection;)I
+	public final fun parseTimerIdFromDedupKey (Ljava/lang/String;)Ljava/lang/String;
+	public final fun remainingDailyWakes (Ljava/util/Collection;)I
+	public final fun scheduledDailyWakes (Ljava/util/Collection;)I
+	public final fun shortestAllowedIntervalMinutes (I)Ljava/lang/Integer;
+	public final fun wakesPerDay (I)I
+}
+
+public final class crow/agent/TimerLimits {
+	public static final field INSTANCE Lcrow/agent/TimerLimits;
+	public static final field MAX_CONSECUTIVE_FAILURES I
+	public static final field MAX_TIMERS_APP_WIDE I
+	public static final field MAX_TIMERS_PER_AGENT I
+	public static final field MAX_WAKES_PER_DAY I
+	public static final field MINUTES_PER_DAY I
+	public static final field MIN_ONE_SHOT_DELAY_MILLIS J
+	public static final field MIN_ONE_SHOT_DELAY_MINUTES I
+	public static final field MIN_PERIODIC_MINUTES I
+	public static final field ROLLING_WINDOW_MILLIS J
+}
+
+public abstract interface class crow/agent/TimerSchedule {
+	public abstract fun getNextAtMillis ()J
+}
+
+public final class crow/agent/TimerSchedule$OneShot : crow/agent/TimerSchedule {
+	public fun <init> (J)V
+	public final fun component1 ()J
+	public final fun copy (J)Lcrow/agent/TimerSchedule$OneShot;
+	public static synthetic fun copy$default (Lcrow/agent/TimerSchedule$OneShot;JILjava/lang/Object;)Lcrow/agent/TimerSchedule$OneShot;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getAtMillis ()J
+	public fun getNextAtMillis ()J
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class crow/agent/TimerSchedule$Recurring : crow/agent/TimerSchedule {
+	public fun <init> (IJ)V
+	public final fun component1 ()I
+	public final fun component2 ()J
+	public final fun copy (IJ)Lcrow/agent/TimerSchedule$Recurring;
+	public static synthetic fun copy$default (Lcrow/agent/TimerSchedule$Recurring;IJILjava/lang/Object;)Lcrow/agent/TimerSchedule$Recurring;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getEveryMinutes ()I
+	public fun getNextAtMillis ()J
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class crow/agent/TimerStatus : java/lang/Enum {
+	public static final field Active Lcrow/agent/TimerStatus;
+	public static final field Paused Lcrow/agent/TimerStatus;
+	public static fun getEntries ()Lkotlin/enums/EnumEntries;
+	public static fun valueOf (Ljava/lang/String;)Lcrow/agent/TimerStatus;
+	public static fun values ()[Lcrow/agent/TimerStatus;
+}
+
+public abstract interface class crow/agent/TimerStore {
+	public abstract fun activeCount (Ljava/lang/String;)I
+	public abstract fun addListener (Lkotlin/jvm/functions/Function1;)Lkotlin/jvm/functions/Function0;
+	public abstract fun cancel (Ljava/lang/String;Ljava/lang/String;)Z
+	public abstract fun cancelAll (Ljava/lang/String;)Ljava/util/List;
+	public abstract fun create (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Lcrow/agent/TimerSchedule;ZLcrow/agent/Provenance;Ljava/lang/String;J)Lcrow/agent/CreateTimerResult;
+	public static synthetic fun create$default (Lcrow/agent/TimerStore;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Lcrow/agent/TimerSchedule;ZLcrow/agent/Provenance;Ljava/lang/String;JILjava/lang/Object;)Lcrow/agent/CreateTimerResult;
+	public abstract fun find (Ljava/lang/String;Ljava/lang/String;)Lcrow/agent/AgentTimer;
+	public abstract fun list (Ljava/lang/String;)Ljava/util/List;
+	public abstract fun listAll ()Ljava/util/List;
+	public abstract fun recentWakeCount (Ljava/lang/String;J)I
+	public abstract fun recordFire (Ljava/lang/String;Ljava/lang/String;Ljava/lang/Long;J)Lcrow/agent/FireTimerOutcome;
+	public abstract fun recordRunOutcome (Ljava/lang/String;Ljava/lang/String;Z)Lcrow/agent/AgentTimer;
+	public abstract fun totalActiveCount ()I
+}
+
+public final class crow/agent/TimerStore$DefaultImpls {
+	public static synthetic fun create$default (Lcrow/agent/TimerStore;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Lcrow/agent/TimerSchedule;ZLcrow/agent/Provenance;Ljava/lang/String;JILjava/lang/Object;)Lcrow/agent/CreateTimerResult;
+}
+
+public abstract interface class crow/agent/TimerStoreChange {
+	public abstract fun getAgentId ()Ljava/lang/String;
+}
+
+public final class crow/agent/TimerStoreChange$ClearedAgent : crow/agent/TimerStoreChange {
+	public fun <init> (Ljava/lang/String;Ljava/util/List;)V
+	public synthetic fun <init> (Ljava/lang/String;Ljava/util/List;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun component2 ()Ljava/util/List;
+	public final fun copy (Ljava/lang/String;Ljava/util/List;)Lcrow/agent/TimerStoreChange$ClearedAgent;
+	public static synthetic fun copy$default (Lcrow/agent/TimerStoreChange$ClearedAgent;Ljava/lang/String;Ljava/util/List;ILjava/lang/Object;)Lcrow/agent/TimerStoreChange$ClearedAgent;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun getAgentId ()Ljava/lang/String;
+	public final fun getTimerIds ()Ljava/util/List;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class crow/agent/TimerStoreChange$Removed : crow/agent/TimerStoreChange {
+	public fun <init> (Ljava/lang/String;Ljava/lang/String;)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun component2 ()Ljava/lang/String;
+	public final fun copy (Ljava/lang/String;Ljava/lang/String;)Lcrow/agent/TimerStoreChange$Removed;
+	public static synthetic fun copy$default (Lcrow/agent/TimerStoreChange$Removed;Ljava/lang/String;Ljava/lang/String;ILjava/lang/Object;)Lcrow/agent/TimerStoreChange$Removed;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun getAgentId ()Ljava/lang/String;
+	public final fun getTimerId ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class crow/agent/TimerStoreChange$Upserted : crow/agent/TimerStoreChange {
+	public fun <init> (Ljava/lang/String;Lcrow/agent/AgentTimer;)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun component2 ()Lcrow/agent/AgentTimer;
+	public final fun copy (Ljava/lang/String;Lcrow/agent/AgentTimer;)Lcrow/agent/TimerStoreChange$Upserted;
+	public static synthetic fun copy$default (Lcrow/agent/TimerStoreChange$Upserted;Ljava/lang/String;Lcrow/agent/AgentTimer;ILjava/lang/Object;)Lcrow/agent/TimerStoreChange$Upserted;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun getAgentId ()Ljava/lang/String;
+	public final fun getTimer ()Lcrow/agent/AgentTimer;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class crow/agent/TimerTools {
+	public fun <init> (Ljava/lang/String;Lcrow/agent/TimerStore;Lkotlin/jvm/functions/Function0;)V
+	public synthetic fun <init> (Ljava/lang/String;Lcrow/agent/TimerStore;Lkotlin/jvm/functions/Function0;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun all ()Ljava/util/List;
+	public final fun getAgentId ()Ljava/lang/String;
 }
 
 public final class crow/agent/ToolArgumentException : java/lang/IllegalArgumentException {

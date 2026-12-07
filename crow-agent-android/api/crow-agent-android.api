@@ -246,3 +246,27 @@ public final class crow/agent/android/AgentToolCallStatus : java/lang/Enum {
 	public static fun values ()[Lcrow/agent/android/AgentToolCallStatus;
 }
 
+public final class crow/agent/android/AndroidTimerScheduler : java/lang/AutoCloseable {
+	public static final field ALARM_HANDLER Ljava/lang/String;
+	public static final field Companion Lcrow/agent/android/AndroidTimerScheduler$Companion;
+	public static final field DEFER_WORK_HANDLER Ljava/lang/String;
+	public static final field FIRE_WORK_HANDLER Ljava/lang/String;
+	public static final field PERIODIC_WORK_HANDLER Ljava/lang/String;
+	public fun <init> (Lcrow/runtime/ProcessHost;Lcrow/agent/TimerStore;Lcrow/agent/android/AgentHost;Lkotlinx/coroutines/CoroutineScope;Lkotlin/coroutines/CoroutineContext;Lcrow/agent/AgentClock;)V
+	public synthetic fun <init> (Lcrow/runtime/ProcessHost;Lcrow/agent/TimerStore;Lcrow/agent/android/AgentHost;Lkotlinx/coroutines/CoroutineScope;Lkotlin/coroutines/CoroutineContext;Lcrow/agent/AgentClock;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun cancel (Ljava/lang/String;Ljava/lang/String;)V
+	public final fun cancelAll (Ljava/lang/String;)V
+	public fun close ()V
+	public final fun observeAllTimers ()Lcrow/signals/Read;
+	public final fun observeTimers (Ljava/lang/String;)Lcrow/signals/Read;
+	public final fun rearmAll ()V
+}
+
+public final class crow/agent/android/AndroidTimerScheduler$Companion {
+	public final fun alarmName (Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;
+	public final fun deferWorkName (Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;
+	public final fun fireWorkName (Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;
+	public final fun getTHERMAL_DEFER_DELAY-UwyO8pc ()J
+	public final fun workName (Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;
+}
+
