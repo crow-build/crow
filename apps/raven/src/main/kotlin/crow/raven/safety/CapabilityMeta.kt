@@ -1,0 +1,451 @@
+package crow.raven.safety
+
+import crow.agent.AgentEvent
+import crow.agent.Capability
+import crow.agent.CapabilityGrantState
+import crow.agent.GrantDuration
+import crow.agent.ScopeMode
+import crow.agent.android.AgentActivityEntry
+import crow.raven.ravens.RavenScopes
+import crow.schema.JsonParser
+import crow.schema.JsonValue
+import crow.schema.ParseResult
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.time.format.FormatStyle
+import java.util.Locale
+
+/**
+ * Pure-JVM presentation metadata for one active R7 [Capability] (`RAVEN-R7.md` §§2–3).
+ *
+ * Kept free of UI and Android imports so formatters and summary logic run in fast JVM tests.
+ */
+internal data class CapabilityInfo(
+    val capability: Capability,
+    val label: String,
+    val shortLabel: String,
+    val description: String,
+    val isAlwaysAsk: Boolean = false,
+)
+
+/** Active R7 capability metadata and human-readable summary formatters. */
+internal object CapabilityMeta {
+    val active: List<CapabilityInfo> =
+        listOf(
+            CapabilityInfo(
+                capability = Capability.WorkspaceRead,
+                label = "Read files",
+                shortLabel = "Read",
+                description = "Read and search workspace notes and files",
+            ),
+            CapabilityInfo(
+                capability = Capability.WorkspaceWrite,
+                label = "Write files",
+                shortLabel = "Write",
+                description = "Save and edit notes and workspace files",
+            ),
+            CapabilityInfo(
+                capability = Capability.WorkspaceShell,
+                label = "Shell",
+                shortLabel = "Shell",
+                description = "Run confined workspace shell commands",
+                isAlwaysAsk = true,
+            ),
+            CapabilityInfo(
+                capability = Capability.Timers,
+                label = "Timers",
+                shortLabel = "Timers",
+                description = "Schedule and cancel follow-up timers",
+            ),
+            CapabilityInfo(
+                capability = Capability.ImageGeneration,
+                label = "Images",
+                shortLabel = "Images",
+                description = "Generate images with fal.ai",
+            ),
+            CapabilityInfo(
+                capability = Capability.Vault,
+                label = "Vault",
+                shortLabel = "Vault",
+                description = "Use vault items explicitly shared with this raven",
+            ),
+        )
+
+    private val byCapability: Map<Capability, CapabilityInfo> =
+        active.associateBy { it.capability }
+
+    fun info(capability: Capability): CapabilityInfo =
+        byCapability[capability]
+            ?: CapabilityInfo(
+                capability = capability,
+                label = capability.name,
+                shortLabel = capability.name,
+                description = capability.name,
+            )
+
+    fun label(capability: Capability): String = info(capability).label
+
+    fun stateSubtitle(capability: Capability, state: CapabilityGrantState): String =
+        when (state) {
+            CapabilityGrantState.Allowed ->
+                if (info(capability).isAlwaysAsk) "Allowed · always asks before running"
+                else "Allowed"
+            CapabilityGrantState.Ask ->
+                if (info(capability).isAlwaysAsk) "Always asks before running"
+                else "Asks before use"
+            CapabilityGrantState.Denied -> "Off"
+        }
+
+    /** TalkBack content description for a raven's capability toggle switch (`RAVEN-R7.md` §3). */
+    fun switchLabel(ravenName: String, capability: Capability): String =
+        "Allow $ravenName to use ${label(capability)}"
+
+    /**
+     * One-line summary for the new-raven scope confirmation card (`RAVEN-R7.md` §2), e.g.:
+     * `"Shopping will use: Files · Timers · Images · Shell (always asks)"` in Simple mode, or
+     * `"Shopping will ask before using any capability."` when every active capability is `Ask`.
+     */
+    fun formatCreationSummary(
+        ravenName: String,
+        scopes: Map<Capability, CapabilityGrantState>,
+        mode: ScopeMode,
+    ): String {
+        val name = ravenName.trim().ifEmpty { "This raven" }
+        val states =
+            RavenScopes.ACTIVE_CAPABILITIES.associateWith { cap ->
+                scopes[cap] ?: CapabilityGrantState.Ask
+            }
+        if (states.values.all { it == CapabilityGrantState.Ask }) {
+            return if (mode == ScopeMode.Strict) {
+                "$name will ask before using any capability (Strict mode)."
+            } else {
+                "$name will ask before using any capability."
+            }
+        }
+        if (states.values.all { it == CapabilityGrantState.Denied }) {
+            return "$name won't have any capabilities enabled."
+        }
+
+        val parts = ArrayList<String>()
+        val readAllowed = states[Capability.WorkspaceRead] == CapabilityGrantState.Allowed
+        val writeAllowed = states[Capability.WorkspaceWrite] == CapabilityGrantState.Allowed
+        when {
+            readAllowed && writeAllowed -> parts += "Files"
+            readAllowed -> parts += "Read files"
+            writeAllowed -> parts += "Write files"
+        }
+        if (states[Capability.Timers] == CapabilityGrantState.Allowed) parts += "Timers"
+        if (states[Capability.ImageGeneration] == CapabilityGrantState.Allowed) parts += "Images"
+        if (states[Capability.Vault] == CapabilityGrantState.Allowed) parts += "Vault"
+        val shellState = states[Capability.WorkspaceShell]
+        if (shellState == CapabilityGrantState.Allowed || shellState == CapabilityGrantState.Ask) {
+            parts += "Shell (always asks)"
+        }
+
+        if (parts.isEmpty()) {
+            val askOthers =
+                RavenScopes.ACTIVE_CAPABILITIES.filter { states[it] == CapabilityGrantState.Ask }
+                    .map(::label)
+            return if (askOthers.isEmpty()) {
+                "$name won't have any capabilities enabled."
+            } else {
+                "$name will ask before using: ${askOthers.joinToString(" · ")}"
+            }
+        }
+        return "$name will use: ${parts.joinToString(" · ")}"
+    }
+}
+
+/** R7a2 Activity log filter pills (Vault and Receipts arrive in R7e/R7f). */
+public enum class ActivityFilter(public val label: String) {
+    All("All"),
+    Actions("Actions"),
+    Approvals("Approvals"),
+}
+
+/** Category of one formatted [ActivityItem]. */
+public enum class ActivityCategory {
+    Action,
+    Approval,
+}
+
+/** Visual tone for an [ActivityItem] row icon. */
+public enum class ActivityTone {
+    Neutral,
+    Positive,
+    Warning,
+    Error,
+}
+
+/** One human-readable row rendered on `ActivityLogScreen`, guaranteed free of raw JSON or secrets. */
+public data class ActivityItem(
+    val id: String,
+    val agentId: String,
+    val ravenName: String,
+    val description: String,
+    val timestampMillis: Long,
+    val category: ActivityCategory,
+    val tone: ActivityTone,
+)
+
+/**
+ * Pure-JVM formatter translating durable [AgentActivityEntry] lists from `AgentHost.readActivity`
+ * into human-readable [ActivityItem] rows (`RAVEN-R7.md` §3).
+ *
+ * Security invariant: never embeds raw tool arguments JSON, file contents, shell command strings,
+ * tool outputs, or vault/secret values in any row description.
+ */
+internal object ActivityFormatter {
+    private const val LABEL_LIMIT = 48
+
+    fun format(
+        entries: List<AgentActivityEntry>,
+        ravenNames: Map<String, String>,
+    ): List<ActivityItem> {
+        if (entries.isEmpty()) return emptyList()
+
+        // Index requests by (agentId, runId, callId) and approvalId so results and decisions can
+        // produce concise single human descriptions without duplicating every tool call.
+        val toolRequests = HashMap<Triple<String, String, String>, AgentEvent.ToolCallRequested>()
+        val toolResultsByCall = HashSet<Triple<String, String, String>>()
+        val approvalRequests = HashMap<Pair<String, String>, AgentEvent.ApprovalRequested>()
+        val grantTimestamps = HashSet<Pair<String, Long>>()
+
+        for (entry in entries) {
+            when (val ev = entry.event) {
+                is AgentEvent.ToolCallRequested ->
+                    toolRequests[Triple(entry.agentId, ev.runId, ev.callId)] = ev
+                is AgentEvent.ToolResult ->
+                    toolResultsByCall += Triple(entry.agentId, ev.runId, ev.callId)
+                is AgentEvent.ApprovalRequested ->
+                    approvalRequests[entry.agentId to ev.approvalId] = ev
+                is AgentEvent.CapabilityGranted ->
+                    grantTimestamps += entry.agentId to ev.timestampMillis
+                else -> Unit
+            }
+        }
+
+        val items = ArrayList<ActivityItem>(entries.size)
+        for (entry in entries) {
+            val ravenName = ravenNames[entry.agentId] ?: entry.agentId
+            val id = "${entry.agentId}:${entry.seq}"
+            when (val ev = entry.event) {
+                is AgentEvent.ToolResult -> {
+                    val req = toolRequests[Triple(entry.agentId, ev.runId, ev.callId)]
+                    val desc =
+                        formatCompletedTool(
+                            toolName = ev.toolName,
+                            argumentsJson = req?.argumentsJson,
+                            isError = ev.isError,
+                        )
+                    items +=
+                        ActivityItem(
+                            id = id,
+                            agentId = entry.agentId,
+                            ravenName = ravenName,
+                            description = desc,
+                            timestampMillis = ev.timestampMillis,
+                            category = ActivityCategory.Action,
+                            tone = if (ev.isError) ActivityTone.Error else ActivityTone.Neutral,
+                        )
+                }
+                is AgentEvent.ToolCallRequested -> {
+                    // Only show pending/uncompleted tool requests; completed ones appear via ToolResult.
+                    if (Triple(entry.agentId, ev.runId, ev.callId) !in toolResultsByCall) {
+                        items +=
+                            ActivityItem(
+                                id = id,
+                                agentId = entry.agentId,
+                                ravenName = ravenName,
+                                description = formatPendingTool(ev.toolName, ev.argumentsJson),
+                                timestampMillis = ev.timestampMillis,
+                                category = ActivityCategory.Action,
+                                tone = ActivityTone.Neutral,
+                            )
+                    }
+                }
+                is AgentEvent.ApprovalRequested -> {
+                    items +=
+                        ActivityItem(
+                            id = id,
+                            agentId = entry.agentId,
+                            ravenName = ravenName,
+                            description = formatApprovalRequest(ev.toolName, ev.argumentsJson),
+                            timestampMillis = ev.timestampMillis,
+                            category = ActivityCategory.Approval,
+                            tone = if (ev.tainted) ActivityTone.Warning else ActivityTone.Neutral,
+                        )
+                }
+                is AgentEvent.CapabilityGranted -> {
+                    items +=
+                        ActivityItem(
+                            id = id,
+                            agentId = entry.agentId,
+                            ravenName = ravenName,
+                            description = formatCapabilityGrant(ev.capability, ev.duration),
+                            timestampMillis = ev.timestampMillis,
+                            category = ActivityCategory.Approval,
+                            tone = ActivityTone.Positive,
+                        )
+                }
+                is AgentEvent.ApprovalResolved -> {
+                    // When a ForThisTask/Always CapabilityGranted already recorded the approval at
+                    // the same timestamp, skip the redundant plain Approved row.
+                    if (ev.approved && (entry.agentId to ev.timestampMillis) in grantTimestamps) {
+                        continue
+                    }
+                    val req = approvalRequests[entry.agentId to ev.approvalId]
+                    val action = shortActionLabel(req?.toolName, req?.argumentsJson)
+                    val desc =
+                        if (ev.approved) "You allowed $action once"
+                        else "You denied $action"
+                    items +=
+                        ActivityItem(
+                            id = id,
+                            agentId = entry.agentId,
+                            ravenName = ravenName,
+                            description = desc,
+                            timestampMillis = ev.timestampMillis,
+                            category = ActivityCategory.Approval,
+                            tone = if (ev.approved) ActivityTone.Positive else ActivityTone.Warning,
+                        )
+                }
+                // PrivacyReceipt rows arrive in R7f (don't surface raw payloads in R7a2).
+                is AgentEvent.PrivacyReceiptRecorded -> Unit
+                else -> Unit
+            }
+        }
+        return items
+    }
+
+    fun filter(items: List<ActivityItem>, filter: ActivityFilter): List<ActivityItem> =
+        when (filter) {
+            ActivityFilter.All -> items
+            ActivityFilter.Actions -> items.filter { it.category == ActivityCategory.Action }
+            ActivityFilter.Approvals -> items.filter { it.category == ActivityCategory.Approval }
+        }
+
+    /** Formats [timestampMillis] relative to [nowMillis] or as a localized clock/date string. */
+    fun formatTime(
+        timestampMillis: Long,
+        nowMillis: Long,
+        zone: ZoneId = ZoneId.systemDefault(),
+        locale: Locale = Locale.getDefault(),
+    ): String {
+        val diffMs = nowMillis - timestampMillis
+        if (diffMs in 0L until 60_000L) return "Just now"
+        if (diffMs in 60_000L until 3_600_000L) return "${diffMs / 60_000L}m ago"
+        val instant = Instant.ofEpochMilli(timestampMillis).atZone(zone)
+        val nowZoned = Instant.ofEpochMilli(nowMillis).atZone(zone)
+        return if (instant.toLocalDate() == nowZoned.toLocalDate()) {
+            DateTimeFormatter.ofLocalizedTime(FormatStyle.SHORT).withLocale(locale).format(instant)
+        } else {
+            DateTimeFormatter.ofPattern("MMM d, ", locale)
+                .format(instant) +
+                DateTimeFormatter.ofLocalizedTime(FormatStyle.SHORT).withLocale(locale).format(instant)
+        }
+    }
+
+    private fun formatCompletedTool(
+        toolName: String,
+        argumentsJson: String?,
+        isError: Boolean,
+    ): String {
+        val path = safePath(argumentsJson)
+        val timerLabel = safeField(argumentsJson, "label")
+        return if (isError) {
+            when (toolName) {
+                "read" -> if (path != null) "Couldn't read $path" else "Couldn't read file"
+                "write" -> if (path != null) "Couldn't save $path" else "Couldn't save file"
+                "edit" -> if (path != null) "Couldn't edit $path" else "Couldn't edit file"
+                "glob", "grep" -> "Workspace search failed"
+                "sh" -> "Shell command didn't run"
+                "set_timer" ->
+                    if (timerLabel != null) "Couldn't set timer “$timerLabel”" else "Couldn't set timer"
+                "list_timers" -> "Couldn't check timers"
+                "cancel_timer" -> "Couldn't cancel timer"
+                "generate_image" -> "Couldn't generate image"
+                else -> "Couldn't use $toolName"
+            }
+        } else {
+            when (toolName) {
+                "read" -> if (path != null) "Read $path" else "Read a workspace file"
+                "write" -> if (path != null) "Saved $path" else "Saved a workspace file"
+                "edit" -> if (path != null) "Edited $path" else "Edited a workspace file"
+                "glob" -> "Listed workspace files"
+                "grep" -> "Searched workspace files"
+                "sh" -> "Ran sh"
+                "set_timer" ->
+                    if (timerLabel != null) "Set timer “$timerLabel”" else "Set a timer"
+                "list_timers" -> "Checked timers"
+                "cancel_timer" -> "Cancelled a timer"
+                "generate_image" -> "Generated an image"
+                else -> "Used $toolName"
+            }
+        }
+    }
+
+    private fun formatPendingTool(toolName: String, argumentsJson: String?): String {
+        val path = safePath(argumentsJson)
+        val timerLabel = safeField(argumentsJson, "label")
+        return when (toolName) {
+            "read" -> if (path != null) "Reading $path" else "Reading a file"
+            "write" -> if (path != null) "Saving $path" else "Saving a file"
+            "edit" -> if (path != null) "Editing $path" else "Editing a file"
+            "glob", "grep" -> "Searching workspace files"
+            "sh" -> "Running sh"
+            "set_timer" -> if (timerLabel != null) "Setting timer “$timerLabel”" else "Setting a timer"
+            "list_timers" -> "Checking timers"
+            "cancel_timer" -> "Cancelling a timer"
+            "generate_image" -> "Generating an image"
+            else -> "Using $toolName"
+        }
+    }
+
+    private fun formatApprovalRequest(toolName: String, argumentsJson: String?): String =
+        "Asked to ${shortActionLabel(toolName, argumentsJson)}"
+
+    private fun formatCapabilityGrant(capability: Capability, duration: GrantDuration): String {
+        val capLabel = CapabilityMeta.label(capability)
+        val suffix =
+            when (duration) {
+                GrantDuration.Once -> "once"
+                GrantDuration.ForThisTask -> "for this task"
+                GrantDuration.Always -> "always"
+            }
+        return "You allowed $capLabel $suffix"
+    }
+
+    private fun shortActionLabel(toolName: String?, argumentsJson: String?): String {
+        val path = safePath(argumentsJson)
+        val timerLabel = safeField(argumentsJson, "label")
+        return when (toolName) {
+            "read" -> if (path != null) "read $path" else "read a file"
+            "write" -> if (path != null) "save $path" else "save a file"
+            "edit" -> if (path != null) "edit $path" else "edit a file"
+            "glob", "grep" -> "search workspace files"
+            "sh" -> "run sh"
+            "set_timer" -> if (timerLabel != null) "set timer “$timerLabel”" else "set a timer"
+            "list_timers" -> "check timers"
+            "cancel_timer" -> "cancel a timer"
+            "generate_image" -> "generate an image"
+            null -> "run an action"
+            else -> "use $toolName"
+        }
+    }
+
+    private fun safePath(argumentsJson: String?): String? =
+        safeField(argumentsJson, "path")?.takeIf { !it.contains("{{vault:") }
+
+    private fun safeField(argumentsJson: String?, key: String): String? {
+        if (argumentsJson.isNullOrBlank()) return null
+        val obj =
+            ((JsonParser.parse(argumentsJson) as? ParseResult.Success)?.value as? JsonValue.Obj)
+                ?: return null
+        val raw = (obj.fields[key] as? JsonValue.Str)?.value ?: return null
+        val cleaned = raw.replace(Regex("\\s+"), " ").trim()
+        if (cleaned.isEmpty() || "{{vault:" in cleaned) return null
+        return if (cleaned.length <= LABEL_LIMIT) cleaned else cleaned.take(LABEL_LIMIT) + "…"
+    }
+}

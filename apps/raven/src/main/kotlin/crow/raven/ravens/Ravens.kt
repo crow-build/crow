@@ -7,6 +7,9 @@ import crow.signals.Read
 import crow.signals.Signal
 import crow.signals.signal
 import java.io.File
+import kotlin.coroutines.CoroutineContext
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 /**
  * The person's ravens (`RAVEN.md` §3), kept as open files in [directory]: who they are, the shared
@@ -69,9 +72,46 @@ public class Ravens(public val directory: AgentDirectory) {
         return created
     }
 
-    /** Adds a raven from [profile] (never a second primary) and returns it with its new id. */
-    public fun create(profile: AgentProfile): AgentProfile =
-        directory.create(profile.copy(primary = false)).also { refresh() }
+    /**
+     * Adds a raven from [profile] (never a second primary) and returns it with its new id.
+     *
+     * When [beforePublish] is supplied, it runs after [directory] assigns the raven's id and
+     * **before** [list] publishes the new raven, so per-raven state (such as capability scopes)
+     * can be persisted before observers of [list] (like `RavenReplies`'s Simple-default seeding)
+     * react to the new raven (`RAVEN-R7.md` §2).
+     */
+    public fun create(
+        profile: AgentProfile,
+        beforePublish: (AgentProfile) -> Unit = {},
+    ): AgentProfile {
+        val created = directory.create(profile.copy(primary = false))
+        beforePublish(created)
+        refresh()
+        return created
+    }
+
+    /**
+     * Creates a raven off the UI thread on [io], runs [beforePublish] on [io] before [list]
+     * publishes the new raven, and then refreshes [list] on the caller's dispatcher.
+     *
+     * Use this from UI flows that persist capability scopes alongside creation so all disk I/O
+     * stays off the UI thread and `ScopeStore.setAgentScopes` strictly precedes any observer of
+     * [list] (`RAVEN-R7.md` §§1–2).
+     */
+    public suspend fun createAsync(
+        profile: AgentProfile,
+        io: CoroutineContext = Dispatchers.IO,
+        beforePublish: suspend (AgentProfile) -> Unit = {},
+    ): AgentProfile {
+        val created =
+            withContext(io) {
+                val createdProfile = directory.create(profile.copy(primary = false))
+                beforePublish(createdProfile)
+                createdProfile
+            }
+        refresh()
+        return created
+    }
 
     /** Saves an edited [profile]; whether it's the primary doesn't change. */
     public fun update(profile: AgentProfile) {

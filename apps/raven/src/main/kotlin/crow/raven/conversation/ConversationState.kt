@@ -1,5 +1,6 @@
 package crow.raven.conversation
 
+import crow.agent.GrantDuration
 import crow.raven.data.ChatErrorKind
 import crow.raven.data.ChatMessage
 import crow.raven.data.Conversation
@@ -243,10 +244,13 @@ public class ConversationState(
     }
 
     /** Answers the approval the running reply waits for: the raven goes on, or is told no. */
-    public fun answer(approved: Boolean) {
+    public fun answer(
+        approved: Boolean,
+        grantDuration: GrantDuration = GrantDuration.Once,
+    ) {
         val id = activeConversationId.peek() ?: return
         if (isRaven(id)) {
-            checkNotNull(ravenReplies).answer(id, approved)
+            checkNotNull(ravenReplies).answer(id, approved, grantDuration)
         }
     }
 
