@@ -40,7 +40,7 @@ import crow.system.WorkResult
 import crow.system.WorkSchedule
 import crow.system.WorkStatus
 import crow.system.foreground
-import crow.system.lastExitSource
+import crow.system.lastExit
 import crow.system.power
 import crow.system.work
 import java.util.concurrent.atomic.AtomicLong
@@ -479,14 +479,12 @@ public class AgentHost(
 
     private fun recoverOpenRunsInternal(fromWorkHandler: Boolean) {
         if (closed) return
-        // Read before any resumed run reschedules raven:recover; attach the ProcessExitSource on
-        // the graph thread so getOrPut never runs runWithOwner off-thread.
+        // Read before any resumed run reschedules raven:recover.
         val recoverWorkStatus = process.work.status(RECOVER_WORK_NAME).peek()
-        val exitSource = process.lastExitSource
         scope.launch(io) {
             if (closed) return@launch
             // ActivityManager is a binder call on API 30+: off the caller thread.
-            val exitAtRecovery = exitSource.lastExit
+            val exitAtRecovery = process.lastExit
             val profiles =
                 try {
                     directory.list()

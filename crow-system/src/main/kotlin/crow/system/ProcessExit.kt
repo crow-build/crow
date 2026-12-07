@@ -101,21 +101,6 @@ public class FakeProcessExit(initial: ProcessExit? = null) : ProcessExitSource {
 public val LastExitProcessKey: ProcessKey<ProcessExitSource> = ProcessKey("crow.system.lastExit")
 
 /**
- * Process-scoped [ProcessExitSource] attached lazily under [LastExitProcessKey].
- *
- * Obtain on the graph thread before hopping to a background dispatcher so capability attachment
- * (`ProcessHost.getOrPut`) never touches reactive owner state off the graph thread, then read
- * [ProcessExitSource.lastExit] on `Dispatchers.IO` (where Android performs the one-time
- * `ActivityManager.getHistoricalProcessExitReasons` binder call).
- */
-public val ProcessHost.lastExitSource: ProcessExitSource
-    get() =
-        getOrPut(LastExitProcessKey) {
-            val ctx = runCatching { androidContext }.getOrNull()
-            if (ctx != null) AndroidProcessExitSource(ctx) else FakeProcessExit()
-        }
-
-/**
  * Previous-process exit reason read once per process start (`RAVEN-R6.md` §§2, 9).
  *
  * On Android API 30+, queries `ActivityManager.getHistoricalProcessExitReasons(packageName, 0, 1)`
@@ -124,17 +109,21 @@ public val ProcessHost.lastExitSource: ProcessExitSource
  * the host's [FakeProcessExit] (default `null`).
  */
 public val ProcessHost.lastExit: ProcessExit?
-    get() = lastExitSource.lastExit
+    get() =
+        getOrPut(LastExitProcessKey) {
+            val ctx = runCatching { androidContext }.getOrNull()
+            if (ctx != null) AndroidProcessExitSource(ctx) else FakeProcessExit()
+        }.lastExit
 
 /**
- * Android [ProcessExitSource] reading `ActivityManager.getHistoricalProcessExitReasons` lazily
- * once on first [lastExit] read on API 30+ and caching the mapped [ProcessExit].
+ * Android [ProcessExitSource] reading `ActivityManager.getHistoricalProcessExitReasons` once at
+ * construction on API 30+ and caching the mapped [ProcessExit].
  */
 internal class AndroidProcessExitSource(
     context: Context,
     sdkInt: Int = Build.VERSION.SDK_INT,
 ) : ProcessExitSource {
-    override val lastExit: ProcessExit? by lazy { queryLastExit(context, sdkInt) }
+    override val lastExit: ProcessExit? = queryLastExit(context, sdkInt)
 
     internal companion object {
         internal fun queryLastExit(
