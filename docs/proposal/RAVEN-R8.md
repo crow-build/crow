@@ -133,19 +133,145 @@ Four tools in `NotificationTools` (`crow-agent`, pure JVM over `NotificationBack
 
 ## 4. The assistant role and screen context
 
-*(In progress — `ROLE_ASSISTANT` / `VoiceInteractionService`, long-press power/home flow, `AssistStructure` vs screenshot scope and tainting.)*
+Builds on `crow-system` (`Permissions`, `CrowAuthActivity`), `crow-codegen` (`CrowSystemManifestContributor`), `SensitiveContentFilter` (§2.1), and Raven's `raven://` deep-link routing (`apps/raven/src/main/kotlin/crow/raven/notify/RavenDeepLinks.kt`).
+
+### 4.1 Role registration & services (`crow-system`)
+
+- **Opt-in manifest (`crow.jsonc`):** Enabled via `"android": { "system": { "assistant": true } }`. `CrowSystemManifestContributor` emits:
+  1. `crow.system.CrowVoiceInteractionService` (`android:exported="true"`, `android:permission="android.permission.BIND_VOICE_INTERACTION"`, `<intent-filter><action android:name="android.service.voice.VoiceInteractionService"/></intent-filter>`, `<meta-data android:name="android.voice_interaction" android:resource="@xml/crow_voice_interaction"/>`).
+  2. `crow.system.CrowVoiceInteractionSessionService` (`android:exported="false"`, `android:permission="android.permission.BIND_VOICE_INTERACTION"`).
+  3. An `android.intent.action.ASSIST` (`CATEGORY_DEFAULT`) `<intent-filter>` on the app's generated launcher `Activity` for devices/shortcuts that invoke `ACTION_ASSIST` directly.
+- **`crow-system/src/main/res/xml/crow_voice_interaction.xml`:**
+  - Sets `android:sessionService="crow.system.CrowVoiceInteractionSessionService"`, `android:supportsAssist="true"`, `android:supportsLaunchVoiceAssistFromKeyguard="false"`.
+  - Disabling keyguard launch (`false`) prevents exposing screen context or triggering ravens from a locked device.
+- **Role detection & request (`SpecialAccess.AssistantRole` in `crow-system`):**
+  - **API 29+:** `RoleManager.isRoleHeld(RoleManager.ROLE_ASSISTANT)`. Request launches `RoleManager.createRequestRoleIntent(RoleManager.ROLE_ASSISTANT)` through `CrowAuthActivity` (returning to Raven when closed), falling back to `Settings.ACTION_VOICE_INPUT_SETTINGS` if the OEM blocks or omits the role dialog.
+  - **API 26–28:** Reads `Settings.Secure.getString(contentResolver, "assistant")` against `ComponentName(packageName, CrowVoiceInteractionService::class.java.name)`; `openSettings` opens `Settings.ACTION_VOICE_INPUT_SETTINGS`.
+  - Refreshes automatically on foreground return (`AndroidPermissions.refreshAll()`).
+
+### 4.2 Invocation flow (long-press power / corner swipe / home hold)
+
+1. The person holds power (or swipes from bottom corner / holds home). Android calls `CrowVoiceInteractionSession.onShow` → `onHandleAssist(AssistState)` (API 29+) or `onHandleAssist(Bundle?, AssistStructure?, AssistContent?)` (API 26–28).
+2. **`CrowVoiceInteractionSession` immediately hands off to Raven's own Activity** via `raven://assistant?token=<uuid>` (with `FLAG_ACTIVITY_NEW_TASK | FLAG_ACTIVITY_SINGLE_TOP`) and calls `hide()` / `finish()` on the system session.
+   - **Why hand off to Raven's Activity instead of rendering inside `VoiceInteractionSession`:** Maintaining a second UI window inside `VoiceInteractionSession` would duplicate `CrowActivity`'s insets, IME animation, biometric prompt host, and Liquid Glass surfaces. Handing off opens the **Primary raven** directly with full composer, markdown, approval cards, and biometric prompts.
+3. Inside `ConversationScreen`, Raven switches to the **Primary raven** and focuses the composer.
+
+### 4.3 Screen context: `AssistStructure` in R8, screenshots deferred to R9+
+
+- **In R8: structured text (`AssistStructure` + `AssistContent`), default OFF.**
+  - Controlled by `Capability.ScreenContext` (`PhonePoolState` requires `SpecialAccess.AssistantRole` + user toggle `"Include screen text when invoked"` in Settings → Safety & permissions → **Assistant**, default **OFF**; per-raven scope on Primary defaults to `Ask` / `Allowed` once enabled).
+  - **Extraction (`AssistStructureExtractor` in `crow-system`, bounded and deterministic):**
+    - Walks `AssistStructure.WindowNode` → `ViewNode` breadth-first, keeping only visible nodes (`visibility == View.VISIBLE`) with non-blank `text` or `contentDescription`.
+    - **Automatic password & secure-window exclusion:** Android itself blanks `FLAG_SECURE` windows (banking apps, password managers, Raven's Vault) before delivering `AssistStructure`. In addition, `AssistStructureExtractor` **unconditionally skips** any `ViewNode` whose `inputType` carries `TYPE_TEXT_VARIATION_PASSWORD`, `TYPE_TEXT_VARIATION_VISIBLE_PASSWORD`, `TYPE_TEXT_VARIATION_WEB_PASSWORD`, or `TYPE_NUMBER_VARIATION_PASSWORD`, or whose `autofillHints` include `"password"` / `"creditCardNumber"` / `"creditCardSecurityCode"`.
+    - Captures `packageName` (from `WindowNode` / `AssistContent`), optional `webUri` (stripped of query/fragment credentials if any), and flattened visible text capped at **16 KB** (max 200 nodes).
+    - Runs `SensitiveContentFilter` (§2.1) over the extracted text **immediately** inside `AndroidAssistantRelay`.
+  - **Ephemeral in-memory buffer + explicit person attachment:**
+    - `AndroidAssistantRelay` holds the redacted `ScreenSnapshot` **only in memory** under a random single-use token (60-second TTL, max 1 entry, zero disk write until the person sends).
+    - Above the Primary raven's composer, Raven shows a dismissible attachment tag: **`Screen · <AppName> [×]`** (using `LensRadius.xs` per the Lens shape standard, matching `TimerWakePill`). Tapping `×` discards the buffer immediately so the prompt runs clean (`Provenance.Trusted`).
+    - When the person taps Send with the tag still attached, `RavenReplies` enqueues `InboxEvent.ExternalEvent(id = "screen:$token", source = "screen:<packageName>", text = snapshot.formattedText, provenance = Provenance.Untrusted)` **paired with** the person's `InboxEvent.UserMessage(Trusted)` in the same run.
+    - **Taint guarantee:** Every byte from `AssistStructure` enters strictly as **`Provenance.Untrusted`** with `source = "screen:<packageName>"` (`TaintSources.screen(pkg)`). Asking "summarize this page" completes smoothly with no approval; any hidden prompt injection on that screen trying to write files, set timers, reply to notifications, launch intents, or read contacts/location/calendar is stopped behind an approval card citing `"It read screen text from <AppName>"`.
+- **Deferred to R9+: `onHandleScreenshot(Bitmap?)`.**
+  - `CrowVoiceInteractionSession.onHandleScreenshot(screenshot: Bitmap?)` discards the bitmap immediately in R8 (never stored, never sent).
+  - **Why deferred:** Sending a raw screenshot bitmap to a cloud vision model without on-device OCR redaction (`RAVEN-R7.md` §10) would bypass `SensitiveContentFilter` and transmit visible 2FA codes, balances, and passwords directly to the provider. Vision + ML Kit OCR redaction belong together in R9+.
 
 ## 5. Intent tools
 
-*(In progress — alarms, timers, calendar insert, email/share, dial vs call, maps, open app, settings pages; capabilities, scopes, always-ask + biometrics, result handling.)*
+Intent tools (`IntentTools` in `crow-agent`, backed by `AndroidIntentExecutor` in `crow-agent-android`) give ravens hands into standard Android apps with **zero dangerous runtime permissions** and Play-safe visibility.
+
+### 5.1 Tool catalog & safety classification
+
+All intent tools declare:
+- `requiredCapabilities = setOf(Capability.Intents)` (`Capability.Intents` joins `PhonePoolState.NO_OS_GATE` because Android intents need no runtime grant; per-raven scope in `ScopeStore` defaults to `Ask` in Strict mode and `Ask` for specialists / `Allowed` for Primary in Simple mode).
+- `ToolRisk.SideEffect` (never `ReadOnly` — every intent sends model-chosen text/targets to another app, so a tainted run **always** pauses for `Once` approval!).
+- `ToolReplayPolicy.AtMostOnce` (never re-launch an app/dialer/share sheet twice after a crash).
+- `VaultConsumerMode.Forbidden` (vault placeholders are rejected before approval or execution).
+
+| Tool | Android Intent | Always-Ask / Biometrics | Arguments & Validation | Result returned (`Provenance.Trusted`) |
+|---|---|---|---|---|
+| `set_alarm` | `AlarmClock.ACTION_SET_ALARM` (`EXTRA_SKIP_UI = false`) | Scope-gated (`Intents`); asks when tainted or backgrounded | `hour: 0..23`, `minute: 0..59`, `label?: String` (≤100), `days?: List<DayOfWeek>`. Uses normal permission `com.android.alarm.permission.SET_ALARM`. `EXTRA_SKIP_UI = false` so Clock opens for visual confirmation. | `"Opened Clock to set alarm for HH:MM."` |
+| `set_countdown` | `AlarmClock.ACTION_SET_TIMER` (`EXTRA_SKIP_UI = false`) | Scope-gated (`Intents`); asks when tainted or backgrounded | `seconds: 1..86400`, `label?: String` (≤100). Named `set_countdown` (not `set_timer`) so models never confuse OS Clock countdowns with Raven's durable wake-up `TimerTools.set_timer`. | `"Opened Clock countdown for <duration>."` |
+| `insert_calendar_event` | `Intent(Intent.ACTION_INSERT, CalendarContract.Events.CONTENT_URI)` | Scope-gated (`Intents`); asks when tainted or backgrounded | `title` (non-blank, ≤150), `start_iso`, `end_iso`, `all_day = false`, `location?`, `description?` (≤2000). **No `WRITE_CALENDAR` needed** — opens native Calendar editor draft so the person picks the account and taps Save. | `"Opened calendar event draft '<title>'."` |
+| `compose_email` | `Intent(Intent.ACTION_SENDTO, Uri.parse("mailto:"))` | **`AlwaysAskCategory.ActingAsPerson`**, `requiresBiometrics = false` | `to: List<String>` (valid email syntax, no CR/LF/header injection, max 10), `subject` (≤200), `body` (≤8000). Opens email composer draft; person still taps Send in their mail app. | `"Opened email draft to <count> recipient(s)."` |
+| `share_text` | `Intent.createChooser(Intent(ACTION_SEND).setType("text/plain"), ...)` | **`AlwaysAskCategory.ActingAsPerson`**, `requiresBiometrics = false` | `text` (non-blank, ≤8000), `subject?` (≤200). Always pauses in Raven before opening Android Sharesheet so a model can never push unapproved text into the share sheet. | `"Opened Android share sheet."` |
+| `dial_number` | `Intent(Intent.ACTION_DIAL, Uri.parse("tel:..."))` | **`AlwaysAskCategory.ActingAsPerson`**, `requiresBiometrics = false` | `number: String` matching `^[0-9+\-(). ]{3,25}$`. **Rejects `*` and `#`** (blocks USSD/MMI secret code injection like `*#*#` or call-forwarding codes). Opens dialer pre-filled; person presses Call. | `"Opened dialer for <number>."` |
+| `open_maps` | `Intent(Intent.ACTION_VIEW, Uri.parse("geo:..."))` | Scope-gated (`Intents`); asks when tainted or backgrounded | Either `query: String` (URL-encoded into `geo:0,0?q=...`) or `latitude`/`longitude` (`-90..90`, `-180..180`) with optional `label`. Standard RFC 5870 `geo:` URI works with any installed maps app. | `"Opened maps for <query/coords>."` |
+| `open_app` | `PackageManager.getLaunchIntentForPackage(pkg)` | Scope-gated (`Intents`); asks when tainted or backgrounded | `package_name` or `app_name` resolved strictly against launchable `MAIN`/`LAUNCHER` apps (via Play-safe `<queries><intent><action MAIN/><category LAUNCHER/></intent></queries>` — **never** `QUERY_ALL_PACKAGES`). Blocks launching Raven itself; fails with `ToolArgumentException` listing close matches if ambiguous. | `"Opened <appLabel>."` |
+| `open_settings` | Closed `SettingsPage` enum → fixed `Settings.ACTION_*` constant | Scope-gated (`Intents`); asks when tainted or backgrounded | Closed enum only: `Wifi`, `Bluetooth`, `Display`, `Sound`, `Battery`, `Notifications`, `AppInfo`, `Location`, `Date`, `Accessibility`, `Security`. **Never accepts raw intent action strings or arbitrary URIs** (prevents intent-redirection attacks). | `"Opened <page> settings."` |
+
+- **Dial vs Call decision:** R8 ships **`dial_number` (`ACTION_DIAL`) only** and intentionally **omits `call_phone` (`ACTION_CALL` / `CALL_PHONE`)**. Pre-filling the dialer needs zero dangerous permissions, is Play-safe, and guarantees neither a hallucination nor a prompt injection can silently dial emergency or premium-rate numbers.
+- **Why draft handoffs (`compose_email`, `share_text`, `dial_number`) set `AlwaysAskCategory.ActingAsPerson` with `requiresBiometrics = false`:** Every outbound handoff toward another person pauses for explicit `Once` approval in Raven (never `For this task` or `Always`), while biometrics stay reserved for actions that execute *directly* without a second OS confirmation screen (`reply_notification`, vault reveals, payments/credentials).
+- **Android 10+ Background Activity Launch (BAL) handling:**
+  - Android blocks `startActivity` from background services/workers.
+  - Every `IntentTools` tool checks `isForeground()` in `callSafety(args)`: if Raven is currently backgrounded (`!process.isForeground.peek()`), `callSafety` escalates to `AlwaysAsk` so the run pauses and posts a `Review` notification. Tapping `Review` brings Raven to the foreground, and tapping `Allow` executes `startActivity` immediately from the foreground Activity!
+  - If `startActivity` throws `ActivityNotFoundException` or `SecurityException` (for example, no email or maps app installed), `AndroidIntentExecutor` catches it and returns a `Provenance.Trusted` error naming only the requested capability (`"No app is installed to handle maps links"` — never echoing raw external exception messages).
 
 ## 6. Runtime-permission tools and phone-pool grant flow
 
-*(In progress — location, contacts, calendar read vs write split; `Permissions.openAppSettings()`, approval-card Grant button, and Phone Pool chips.)*
+R7 built `PhonePoolState`, `ApprovalKind.PhonePoolMissing`, and `AgentRunner` Precedence #3 (`RAVEN-R7.md` §2, Review decision 1) and explicitly deferred the OS-backed runtime-permission tools, `Permissions.openAppSettings()`, the approval-card Grant button, and the Phone Pool chips to R8.
+
+### 6.1 Which runtime-permission tools are in R8 (and the read vs write split)
+
+| Capability | Android Permission(s) in `apps/raven/crow.jsonc` | Tool(s) in `DeviceDataTools` (`crow-agent`) | Read vs Write split | Risk, Replay & Provenance |
+|---|---|---|---|---|
+| **`Capability.Location`** | `ACCESS_COARSE_LOCATION`, `ACCESS_FINE_LOCATION` (**foreground only — NO `ACCESS_BACKGROUND_LOCATION`**) | `get_location(precision: "approximate" \| "precise" = "approximate")` | **Read-only** | `ToolRisk.SideEffect` + `replayPolicy = AtLeastOnce` (clean Allowed = zero prompt; **tainted run pauses before sending GPS coordinates to the cloud model!**). Output: `{ latitude, longitude, accuracyMeters, ageSeconds, provider }` (`Provenance.Trusted`, rounded to 3 decimal places for `approximate`). Uses platform `LocationManager.getCurrentLocation` (API 30+) / `requestSingleUpdate` fallback (API 26–29) with 10 s timeout and zero Play Services dependency. Background runs fail cleanly (`"Location is only available while Raven is open"`). |
+| **`Capability.Contacts`** | `READ_CONTACTS` only (**NO `WRITE_CONTACTS`**) | `search_contacts(query: String, limit: Int = 10)` | **Read-only** (writing contacts is deferred; avoids silent address-book corruption) | `ToolRisk.SideEffect` + `replayPolicy = AtLeastOnce` (tainted run pauses before reading contacts!). Queries `ContactsContract.CommonDataKinds.Phone` + `Email` + `Organization` on `Dispatchers.IO`, capped at 20 results. Output runs through `SensitiveContentFilter` and returns **`Provenance.Untrusted`** (`source = "contacts"`) because synced contact fields/notes can carry untrusted third-party text. |
+| **`Capability.Calendar`** | `READ_CALENDAR` only (**NO `WRITE_CALENDAR`**) | `list_calendar_events(from_iso: String, to_iso: String, limit: Int = 30)` | **Read via `READ_CALENDAR`; write via Intent handoff (`insert_calendar_event`, §5)** | `ToolRisk.SideEffect` + `replayPolicy = AtLeastOnce` (tainted run pauses before reading calendar!). Queries `CalendarContract.Instances.CONTENT_URI` on `Dispatchers.IO` so recurring events expand accurately; window capped at 90 days, description snippets capped at 500 chars. Output runs through `SensitiveContentFilter` and returns **`Provenance.Untrusted`** (`source = "calendar"`) — **critical defense against hostile third-party calendar invites!** |
+
+- **`Capability.Camera` and `Capability.Photos` stay reserved for R9+:** No camera or photo-library permissions are added to `apps/raven/crow.jsonc` in R8 (`RAVEN-R7.md` §10).
+- **Default per-raven scope for `Location`, `Contacts`, `Calendar`:** `Ask` in **both** Simple and Strict modes (even for Primary), so installing R8 never silently grants phone sensors to existing ravens.
+
+### 6.2 `Permissions.openAppSettings()`, `AndroidPhonePool`, Grant button, and Phone Pool chips
+
+1. **`Permissions.openAppSettings()` (`crow-system`):**
+   - Added to `Permissions` interface (`crow-system/src/main/kotlin/crow/system/Permissions.kt`) and `FakePermissions`.
+   - Launches `Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", context.packageName, null))` from the foreground Activity; returns `Boolean` (never throws).
+2. **`AndroidPhonePool` (`crow-agent-android`):**
+   - Derives a live `Read<PhonePoolState>` from `ProcessHost.permissions`:
+     - Always in pool (`PhonePoolState.NO_OS_GATE`): `WorkspaceRead`, `WorkspaceWrite`, `WorkspaceShell`, `Timers`, `ImageGeneration`, `Vault`, **`Intents`**.
+     - Runtime-permission capabilities:
+       - `Capability.Location`: `status(ACCESS_COARSE_LOCATION) == Granted || status(ACCESS_FINE_LOCATION) == Granted` (with `get_location(precision = "precise")` gracefully falling back to coarse and reporting actual accuracy if the user picked Android 12+ "Approximate"!).
+       - `Capability.Contacts`: `status(READ_CONTACTS) == Granted`.
+       - `Capability.Calendar`: `status(READ_CALENDAR) == Granted`.
+     - Special-access capabilities:
+       - `Capability.NotificationListener`: `special(SpecialAccess.NotificationListener) == true`.
+       - `Capability.ScreenContext`: `special(SpecialAccess.AssistantRole) == true && screenContextEnabled.value`.
+   - Passed into `AgentHost(phonePool = { androidPhonePool.state.peek() })` so `AgentRunner` reads live OS grants before every tool call with zero disk cache.
+3. **Approval-card Grant flow (`ApprovalCardBase` / Lens `ApprovalCard` / `ApprovalPrompt`):**
+   - When `AgentRunner` pauses with `ApprovalKind.PhonePoolMissing(missingCapabilities)`:
+     - `ApprovalCardBase` (`crow-agent-ui`) gains `onGrantOsPermission: (() -> Unit)? = null` and `grantOsPermissionLabel: String = "Grant permission"` (and `ApprovalActions.grantOsPermission`). When `kind == ApprovalKind.PhonePoolMissing` and `onGrantOsPermission != null`, the primary action renders `grantOsPermissionLabel` instead of `Approve` (and hides `grantDurations`).
+     - In `RavenReplies` / `ApprovalPrompt`:
+       - If the missing capability is a runtime permission with `status == PermissionStatus.Denied`: button reads **`Grant permission`** → calls `appHost.requestPermission(...)` (for `Location`, requests `arrayOf(ACCESS_COARSE_LOCATION, ACCESS_FINE_LOCATION)` via `appHost.requestPermissions(...)`).
+       - If `status == PermissionStatus.PermanentlyDenied`: button reads **`Open App Settings`** → calls `process.permissions.openAppSettings()`.
+       - If the missing capability is `NotificationListener` or `ScreenContext`: button reads **`Open Settings`** → calls `process.permissions.openSettings(SpecialAccess.NotificationListener / AssistantRole)`.
+       - **Seamless resume:** An owner-scoped `effect` watches `androidPhonePool.state.value` while the card is pending: as soon as all `missingCapabilities` enter the phone pool:
+         - If the raven's scope for that capability is already `Allowed` and the run is clean (not tainted / not always-ask), Raven automatically enqueues `ApprovalDecision(approved = true, grantDuration = GrantDuration.Once)` and resumes the run with zero extra taps!
+         - If the raven's scope is `Ask` or the run is tainted, the card stays visible and immediately switches to the normal `ScopeGrant` (`Once`/`For this task`/`Always`) or tainted `Once` confirmation so the person explicitly grants the raven too.
+4. **Phone Pool bar on `PermissionsMatrixScreen` ("Who can do what"):**
+   - Top section above `SegmentedControl`: `"Phone permissions"` card with compact rounded chips (`LensRadius.sm`, 48 dp min touch target, full TalkBack state descriptions) for the five OS-backed R8 capabilities: `Notifications`, `Assistant`, `Location`, `Contacts`, `Calendar`.
+   - Ungranted chip shows muted outline + `"Off"` → tapping triggers the OS permission dialog (or `openSettings` / `openAppSettings` if `PermanentlyDenied`).
+   - Granted chip shows accent tint + `"On"` → tapping opens `process.permissions.openAppSettings()` (or the special-access Settings page) so the person can inspect or revoke at the OS level.
+   - Turning ON a raven's switch for an OS-backed capability that is not yet in the pool immediately prompts the OS grant and keeps the switch synced to the outcome (`RAVEN-R7.md` §3).
 
 ## 7. Raven-to-raven inbox messaging
 
-*(In progress — placement decision, `send_to_raven` tool vs deferral, untrusted cross-raven boundary, loop/depth caps.)*
+**Decision: include a tight, strictly bounded `send_to_raven` tool in R8 as the final independent slice (`R8f`).**
+
+- **Why R8 (not deferred to R9+):**
+  1. Every underlying primitive is already shipped: `InboxEvent.ExternalEvent` (`AgentInbox.kt:65`), `AgentHost.enqueue` (`AgentHost.kt:275`), `TaintSources.PREFIX_RAVEN` (`AgentSafety.kt:64`), and `AgentPrompt.compose(..., others)` (`AgentPrompt.kt:56-59`).
+  2. `RAVEN.md` §3 defines the primary raven as the front door that routes specialist work ("Ravens talk by sending events to each other's inboxes"). Once R8 adds notifications, calendar, contacts, and intents, routing work between a read-broadly Primary and narrow specialists becomes genuinely useful for the first time.
+  3. Placing it in its own final slice (`R8f`) keeps R8a–R8e completely unblocked and lets Claude review or defer `R8f` independently.
+- **Tool (`InterAgentTools` in `crow-agent`, pure JVM):**
+  - `send_to_raven(to_raven_id: String, message: String)`
+  - `ToolRisk.SideEffect`, `ToolReplayPolicy.AtMostOnce`, `VaultConsumerMode.Forbidden`, `requiredCapabilities = emptySet()` (no new capability knob — smallest surface; governed by taint gating + hard relay invariants below).
+  - Validates `to_raven_id` exists in `AgentDirectory` and `to_raven_id != currentAgentId` (self-send rejected via `ToolArgumentException`); caps `message` at 4,000 chars.
+- **Zero-privilege-escalation & anti-loop invariants (enforced in `crow-agent`):**
+  1. **Cross-raven messages are ALWAYS `Provenance.Untrusted`:** `InboxEvent.ExternalEvent(id = "raven:${context.idempotencyKey}", source = "raven:$senderAgentId", text = filteredMessage, provenance = Provenance.Untrusted, hopCount = currentHopCount + 1)`. Even if the sender raven was clean, the receiving raven treats the message as untrusted (`RAVEN-R7.md` §4), so a low-privilege raven can **never** escalate into a higher-privilege raven's silent side effects!
+  2. **Hard hop cap (`MAX_HOPS = 2`) & per-run cap (`MAX_SENDS_PER_RUN = 3`):** `InboxEvent.ExternalEvent` gains backward-compatible `hopCount: Int = 0` (default 0 for non-raven external events). When a run absorbs an event with `hopCount >= 2` (chain A → B → C), `send_to_raven` is refused synchronously (`"Cross-raven hop limit (2) reached; reply to the person instead"`) so two ravens can **never** enter an infinite ping-pong loop burning cloud tokens!
+  3. **Tainted sender asks before relaying:** Because `send_to_raven` is `ToolRisk.SideEffect`, a raven tainted by a notification, screen text, or calendar invite **must pause for person approval** before sending a message to another raven — blocking covert multi-agent prompt-injection relays!
+  4. **Sensitive-input filter runs on `message` before delivery:** Prevents forwarding leaked 2FA codes or credentials across ravens.
+- **Visibility in Raven UI:**
+  - Sender's conversation records `send_to_raven` as a normal `ReplyStep` (`"Messaged <TargetName>"`) and in `ActivityLogScreen`.
+  - Receiver's woken reply stores `senderLabel` (parallel to R6c's `timerLabel` field 16 → message field 17) and displays a compact `"From <SenderName>"` tag (`LensRadius.xs`, matching `TimerWakePill`). Receiver replies asynchronously in its own conversation and notifies via `AgentOutbox` (proactive, obeying its own daily budget, pacing, DND, and quiet hours).
 
 ## 8. Threat model and concrete attack walk-throughs
 
