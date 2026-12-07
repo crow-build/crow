@@ -18,7 +18,7 @@ Packages: `crow.lens` (`:crow-lens`), `crow.ui` (glass & `Icon`), `crow.symbols.
 - **Always floating, never bar backgrounds:** Top chrome (back + title, actions) and bottom chrome (`TabBar`) float as discrete Liquid Glass elements over scrolling content. Never put a full-width solid or blurred background slab behind a top bar.
 - **Shape rule (1 element vs >1 elements):**
   - **Small single-element glass controls** (single icon button, compact `%` badge, FAB/orb): use **`CircleShape`**.
-  - **Multi-element or wider glass containers** (`[← Back + Title]`, `[Logo + Title]`, labeled pills, grouped chrome): use **rounded corners** from `LensRadius` (a quarter of the height: 32 dp → `sm`, 44 dp → `md`, 52 dp → `lg`), **not** `CircleShape` and **not** circle-ended capsules.
+  - **Multi-element or wider glass containers** (`[← Back + Title]`, `[Logo + Title]`, labeled pills, grouped chrome): use **rounded corners** from `LensRadius` (about a third of the height: 32 dp → `sm`, 44 dp → `md`, 52 dp → `lg`), **not** `CircleShape` and **not** circle-ended capsules.
   - **Bars, fields, tracks, switches, grabbers:** `LensShape.Capsule`. Never a literal radius or `999.dp`: `LensShapeStandardTest` fails on one.
 - **Never chain `.clip(...)` on a `.glass(...)` node:** The glass shader already masks its continuous squircle outline and draws its drop shadow + interactive press swell outside layout bounds; `.clip(...)` crops corners, shadow, and swell.
 - **Always use reactive `style = { ... }` for dynamic glass:** Any `.glass(...)`, `.balloonGlass(...)`, or `GlassGroup(...)` that reads `Lens.colors.accent`, `Lens.colors.dark`, or preset signals MUST use the lambda overload so live theme/preset changes update in place.
@@ -35,7 +35,7 @@ LensTheme(dark = systemDarkTheme().value, accent = LensColors.Blue, glass = Lens
     // LensGlassAppearance (Liquid | Frosted | Clear) and dark mode. Read them inside a
     // glass(style = { … }) lambda; every Lens bar, toolbar and glass button already does.
     // LensGlass: the fixed presets (Chrome, Control, Lens, Panel, PanelDark, prominent(color))
-    // LensRadius: xs(6), sm(8), md(12), lg(16), xl(22), xxl(28), sheet(38), concentric(outer, inset)
+    // LensRadius: xs(8), sm(11), md(16), lg(22), xl(28), xxl(34), sheet(38), concentric(outer, inset)
     // LensShape.Capsule: fully round ends, only for bars, fields, tracks
     // LensMotion: smooth(350ms), snappy(250ms b=0.15), bouncy(400ms b=0.3)
 }
@@ -44,7 +44,7 @@ Note: `LensTheme` does **not** set `LocalIndication` (uses glass & spring feedba
 
 | Category | Lens Components (`crow.lens`) |
 |---|---|
-| **Buttons** | `Button(variant = Default\|Secondary\|Destructive\|Outline\|Ghost\|Link\|Glass\|GlassProminent, size = Sm\|Md\|Lg\|IconSm\|Icon\|IconLg)` (round icon buttons: 36, 44, 52 dp). Shape rule: icon-only = circle; text (± icon) = rounded corners (8/12/16 dp, `LensRadius.sm/md/lg`), never semicircle ends; `ToolbarTitle`, `SegmentedControl` and `Badge` follow it too (bars like `TabBar` and fields like `SearchField` keep their capsules) |
+| **Buttons** | `Button(variant = Default\|Secondary\|Destructive\|Outline\|Ghost\|Link\|Glass\|GlassProminent, size = Sm\|Md\|Lg\|IconSm\|Icon\|IconLg)` (round icon buttons: 36, 44, 52 dp). Shape rule: icon-only = circle; text (± icon) = rounded corners (11/16/22 dp, `LensRadius.sm/md/lg`), never semicircle ends; `ToolbarTitle`, `SegmentedControl` and `Badge` follow it too (bars like `TabBar` and fields like `SearchField` keep their capsules) |
 | **Chrome & Nav** | `LensScaffold`, `NavigationBar`, `TabBar(items: List<TabItem>, selected, onSelect, modifier, action, navigationBarInsets = true)` (`TabItem(label, icon: Symbol)`; floats itself 16 dp from the sides and 10 dp above the navigation bar, so don't pad it), `Tabs` / `TabList` / `TabTrigger` / `TabContent`, `Toolbar`, `ToolbarButton`, `ToolbarTitle`, `Sheet` |
 | **Content** | `Accordion` / `AccordionItem`, `Badge` (`Default\|Secondary\|Destructive\|Outline`), `Card`, `CardTitle`, `CardDescription`, `IconTile(icon, color)`, `ListGroup`, `ListRow`, `Skeleton`, `Empty(icon, title, description, actions = { … })` (shadcn's empty state; put the condition inside `actions`) |
 | **Controls & Gestures** | `Switch`, `SegmentedControl`, `Checkbox`, `RadioGroup`, `RadioItem`, `Slider`, `RangeSlider`, `Stepper`, `ProgressBar`, `ActivityIndicator`, `PullToRefreshBox`, `SwipeToDismissRow` |

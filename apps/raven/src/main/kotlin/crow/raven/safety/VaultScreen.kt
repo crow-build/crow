@@ -72,7 +72,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 private val VaultCardShape = RoundedCornerShape(LensRadius.lg)
-private val VaultChipShape = RoundedCornerShape(LensRadius.sm)
+private val VaultChipShape = RoundedCornerShape(LensRadius.xs)
 private val VaultBannerShape = RoundedCornerShape(LensRadius.md)
 private val VaultFieldBoxShape = RoundedCornerShape(LensRadius.md)
 

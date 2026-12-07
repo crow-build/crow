@@ -220,7 +220,7 @@ internal fun MessageRow(
  */
 @Ui
 private fun TimerWakePill(label: String) {
-    val shape = RoundedCornerShape(LensRadius.sm)
+    val shape = RoundedCornerShape(LensRadius.xs)
     Row(
         Modifier.background(Lens.colors.secondaryBackground, shape)
             .border(1.dp, Lens.colors.border, shape)

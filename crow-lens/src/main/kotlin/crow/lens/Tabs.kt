@@ -132,7 +132,7 @@ public fun TabList(
     val dir = layoutDirection()
     var rowWidthPx by signal(0)
     val trackShape = RoundedCornerShape(LensRadius.md)
-    val pillShape = RoundedCornerShape(LensRadius.sm)
+    val pillShape = TabPillShape
 
     val activeRect = derived {
         val key = tabs.state.selectedItem.value ?: return@derived null
@@ -223,7 +223,7 @@ public fun TabTrigger(
     }
 
     val triggerStyle = style {
-        shape(RoundedCornerShape(LensRadius.sm))
+        shape(TabPillShape)
         padding(horizontal = 12.dp)
         contentColor { Lens.colors.mutedForeground }
         textStyle(Lens.typography.subheadline.copy(fontWeight = FontWeight.Medium))
@@ -243,7 +243,7 @@ public fun TabTrigger(
                 .weight(1f)
                 .height(34.dp)
                 .minimumTouchTarget()
-                .clip(RoundedCornerShape(LensRadius.sm))
+                .clip(TabPillShape)
                 .onPlaced { x, _, w, _ -> tracker?.reportTab(value, x, w) },
         style = triggerStyle,
         enabled = enabled,
@@ -292,3 +292,6 @@ public fun TabContent(
         }
     }
 }
+
+/** The selected tab's pill: concentric with the [LensRadius.md] track it sits 4 dp inside. */
+private val TabPillShape = RoundedCornerShape(LensRadius.concentric(LensRadius.md, 4.dp))
