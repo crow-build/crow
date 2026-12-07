@@ -268,6 +268,9 @@ fi
 echo "Installing $APK_PATH onto $ANDROID_SERIAL..."
 adb_s install -r -t "$APK_PATH"
 adb_s shell pm clear "$PKG" >/dev/null
+# The first foreground reply asks for POST_NOTIFICATIONS (API 33+); its dialog would cover the
+# activity and swallow the next deep link, so grant it up front (a no-op below API 33).
+adb_s shell pm grant "$PKG" android.permission.POST_NOTIFICATIONS 2>/dev/null || true
 
 FAILURES=0
 
