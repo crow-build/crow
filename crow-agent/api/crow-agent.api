@@ -1260,12 +1260,15 @@ public abstract interface class crow/agent/TimerStoreChange {
 }
 
 public final class crow/agent/TimerStoreChange$ClearedAgent : crow/agent/TimerStoreChange {
-	public fun <init> (Ljava/lang/String;)V
+	public fun <init> (Ljava/lang/String;Ljava/util/List;)V
+	public synthetic fun <init> (Ljava/lang/String;Ljava/util/List;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public final fun component1 ()Ljava/lang/String;
-	public final fun copy (Ljava/lang/String;)Lcrow/agent/TimerStoreChange$ClearedAgent;
-	public static synthetic fun copy$default (Lcrow/agent/TimerStoreChange$ClearedAgent;Ljava/lang/String;ILjava/lang/Object;)Lcrow/agent/TimerStoreChange$ClearedAgent;
+	public final fun component2 ()Ljava/util/List;
+	public final fun copy (Ljava/lang/String;Ljava/util/List;)Lcrow/agent/TimerStoreChange$ClearedAgent;
+	public static synthetic fun copy$default (Lcrow/agent/TimerStoreChange$ClearedAgent;Ljava/lang/String;Ljava/util/List;ILjava/lang/Object;)Lcrow/agent/TimerStoreChange$ClearedAgent;
 	public fun equals (Ljava/lang/Object;)Z
 	public fun getAgentId ()Ljava/lang/String;
+	public final fun getTimerIds ()Ljava/util/List;
 	public fun hashCode ()I
 	public fun toString ()Ljava/lang/String;
 }

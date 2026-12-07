@@ -301,6 +301,8 @@ public sealed interface TimerStoreChange {
     /** All timers for [agentId] were cancelled and cleared. */
     public data class ClearedAgent(
         override val agentId: String,
+        /** Identifiers of the timers that were removed. */
+        public val timerIds: List<String> = emptyList(),
     ) : TimerStoreChange
 }
 
@@ -581,7 +583,7 @@ public class FileTimerStore(
             removedIds = state.timers.map { it.id }
             writeStateLocked(agentId, state.copy(timers = emptyList()))
         }
-        notifyListeners(TimerStoreChange.ClearedAgent(agentId))
+        notifyListeners(TimerStoreChange.ClearedAgent(agentId, removedIds))
         return removedIds
     }
 
