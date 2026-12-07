@@ -34,6 +34,7 @@ import kotlin.math.min
  * @param lineHeightPx Explicit line height in pixels, or `<= 0f` to use natural font metrics.
  * @param letterSpacingEm Additional letter spacing in `em` units (`0f` for default).
  * @param strikethrough Draws a strikethrough line through glyphs when `true`.
+ * @param monospace Uses the platform monospace typeface as the base family when `true`.
  */
 public class TextNodeStyle
 constructor(
@@ -44,6 +45,7 @@ constructor(
     internal val lineHeightPx: Float = 0f,
     internal val letterSpacingEm: Float = 0f,
     internal val strikethrough: Boolean = false,
+    internal val monospace: Boolean = false,
 ) {
     internal val paint: TextPaint =
         TextPaint(TextPaint.ANTI_ALIAS_FLAG).apply {
@@ -51,18 +53,22 @@ constructor(
             this.color = color
             if (letterSpacingEm != 0f) letterSpacing = letterSpacingEm
             if (strikethrough) isStrikeThruText = true
+            val family =
+                if (monospace) android.graphics.Typeface.MONOSPACE
+                else android.graphics.Typeface.DEFAULT
             if (weight != 400) {
                 typeface =
                     if (android.os.Build.VERSION.SDK_INT >= 28) {
-                        android.graphics.Typeface.create(
-                            android.graphics.Typeface.DEFAULT,
-                            weight,
-                            false,
-                        )
+                        android.graphics.Typeface.create(family, weight, false)
                     } else {
-                        if (weight >= 600) android.graphics.Typeface.DEFAULT_BOLD
-                        else android.graphics.Typeface.DEFAULT
+                        android.graphics.Typeface.create(
+                            family,
+                            if (weight >= 600) android.graphics.Typeface.BOLD
+                            else android.graphics.Typeface.NORMAL,
+                        )
                     }
+            } else if (monospace) {
+                typeface = family
             }
         }
     private val metrics: Paint.FontMetricsInt = paint.fontMetricsInt
