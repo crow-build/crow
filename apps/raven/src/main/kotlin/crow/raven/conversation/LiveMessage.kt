@@ -27,6 +27,7 @@ public class LiveMessage(
     initialSteps: List<ReplyStep> = emptyList(),
     initialRunId: String? = null,
     initialResuming: Boolean = false,
+    initialFreshAfter: Boolean = false,
 ) {
     public val text: Signal<String> = signal(initialText)
     public val thinking: Signal<String> = signal(initialThinking)
@@ -52,6 +53,8 @@ public class LiveMessage(
 
     /** Durable agent run identifier linking this bubble to its `crow-agent` run, if any. */
     public val runId: Signal<String?> = signal(initialRunId)
+    /** The person started fresh right after this message ([ChatMessage.freshAfter]). */
+    public val freshAfter: Signal<Boolean> = signal(initialFreshAfter)
 
     /**
      * `true` while a recovered run is resuming after a process kill before new stream deltas arrive
@@ -90,6 +93,7 @@ public class LiveMessage(
             imagePrompt = imagePrompt.peek(),
             steps = steps.peek(),
             runId = runId.peek(),
+            freshAfter = freshAfter.peek(),
         )
 
     public companion object {
@@ -107,6 +111,7 @@ public class LiveMessage(
                 initialImagePrompt = msg.imagePrompt,
                 initialSteps = msg.steps,
                 initialRunId = msg.runId,
+                initialFreshAfter = msg.freshAfter,
             )
     }
 }

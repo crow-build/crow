@@ -766,6 +766,81 @@ class RavenRepliesTest {
     }
 
     @Test
+    fun startFreshLeavesOneMarkOnTheLastMessageThatIsStored() {
+        val s = setup(listOf(ModelResponse(text = "Hi, Ada."), ModelResponse(text = "Again.")))
+        assertFalse(s.chat.state.canStartFresh.peek(), "nothing to start fresh from")
+        s.send("Hello")
+        assertTrue(s.chat.state.canStartFresh.peek())
+
+        s.chat.state.startFresh()
+        s.settle()
+        assertTrue(s.reply().freshAfter.peek())
+        assertFalse(s.chat.state.canStartFresh.peek(), "a second Start fresh would change nothing")
+        s.chat.state.startFresh()
+        val stored = s.chat.repository.loadMessages(s.conversationId)
+        assertEquals(listOf(false, true), stored.map { it.freshAfter })
+        val roundTrip = stored.map { crow.raven.data.MessageCodec.decode(crow.raven.data.MessageCodec.encode(it)) }
+        assertEquals(listOf(false, true), roundTrip.map { it.freshAfter }, "the mark is in the stored record")
+
+        // The mark stays where it was; the new exchange can start fresh again.
+        s.send("Next")
+        assertEquals(listOf(false, true, false, false), s.chat.repository.loadMessages(s.conversationId).map { it.freshAfter })
+        assertTrue(s.chat.state.canStartFresh.peek())
+        assertFalse("Hello" in s.requestText())
+    }
+
+    @Test
+    fun aRavensOwnModelIsTheOneItsRepliesUse() {
+        val s = setup(listOf(ModelResponse(text = "One."), ModelResponse(text = "Two.")))
+        s.send("Hi")
+        assertEquals(s.chat.settings.modelId.peek(), s.requests().last().model, "no model of its own: Settings'")
+        s.ravens.update(checkNotNull(s.ravens.primary()).copy(model = "anthropic/claude-opus-5.5"))
+        s.send("Hi again")
+        assertEquals("anthropic/claude-opus-5.5", s.requests().last().model)
+    }
+
+    @Test
+    fun startFreshAndAMessageRightAfterItKeepTheirOrder() {
+        val gate = Gate()
+        val s =
+            setup(
+                handler = { _, i -> if (i == 0) gate.hold() else ModelResponse(text = "fresh") },
+                io = kotlinx.coroutines.Dispatchers.IO,
+            )
+        s.chat.send("swordfish")
+        while (!gate.entered.isCompleted) s.idle()
+        // Both wait behind the stopped reply's last writes, and run in the order asked.
+        s.chat.state.startFresh()
+        s.chat.send("two")
+        gate.release.complete(Unit)
+        s.settle()
+        assertEquals("fresh", s.reply().text.peek())
+        assertFalse("swordfish" in s.requestText(), "the reply after Start fresh saw what came before it")
+    }
+
+    @Test
+    fun aReplyStoppedWhileItWaitsKeepsItsPlaceInTheQueue() {
+        val gate = Gate()
+        val s =
+            setup(
+                handler = { _, i -> if (i == 0) gate.hold() else ModelResponse(text = "reply $i") },
+                io = kotlinx.coroutines.Dispatchers.IO,
+            )
+        s.chat.send("one")
+        while (!gate.entered.isCompleted) s.idle()
+        // "two" waits behind the stopped "one", and is stopped too; "three" still waits for "one".
+        s.chat.state.stop()
+        assertTrue(s.chat.send("two"))
+        s.chat.state.stop()
+        assertTrue(s.chat.send("three"))
+        s.idle()
+        assertEquals(1, s.requests().size, "a reply ran while a stopped one still had the log")
+        gate.release.complete(Unit)
+        s.settle()
+        assertEquals("reply 1", s.reply().text.peek())
+    }
+
+    @Test
     fun aDeletedRavensFilesGoOnlyAfterItsLogCloses() {
         val gate = Gate()
         val s = setup(handler = { _, _ -> gate.hold() }, io = kotlinx.coroutines.Dispatchers.IO)

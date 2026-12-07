@@ -159,6 +159,49 @@ public final class crow/agent/android/AgentLiveState {
 	public fun toString ()Ljava/lang/String;
 }
 
+public final class crow/agent/android/AgentNotificationNames {
+	public fun <init> (Ljava/lang/String;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function2;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)V
+	public synthetic fun <init> (Ljava/lang/String;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function2;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun component2 ()Lkotlin/jvm/functions/Function1;
+	public final fun component3 ()Lkotlin/jvm/functions/Function2;
+	public final fun component4 ()Ljava/lang/String;
+	public final fun component5 ()Ljava/lang/String;
+	public final fun component6 ()Ljava/lang/String;
+	public final fun component7 ()Ljava/lang/String;
+	public final fun component8 ()Ljava/lang/String;
+	public final fun copy (Ljava/lang/String;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function2;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)Lcrow/agent/android/AgentNotificationNames;
+	public static synthetic fun copy$default (Lcrow/agent/android/AgentNotificationNames;Ljava/lang/String;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function2;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;ILjava/lang/Object;)Lcrow/agent/android/AgentNotificationNames;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getAgentLink ()Lkotlin/jvm/functions/Function1;
+	public final fun getApprovalLink ()Lkotlin/jvm/functions/Function2;
+	public final fun getChannelPrefix ()Ljava/lang/String;
+	public final fun getDenyHandler ()Ljava/lang/String;
+	public final fun getDenyLabel ()Ljava/lang/String;
+	public final fun getReplyHandler ()Ljava/lang/String;
+	public final fun getReplyLabel ()Ljava/lang/String;
+	public final fun getReviewLabel ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class crow/agent/android/AgentNotifier {
+	public static final field APPROVAL_KEY_PREFIX Ljava/lang/String;
+	public static final field CONVERSATION_ID_PREFIX Ljava/lang/String;
+	public static final field Companion Lcrow/agent/android/AgentNotifier$Companion;
+	public static final field MESSAGE_KEY_PREFIX Ljava/lang/String;
+	public fun <init> (Lcrow/runtime/ProcessHost;Lcrow/agent/AgentOutbox;Lcrow/agent/android/AgentNotificationNames;Lcrow/signals/Read;Lkotlin/jvm/functions/Function3;Lkotlin/jvm/functions/Function3;Lkotlinx/coroutines/CoroutineScope;Lkotlin/coroutines/CoroutineContext;Lkotlin/jvm/functions/Function0;Lkotlin/jvm/functions/Function0;)V
+	public synthetic fun <init> (Lcrow/runtime/ProcessHost;Lcrow/agent/AgentOutbox;Lcrow/agent/android/AgentNotificationNames;Lcrow/signals/Read;Lkotlin/jvm/functions/Function3;Lkotlin/jvm/functions/Function3;Lkotlinx/coroutines/CoroutineScope;Lkotlin/coroutines/CoroutineContext;Lkotlin/jvm/functions/Function0;Lkotlin/jvm/functions/Function0;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun deleteAgent (Ljava/lang/String;)V
+	public final fun enqueue (Lcrow/agent/OutboxItem;)V
+	public final fun evaluate ()V
+	public final fun resolve (Ljava/lang/String;)V
+	public final fun syncChannel (Ljava/lang/String;Ljava/lang/String;Z)V
+}
+
+public final class crow/agent/android/AgentNotifier$Companion {
+}
+
 public final class crow/agent/android/AgentRuntimeConfig {
 	public fun <init> (Ljava/lang/String;Lcrow/agent/ModelProvider;Lcrow/agent/AgentToolRegistry;Ljava/lang/String;Lkotlin/jvm/functions/Function0;Lcrow/agent/SecretVault;Lcrow/agent/AgentScope;Ljava/lang/String;Ljava/lang/Long;IIII)V
 	public synthetic fun <init> (Ljava/lang/String;Lcrow/agent/ModelProvider;Lcrow/agent/AgentToolRegistry;Ljava/lang/String;Lkotlin/jvm/functions/Function0;Lcrow/agent/SecretVault;Lcrow/agent/AgentScope;Ljava/lang/String;Ljava/lang/Long;IIIIILkotlin/jvm/internal/DefaultConstructorMarker;)V
@@ -223,5 +266,29 @@ public final class crow/agent/android/AgentToolCallStatus : java/lang/Enum {
 	public static fun getEntries ()Lkotlin/enums/EnumEntries;
 	public static fun valueOf (Ljava/lang/String;)Lcrow/agent/android/AgentToolCallStatus;
 	public static fun values ()[Lcrow/agent/android/AgentToolCallStatus;
+}
+
+public final class crow/agent/android/AndroidTimerScheduler : java/lang/AutoCloseable {
+	public static final field ALARM_HANDLER Ljava/lang/String;
+	public static final field Companion Lcrow/agent/android/AndroidTimerScheduler$Companion;
+	public static final field DEFER_WORK_HANDLER Ljava/lang/String;
+	public static final field FIRE_WORK_HANDLER Ljava/lang/String;
+	public static final field PERIODIC_WORK_HANDLER Ljava/lang/String;
+	public fun <init> (Lcrow/runtime/ProcessHost;Lcrow/agent/TimerStore;Lcrow/agent/android/AgentHost;Lkotlinx/coroutines/CoroutineScope;Lkotlin/coroutines/CoroutineContext;Lcrow/agent/AgentClock;)V
+	public synthetic fun <init> (Lcrow/runtime/ProcessHost;Lcrow/agent/TimerStore;Lcrow/agent/android/AgentHost;Lkotlinx/coroutines/CoroutineScope;Lkotlin/coroutines/CoroutineContext;Lcrow/agent/AgentClock;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun cancel (Ljava/lang/String;Ljava/lang/String;)V
+	public final fun cancelAll (Ljava/lang/String;)V
+	public fun close ()V
+	public final fun observeAllTimers ()Lcrow/signals/Read;
+	public final fun observeTimers (Ljava/lang/String;)Lcrow/signals/Read;
+	public final fun rearmAll ()V
+}
+
+public final class crow/agent/android/AndroidTimerScheduler$Companion {
+	public final fun alarmName (Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;
+	public final fun deferWorkName (Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;
+	public final fun fireWorkName (Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;
+	public final fun getTHERMAL_DEFER_DELAY-UwyO8pc ()J
+	public final fun workName (Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;
 }
 

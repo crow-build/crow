@@ -1,6 +1,6 @@
 # Streaming Markdown on a Real Phone
 
-**Status:** measured once, 2026-12-06, on a Snapdragon 695 phone. · **Harness:** [benchmarks/stream-md](../../benchmarks/stream-md/) · **Raw:** [stream-md-phone-sd695-2026-12-06.jsonl](stream-md-phone-sd695-2026-12-06.jsonl)
+**Status:** baseline and one fix measured, 2026-12-06, on a Snapdragon 695 phone. · **Harness:** [benchmarks/stream-md](../../benchmarks/stream-md/) · **Raw:** [baseline](stream-md-phone-sd695-2026-12-06.jsonl), [after the code typeface fix](stream-md-phone-sd695-2026-12-06-code-typeface.jsonl)
 
 ## What it measures
 
@@ -14,7 +14,7 @@ Three modes, each run 5 times, interleaved, from a cold `am start`:
 
 Device: Xiaomi `2201116SG` (Snapdragon 695, Android 13 / API 33), display at 60 Hz (16.7 ms budget), plugged in. A `release` R8 build of main `8f7a5fee` (APK 317 KB), `cmd package compile -m speed`.
 
-## Results (median of 5 runs)
+## Baseline (median of 5 runs)
 
 | Mode | Frames | Missed deadline | Total p50 / p90 / p99 (ms) | UI thread p50 / p90 / p99 (ms) | RenderThread p50 / p90 (ms) | Stream time vs nominal |
 |---|---:|---:|---:|---:|---:|---:|
@@ -30,13 +30,37 @@ Streaming is not smooth on this phone. Most frames miss the 60 Hz deadline in ev
 - **Plain text is worse at the median and better in the tail.** One growing 3.8k-character `Text` re-lays out everything on each chunk (UI p50 16 ms), but it never builds new nodes, so its tail is shorter.
 - **RenderThread is not the problem here:** 8–10 ms median for markdown, 5–6 ms for plain text.
 
+## Profile: a typeface per syntax token
+
+`simpleperf` on the phone (markdown at 400 chars/s, release build with `-PstreamProfile`) put 59% of the main thread in text measure and 40% inside `SpanTypefaceMetricSpan`, 30% of it in MIUI's `Paint.setTypeface` hook. Every syntax-highlighted token carried `monospace = true`, and the whole code text had a monospace span on top. Text layout applies a metric span to every styled run on every measure and draw, so each run set the paint's typeface again.
+
+The fix: `TextStyle.monospace` sets the typeface once on the base paint; markdown's code style uses it (and forces it when a design system's code style doesn't); syntax spans carry only color (comments keep italic); and a typeface span that changes nothing, such as inline code inside code, leaves the paint alone.
+
+## After the fix (median of 5 runs)
+
+Same phone, same harness, release build of `agent/stream-perf` (APK 317 KB).
+
+| Mode | Frames | Missed deadline | Total p50 / p90 / p99 (ms) | UI thread p50 / p90 / p99 (ms) | RenderThread p50 / p90 (ms) | Stream time vs nominal |
+|---|---:|---:|---:|---:|---:|---:|
+| markdown 400 | 321 | 44.9% (was 77.6%) | 17.1 / 29.7 / 41.7 | 5.7 / 16.8 / 26.8 | 6.0 / 12.3 | 11.0 s vs 9.6 s |
+| markdown 1500 | 161 | 11.2% (was 42.9%) | 16.1 / 28.6 / 40.6 | 5.8 / 15.7 / 29.3 | 5.9 / 8.0 | 3.6 s vs 2.6 s |
+| plain 400 | 322 | 74.2% (was 77.0%) | 26.0 / 35.3 / 46.8 | 17.6 / 25.9 / 36.5 | 5.4 / 8.0 | 11.3 s vs 9.6 s |
+
+The phone ran faster in runs 4 and 5 for every mode, the plain-text control included (its missed deadlines fell from ~79% to ~25%), so read the medians with that in mind. The plain-text mode doesn't touch the changed code, and comparing each markdown mode with plain text in the same run cancels the drift:
+
+| UI thread vs plain text, same run (median, range) | Baseline | After |
+|---|---:|---:|
+| markdown 400, p90 | 1.48× (1.22–1.66) | 0.86× (0.65–0.95) |
+| markdown 1500, p90 | 1.63× (1.36–1.94) | 0.61× (0.58–0.79) |
+| markdown 400, p99 | 1.57× (1.32–1.60) | 0.93× (0.67–1.35) |
+
+Markdown went from about 1.5× plain text's tail to below it.
+
 ## What to try next
 
-Not done yet; this run is the baseline.
-
-1. **Lay out only what grew at the tail:** split a code fence into one text node per line, so a new chunk re-lays out only the last line; do the same for long paragraphs (split at finished lines).
+1. **Lay out only what grew at the tail:** plain text is now the slower mode; one growing text node re-lays out everything per chunk. Split long paragraphs at finished lines, as code already splits into 24-line parts.
 2. **Coalesce chunks per frame:** apply all text that arrived since the last frame once, instead of once per chunk.
-3. Profile the p90 frames on this phone (simpleperf or Perfetto) before and after each change, and rerun this harness.
+3. Profile again on this phone; bold and italic spans in prose still set the typeface per run.
 
 ## Reproduce
 
@@ -45,4 +69,4 @@ gradle :benchmarks:stream-md:assembleRelease
 ANDROID_SERIAL=<serial> benchmarks/stream-md/measure.sh docs/benchmarks/stream-md-<device>-YYYY-MM-DD.jsonl 5
 ```
 
-Keep the phone awake and unlocked for the whole run (about 3 minutes); a locked screen records 0 frames. Add `--no-install` when the APK is already installed (MIUI asks to confirm every USB install).
+Keep the phone awake and unlocked for the whole run (about 3 minutes); a locked screen records 0 frames. Add `--no-install` when the APK is already installed (MIUI asks to confirm every USB install). To profile, build with `-PstreamProfile` (keeps names) and run `simpleperf record --app crow.bench.streammd -g` on the device while it streams.

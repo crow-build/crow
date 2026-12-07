@@ -196,6 +196,11 @@ public data class ChatMessage(
      * `crow-agent` run across kill and recovery (`RAVEN-R6.md` §2).
      */
     public val runId: String? = null,
+    /**
+     * The person started fresh right after this message: the raven no longer sees it or anything
+     * before it (`RAVEN-R5C.md` §3.2). The conversation draws a divider below it.
+     */
+    public val freshAfter: Boolean = false,
 )
 
 /** One thing a raven did while replying, shown above its answer. */
