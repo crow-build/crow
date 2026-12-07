@@ -1,6 +1,7 @@
 package crow.agent.ui
 
 import crow.agent.AgentEvent
+import crow.agent.AlwaysAskCategory
 import crow.agent.ApprovalKind
 import crow.agent.GrantDuration
 import crow.agent.Provenance
@@ -52,6 +53,42 @@ public fun ApprovalDecision.defaultAccessibilityLabel(): String =
         ApprovalDecision.Denied -> "Denied"
     }
 
+/**
+ * How the person confirms a pending approval (`RAVEN-R7.md` §5). Anything but [Tap] accepts Once
+ * only: grant durations are never offered.
+ */
+public enum class ApprovalConfirmation {
+    /** A plain tap approves. */
+    Tap,
+
+    /** The approve button opens the biometric prompt (the screen lock may answer it too). */
+    Biometrics,
+
+    /** The approve button opens the screen-lock confirmation (no strong biometric enrolled). */
+    ScreenLock,
+
+    /** Nothing can confirm the person: approving is impossible until a screen lock is set. */
+    NoScreenLock,
+}
+
+/** Default approve-button label for [this] confirmation. */
+public fun ApprovalConfirmation.defaultApproveLabel(): String =
+    when (this) {
+        ApprovalConfirmation.Tap -> "Approve"
+        ApprovalConfirmation.Biometrics -> "Confirm with biometrics"
+        ApprovalConfirmation.ScreenLock -> "Confirm with screen lock"
+        ApprovalConfirmation.NoScreenLock -> "Set a screen lock"
+    }
+
+/** Short badge label naming why [this] category always asks (`RAVEN-R7.md` §5). */
+public fun AlwaysAskCategory.defaultLabel(): String =
+    when (this) {
+        AlwaysAskCategory.Money -> "Money"
+        AlwaysAskCategory.ActingAsPerson -> "Acts as you"
+        AlwaysAskCategory.Irreversible -> "Can't be undone"
+        AlwaysAskCategory.Credentials -> "Credentials"
+    }
+
 /** Default button and TalkBack label for [this] capability grant duration (`RAVEN-R7.md` §2). */
 public fun GrantDuration.defaultLabel(): String =
     when (this) {
@@ -70,7 +107,8 @@ public fun AgentEvent.ApprovalRequested.provenance(): Provenance =
  * Each callback verifies the card is still pending and enabled before forwarding to the caller's
  * handler, preventing duplicate invocations after resolution. [approveWithDuration] also clamps
  * non-[GrantDuration.Once] durations to [GrantDuration.Once] whenever the card is not a clean
- * ([Provenance.Trusted]) [ApprovalKind.ScopeGrant].
+ * ([Provenance.Trusted]) [ApprovalKind.ScopeGrant] confirmed with [ApprovalConfirmation.Tap]. Under
+ * [ApprovalConfirmation.NoScreenLock], [approve] and [approveWithDuration] do nothing.
  */
 public class ApprovalActions
 internal constructor(
@@ -85,6 +123,12 @@ internal constructor(
      * back to [approve] when `onApproveWithDuration` was not provided.
      */
     public val approveWithDuration: (GrantDuration) -> Unit,
+    /**
+     * Opens the screen-lock settings while the card is pending in
+     * [ApprovalConfirmation.NoScreenLock] (does nothing otherwise), or `null` when no
+     * `onSetScreenLock` was given.
+     */
+    public val setScreenLock: (() -> Unit)? = null,
 )
 
 /**
@@ -127,6 +171,15 @@ internal constructor(
  *   [provenance] is [Provenance.Untrusted].
  * @param onApproveWithDuration Optional duration-aware approval callback (`@Once`). When omitted,
  *   duration approvals fall back to [onApprove].
+ * @param confirmation Live [ApprovalConfirmation] (`RAVEN-R7.md` §5). Anything but
+ *   [ApprovalConfirmation.Tap] hides [grantDurations] and approves Once only; the approve button is
+ *   labeled for the prompt it opens ([onApprove] should show it). Under
+ *   [ApprovalConfirmation.NoScreenLock] approving is impossible and the default actions offer
+ *   [onSetScreenLock] and Deny.
+ * @param onSetScreenLock Opens Android's screen-lock settings (`@Once`), for
+ *   [ApprovalConfirmation.NoScreenLock].
+ * @param alwaysAskCategory Live [AlwaysAskCategory] naming why this request always asks, or `null`
+ *   (`RAVEN-R7.md` §5). Shown in the default header and spoken in TalkBack `stateDescription`.
  */
 @Ui
 public fun ApprovalCardBase(
@@ -158,10 +211,18 @@ public fun ApprovalCardBase(
     kind: ApprovalKind = ApprovalKind.Action,
     grantDurations: List<GrantDuration> = emptyList(),
     @Once onApproveWithDuration: ((GrantDuration) -> Unit)? = null,
+    confirmation: ApprovalConfirmation = ApprovalConfirmation.Tap,
+    @Once onSetScreenLock: (() -> Unit)? = null,
+    alwaysAskCategory: AlwaysAskCategory? = null,
 ) {
     val actionsEnabled by { enabled && decision == ApprovalDecision.Pending }
+    val canApprove by { confirmation != ApprovalConfirmation.NoScreenLock }
     val effectiveDurations by {
-        if (kind == ApprovalKind.ScopeGrant && provenance == Provenance.Trusted) {
+        if (
+            kind == ApprovalKind.ScopeGrant &&
+                provenance == Provenance.Trusted &&
+                confirmation == ApprovalConfirmation.Tap
+        ) {
             grantDurations
         } else {
             emptyList()
@@ -169,15 +230,19 @@ public fun ApprovalCardBase(
     }
 
     val safeApprove: () -> Unit = {
-        if (untrack { actionsEnabled }) {
+        if (untrack { actionsEnabled && canApprove }) {
             onApprove()
         }
     }
     val safeApproveWithDuration: (GrantDuration) -> Unit = { duration ->
-        if (untrack { actionsEnabled }) {
+        if (untrack { actionsEnabled && canApprove }) {
             val allowed =
                 if (
-                    untrack { kind == ApprovalKind.ScopeGrant && provenance == Provenance.Trusted }
+                    untrack {
+                        kind == ApprovalKind.ScopeGrant &&
+                            provenance == Provenance.Trusted &&
+                            confirmation == ApprovalConfirmation.Tap
+                    }
                 ) {
                     duration
                 } else {
@@ -195,6 +260,16 @@ public fun ApprovalCardBase(
             onDeny()
         }
     }
+    val safeSetScreenLock: (() -> Unit)? =
+        if (onSetScreenLock != null) {
+            {
+                if (untrack { actionsEnabled && confirmation == ApprovalConfirmation.NoScreenLock }) {
+                    onSetScreenLock()
+                }
+            }
+        } else {
+            null
+        }
     val safeEdit: (() -> Unit)? =
         if (onEdit != null) {
             {
@@ -227,14 +302,21 @@ public fun ApprovalCardBase(
                     .semantics {
                         liveRegion = LiveRegion.Polite
                         stateDescription {
-                            val base = decision.defaultAccessibilityLabel()
-                            if (
-                                decision == ApprovalDecision.Pending &&
-                                    provenance == Provenance.Untrusted
-                            ) {
-                                "$base, untrusted source"
-                            } else {
-                                base
+                            buildString {
+                                append(decision.defaultAccessibilityLabel())
+                                if (decision == ApprovalDecision.Pending) {
+                                    if (provenance == Provenance.Untrusted) append(", untrusted source")
+                                    if (alwaysAskCategory != null) {
+                                        append(", ").append(alwaysAskCategory.defaultLabel().lowercase())
+                                    }
+                                    when (confirmation) {
+                                        ApprovalConfirmation.Tap -> Unit
+                                        ApprovalConfirmation.Biometrics,
+                                        ApprovalConfirmation.ScreenLock ->
+                                            append(", ").append(confirmation.defaultApproveLabel().lowercase())
+                                        ApprovalConfirmation.NoScreenLock -> append(", needs a screen lock")
+                                    }
+                                }
                             }
                         }
                     },
@@ -249,6 +331,9 @@ public fun ApprovalCardBase(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(text = title)
+                    if (alwaysAskCategory != null) {
+                        Text(text = alwaysAskCategory.defaultLabel())
+                    }
                     if (provenanceBadge != null) {
                         provenanceBadge(provenance)
                     } else if (provenance == Provenance.Untrusted) {
@@ -268,7 +353,13 @@ public fun ApprovalCardBase(
             }
 
             val guardedActions =
-                ApprovalActions(safeApprove, safeDeny, safeEdit, safeApproveWithDuration)
+                ApprovalActions(
+                    safeApprove,
+                    safeDeny,
+                    safeEdit,
+                    safeApproveWithDuration,
+                    setScreenLock = safeSetScreenLock,
+                )
             if (actionsSlot != null) {
                 actionsSlot(actionsEnabled, decision, guardedActions)
             } else {
@@ -287,13 +378,21 @@ public fun ApprovalCardBase(
                                 Text(duration.defaultLabel())
                             }
                         }
-                    } else {
+                    } else if (canApprove) {
                         ButtonBase(
                             onClick = safeApprove,
                             enabled = actionsEnabled,
-                            modifier = Modifier.contentDescription("Approve"),
+                            modifier = Modifier.contentDescription(confirmation.defaultApproveLabel()),
                         ) {
-                            Text("Approve")
+                            Text(confirmation.defaultApproveLabel())
+                        }
+                    } else if (safeSetScreenLock != null) {
+                        ButtonBase(
+                            onClick = safeSetScreenLock,
+                            enabled = actionsEnabled,
+                            modifier = Modifier.contentDescription(confirmation.defaultApproveLabel()),
+                        ) {
+                            Text(confirmation.defaultApproveLabel())
                         }
                     }
                     ButtonBase(

@@ -9,6 +9,7 @@ import crow.agent.AgentReplayState
 import crow.agent.AgentRunResult
 import crow.agent.AgentRunStatus
 import crow.agent.AgentRunner
+import crow.agent.ApprovalProofVerifier
 import crow.agent.FileAgentEventLog
 import crow.agent.InboxEntry
 import crow.agent.InboxEvent
@@ -111,6 +112,9 @@ import kotlinx.coroutines.withContext
  *   cleaned up automatically when [forget] deletes an agent (`RAVEN-R7.md` §§1–2).
  * @param phonePool Optional live [PhonePoolState] provider wired into every [AgentRunner]
  *   (`RAVEN-R7.md` §2).
+ * @param approvalProofs Optional [ApprovalProofVerifier] (usually a [BiometricApprovalGate]) wired
+ *   into every [AgentRunner]; without one, biometric-required calls can only be denied
+ *   (`RAVEN-R7.md` §5).
  */
 @OptIn(DelicateCoroutinesApi::class)
 public class AgentHost(
@@ -123,6 +127,7 @@ public class AgentHost(
     private val foreground: AgentForegroundConfig? = null,
     private val scopeStore: ScopeStore? = null,
     private val phonePool: (() -> PhonePoolState)? = null,
+    private val approvalProofs: ApprovalProofVerifier? = null,
 ) : AutoCloseable {
 
     private class ForegroundSession(
@@ -836,6 +841,7 @@ public class AgentHost(
                 maxResumes = config.maxResumes,
                 scopeStore = config.scopeStore ?: scopeStore,
                 phonePool = config.phonePool ?: phonePool,
+                approvalProofs = approvalProofs,
             )
 
         val stoppedBeforeStart =

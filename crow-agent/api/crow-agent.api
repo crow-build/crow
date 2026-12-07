@@ -61,11 +61,13 @@ public abstract interface class crow/agent/AgentEvent {
 }
 
 public final class crow/agent/AgentEvent$ApprovalRequested : crow/agent/AgentEvent {
-	public fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;ZJLcrow/agent/ApprovalKind;Ljava/util/Set;Ljava/util/List;)V
-	public synthetic fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;ZJLcrow/agent/ApprovalKind;Ljava/util/Set;Ljava/util/List;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;ZJLcrow/agent/ApprovalKind;Ljava/util/Set;Ljava/util/List;Lcrow/agent/AlwaysAskCategory;Z)V
+	public synthetic fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;ZJLcrow/agent/ApprovalKind;Ljava/util/Set;Ljava/util/List;Lcrow/agent/AlwaysAskCategory;ZILkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public final fun component1 ()Ljava/lang/String;
 	public final fun component10 ()Ljava/util/Set;
 	public final fun component11 ()Ljava/util/List;
+	public final fun component12 ()Lcrow/agent/AlwaysAskCategory;
+	public final fun component13 ()Z
 	public final fun component2 ()Ljava/lang/String;
 	public final fun component3 ()Ljava/lang/String;
 	public final fun component4 ()Ljava/lang/String;
@@ -74,15 +76,17 @@ public final class crow/agent/AgentEvent$ApprovalRequested : crow/agent/AgentEve
 	public final fun component7 ()Z
 	public final fun component8 ()J
 	public final fun component9 ()Lcrow/agent/ApprovalKind;
-	public final fun copy (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;ZJLcrow/agent/ApprovalKind;Ljava/util/Set;Ljava/util/List;)Lcrow/agent/AgentEvent$ApprovalRequested;
-	public static synthetic fun copy$default (Lcrow/agent/AgentEvent$ApprovalRequested;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;ZJLcrow/agent/ApprovalKind;Ljava/util/Set;Ljava/util/List;ILjava/lang/Object;)Lcrow/agent/AgentEvent$ApprovalRequested;
+	public final fun copy (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;ZJLcrow/agent/ApprovalKind;Ljava/util/Set;Ljava/util/List;Lcrow/agent/AlwaysAskCategory;Z)Lcrow/agent/AgentEvent$ApprovalRequested;
+	public static synthetic fun copy$default (Lcrow/agent/AgentEvent$ApprovalRequested;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;ZJLcrow/agent/ApprovalKind;Ljava/util/Set;Ljava/util/List;Lcrow/agent/AlwaysAskCategory;ZILjava/lang/Object;)Lcrow/agent/AgentEvent$ApprovalRequested;
 	public fun equals (Ljava/lang/Object;)Z
+	public final fun getAlwaysAskCategory ()Lcrow/agent/AlwaysAskCategory;
 	public final fun getApprovalId ()Ljava/lang/String;
 	public final fun getArgumentsJson ()Ljava/lang/String;
 	public final fun getCallId ()Ljava/lang/String;
 	public final fun getKind ()Lcrow/agent/ApprovalKind;
 	public final fun getMissingCapabilities ()Ljava/util/Set;
 	public final fun getReason ()Ljava/lang/String;
+	public final fun getRequiresBiometrics ()Z
 	public final fun getRunId ()Ljava/lang/String;
 	public final fun getTaintSources ()Ljava/util/List;
 	public final fun getTainted ()Z
@@ -610,8 +614,8 @@ public final class crow/agent/AgentRunner {
 	public static final field DEFAULT_CONTEXT_CHARS I
 	public static final field DEFAULT_CONTEXT_EXCHANGES I
 	public static final field DEFAULT_MAX_RESUMES I
-	public fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Lcrow/agent/ModelProvider;Lcrow/agent/AgentToolRegistry;Lcrow/agent/AgentEventLog;Lcrow/agent/AgentInbox;Lcrow/agent/SecretVault;Lcrow/agent/AgentScope;Lcrow/agent/AgentClock;Ljava/lang/String;Ljava/lang/Long;ILkotlin/jvm/functions/Function0;IIILcrow/agent/ScopeStore;Lkotlin/jvm/functions/Function0;)V
-	public synthetic fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Lcrow/agent/ModelProvider;Lcrow/agent/AgentToolRegistry;Lcrow/agent/AgentEventLog;Lcrow/agent/AgentInbox;Lcrow/agent/SecretVault;Lcrow/agent/AgentScope;Lcrow/agent/AgentClock;Ljava/lang/String;Ljava/lang/Long;ILkotlin/jvm/functions/Function0;IIILcrow/agent/ScopeStore;Lkotlin/jvm/functions/Function0;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Lcrow/agent/ModelProvider;Lcrow/agent/AgentToolRegistry;Lcrow/agent/AgentEventLog;Lcrow/agent/AgentInbox;Lcrow/agent/SecretVault;Lcrow/agent/AgentScope;Lcrow/agent/AgentClock;Ljava/lang/String;Ljava/lang/Long;ILkotlin/jvm/functions/Function0;IIILcrow/agent/ScopeStore;Lkotlin/jvm/functions/Function0;Lcrow/agent/ApprovalProofVerifier;)V
+	public synthetic fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Lcrow/agent/ModelProvider;Lcrow/agent/AgentToolRegistry;Lcrow/agent/AgentEventLog;Lcrow/agent/AgentInbox;Lcrow/agent/SecretVault;Lcrow/agent/AgentScope;Lcrow/agent/AgentClock;Ljava/lang/String;Ljava/lang/Long;ILkotlin/jvm/functions/Function0;IIILcrow/agent/ScopeStore;Lkotlin/jvm/functions/Function0;Lcrow/agent/ApprovalProofVerifier;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public final fun getAgentId ()Ljava/lang/String;
 	public final fun getEventLog ()Lcrow/agent/AgentEventLog;
 	public final fun getInbox ()Lcrow/agent/AgentInbox;
@@ -691,7 +695,9 @@ public final class crow/agent/AgentTimer {
 
 public abstract interface class crow/agent/AgentTool {
 	public fun callCapabilities (Ljava/lang/Object;)Ljava/util/Set;
+	public fun callSafety (Ljava/lang/Object;)Lcrow/agent/ToolCallSafety;
 	public abstract fun execute (Ljava/lang/Object;Lcrow/agent/ToolCallContext;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public fun getAlwaysAskCategory ()Lcrow/agent/AlwaysAskCategory;
 	public fun getApprovalReason ()Ljava/lang/String;
 	public abstract fun getDescription ()Ljava/lang/String;
 	public abstract fun getName ()Ljava/lang/String;
@@ -699,16 +705,20 @@ public abstract interface class crow/agent/AgentTool {
 	public fun getReplayPolicy ()Lcrow/agent/ToolReplayPolicy;
 	public fun getRequiredCapabilities ()Ljava/util/Set;
 	public fun getRequiresApproval ()Z
+	public fun getRequiresBiometrics ()Z
 	public fun getRisk ()Lcrow/agent/ToolRisk;
 	public fun recoverAfterInterrupt (Ljava/lang/Object;Lcrow/agent/ToolCallContext;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 }
 
 public final class crow/agent/AgentTool$DefaultImpls {
 	public static fun callCapabilities (Lcrow/agent/AgentTool;Ljava/lang/Object;)Ljava/util/Set;
+	public static fun callSafety (Lcrow/agent/AgentTool;Ljava/lang/Object;)Lcrow/agent/ToolCallSafety;
+	public static fun getAlwaysAskCategory (Lcrow/agent/AgentTool;)Lcrow/agent/AlwaysAskCategory;
 	public static fun getApprovalReason (Lcrow/agent/AgentTool;)Ljava/lang/String;
 	public static fun getReplayPolicy (Lcrow/agent/AgentTool;)Lcrow/agent/ToolReplayPolicy;
 	public static fun getRequiredCapabilities (Lcrow/agent/AgentTool;)Ljava/util/Set;
 	public static fun getRequiresApproval (Lcrow/agent/AgentTool;)Z
+	public static fun getRequiresBiometrics (Lcrow/agent/AgentTool;)Z
 	public static fun getRisk (Lcrow/agent/AgentTool;)Lcrow/agent/ToolRisk;
 	public static fun recoverAfterInterrupt (Lcrow/agent/AgentTool;Ljava/lang/Object;Lcrow/agent/ToolCallContext;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 }
@@ -728,6 +738,17 @@ public final class crow/agent/AgentToolsKt {
 	public static final fun requireArgument (ZLkotlin/jvm/functions/Function0;)V
 }
 
+public final class crow/agent/AlwaysAskCategory : java/lang/Enum {
+	public static final field ActingAsPerson Lcrow/agent/AlwaysAskCategory;
+	public static final field Credentials Lcrow/agent/AlwaysAskCategory;
+	public static final field Irreversible Lcrow/agent/AlwaysAskCategory;
+	public static final field Money Lcrow/agent/AlwaysAskCategory;
+	public static fun getEntries ()Lkotlin/enums/EnumEntries;
+	public final fun getRequiresBiometricsByDefault ()Z
+	public static fun valueOf (Ljava/lang/String;)Lcrow/agent/AlwaysAskCategory;
+	public static fun values ()[Lcrow/agent/AlwaysAskCategory;
+}
+
 public final class crow/agent/ApprovalKind : java/lang/Enum {
 	public static final field Action Lcrow/agent/ApprovalKind;
 	public static final field AlwaysAsk Lcrow/agent/ApprovalKind;
@@ -736,6 +757,15 @@ public final class crow/agent/ApprovalKind : java/lang/Enum {
 	public static fun getEntries ()Lkotlin/enums/EnumEntries;
 	public static fun valueOf (Ljava/lang/String;)Lcrow/agent/ApprovalKind;
 	public static fun values ()[Lcrow/agent/ApprovalKind;
+}
+
+public abstract interface class crow/agent/ApprovalProofVerifier {
+	public static final field Companion Lcrow/agent/ApprovalProofVerifier$Companion;
+	public abstract fun consumeBiometricProof (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)Z
+}
+
+public final class crow/agent/ApprovalProofVerifier$Companion {
+	public final fun argumentsSha256 (Ljava/lang/String;)Ljava/lang/String;
 }
 
 public final class crow/agent/Capability : java/lang/Enum {
@@ -1257,7 +1287,8 @@ public final class crow/agent/OutboxConditions {
 }
 
 public final class crow/agent/OutboxItem {
-	public fun <init> (Ljava/lang/String;Ljava/lang/String;Lcrow/agent/OutboxKind;Ljava/lang/String;Ljava/lang/String;JZ)V
+	public fun <init> (Ljava/lang/String;Ljava/lang/String;Lcrow/agent/OutboxKind;Ljava/lang/String;Ljava/lang/String;JZZ)V
+	public synthetic fun <init> (Ljava/lang/String;Ljava/lang/String;Lcrow/agent/OutboxKind;Ljava/lang/String;Ljava/lang/String;JZZILkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public final fun component1 ()Ljava/lang/String;
 	public final fun component2 ()Ljava/lang/String;
 	public final fun component3 ()Lcrow/agent/OutboxKind;
@@ -1265,14 +1296,16 @@ public final class crow/agent/OutboxItem {
 	public final fun component5 ()Ljava/lang/String;
 	public final fun component6 ()J
 	public final fun component7 ()Z
-	public final fun copy (Ljava/lang/String;Ljava/lang/String;Lcrow/agent/OutboxKind;Ljava/lang/String;Ljava/lang/String;JZ)Lcrow/agent/OutboxItem;
-	public static synthetic fun copy$default (Lcrow/agent/OutboxItem;Ljava/lang/String;Ljava/lang/String;Lcrow/agent/OutboxKind;Ljava/lang/String;Ljava/lang/String;JZILjava/lang/Object;)Lcrow/agent/OutboxItem;
+	public final fun component8 ()Z
+	public final fun copy (Ljava/lang/String;Ljava/lang/String;Lcrow/agent/OutboxKind;Ljava/lang/String;Ljava/lang/String;JZZ)Lcrow/agent/OutboxItem;
+	public static synthetic fun copy$default (Lcrow/agent/OutboxItem;Ljava/lang/String;Ljava/lang/String;Lcrow/agent/OutboxKind;Ljava/lang/String;Ljava/lang/String;JZZILjava/lang/Object;)Lcrow/agent/OutboxItem;
 	public fun equals (Ljava/lang/Object;)Z
 	public final fun getAgentId ()Ljava/lang/String;
 	public final fun getCreatedAtMillis ()J
 	public final fun getKey ()Ljava/lang/String;
 	public final fun getKind ()Lcrow/agent/OutboxKind;
 	public final fun getProactive ()Z
+	public final fun getRequiresBiometrics ()Z
 	public final fun getText ()Ljava/lang/String;
 	public final fun getTitle ()Ljava/lang/String;
 	public fun hashCode ()I
@@ -1345,10 +1378,12 @@ public final class crow/agent/OutboxPost {
 }
 
 public final class crow/agent/PendingApproval {
-	public fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;ZLcrow/agent/ApprovalKind;Ljava/util/Set;Ljava/util/List;)V
-	public synthetic fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;ZLcrow/agent/ApprovalKind;Ljava/util/Set;Ljava/util/List;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;ZLcrow/agent/ApprovalKind;Ljava/util/Set;Ljava/util/List;Lcrow/agent/AlwaysAskCategory;Z)V
+	public synthetic fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;ZLcrow/agent/ApprovalKind;Ljava/util/Set;Ljava/util/List;Lcrow/agent/AlwaysAskCategory;ZILkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public final fun component1 ()Ljava/lang/String;
 	public final fun component10 ()Ljava/util/List;
+	public final fun component11 ()Lcrow/agent/AlwaysAskCategory;
+	public final fun component12 ()Z
 	public final fun component2 ()Ljava/lang/String;
 	public final fun component3 ()Ljava/lang/String;
 	public final fun component4 ()Ljava/lang/String;
@@ -1357,15 +1392,17 @@ public final class crow/agent/PendingApproval {
 	public final fun component7 ()Z
 	public final fun component8 ()Lcrow/agent/ApprovalKind;
 	public final fun component9 ()Ljava/util/Set;
-	public final fun copy (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;ZLcrow/agent/ApprovalKind;Ljava/util/Set;Ljava/util/List;)Lcrow/agent/PendingApproval;
-	public static synthetic fun copy$default (Lcrow/agent/PendingApproval;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;ZLcrow/agent/ApprovalKind;Ljava/util/Set;Ljava/util/List;ILjava/lang/Object;)Lcrow/agent/PendingApproval;
+	public final fun copy (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;ZLcrow/agent/ApprovalKind;Ljava/util/Set;Ljava/util/List;Lcrow/agent/AlwaysAskCategory;Z)Lcrow/agent/PendingApproval;
+	public static synthetic fun copy$default (Lcrow/agent/PendingApproval;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;ZLcrow/agent/ApprovalKind;Ljava/util/Set;Ljava/util/List;Lcrow/agent/AlwaysAskCategory;ZILjava/lang/Object;)Lcrow/agent/PendingApproval;
 	public fun equals (Ljava/lang/Object;)Z
+	public final fun getAlwaysAskCategory ()Lcrow/agent/AlwaysAskCategory;
 	public final fun getApprovalId ()Ljava/lang/String;
 	public final fun getArgumentsJson ()Ljava/lang/String;
 	public final fun getCallId ()Ljava/lang/String;
 	public final fun getKind ()Lcrow/agent/ApprovalKind;
 	public final fun getMissingCapabilities ()Ljava/util/Set;
 	public final fun getReason ()Ljava/lang/String;
+	public final fun getRequiresBiometrics ()Z
 	public final fun getRunId ()Ljava/lang/String;
 	public final fun getTaintSources ()Ljava/util/List;
 	public final fun getTainted ()Z
@@ -1664,6 +1701,21 @@ public final class crow/agent/ToolCallContext {
 	public final fun getRunId ()Ljava/lang/String;
 	public final fun getTainted ()Z
 	public final fun getVault ()Lcrow/agent/SecretVault;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class crow/agent/ToolCallSafety {
+	public fun <init> ()V
+	public fun <init> (Lcrow/agent/AlwaysAskCategory;Z)V
+	public synthetic fun <init> (Lcrow/agent/AlwaysAskCategory;ZILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()Lcrow/agent/AlwaysAskCategory;
+	public final fun component2 ()Z
+	public final fun copy (Lcrow/agent/AlwaysAskCategory;Z)Lcrow/agent/ToolCallSafety;
+	public static synthetic fun copy$default (Lcrow/agent/ToolCallSafety;Lcrow/agent/AlwaysAskCategory;ZILjava/lang/Object;)Lcrow/agent/ToolCallSafety;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getAlwaysAskCategory ()Lcrow/agent/AlwaysAskCategory;
+	public final fun getRequiresBiometrics ()Z
 	public fun hashCode ()I
 	public fun toString ()Ljava/lang/String;
 }

@@ -61,6 +61,13 @@ public data class PendingApproval(
      * when replaying legacy logs written before source attribution.
      */
     val taintSources: List<String> = emptyList(),
+    /** Why this call always asks (`RAVEN-R7.md` §5), or `null`. */
+    val alwaysAskCategory: AlwaysAskCategory? = null,
+    /**
+     * `true` when only the person's biometrics or screen lock may approve this call: the decision
+     * must come with a proof [ApprovalProofVerifier] accepts, and only Once (`RAVEN-R7.md` §5).
+     */
+    val requiresBiometrics: Boolean = false,
 )
 
 /** Outcome of one [AgentRunner.runPending] wake-up. */
@@ -354,6 +361,8 @@ public object AgentReplay {
                                 kind = e.kind,
                                 missingCapabilities = e.missingCapabilities,
                                 taintSources = e.taintSources,
+                                alwaysAskCategory = e.alwaysAskCategory,
+                                requiresBiometrics = e.requiresBiometrics,
                             )
                     }
                 }
@@ -549,6 +558,12 @@ public class AgentRunner(
      * When `null`, phone-pool checks are skipped.
      */
     private val phonePool: (() -> PhonePoolState)? = null,
+    /**
+     * Consumes the in-memory proof that the person passed the biometric or screen-lock prompt for a
+     * [PendingApproval.requiresBiometrics] approval (`RAVEN-R7.md` §5). When `null`, such calls can
+     * only be denied.
+     */
+    private val approvalProofs: ApprovalProofVerifier? = null,
 ) {
     init {
         require(contextExchanges > 0) { "contextExchanges must be at least 1" }
@@ -1282,11 +1297,27 @@ public class AgentRunner(
                         val tool = tools.find(target.toolName)
                         val isAlwaysAsk =
                             target.kind == ApprovalKind.AlwaysAsk ||
+                                target.alwaysAskCategory != null ||
+                                target.requiresBiometrics ||
                                 tool == null ||
                                 tool.requiresApproval ||
                                 tool.name in scope.alwaysAskTools
                         val escalationForbidden = target.tainted || isAlwaysAsk
-                        if (ev.approved && ev.grantDuration != GrantDuration.Once && escalationForbidden) {
+                        if (
+                            ev.approved &&
+                                ev.grantDuration == GrantDuration.Once &&
+                                target.requiresBiometrics &&
+                                approvalProofs?.consumeBiometricProof(
+                                    agentId,
+                                    target.approvalId,
+                                    ApprovalProofVerifier.argumentsSha256(target.argumentsJson),
+                                ) != true
+                        ) {
+                            // No proof the person confirmed it here (forged, replayed, or written by
+                            // a process that died after the prompt): leave the approval open, so the
+                            // call pauses again for a fresh confirmation (RAVEN-R7.md §5).
+                            seenResolvedCallKeys.remove(targetKey)
+                        } else if (ev.approved && ev.grantDuration != GrantDuration.Once && escalationForbidden) {
                             // Harness-level refusal: a tainted run or an always-ask tool only ever
                             // gets Once or Deny; ForThisTask and Always are refused without
                             // touching ScopeStore or recording CapabilityGranted (RAVEN-R7.md §2).
@@ -1416,6 +1447,7 @@ public class AgentRunner(
             }
 
             val callCaps = resolveCallCapabilities(tool, call.argumentsJson)
+            val safety = resolveCallSafety(tool, call.argumentsJson)
             val liveScopeStore = scopeStore
             val resolution = state.resolvedApprovals[callKey]
 
@@ -1510,6 +1542,7 @@ public class AgentRunner(
                         taintSources = taintSourcesNow,
                         kind = ApprovalKind.PhonePoolMissing,
                         missingCapabilities = missingFromPool,
+                        safety = safety,
                         runReceipts = runReceipts,
                         turnsExecuted = turnsExecuted,
                     )
@@ -1535,7 +1568,11 @@ public class AgentRunner(
             }
 
             // Precedence 4: Always-ask tool (Once only).
-            val isAlwaysAsk = tool.requiresApproval || tool.name in scope.alwaysAskTools
+            val isAlwaysAsk =
+                tool.requiresApproval ||
+                    tool.name in scope.alwaysAskTools ||
+                    safety.alwaysAskCategory != null ||
+                    safety.requiresBiometrics
             if (isAlwaysAsk) {
                 if (resolution == null) {
                     return pauseForApproval(
@@ -1547,6 +1584,7 @@ public class AgentRunner(
                         taintSources = taintSourcesNow,
                         kind = ApprovalKind.AlwaysAsk,
                         missingCapabilities = askCaps,
+                        safety = safety,
                         runReceipts = runReceipts,
                         turnsExecuted = turnsExecuted,
                     )
@@ -1564,6 +1602,7 @@ public class AgentRunner(
                         taintSources = taintSourcesNow,
                         kind = ApprovalKind.Action,
                         missingCapabilities = askCaps,
+                        safety = safety,
                         runReceipts = runReceipts,
                         turnsExecuted = turnsExecuted,
                     )
@@ -1582,6 +1621,7 @@ public class AgentRunner(
                         taintSources = taintSourcesNow,
                         kind = ApprovalKind.ScopeGrant,
                         missingCapabilities = askCaps,
+                        safety = safety,
                         runReceipts = runReceipts,
                         turnsExecuted = turnsExecuted,
                     )
@@ -1642,6 +1682,16 @@ public class AgentRunner(
             is ParseResult.Failure -> tool.requiredCapabilities
         }
 
+    private fun <A> resolveCallSafety(tool: AgentTool<A>, argumentsJson: String): ToolCallSafety =
+        when (val parsed = tools.parseArguments(tool, argumentsJson)) {
+            is ParseResult.Success -> tool.callSafety(parsed.value)
+            is ParseResult.Failure ->
+                ToolCallSafety(
+                    alwaysAskCategory = tool.alwaysAskCategory,
+                    requiresBiometrics = tool.requiresBiometrics,
+                )
+        }
+
     private fun pauseForApproval(
         runId: String,
         state: AgentReplayState,
@@ -1651,6 +1701,7 @@ public class AgentRunner(
         taintSources: List<String>,
         kind: ApprovalKind,
         missingCapabilities: Set<Capability>,
+        safety: ToolCallSafety,
         runReceipts: List<PrivacyReceipt>,
         turnsExecuted: Int,
     ): AgentRunResult {
@@ -1690,6 +1741,8 @@ public class AgentRunner(
                 kind = kind,
                 missingCapabilities = missingCapabilities,
                 taintSources = effectiveSources,
+                alwaysAskCategory = safety.alwaysAskCategory,
+                requiresBiometrics = safety.requiresBiometrics,
             )
         eventLog.append(
             AgentEvent.ApprovalRequested(
@@ -1704,6 +1757,8 @@ public class AgentRunner(
                 kind = kind,
                 missingCapabilities = missingCapabilities,
                 taintSources = effectiveSources,
+                alwaysAskCategory = safety.alwaysAskCategory,
+                requiresBiometrics = safety.requiresBiometrics,
             )
         )
         eventLog.append(

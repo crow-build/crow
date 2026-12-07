@@ -103,6 +103,10 @@ public sealed interface AgentEvent {
          * or when replaying legacy logs written before source attribution.
          */
         val taintSources: List<String> = emptyList(),
+        /** Why this call always asks (`RAVEN-R7.md` §5), or `null`. */
+        val alwaysAskCategory: AlwaysAskCategory? = null,
+        /** `true` when only a biometric or screen-lock proof may approve it (`RAVEN-R7.md` §5). */
+        val requiresBiometrics: Boolean = false,
     ) : AgentEvent
 
     /** Person's approval or denial absorbed from the inbox. */
@@ -543,6 +547,8 @@ internal object AgentJsonCodec {
                         "kind" to str(event.kind.name),
                         "missingCapabilities" to arr(event.missingCapabilities.map { str(it.name) }),
                         "taintSources" to arr(event.taintSources.map(::str)),
+                        "alwaysAskCategory" to strOrNull(event.alwaysAskCategory?.name),
+                        "requiresBiometrics" to bool(event.requiresBiometrics),
                         "ts" to num(event.timestampMillis),
                     )
                 is AgentEvent.ApprovalResolved ->
@@ -709,6 +715,11 @@ internal object AgentJsonCodec {
                             }
                             .toCollection(LinkedHashSet()),
                     taintSources = o.optStringList("taintSources"),
+                    alwaysAskCategory =
+                        o.optString("alwaysAskCategory")?.let { name ->
+                            AlwaysAskCategory.entries.firstOrNull { it.name == name }
+                        },
+                    requiresBiometrics = o.optBool("requiresBiometrics") ?: false,
                 )
             "approval_resolved" ->
                 AgentEvent.ApprovalResolved(

@@ -13,6 +13,7 @@ import crow.signals.Read
 import crow.signals.Signal
 import crow.signals.derived
 import crow.signals.signal
+import crow.system.BiometricAvailability
 import java.util.UUID
 
 /**
@@ -250,6 +251,13 @@ public class ConversationState(
         if (!isRaven(id)) return emptyList()
         return checkNotNull(ravenReplies).readReceipts(id, runId)
     }
+
+    /** Live biometric / screen-lock capability for biometric approval cards (`RAVEN-R7.md` §5). */
+    public val biometricAvailability: Read<BiometricAvailability>?
+        get() = ravenReplies?.biometricAvailability
+
+    /** Opens Android's security settings so the person can set a screen lock (`RAVEN-R7.md` §5). */
+    public fun openSecuritySettings(): Boolean = ravenReplies?.openSecuritySettings() == true
 
     /** Answers the approval the running reply waits for: the raven goes on, or is told no. */
     public fun answer(

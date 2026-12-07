@@ -215,6 +215,11 @@ internal fun ConversationScreen(
                             haptics.perform(HapticType.Light)
                             openReceipt(runId)
                         },
+                        biometricAvailability = state.biometricAvailability,
+                        onSetScreenLock = {
+                            haptics.perform(HapticType.Light)
+                            state.openSecuritySettings()
+                        },
                     )
                     if (msg.freshAfter.value) FreshDivider()
                 }

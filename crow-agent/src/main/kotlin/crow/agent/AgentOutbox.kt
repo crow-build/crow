@@ -28,6 +28,8 @@ public enum class OutboxKind {
  * @property proactive `false` for a direct answer to something the person just asked (it goes out
  *   at once and spends no budget); `true` for anything the agent starts on its own (a timer, a
  *   background run), which waits for the budget, the pacing gap, Do Not Disturb and quiet hours.
+ * @property requiresBiometrics `true` when this [OutboxKind.Approval] needs biometric or
+ *   screen-lock confirmation inside the app (`RAVEN-R7.md` §5).
  */
 public data class OutboxItem(
     val key: String,
@@ -37,6 +39,7 @@ public data class OutboxItem(
     val text: String,
     val createdAtMillis: Long,
     val proactive: Boolean,
+    val requiresBiometrics: Boolean = false,
 ) {
     init {
         require(key.isNotBlank()) { "OutboxItem key must not be blank" }
@@ -411,9 +414,9 @@ public class AgentOutbox(
             )
             .toJsonString()
 
-    private fun encodeItem(i: OutboxItem): JsonValue =
-        JsonValue.Obj(
-            linkedMapOf(
+    private fun encodeItem(i: OutboxItem): JsonValue {
+        val fields =
+            linkedMapOf<String, JsonValue>(
                 "key" to JsonValue.Str(i.key),
                 "agent" to JsonValue.Str(i.agentId),
                 "kind" to JsonValue.Str(i.kind.name),
@@ -422,7 +425,11 @@ public class AgentOutbox(
                 "at" to JsonValue.Number(i.createdAtMillis.toString()),
                 "proactive" to JsonValue.Bool(i.proactive),
             )
-        )
+        if (i.requiresBiometrics) {
+            fields["biometrics"] = JsonValue.Bool(true)
+        }
+        return JsonValue.Obj(fields)
+    }
 
     private fun decodeItem(v: JsonValue): OutboxItem? {
         val f = (v as? JsonValue.Obj)?.fields ?: return null
@@ -436,6 +443,7 @@ public class AgentOutbox(
                     text = str("text").orEmpty(),
                     createdAtMillis = (f["at"] as? JsonValue.Number)?.asLongOrNull() ?: 0L,
                     proactive = (f["proactive"] as? JsonValue.Bool)?.value ?: true,
+                    requiresBiometrics = (f["biometrics"] as? JsonValue.Bool)?.value ?: false,
                 )
             }
             .getOrNull()

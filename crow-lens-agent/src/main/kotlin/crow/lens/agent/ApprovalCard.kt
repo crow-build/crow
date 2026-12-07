@@ -1,10 +1,13 @@
 package crow.lens.agent
 
+import crow.agent.AlwaysAskCategory
 import crow.agent.ApprovalKind
 import crow.agent.GrantDuration
 import crow.agent.Provenance
 import crow.agent.ui.ApprovalCardBase
+import crow.agent.ui.ApprovalConfirmation
 import crow.agent.ui.ApprovalDecision
+import crow.agent.ui.defaultApproveLabel
 import crow.agent.ui.defaultLabel
 import crow.lens.Badge
 import crow.lens.BadgeVariant
@@ -22,11 +25,14 @@ import crow.symbols.Symbols
 import crow.symbols.rounded.Cancel
 import crow.symbols.rounded.CheckCircle
 import crow.symbols.rounded.Edit
+import crow.symbols.rounded.Fingerprint
 import crow.symbols.rounded.GppMaybe
+import crow.symbols.rounded.Lock
 import crow.symbols.rounded.Shield
 import crow.ui.Alignment
 import crow.ui.Arrangement
 import crow.ui.Box
+import crow.ui.Column
 import crow.ui.FlowRow
 import crow.ui.FontWeight
 import crow.ui.Icon
@@ -46,17 +52,24 @@ private val UntrustedBadgeShape = RoundedCornerShape(LensRadius.xs)
 
 /**
  * Lens-styled deferred approval card built on core's [ApprovalCardBase] (`RAVEN.md` §§2, 4, 5;
- * `RAVEN-R7.md` §2).
+ * `RAVEN-R7.md` §§2, 5).
  *
  * Renders a restrained hairline-bordered Zinc card. When [provenance] is [Provenance.Untrusted]
  * and [decision] is [ApprovalDecision.Pending], the card highlights its border, leading
- * [Symbols.Rounded.GppMaybe] shield, and `"Untrusted source"` badge in warning orange. For a clean
- * ([Provenance.Trusted]) [ApprovalKind.ScopeGrant] with non-empty [grantDurations], renders
- * duration choices (`Once`, `For this task`, `Always`) alongside Deny; every other [kind] or
- * tainted request shows only the single-use [approveLabel] and [denyLabel] controls. Once resolved
- * ([ApprovalDecision.Approved] or [ApprovalDecision.Denied]), the border returns to the neutral
- * hairline, any untrusted badge switches to a subtle outline badge for auditability, and action
- * buttons are replaced by a locked resolved status row.
+ * [Symbols.Rounded.GppMaybe] shield, and `"Untrusted source"` badge in warning orange. When
+ * [alwaysAskCategory] is set, displays its badge (`Money`, `Acts as you`, `Can't be undone`,
+ * `Credentials`).
+ *
+ * For a clean ([Provenance.Trusted]) [ApprovalKind.ScopeGrant] confirmed with
+ * [ApprovalConfirmation.Tap] and non-empty [grantDurations], renders duration choices (`Once`,
+ * `For this task`, `Always`) alongside Deny; every other [kind], tainted request, or non-tap
+ * [confirmation] hides duration choices. Under [ApprovalConfirmation.Biometrics] or
+ * [ApprovalConfirmation.ScreenLock], the approve control carries a biometric/lock icon and labels
+ * the prompt it opens; under [ApprovalConfirmation.NoScreenLock], approving is hidden and the card
+ * explains that a screen lock must be set in Android Settings (offering [onSetScreenLock] and
+ * Deny, never downgrading to a plain tap). Once resolved ([ApprovalDecision.Approved] or
+ * [ApprovalDecision.Denied]), the border returns to the neutral hairline, badges switch to subtle
+ * outlines for auditability, and action buttons are replaced by a locked resolved status row.
  */
 @Ui
 public fun ApprovalCard(
@@ -76,9 +89,16 @@ public fun ApprovalCard(
     kind: ApprovalKind = ApprovalKind.Action,
     grantDurations: List<GrantDuration> = emptyList(),
     @Once onApproveWithDuration: ((GrantDuration) -> Unit)? = null,
+    confirmation: ApprovalConfirmation = ApprovalConfirmation.Tap,
+    alwaysAskCategory: AlwaysAskCategory? = null,
+    @Once onSetScreenLock: (() -> Unit)? = null,
 ) {
     val effectiveDurations by {
-        if (kind == ApprovalKind.ScopeGrant && provenance == Provenance.Trusted) {
+        if (
+            kind == ApprovalKind.ScopeGrant &&
+                provenance == Provenance.Trusted &&
+                confirmation == ApprovalConfirmation.Tap
+        ) {
             grantDurations
         } else {
             emptyList()
@@ -115,53 +135,64 @@ public fun ApprovalCard(
         onEdit = onEdit,
         spacing = 10.dp,
         headerSlot = { headline, prov, dec ->
-            Row(
+            Column(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically,
+                verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                Icon(
-                    symbol =
-                        if (prov == Provenance.Untrusted) Symbols.Rounded.GppMaybe
-                        else Symbols.Rounded.Shield,
-                    size = 18.dp,
-                    tint =
-                        when {
-                            prov == Provenance.Untrusted && dec == ApprovalDecision.Pending ->
-                                Lens.colors.orange
-                            dec == ApprovalDecision.Approved -> Lens.colors.green
-                            dec == ApprovalDecision.Denied -> Lens.colors.mutedForeground
-                            else -> Lens.colors.accent
-                        },
-                    contentDescription = null,
-                )
-                Text(
-                    text = headline,
-                    style = Lens.typography.subheadline.copy(fontWeight = FontWeight.SemiBold),
-                    color = Lens.colors.foreground,
-                    modifier = Modifier.weight(1f),
-                )
-                if (prov == Provenance.Untrusted) {
-                    if (dec == ApprovalDecision.Pending) {
-                        Box(
-                            modifier =
-                                Modifier.background(
-                                        (Lens.colors.orange and 0x00FFFFFF) or 0x1F000000,
-                                        UntrustedBadgeShape,
-                                    )
-                                    .border(1.dp, Lens.colors.orange, UntrustedBadgeShape)
-                                    .padding(horizontal = 8.dp, vertical = 3.dp),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Text(
-                                text = "Untrusted source",
-                                style =
-                                    Lens.typography.caption1.copy(fontWeight = FontWeight.SemiBold),
-                                color = Lens.colors.orange,
-                            )
-                        }
-                    } else {
-                        Badge(text = "Untrusted source", variant = BadgeVariant.Outline)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(
+                        symbol =
+                            when {
+                                prov == Provenance.Untrusted -> Symbols.Rounded.GppMaybe
+                                confirmation == ApprovalConfirmation.Biometrics ->
+                                    Symbols.Rounded.Fingerprint
+                                confirmation == ApprovalConfirmation.ScreenLock ||
+                                    confirmation == ApprovalConfirmation.NoScreenLock ->
+                                    Symbols.Rounded.Lock
+                                else -> Symbols.Rounded.Shield
+                            },
+                        size = 18.dp,
+                        tint =
+                            when {
+                                (prov == Provenance.Untrusted ||
+                                    confirmation == ApprovalConfirmation.NoScreenLock) &&
+                                    dec == ApprovalDecision.Pending -> Lens.colors.orange
+                                dec == ApprovalDecision.Approved -> Lens.colors.green
+                                dec == ApprovalDecision.Denied -> Lens.colors.mutedForeground
+                                else -> Lens.colors.accent
+                            },
+                        contentDescription = null,
+                    )
+                    Text(
+                        text = headline,
+                        style = Lens.typography.subheadline.copy(fontWeight = FontWeight.SemiBold),
+                        color = Lens.colors.foreground,
+                        modifier = Modifier.weight(1f),
+                    )
+                    if (prov == Provenance.Untrusted && alwaysAskCategory == null) {
+                        UntrustedSourceBadge(pending = dec == ApprovalDecision.Pending)
+                    } else if (alwaysAskCategory != null && prov != Provenance.Untrusted) {
+                        CategoryBadge(
+                            label = alwaysAskCategory.defaultLabel(),
+                            pending = dec == ApprovalDecision.Pending,
+                        )
+                    }
+                }
+                if (prov == Provenance.Untrusted && alwaysAskCategory != null) {
+                    FlowRow(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        CategoryBadge(
+                            label = alwaysAskCategory.defaultLabel(),
+                            pending = dec == ApprovalDecision.Pending,
+                        )
+                        UntrustedSourceBadge(pending = dec == ApprovalDecision.Pending)
                     }
                 }
             }
@@ -176,55 +207,116 @@ public fun ApprovalCard(
         details = details,
         actionsSlot = { actionsEnabled, dec, actions ->
             if (dec == ApprovalDecision.Pending) {
-                FlowRow(
+                Column(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    if (effectiveDurations.isNotEmpty()) {
-                        For(effectiveDurations, key = { it }) { duration ->
+                    if (confirmation == ApprovalConfirmation.NoScreenLock) {
+                        Text(
+                            text = "Set a screen lock in Android Settings to confirm this action.",
+                            style = Lens.typography.caption1,
+                            color = Lens.colors.orange,
+                        )
+                    }
+                    FlowRow(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        if (effectiveDurations.isNotEmpty()) {
+                            For(effectiveDurations, key = { it }) { duration ->
+                                Button(
+                                    onClick = { actions.approveWithDuration(duration) },
+                                    variant =
+                                        when (duration) {
+                                            GrantDuration.Once -> ButtonVariant.Default
+                                            GrantDuration.ForThisTask -> ButtonVariant.Secondary
+                                            GrantDuration.Always -> ButtonVariant.Outline
+                                        },
+                                    size = ButtonSize.Sm,
+                                    enabled = actionsEnabled,
+                                ) {
+                                    Text(duration.defaultLabel())
+                                }
+                            }
+                        } else {
+                            when (confirmation) {
+                                ApprovalConfirmation.Tap ->
+                                    Button(
+                                        onClick = actions.approve,
+                                        variant = ButtonVariant.Default,
+                                        size = ButtonSize.Sm,
+                                        enabled = actionsEnabled,
+                                    ) {
+                                        Text(approveLabel)
+                                    }
+                                ApprovalConfirmation.Biometrics ->
+                                    Button(
+                                        onClick = actions.approve,
+                                        variant = ButtonVariant.Default,
+                                        size = ButtonSize.Sm,
+                                        enabled = actionsEnabled,
+                                    ) {
+                                        Icon(
+                                            Symbols.Rounded.Fingerprint,
+                                            size = 15.dp,
+                                            contentDescription = null,
+                                        )
+                                        Text(confirmation.defaultApproveLabel())
+                                    }
+                                ApprovalConfirmation.ScreenLock ->
+                                    Button(
+                                        onClick = actions.approve,
+                                        variant = ButtonVariant.Default,
+                                        size = ButtonSize.Sm,
+                                        enabled = actionsEnabled,
+                                    ) {
+                                        Icon(
+                                            Symbols.Rounded.Lock,
+                                            size = 14.dp,
+                                            contentDescription = null,
+                                        )
+                                        Text(confirmation.defaultApproveLabel())
+                                    }
+                                ApprovalConfirmation.NoScreenLock -> {
+                                    val setLockCb = actions.setScreenLock
+                                    if (setLockCb != null) {
+                                        Button(
+                                            onClick = setLockCb,
+                                            variant = ButtonVariant.Default,
+                                            size = ButtonSize.Sm,
+                                            enabled = actionsEnabled,
+                                        ) {
+                                            Icon(
+                                                Symbols.Rounded.Lock,
+                                                size = 14.dp,
+                                                contentDescription = null,
+                                            )
+                                            Text(confirmation.defaultApproveLabel())
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        Button(
+                            onClick = actions.deny,
+                            variant = ButtonVariant.Outline,
+                            size = ButtonSize.Sm,
+                            enabled = actionsEnabled,
+                        ) {
+                            Text(denyLabel)
+                        }
+                        val editCb = actions.edit
+                        if (editCb != null) {
                             Button(
-                                onClick = { actions.approveWithDuration(duration) },
-                                variant =
-                                    when (duration) {
-                                        GrantDuration.Once -> ButtonVariant.Default
-                                        GrantDuration.ForThisTask -> ButtonVariant.Secondary
-                                        GrantDuration.Always -> ButtonVariant.Outline
-                                    },
+                                onClick = editCb,
+                                variant = ButtonVariant.Ghost,
                                 size = ButtonSize.Sm,
                                 enabled = actionsEnabled,
                             ) {
-                                Text(duration.defaultLabel())
+                                Icon(Symbols.Rounded.Edit, size = 14.dp, contentDescription = null)
+                                Text(editLabel)
                             }
-                        }
-                    } else {
-                        Button(
-                            onClick = actions.approve,
-                            variant = ButtonVariant.Default,
-                            size = ButtonSize.Sm,
-                            enabled = actionsEnabled,
-                        ) {
-                            Text(approveLabel)
-                        }
-                    }
-                    Button(
-                        onClick = actions.deny,
-                        variant = ButtonVariant.Outline,
-                        size = ButtonSize.Sm,
-                        enabled = actionsEnabled,
-                    ) {
-                        Text(denyLabel)
-                    }
-                    val editCb = actions.edit
-                    if (editCb != null) {
-                        Button(
-                            onClick = editCb,
-                            variant = ButtonVariant.Ghost,
-                            size = ButtonSize.Sm,
-                            enabled = actionsEnabled,
-                        ) {
-                            Icon(Symbols.Rounded.Edit, size = 14.dp, contentDescription = null)
-                            Text(editLabel)
                         }
                     }
                 }
@@ -256,5 +348,41 @@ public fun ApprovalCard(
         kind = kind,
         grantDurations = grantDurations,
         onApproveWithDuration = onApproveWithDuration,
+        confirmation = confirmation,
+        onSetScreenLock = onSetScreenLock,
+        alwaysAskCategory = alwaysAskCategory,
     )
+}
+
+@Ui
+private fun UntrustedSourceBadge(pending: Boolean) {
+    if (pending) {
+        Box(
+            modifier =
+                Modifier.background(
+                        (Lens.colors.orange and 0x00FFFFFF) or 0x1F000000,
+                        UntrustedBadgeShape,
+                    )
+                    .border(1.dp, Lens.colors.orange, UntrustedBadgeShape)
+                    .padding(horizontal = 8.dp, vertical = 3.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(
+                text = "Untrusted source",
+                style = Lens.typography.caption1.copy(fontWeight = FontWeight.SemiBold),
+                color = Lens.colors.orange,
+            )
+        }
+    } else {
+        Badge(text = "Untrusted source", variant = BadgeVariant.Outline)
+    }
+}
+
+@Ui
+private fun CategoryBadge(label: String, pending: Boolean) {
+    if (pending) {
+        Badge(text = label, variant = BadgeVariant.Secondary)
+    } else {
+        Badge(text = label, variant = BadgeVariant.Outline)
+    }
 }

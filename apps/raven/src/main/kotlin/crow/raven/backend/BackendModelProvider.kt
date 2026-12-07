@@ -46,6 +46,30 @@ public class BackendModelProvider(private val backend: ChatBackend) : ModelProvi
         if (last?.role == ModelRole.Tool) return respond(ModelResponse("Done.", finishReason = "stop"), onStream)
         val remember = REMEMBER.find(last?.content.orEmpty().lines().lastOrNull { it.isNotBlank() }.orEmpty())
         val timer = TIMER.find(last?.content.orEmpty().lines().lastOrNull { it.isNotBlank() }.orEmpty())
+        val biometric =
+            if (request.tools.any { it.name == DEBUG_BIOMETRIC_TOOL }) {
+                BIOMETRIC.find(last?.content.orEmpty().lines().lastOrNull { it.isNotBlank() }.orEmpty())
+            } else {
+                null
+            }
+        if (biometric != null) {
+            val detail = biometric.groupValues[1].trim().ifEmpty { "Pay $24.00 to Acme Coffee" }
+            val args =
+                JsonValue.Obj(
+                    mapOf(
+                        "action" to JsonValue.Str("payment"),
+                        "summary" to JsonValue.Str(detail),
+                    )
+                )
+            return respond(
+                ModelResponse(
+                    "",
+                    toolCalls = listOf(ModelToolCall("fake_biometric", DEBUG_BIOMETRIC_TOOL, args.toJsonString())),
+                    finishReason = "tool_calls",
+                ),
+                onStream,
+            )
+        }
         if (timer != null) {
             val args =
                 JsonValue.Obj(
@@ -182,12 +206,14 @@ public class BackendModelProvider(private val backend: ChatBackend) : ModelProvi
     private companion object {
         val WIRE_FORMATTER: OpenRouterProvider = OpenRouterProvider(apiKeyProvider = { "" })
         const val IMAGE_TOOL = "generate_image"
+        const val DEBUG_BIOMETRIC_TOOL = "debug_biometric_check"
         const val STEP1_CALL_ID = "step1_call"
         const val STEP2_CALL_ID = "step2_call"
         const val DEFAULT_TWOSTEP_DELAY_MS = 5_000L
         val REMEMBER = Regex("trigger:remember\\s+(.+)", RegexOption.IGNORE_CASE)
         val TIMER = Regex("trigger:timer\\s+(\\d+)\\s+(.+)", RegexOption.IGNORE_CASE)
         val TWOSTEP = Regex("trigger:twostep(?:\\s+(\\d+))?", RegexOption.IGNORE_CASE)
+        val BIOMETRIC = Regex("trigger:biometric(?:\\s+(.*))?", RegexOption.IGNORE_CASE)
 
         fun modelErrorKind(kind: ChatErrorKind): ModelErrorKind =
             when (kind) {
