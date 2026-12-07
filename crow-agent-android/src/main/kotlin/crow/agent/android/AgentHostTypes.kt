@@ -60,9 +60,9 @@ public data class AgentRuntimeConfig(
  * §1).
  *
  * Invoked on the [AgentHost] scope thread immediately before a wake-up runs on the I/O dispatcher
- * so implementations may safely read reactive app settings. Return `null` when [agentId] cannot run
- * right now (for example, it was deleted or has no configured API key); queued inbox events remain
- * durable on disk for a later wake-up.
+ * so implementations may safely read reactive app settings. Return `null` when the requested agent
+ * cannot run right now (for example, it was deleted or has no configured API key); queued inbox
+ * events remain durable on disk for a later wake-up.
  */
 public fun interface AgentRuntimeFactory {
     /** Returns the runtime configuration for [agentId], or `null` to skip this wake-up. */
