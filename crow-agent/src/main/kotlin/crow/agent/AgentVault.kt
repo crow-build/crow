@@ -150,7 +150,8 @@ public object VaultDomains {
     public fun normalizeDomain(raw: String): String? {
         if (raw.isEmpty()) return null
         for (ch in raw) {
-            if (ch.code < 0x20 || ch.code == 0x7F) return null
+            val type = Character.getType(ch)
+            if (type == Character.CONTROL.toInt() || type == Character.FORMAT.toInt()) return null
         }
         val trimmed = raw.trim(' ')
         if (trimmed.isEmpty()) return null
@@ -198,6 +199,22 @@ public object VaultDomains {
         if (labels.size < 2) return null
         for (label in labels) {
             if (!LABEL_REGEX.matches(label)) return null
+            if (label.startsWith("xn--")) {
+                val decoded =
+                    try {
+                        IDN.toUnicode(label, IDN.USE_STD3_ASCII_RULES)
+                    } catch (_: IllegalArgumentException) {
+                        return null
+                    }
+                if (decoded.none { it.code >= 0x80 }) return null
+                val roundTrip =
+                    try {
+                        IDN.toASCII(decoded, IDN.USE_STD3_ASCII_RULES).lowercase(Locale.ROOT)
+                    } catch (_: IllegalArgumentException) {
+                        return null
+                    }
+                if (roundTrip != label) return null
+            }
         }
         return ascii
     }
@@ -266,12 +283,16 @@ public object VaultDomains {
 
         val parts =
             if (doubleColonIdx == -1) {
-                parseIpv6Groups(raw) ?: return null
+                parseIpv6Groups(raw, allowIpv4Tail = true) ?: return null
             } else {
                 val leftStr = raw.substring(0, doubleColonIdx)
                 val rightStr = raw.substring(doubleColonIdx + 2)
-                val left = if (leftStr.isEmpty()) emptyList() else parseIpv6Groups(leftStr) ?: return null
-                val right = if (rightStr.isEmpty()) emptyList() else parseIpv6Groups(rightStr) ?: return null
+                val left =
+                    if (leftStr.isEmpty()) emptyList()
+                    else parseIpv6Groups(leftStr, allowIpv4Tail = false) ?: return null
+                val right =
+                    if (rightStr.isEmpty()) emptyList()
+                    else parseIpv6Groups(rightStr, allowIpv4Tail = true) ?: return null
                 val missing = 8 - left.size - right.size
                 if (missing < 1) return null
                 buildList(8) {
@@ -284,14 +305,14 @@ public object VaultDomains {
         return formatRfc5952(parts)
     }
 
-    private fun parseIpv6Groups(segment: String): List<Int>? {
+    private fun parseIpv6Groups(segment: String, allowIpv4Tail: Boolean): List<Int>? {
         val tokens = segment.split(':')
         val out = ArrayList<Int>(tokens.size + 1)
         for ((index, token) in tokens.withIndex()) {
             if (token.isEmpty()) return null
             if ('.' in token) {
-                // Embedded IPv4 tail is only permitted in the final token.
-                if (index != tokens.lastIndex) return null
+                // Embedded IPv4 tail is only permitted in the final token of the entire IPv6 address.
+                if (!allowIpv4Tail || index != tokens.lastIndex) return null
                 val v4Labels = token.split('.')
                 if (parseStrictIpv4(v4Labels) == null) return null
                 val o0 = v4Labels[0].toInt()

@@ -20,6 +20,8 @@ import java.security.GeneralSecurityException
 import java.security.KeyStore
 import java.security.UnrecoverableEntryException
 import java.security.UnrecoverableKeyException
+import java.util.Collections
+import java.util.WeakHashMap
 import javax.crypto.AEADBadTagException
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
@@ -222,7 +224,7 @@ public class InMemoryBiometricSecretStore : BiometricSecretStore {
             if (SecretKeyTier.Biometric in invalidatedTiers) return@synchronized null
             val key = keys.getOrPut(SecretKeyTier.Biometric) { generateMemoryKey() }
             val cipher = Cipher.getInstance(TRANSFORMATION)
-            cipher.init(Cipher.ENCRYPT_MODE, key)
+            cipher.init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(GCM_TAG_BITS, ByteArray(IV_BYTES)))
             pendingDecryptCiphers[cipher] = name
             cipher
         }
@@ -464,6 +466,9 @@ internal constructor(
     private var lockedLoaded: Boolean = false
     private val standardEntries = LinkedHashMap<String, StandardRecord>()
     private val lockedEntries = LinkedHashMap<String, LockedRecord>()
+    private val pendingDecryptCiphers = WeakHashMap<Cipher, String>()
+    private val pendingEncryptCiphers: MutableSet<Cipher> =
+        Collections.newSetFromMap(WeakHashMap<Cipher, Boolean>())
 
     override fun prepareDecryptCipher(name: String): Cipher? {
         requireNonBlankEntryName(name)
@@ -481,7 +486,10 @@ internal constructor(
                     throw IllegalStateException("Biometric keystore is unavailable", e)
                 }
             try {
-                keyProvider.initCipher(SecretKeyTier.Biometric, Cipher.DECRYPT_MODE, key, entry.iv)
+                val cipher =
+                    keyProvider.initCipher(SecretKeyTier.Biometric, Cipher.DECRYPT_MODE, key, entry.iv)
+                pendingDecryptCiphers[cipher] = name
+                cipher
             } catch (e: Exception) {
                 if (isKeyDead(e)) return@synchronized null
                 throw IllegalStateException("Couldn't initialize biometric decrypt cipher", e)
@@ -493,23 +501,20 @@ internal constructor(
         if (tier != SecretKeyTier.Biometric) return null
         return synchronized(lock) {
             checkLockedLoadedLocked()
-            val key =
-                try {
-                    keyProvider.getOrCreateKey(SecretKeyTier.Biometric)
-                } catch (e: Exception) {
-                    if (!isKeyDead(e)) {
-                        throw IllegalStateException("Biometric keystore is unavailable", e)
-                    }
-                    markTierInvalidatedAndResetLocked(SecretKeyTier.Biometric)
-                }
+            val key = getOrCreateLockedKeyLocked(SecretKeyTier.Biometric)
             try {
-                keyProvider.initCipher(SecretKeyTier.Biometric, Cipher.ENCRYPT_MODE, key)
+                val cipher = keyProvider.initCipher(SecretKeyTier.Biometric, Cipher.ENCRYPT_MODE, key)
+                pendingEncryptCiphers += cipher
+                cipher
             } catch (e: Exception) {
                 if (!isKeyDead(e)) {
                     throw IllegalStateException("Couldn't initialize biometric encrypt cipher", e)
                 }
                 val freshKey = markTierInvalidatedAndResetLocked(SecretKeyTier.Biometric)
-                keyProvider.initCipher(SecretKeyTier.Biometric, Cipher.ENCRYPT_MODE, freshKey)
+                val cipher =
+                    keyProvider.initCipher(SecretKeyTier.Biometric, Cipher.ENCRYPT_MODE, freshKey)
+                pendingEncryptCiphers += cipher
+                cipher
             }
         }
     }
@@ -594,6 +599,13 @@ internal constructor(
 
     private fun putStandardLocked(name: String, plaintext: ByteArray) {
         checkStandardLoadedLocked()
+        val hasLockedSibling =
+            if (lockedFile.isFile || lockedLoaded) {
+                checkLockedLoadedLocked()
+                name in lockedEntries
+            } else {
+                false
+            }
         val key =
             try {
                 keyProvider.getOrCreateKey(SecretKeyTier.Standard)
@@ -616,8 +628,21 @@ internal constructor(
             if (previous == null) standardEntries.remove(name) else standardEntries[name] = previous
             throw IllegalStateException("Couldn't save standard vault entry", e)
         }
-        // Only touch locked.bin if this exact name previously lived in a locked tier.
-        removeFromLockedIfPresentLocked(name)
+        // Only touch locked.bin if this exact name previously lived in a locked tier; roll back
+        // standard.bin on failure so a stale locked entry can never shadow the new standard entry.
+        if (hasLockedSibling) {
+            try {
+                removeFromLockedIfPresentLocked(name)
+            } catch (e: Exception) {
+                if (previous == null) standardEntries.remove(name) else standardEntries[name] = previous
+                try {
+                    writeStandardLocked()
+                } catch (_: Exception) {
+                    // Best-effort rollback of standard.bin.
+                }
+                throw e
+            }
+        }
     }
 
     private fun putBiometricLocked(
@@ -628,7 +653,17 @@ internal constructor(
         require(authenticatedCipher != null) {
             "Biometric tier requires an authenticated encrypt cipher"
         }
+        check(pendingEncryptCiphers.remove(authenticatedCipher)) {
+            "Biometric write requires a fresh cipher prepared by prepareEncryptCipher(Biometric)"
+        }
         checkLockedLoadedLocked()
+        val hasStandardSibling =
+            if (standardFile.isFile || standardLoaded) {
+                checkStandardLoadedLocked()
+                name in standardEntries
+            } else {
+                false
+            }
         val record =
             try {
                 val ciphertext =
@@ -661,20 +696,33 @@ internal constructor(
             if (previous == null) lockedEntries.remove(name) else lockedEntries[name] = previous
             throw IllegalStateException("Couldn't save biometric vault entry", e)
         }
-        removeFromStandardIfPresentLocked(name)
+        if (hasStandardSibling) {
+            try {
+                removeFromStandardIfPresentLocked(name)
+            } catch (e: Exception) {
+                if (previous == null) lockedEntries.remove(name) else lockedEntries[name] = previous
+                try {
+                    writeLockedLocked()
+                } catch (_: Exception) {
+                    // Best-effort rollback of locked.bin.
+                }
+                throw e
+            }
+        }
     }
 
     private fun putDeviceCredentialLocked(name: String, plaintext: ByteArray) {
         checkLockedLoadedLocked()
+        val hasStandardSibling =
+            if (standardFile.isFile || standardLoaded) {
+                checkStandardLoadedLocked()
+                name in standardEntries
+            } else {
+                false
+            }
         val record =
             try {
-                val key =
-                    try {
-                        keyProvider.getOrCreateKey(SecretKeyTier.DeviceCredential)
-                    } catch (e: Exception) {
-                        if (!isKeyDead(e)) throw e
-                        markTierInvalidatedAndResetLocked(SecretKeyTier.DeviceCredential)
-                    }
+                val key = getOrCreateLockedKeyLocked(SecretKeyTier.DeviceCredential)
                 try {
                     encryptDeviceCredential(key, name, plaintext)
                 } catch (e: Exception) {
@@ -694,7 +742,19 @@ internal constructor(
             if (previous == null) lockedEntries.remove(name) else lockedEntries[name] = previous
             throw IllegalStateException("Couldn't save device-credential vault entry", e)
         }
-        removeFromStandardIfPresentLocked(name)
+        if (hasStandardSibling) {
+            try {
+                removeFromStandardIfPresentLocked(name)
+            } catch (e: Exception) {
+                if (previous == null) lockedEntries.remove(name) else lockedEntries[name] = previous
+                try {
+                    writeLockedLocked()
+                } catch (_: Exception) {
+                    // Best-effort rollback of locked.bin.
+                }
+                throw e
+            }
+        }
     }
 
     private fun readStandardEntryLocked(entry: StandardRecord): SecretReadResult {
@@ -757,6 +817,13 @@ internal constructor(
                         else SecretReadResult.AuthRequired
                     }
                 }
+                val expectedName = pendingDecryptCiphers.remove(authenticatedCipher)
+                if (
+                    expectedName != entry.name ||
+                        authenticatedCipher.iv?.contentEquals(entry.iv) != true
+                ) {
+                    return SecretReadResult.AuthRequired
+                }
                 try {
                     val plaintext =
                         keyProvider.finishCipher(
@@ -815,6 +882,23 @@ internal constructor(
         }
     }
 
+    private fun getOrCreateLockedKeyLocked(tier: SecretKeyTier): SecretKey {
+        val existing =
+            try {
+                keyProvider.getExistingKey(tier)
+            } catch (e: Exception) {
+                if (!isKeyDead(e)) {
+                    throw IllegalStateException("Locked vault keystore is unavailable", e)
+                }
+                return markTierInvalidatedAndResetLocked(tier)
+            }
+        if (existing != null) return existing
+        if (lockedEntries.values.any { it.tier == tier && !it.invalidated }) {
+            return markTierInvalidatedAndResetLocked(tier)
+        }
+        return keyProvider.getOrCreateKey(tier)
+    }
+
     private fun markTierInvalidatedAndResetLocked(tier: SecretKeyTier): SecretKey {
         var changed = false
         for (entry in lockedEntries.values) {
@@ -825,6 +909,10 @@ internal constructor(
         }
         if (changed) {
             writeLockedLocked()
+        }
+        if (tier == SecretKeyTier.Biometric) {
+            pendingDecryptCiphers.clear()
+            pendingEncryptCiphers.clear()
         }
         return keyProvider.resetKey(tier)
     }
@@ -873,7 +961,7 @@ internal constructor(
 
     private fun removeFromLockedIfPresentLocked(name: String) {
         if (!lockedFile.isFile && !lockedLoaded) return
-        if (!ensureLockedLoadedLocked()) return
+        checkLockedLoadedLocked()
         val removed = lockedEntries.remove(name) ?: return
         try {
             writeLockedLocked()
@@ -885,7 +973,7 @@ internal constructor(
 
     private fun removeFromStandardIfPresentLocked(name: String) {
         if (!standardFile.isFile && !standardLoaded) return
-        if (!ensureStandardLoadedLocked()) return
+        checkStandardLoadedLocked()
         val removed = standardEntries.remove(name) ?: return
         try {
             writeStandardLocked()

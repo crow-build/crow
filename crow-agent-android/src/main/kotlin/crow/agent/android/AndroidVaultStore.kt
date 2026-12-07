@@ -119,6 +119,11 @@ public class AndroidVaultStore(
             ensureMetaLoadedLocked()
             val current = items[id] ?: throw IllegalArgumentException("Unknown vault item '$id'")
             val nextPolicy = policy.enforcedFor(current.kind)
+            if (nextPolicy.requireBiometrics && secretStore.tierOf(id) == SecretKeyTier.Standard) {
+                throw IllegalArgumentException(
+                    "Vault item '$id' is stored in Standard tier; re-encrypt via saveItem(..., tier = Biometric/DeviceCredential) to require biometrics"
+                )
+            }
             val nextBindings = bindings?.enforcedFor(current.kind) ?: current.bindings
             val now = clock.nowMillis()
             val updated =
@@ -193,18 +198,22 @@ public class AndroidVaultStore(
     }
 
     override fun delete(id: String) {
+        if (id.isBlank()) return
         synchronized(lock) {
             checkNotClosedLocked()
             ensureMetaLoadedLocked()
             val removed = items.remove(id)
-            secretStore.remove(id)
-            if (removed == null) return
+            if (removed == null) {
+                secretStore.remove(id)
+                return
+            }
             try {
                 persistMetaLocked()
             } catch (e: Exception) {
                 items[id] = removed
                 throw e
             }
+            secretStore.remove(id)
             appendAuditLocked(
                 VaultAuditEntry(
                     timestampMillis = clock.nowMillis(),
@@ -370,6 +379,21 @@ public class AndroidVaultStore(
             checkNotClosedLocked()
             ensureMetaLoadedLocked()
             val desc = items[id] ?: return@synchronized VaultFieldReadResult.Missing
+            if (desc.policy.requireBiometrics && secretStore.tierOf(id) == SecretKeyTier.Standard) {
+                appendAuditLocked(
+                    VaultAuditEntry(
+                        timestampMillis = clock.nowMillis(),
+                        itemId = id,
+                        fields = desc.fieldNames.sorted(),
+                        agentId = null,
+                        runId = null,
+                        callId = null,
+                        target = "ui",
+                        outcome = VaultAuditOutcome.BiometricFailed,
+                    )
+                )
+                return@synchronized VaultFieldReadResult.AuthRequired
+            }
             when (val res = secretStore.get(id, authenticatedCipher)) {
                 SecretReadResult.Missing -> VaultFieldReadResult.Missing
                 SecretReadResult.AuthRequired -> {

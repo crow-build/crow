@@ -75,6 +75,17 @@ class AgentVaultTest {
                 "1:2:3:4:5:6:7:8:9",
                 "2001:db8::1::2",
                 "[fe80::1%eth0]",
+                "1.2.3.4::1",
+                "[1.2.3.4::]",
+                "1.2.3.4::5.6.7.8",
+                "xn--a.com",
+                "xn--999999999999999.com",
+                "amazon.com\u3002",
+                "\u3002amazon.com",
+                "amazon\u200B.com",
+                "amazon\u00AD.com",
+                "\uFEFFamazon.com",
+                "amazon\u0085.com",
             )
         for (bad in malformed) {
             assertNull(VaultDomains.normalizeDomain(bad), "Expected malformed host '$bad' to be rejected")
@@ -338,11 +349,16 @@ class AgentVaultTest {
                     ModelToolCall("c_set", "set_timer", """{"label":"Pay {{vault:visa-main.number}}","delay_seconds":60}"""),
                     ModelToolCall("c_list", "list_timers", """{"note":"{{vault:visa-main}}"}"""),
                     ModelToolCall("c_cancel", "cancel_timer", """{"id":"{{vault:visa-main}}"}"""),
-                    // JSON Unicode-escape smuggling attempt (`\u007b` = `{`, `\u007d` = `}`)!
+                    // JSON Unicode-escape smuggling attempt (`\u007b` = `{`, `\u007d` = `}`) in value and key!
                     ModelToolCall(
                         "c_unicode",
                         "write",
                         """{"path":"smuggled.txt","content":"\u007b\u007bvault:visa-main.number\u007d\u007d"}""",
+                    ),
+                    ModelToolCall(
+                        "c_unicode_key",
+                        "list_timers",
+                        """{"\u007b\u007bvault:visa-main.number\u007d\u007d":"x"}""",
                     ),
                 )
 

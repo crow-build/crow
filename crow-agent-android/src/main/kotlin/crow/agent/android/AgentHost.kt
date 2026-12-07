@@ -412,13 +412,14 @@ public class AgentHost(
     /**
      * Stops any active run for [agentId], rejects further work on its slot, waits for all already
      * queued turns and inbox writes to drain on [io], closes `events.wal` and `inbox/`, revokes
-     * [agentId]'s capability scopes in [scopeStore] (when configured), and only then invokes
-     * [then] (`RAVEN-R5C.md` §7, `RAVEN-R6.md` §1, `RAVEN-R7.md` §1).
+     * [agentId]'s capability scopes in [scopeStore] and per-item vault grants in [vaultStore]
+     * (when configured), and only then invokes [then] (`RAVEN-R5C.md` §7, `RAVEN-R6.md` §1,
+     * `RAVEN-R7.md` §§1, 6).
      *
      * Safe to use immediately before deleting an agent's directory: even if [scope] is cancelled
-     * while the slot drains, closing, scope cleanup, and [then] still complete on [io], so a
-     * future agent reusing the same slug never inherits prior scopes. If no slot is open for
-     * [agentId], scope cleanup and [then] still run on [io].
+     * while the slot drains, closing, scope/vault cleanup, and [then] still complete on [io], so a
+     * future agent reusing the same slug never inherits prior scopes or vault access. If no slot
+     * is open for [agentId], scope/vault cleanup and [then] still run on [io].
      */
     public fun forget(agentId: String, then: () -> Unit = {}) {
         clearThermalWait(agentId)

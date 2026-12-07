@@ -65,6 +65,10 @@ class BiometricSecretStoreTest {
             return cipher
         }
 
+        fun deleteKeyWithoutError(tier: SecretKeyTier) {
+            keys.remove(tier)
+        }
+
         override fun getExistingKey(tier: SecretKeyTier): SecretKey? {
             deadErrors[tier]?.let { throw it }
             return keys[tier]
@@ -350,5 +354,58 @@ class BiometricSecretStoreTest {
         // Missing entry returns Missing.
         assertEquals(SecretReadResult.Missing, store.get("nope"))
         assertNotNull(openBiometricSecretStore(context()))
+    }
+
+    @Test
+    fun preparedCiphersAreBoundToModeAndItemNameAndMissingKeyMarksOldEntriesInvalidated() {
+        val provider = SimulatedKeyProvider()
+        val store = AndroidBiometricSecretStore(testDir, provider)
+
+        val encA = provider.authenticate(checkNotNull(store.prepareEncryptCipher(SecretKeyTier.Biometric)))
+        store.put("item-a", "secret-A".encodeToByteArray(), SecretKeyTier.Biometric, encA)
+        val encB = provider.authenticate(checkNotNull(store.prepareEncryptCipher(SecretKeyTier.Biometric)))
+        store.put("item-b", "secret-B".encodeToByteArray(), SecretKeyTier.Biometric, encB)
+
+        // Passing item-a's decrypt cipher into get("item-b") must return AuthRequired, NEVER KeyInvalidated!
+        val decA = provider.authenticate(checkNotNull(store.prepareDecryptCipher("item-a")))
+        assertEquals(SecretReadResult.AuthRequired, store.get("item-b", decA))
+
+        // Passing an ENCRYPT_MODE cipher into get("item-a") must return AuthRequired, NEVER garbage bytes!
+        val wrongModeEnc = provider.authenticate(checkNotNull(store.prepareEncryptCipher(SecretKeyTier.Biometric)))
+        assertEquals(SecretReadResult.AuthRequired, store.get("item-a", wrongModeEnc))
+
+        // Passing a DECRYPT_MODE cipher into put(..., Biometric) must throw IllegalStateException!
+        val decB = provider.authenticate(checkNotNull(store.prepareDecryptCipher("item-b")))
+        assertFailsWith<IllegalStateException> {
+            store.put("item-c", "secret-C".encodeToByteArray(), SecretKeyTier.Biometric, decB)
+        }
+
+        // Healthy items remain completely readable with their own prepared decrypt ciphers.
+        val validDecB = provider.authenticate(checkNotNull(store.prepareDecryptCipher("item-b")))
+        val readB = store.get("item-b", validDecB)
+        assertTrue(readB is SecretReadResult.Value)
+        assertEquals("secret-B", readB.plaintext.decodeToString())
+
+        // Tier migration Biometric -> Standard removes locked entry cleanly so Standard value is read.
+        store.put("item-a", "standard-A".encodeToByteArray(), SecretKeyTier.Standard)
+        assertEquals(SecretKeyTier.Standard, store.tierOf("item-a"))
+        val migrated = AndroidBiometricSecretStore(testDir, provider).get("item-a")
+        assertTrue(migrated is SecretReadResult.Value)
+        assertEquals("standard-A", migrated.plaintext.decodeToString())
+
+        // If Keystore key disappeared (getExistingKey == null without exception) while item-b exists,
+        // prepareEncryptCipher(Biometric) must mark item-b invalidated before generating a new key.
+        provider.deleteKeyWithoutError(SecretKeyTier.Biometric)
+        val freshStore = AndroidBiometricSecretStore(testDir, provider)
+        val freshEnc = provider.authenticate(checkNotNull(freshStore.prepareEncryptCipher(SecretKeyTier.Biometric)))
+        freshStore.put("item-new", "fresh".encodeToByteArray(), SecretKeyTier.Biometric, freshEnc)
+
+        val reopened = AndroidBiometricSecretStore(testDir, provider)
+        assertNull(reopened.prepareDecryptCipher("item-b"))
+        assertEquals(SecretReadResult.KeyInvalidated, reopened.get("item-b"))
+        val decNew = provider.authenticate(checkNotNull(reopened.prepareDecryptCipher("item-new")))
+        val readNew = reopened.get("item-new", decNew)
+        assertTrue(readNew is SecretReadResult.Value)
+        assertEquals("fresh", readNew.plaintext.decodeToString())
     }
 }

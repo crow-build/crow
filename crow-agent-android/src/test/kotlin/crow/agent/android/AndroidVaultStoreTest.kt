@@ -5,7 +5,9 @@ import crow.agent.AgentIdentity
 import crow.agent.AgentProfile
 import crow.agent.AgentToolRegistry
 import crow.agent.FakeModelProvider
+import crow.agent.InboxEvent
 import crow.agent.ModelResponse
+import crow.agent.Provenance
 import crow.agent.TestAgentClock
 import crow.agent.VaultAuditOutcome
 import crow.agent.VaultBinding
@@ -203,10 +205,43 @@ class AndroidVaultStoreTest {
         // Key-invalidated flag recovery persisted cleanly across another restart.
         AndroidVaultStore(vaultDir, secrets, clock, fsync = false).use { third ->
             assertFalse(checkNotNull(third.descriptor("visa-main")).keyInvalidated)
+
+            // Upgrading a Standard item to requireBiometrics via updatePolicy MUST fail closed.
+            assertFailsWith<IllegalArgumentException> {
+                third.updatePolicy(
+                    id = "home-addr",
+                    policy = VaultItemPolicy(allowedAgents = setOf("shop"), requireApproval = true, requireBiometrics = true),
+                )
+            }
+            // Blank delete is a clean no-op.
+            third.delete("")
             third.delete("home-addr")
             assertNull(third.descriptor("home-addr"))
             assertEquals(VaultFieldReadResult.Missing, third.revealFields("home-addr"))
             assertEquals(VaultAuditOutcome.Deleted, third.auditEntries(limit = 1).single().outcome)
+        }
+
+        // Defense-in-depth: tampering meta.json to mark a Standard item requireBiometrics = true
+        // causes revealFields to refuse with AuthRequired instead of leaking plaintext without auth.
+        val tamperDir = tempDir("android-vault-tamper-std")
+        val tamperSecrets = InMemoryBiometricSecretStore()
+        AndroidVaultStore(tamperDir, tamperSecrets, clock, fsync = false).use { s ->
+            s.saveItem(
+                id = "addr-std",
+                kind = VaultItemKind.Address,
+                label = "Office",
+                fields = mapOf("city" to "Tehran"),
+                policy = VaultItemPolicy(requireApproval = true, requireBiometrics = false),
+                tier = SecretKeyTier.Standard,
+            )
+        }
+        val tamperMeta = File(tamperDir, "meta.json")
+        tamperMeta.writeText(
+            tamperMeta.readText(Charsets.UTF_8)
+                .replace("\"requireBiometrics\":false", "\"requireBiometrics\":true")
+        )
+        AndroidVaultStore(tamperDir, tamperSecrets, clock, fsync = false).use { s ->
+            assertEquals(VaultFieldReadResult.AuthRequired, s.revealFields("addr-std"))
         }
     }
 
@@ -273,6 +308,7 @@ class AndroidVaultStoreTest {
             )
 
         try {
+            // 1. Cold (slot == null) forget path revokes vault access before then().
             assertEquals(2, vaultStore.listDescriptors(shopId).size)
             val done = CountDownLatch(1)
             var shopDescriptorsInsideThen = -1
@@ -289,6 +325,19 @@ class AndroidVaultStoreTest {
             // Other agents' vault access stays intact.
             assertEquals(listOf("visa-main"), vaultStore.listDescriptors(notesId).map { it.id })
             assertNotNull(vaultStore.descriptor("home-addr"))
+
+            // 2. Active/draining (slot != null) forget path also revokes vault access before then().
+            host.enqueue(notesId, InboxEvent.UserMessage("u1", "Hello", Provenance.Trusted, 1_500L))
+            val activeDone = CountDownLatch(1)
+            var notesDescriptorsInsideThen = -1
+            host.forget(notesId) {
+                notesDescriptorsInsideThen = vaultStore.listDescriptors(notesId).size
+                activeDone.countDown()
+            }
+            assertTrue(activeDone.await(10, TimeUnit.SECONDS), "active-slot forget() did not complete")
+            flush()
+            assertEquals(0, notesDescriptorsInsideThen)
+            assertTrue(vaultStore.listDescriptors(notesId).isEmpty())
         } finally {
             host.close()
             vaultStore.close()

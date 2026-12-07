@@ -1766,7 +1766,11 @@ public class AgentRunner(
         when (value) {
             is JsonValue.Str -> VaultPlaceholders.findPlaceholders(value.value).isNotEmpty()
             is JsonValue.Arr -> value.elements.any { jsonContainsVaultPlaceholder(it) }
-            is JsonValue.Obj -> value.fields.values.any { jsonContainsVaultPlaceholder(it) }
+            is JsonValue.Obj ->
+                value.fields.entries.any { (k, v) ->
+                    VaultPlaceholders.findPlaceholders(k).isNotEmpty() ||
+                        jsonContainsVaultPlaceholder(v)
+                }
             else -> false
         }
 
