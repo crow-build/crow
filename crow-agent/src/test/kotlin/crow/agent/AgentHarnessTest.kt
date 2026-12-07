@@ -587,4 +587,179 @@ class AgentHarnessTest {
             }
         }
     }
+
+    @Test
+    fun denyingPausedToolAfterRestartWhenToolUnregisteredEmitsDenialNotUnknownTool() = runBlocking {
+        val dir = tempDir("agent-deny-unregistered")
+        val clock = TestAgentClock(1_000L)
+        val executions = AtomicInteger(0)
+        val debugTool =
+            object : AgentTool<Unit> {
+                override val name = "debug_ping"
+                override val description = "Debug tool that requires approval."
+                override val parameters = emptySchema
+                override val risk = ToolRisk.Destructive
+                override val requiresApproval = true
+
+                override suspend fun execute(args: Unit, context: ToolCallContext): ToolExecutionResult {
+                    executions.incrementAndGet()
+                    return ToolExecutionResult("pong")
+                }
+            }
+
+        val approvalId: String
+        FileAgentEventLog(File(dir, "events.wal"), fsync = false).use { log ->
+            FileAgentInbox(File(dir, "inbox"), fsync = false).use { inbox ->
+                val providerBeforeCrash =
+                    FakeModelProvider(
+                        listOf(
+                            ModelResponse(
+                                text = "Requesting debug ping.",
+                                toolCalls = listOf(ModelToolCall("c1", "debug_ping", "{}")),
+                            )
+                        )
+                    )
+                val runner =
+                    AgentRunner(
+                        agentId = "raven-crash",
+                        model = "test/m",
+                        systemPrompt = "Test.",
+                        provider = providerBeforeCrash,
+                        tools = AgentToolRegistry(listOf(debugTool)),
+                        eventLog = log,
+                        inbox = inbox,
+                        clock = clock,
+                    )
+                runner.sendUserMessage("Run debug ping")
+                val paused = runner.runPending()
+                assertEquals(AgentRunStatus.WaitingForApproval, paused.status)
+                approvalId = paused.pendingApproval!!.approvalId
+            }
+        }
+
+        // Process restarts without `debug_ping` registered; the user taps Deny.
+        val providerAfterCrash = FakeModelProvider(listOf(ModelResponse(text = "Understood, cancelled.")))
+        FileAgentEventLog(File(dir, "events.wal"), fsync = false).use { log ->
+            FileAgentInbox(File(dir, "inbox"), fsync = false).use { inbox ->
+                val runner =
+                    AgentRunner(
+                        agentId = "raven-crash",
+                        model = "test/m",
+                        systemPrompt = "Test.",
+                        provider = providerAfterCrash,
+                        tools = AgentToolRegistry(emptyList()),
+                        eventLog = log,
+                        inbox = inbox,
+                        clock = clock,
+                    )
+                runner.submitApproval(approvalId, approved = false, note = "not now")
+                val resumed = runner.runPending()
+                assertEquals(AgentRunStatus.Completed, resumed.status)
+                assertEquals(0, executions.get())
+
+                val toolResult =
+                    log.readFrom(0L)
+                        .map { it.event }
+                        .filterIsInstance<AgentEvent.ToolResult>()
+                        .single { it.callId == "c1" }
+                assertTrue(toolResult.isError)
+                assertEquals(Provenance.Trusted, toolResult.provenance)
+                assertEquals("The person denied approval for 'debug_ping': not now.", toolResult.output)
+                assertFalse(toolResult.output.contains("Unknown tool"))
+
+                val modelToolMsg =
+                    providerAfterCrash.recordedRequests.single().messages.last { it.role == ModelRole.Tool }
+                assertEquals("The person denied approval for 'debug_ping': not now.", modelToolMsg.content)
+            }
+        }
+    }
+
+    @Test
+    fun unregisteredToolWithoutDenialStillReportsUnknownTool() = runBlocking {
+        val dir = tempDir("agent-unknown-tool")
+        val clock = TestAgentClock(1_000L)
+        val debugTool =
+            object : AgentTool<Unit> {
+                override val name = "debug_ping"
+                override val description = "Debug tool that requires approval."
+                override val parameters = emptySchema
+                override val risk = ToolRisk.Destructive
+                override val requiresApproval = true
+
+                override suspend fun execute(args: Unit, context: ToolCallContext) =
+                    ToolExecutionResult("pong")
+            }
+
+        val approvalId: String
+        FileAgentEventLog(File(dir, "events.wal"), fsync = false).use { log ->
+            FileAgentInbox(File(dir, "inbox"), fsync = false).use { inbox ->
+                val providerBefore =
+                    FakeModelProvider(
+                        listOf(
+                            ModelResponse(
+                                text = "",
+                                toolCalls = listOf(ModelToolCall("c1", "debug_ping", "{}")),
+                            )
+                        )
+                    )
+                val runner =
+                    AgentRunner(
+                        agentId = "raven-unknown",
+                        model = "test/m",
+                        systemPrompt = "Test.",
+                        provider = providerBefore,
+                        tools = AgentToolRegistry(listOf(debugTool)),
+                        eventLog = log,
+                        inbox = inbox,
+                        clock = clock,
+                    )
+                runner.sendUserMessage("Run debug ping")
+                approvalId = runner.runPending().pendingApproval!!.approvalId
+            }
+        }
+
+        // Approved after restart while tool is missing, plus a direct call to an unknown tool.
+        val providerAfter =
+            FakeModelProvider(
+                listOf(
+                    ModelResponse(
+                        text = "",
+                        toolCalls = listOf(ModelToolCall("c2", "ghost_tool", "{}")),
+                    ),
+                    ModelResponse(text = "Done."),
+                )
+            )
+        FileAgentEventLog(File(dir, "events.wal"), fsync = false).use { log ->
+            FileAgentInbox(File(dir, "inbox"), fsync = false).use { inbox ->
+                val runner =
+                    AgentRunner(
+                        agentId = "raven-unknown",
+                        model = "test/m",
+                        systemPrompt = "Test.",
+                        provider = providerAfter,
+                        tools = AgentToolRegistry(emptyList()),
+                        eventLog = log,
+                        inbox = inbox,
+                        clock = clock,
+                    )
+                runner.submitApproval(approvalId, approved = true)
+                val res = runner.runPending()
+                assertEquals(AgentRunStatus.Completed, res.status)
+
+                val results =
+                    log.readFrom(0L)
+                        .map { it.event }
+                        .filterIsInstance<AgentEvent.ToolResult>()
+                        .associateBy { it.callId }
+                assertEquals(
+                    "Unknown tool 'debug_ping'. Choose a registered tool.",
+                    results.getValue("c1").output,
+                )
+                assertEquals(
+                    "Unknown tool 'ghost_tool'. Choose a registered tool.",
+                    results.getValue("c2").output,
+                )
+            }
+        }
+    }
 }

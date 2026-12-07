@@ -6,14 +6,19 @@ import crow.agent.AgentOutbox
 import crow.agent.OutboxItem
 import crow.agent.OutboxKind
 import crow.agent.OutboxPolicy
+import crow.agent.QuietHours
 import crow.runtime.TestProcessHost
 import crow.signals.flush
 import crow.signals.signal
 import crow.signals.subscriberCount
 import crow.system.FakeNotifications
+import crow.system.FakeWork
 import crow.system.Importance
 import crow.system.NotificationStyle
+import crow.system.WorkSchedule
+import crow.system.WorkStatus
 import crow.system.notifications
+import crow.system.work
 import java.nio.file.Files
 import java.util.concurrent.ConcurrentLinkedQueue
 import kotlin.test.Test
@@ -22,17 +27,28 @@ import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import kotlin.time.Duration.Companion.hours
+import kotlin.time.Duration.Companion.minutes
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.runBlocking
 
+/** The notifier's default durable-wake name ([AgentNotificationNames.outboxWork]). */
+private const val OUTBOX_WORK = "crow.agent.outbox"
+
 class AgentNotifierTest {
 
-    private class Rig(policy: OutboxPolicy = OutboxPolicy(), foreground: Boolean = false) : AutoCloseable {
+    private class Rig(
+        policy: OutboxPolicy = OutboxPolicy(),
+        foreground: Boolean = false,
+        useWorkClock: Boolean = false,
+        minuteOfDay: () -> Int = { 12 * 60 },
+    ) : AutoCloseable {
         val process = TestProcessHost(initialForeground = foreground)
         val fake = process.notifications as FakeNotifications
+        val fakeWork = process.work as FakeWork
         val viewing = signal<String?>(null)
         val replies = ConcurrentLinkedQueue<Pair<String, String>>()
         val denies = ConcurrentLinkedQueue<Pair<String, String>>()
@@ -52,6 +68,8 @@ class AgentNotifierTest {
                 onDeny = { agent, approval -> denies += agent to approval },
                 scope = scope,
                 io = Dispatchers.Unconfined,
+                clock = if (useWorkClock) { { fakeWork.clock.nowMillis } } else System::currentTimeMillis,
+                minuteOfDay = minuteOfDay,
             )
 
         init {
@@ -262,5 +280,102 @@ class AgentNotifierTest {
 
             val plain = rig.fake.posted.getValue(plainKey).notification
             assertEquals("Save note?", plain.text)
+        }
+
+    @Test
+    fun heldOutboxItemSchedulesDurableWorkWakeAndCancelsWhenCleared() =
+        Rig(
+            policy = OutboxPolicy(minIntervalMillis = 5 * 60_000L),
+            useWorkClock = true,
+        ).use { rig ->
+            rig.notifier.enqueue(rig.message("msg:p1", text = "first"))
+            assertEquals(WorkStatus.Idle, rig.fakeWork.status(OUTBOX_WORK).peek())
+            assertTrue(rig.fakeWork.pendingWork.none { it.name == OUTBOX_WORK })
+
+            // Second message inside the 5-minute pacing gap schedules the durable outbox wake.
+            rig.fakeWork.clock.advanceBy(1.minutes)
+            rig.notifier.enqueue(rig.message("msg:p2", text = "second"))
+            assertEquals(WorkStatus.Scheduled, rig.fakeWork.status(OUTBOX_WORK).peek())
+            val scheduled =
+                rig.fakeWork.pendingWork.single { it.name == OUTBOX_WORK }
+            assertEquals(OUTBOX_WORK, scheduled.handler)
+            assertEquals(WorkSchedule.Once(delay = 4.minutes), scheduled.schedule)
+
+            // Opening the agent clears pending items and cancels the durable wake.
+            rig.viewing.value = "huginn"
+            rig.process.setForeground(true)
+            awaitCondition {
+                rig.fakeWork.status(OUTBOX_WORK).peek() == WorkStatus.Idle
+            }
+            assertTrue(rig.fakeWork.pendingWork.none { it.name == OUTBOX_WORK })
+        }
+
+    @Test
+    fun durableOutboxWorkWakePostsHeldMessageEvenWhenInProcessTimerHasNotFired() =
+        Rig(
+            policy = OutboxPolicy(minIntervalMillis = 5 * 60_000L),
+            useWorkClock = true,
+        ).use { rig ->
+            rig.notifier.enqueue(rig.message("msg:p1", text = "first"))
+            rig.notifier.enqueue(rig.message("msg:p2", text = "second"))
+            val before =
+                assertIs<NotificationStyle.Messaging>(
+                    rig.fake.posted.getValue("conversation:huginn").notification.style
+                )
+            assertEquals(listOf("first"), before.messages.map { it.text })
+            assertEquals(WorkStatus.Scheduled, rig.fakeWork.status(OUTBOX_WORK).peek())
+
+            // Advance the WorkScheduler clock (in-process delay(5m) stays asleep): durable wake fires.
+            rig.fakeWork.advanceBy(5.minutes)
+            awaitCondition {
+                (rig.fake.posted["conversation:huginn"]?.notification?.style as? NotificationStyle.Messaging)
+                    ?.messages?.size == 2
+            }
+            val after =
+                assertIs<NotificationStyle.Messaging>(
+                    rig.fake.posted.getValue("conversation:huginn").notification.style
+                )
+            assertEquals(listOf("first", "second"), after.messages.map { it.text })
+            assertEquals(WorkStatus.Idle, rig.fakeWork.status(OUTBOX_WORK).peek())
+        }
+
+    @Test
+    fun proactiveApprovalPostsImmediatelyInsidePacingGapWithoutSchedulingWork() =
+        Rig(
+            policy = OutboxPolicy(minIntervalMillis = 5 * 60_000L),
+            useWorkClock = true,
+        ).use { rig ->
+            rig.notifier.enqueue(rig.message("msg:p1", text = "first"))
+            rig.fakeWork.clock.advanceBy(1.minutes)
+            val approvalKey = AgentNotifier.approvalKey("huginn", "a1")
+            rig.notifier.enqueue(
+                OutboxItem(approvalKey, "huginn", OutboxKind.Approval, "Huginn", "Run sh?", 60_000L, true)
+            )
+            assertTrue(approvalKey in rig.fake.posted, "approval must bypass pacing gap")
+            assertEquals(WorkStatus.Idle, rig.fakeWork.status(OUTBOX_WORK).peek())
+        }
+
+    @Test
+    fun approvalHeldForQuietHoursSchedulesDurableWakeAndCancelsWhenResolved() =
+        Rig(
+            policy = OutboxPolicy(quietHours = QuietHours(22 * 60, 7 * 60)),
+            useWorkClock = true,
+            minuteOfDay = { 23 * 60 },
+        ).use { rig ->
+            val approvalKey = AgentNotifier.approvalKey("huginn", "q1")
+            rig.notifier.enqueue(
+                OutboxItem(approvalKey, "huginn", OutboxKind.Approval, "Huginn", "Run sh?", 1L, true)
+            )
+            assertNull(rig.fake.posted[approvalKey], "approval must obey quiet hours")
+            assertEquals(WorkStatus.Scheduled, rig.fakeWork.status(OUTBOX_WORK).peek())
+            val scheduled =
+                rig.fakeWork.pendingWork.single { it.name == OUTBOX_WORK }
+            assertEquals(WorkSchedule.Once(delay = 8.hours), scheduled.schedule)
+
+            rig.notifier.resolve(approvalKey)
+            awaitCondition {
+                rig.fakeWork.status(OUTBOX_WORK).peek() == WorkStatus.Idle
+            }
+            assertTrue(rig.fakeWork.pendingWork.none { it.name == OUTBOX_WORK })
         }
 }
