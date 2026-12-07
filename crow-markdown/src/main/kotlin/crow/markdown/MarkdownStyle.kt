@@ -21,7 +21,8 @@ public data class MarkdownStyle(
     /** Heading typography for levels 1..6 (index 0 = H1, index 5 = H6). */
     public val headingStyles: List<TextStyle> = defaultHeadingStyles(Unspecified),
     /** Monospace typography used for fenced and indented code blocks. */
-    public val codeStyle: TextStyle = TextStyle(fontSizeSp = 13f, lineHeightSp = 19f),
+    public val codeStyle: TextStyle =
+        TextStyle(fontSizeSp = 13f, lineHeightSp = 19f, monospace = true),
     /** Typography for blockquote text. */
     public val quoteStyle: TextStyle = TextStyle(fontSizeSp = 15f, lineHeightSp = 22f),
     /** Typography for table header cells. */

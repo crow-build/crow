@@ -1315,20 +1315,9 @@ private fun CodeTextNode(
     @Once softWrap: Boolean,
     @Once selectable: Boolean,
 ) {
-    val monoAnnotated by {
-        if (annotated.text.isEmpty()) annotated
-        else
-            annotated.copy(
-                spanStyles =
-                    listOf(
-                        SpanRange(
-                            SpanStyle(monospace = true),
-                            0,
-                            annotated.text.length,
-                        )
-                    ) + annotated.spanStyles
-            )
-    }
+    // Monospace comes from the base style, never a whole-text span: a span re-applies the typeface
+    // to every highlighted run on each measure and draw (docs/benchmarks/STREAM.md).
+    val monoStyle = if (codeStyle.monospace) codeStyle else codeStyle.copy(monospace = true)
     if (selectable) {
         val selectionScope = LocalMarkdownSelectionScope.current
         val selectionOrder = LocalSelectionOrder.current
@@ -1339,9 +1328,9 @@ private fun CodeTextNode(
             onCleanup { unregister() }
         }
         SelectableText(
-            text = monoAnnotated,
+            text = annotated,
             state = selectionState,
-            style = codeStyle,
+            style = monoStyle,
             color = color,
             softWrap = softWrap,
             onSelectionChange = { picked ->
@@ -1350,8 +1339,8 @@ private fun CodeTextNode(
         )
     } else {
         Text(
-            text = monoAnnotated,
-            style = codeStyle,
+            text = annotated,
+            style = monoStyle,
             color = color,
             softWrap = softWrap,
         )

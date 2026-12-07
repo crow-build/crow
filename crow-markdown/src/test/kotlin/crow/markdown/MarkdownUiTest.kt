@@ -162,6 +162,37 @@ class MarkdownUiTest {
     }
 
     @Test
+    fun highlightedCodeIsMonospaceByStyleWithNoTypefaceSpanPerToken() {
+        // A typeface span per token re-set the paint's typeface for every run on every measure and
+        // draw: the main-thread cost behind streaming jank (docs/benchmarks/STREAM.md).
+        assertTrue(MarkdownStyle().codeStyle.monospace)
+        val code = "val a = 1 // note\nfun f(x: Int) = \"s\" + x"
+        val proportional = MarkdownStyle().let { it.copy(codeStyle = it.codeStyle.copy(monospace = false)) }
+        val cases = listOf(MarkdownStyle(), proportional).flatMap { listOf(it to true, it to false) }
+        for ((style, selectable) in cases) {
+            headless(widthDp = 411, heightDp = 891) {
+                Markdown(
+                    "```kotlin\n$code\n```\n\n```\niiiiiiii\n```\n\n```\nMMMMMMMM\n```",
+                    style = style,
+                    selectable = selectable,
+                )
+            }.use { app ->
+                val node = findLNode(app.root) { it is TextNode && it.text.toString() == code } as TextNode
+                val spanned = node.text as android.text.Spanned
+                assertTrue(spanned.getSpans(0, spanned.length, android.text.style.ForegroundColorSpan::class.java).isNotEmpty())
+                val typefaceSpans = spanned.getSpans(0, spanned.length, android.text.style.MetricAffectingSpan::class.java)
+                assertEquals(1, typefaceSpans.size, "only the italic comment carries a typeface span")
+                assertEquals(code.indexOf("// note"), spanned.getSpanStart(typefaceSpans[0]))
+
+                // Code is monospace even when a design system's code style forgets to ask.
+                val narrow = findLNode(app.root) { it is TextNode && it.text.toString() == "iiiiiiii" } as TextNode
+                val wide = findLNode(app.root) { it is TextNode && it.text.toString() == "MMMMMMMM" } as TextNode
+                assertEquals(wide.measuredWidth, narrow.measuredWidth)
+            }
+        }
+    }
+
+    @Test
     fun reactiveSignalOverloadStreamsAndCleansUpZeroSubscribers() {
         val textSig = signal("Hello")
         val streamingSig = signal(true)
