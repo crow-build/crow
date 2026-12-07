@@ -12,7 +12,7 @@ Three modes, each run 5 times, interleaved, from a cold `am start`:
 - **markdown 1500:** 1,500 chars/s in 16 ms bursts (24 chars), a fast model.
 - **plain 400:** the same reply as one plain `Text`, 400 chars/s. This separates the list and text cost from markdown's.
 
-Device: Xiaomi `2201116SG` (Snapdragon 695, Android 13 / API 33), display at 60 Hz (16.7 ms budget), plugged in. A `release` R8 build of main `8f7a5fee` (APK 317 KB), `cmd package compile -m speed`.
+Device: Xiaomi `2201116SG` (Snapdragon 695, Android 13 / API 33), display at 60 Hz (16.7 ms budget; the phone was set to 60 Hz, see [At 120 Hz](#at-120-hz-2026-12-07)), plugged in. A `release` R8 build of main `8f7a5fee` (APK 317 KB), `cmd package compile -m speed`.
 
 ## Baseline (median of 5 runs)
 
@@ -56,11 +56,26 @@ The phone ran faster in runs 4 and 5 for every mode, the plain-text control incl
 
 Markdown went from about 1.5× plain text's tail to below it.
 
+## At 120 Hz (2026-12-07)
+
+The phone's display had been set to 60 Hz in MIUI, so every run above has a 16.7 ms budget. The founder switched it to 120 Hz (8.3 ms). Same harness, release build of main `2e65e854`, 3 runs: [120 Hz](stream-md-phone-sd695-2026-12-07-120hz.jsonl) (and the [same build at 60 Hz](stream-md-phone-sd695-2026-12-07-60hz.jsonl) the same evening).
+
+| Mode | Frames | Missed deadline | Total p50 / p90 / p99 (ms) | UI thread p50 / p90 / p99 (ms) | RenderThread p50 / p90 (ms) |
+|---|---:|---:|---:|---:|---:|
+| markdown 400 | 321 | 89% | 19.5 / 31.4 / 43.3 | 7.9 / 19.4 / 27.9 | 8.1 / 11.9 |
+| markdown 1500 | 161 | 60% | 16.3 / 24.9 / 33.2 | 6.0 / 12.3 / 22.9 | 6.1 / 9.9 |
+| plain 400 | 322 | 91% | 22.1 / 30.2 / 36.5 | 14.7 / 23.1 / 28.4 | 5.2 / 7.3 |
+
+At 120 Hz the UI thread and the RenderThread each take about the whole 8.3 ms budget for markdown, so both have to roughly halve. Run-to-run noise is large on this phone (missed frames at 400 chars/s varied by about ±40 of 321 within one build), so compare medians of several runs only.
+
+**Tried and not merged: lay out only the tail of a growing paragraph** (`agent/stream-tail`: finished lines frozen into cached layout chunks inside `TextNode`, plus chunks coalesced per frame on `Motion.clock`). Plain text got faster (UI p50 14.7 → 10.0 ms, p90 23.1 → 14.7 ms) but markdown didn't (UI p50 7.9 → 8.7 ms, slower in all 3 runs; missed 89% → 86%) ([data](stream-md-phone-sd695-2026-12-07-120hz-tail-layout.jsonl)). Markdown's tail paragraphs are short, so re-laying them out isn't where its time goes.
+
+**Where markdown's UI time goes** (simpleperf, markdown 400, compiled with `speed`): re-parsing the streaming tail (`IncrementalMarkdownParser.reparseStreaming`, ~12%), rebuilding the whole paragraph's `Spanned` on every chunk (`AnnotatedText.toSpanned` → `SpannableStringBuilder.setSpan`, ~11%), and garbage collection (`HeapTaskDaemon`, a quarter of the process's samples). The RenderThread half is the next suspect: Lens glass chrome re-blurs the moving list under it every frame ([GLASS.md](GLASS.md)).
+
 ## What to try next
 
-1. **Lay out only what grew at the tail:** plain text is now the slower mode; one growing text node re-lays out everything per chunk. Split long paragraphs at finished lines, as code already splits into 24-line parts.
-2. **Coalesce chunks per frame:** apply all text that arrived since the last frame once, instead of once per chunk.
-3. Profile again on this phone; bold and italic spans in prose still set the typeface per run.
+1. **Allocate less per chunk:** build the tail paragraph's `Spanned` incrementally instead of from scratch, and cut the parser's per-chunk garbage.
+2. **RenderThread:** a Perfetto trace of the same run, with and without glass chrome, to split blur cost from list drawing.
 
 ## Reproduce
 
