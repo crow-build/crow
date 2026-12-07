@@ -98,3 +98,4 @@ include(":benchmarks:e2-crow")
 include(":benchmarks:e2-compose")
 
 include(":benchmarks:glass-lab")
+include(":benchmarks:stream-md")

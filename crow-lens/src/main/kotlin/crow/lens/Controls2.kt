@@ -32,7 +32,6 @@ import crow.ui.RangeSliderBase
 import crow.ui.Role
 import crow.ui.RoundedCornerShape
 import crow.ui.Row
-import crow.ui.Shape
 import crow.ui.SliderBase
 import crow.ui.Stroke
 import crow.ui.StrokeCap
@@ -70,7 +69,6 @@ import kotlin.math.hypot
 import kotlin.math.sin
 import kotlin.time.Duration.Companion.milliseconds
 
-private val CapsuleShape: Shape = RoundedCornerShape(999.dp)
 private val CheckboxCornerRadius: Dp = 4.dp
 private val SliderTrackHeight: Dp = 4.dp
 private val SliderThumbSize: Dp = 28.dp
@@ -127,7 +125,7 @@ public fun Slider(
                 Box(
                     Modifier.fillMaxWidth()
                         .height(SliderTrackHeight)
-                        .clip(CapsuleShape)
+                        .clip(LensShape.Capsule)
                         .drawBehind {
                             val radius = height * 0.5f
                             val thumbRadius = SliderThumbSize.toPx() * 0.5f
@@ -206,7 +204,7 @@ private fun LensSliderThumb(@Once interaction: Interaction) {
         // can only frost (it can't refract what's under a transform). The thumb's slot
         // stays 28 dp so the travel doesn't change mid-drag.
         Box(Modifier.size(SliderThumbSize), contentAlignment = Alignment.Center) {
-            Box(Modifier.requiredSize(34.dp, 31.dp).glass(LensGlass.Lens, CapsuleShape))
+            Box(Modifier.requiredSize(34.dp, 31.dp).glass(LensGlass.Lens, LensShape.Capsule))
         }
     } else {
         // Crisp elevated knob reads cleanly on light surfaces via subtle shadow + hairline edge;
@@ -300,7 +298,7 @@ public fun RangeSlider(
                 Box(
                     Modifier.fillMaxWidth()
                         .height(SliderTrackHeight)
-                        .clip(CapsuleShape)
+                        .clip(LensShape.Capsule)
                         .drawBehind {
                             val radius = height * 0.5f
                             val thumbRadius = SliderThumbSize.toPx() * 0.5f
@@ -523,7 +521,7 @@ public fun Stepper(
                     val base = Lens.glass.control
                     if (enabled) base else base.copy(interactive = false)
                 },
-                shape = CapsuleShape,
+                shape = LensShape.Capsule,
             ),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -577,10 +575,10 @@ public fun ProgressBar(
         Box(
             Modifier.fillMaxWidth()
                 .height(4.dp)
-                .clip(CapsuleShape)
+                .clip(LensShape.Capsule)
                 .background(
                     if (trackColor == Unspecified) Lens.colors.fill else trackColor,
-                    CapsuleShape,
+                    LensShape.Capsule,
                 )
                 .onSizeChanged { w, _ -> trackWidthPx = w.toFloat() }
                 .rangeSemantics(min = 0f, max = 1f) { clampLensProgress(progress()) }
@@ -596,7 +594,7 @@ public fun ProgressBar(
                     }
                     .background(
                         if (color == Unspecified) Lens.colors.accent else color,
-                        CapsuleShape,
+                        LensShape.Capsule,
                     )
             )
         }
@@ -626,10 +624,10 @@ public fun ProgressBar(
         Box(
             Modifier.fillMaxWidth()
                 .height(4.dp)
-                .clip(CapsuleShape)
+                .clip(LensShape.Capsule)
                 .background(
                     if (trackColor == Unspecified) Lens.colors.fill else trackColor,
-                    CapsuleShape,
+                    LensShape.Capsule,
                 )
                 .onSizeChanged { w, _ -> trackWidthPx = w.toFloat() }
                 .semantics { role = Role.ProgressIndicator }
@@ -648,7 +646,7 @@ public fun ProgressBar(
                     }
                     .background(
                         if (color == Unspecified) Lens.colors.accent else color,
-                        CapsuleShape,
+                        LensShape.Capsule,
                     )
             )
         }

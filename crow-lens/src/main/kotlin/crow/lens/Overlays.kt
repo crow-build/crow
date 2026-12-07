@@ -77,7 +77,7 @@ public fun Menu(
         Box(Modifier.padding(horizontal = 12.dp)) {
             Column(
                 Modifier.widthIn(min = 220.dp, max = 280.dp)
-                    .glass({ panelGlass() }, RoundedCornerShape(26.dp))
+                    .glass({ panelGlass() }, RoundedCornerShape(LensRadius.xxl))
                     .padding(horizontal = 6.dp, vertical = 6.dp)
             ) {
                 content()
@@ -102,7 +102,7 @@ public fun MenuItem(
     @Once interaction: Interaction = Interaction(),
 ) {
     val itemStyle = style {
-        shape(RoundedCornerShape(14.dp))
+        shape(RoundedCornerShape(LensRadius.concentric(LensRadius.xxl, 6.dp)))
         padding(horizontal = 12.dp, vertical = 12.dp)
         contentColor { if (destructive) Lens.colors.red else Lens.colors.label }
         hovered { background { Lens.colors.tertiaryFill } }
@@ -164,7 +164,7 @@ public fun AlertDialog(
     ) {
         Column(
             Modifier.width(300.dp)
-                .glass({ panelGlass() }, RoundedCornerShape(30.dp))
+                .glass({ panelGlass() }, RoundedCornerShape(LensRadius.xxl))
                 .padding(top = 22.dp)
         ) {
             Box(
