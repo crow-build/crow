@@ -16,6 +16,8 @@ import crow.lens.agent.AgentActionButton
 import crow.lens.agent.AgentMarkdown
 import crow.lens.agent.ApprovalCard
 import crow.lens.agent.TraceRow
+import crow.markdown.MarkdownComponents
+import crow.markdown.RemoteImagePolicy
 import crow.raven.data.StepState
 import crow.runtime.For
 import crow.lens.agent.AgentMessage
@@ -50,6 +52,14 @@ import crow.ui.border
 import crow.ui.dp
 import crow.ui.fillMaxWidth
 import crow.ui.padding
+
+/**
+ * Markdown component policy for Raven replies: remote images render as a tap-to-load placeholder
+ * naming the host so model-written Markdown cannot exfiltrate data via image URLs without an
+ * explicit tap (`RAVEN-R8.md` Review decision 1).
+ */
+internal val RavenMarkdownComponents: MarkdownComponents =
+    MarkdownComponents(remoteImages = RemoteImagePolicy.OnTap)
 
 @Ui
 internal fun MessageRow(
@@ -175,6 +185,7 @@ internal fun MessageRow(
                 AgentMarkdown(
                     text = message.text.value,
                     isStreaming = message.status.value == MessageStatus.Streaming,
+                    components = RavenMarkdownComponents,
                 )
             }
 
