@@ -7,6 +7,8 @@ import crow.agent.AgentRunResult
 import crow.agent.AgentRunStatus
 import crow.agent.AgentTool
 import crow.agent.AgentToolRegistry
+import crow.agent.Capability
+import crow.agent.FileScopeStore
 import crow.agent.FileTimerStore
 import crow.agent.InboxEvent
 import crow.agent.ModelErrorKind
@@ -14,7 +16,9 @@ import crow.agent.ModelProvider
 import crow.agent.ModelStreamEvent
 import crow.agent.OpenRouterProvider
 import crow.agent.PendingApproval
+import crow.agent.PhonePoolState
 import crow.agent.Provenance
+import crow.agent.ScopeStore
 import crow.agent.TimerBudget
 import crow.agent.TimerStore
 import crow.agent.TimerTools
@@ -57,8 +61,11 @@ import crow.schema.JsonValue
 import crow.schema.ParseResult
 import crow.schema.Schema
 import crow.schema.Schemas
+import crow.signals.Disposable
 import crow.signals.Read
 import crow.signals.Signal
+import crow.signals.effect
+import crow.signals.runWithOwner
 import crow.signals.signal
 import crow.store.ReactiveStore
 import crow.system.ForegroundType
@@ -119,6 +126,16 @@ public class RavenReplies(
                     override fun nowMillis(): Long = clock()
                 },
         ),
+    /** Durable per-raven capability scope store (`files/raven/scopes.json`, `RAVEN-R7.md` §2). */
+    public val scopeStore: ScopeStore =
+        FileScopeStore(
+            File(
+                process.dataDir?.let { File(it, "raven") } ?: ravens.directory.root,
+                "scopes.json",
+            )
+        ),
+    /** Live device phone-pool provider (`RAVEN-R7.md` §2). */
+    private val phonePool: () -> PhonePoolState = { PhonePoolState.Default },
 ) : AutoCloseable {
 
     private val providerFor: (BackendMode) -> ModelProvider =
@@ -154,6 +171,8 @@ public class RavenReplies(
     public val host: AgentHost
 
     private val unsubscribeEvents: () -> Unit
+    private var ravensScopesDisposable: Disposable? = null
+    @Volatile private var closed: Boolean = false
 
     init {
         process.notifications.channel(
@@ -182,11 +201,37 @@ public class RavenReplies(
                         override fun nowMillis(): Long = clock()
                     },
                 foreground = foregroundConfig,
+                scopeStore = scopeStore,
+                phonePool = phonePool,
             )
+        // Migrate existing ravens and seed newly created ones with Simple defaults on IO.
+        if (!process.owner.isDisposed) {
+            ravensScopesDisposable =
+                runWithOwner(process.owner) {
+                    effect({ ravens.list.value }) { profiles, _ ->
+                        if (!closed) {
+                            seedScopesAsync(profiles)
+                        }
+                    }
+                }
+        } else {
+            seedScopesAsync(ravens.list.peek())
+        }
         // Subscribe BEFORE recoverOpenRuns() so no resumed run's events go unseen (RAVEN-R6.md §1).
         unsubscribeEvents = host.onRunEvent(::onHostEvent)
         if (recoverOnStart) {
             host.recoverOpenRuns()
+        }
+    }
+
+    private fun seedScopesAsync(profiles: List<AgentProfile>) {
+        if (profiles.isEmpty() || closed) return
+        val snapshot = profiles.toList()
+        scope.launch(io) {
+            for (profile in snapshot) {
+                if (closed) return@launch
+                RavenScopes.ensureDefaults(scopeStore, profile)
+            }
         }
     }
 
@@ -399,6 +444,9 @@ public class RavenReplies(
      * [AgentEvent.RunStopped] so they remain resumable on restart.
      */
     override fun close() {
+        closed = true
+        ravensScopesDisposable?.dispose()
+        ravensScopesDisposable = null
         unsubscribeEvents()
         detach()
         bubbles.clear()
@@ -738,6 +786,8 @@ public class RavenReplies(
             systemPromptSource = { directory.prompt(profile.id) },
             reasoningEffort = effort,
             maxTokens = ChatRequest.DEFAULT_MAX_TOKENS,
+            scopeStore = EnsuringScopeStore(scopeStore, profile),
+            phonePool = phonePool,
         )
     }
 
@@ -824,6 +874,7 @@ public class RavenReplies(
 
         // Spends credits and sends the prompt out: SideEffect -> AtMostOnce + asks when tainted.
         override val risk: ToolRisk = ToolRisk.SideEffect
+        override val requiredCapabilities: Set<Capability> = setOf(Capability.ImageGeneration)
 
         override suspend fun execute(
             args: ImageArgs,
