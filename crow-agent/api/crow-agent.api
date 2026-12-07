@@ -1443,7 +1443,8 @@ public final class crow/agent/TimerStoreChange$Upserted : crow/agent/TimerStoreC
 }
 
 public final class crow/agent/TimerTools {
-	public fun <init> (Ljava/lang/String;Lcrow/agent/TimerStore;)V
+	public fun <init> (Ljava/lang/String;Lcrow/agent/TimerStore;Lkotlin/jvm/functions/Function0;)V
+	public synthetic fun <init> (Ljava/lang/String;Lcrow/agent/TimerStore;Lkotlin/jvm/functions/Function0;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public final fun all ()Ljava/util/List;
 	public final fun getAgentId ()Ljava/lang/String;
 }
