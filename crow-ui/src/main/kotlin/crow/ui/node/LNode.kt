@@ -3866,6 +3866,8 @@ public open class LNode(@JvmField public val kind: Int) : IntBindable {
                 exactWidth == has(F_LAST_EXACT)
         if (!has(F_LAYOUT_DIRTY) && sameConstraints) return
         measuringDepth++
+        val prevWidth = measuredWidth
+        val prevHeight = measuredHeight
         try {
             if (sameConstraints && isLinear && remeasureDirtyChildren(maxWidth, exactWidth)) {
                 set(F_LAYOUT_DIRTY, false)
@@ -3893,6 +3895,15 @@ public open class LNode(@JvmField public val kind: Int) : IntBindable {
             if (has(F_HIDDEN)) {
                 measuredWidth = 0
                 measuredHeight = 0
+            }
+            // A layer is recorded at its node's size, and a frame may have recorded it after the
+            // change that asked for this layout but before the layout ran (a size computed from
+            // onSizeChanged): record it again at the new size.
+            if (
+                (measuredWidth != prevWidth || measuredHeight != prevHeight) &&
+                    ext?.layer != null
+            ) {
+                markLayerDirty(this)?.hostInvalidateOnce()
             }
             set(F_LAYOUT_DIRTY, false)
             if (isLinear) {
