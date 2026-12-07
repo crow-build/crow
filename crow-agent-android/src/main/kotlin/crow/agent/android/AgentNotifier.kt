@@ -10,6 +10,7 @@ import crow.runtime.ProcessHost
 import crow.schema.JsonParser
 import crow.schema.JsonValue
 import crow.schema.ParseResult
+import crow.signals.Disposable
 import crow.signals.Read
 import crow.signals.effect
 import crow.signals.runWithOwner
@@ -93,13 +94,16 @@ public class AgentNotifier(
     private val io: CoroutineContext = Dispatchers.IO,
     private val clock: () -> Long = System::currentTimeMillis,
     private val minuteOfDay: () -> Int = { LocalTime.now().let { it.hour * 60 + it.minute } },
-) {
+) : AutoCloseable {
     private val notifications = process.notifications
     private val mutex = Mutex()
     private var timer: Job? = null
+    private var observerDisposable: Disposable? = null
+    @Volatile private var closed: Boolean = false
 
     init {
         notifications.onAction(names.replyHandler) { event ->
+            if (closed) return@onAction
             val agentId = event.payload
             val text = event.replyText?.trim().orEmpty()
             if (agentId.isNotEmpty() && text.isNotEmpty()) {
@@ -108,25 +112,40 @@ public class AgentNotifier(
             }
         }
         notifications.onAction(names.denyHandler) { event ->
+            if (closed) return@onAction
             val target = DenyTarget.decode(event.payload) ?: return@onAction
             onDeny(target.agentId, target.approvalId)
             resolve(APPROVAL_KEY_PREFIX + target.approvalId)
         }
         if (!process.owner.isDisposed) {
-            runWithOwner(process.owner) {
-                effect({
-                    Triple(
-                        notifications.isDoNotDisturb.value,
-                        process.isForeground.value,
-                        viewingAgentId.value,
-                    )
-                }) { _, _ ->
-                    evaluate()
+            observerDisposable =
+                runWithOwner(process.owner) {
+                    effect({
+                        Triple(
+                            notifications.isDoNotDisturb.value,
+                            process.isForeground.value,
+                            viewingAgentId.value,
+                        )
+                    }) { _, _ ->
+                        if (!closed) evaluate()
+                    }
                 }
-            }
         } else {
             evaluate()
         }
+    }
+
+    /**
+     * Releases reactive signal subscriptions and cancels any pending pacing/quiet-hours timer.
+     * Idempotent.
+     */
+    override fun close() {
+        if (closed) return
+        closed = true
+        observerDisposable?.dispose()
+        observerDisposable = null
+        timer?.cancel()
+        timer = null
     }
 
     /**
@@ -174,15 +193,17 @@ public class AgentNotifier(
     }
 
     private suspend fun evaluateLocked() {
+        if (closed) return
         val conditions = conditions()
         val (plan, next) = withContext(io) { outbox.evaluate(conditions) to outbox.nextCheckAt(conditions) }
+        if (closed) return
         apply(plan)
         timer?.cancel()
         timer =
             next?.let { at ->
                 scope.launch {
                     delay((at - clock()).coerceAtLeast(0))
-                    evaluate()
+                    if (!closed) evaluate()
                 }
             }
     }

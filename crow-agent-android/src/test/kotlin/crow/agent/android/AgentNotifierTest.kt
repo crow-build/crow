@@ -1,3 +1,5 @@
+@file:OptIn(crow.signals.SignalInspection::class)
+
 package crow.agent.android
 
 import crow.agent.AgentOutbox
@@ -7,6 +9,7 @@ import crow.agent.OutboxPolicy
 import crow.runtime.TestProcessHost
 import crow.signals.flush
 import crow.signals.signal
+import crow.signals.subscriberCount
 import crow.system.FakeNotifications
 import crow.system.Importance
 import crow.system.NotificationStyle
@@ -188,4 +191,16 @@ class AgentNotifierTest {
         assertEquals(target, AgentNotifier.DenyTarget.decode(target.encode()))
         assertNull(AgentNotifier.DenyTarget.decode("not json"))
     }
+
+    @Test
+    fun closeReleasesSignalSubscribers() =
+        Rig().use { rig ->
+            assertEquals(1, subscriberCount(rig.viewing))
+            assertEquals(1, subscriberCount(rig.fake.isDoNotDisturb))
+            assertEquals(1, subscriberCount(rig.process.isForeground))
+            rig.notifier.close()
+            assertEquals(0, subscriberCount(rig.viewing))
+            assertEquals(0, subscriberCount(rig.fake.isDoNotDisturb))
+            assertEquals(0, subscriberCount(rig.process.isForeground))
+        }
 }
