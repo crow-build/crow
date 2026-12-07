@@ -29,6 +29,10 @@
     "deepLinks": ["crow://showcase"],
     // Keeps <queries> generation under checkBuildParity (the showcase itself lists no apps).
     "queryLauncherApps": true,
+    // Keeps CrowNotificationListenerService manifest generation under checkBuildParity.
+    "system": {
+      "notificationListener": true
+    },
     // Demo state stays on this device (device transfer still runs with allowBackup off).
     // It also keeps backup-rule generation under checkBuildParity.
     "backup": {

@@ -312,7 +312,7 @@
         },
         "system": {
           "additionalProperties": false,
-          "description": "Android system capabilities (exact alarms and foreground work)",
+          "description": "Android system capabilities (exact alarms, foreground work, and notification listener)",
           "properties": {
             "exactAlarms": {
               "type": "boolean"
@@ -358,6 +358,10 @@
                   "type": "null"
                 }
               ]
+            },
+            "notificationListener": {
+              "description": "Declares CrowNotificationListenerService (BIND_NOTIFICATION_LISTENER_SERVICE) so the app can observe and reply to notifications after the user grants Notification access",
+              "type": "boolean"
             }
           },
           "type": "object"

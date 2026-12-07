@@ -192,6 +192,7 @@ public class CrowAppPlugin : Plugin<Project> {
             mediaExtension.backgroundAudio.convention(false)
             mediaExtension.pictureInPicture.convention(false)
             systemExtension.exactAlarms.convention(false)
+            systemExtension.notificationListener.convention(false)
             systemExtension.foregroundTypes.convention(emptyList())
             splashExtension.enabled.convention(false)
             extension.sourceDir.convention(project.layout.projectDirectory.dir("src/main/kotlin"))
@@ -516,6 +517,7 @@ public class CrowAppPlugin : Plugin<Project> {
                         mediaBackgroundAudio.set(mediaExtension.backgroundAudio)
                         mediaPictureInPicture.set(mediaExtension.pictureInPicture)
                         systemExactAlarms.set(systemExtension.exactAlarms)
+                        systemNotificationListener.set(systemExtension.notificationListener)
                         systemForegroundTypes.set(systemExtension.foregroundTypes)
                         systemSpecialUseReason.set(systemExtension.specialUseReason)
                         deepLinks.set(
@@ -760,6 +762,7 @@ public class CrowAppPlugin : Plugin<Project> {
                 crowMediaBackgroundAudioSet = mediaExtension.backgroundAudio.isPresent,
                 crowMediaPictureInPictureSet = mediaExtension.pictureInPicture.isPresent,
                 crowSystemExactAlarmsSet = systemExtension.exactAlarms.isPresent,
+                crowSystemNotificationListenerSet = systemExtension.notificationListener.isPresent,
                 crowSystemForegroundTypesSet = systemExtension.foregroundTypes.isPresent,
                 crowSystemSpecialUseReasonSet = systemExtension.specialUseReason.isPresent,
                 routesPluginAppliedInBuildScript = routesAppliedByBuildScript,
@@ -874,6 +877,7 @@ public class CrowAppPlugin : Plugin<Project> {
         mediaExtension.backgroundAudio.convention(plan.mediaBackgroundAudio)
         mediaExtension.pictureInPicture.convention(plan.mediaPictureInPicture)
         systemExtension.exactAlarms.convention(plan.systemExactAlarms)
+        systemExtension.notificationListener.convention(plan.systemNotificationListener)
         systemExtension.foregroundTypes.convention(plan.systemForegroundTypes)
         plan.systemForegroundSpecialUseReason?.let {
             systemExtension.specialUseReason.convention(it)
@@ -1217,6 +1221,13 @@ public abstract class CrowSystemManifestExtension {
     public abstract val exactAlarms: Property<Boolean>
 
     /**
+     * Emits `crow.system.CrowNotificationListenerService` with
+     * `android.permission.BIND_NOTIFICATION_LISTENER_SERVICE` and the
+     * `NotificationListenerService` intent filter (`android:exported="true"`). Defaults to `false`.
+     */
+    public abstract val notificationListener: Property<Boolean>
+
+    /**
      * Foreground service types declared for `crow.system.CrowForegroundService` (`dataSync`,
      * `specialUse`, `mediaProcessing`). Empty by default.
      */
@@ -1553,6 +1564,8 @@ public abstract class GenerateCrowAppManifest : DefaultTask() {
 
     @get:Input public abstract val systemExactAlarms: Property<Boolean>
 
+    @get:Input public abstract val systemNotificationListener: Property<Boolean>
+
     @get:Input public abstract val systemForegroundTypes: ListProperty<String>
 
     @get:Input @get:Optional public abstract val systemSpecialUseReason: Property<String>
@@ -1607,6 +1620,7 @@ public abstract class GenerateCrowAppManifest : DefaultTask() {
                 exactAlarms = systemExactAlarms.getOrElse(false),
                 foregroundTypes = systemForegroundTypes.getOrElse(emptyList()),
                 specialUseReason = systemSpecialUseReason.orNull,
+                notificationListener = systemNotificationListener.getOrElse(false),
             )
         try {
             if (systemConfig.hasAnyConfig) {

@@ -636,6 +636,16 @@ class ManifestAndSchemaTest {
                     ),
                 ),
                 Case(
+                    "system notificationListener valid",
+                    true,
+                    base.copy(
+                        android =
+                            base.android.copy(
+                                system = AndroidSystemConfig(notificationListener = true)
+                            )
+                    ),
+                ),
+                Case(
                     "system foreground dataSync+mediaProcessing valid",
                     true,
                     base.copy(
