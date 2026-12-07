@@ -77,9 +77,11 @@ internal fun MessageRow(
             )
         }
     } else {
-        // Not while a step runs (or waits on the person's approval): its row says what's happening.
+        // Not while a step runs (or waits on the person's approval, or resumes after a kill): its
+        // row says what's happening.
         val thinkingLive by {
             message.status.value == MessageStatus.Streaming &&
+                !message.resuming.value &&
                 message.text.value.isEmpty() &&
                 message.imagePrompt.value == null &&
                 message.steps.value.none { it.state == StepState.Running }
@@ -129,6 +131,9 @@ internal fun MessageRow(
                                 StepState.Failed -> TraceStatus.Error
                             },
                     )
+                }
+                if (message.resuming.value && message.status.value == MessageStatus.Streaming) {
+                    TraceRow(title = "Resuming…", status = TraceStatus.Running)
                 }
             },
         ) {

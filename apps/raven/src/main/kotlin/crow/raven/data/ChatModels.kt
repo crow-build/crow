@@ -191,6 +191,11 @@ public data class ChatMessage(
     public val imagePrompt: String? = null,
     /** What a raven did while replying (read a note, saved one), in order. */
     public val steps: List<ReplyStep> = emptyList(),
+    /**
+     * Durable agent run identifier (`"run_1"`, etc.) linking a raven reply bubble to its
+     * `crow-agent` run across kill and recovery (`RAVEN-R6.md` §2).
+     */
+    public val runId: String? = null,
 )
 
 /** One thing a raven did while replying, shown above its answer. */
