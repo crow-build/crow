@@ -3,7 +3,6 @@ package crow.raven.safety
 import crow.agent.VaultAuditEntry
 import crow.agent.VaultAuditOutcome
 import crow.agent.VaultItemDescriptor
-import crow.agent.VaultItemKind
 import crow.agent.android.VaultFieldReadResult
 import crow.lens.Badge
 import crow.lens.BadgeVariant
@@ -23,13 +22,11 @@ import crow.runtime.LocalProcessHost
 import crow.runtime.Once
 import crow.runtime.Ui
 import crow.signals.currentCoroutineScope
-import crow.signals.derived
 import crow.signals.effect
 import crow.signals.getValue
 import crow.signals.onCleanup
 import crow.signals.provideDelegate
 import crow.signals.signal
-import crow.store.SecretKeyTier
 import crow.symbols.Symbols
 import crow.symbols.rounded.Add
 import crow.symbols.rounded.ArrowBack
@@ -39,10 +36,7 @@ import crow.symbols.rounded.Edit
 import crow.symbols.rounded.GppMaybe
 import crow.symbols.rounded.History
 import crow.symbols.rounded.Lock
-import crow.symbols.rounded.Shield
 import crow.system.BiometricAvailability
-import crow.system.BiometricRequest
-import crow.system.BiometricResult
 import crow.system.biometrics
 import crow.ui.Alignment
 import crow.ui.Arrangement
@@ -209,133 +203,27 @@ internal fun VaultScreen(
         revealJob =
             scope.launch {
                 try {
-                    val tier = reactiveVault.keyTierOfAsync(item.id)
-                    val needsAuth =
-                        item.policy.requireBiometrics ||
-                            tier == SecretKeyTier.Biometric ||
-                            tier == SecretKeyTier.DeviceCredential
-                    val result: VaultFieldReadResult =
-                        if (!needsAuth) {
-                            reactiveVault.revealFieldsAsync(item.id)
-                        } else {
-                            val bio = process?.biometrics
-                            val avail = bio?.availability?.peek() ?: BiometricAvailability.Unavailable
-                            if (bio == null || avail == BiometricAvailability.NoDeviceLock || avail == BiometricAvailability.Unavailable) {
-                                statusBanner.value =
-                                    if (avail == BiometricAvailability.NoDeviceLock) {
-                                        "Set a screen lock in Android Settings to unlock ${item.label}."
-                                    } else {
-                                        "Biometric confirmation is unavailable on this device."
-                                    }
+                    val result =
+                        when (
+                            val unlock =
+                                reactiveVault.unlockVaultItem(
+                                    item = item,
+                                    biometrics = process?.biometrics,
+                                    copy =
+                                        VaultUnlockCopy(
+                                            title = "Unlock ${item.label}",
+                                            biometricSubtitle = "Confirm to reveal encrypted vault fields",
+                                            credentialSubtitle = "Confirm with screen lock to reveal fields",
+                                            noScreenLock =
+                                                "Set a screen lock in Android Settings to unlock ${item.label}.",
+                                        ),
+                                    clock = clock,
+                                )
+                        ) {
+                            is VaultUnlock.Read -> unlock.result
+                            is VaultUnlock.Refused -> {
+                                statusBanner.value = unlock.message
                                 return@launch
-                            }
-                            if (tier == SecretKeyTier.Biometric) {
-                                val cipher = reactiveVault.prepareDecryptCipherAsync(item.id)
-                                if (cipher == null) {
-                                    // Key permanently invalidated or entry missing — avoid a wasted prompt.
-                                    reactiveVault.revealFieldsAsync(item.id)
-                                } else {
-                                    when (
-                                        val auth =
-                                            bio.authenticate(
-                                                BiometricRequest(
-                                                    title = "Unlock ${item.label}",
-                                                    subtitle = "Confirm to reveal encrypted vault fields",
-                                                    allowDeviceCredential = false,
-                                                    cryptoCipher = cipher,
-                                                )
-                                            )
-                                    ) {
-                                        BiometricResult.Authenticated ->
-                                            reactiveVault.revealFieldsAsync(item.id, cipher)
-                                        BiometricResult.Cancelled -> {
-                                            reactiveVault.recordAuditAsync(
-                                                VaultAuditEntry(
-                                                    timestampMillis = clock(),
-                                                    itemId = item.id,
-                                                    fields = item.fieldNames.sorted(),
-                                                    agentId = null,
-                                                    runId = null,
-                                                    callId = null,
-                                                    target = "ui",
-                                                    outcome = VaultAuditOutcome.BiometricFailed,
-                                                )
-                                            )
-                                            statusBanner.value = "Unlock cancelled."
-                                            return@launch
-                                        }
-                                        is BiometricResult.Unavailable -> {
-                                            statusBanner.value = auth.message
-                                            return@launch
-                                        }
-                                        is BiometricResult.Error -> {
-                                            reactiveVault.recordAuditAsync(
-                                                VaultAuditEntry(
-                                                    timestampMillis = clock(),
-                                                    itemId = item.id,
-                                                    fields = item.fieldNames.sorted(),
-                                                    agentId = null,
-                                                    runId = null,
-                                                    callId = null,
-                                                    target = "ui",
-                                                    outcome = VaultAuditOutcome.BiometricFailed,
-                                                )
-                                            )
-                                            statusBanner.value = auth.message
-                                            return@launch
-                                        }
-                                    }
-                                }
-                            } else {
-                                when (
-                                    val auth =
-                                        bio.authenticate(
-                                            BiometricRequest(
-                                                title = "Unlock ${item.label}",
-                                                subtitle = "Confirm with screen lock to reveal fields",
-                                                allowDeviceCredential = true,
-                                            )
-                                        )
-                                ) {
-                                    BiometricResult.Authenticated ->
-                                        reactiveVault.revealFieldsAsync(item.id)
-                                    BiometricResult.Cancelled -> {
-                                        reactiveVault.recordAuditAsync(
-                                            VaultAuditEntry(
-                                                timestampMillis = clock(),
-                                                itemId = item.id,
-                                                fields = item.fieldNames.sorted(),
-                                                agentId = null,
-                                                runId = null,
-                                                callId = null,
-                                                target = "ui",
-                                                outcome = VaultAuditOutcome.BiometricFailed,
-                                            )
-                                        )
-                                        statusBanner.value = "Unlock cancelled."
-                                        return@launch
-                                    }
-                                    is BiometricResult.Unavailable -> {
-                                        statusBanner.value = auth.message
-                                        return@launch
-                                    }
-                                    is BiometricResult.Error -> {
-                                        reactiveVault.recordAuditAsync(
-                                            VaultAuditEntry(
-                                                timestampMillis = clock(),
-                                                itemId = item.id,
-                                                fields = item.fieldNames.sorted(),
-                                                agentId = null,
-                                                runId = null,
-                                                callId = null,
-                                                target = "ui",
-                                                outcome = VaultAuditOutcome.BiometricFailed,
-                                            )
-                                        )
-                                        statusBanner.value = auth.message
-                                        return@launch
-                                    }
-                                }
                             }
                         }
 
