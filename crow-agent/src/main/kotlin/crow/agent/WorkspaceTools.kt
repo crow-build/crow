@@ -94,8 +94,16 @@ public class WorkspaceTools(
     }
 
     private fun checkWritable(file: File) {
-        if (userPath != null && file.canonicalPath == userPath)
+        if (isUserFile(file))
             requireArgument(canWriteUser) { "USER.md is kept by the primary agent: ask it to change it" }
+    }
+
+    private fun isUserFile(file: File): Boolean =
+        userPath != null && file.canonicalPath == userPath
+
+    private inline fun <T> withUserLockIfNeeded(file: File, block: () -> T): T {
+        val userDir = if (isUserFile(file)) userFile?.canonicalFile?.parentFile else null
+        return if (userDir != null) synchronized(AgentDirectory.lockFor(userDir)) { block() } else block()
     }
 
     // --- read ---------------------------------------------------------------------------------
@@ -125,10 +133,16 @@ public class WorkspaceTools(
         ): ToolExecutionResult =
             withContext(Dispatchers.IO) {
                 val file = resolve(args.path)
-                requireArgument(file.isFile) { "No file '${args.path}'" }
-                requireArgument(file.length() <= MAX_READ_BYTES) { "'${args.path}' is over 1 MB: too large to read" }
-                // One read: the text shown and its trust come from the same bytes.
-                val bytes = file.readBytes()
+                val (bytes, provenance) =
+                    withUserLockIfNeeded(file) {
+                        requireArgument(file.isFile) { "No file '${args.path}'" }
+                        requireArgument(file.length() <= MAX_READ_BYTES) {
+                            "'${args.path}' is over 1 MB: too large to read"
+                        }
+                        // One read: the text shown and its trust come from the same bytes.
+                        val raw = file.readBytes()
+                        raw to provenanceOf(file, raw)
+                    }
                 val lines = bytes.toString(Charsets.UTF_8).reader().readLines()
                 val from = args.offset.coerceAtLeast(1)
                 val shown = lines.drop(from - 1).take(args.limit.coerceIn(1, MAX_READ_LINES))
@@ -142,7 +156,7 @@ public class WorkspaceTools(
                 }
                 ToolExecutionResult(
                     text.capOutput().ifEmpty { "(empty file)" },
-                    provenance = provenanceOf(file, bytes),
+                    provenance = provenance,
                 )
             }
     }
@@ -174,8 +188,10 @@ public class WorkspaceTools(
                 checkWritable(file)
                 requireArgument(!file.isDirectory) { "'${args.path}' is a folder" }
                 val bytes = args.content.toByteArray(Charsets.UTF_8)
-                writeAtomically(file, bytes)
-                recordWrite(file, bytes, context)
+                withUserLockIfNeeded(file) {
+                    writeAtomically(file, bytes)
+                    recordWrite(file, bytes, context)
+                }
                 ToolExecutionResult(
                     "Wrote ${args.content.length} characters to ${args.path}",
                     provenance = Provenance.Trusted,
@@ -220,19 +236,28 @@ public class WorkspaceTools(
             withContext(Dispatchers.IO) {
                 val file = resolve(args.path)
                 checkWritable(file)
-                requireArgument(file.isFile) { "No file '${args.path}'" }
-                val before = file.readBytes()
-                val text = before.toString(Charsets.UTF_8)
-                val count = text.occurrences(args.old)
-                requireArgument(count > 0) { "The text to replace isn't in ${args.path}" }
-                requireArgument(count == 1 || args.all) {
-                    "The text to replace appears $count times in ${args.path}: add surrounding text " +
-                        "to pick one, or set all to replace every one"
-                }
-                val after = text.replace(args.old, args.new).toByteArray(Charsets.UTF_8)
-                writeAtomically(file, after)
-                // The rest of the file stays: an edit never makes untrusted text trusted.
-                recordWrite(file, after, context, stillClean = provenanceOf(file, before) == Provenance.Trusted)
+                val count =
+                    withUserLockIfNeeded(file) {
+                        requireArgument(file.isFile) { "No file '${args.path}'" }
+                        val before = file.readBytes()
+                        val text = before.toString(Charsets.UTF_8)
+                        val occurrences = text.occurrences(args.old)
+                        requireArgument(occurrences > 0) { "The text to replace isn't in ${args.path}" }
+                        requireArgument(occurrences == 1 || args.all) {
+                            "The text to replace appears $occurrences times in ${args.path}: add surrounding text " +
+                                "to pick one, or set all to replace every one"
+                        }
+                        val after = text.replace(args.old, args.new).toByteArray(Charsets.UTF_8)
+                        writeAtomically(file, after)
+                        // The rest of the file stays: an edit never makes untrusted text trusted.
+                        recordWrite(
+                            file,
+                            after,
+                            context,
+                            stillClean = provenanceOf(file, before) == Provenance.Trusted,
+                        )
+                        occurrences
+                    }
                 ToolExecutionResult(
                     "Replaced $count place${if (count == 1) "" else "s"} in ${args.path}",
                     provenance = Provenance.Trusted,

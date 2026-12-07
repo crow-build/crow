@@ -230,6 +230,26 @@ public final class crow/system/FakePermissions : crow/system/Permissions, java/l
 	public fun status (Ljava/lang/String;)Lcrow/signals/Read;
 }
 
+public final class crow/system/FakePower : crow/system/PowerState {
+	public fun <init> ()V
+	public fun <init> (Lcrow/system/ThermalStatus;ZZ)V
+	public synthetic fun <init> (Lcrow/system/ThermalStatus;ZZILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public fun getThermalStatus ()Lcrow/signals/Read;
+	public fun isCharging ()Lcrow/signals/Read;
+	public fun isPowerSaveMode ()Lcrow/signals/Read;
+	public final fun setCharging (Z)V
+	public final fun setPowerSaveMode (Z)V
+	public final fun setThermalStatus (Lcrow/system/ThermalStatus;)V
+}
+
+public final class crow/system/FakeProcessExit : crow/system/ProcessExitSource {
+	public fun <init> ()V
+	public fun <init> (Lcrow/system/ProcessExit;)V
+	public synthetic fun <init> (Lcrow/system/ProcessExit;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public fun getLastExit ()Lcrow/system/ProcessExit;
+	public final fun set (Lcrow/system/ProcessExit;)V
+}
+
 public final class crow/system/FakeWork : crow/system/WorkScheduler, java/lang/AutoCloseable {
 	public fun <init> (Lcrow/runtime/ProcessHost;Lcrow/system/TestSystemClock;)V
 	public synthetic fun <init> (Lcrow/runtime/ProcessHost;Lcrow/system/TestSystemClock;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
@@ -492,6 +512,57 @@ public final class crow/system/PermissionsKt {
 	public static final fun getPermissionsProcessKey ()Lcrow/runtime/ProcessKey;
 }
 
+public final class crow/system/PowerKt {
+	public static final fun getPower (Lcrow/runtime/ProcessHost;)Lcrow/system/PowerState;
+	public static final fun getPowerProcessKey ()Lcrow/runtime/ProcessKey;
+}
+
+public abstract interface class crow/system/PowerState {
+	public abstract fun getThermalStatus ()Lcrow/signals/Read;
+	public abstract fun isCharging ()Lcrow/signals/Read;
+	public abstract fun isPowerSaveMode ()Lcrow/signals/Read;
+}
+
+public final class crow/system/ProcessExit {
+	public fun <init> (Lcrow/system/ProcessExitReason;JLjava/lang/String;)V
+	public synthetic fun <init> (Lcrow/system/ProcessExitReason;JLjava/lang/String;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()Lcrow/system/ProcessExitReason;
+	public final fun component2 ()J
+	public final fun component3 ()Ljava/lang/String;
+	public final fun copy (Lcrow/system/ProcessExitReason;JLjava/lang/String;)Lcrow/system/ProcessExit;
+	public static synthetic fun copy$default (Lcrow/system/ProcessExit;Lcrow/system/ProcessExitReason;JLjava/lang/String;ILjava/lang/Object;)Lcrow/system/ProcessExit;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getDescription ()Ljava/lang/String;
+	public final fun getReason ()Lcrow/system/ProcessExitReason;
+	public final fun getTimestampMillis ()J
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class crow/system/ProcessExitKt {
+	public static final fun getLastExit (Lcrow/runtime/ProcessHost;)Lcrow/system/ProcessExit;
+	public static final fun getLastExitProcessKey ()Lcrow/runtime/ProcessKey;
+}
+
+public final class crow/system/ProcessExitReason : java/lang/Enum {
+	public static final field Anr Lcrow/system/ProcessExitReason;
+	public static final field Crash Lcrow/system/ProcessExitReason;
+	public static final field ExcessiveResource Lcrow/system/ProcessExitReason;
+	public static final field ExitSelf Lcrow/system/ProcessExitReason;
+	public static final field LowMemory Lcrow/system/ProcessExitReason;
+	public static final field NativeCrash Lcrow/system/ProcessExitReason;
+	public static final field Other Lcrow/system/ProcessExitReason;
+	public static final field Signaled Lcrow/system/ProcessExitReason;
+	public static final field UserRequested Lcrow/system/ProcessExitReason;
+	public static fun getEntries ()Lkotlin/enums/EnumEntries;
+	public static fun valueOf (Ljava/lang/String;)Lcrow/system/ProcessExitReason;
+	public static fun values ()[Lcrow/system/ProcessExitReason;
+}
+
+public abstract interface class crow/system/ProcessExitSource {
+	public abstract fun getLastExit ()Lcrow/system/ProcessExit;
+}
+
 public final class crow/system/ReplyInput {
 	public fun <init> (Ljava/lang/String;)V
 	public final fun component1 ()Ljava/lang/String;
@@ -540,6 +611,19 @@ public final class crow/system/TestSystemClock {
 }
 
 public final class crow/system/TestSystemClock$Companion {
+}
+
+public final class crow/system/ThermalStatus : java/lang/Enum {
+	public static final field Critical Lcrow/system/ThermalStatus;
+	public static final field Emergency Lcrow/system/ThermalStatus;
+	public static final field Light Lcrow/system/ThermalStatus;
+	public static final field Moderate Lcrow/system/ThermalStatus;
+	public static final field None Lcrow/system/ThermalStatus;
+	public static final field Severe Lcrow/system/ThermalStatus;
+	public static final field Shutdown Lcrow/system/ThermalStatus;
+	public static fun getEntries ()Lkotlin/enums/EnumEntries;
+	public static fun valueOf (Ljava/lang/String;)Lcrow/system/ThermalStatus;
+	public static fun values ()[Lcrow/system/ThermalStatus;
 }
 
 public final class crow/system/Work {
