@@ -148,6 +148,11 @@ public data class AgentReplayState(
      * messages. Aligned 1-to-1 with [messages] (`RAVEN-R7.md` §4).
      */
     val messageTaintSources: List<List<String>> = List(messages.size) { emptyList() },
+    /**
+     * Per message in [messages]: sensitive-item redaction counts recorded when that message or
+     * tool result was absorbed (`RAVEN-R8.md` §2.1). Aligned 1-to-1 with [messages].
+     */
+    val messageHiddenItems: List<List<HiddenItem>> = List(messages.size) { emptyList() },
 ) {
     /** Returns the turn-scoped key identifying [callId] within [currentTurnSeq]. */
     public fun turnCallKey(callId: String): String = "$currentTurnSeq:$callId"
@@ -218,7 +223,8 @@ public object AgentReplay {
         val messages = ArrayList<ModelMessage>()
         val messageTainted = ArrayList<Boolean>()
         val messageTaintSources = ArrayList<List<String>>()
-        val deferredUserMessages = ArrayList<Triple<ModelMessage, Boolean, List<String>>>()
+        val messageHiddenItems = ArrayList<List<HiddenItem>>()
+        val deferredUserMessages = ArrayList<DeferredReplayMessage>()
         val receipts = ArrayList<PrivacyReceipt>()
         val absorbedIds = LinkedHashSet<String>()
         val requestedCalls = LinkedHashMap<String, AgentEvent.ToolCallRequested>()
@@ -240,17 +246,25 @@ public object AgentReplay {
         var runCount = 0
         var resumeAttempts = 0
 
-        fun add(message: ModelMessage, tainted: Boolean, sources: List<String> = emptyList()) {
+        fun add(
+            message: ModelMessage,
+            tainted: Boolean,
+            sources: List<String> = emptyList(),
+            hiddenItems: List<HiddenItem> = emptyList(),
+        ) {
             messages += message
             messageTainted += tainted
             messageTaintSources +=
                 if (tainted) TaintSources.collect(sources).ifEmpty { listOf(TaintSources.UNLABELED) }
                 else emptyList()
+            messageHiddenItems += hiddenItems
         }
 
         fun flushDeferredIfReady() {
             if (requestedCalls.isEmpty() && deferredUserMessages.isNotEmpty()) {
-                for ((message, tainted, sources) in deferredUserMessages) add(message, tainted, sources)
+                for (deferred in deferredUserMessages) {
+                    add(deferred.message, deferred.tainted, deferred.sources, deferred.hiddenItems)
+                }
                 deferredUserMessages.clear()
             }
         }
@@ -297,16 +311,22 @@ public object AgentReplay {
                     val sources = if (tainted && e.source != null) listOf(e.source) else emptyList()
                     // Never interleave a user message between an Assistant(toolCalls) turn and its
                     // pending Tool results; buffer it until the turn's tool calls finish.
-                    if (requestedCalls.isNotEmpty()) deferredUserMessages += Triple(msg, tainted, sources)
-                    else add(msg, tainted, sources)
+                    if (requestedCalls.isNotEmpty()) {
+                        deferredUserMessages += DeferredReplayMessage(msg, tainted, sources, e.hiddenItems)
+                    } else {
+                        add(msg, tainted, sources, e.hiddenItems)
+                    }
                 }
                 is AgentEvent.SystemNote -> {
                     absorbedIds += e.id
                     val msg = ModelMessage(role = ModelRole.User, content = e.text)
                     val tainted = e.provenance == Provenance.Untrusted
                     val sources = if (tainted && e.source != null) listOf(e.source) else emptyList()
-                    if (requestedCalls.isNotEmpty()) deferredUserMessages += Triple(msg, tainted, sources)
-                    else add(msg, tainted, sources)
+                    if (requestedCalls.isNotEmpty()) {
+                        deferredUserMessages += DeferredReplayMessage(msg, tainted, sources, e.hiddenItems)
+                    } else {
+                        add(msg, tainted, sources, e.hiddenItems)
+                    }
                 }
                 is AgentEvent.AssistantMessage -> {
                     flushDeferredIfReady()
@@ -399,6 +419,7 @@ public object AgentReplay {
                         ),
                         tainted,
                         sources,
+                        e.hiddenItems,
                     )
                     flushDeferredIfReady()
                 }
@@ -481,8 +502,16 @@ public object AgentReplay {
             resumeAttempts = resumeAttempts,
             taskGrantedCapabilities = taskGrantedCapabilities,
             messageTaintSources = messageTaintSources,
+            messageHiddenItems = messageHiddenItems,
         )
     }
+
+    private class DeferredReplayMessage(
+        val message: ModelMessage,
+        val tainted: Boolean,
+        val sources: List<String>,
+        val hiddenItems: List<HiddenItem>,
+    )
 }
 
 /**
@@ -566,6 +595,13 @@ public class AgentRunner(
      * only be denied.
      */
     private val approvalProofs: ApprovalProofVerifier? = null,
+    /**
+     * Controls whether [SensitiveContentFilter] redacts sensitive tokens from untrusted external
+     * inbox events, tainted timer payloads, and untrusted tool outputs (`RAVEN-R8.md` §2.1).
+     * Defaults to [SensitiveFilterMode.ExternalOnly]; text typed directly by the person is never
+     * filtered.
+     */
+    private val sensitiveFilterMode: () -> SensitiveFilterMode = { SensitiveFilterMode.ExternalOnly },
 ) {
     init {
         require(contextExchanges > 0) { "contextExchanges must be at least 1" }
@@ -1026,6 +1062,12 @@ public class AgentRunner(
                         )
                     val wirePayload = provider.formatWirePayload(request)
                     val turnIndex = state.receipts.count { it.runId == runId && it.turnIndex > 0 } + 1
+                    val requestHiddenItems =
+                        SensitiveContentFilter.mergeHiddenItems(
+                            state.messageHiddenItems
+                                .subList(windowStart, state.messageHiddenItems.size)
+                                .flatten()
+                        )
                     val receipt =
                         PrivacyReceipt(
                             runId = runId,
@@ -1037,6 +1079,7 @@ public class AgentRunner(
                             timestampMillis = clock.nowMillis(),
                             turnIndex = turnIndex,
                             payloadBytes = wirePayload.toByteArray(Charsets.UTF_8).size,
+                            hiddenItems = requestHiddenItems,
                         )
                     eventLog.append(AgentEvent.PrivacyReceiptRecorded(receipt, receipt.timestampMillis))
                     runReceipts += receipt
@@ -1242,9 +1285,19 @@ public class AgentRunner(
                 is InboxEvent.ExternalEvent -> {
                     if (!includeExternalEvents) break
                     if (seenIds.add(ev.id)) {
+                        val filterResult =
+                            if (ev.provenance == Provenance.Untrusted) {
+                                SensitiveContentFilter.filter(
+                                    text = ev.text,
+                                    source = ev.source,
+                                    mode = sensitiveFilterMode(),
+                                )
+                            } else {
+                                SensitiveFilterResult(text = ev.text)
+                            }
                         val safeText =
                             VaultPlaceholders.redactSecrets(
-                                "[${ev.source}] ${ev.text}",
+                                "[${ev.source}] ${filterResult.text}",
                                 secretValues,
                             )
                         val source =
@@ -1260,6 +1313,7 @@ public class AgentRunner(
                                 provenance = ev.provenance,
                                 timestampMillis = ev.createdAtMillis,
                                 source = source,
+                                hiddenItems = filterResult.hiddenItems,
                             )
                         )
                         appendedAny = true
@@ -1269,16 +1323,41 @@ public class AgentRunner(
                 is InboxEvent.TimerFired -> {
                     val noteId = "timer:${ev.timerId}:${ev.createdAtMillis}"
                     if (seenIds.add(noteId)) {
-                        val rawBody =
-                            if (ev.payload.isNullOrBlank()) "[Timer: ${ev.label}]"
-                            else "[Timer: ${ev.label}] ${ev.payload}"
-                        val safeBody = VaultPlaceholders.redactSecrets(rawBody, secretValues)
                         val source =
                             if (ev.provenance == Provenance.Untrusted) {
                                 TaintSources.timer(ev.label, secretValues)
                             } else {
                                 null
                             }
+                        val mode = sensitiveFilterMode()
+                        val labelFilter =
+                            if (ev.provenance == Provenance.Untrusted) {
+                                SensitiveContentFilter.filter(
+                                    text = ev.label,
+                                    source = source,
+                                    mode = mode,
+                                )
+                            } else {
+                                SensitiveFilterResult(text = ev.label)
+                            }
+                        val payloadFilter =
+                            if (ev.provenance == Provenance.Untrusted && !ev.payload.isNullOrBlank()) {
+                                SensitiveContentFilter.filter(
+                                    text = ev.payload,
+                                    source = source,
+                                    mode = mode,
+                                )
+                            } else {
+                                SensitiveFilterResult(text = ev.payload.orEmpty())
+                            }
+                        val rawBody =
+                            if (ev.payload.isNullOrBlank()) "[Timer: ${labelFilter.text}]"
+                            else "[Timer: ${labelFilter.text}] ${payloadFilter.text}"
+                        val safeBody = VaultPlaceholders.redactSecrets(rawBody, secretValues)
+                        val hiddenItems =
+                            SensitiveContentFilter.mergeHiddenItems(
+                                labelFilter.hiddenItems + payloadFilter.hiddenItems
+                            )
                         eventLog.append(
                             AgentEvent.SystemNote(
                                 id = noteId,
@@ -1286,6 +1365,7 @@ public class AgentRunner(
                                 provenance = ev.provenance,
                                 timestampMillis = ev.createdAtMillis,
                                 source = source,
+                                hiddenItems = hiddenItems,
                             )
                         )
                         appendedAny = true
@@ -1688,6 +1768,7 @@ public class AgentRunner(
                     provenance = result.provenance,
                     timestampMillis = clock.nowMillis(),
                     source = safeSource,
+                    hiddenItems = result.hiddenItems,
                 )
             )
         }
@@ -1829,8 +1910,9 @@ public class AgentRunner(
                 is ParseResult.Success -> res.value
             }
 
+        val filterMode = sensitiveFilterMode()
         if (alreadyStarted && tool.replayPolicy == ToolReplayPolicy.AtMostOnce) {
-            return tools.recoverParsed(tool, parsed, context)
+            return tools.recoverParsed(tool, parsed, context, filterMode)
                 ?: ToolExecutionResult(
                     output = interruptedToolOutput(tool.name),
                     isError = true,
@@ -1846,6 +1928,6 @@ public class AgentRunner(
                 timestampMillis = clock.nowMillis(),
             )
         )
-        return tools.executeParsed(tool, parsed, context)
+        return tools.executeParsed(tool, parsed, context, filterMode)
     }
 }
