@@ -168,21 +168,13 @@ public class ReactiveVaultStore(
 
     /**
      * Process-scoped atomic revocation of [agentId] from a single vault item [itemId] on [io].
-     * Reads the latest persisted descriptor on [io] before updating so rapid concurrent revokes of
-     * different agents on the same item never overwrite each other.
+     * Delegates to [AndroidVaultStore.revokeAgentFromItem] so rapid concurrent revokes of different
+     * agents on the same item run atomically under one store lock with zero lost updates.
      */
     public fun revokeAgentFromItemInBackground(itemId: String, agentId: String): Job =
         scope.launch {
             try {
-                val changed =
-                    withContext(io) {
-                        val current = delegate.descriptor(itemId) ?: return@withContext false
-                        if (agentId !in current.policy.allowedAgents) return@withContext false
-                        val nextPolicy =
-                            current.policy.copy(allowedAgents = current.policy.allowedAgents - agentId)
-                        delegate.updatePolicy(itemId, nextPolicy)
-                        true
-                    }
+                val changed = withContext(io) { delegate.revokeAgentFromItem(itemId, agentId) }
                 if (changed) bumpVersionOnScopeThread()
             } catch (ce: CancellationException) {
                 throw ce

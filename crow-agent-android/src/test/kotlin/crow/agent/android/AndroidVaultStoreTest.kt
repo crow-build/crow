@@ -21,6 +21,8 @@ import crow.store.SecretKeyTier
 import java.io.File
 import java.nio.file.Files
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.CyclicBarrier
+import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -342,6 +344,51 @@ class AndroidVaultStoreTest {
             host.close()
             vaultStore.close()
             process.close()
+        }
+    }
+
+    @Test
+    fun concurrentRevokeAgentFromItemHasZeroLostUpdates() {
+        val vaultDir = tempDir("android-vault-concurrent-revoke")
+        val secrets = InMemoryBiometricSecretStore()
+        val clock = TestAgentClock(initialMillis = 70_000L)
+        val agentIds = (1..16).map { "raven-$it" }
+        val pool = Executors.newFixedThreadPool(agentIds.size)
+        try {
+            AndroidVaultStore(vaultDir, secrets, clock, fsync = false).use { store ->
+                val enc = checkNotNull(store.prepareEncryptCipher(SecretKeyTier.Biometric))
+                store.saveItem(
+                    id = "shared-card",
+                    kind = VaultItemKind.Card,
+                    label = "Shared Card",
+                    fields = mapOf("number" to "4111222233334242"),
+                    bindings = VaultBinding(allowedDomains = setOf("amazon.com")),
+                    policy = VaultItemPolicy(allowedAgents = agentIds.toSet()),
+                    tier = SecretKeyTier.Biometric,
+                    authenticatedCipher = enc,
+                )
+                val barrier = CyclicBarrier(agentIds.size)
+                val futures =
+                    agentIds.map { agentId ->
+                        pool.submit<Boolean> {
+                            barrier.await(10, TimeUnit.SECONDS)
+                            store.revokeAgentFromItem("shared-card", agentId)
+                        }
+                    }
+                for (f in futures) {
+                    assertTrue(f.get(15, TimeUnit.SECONDS), "Every concurrent revocation must return true")
+                }
+                assertTrue(
+                    checkNotNull(store.descriptor("shared-card")).policy.allowedAgents.isEmpty(),
+                    "Concurrent revocations must never suffer a lost-update race",
+                )
+            }
+            // Re-open from disk to confirm persisted meta.json has zero lingering agents.
+            AndroidVaultStore(vaultDir, secrets, clock, fsync = false).use { reopened ->
+                assertTrue(checkNotNull(reopened.descriptor("shared-card")).policy.allowedAgents.isEmpty())
+            }
+        } finally {
+            pool.shutdownNow()
         }
     }
 }

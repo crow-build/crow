@@ -40,7 +40,9 @@ public class SensitiveClipboard(
     private val clearDelayMs: Long = DEFAULT_CLEAR_DELAY_MS,
 ) : AutoCloseable {
     private val lock = Any()
+    private var generation: Long = 0L
     private var clearJob: Job? = null
+    private var foregroundRetryJob: Job? = null
     private var pendingForegroundContext: Context? = null
     private var pendingForegroundDigest: ByteArray? = null
 
@@ -73,7 +75,10 @@ public class SensitiveClipboard(
         val expectedDigest = sha256(secret)
         val appCtx = context.applicationContext ?: context
         synchronized(lock) {
+            val gen = ++generation
             clearJob?.cancel()
+            foregroundRetryJob?.cancel()
+            foregroundRetryJob = null
             pendingForegroundContext = null
             pendingForegroundDigest = null
             clearJob =
@@ -81,10 +86,13 @@ public class SensitiveClipboard(
                     try {
                         delay(clearDelayMs)
                         if (isForeground.peek()) {
-                            clearIfStillMatches(appCtx, expectedDigest)
+                            if (!clearIfStillMatches(appCtx, expectedDigest)) {
+                                scheduleForegroundRetry(appCtx, expectedDigest, gen)
+                            }
                         } else {
                             // Android 10+ hides clipboard reads in background: defer until foreground return.
                             synchronized(lock) {
+                                if (generation != gen) return@launch
                                 pendingForegroundContext = appCtx
                                 pendingForegroundDigest = expectedDigest
                             }
@@ -104,8 +112,11 @@ public class SensitiveClipboard(
     /** Cancels any pending scheduled or deferred clear. */
     public fun cancelPendingClear() {
         synchronized(lock) {
+            generation++
             clearJob?.cancel()
             clearJob = null
+            foregroundRetryJob?.cancel()
+            foregroundRetryJob = null
             pendingForegroundContext = null
             pendingForegroundDigest = null
         }
@@ -119,26 +130,71 @@ public class SensitiveClipboard(
     private fun flushPendingClearIfForeground() {
         val ctx: Context
         val digest: ByteArray
+        val gen: Long
         synchronized(lock) {
             ctx = pendingForegroundContext ?: return
             digest = pendingForegroundDigest ?: return
+            gen = generation
             pendingForegroundContext = null
             pendingForegroundDigest = null
+            foregroundRetryJob?.cancel()
+            foregroundRetryJob = null
         }
-        clearIfStillMatches(ctx, digest)
+        if (clearIfStillMatches(ctx, digest)) return
+        scheduleForegroundRetry(ctx, digest, gen)
     }
 
-    private fun clearIfStillMatches(context: Context, expectedDigest: ByteArray) {
-        val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return
-        val current = cm.primaryClip ?: return
-        if (current.itemCount <= 0) return
-        val text = current.getItemAt(0).coerceToText(context)?.toString() ?: return
-        if (!sha256(text).contentEquals(expectedDigest)) return
+    /**
+     * On Android 10+ (API 29+), `ProcessHost.isForeground` flips on `onActivityStarted` before
+     * window focus arrives, so `getPrimaryClip()` can transiently return `null`. Retries briefly
+     * while foregrounded until focus lands; if backgrounded again, re-arms the pending clear.
+     */
+    private fun scheduleForegroundRetry(ctx: Context, digest: ByteArray, gen: Long) {
+        synchronized(lock) {
+            if (generation != gen || pendingForegroundDigest != null) return
+            foregroundRetryJob?.cancel()
+            foregroundRetryJob =
+                scope.launch {
+                    try {
+                        repeat(FOREGROUND_RETRY_ATTEMPTS) {
+                            delay(FOREGROUND_RETRY_DELAY_MS)
+                            if (!isForeground.peek()) {
+                                synchronized(lock) {
+                                    if (generation == gen && pendingForegroundDigest == null) {
+                                        pendingForegroundContext = ctx
+                                        pendingForegroundDigest = digest
+                                    }
+                                }
+                                return@launch
+                            }
+                            if (clearIfStillMatches(ctx, digest)) return@launch
+                        }
+                    } catch (ce: CancellationException) {
+                        throw ce
+                    } catch (_: Exception) {
+                        // Best-effort clipboard clear.
+                    }
+                }
+        }
+    }
+
+    /**
+     * Checks the current primary clip and clears it if its SHA-256 matches [expectedDigest].
+     * Returns `true` when the clipboard was readable (cleared or already replaced by another
+     * copy), or `false` when `primaryClip` was `null` (e.g. window focus not yet acquired).
+     */
+    private fun clearIfStillMatches(context: Context, expectedDigest: ByteArray): Boolean {
+        val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return true
+        val current = cm.primaryClip ?: return false
+        if (current.itemCount <= 0) return true
+        val text = current.getItemAt(0).coerceToText(context)?.toString() ?: return true
+        if (!sha256(text).contentEquals(expectedDigest)) return true
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
             cm.clearPrimaryClip()
         } else {
             cm.setPrimaryClip(ClipData.newPlainText("", ""))
         }
+        return true
     }
 
     private fun sha256(value: String): ByteArray =
@@ -147,5 +203,7 @@ public class SensitiveClipboard(
     public companion object {
         /** Default delay before automatically clearing a copied vault field (60 seconds). */
         public const val DEFAULT_CLEAR_DELAY_MS: Long = 60_000L
+        private const val FOREGROUND_RETRY_ATTEMPTS: Int = 5
+        private const val FOREGROUND_RETRY_DELAY_MS: Long = 200L
     }
 }

@@ -203,6 +203,45 @@ public class AndroidVaultStore(
         }
     }
 
+    /**
+     * Atomically removes [agentId] from item [id]'s [VaultItemPolicy.allowedAgents] under a single
+     * store lock without touching encrypted secret blobs, returning `true` if access was removed.
+     */
+    public fun revokeAgentFromItem(id: String, agentId: String): Boolean {
+        if (id.isBlank() || agentId.isBlank()) return false
+        return synchronized(lock) {
+            checkNotClosedLocked()
+            ensureMetaLoadedLocked()
+            val current = items[id] ?: return@synchronized false
+            if (agentId !in current.policy.allowedAgents) return@synchronized false
+            val now = clock.nowMillis()
+            val nextPolicy =
+                current.policy
+                    .copy(allowedAgents = current.policy.allowedAgents - agentId)
+                    .enforcedFor(current.kind)
+            items[id] = current.copy(policy = nextPolicy, updatedAtMillis = now)
+            try {
+                persistMetaLocked()
+            } catch (e: Exception) {
+                items[id] = current
+                throw e
+            }
+            appendAuditLocked(
+                VaultAuditEntry(
+                    timestampMillis = now,
+                    itemId = id,
+                    fields = emptyList(),
+                    agentId = agentId,
+                    runId = null,
+                    callId = null,
+                    target = null,
+                    outcome = VaultAuditOutcome.Updated,
+                )
+            )
+            true
+        }
+    }
+
     override fun delete(id: String) {
         if (id.isBlank()) return
         synchronized(lock) {
