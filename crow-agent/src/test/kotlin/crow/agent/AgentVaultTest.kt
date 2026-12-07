@@ -58,7 +58,7 @@ class AgentVaultTest {
                 "amazon.com?a=1",
                 "amazon.com#frag",
                 "amazon.com@example.com",
-                "user:pass@amazon.com",
+                "user:pass@example.com",
                 "amazon.com\n",
                 "amazon.com\r\n",
                 "amazon.com\u0000",
@@ -163,7 +163,7 @@ class AgentVaultTest {
                 "Prefix spoof must NEVER match '$base'",
             )
             assertFalse(
-                VaultDomains.matchesDomain("$base@evil.com", base),
+                VaultDomains.matchesDomain("$base@example.com", base),
                 "Userinfo must NEVER match '$base'",
             )
             assertFalse(
@@ -235,7 +235,7 @@ class AgentVaultTest {
 
         // Malformed domain or package throws cleanly.
         assertFailsWith<IllegalArgumentException> {
-            VaultBinding(allowedDomains = setOf("amazon.com@evil.com")).enforcedFor(VaultItemKind.Login)
+            VaultBinding(allowedDomains = setOf("amazon.com@example.com")).enforcedFor(VaultItemKind.Login)
         }
         assertFailsWith<IllegalArgumentException> {
             VaultBinding(allowedApps = setOf("not_a_package")).enforcedFor(VaultItemKind.Login)

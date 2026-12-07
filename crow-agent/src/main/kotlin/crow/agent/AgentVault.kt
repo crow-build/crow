@@ -126,7 +126,7 @@ public object VaultIds {
  * (`RAVEN-R7.md` §§6, 8).
  *
  * Security invariants:
- * - Rejects schemes (`https://...`), userinfo (`amazon.com@evil.com`), ports (`amazon.com:443`),
+ * - Rejects schemes (`https://...`), userinfo (`amazon.com@example.com`), ports (`amazon.com:443`),
  *   paths/queries/fragments, wildcards (`*.amazon.com`), control characters, internal whitespace,
  *   leading/trailing/consecutive dots, and bare single-label TLDs (`com`).
  * - Normalizes internationalized domain names via IDNA (`USE_STD3_ASCII_RULES`) to lowercase ASCII
