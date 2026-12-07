@@ -10,6 +10,7 @@ import crow.runtime.ProcessHost
 import crow.schema.JsonParser
 import crow.schema.JsonValue
 import crow.schema.ParseResult
+import crow.signals.Disposable
 import crow.signals.Read
 import crow.signals.effect
 import crow.signals.runWithOwner
@@ -93,13 +94,16 @@ public class AgentNotifier(
     private val io: CoroutineContext = Dispatchers.IO,
     private val clock: () -> Long = System::currentTimeMillis,
     private val minuteOfDay: () -> Int = { LocalTime.now().let { it.hour * 60 + it.minute } },
-) {
+) : AutoCloseable {
     private val notifications = process.notifications
     private val mutex = Mutex()
     private var timer: Job? = null
+    private var observerDisposable: Disposable? = null
+    @Volatile private var closed: Boolean = false
 
     init {
         notifications.onAction(names.replyHandler) { event ->
+            if (closed) return@onAction
             val agentId = event.payload
             val text = event.replyText?.trim().orEmpty()
             if (agentId.isNotEmpty() && text.isNotEmpty()) {
@@ -108,25 +112,40 @@ public class AgentNotifier(
             }
         }
         notifications.onAction(names.denyHandler) { event ->
+            if (closed) return@onAction
             val target = DenyTarget.decode(event.payload) ?: return@onAction
             onDeny(target.agentId, target.approvalId)
-            resolve(APPROVAL_KEY_PREFIX + target.approvalId)
+            resolve(approvalKey(target.agentId, target.approvalId))
         }
         if (!process.owner.isDisposed) {
-            runWithOwner(process.owner) {
-                effect({
-                    Triple(
-                        notifications.isDoNotDisturb.value,
-                        process.isForeground.value,
-                        viewingAgentId.value,
-                    )
-                }) { _, _ ->
-                    evaluate()
+            observerDisposable =
+                runWithOwner(process.owner) {
+                    effect({
+                        Triple(
+                            notifications.isDoNotDisturb.value,
+                            process.isForeground.value,
+                            viewingAgentId.value,
+                        )
+                    }) { _, _ ->
+                        if (!closed) evaluate()
+                    }
                 }
-            }
         } else {
             evaluate()
         }
+    }
+
+    /**
+     * Releases reactive signal subscriptions and cancels any pending pacing/quiet-hours timer.
+     * Idempotent.
+     */
+    override fun close() {
+        if (closed) return
+        closed = true
+        observerDisposable?.dispose()
+        observerDisposable = null
+        timer?.cancel()
+        timer = null
     }
 
     /**
@@ -174,15 +193,17 @@ public class AgentNotifier(
     }
 
     private suspend fun evaluateLocked() {
+        if (closed) return
         val conditions = conditions()
         val (plan, next) = withContext(io) { outbox.evaluate(conditions) to outbox.nextCheckAt(conditions) }
+        if (closed) return
         apply(plan)
         timer?.cancel()
         timer =
             next?.let { at ->
                 scope.launch {
                     delay((at - clock()).coerceAtLeast(0))
-                    evaluate()
+                    if (!closed) evaluate()
                 }
             }
     }
@@ -240,7 +261,7 @@ public class AgentNotifier(
     }
 
     private fun postApproval(item: OutboxItem) {
-        val approvalId = item.key.removePrefix(APPROVAL_KEY_PREFIX)
+        val approvalId = item.key.removePrefix(approvalKey(item.agentId, ""))
         val review = names.approvalLink(item.agentId, approvalId)
         notifications.post(
             Notification(
@@ -284,11 +305,14 @@ public class AgentNotifier(
 
     /** Key and id prefixes the notifier shares with the app. */
     public companion object {
-        /** Outbox keys of approvals: `"apr:<approvalId>"` (`RAVEN-R6.md` §5). */
-        public const val APPROVAL_KEY_PREFIX: String = "apr:"
+        /**
+         * The outbox key of [agentId]'s approval [approvalId] (`RAVEN-R6.md` §5). The agent is part
+         * of it because ids are per agent: every agent's first approval and first run share theirs.
+         */
+        public fun approvalKey(agentId: String, approvalId: String): String = "apr:$agentId:$approvalId"
 
-        /** Outbox keys of messages: `"msg:<runId>"`. */
-        public const val MESSAGE_KEY_PREFIX: String = "msg:"
+        /** The outbox key of the message [agentId]'s run [runId] left. */
+        public fun messageKey(agentId: String, runId: String): String = "msg:$agentId:$runId"
 
         /** Notification id of an agent's conversation: `"conversation:<agentId>"`. */
         public const val CONVERSATION_ID_PREFIX: String = "conversation:"

@@ -12,11 +12,13 @@ import crow.raven.data.BackendMode
 import crow.raven.data.ChatKeys
 import crow.raven.data.ChatSettings
 import crow.raven.data.MediaItem
+import crow.raven.notify.ApprovalFocusRequest
 import crow.raven.ravens.RavenAvatar
 import crow.raven.ravens.Ravens
 import crow.runtime.Once
 import crow.runtime.TextState
 import crow.runtime.Ui
+import crow.signals.Read
 import crow.signals.derived
 import crow.signals.renderEffect
 import crow.signals.signal
@@ -74,6 +76,7 @@ internal fun ConversationScreen(
     @Once ravens: Ravens,
     @Once settings: ChatSettings,
     @Once keys: ChatKeys,
+    @Once approvalFocus: Read<ApprovalFocusRequest?>? = null,
     @Once onOpenRavens: () -> Unit,
     @Once onOpenMedia: () -> Unit,
     @Once onOpenSettings: () -> Unit,
@@ -117,6 +120,21 @@ internal fun ConversationScreen(
     renderEffect({ state.activeConversationId.value }) { _, previous ->
         if (previous != null || state.messages.peek().isNotEmpty())
             stickToBottom.jumpToBottom(animate = false)
+    }
+
+    // Deep links to an approval (`raven://agent/<id>/approval/<aprId>`) scroll the pending
+    // approval card into view even when this raven was already open and scrolled up.
+    if (approvalFocus != null) {
+        renderEffect({ approvalFocus.value }) { req, _ ->
+            if (req == null || req.conversationId != state.activeConversationId.peek()) return@renderEffect
+            val msgs = state.messages.peek()
+            val idx = msgs.indexOfLast { it.approval.peek() != null }
+            if (idx in 0 until msgs.lastIndex) {
+                listState.scrollToItem(idx)
+            } else {
+                stickToBottom.jumpToBottom(animate = false)
+            }
+        }
     }
 
     fun submitComposer() {

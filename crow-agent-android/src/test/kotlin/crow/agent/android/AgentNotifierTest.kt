@@ -1,3 +1,5 @@
+@file:OptIn(crow.signals.SignalInspection::class)
+
 package crow.agent.android
 
 import crow.agent.AgentOutbox
@@ -7,6 +9,7 @@ import crow.agent.OutboxPolicy
 import crow.runtime.TestProcessHost
 import crow.signals.flush
 import crow.signals.signal
+import crow.signals.subscriberCount
 import crow.system.FakeNotifications
 import crow.system.Importance
 import crow.system.NotificationStyle
@@ -109,23 +112,23 @@ class AgentNotifierTest {
     fun anApprovalOffersReviewAndDenyButNeverAllow() = runBlocking {
         Rig().use { rig ->
             rig.notifier.enqueue(
-                OutboxItem("apr:a1", "huginn", OutboxKind.Approval, "Huginn", "Edit notes.md?", 1L, true)
+                OutboxItem(AgentNotifier.approvalKey("huginn", "a1"), "huginn", OutboxKind.Approval, "Huginn", "Edit notes.md?", 1L, true)
             )
-            val posted = rig.fake.posted.getValue("apr:a1").notification
+            val posted = rig.fake.posted.getValue(AgentNotifier.approvalKey("huginn", "a1")).notification
             assertEquals(listOf("Review", "Deny"), posted.actions.map { it.label })
             assertEquals("raven://agent/huginn/approval/a1", posted.actions[0].open)
             assertTrue(posted.actions[1].requireUnlocked)
 
-            rig.fake.tap("apr:a1", "Review")
+            rig.fake.tap(AgentNotifier.approvalKey("huginn", "a1"), "Review")
             assertEquals(listOf("raven://agent/huginn/approval/a1"), rig.fake.openedDeepLinks)
 
             rig.fake.setDeviceLocked(true)
-            rig.fake.tap("apr:a1", "Deny")
+            rig.fake.tap(AgentNotifier.approvalKey("huginn", "a1"), "Deny")
             assertTrue(rig.denies.isEmpty())
             rig.fake.setDeviceLocked(false)
-            rig.fake.tap("apr:a1", "Deny")
+            rig.fake.tap(AgentNotifier.approvalKey("huginn", "a1"), "Deny")
             assertEquals(listOf("huginn" to "a1"), rig.denies.toList())
-            awaitCondition { "apr:a1" !in rig.fake.posted }
+            awaitCondition { AgentNotifier.approvalKey("huginn", "a1") !in rig.fake.posted }
             assertTrue(rig.outbox.shown.isEmpty())
         }
     }
@@ -187,5 +190,39 @@ class AgentNotifierTest {
         val target = AgentNotifier.DenyTarget("a/\"b\" c", "x\ny")
         assertEquals(target, AgentNotifier.DenyTarget.decode(target.encode()))
         assertNull(AgentNotifier.DenyTarget.decode("not json"))
+    }
+
+    @Test
+    fun closeReleasesSignalSubscribers() =
+        Rig().use { rig ->
+            assertEquals(1, subscriberCount(rig.viewing))
+            assertEquals(1, subscriberCount(rig.fake.isDoNotDisturb))
+            assertEquals(1, subscriberCount(rig.process.isForeground))
+            rig.notifier.close()
+            assertEquals(0, subscriberCount(rig.viewing))
+            assertEquals(0, subscriberCount(rig.fake.isDoNotDisturb))
+            assertEquals(0, subscriberCount(rig.process.isForeground))
+        }
+
+    @Test
+    fun scopedApprovalKeysKeepPerAgentApprovalsIndependent() = runBlocking {
+        Rig().use { rig ->
+            rig.notifier.syncChannel("muninn", "Muninn", primary = false)
+            rig.notifier.enqueue(
+                OutboxItem("apr:huginn:a1", "huginn", OutboxKind.Approval, "Huginn", "Save a?", 1L, true)
+            )
+            rig.notifier.enqueue(
+                OutboxItem("apr:muninn:a1", "muninn", OutboxKind.Approval, "Muninn", "Save b?", 2L, true)
+            )
+            val huginnNotif = rig.fake.posted.getValue("apr:huginn:a1").notification
+            val muninnNotif = rig.fake.posted.getValue("apr:muninn:a1").notification
+            assertEquals("raven://agent/huginn/approval/a1", huginnNotif.onTap)
+            assertEquals("raven://agent/muninn/approval/a1", muninnNotif.onTap)
+
+            rig.fake.tap("apr:muninn:a1", "Deny")
+            assertEquals(listOf("muninn" to "a1"), rig.denies.toList())
+            awaitCondition { "apr:muninn:a1" !in rig.fake.posted }
+            assertTrue("apr:huginn:a1" in rig.fake.posted)
+        }
     }
 }

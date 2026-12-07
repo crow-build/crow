@@ -17,7 +17,8 @@ public enum class OutboxKind {
 /**
  * Something an agent wants the person to see while they aren't looking (`RAVEN-R6.md` §5).
  *
- * @property key Dedupe key: `"msg:<runId>"` or `"apr:<approvalId>"`. Enqueuing a key twice, even
+ * @property key Dedupe key, unique across agents (`AgentNotifier.messageKey` and `approvalKey`
+ *   include the agent, since run and approval ids are per agent). Enqueuing a key twice, even
  *   after delivery, does nothing.
  * @property agentId The agent it comes from.
  * @property kind Message or approval.

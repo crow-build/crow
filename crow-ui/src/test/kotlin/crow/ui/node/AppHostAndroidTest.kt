@@ -6,6 +6,7 @@ import android.content.Intent
 import android.content.pm.ActivityInfo
 import android.content.res.Configuration
 import android.net.Uri
+import android.os.Looper
 import android.os.Bundle
 import android.view.WindowInsetsController
 import android.view.WindowManager
@@ -34,6 +35,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
 
 @RunWith(RobolectricTestRunner::class)
 class AppHostAndroidTest {
@@ -73,6 +75,7 @@ class AppHostAndroidTest {
         var landscape by signal(false)
         var darkBars by signal(true)
         val deepLinks = ArrayList<String>()
+        val secondDeepLinks = ArrayList<String>()
         val memoryEvents = ArrayList<MemoryPressure>()
         val pickedUris = ArrayList<Uri?>()
         var launchPicker: ((String) -> Unit)? = null
@@ -85,6 +88,7 @@ class AppHostAndroidTest {
         override fun Content() {
             val host = LocalAppHost.current!!
             host.onDeepLink { deepLinks += it }
+            host.onDeepLink { secondDeepLinks += it }
             host.onMemoryPressure { memoryEvents += it }
             SystemBars(
                 statusBar = { SystemBarStyle(darkIcons = darkBars) },
@@ -107,8 +111,14 @@ class AppHostAndroidTest {
             Robolectric.buildActivity(TestCrowActivity::class.java, launchIntent).setup()
         val activity = controller.get()
 
-        // Cold launch deep link delivered once on fresh start; lifecycle is Active.
+        // Cold launch deep link delivered once on fresh start, to every handler the first mount
+        // registers; a handler subscribing later never sees it. Lifecycle is Active.
         assertEquals(listOf("https://crow.dev/item/42"), activity.deepLinks)
+        assertEquals(listOf("https://crow.dev/item/42"), activity.secondDeepLinks)
+        shadowOf(Looper.getMainLooper()).idle()
+        val late = ArrayList<String>()
+        activity.appHost.onDeepLink { late += it }
+        assertEquals(emptyList(), late)
         assertEquals(HostLifecycle.Active, activity.appHost.lifecycle.peek())
 
         // Declarative KeepScreenOn, SecureWindow, and ScreenOrientation update real Window flags.

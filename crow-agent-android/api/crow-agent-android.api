@@ -185,13 +185,12 @@ public final class crow/agent/android/AgentNotificationNames {
 	public fun toString ()Ljava/lang/String;
 }
 
-public final class crow/agent/android/AgentNotifier {
-	public static final field APPROVAL_KEY_PREFIX Ljava/lang/String;
+public final class crow/agent/android/AgentNotifier : java/lang/AutoCloseable {
 	public static final field CONVERSATION_ID_PREFIX Ljava/lang/String;
 	public static final field Companion Lcrow/agent/android/AgentNotifier$Companion;
-	public static final field MESSAGE_KEY_PREFIX Ljava/lang/String;
 	public fun <init> (Lcrow/runtime/ProcessHost;Lcrow/agent/AgentOutbox;Lcrow/agent/android/AgentNotificationNames;Lcrow/signals/Read;Lkotlin/jvm/functions/Function3;Lkotlin/jvm/functions/Function3;Lkotlinx/coroutines/CoroutineScope;Lkotlin/coroutines/CoroutineContext;Lkotlin/jvm/functions/Function0;Lkotlin/jvm/functions/Function0;)V
 	public synthetic fun <init> (Lcrow/runtime/ProcessHost;Lcrow/agent/AgentOutbox;Lcrow/agent/android/AgentNotificationNames;Lcrow/signals/Read;Lkotlin/jvm/functions/Function3;Lkotlin/jvm/functions/Function3;Lkotlinx/coroutines/CoroutineScope;Lkotlin/coroutines/CoroutineContext;Lkotlin/jvm/functions/Function0;Lkotlin/jvm/functions/Function0;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public fun close ()V
 	public final fun deleteAgent (Ljava/lang/String;)V
 	public final fun enqueue (Lcrow/agent/OutboxItem;)V
 	public final fun evaluate ()V
@@ -200,6 +199,8 @@ public final class crow/agent/android/AgentNotifier {
 }
 
 public final class crow/agent/android/AgentNotifier$Companion {
+	public final fun approvalKey (Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;
+	public final fun messageKey (Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;
 }
 
 public final class crow/agent/android/AgentRuntimeConfig {

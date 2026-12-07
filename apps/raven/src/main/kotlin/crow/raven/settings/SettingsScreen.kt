@@ -27,6 +27,7 @@ import crow.raven.data.ImageModelOption
 import crow.raven.data.ThemeMode
 import crow.raven.models.ModelCatalog
 import crow.raven.models.ModelPicker
+import crow.raven.notify.NotificationSettingsSection
 import crow.raven.timers.ExactAlarmsSettingsGroup
 import crow.runtime.Once
 import crow.runtime.PasswordTransformation
@@ -232,10 +233,13 @@ internal fun SettingsScreen(
                 }
             }
 
-            // 4.5. Timers: shown only when the OS requires user permission for exact alarms
+            // 5. Notifications: default daily budget, quiet hours, and permission banner
+            NotificationSettingsSection(settings = settings)
+
+            // 6. Timers: shown only when the OS requires user permission for exact alarms
             ExactAlarmsSettingsGroup()
 
-            // 5. Debug backend switcher (selects FakeBackend for offline testing / emulator checks)
+            // 7. Debug backend switcher (selects FakeBackend for offline testing / emulator checks)
             ListGroup(
                 header = "DEBUG",
                 footer =

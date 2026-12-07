@@ -12,6 +12,10 @@ import crow.raven.data.ThemeMode
 import crow.raven.media.ImageViewer
 import crow.raven.media.MediaScreen
 import crow.raven.models.ModelPickerScreen
+import crow.raven.notify.ApprovalFocusRequest
+import crow.raven.notify.RavenDeepLink
+import crow.raven.notify.parseRavenDeepLink
+import crow.raven.notify.requestNotificationPermissionIfNeeded
 import crow.raven.ravens.AboutYouScreen
 import crow.raven.ravens.OnboardingScreen
 import crow.raven.ravens.RavenEditorScreen
@@ -30,10 +34,12 @@ import crow.runtime.ResultRoute
 import crow.runtime.Ui
 import crow.runtime.currentEntry
 import crow.runtime.onBack
+import crow.signals.Read
 import crow.signals.currentCoroutineScope
 import crow.signals.effect
 import crow.signals.renderEffect
 import crow.signals.signal
+import crow.signals.untrack
 import crow.ui.Box
 import crow.ui.CupertinoSlideTransition
 import crow.ui.GestureZone
@@ -131,10 +137,49 @@ public fun RavenRoot(
     val settings = graph.settings
     val conversation = graph.conversation
     val ravens = graph.ravens
+    val processHost = LocalProcessHost.current
+    val appHost = LocalAppHost.current
+    val approvalFocus = signal<ApprovalFocusRequest?>(null)
+    var approvalFocusSeq = 0L
 
+    // Notification and external deep links (`raven://agent/<id>` and
+    // `raven://agent/<id>/approval/<aprId>`), ignoring unknown ids safely (`RAVEN-R6.md` §5).
+    appHost?.onDeepLink { uri ->
+        val link = parseRavenDeepLink(uri) ?: return@onDeepLink
+        if (ravens.list.peek().none { it.id == link.ravenId }) return@onDeepLink
+        untrack {
+            while (stack.canPop) stack.pop()
+            if (stack.top.route != ChatRoute.Home) {
+                stack.replace(ChatRoute.Home)
+            }
+        }
+        openRaven(graph, link.ravenId)
+        pager.scrollToPage(HomePage.CHAT)
+        if (link is RavenDeepLink.Approval) {
+            approvalFocus.value =
+                ApprovalFocusRequest(
+                    conversationId = Ravens.conversationId(link.ravenId),
+                    approvalId = link.approvalId,
+                    sequence = ++approvalFocusSeq,
+                )
+        }
+    }
+    // Request POST_NOTIFICATIONS once on a raven's first foreground run so background replies
+    // and approval alerts can reach the shade later (`RAVEN-R6.md` §5).
+    renderEffect({ conversation.isStreaming.value }) { streaming, _ ->
+        val openConv = conversation.activeConversationId.peek()
+        if (streaming && openConv != null && Ravens.ravenIdOf(openConv) != null) {
+            requestNotificationPermissionIfNeeded(
+                appHost = appHost,
+                process = processHost,
+                settings = settings,
+                firstRunOnly = true,
+            )
+        }
+    }
     // Debug-only deep link (`raven-debug://run?backend=fake&prompt=...`) for automated device
     // kill/force-stop verification scripts; completely disabled in release builds.
-    registerDebugDeepLink(LocalProcessHost.current, LocalAppHost.current, graph)
+    registerDebugDeepLink(processHost, appHost, graph)
     // The open raven's conversation shows whenever no other is open: at launch, right after
     // onboarding, and after the open chat or raven is deleted.
     effect({ ravens.selectedId.value to (conversation.activeConversationId.value == null) }) {
@@ -180,6 +225,7 @@ public fun RavenRoot(
                             HomePager(
                                 graph = graph,
                                 pager = pager,
+                                approvalFocus = approvalFocus,
                                 onOpenSettings = { stack.push(ChatRoute.Settings) },
                                 onOpenImage = { item -> stack.push(ChatRoute.Viewer(item.id)) },
                                 onEditRaven = { id -> stack.push(ChatRoute.EditRaven(id)) },
@@ -196,6 +242,7 @@ public fun RavenRoot(
                                     ravens = ravens,
                                     existing = existing,
                                     models = graph.models,
+                                    settings = settings,
                                     appModel = settings.modelId,
                                     model = model,
                                     timers = existing?.let { graph.timers.timers(it.id) },
@@ -300,6 +347,7 @@ internal fun deleteRaven(graph: RavenGraph, ravenId: String) {
     // Gone from the list and the screen now; its timers are cancelled and its log closes before
     // its files go (RAVEN-R6.md §§1, 4).
     graph.ravens.delete(ravenId)
+    graph.notifications.deleteRaven(ravenId)
     graph.conversation.delete(Ravens.conversationId(ravenId)) {
         timers.cancelAllBeforeDelete(ravenId)
         graph.ravens.deleteFiles(ravenId)
@@ -315,6 +363,7 @@ internal fun deleteRaven(graph: RavenGraph, ravenId: String) {
 internal fun HomePager(
     @Once graph: RavenGraph,
     @Once pager: PagerState,
+    @Once approvalFocus: Read<ApprovalFocusRequest?>? = null,
     @Once onOpenSettings: () -> Unit,
     @Once onOpenImage: (MediaItem) -> Unit,
     @Once onEditRaven: (String?) -> Unit,
@@ -357,6 +406,7 @@ internal fun HomePager(
                 ravens = graph.ravens,
                 settings = graph.settings,
                 keys = graph.keys,
+                approvalFocus = approvalFocus,
                 onOpenRavens = { pager.animateScrollToPage(HomePage.RAVENS) },
                 onOpenMedia = { pager.animateScrollToPage(HomePage.MEDIA) },
                 onOpenSettings = onOpenSettings,
