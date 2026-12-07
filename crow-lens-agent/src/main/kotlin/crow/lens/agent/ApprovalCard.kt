@@ -1,8 +1,11 @@
 package crow.lens.agent
 
+import crow.agent.ApprovalKind
+import crow.agent.GrantDuration
 import crow.agent.Provenance
 import crow.agent.ui.ApprovalCardBase
 import crow.agent.ui.ApprovalDecision
+import crow.agent.ui.defaultLabel
 import crow.lens.Badge
 import crow.lens.BadgeVariant
 import crow.lens.Button
@@ -10,8 +13,11 @@ import crow.lens.ButtonSize
 import crow.lens.ButtonVariant
 import crow.lens.Lens
 import crow.lens.LensRadius
+import crow.runtime.For
 import crow.runtime.Once
 import crow.runtime.Ui
+import crow.signals.getValue
+import crow.signals.provideDelegate
 import crow.symbols.Symbols
 import crow.symbols.rounded.Cancel
 import crow.symbols.rounded.CheckCircle
@@ -21,6 +27,7 @@ import crow.symbols.rounded.Shield
 import crow.ui.Alignment
 import crow.ui.Arrangement
 import crow.ui.Box
+import crow.ui.FlowRow
 import crow.ui.FontWeight
 import crow.ui.Icon
 import crow.ui.Modifier
@@ -38,14 +45,18 @@ private val ApprovalCardShape = RoundedCornerShape(LensRadius.lg)
 private val UntrustedBadgeShape = RoundedCornerShape(LensRadius.xs)
 
 /**
- * Lens-styled deferred approval card built on core's [ApprovalCardBase] (`RAVEN.md` §§2, 4, 5).
+ * Lens-styled deferred approval card built on core's [ApprovalCardBase] (`RAVEN.md` §§2, 4, 5;
+ * `RAVEN-R7.md` §2).
  *
  * Renders a restrained hairline-bordered Zinc card. When [provenance] is [Provenance.Untrusted]
  * and [decision] is [ApprovalDecision.Pending], the card highlights its border, leading
- * [Symbols.Rounded.GppMaybe] shield, and `"Untrusted source"` badge in warning orange. Once
- * resolved ([ApprovalDecision.Approved] or [ApprovalDecision.Denied]), the border returns to the
- * neutral hairline, any untrusted badge switches to a subtle outline badge for auditability, and
- * action buttons are replaced by a locked resolved status row.
+ * [Symbols.Rounded.GppMaybe] shield, and `"Untrusted source"` badge in warning orange. For a clean
+ * ([Provenance.Trusted]) [ApprovalKind.ScopeGrant] with non-empty [grantDurations], renders
+ * duration choices (`Once`, `For this task`, `Always`) alongside Deny; every other [kind] or
+ * tainted request shows only the single-use [approveLabel] and [denyLabel] controls. Once resolved
+ * ([ApprovalDecision.Approved] or [ApprovalDecision.Denied]), the border returns to the neutral
+ * hairline, any untrusted badge switches to a subtle outline badge for auditability, and action
+ * buttons are replaced by a locked resolved status row.
  */
 @Ui
 public fun ApprovalCard(
@@ -62,7 +73,17 @@ public fun ApprovalCard(
     @Once denyLabel: String = "Deny",
     @Once editLabel: String = "Edit",
     @Once details: (@Ui () -> Unit)? = null,
+    kind: ApprovalKind = ApprovalKind.Action,
+    grantDurations: List<GrantDuration> = emptyList(),
+    @Once onApproveWithDuration: ((GrantDuration) -> Unit)? = null,
 ) {
+    val effectiveDurations by {
+        if (kind == ApprovalKind.ScopeGrant && provenance == Provenance.Trusted) {
+            grantDurations
+        } else {
+            emptyList()
+        }
+    }
     val cardModifier =
         modifier
             .fillMaxWidth()
@@ -155,17 +176,36 @@ public fun ApprovalCard(
         details = details,
         actionsSlot = { actionsEnabled, dec, actions ->
             if (dec == ApprovalDecision.Pending) {
-                Row(
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    Button(
-                        onClick = actions.approve,
-                        variant = ButtonVariant.Default,
-                        size = ButtonSize.Sm,
-                        enabled = actionsEnabled,
-                    ) {
-                        Text(approveLabel)
+                    if (effectiveDurations.isNotEmpty()) {
+                        For(effectiveDurations, key = { it }) { duration ->
+                            Button(
+                                onClick = { actions.approveWithDuration(duration) },
+                                variant =
+                                    when (duration) {
+                                        GrantDuration.Once -> ButtonVariant.Default
+                                        GrantDuration.ForThisTask -> ButtonVariant.Secondary
+                                        GrantDuration.Always -> ButtonVariant.Outline
+                                    },
+                                size = ButtonSize.Sm,
+                                enabled = actionsEnabled,
+                            ) {
+                                Text(duration.defaultLabel())
+                            }
+                        }
+                    } else {
+                        Button(
+                            onClick = actions.approve,
+                            variant = ButtonVariant.Default,
+                            size = ButtonSize.Sm,
+                            enabled = actionsEnabled,
+                        ) {
+                            Text(approveLabel)
+                        }
                     }
                     Button(
                         onClick = actions.deny,
@@ -213,5 +253,8 @@ public fun ApprovalCard(
                 }
             }
         },
+        kind = kind,
+        grantDurations = grantDurations,
+        onApproveWithDuration = onApproveWithDuration,
     )
 }

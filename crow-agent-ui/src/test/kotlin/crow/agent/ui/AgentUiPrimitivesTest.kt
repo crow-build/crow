@@ -7,6 +7,8 @@ import android.graphics.Canvas as AndroidCanvas
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityNodeProvider
 import crow.agent.AgentEvent
+import crow.agent.ApprovalKind
+import crow.agent.GrantDuration
 import crow.agent.Provenance
 import crow.runtime.LayoutDirection
 import crow.signals.signal
@@ -384,6 +386,85 @@ class AgentUiPrimitivesTest {
                 app.settle()
                 assertEquals(1, approvedCount)
                 assertEquals(0, deniedCount)
+            }
+    }
+
+    @Test
+    fun approvalCardBaseShowsGrantDurationsOnlyForCleanScopeGrant() {
+        val kind = signal(ApprovalKind.ScopeGrant)
+        val provenance = signal(Provenance.Trusted)
+        val durations =
+            signal(listOf(GrantDuration.Once, GrantDuration.ForThisTask, GrantDuration.Always))
+        val mounted = signal(true)
+        val chosen = ArrayList<GrantDuration>()
+        var plainApproves = 0
+        var denials = 0
+
+        headless(widthDp = 360, heightDp = 640, density = 1f) {
+                if (mounted.value) {
+                    ApprovalCardBase(
+                        title = "Allow timers?",
+                        actionSummary = "Set timer for tea",
+                        onApprove = { plainApproves++ },
+                        onDeny = { denials++ },
+                        provenance = provenance.value,
+                        kind = kind.value,
+                        grantDurations = durations.value,
+                        onApproveWithDuration = { chosen += it },
+                    )
+                }
+            }
+            .use { app ->
+                app.settle()
+                // Clean ScopeGrant shows all three duration buttons + Deny.
+                assertNotNull(app.findOrNull("Once"))
+                assertNotNull(app.findOrNull("For this task"))
+                assertNotNull(app.findOrNull("Always"))
+                assertNotNull(app.findOrNull("Deny"))
+                assertNull(app.findOrNull("Approve"))
+
+                app.tap("Once")
+                app.tap("For this task")
+                app.tap("Always")
+                app.settle()
+                assertEquals(
+                    listOf(GrantDuration.Once, GrantDuration.ForThisTask, GrantDuration.Always),
+                    chosen,
+                )
+
+                // Tainted ScopeGrant hides For this task / Always -> falls back to Approve/Deny.
+                provenance.value = Provenance.Untrusted
+                app.settle()
+                assertNull(app.findOrNull("For this task"))
+                assertNull(app.findOrNull("Always"))
+                assertNotNull(app.findOrNull("Approve"))
+                assertNotNull(app.findOrNull("Deny"))
+
+                // Clean AlwaysAsk hides For this task / Always even when grantDurations is populated.
+                provenance.value = Provenance.Trusted
+                kind.value = ApprovalKind.AlwaysAsk
+                app.settle()
+                assertNull(app.findOrNull("For this task"))
+                assertNull(app.findOrNull("Always"))
+                assertNotNull(app.findOrNull("Approve"))
+
+                // PhonePoolMissing also shows only Approve / Deny (no OS grant button in R7).
+                kind.value = ApprovalKind.PhonePoolMissing
+                app.settle()
+                assertNull(app.findOrNull("For this task"))
+                assertNull(app.findOrNull("Always"))
+                assertNotNull(app.findOrNull("Approve"))
+                app.tap("Approve")
+                app.tap("Deny")
+                app.settle()
+                assertEquals(1, plainApproves)
+                assertEquals(1, denials)
+
+                mounted.value = false
+                app.settle()
+                assertEquals(0, subscriberCount(kind))
+                assertEquals(0, subscriberCount(provenance))
+                assertEquals(0, subscriberCount(durations))
             }
     }
 

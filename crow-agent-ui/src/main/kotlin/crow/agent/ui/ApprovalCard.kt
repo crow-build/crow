@@ -1,7 +1,10 @@
 package crow.agent.ui
 
 import crow.agent.AgentEvent
+import crow.agent.ApprovalKind
+import crow.agent.GrantDuration
 import crow.agent.Provenance
+import crow.runtime.For
 import crow.runtime.Once
 import crow.runtime.Ui
 import crow.signals.derived
@@ -17,6 +20,7 @@ import crow.ui.Arrangement
 import crow.ui.ButtonBase
 import crow.ui.Column
 import crow.ui.Dp
+import crow.ui.FlowRow
 import crow.ui.LiveRegion
 import crow.ui.LocalContentColor
 import crow.ui.Modifier
@@ -48,6 +52,14 @@ public fun ApprovalDecision.defaultAccessibilityLabel(): String =
         ApprovalDecision.Denied -> "Denied"
     }
 
+/** Default button and TalkBack label for [this] capability grant duration (`RAVEN-R7.md` §2). */
+public fun GrantDuration.defaultLabel(): String =
+    when (this) {
+        GrantDuration.Once -> "Once"
+        GrantDuration.ForThisTask -> "For this task"
+        GrantDuration.Always -> "Always"
+    }
+
 /** Maps a `crow-agent` [AgentEvent.ApprovalRequested.tainted] flag to [Provenance]. */
 public fun AgentEvent.ApprovalRequested.provenance(): Provenance =
     if (tainted) Provenance.Untrusted else Provenance.Trusted
@@ -56,7 +68,9 @@ public fun AgentEvent.ApprovalRequested.provenance(): Provenance =
  * Guarded action callbacks passed into [ApprovalCardBase]'s `actionsSlot`.
  *
  * Each callback verifies the card is still pending and enabled before forwarding to the caller's
- * handler, preventing duplicate invocations after resolution.
+ * handler, preventing duplicate invocations after resolution. [approveWithDuration] also clamps
+ * non-[GrantDuration.Once] durations to [GrantDuration.Once] whenever the card is not a clean
+ * ([Provenance.Trusted]) [ApprovalKind.ScopeGrant].
  */
 public class ApprovalActions
 internal constructor(
@@ -66,6 +80,11 @@ internal constructor(
     public val deny: () -> Unit,
     /** Optional edit callback invoked while the card is pending and enabled. */
     public val edit: (() -> Unit)?,
+    /**
+     * Invokes the duration-aware approval callback while the card is pending and enabled, falling
+     * back to [approve] when `onApproveWithDuration` was not provided.
+     */
+    public val approveWithDuration: (GrantDuration) -> Unit,
 )
 
 /**
@@ -98,7 +117,16 @@ internal constructor(
  * @param details Optional detail content slot (for example formatted tool arguments; `@Once`).
  * @param actionsSlot Optional custom action bar slot receiving live `enabled`, live
  *   `decision`, and guarded [ApprovalActions] (`@Once`). When omitted, renders unstyled
- *   [ButtonBase] controls for Approve, Deny, and optional Edit.
+ *   [ButtonBase] controls for Approve (or [grantDurations] for a clean [ApprovalKind.ScopeGrant]),
+ *   Deny, and optional Edit.
+ * @param kind Live [ApprovalKind] classifying why the agent paused (`RAVEN-R7.md` §§2, 4).
+ *   Multi-duration choices (`Once` / `For this task` / `Always`) are offered **only** when [kind]
+ *   is [ApprovalKind.ScopeGrant] and [provenance] is [Provenance.Trusted].
+ * @param grantDurations Live list of [GrantDuration] buttons to show for a clean
+ *   [ApprovalKind.ScopeGrant]. Ignored when [kind] is not [ApprovalKind.ScopeGrant] or
+ *   [provenance] is [Provenance.Untrusted].
+ * @param onApproveWithDuration Optional duration-aware approval callback (`@Once`). When omitted,
+ *   duration approvals fall back to [onApprove].
  */
 @Ui
 public fun ApprovalCardBase(
@@ -127,12 +155,39 @@ public fun ApprovalCardBase(
             actions: @Once ApprovalActions,
         ) -> Unit)? =
         null,
+    kind: ApprovalKind = ApprovalKind.Action,
+    grantDurations: List<GrantDuration> = emptyList(),
+    @Once onApproveWithDuration: ((GrantDuration) -> Unit)? = null,
 ) {
     val actionsEnabled by { enabled && decision == ApprovalDecision.Pending }
+    val effectiveDurations by {
+        if (kind == ApprovalKind.ScopeGrant && provenance == Provenance.Trusted) {
+            grantDurations
+        } else {
+            emptyList()
+        }
+    }
 
     val safeApprove: () -> Unit = {
         if (untrack { actionsEnabled }) {
             onApprove()
+        }
+    }
+    val safeApproveWithDuration: (GrantDuration) -> Unit = { duration ->
+        if (untrack { actionsEnabled }) {
+            val allowed =
+                if (
+                    untrack { kind == ApprovalKind.ScopeGrant && provenance == Provenance.Trusted }
+                ) {
+                    duration
+                } else {
+                    GrantDuration.Once
+                }
+            if (onApproveWithDuration != null) {
+                onApproveWithDuration(allowed)
+            } else {
+                onApprove()
+            }
         }
     }
     val safeDeny: () -> Unit = {
@@ -212,20 +267,34 @@ public fun ApprovalCardBase(
                 details()
             }
 
-            val guardedActions = ApprovalActions(safeApprove, safeDeny, safeEdit)
+            val guardedActions =
+                ApprovalActions(safeApprove, safeDeny, safeEdit, safeApproveWithDuration)
             if (actionsSlot != null) {
                 actionsSlot(actionsEnabled, decision, guardedActions)
             } else {
-                Row(
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    ButtonBase(
-                        onClick = safeApprove,
-                        enabled = actionsEnabled,
-                        modifier = Modifier.contentDescription("Approve"),
-                    ) {
-                        Text("Approve")
+                    if (effectiveDurations.isNotEmpty()) {
+                        For(effectiveDurations, key = { it }) { duration ->
+                            ButtonBase(
+                                onClick = { safeApproveWithDuration(duration) },
+                                enabled = actionsEnabled,
+                                modifier = Modifier.contentDescription(duration.defaultLabel()),
+                            ) {
+                                Text(duration.defaultLabel())
+                            }
+                        }
+                    } else {
+                        ButtonBase(
+                            onClick = safeApprove,
+                            enabled = actionsEnabled,
+                            modifier = Modifier.contentDescription("Approve"),
+                        ) {
+                            Text("Approve")
+                        }
                     }
                     ButtonBase(
                         onClick = safeDeny,
