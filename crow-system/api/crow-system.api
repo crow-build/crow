@@ -551,6 +551,7 @@ public final class crow/system/ProcessExit {
 public final class crow/system/ProcessExitKt {
 	public static final fun getLastExit (Lcrow/runtime/ProcessHost;)Lcrow/system/ProcessExit;
 	public static final fun getLastExitProcessKey ()Lcrow/runtime/ProcessKey;
+	public static final fun getLastExitSource (Lcrow/runtime/ProcessHost;)Lcrow/system/ProcessExitSource;
 }
 
 public final class crow/system/ProcessExitReason : java/lang/Enum {
