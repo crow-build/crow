@@ -113,7 +113,7 @@ Limits at any tier: secure screens capture black; no getting past the lock scree
 - **The assistant role:** long-press power opens the primary raven with the current screen as context.
 - **Intents:** email, share, maps, alarms, calendar events, dialing, app deep links.
 - **The agent's own browser** (WebView): the user logs in once and cookies persist; logins are filled by **the user's password manager** after a tap. Page snapshots with element references, actions on references, screenshots and console output (from agent-browser). Passkeys, CAPTCHAs and payment confirmation are handed to the user.
-- **Workspace tools:** `read`, `write`, `edit`, `glob`, `grep` limited to the raven's workspace, plus the system `sh`. A custom bash interpreter waits for a real need.
+- **Workspace tools:** `read`, `write`, `edit`, `glob`, `grep` limited to the raven's workspace, plus `sh`, a confined bash subset interpreted in process (R6e, [RAVEN-R6.md](RAVEN-R6.md) §6), off until the app turns it on.
 - **Native components in answers** (the json-render idea): the agent writes a JSON spec limited to an allowed list (cards, tables, forms, approval sheets, charts) and Raven renders real components.
 - **Manual export:** all state in one archive format, secrets kept apart, so the Drive backup is only "encrypt and upload" later.
 
@@ -178,7 +178,7 @@ Raven pulls these into Crow. Each is built to Crow's bar: explicit API, KDoc, te
   6. **Images as a tool (done)**, one per reply, with queue progress and a media item; Retry adds a note to the log instead of resending the message.
   7. **Migration (done):** a raven's conversation from before is brought into its empty log once.
   8. **Done (2026-12-06):** a per-raven model picker (the editor's Model row; "Same as Settings" stores no model) and a visible marker where the person started fresh (a top-bar Start fresh button and a stored divider under the last message). **Open:** soul or rules changes the raven proposes as a diff, and resuming a reply a killed process cut off (stopped for now; resume comes with background runs in R6).
-  9. **Later (R6):** `sh` comes back with records an unconfined process can't forge (a Keystore HMAC); until then ravens have the file tools only. Directory writes need a lock once a background service also writes.
+  9. **Done differently (R6e, 2026-12-06):** `sh` came back as an in-process interpreter that never starts a process ([RAVEN-R6.md](RAVEN-R6.md) §6). The plan here was: `sh` comes back with records an unconfined process can't forge (a Keystore HMAC); until then ravens have the file tools only. Directory writes need a lock once a background service also writes.
 
 Each slice is reviewed line by line, gets targeted mutants, passes the suite, and goes on the user's phone before the next one starts on the same files.
 

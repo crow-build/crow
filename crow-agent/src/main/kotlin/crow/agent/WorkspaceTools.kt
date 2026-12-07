@@ -5,14 +5,15 @@ import crow.schema.Schemas
 import java.io.File
 import java.nio.file.FileSystems
 import java.util.regex.PatternSyntaxException
-import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.runInterruptible
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
 
 /**
  * An agent's file tools (`RAVEN.md` §7): `read`, `write`, `edit`, `glob` and `grep`, confined to
- * [root], plus the system shell (`sh`) when [shell] is on. The agent's memory is just files here
+ * [root], plus `sh` when [shell] is on. The agent's memory is just files here
  * (`memory/INDEX.md` and the notes it lists), so these tools are also its memory tools.
  *
  * Paths are relative to [root]; one that leaves it (`..`, an absolute path, a symlink pointing out)
@@ -20,15 +21,18 @@ import kotlinx.coroutines.withContext
  * (however the path is spelled) names the person's shared [userFile] instead, which every agent can
  * read and only one with [canWriteUser] (the primary) can change.
  *
- * `sh` is not confined: it runs a real shell on the device, starting in [root], which is why it
- * always asks. A command that outlives [shellTimeoutMillis], or whose run is cancelled, is killed;
- * processes it started in the background may outlive it.
+ * `sh` is a small bash subset run in process (`RAVEN-R6.md` §6), not the
+ * device's shell: every file it touches goes through [resolve], the `USER.md` rule and the trust
+ * records, exactly like the other tools, so it can't reach outside [root]. It still always asks,
+ * since one command can change or delete many files. It stops at [shellTimeoutMillis] or when the
+ * run is cancelled.
  *
  * Trust (`RAVEN-R5C.md` §3.3): with [trust] (for the workspace) and [userTrust] (for `USER.md`),
  * `write` and `edit` record what a clean run wrote, and `read`, `glob` and `grep` return
  * [Provenance.Trusted] when everything they show is recorded clean: so a raven reads its own memory
  * without tainting itself, and a note written while tainted stays untrusted until the person saves
- * it. Without them, and always for `sh`, results are [Provenance.Untrusted]. `write` and `edit` are
+ * it; `sh` follows the same rules for each stream it shows. Without them, results are
+ * [Provenance.Untrusted]. `write` and `edit` are
  * [ToolRisk.SideEffect]; `sh` is [ToolRisk.Destructive] and always asks.
  */
 public class WorkspaceTools(
@@ -355,14 +359,56 @@ public class WorkspaceTools(
 
     private data class ShellArgs(val command: String)
 
+    /** [WorkspaceShell]'s view of the files: this workspace's own rules, for one call. */
+    private inner class Files(private val context: ToolCallContext) : ShellFs {
+        override val root: File
+            get() = File(rootPath)
+
+        override fun resolve(path: String): File = this@WorkspaceTools.resolve(path)
+
+        override fun relative(file: File): String =
+            if (isUserFile(file)) USER_FILE else this@WorkspaceTools.relative(file)
+
+        override fun isUserFile(file: File): Boolean = this@WorkspaceTools.isUserFile(file)
+
+        override fun read(file: File): Pair<ByteArray, Boolean> =
+            withUserLockIfNeeded(file) {
+                requireArgument(file.length() <= MAX_READ_BYTES) {
+                    "'${relative(file)}' is over 1 MB: too large to read"
+                }
+                val bytes = file.readBytes()
+                bytes to (provenanceOf(file, bytes) == Provenance.Trusted)
+            }
+
+        override fun nameTrusted(file: File): Boolean =
+            if (isUserFile(file)) true else trust?.nameTrusted(file) == true
+
+        override fun write(file: File, bytes: ByteArray, clean: Boolean) {
+            checkWritable(file)
+            withUserLockIfNeeded(file) {
+                writeAtomically(file, bytes)
+                recordWrite(file, bytes, context, stillClean = clean)
+            }
+        }
+
+        override fun delete(file: File) {
+            requireArgument(!isUserFile(file)) { "USER.md is the person's: it can't be removed" }
+            requireArgument(file.canonicalPath != rootPath) { "The workspace itself can't be removed" }
+            trustOf(file)?.distrust(file)
+            requireArgument(file.delete() || !file.exists()) { "Couldn't remove '${relative(file)}'" }
+        }
+    }
+
     private inner class ShellTool : AgentTool<ShellArgs> {
         override val name = "sh"
         override val description =
-            "Runs a command with the device's shell, starting in your workspace (always asks the " +
-                "person first). Prints its output and exit code."
+            "Runs a small bash subset over your workspace, in-process (always asks the person " +
+                "first): ${WorkspaceShell.COMMANDS.sorted().joinToString(" ")}; quotes, pipes |, " +
+                "&&, ||, ;, > >> < 2> 2>&1 and globs. No variables, \$(…), subshells, cd, & or " +
+                "other programs; every path starts at your workspace. Prints output and the exit code."
         override val risk = ToolRisk.Destructive
         override val approvalReason =
-            "Run a shell command on this device (it starts in this raven's workspace)"
+            "Run a command over this raven's workspace (it can change or delete files there)"
         override val parameters: Schema<ShellArgs> = Schemas.objectOf {
             field("command", ShellArgs::command, Schemas.string().nonBlank())
             construct { m -> ShellArgs(m["command"] as String) }
@@ -373,44 +419,21 @@ public class WorkspaceTools(
             context: ToolCallContext,
         ): ToolExecutionResult =
             withContext(Dispatchers.IO) {
-                val process =
-                    ProcessBuilder("sh", "-c", args.command)
-                        .directory(File(rootPath))
-                        .redirectErrorStream(true)
-                        .start()
-                // Read while it runs, so a chatty command can't fill the pipe and stall.
-                val output = StringBuilder()
-                val reader = Thread {
-                    process.inputStream.bufferedReader().use { r ->
-                        val buf = CharArray(4096)
-                        while (true) {
-                            val n = r.read(buf)
-                            if (n < 0) break
-                            synchronized(output) {
-                                if (output.length < MAX_OUTPUT_CHARS * 2) output.append(buf, 0, n)
-                            }
-                        }
-                    }
-                }
-                reader.start()
-                val finished =
+                val result =
                     try {
-                        // Interruptible, so cancelling the run (Stop) stops the command too.
-                        runInterruptible {
-                            process.waitFor(shellTimeoutMillis, TimeUnit.MILLISECONDS)
+                        withTimeout(shellTimeoutMillis) {
+                            WorkspaceShell(Files(context), coroutineContext[Job]).run(args.command)
                         }
-                    } finally {
-                        if (process.isAlive) process.destroyForcibly()
+                    } catch (e: TimeoutCancellationException) {
+                        throw ToolArgumentException(
+                            "sh stopped after ${shellTimeoutMillis / 1000} s: narrow the command"
+                        )
                     }
-                if (!finished) process.waitFor()
-                reader.join(1_000)
-                val text = synchronized(output) { output.toString() }.capOutput()
-                val status =
-                    if (finished) "exit ${process.exitValue()}"
-                    else "stopped after ${shellTimeoutMillis / 1000} s"
+                val text = result.text.capOutput()
                 ToolExecutionResult(
-                    (if (text.isEmpty()) "" else text.trimEnd() + "\n") + "[$status]",
-                    isError = !finished || process.exitValue() != 0,
+                    (if (text.isEmpty()) "" else text.trimEnd() + "\n") + "[exit ${result.exitCode}]",
+                    isError = result.exitCode != 0,
+                    provenance = if (result.tainted) Provenance.Untrusted else Provenance.Trusted,
                 )
             }
     }
