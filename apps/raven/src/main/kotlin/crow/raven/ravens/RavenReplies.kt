@@ -15,6 +15,7 @@ import crow.agent.ModelStreamEvent
 import crow.agent.OpenRouterProvider
 import crow.agent.PendingApproval
 import crow.agent.Provenance
+import crow.agent.TimerBudget
 import crow.agent.TimerStore
 import crow.agent.TimerTools
 import crow.agent.ToolCallContext
@@ -139,6 +140,9 @@ public class RavenReplies(
 
     /** Ravens whose context was cleared by [startFresh] since the person's last user message. */
     private val clearedAfterLastUser = HashSet<String>()
+
+    /** Run ID currently logging durable events per raven (for events without a runId field). */
+    private val activeLoggedRunId = HashMap<String, String>()
 
     private var attachedConversationId: String? = null
     private var onAttachedMessage: ((LiveMessage) -> Unit)? = null
@@ -382,6 +386,7 @@ public class RavenReplies(
         }
         bubbles.remove(ravenId)
         clearedAfterLastUser.remove(ravenId)
+        activeLoggedRunId.remove(ravenId)
         runningSignal(ravenId).value = false
         host.forget(ravenId, then)
     }
@@ -394,6 +399,7 @@ public class RavenReplies(
         unsubscribeEvents()
         detach()
         bubbles.clear()
+        activeLoggedRunId.clear()
         host.close()
     }
 
@@ -415,6 +421,7 @@ public class RavenReplies(
         val conversationId = Ravens.conversationId(ravenId)
         val bubble = obtainBubbleForRun(ravenId, conversationId, event.runId)
         bubble.runId = event.runId
+        bubble.firstInboxSeen = event.resumed
         bubble.message.runId.value = event.runId
         runningSignal(ravenId).value = true
 
@@ -496,16 +503,42 @@ public class RavenReplies(
     }
 
     private fun onLogged(ravenId: String, event: AgentEvent) {
-        val runId =
-            when (event) {
-                is AgentEvent.ToolCallRequested -> event.runId
-                is AgentEvent.ToolResult -> event.runId
-                else -> return
-            }
-        val bubble = bubbleForRun(ravenId, runId) ?: return
-        val reply = bubble.message
         when (event) {
+            is AgentEvent.RunStarted -> {
+                activeLoggedRunId[ravenId] = event.runId
+                return
+            }
+            is AgentEvent.RunFinished,
+            is AgentEvent.RunStopped,
+            is AgentEvent.RunFailed -> {
+                activeLoggedRunId.remove(ravenId)
+                return
+            }
+            is AgentEvent.UserMessage -> {
+                bubbleForRun(ravenId, activeLoggedRunId[ravenId])?.firstInboxSeen = true
+                return
+            }
+            is AgentEvent.SystemNote -> {
+                val bubble = bubbleForRun(ravenId, activeLoggedRunId[ravenId]) ?: return
+                if (!bubble.firstInboxSeen) {
+                    bubble.firstInboxSeen = true
+                    if (TimerBudget.parseTimerIdFromDedupKey(event.id) != null) {
+                        val label = parseTimerLabel(event.text)
+                        if (label != null) {
+                            bubble.message.timerLabel.value = label
+                            persistMessage(bubble.message, flush = false)
+                        }
+                    }
+                }
+                return
+            }
+            is AgentEvent.AssistantMessage -> {
+                bubbleForRun(ravenId, event.runId)?.firstInboxSeen = true
+                return
+            }
             is AgentEvent.ToolCallRequested -> {
+                val bubble = bubbleForRun(ravenId, event.runId) ?: return
+                val reply = bubble.message
                 if (event.toolName != IMAGE_TOOL) {
                     val existing = reply.steps.peek()
                     if (existing.none { it.callId == event.callId }) {
@@ -520,6 +553,8 @@ public class RavenReplies(
                 }
             }
             is AgentEvent.ToolResult -> {
+                val bubble = bubbleForRun(ravenId, event.runId) ?: return
+                val reply = bubble.message
                 val steps = reply.steps.peek()
                 val idx =
                     steps.indexOfLast {
@@ -531,7 +566,7 @@ public class RavenReplies(
                         steps.toMutableList().also { it[idx] = it[idx].copy(state = state) }
                 }
             }
-            else -> Unit
+            else -> return
         }
     }
 
@@ -842,6 +877,7 @@ public class RavenReplies(
         var thinkingStartedAtMs: Long? = null
         var newTurn: Boolean = false
         var pendingApprovalId: String? = null
+        var firstInboxSeen: Boolean = false
     }
 
     private fun runningSignal(ravenId: String): Signal<Boolean> =
@@ -1176,6 +1212,17 @@ public class RavenReplies(
 
         private fun Map<String, JsonValue>.text(key: String): String =
             (this[key] as? JsonValue.Str)?.value.orEmpty()
+
+        /** Extracts `<label>` from `AgentRunner`'s `"[Timer: <label>] ..."` system note text. */
+        internal fun parseTimerLabel(noteText: String): String? {
+            if (!noteText.startsWith(TIMER_NOTE_PREFIX)) return null
+            val rest = noteText.removePrefix(TIMER_NOTE_PREFIX)
+            val end = rest.indexOf(']')
+            if (end <= 0) return null
+            return rest.substring(0, end).trim().ifEmpty { null }
+        }
+
+        private const val TIMER_NOTE_PREFIX = "[Timer: "
 
         fun chatErrorKind(kind: ModelErrorKind?): ChatErrorKind =
             when (kind) {

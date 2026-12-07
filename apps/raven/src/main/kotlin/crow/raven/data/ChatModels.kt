@@ -201,6 +201,11 @@ public data class ChatMessage(
      * before it (`RAVEN-R5C.md` §3.2). The conversation draws a divider below it.
      */
     public val freshAfter: Boolean = false,
+    /**
+     * Label of the timer that woke this reply (`InboxEvent.TimerFired`), or `null` for normal
+     * replies. Shown as a `"Timer · <label>"` pill above the reply text (`RAVEN-R6.md` §4).
+     */
+    public val timerLabel: String? = null,
 )
 
 /** One thing a raven did while replying, shown above its answer. */

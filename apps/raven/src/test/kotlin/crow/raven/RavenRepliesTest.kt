@@ -990,4 +990,116 @@ class RavenRepliesTest {
             s.reply().steps.peek(),
         )
     }
+
+    @Test
+    fun messageCodecPreservesTimerLabelInField16AndDecodesOlderRowsWithoutIt() {
+        val older15Fields =
+            crow.store.StoreCodecs.packFields(
+                listOf(
+                    "m1",
+                    "raven:huginn",
+                    "Assistant",
+                    "Old reply",
+                    "",
+                    "Complete",
+                    "",
+                    "",
+                    "100",
+                    "",
+                    "",
+                    "",
+                    "",
+                    "",
+                    "1",
+                    "run_4",
+                )
+            )
+        val decodedOld = MessageCodec.decode(older15Fields)
+        assertEquals("Old reply", decodedOld.text)
+        assertEquals(true, decodedOld.freshAfter)
+        assertEquals("run_4", decodedOld.runId)
+        assertNull(decodedOld.timerLabel, "rows without field 16 must decode with null timerLabel")
+
+        val tagged =
+            ChatMessage(
+                id = "m2",
+                conversationId = "raven:huginn",
+                role = MessageRole.Assistant,
+                text = "Morning briefing ready.",
+                status = MessageStatus.Complete,
+                createdAtMs = 200L,
+                runId = "run_5",
+                timerLabel = "Morning brief",
+            )
+        val roundTrip = MessageCodec.decode(MessageCodec.encode(tagged))
+        assertEquals("run_5", roundTrip.runId)
+        assertEquals("Morning brief", roundTrip.timerLabel)
+        assertNull(MessageCodec.decode(MessageCodec.encode(tagged.copy(timerLabel = null))).timerLabel)
+    }
+
+    @Test
+    fun aTimerFiredWakeTagsTheReplyWithItsLabelAndSurvivesReopening() {
+        val s = setup(listOf(ModelResponse(text = "Time for tea.")))
+        val replies = checkNotNull(s.chat.ravenReplies)
+        replies.host.enqueue(
+            agentId = s.id,
+            event =
+                crow.agent.InboxEvent.TimerFired(
+                    timerId = "tmr_1",
+                    label = "Tea break",
+                    payload = "Remind Ada to stretch",
+                    createdAtMillis = 50_000L,
+                ),
+            wake = true,
+        )
+        s.awaitCondition {
+            s.chat.state.messages.peek().lastOrNull()?.let {
+                it.role == MessageRole.Assistant && it.status.peek() == MessageStatus.Complete
+            } == true
+        }
+        assertEquals("Time for tea.", s.reply().text.peek())
+        assertEquals("Tea break", s.reply().timerLabel.peek())
+
+        // Persisted in field 16 and survives reopening the conversation.
+        val stored = s.chat.repository.loadMessages(s.conversationId).last()
+        assertEquals("Tea break", stored.timerLabel)
+        s.chat.state.open(s.conversationId)
+        assertEquals("Tea break", s.reply().timerLabel.peek())
+        assertEquals("Time for tea.", s.reply().text.peek())
+    }
+
+    @Test
+    fun aMidRunTimerFiredDuringAUserRunDoesNotTagTheUserReplyAsTimerWoken() {
+        val gate = Gate()
+        val s =
+            setup(
+                handler = { _, idx ->
+                    if (idx == 0) {
+                        gate.hold()
+                    } else {
+                        ModelResponse(text = "Handled both.")
+                    }
+                },
+                io = kotlinx.coroutines.Dispatchers.IO,
+            )
+        s.chat.send("Check my notes")
+        s.awaitCondition { gate.entered.isCompleted }
+        checkNotNull(s.chat.ravenReplies).host.enqueue(
+            agentId = s.id,
+            event =
+                crow.agent.InboxEvent.TimerFired(
+                    timerId = "tmr_2",
+                    label = "Mid-run chime",
+                    payload = "Check inbox",
+                    createdAtMillis = 60_000L,
+                ),
+            wake = false,
+        )
+        gate.release.complete(Unit)
+        s.settle()
+        assertNull(
+            s.reply().timerLabel.peek(),
+            "only a run whose first inbox event is TimerFired should get the timer pill",
+        )
+    }
 }

@@ -28,6 +28,7 @@ import crow.signals.provideDelegate
 import crow.symbols.Symbols
 import crow.symbols.rounded.Error
 import crow.symbols.rounded.Refresh
+import crow.symbols.rounded.Schedule
 import crow.ui.Alignment
 import crow.ui.Arrangement
 import crow.ui.Column
@@ -107,6 +108,9 @@ internal fun MessageRow(
             onCopy = onCopy,
             onRetry = onRetry,
             traces = {
+                if (message.timerLabel.value != null) {
+                    TimerWakePill(label = message.timerLabel.value.orEmpty())
+                }
                 // Reasoning trace row: shimmering "Thinking" (no chevron before text), auto-opens
                 // while reasoning streams, then "Thought for Ns" and auto-closes unless toggled.
                 if (message.thinking.value.isNotEmpty() || thinkingLive) {
@@ -172,6 +176,34 @@ internal fun MessageRow(
                 )
             }
         }
+    }
+}
+
+/**
+ * Compact rounded tag shown above a reply woken by a timer (`RAVEN-R6.md` §4). Uses rounded
+ * corners (never pill/semicircle ends) per the shape rule.
+ */
+@Ui
+private fun TimerWakePill(label: String) {
+    val shape = RoundedCornerShape(LensRadius.sm)
+    Row(
+        Modifier.background(Lens.colors.secondaryBackground, shape)
+            .border(1.dp, Lens.colors.border, shape)
+            .padding(horizontal = 8.dp, vertical = 4.dp),
+        horizontalArrangement = Arrangement.spacedBy(5.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(
+            symbol = Symbols.Rounded.Schedule,
+            size = 13.dp,
+            tint = Lens.colors.mutedForeground,
+            contentDescription = null,
+        )
+        Text(
+            text = "Timer · $label",
+            style = Lens.typography.caption1.copy(fontWeight = FontWeight.Medium),
+            color = Lens.colors.mutedForeground,
+        )
     }
 }
 
