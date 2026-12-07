@@ -365,9 +365,10 @@ internal class WorkspaceShell(private val fs: ShellFs, private val job: Job?) {
             else -> error("unchecked command $name")
         }
 
-    /** Splits `-abc` flags (from [allowed]) off the front; [valued] flags take the next word. */
+    /** A command's parsed flags, flag values and the words after them. */
     private class Options(val flags: Set<Char>, val values: Map<Char, String>, val operands: List<String>)
 
+    /** Splits `-abc` flags (from [allowed]) off the front; [valued] flags take the next word. */
     private fun options(cmd: String, args: List<String>, allowed: String, valued: String = ""): Options {
         val flags = HashSet<Char>()
         val values = HashMap<Char, String>()
