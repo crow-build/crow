@@ -1482,6 +1482,7 @@ public final class crow/agent/TaintSources {
 	public static final field PREFIX_SCREEN Ljava/lang/String;
 	public static final field PREFIX_TIMER Ljava/lang/String;
 	public static final field PREFIX_WEB Ljava/lang/String;
+	public static final field UNLABELED Ljava/lang/String;
 	public final fun collect (Ljava/lang/Iterable;ILjava/util/Collection;)Ljava/util/List;
 	public static synthetic fun collect$default (Lcrow/agent/TaintSources;Ljava/lang/Iterable;ILjava/util/Collection;ILjava/lang/Object;)Ljava/util/List;
 	public final fun file (Ljava/lang/String;Ljava/util/Collection;)Ljava/lang/String;

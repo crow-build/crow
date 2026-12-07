@@ -1,5 +1,6 @@
 package crow.raven
 
+import crow.agent.TaintSources
 import crow.agent.AgentDirectory
 import crow.agent.AgentIdentity
 import crow.agent.AgentProfile
@@ -79,6 +80,18 @@ class RavenR7bTaintAttributionTest {
             RavenReplies.approvalFor(pending(taintSources = listOf("file:USER.md", "file:memory/INDEX.md")))
         assertFalse(bothPrompt.canStartFresh)
         assertTrue("USER.md" in bothPrompt.reason && "memory/INDEX.md" in bothPrompt.reason, bothPrompt.reason)
+    }
+
+    @Test
+    fun anUnlabeledSourceIsNamedAlongsideAPromptFile() {
+        // Reviewing USER.md alone would not stop it asking, so the reason must mention the rest.
+        val (reason, canStartFresh) =
+            RavenReplies.taintExplanation(listOf(TaintSources.FILE_USER, TaintSources.UNLABELED))
+        assertTrue("something from outside" in reason, reason)
+        assertFalse(canStartFresh)
+        val (alone, fresh) = RavenReplies.taintExplanation(listOf(TaintSources.UNLABELED))
+        assertEquals("It read something from outside in this conversation. Start fresh to stop it asking.", alone)
+        assertTrue(fresh)
     }
 
     @Test

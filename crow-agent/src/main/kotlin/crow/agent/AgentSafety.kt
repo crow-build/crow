@@ -63,6 +63,14 @@ public object TaintSources {
     /** Reserved R8 prefix for cross-raven messages (`"raven:<senderId>"`). */
     public const val PREFIX_RAVEN: String = "raven:"
 
+    /**
+     * Label for untrusted text that names no source (a tool result without
+     * [ToolExecutionResult.source], an unlabeled external event, or a message logged before R7b).
+     * Kept so an explanation never claims one source is the whole story when another, unnamed one
+     * also tainted the run.
+     */
+    public const val UNLABELED: String = "unlabeled"
+
     /** Canonical label for an untrusted shared `USER.md`. */
     public const val FILE_USER: String = "${PREFIX_FILE}USER.md"
 

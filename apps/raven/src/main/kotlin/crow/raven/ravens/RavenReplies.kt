@@ -1269,6 +1269,7 @@ public class RavenReplies(
                     "It read a web page (${source.removePrefix(TaintSources.PREFIX_WEB)}) in this conversation"
                 source.startsWith(TaintSources.PREFIX_RAVEN) ->
                     "It received a message from another raven (${source.removePrefix(TaintSources.PREFIX_RAVEN)}) in this conversation"
+                source == TaintSources.UNLABELED -> "It read something from outside in this conversation"
                 else -> "It read outside text ($source) in this conversation"
             }
 
@@ -1283,6 +1284,7 @@ public class RavenReplies(
                 source.startsWith(TaintSources.PREFIX_WEB) -> source.removePrefix(TaintSources.PREFIX_WEB)
                 source.startsWith(TaintSources.PREFIX_RAVEN) ->
                     "raven ${source.removePrefix(TaintSources.PREFIX_RAVEN)}"
+                source == TaintSources.UNLABELED -> "something from outside"
                 else -> source
             }
 

@@ -234,7 +234,9 @@ public object AgentReplay {
         fun add(message: ModelMessage, tainted: Boolean, sources: List<String> = emptyList()) {
             messages += message
             messageTainted += tainted
-            messageTaintSources += if (tainted) TaintSources.collect(sources) else emptyList()
+            messageTaintSources +=
+                if (tainted) TaintSources.collect(sources).ifEmpty { listOf(TaintSources.UNLABELED) }
+                else emptyList()
         }
 
         fun flushDeferredIfReady() {
@@ -978,7 +980,7 @@ public class AgentRunner(
                         if (requestTainted) {
                             val rawSources = ArrayList<String>()
                             if (runSystemPrompt.untrusted) {
-                                rawSources += runSystemPrompt.taintSources
+                                rawSources += runSystemPrompt.taintSources.ifEmpty { listOf(TaintSources.UNLABELED) }
                             }
                             for (i in windowStart until state.messageTaintSources.size) {
                                 if (state.messageTainted[i]) {
@@ -1572,9 +1574,7 @@ public class AgentRunner(
                 }
             if (result.provenance == Provenance.Untrusted) {
                 runTainted = true
-                if (safeSource != null) {
-                    runTaintSources += safeSource
-                }
+                runTaintSources += safeSource ?: TaintSources.UNLABELED
             }
             eventLog.append(
                 AgentEvent.ToolResult(
