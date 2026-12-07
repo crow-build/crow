@@ -127,13 +127,7 @@ public class RavenReplies(
                 },
         ),
     /** Durable per-raven capability scope store (`files/raven/scopes.json`, `RAVEN-R7.md` §2). */
-    public val scopeStore: ScopeStore =
-        FileScopeStore(
-            File(
-                process.dataDir?.let { File(it, "raven") } ?: ravens.directory.root,
-                "scopes.json",
-            )
-        ),
+    public val scopeStore: ScopeStore = FileScopeStore(RavenScopes.file(process, ravens)),
     /** Live device phone-pool provider (`RAVEN-R7.md` §2). */
     private val phonePool: () -> PhonePoolState = { PhonePoolState.Default },
 ) : AutoCloseable {

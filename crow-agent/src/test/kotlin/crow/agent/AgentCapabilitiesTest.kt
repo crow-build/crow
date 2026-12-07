@@ -108,6 +108,10 @@ class AgentCapabilitiesTest {
         val corrupt = File(dir, "corrupt.json").apply { writeText("{not valid json") }
         val corruptStore = FileScopeStore(corrupt)
         assertEquals(CapabilityGrantState.Ask, corruptStore.grantState("huginn", Capability.WorkspaceWrite))
+        // The unreadable bytes survive the next write for diagnosis.
+        corruptStore.setGrantState("huginn", Capability.Timers, CapabilityGrantState.Denied)
+        assertEquals("{not valid json", File(dir, "corrupt.json.corrupt").readText())
+        assertEquals(CapabilityGrantState.Denied, FileScopeStore(corrupt).grantState("huginn", Capability.Timers))
 
         val forward =
             File(dir, "forward.json").apply {
@@ -118,6 +122,24 @@ class AgentCapabilitiesTest {
         val forwardStore = FileScopeStore(forward)
         assertEquals(CapabilityGrantState.Allowed, forwardStore.grantState("huginn", Capability.WorkspaceRead))
         assertEquals(CapabilityGrantState.Ask, forwardStore.grantState("huginn", Capability.Timers))
+    }
+
+    @Test
+    fun seedingNeverOverwritesScopesAlreadySet() {
+        val dir = tempDir("crow-scope-seed")
+        val stores = listOf(InMemoryScopeStore(), FileScopeStore(File(dir, "scopes.json")))
+        val strict = mapOf(Capability.WorkspaceWrite to CapabilityGrantState.Ask)
+        val simple = mapOf(Capability.WorkspaceWrite to CapabilityGrantState.Allowed)
+        for (store in stores) {
+            store.setAgentScopes("shopping", strict)
+            assertFalse(store.setAgentScopesIfAbsent("shopping", simple))
+            assertEquals(strict, store.agentScopes("shopping"))
+
+            assertTrue(store.setAgentScopesIfAbsent("notes", simple))
+            assertFalse(store.setAgentScopesIfAbsent("notes", strict))
+            assertEquals(simple, store.agentScopes("notes"))
+        }
+        assertEquals(strict, FileScopeStore(File(dir, "scopes.json")).agentScopes("shopping"))
     }
 
     // --- Built-in tool capability declarations & callCapabilities -----------------------------
@@ -882,6 +904,8 @@ class AgentCapabilitiesTest {
             val risk = allRisks[rng.nextInt(allRisks.size)]
             val alwaysAskOverride = rng.nextBoolean()
             val isAlwaysAsk = risk == ToolRisk.Destructive || alwaysAskOverride
+            // Always-ask comes either from the tool itself or from the agent's scope.
+            val alwaysAskViaScope = isAlwaysAsk && rng.nextBoolean()
             val initialTainted = rng.nextBoolean()
             val killBetweenCalls = rng.nextBoolean()
             val revokeBeforeSecondCall = rng.nextBoolean()
@@ -903,7 +927,7 @@ class AgentCapabilitiesTest {
                     override val description = "Randomized probe tool"
                     override val parameters = emptySchema
                     override val risk: ToolRisk = risk
-                    override val requiresApproval: Boolean = isAlwaysAsk
+                    override val requiresApproval: Boolean = isAlwaysAsk && !alwaysAskViaScope
                     override val requiredCapabilities: Set<Capability> = setOf(cap)
 
                     override suspend fun execute(args: Unit, context: ToolCallContext): ToolExecutionResult {
@@ -953,6 +977,7 @@ class AgentCapabilitiesTest {
                     eventLog = log,
                     inbox = inbox,
                     clock = clock,
+                    scope = AgentScope(alwaysAskTools = if (alwaysAskViaScope) setOf("act") else emptySet()),
                     scopeStore = scopes,
                     phonePool = {
                         if (inPool) PhonePoolState(PhonePoolState.NO_OS_GATE + cap)
@@ -1026,30 +1051,30 @@ class AgentCapabilitiesTest {
                             }
 
                         val escalationForbidden = initialTainted || isAlwaysAsk
+                        // This step may also run c2, whose execution can revoke the scope to Denied.
+                        val scopeAfter = scopes.grantState("agent", cap)
+                        val c1Started =
+                            log.readFrom(0L).any {
+                                (it.event as? AgentEvent.ToolCallStarted)?.callId == "c1"
+                            }
                         if (escalationForbidden && approve && chosenDuration != GrantDuration.Once) {
                             // Harness MUST refuse ForThisTask and Always on tainted or always-ask!
-                            assertEquals(
-                                scopeBefore,
-                                scopes.grantState("agent", cap),
-                                "seed=$seed: tainted/alwaysAsk escalated ScopeStore!",
+                            assertTrue(
+                                scopeAfter == scopeBefore || scopeAfter == CapabilityGrantState.Denied,
+                                "seed=$seed: tainted/alwaysAsk escalated ScopeStore to $scopeAfter!",
                             )
                             assertEquals(
                                 grantsBefore,
                                 log.readFrom(0L).count { it.event is AgentEvent.CapabilityGranted },
                                 "seed=$seed: tainted/alwaysAsk logged CapabilityGranted!",
                             )
-                            assertEquals(
-                                0,
-                                runs.get(),
-                                "seed=$seed: tainted/alwaysAsk executed on refused $chosenDuration!",
-                            )
+                            assertFalse(c1Started, "seed=$seed: tainted/alwaysAsk executed on refused $chosenDuration!")
                         }
                         if (chosenDuration == GrantDuration.ForThisTask) {
                             // ForThisTask must NEVER persist to ScopeStore.
-                            assertEquals(
-                                scopeBefore,
-                                scopes.grantState("agent", cap),
-                                "seed=$seed: ForThisTask leaked into ScopeStore!",
+                            assertTrue(
+                                scopeAfter == scopeBefore || scopeAfter == CapabilityGrantState.Denied,
+                                "seed=$seed: ForThisTask leaked into ScopeStore as $scopeAfter!",
                             )
                         }
                         if (!inPool) {

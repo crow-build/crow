@@ -4,6 +4,8 @@ import crow.agent.AgentProfile
 import crow.agent.Capability
 import crow.agent.CapabilityGrantState
 import crow.agent.ScopeStore
+import crow.runtime.ProcessHost
+import java.io.File
 
 /**
  * Simple-mode default capability templates and lazy migration helper for Raven (`RAVEN-R7.md` §2).
@@ -40,14 +42,16 @@ internal object RavenScopes {
         if (profile.primary) PRIMARY_SIMPLE else SPECIALIST_SIMPLE
 
     /**
-     * Seeds [scopeStore] with [defaultFor] for [profile] if [profile] has no persisted scopes yet.
-     * Existing configured scopes are preserved untouched.
+     * Seeds [scopeStore] with [defaultFor] for [profile] if [profile] has no persisted scopes yet,
+     * atomically, so scopes the person sets at the same time are never overwritten.
      */
     fun ensureDefaults(scopeStore: ScopeStore, profile: AgentProfile) {
-        if (scopeStore.agentScopes(profile.id).isEmpty()) {
-            scopeStore.setAgentScopes(profile.id, defaultFor(profile))
-        }
+        scopeStore.setAgentScopesIfAbsent(profile.id, defaultFor(profile))
     }
+
+    /** `files/raven/scopes.json`, or next to the ravens folder when the process has no data dir. */
+    fun file(process: ProcessHost, ravens: Ravens): File =
+        File(process.dataDir?.let { File(it, "raven") } ?: ravens.directory.root, "scopes.json")
 }
 
 /**
@@ -84,8 +88,16 @@ internal class EnsuringScopeStore(
     }
 
     override fun setAgentScopes(agentId: String, scopes: Map<Capability, CapabilityGrantState>) {
-        seeded = true
+        if (agentId == profile.id) seeded = true
         delegate.setAgentScopes(agentId, scopes)
+    }
+
+    override fun setAgentScopesIfAbsent(
+        agentId: String,
+        scopes: Map<Capability, CapabilityGrantState>,
+    ): Boolean {
+        if (agentId == profile.id) seeded = true
+        return delegate.setAgentScopesIfAbsent(agentId, scopes)
     }
 
     override fun deleteAgent(agentId: String) {

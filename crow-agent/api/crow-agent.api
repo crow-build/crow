@@ -811,6 +811,7 @@ public final class crow/agent/FileScopeStore : crow/agent/ScopeStore {
 	public final fun getFile ()Ljava/io/File;
 	public fun grantState (Ljava/lang/String;Lcrow/agent/Capability;)Lcrow/agent/CapabilityGrantState;
 	public fun setAgentScopes (Ljava/lang/String;Ljava/util/Map;)V
+	public fun setAgentScopesIfAbsent (Ljava/lang/String;Ljava/util/Map;)Z
 	public fun setGrantState (Ljava/lang/String;Lcrow/agent/Capability;Lcrow/agent/CapabilityGrantState;)V
 }
 
@@ -917,6 +918,7 @@ public final class crow/agent/InMemoryScopeStore : crow/agent/ScopeStore {
 	public fun deleteAgent (Ljava/lang/String;)V
 	public fun grantState (Ljava/lang/String;Lcrow/agent/Capability;)Lcrow/agent/CapabilityGrantState;
 	public fun setAgentScopes (Ljava/lang/String;Ljava/util/Map;)V
+	public fun setAgentScopesIfAbsent (Ljava/lang/String;Ljava/util/Map;)Z
 	public fun setGrantState (Ljava/lang/String;Lcrow/agent/Capability;Lcrow/agent/CapabilityGrantState;)V
 }
 
@@ -1429,6 +1431,7 @@ public abstract interface class crow/agent/ScopeStore {
 	public abstract fun deleteAgent (Ljava/lang/String;)V
 	public abstract fun grantState (Ljava/lang/String;Lcrow/agent/Capability;)Lcrow/agent/CapabilityGrantState;
 	public abstract fun setAgentScopes (Ljava/lang/String;Ljava/util/Map;)V
+	public abstract fun setAgentScopesIfAbsent (Ljava/lang/String;Ljava/util/Map;)Z
 	public abstract fun setGrantState (Ljava/lang/String;Lcrow/agent/Capability;Lcrow/agent/CapabilityGrantState;)V
 }
 

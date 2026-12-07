@@ -179,6 +179,13 @@ public interface ScopeStore {
     /** Replaces the entire stored capability map for [agentId] with [scopes]. */
     public fun setAgentScopes(agentId: String, scopes: Map<Capability, CapabilityGrantState>)
 
+    /**
+     * Stores [scopes] for [agentId] only if it has no stored scopes yet, atomically, and returns
+     * `true` if it did. Seeding defaults goes through this so it can never overwrite scopes the
+     * person set at the same moment (for example a Strict raven created while defaults are seeded).
+     */
+    public fun setAgentScopesIfAbsent(agentId: String, scopes: Map<Capability, CapabilityGrantState>): Boolean
+
     /** Removes every stored scope for [agentId] (for example when an agent is deleted). */
     public fun deleteAgent(agentId: String)
 }
@@ -214,6 +221,21 @@ public class InMemoryScopeStore(
         synchronized(lock) { agents[agentId] = LinkedHashMap(scopes) }
     }
 
+    override fun setAgentScopesIfAbsent(
+        agentId: String,
+        scopes: Map<Capability, CapabilityGrantState>,
+    ): Boolean {
+        require(agentId.isNotBlank()) { "Agent id must not be blank" }
+        return synchronized(lock) {
+            if (agents[agentId].isNullOrEmpty()) {
+                agents[agentId] = LinkedHashMap(scopes)
+                true
+            } else {
+                false
+            }
+        }
+    }
+
     override fun deleteAgent(agentId: String) {
         synchronized(lock) { agents.remove(agentId) }
     }
@@ -223,9 +245,10 @@ public class InMemoryScopeStore(
  * Atomic JSON-backed [ScopeStore] persisted to [file] (`RAVEN-R7.md` §2).
  *
  * Loads lazily on first access (so constructing it on the UI thread performs zero disk I/O) and
- * commits every mutation via synced temporary file + atomic move ([writeAtomically]). Corrupt or
- * missing files fail closed (every capability defaults to [CapabilityGrantState.Ask]); unknown
- * capability names from newer versions are ignored without failing load.
+ * commits every mutation via synced temporary file + atomic move ([writeAtomically]). A missing
+ * file means no scopes (every capability defaults to [CapabilityGrantState.Ask]); an unparseable
+ * one is copied to `<file>.corrupt` and treated the same; unknown capability names from newer
+ * versions are ignored without failing load. A failed read throws and is retried on next access.
  *
  * Thread-safe for concurrent UI mutations and background [AgentRunner] reads.
  */
@@ -248,7 +271,7 @@ public class FileScopeStore(
         synchronized(lock) {
             ensureLoadedLocked()
             val map = agents.getOrPut(agentId) { LinkedHashMap() }
-            if (capability !in map || map[capability] != state) {
+            if (map[capability] != state) {
                 map[capability] = state
                 persistLocked()
             }
@@ -273,6 +296,20 @@ public class FileScopeStore(
         }
     }
 
+    override fun setAgentScopesIfAbsent(
+        agentId: String,
+        scopes: Map<Capability, CapabilityGrantState>,
+    ): Boolean {
+        require(agentId.isNotBlank()) { "Agent id must not be blank" }
+        return synchronized(lock) {
+            ensureLoadedLocked()
+            if (!agents[agentId].isNullOrEmpty()) return@synchronized false
+            agents[agentId] = LinkedHashMap(scopes)
+            persistLocked()
+            true
+        }
+    }
+
     override fun deleteAgent(agentId: String) {
         synchronized(lock) {
             ensureLoadedLocked()
@@ -284,11 +321,19 @@ public class FileScopeStore(
 
     private fun ensureLoadedLocked() {
         if (loaded) return
-        loaded = true
+        // An IOException propagates and leaves `loaded` false: starting empty after a failed read
+        // would make the next write drop every other agent's scopes.
         val text = file.readTextOrEmpty()
+        loaded = true
         if (text.isBlank()) return
-        val root = (JsonParser.parse(text) as? ParseResult.Success)?.value as? JsonValue.Obj ?: return
-        val agentsObj = root.fields["agents"] as? JsonValue.Obj ?: return
+        val root = (JsonParser.parse(text) as? ParseResult.Success)?.value as? JsonValue.Obj
+        val agentsObj = root?.fields?.get("agents") as? JsonValue.Obj
+        if (agentsObj == null) {
+            // Unreadable: start from no scopes (every capability asks), and keep the bytes for
+            // diagnosis because the next write replaces the file.
+            file.copyTo(File(file.path + ".corrupt"), overwrite = true)
+            return
+        }
         for ((agentId, rawScopes) in agentsObj.fields) {
             if (agentId.isBlank()) continue
             val scopeObj = rawScopes as? JsonValue.Obj ?: continue

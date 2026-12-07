@@ -9,6 +9,7 @@ import crow.agent.AgentReplayState
 import crow.agent.AgentRunResult
 import crow.agent.AgentRunStatus
 import crow.agent.AgentRunner
+import crow.agent.FileAgentEventLog
 import crow.agent.InboxEntry
 import crow.agent.InboxEvent
 import crow.agent.ModelStreamEvent
@@ -45,6 +46,7 @@ import crow.system.foreground
 import crow.system.lastExit
 import crow.system.power
 import crow.system.work
+import java.io.File
 import java.util.concurrent.atomic.AtomicLong
 import kotlin.coroutines.ContinuationInterceptor
 import kotlin.coroutines.CoroutineContext
@@ -497,11 +499,11 @@ public class AgentHost(
             for (id in targetIds) {
                 currentCoroutineContext().ensureActive()
                 val homeRoot = directory.home(id).root
-                val walFile = java.io.File(homeRoot, "events.wal")
+                val walFile = File(homeRoot, "events.wal")
                 if (!walFile.isFile) continue
                 val entries =
                     if (closed) {
-                        crow.agent.FileAgentEventLog(walFile, fsync = false).use { it.readFrom(0L) }
+                        FileAgentEventLog(walFile, fsync = false).use { it.readFrom(0L) }
                     } else {
                         getOrCreateSlotIfOpen(id)?.readEventsIfPresent().orEmpty()
                     }
