@@ -101,6 +101,21 @@ internal class AgentSlot(
             }
         }
 
+    /**
+     * Appends [event] to `events.wal` under [filesLock] when this slot is still open, so out-of-band
+     * external-provider receipts (such as image generation inside an active tool call) never race
+     * with [close] or deadlock on [tail]. Call only on `io`.
+     */
+    fun appendEventIfOpen(event: AgentEvent): Boolean =
+        synchronized(filesLock) {
+            if (closed) return false
+            val log =
+                events
+                    ?: FileAgentEventLog(File(root, "events.wal"), fsync = fsync).also { events = it }
+            log.append(event)
+            true
+        }
+
     /** Lazily opens `events.wal`; call only on the `io` context inside a queued turn. */
     fun events(): FileAgentEventLog =
         synchronized(filesLock) {

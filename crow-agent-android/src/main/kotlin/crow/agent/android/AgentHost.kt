@@ -15,6 +15,7 @@ import crow.agent.InboxEvent
 import crow.agent.ModelStreamEvent
 import crow.agent.PendingApproval
 import crow.agent.PhonePoolState
+import crow.agent.PrivacyReceipt
 import crow.agent.ScopeStore
 import crow.agent.SystemAgentClock
 import crow.runtime.ProcessHost
@@ -519,6 +520,49 @@ public class AgentHost(
                     .thenBy { it.agentId }
             )
             if (collected.size > limit) collected.subList(0, limit).toList() else collected
+        }
+    }
+
+    /**
+     * Reads every durable [PrivacyReceipt] recorded for [runId] of [agentId] off the main thread
+     * (`io`), in chronological order (`RAVEN-R7.md` §7).
+     *
+     * Returns an empty list if [agentId] is invalid, [runId] is blank, or no receipts exist yet.
+     */
+    public suspend fun readReceipts(
+        agentId: String,
+        runId: String,
+    ): List<PrivacyReceipt> {
+        if (!AgentDirectory.isValidId(agentId) || runId.isBlank()) return emptyList()
+        return withContext(io) {
+            val homeRoot = directory.home(agentId).root
+            val walFile = File(homeRoot, "events.wal")
+            if (!walFile.isFile) return@withContext emptyList()
+            val entries =
+                if (closed) {
+                    FileAgentEventLog(walFile, fsync = false).use { it.readFrom(0L) }
+                } else {
+                    getOrCreateSlotIfOpen(agentId)?.readEventsIfPresent().orEmpty()
+                }
+            entries.mapNotNull { entry ->
+                val ev = entry.event as? AgentEvent.PrivacyReceiptRecorded ?: return@mapNotNull null
+                ev.receipt.takeIf { it.runId == runId }
+            }
+        }
+    }
+
+    /**
+     * Persists an external-provider [PrivacyReceipt] (for example an image generation request sent
+     * to fal.ai during an active tool call) into [agentId]'s `events.wal` on [io] (`RAVEN-R7.md`
+     * §7). Safe to call from inside a running tool without deadlocking the agent's serial queue.
+     */
+    public suspend fun recordReceipt(agentId: String, receipt: PrivacyReceipt) {
+        if (closed || !AgentDirectory.isValidId(agentId)) return
+        val slot = getOrCreateSlotIfOpen(agentId) ?: return
+        val event = AgentEvent.PrivacyReceiptRecorded(receipt, receipt.timestampMillis)
+        val appended = withContext(io) { slot.appendEventIfOpen(event) }
+        if (appended) {
+            updates.trySend(HostUpdate.Logged(agentId, event))
         }
     }
 

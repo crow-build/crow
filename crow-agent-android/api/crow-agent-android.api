@@ -59,6 +59,8 @@ public final class crow/agent/android/AgentHost : java/lang/AutoCloseable {
 	public final fun onRunEvent (Lkotlin/jvm/functions/Function2;)Lkotlin/jvm/functions/Function0;
 	public final fun readActivity (Ljava/lang/String;ILkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public static synthetic fun readActivity$default (Lcrow/agent/android/AgentHost;Ljava/lang/String;ILkotlin/coroutines/Continuation;ILjava/lang/Object;)Ljava/lang/Object;
+	public final fun readReceipts (Ljava/lang/String;Ljava/lang/String;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public final fun recordReceipt (Ljava/lang/String;Lcrow/agent/PrivacyReceipt;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public final fun recoverOpenRuns ()V
 	public final fun startFresh (Ljava/lang/String;)V
 	public final fun stop (Ljava/lang/String;)V
