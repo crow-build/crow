@@ -61,8 +61,10 @@ public abstract interface class crow/agent/AgentEvent {
 }
 
 public final class crow/agent/AgentEvent$ApprovalRequested : crow/agent/AgentEvent {
-	public fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;ZJ)V
+	public fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;ZJLcrow/agent/ApprovalKind;Ljava/util/Set;)V
+	public synthetic fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;ZJLcrow/agent/ApprovalKind;Ljava/util/Set;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public final fun component1 ()Ljava/lang/String;
+	public final fun component10 ()Ljava/util/Set;
 	public final fun component2 ()Ljava/lang/String;
 	public final fun component3 ()Ljava/lang/String;
 	public final fun component4 ()Ljava/lang/String;
@@ -70,12 +72,15 @@ public final class crow/agent/AgentEvent$ApprovalRequested : crow/agent/AgentEve
 	public final fun component6 ()Ljava/lang/String;
 	public final fun component7 ()Z
 	public final fun component8 ()J
-	public final fun copy (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;ZJ)Lcrow/agent/AgentEvent$ApprovalRequested;
-	public static synthetic fun copy$default (Lcrow/agent/AgentEvent$ApprovalRequested;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;ZJILjava/lang/Object;)Lcrow/agent/AgentEvent$ApprovalRequested;
+	public final fun component9 ()Lcrow/agent/ApprovalKind;
+	public final fun copy (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;ZJLcrow/agent/ApprovalKind;Ljava/util/Set;)Lcrow/agent/AgentEvent$ApprovalRequested;
+	public static synthetic fun copy$default (Lcrow/agent/AgentEvent$ApprovalRequested;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;ZJLcrow/agent/ApprovalKind;Ljava/util/Set;ILjava/lang/Object;)Lcrow/agent/AgentEvent$ApprovalRequested;
 	public fun equals (Ljava/lang/Object;)Z
 	public final fun getApprovalId ()Ljava/lang/String;
 	public final fun getArgumentsJson ()Ljava/lang/String;
 	public final fun getCallId ()Ljava/lang/String;
+	public final fun getKind ()Lcrow/agent/ApprovalKind;
+	public final fun getMissingCapabilities ()Ljava/util/Set;
 	public final fun getReason ()Ljava/lang/String;
 	public final fun getRunId ()Ljava/lang/String;
 	public final fun getTainted ()Z
@@ -125,6 +130,23 @@ public final class crow/agent/AgentEvent$AssistantMessage : crow/agent/AgentEven
 	public final fun getText ()Ljava/lang/String;
 	public fun getTimestampMillis ()J
 	public final fun getToolCalls ()Ljava/util/List;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class crow/agent/AgentEvent$CapabilityGranted : crow/agent/AgentEvent {
+	public fun <init> (Ljava/lang/String;Lcrow/agent/Capability;Lcrow/agent/GrantDuration;J)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun component2 ()Lcrow/agent/Capability;
+	public final fun component3 ()Lcrow/agent/GrantDuration;
+	public final fun component4 ()J
+	public final fun copy (Ljava/lang/String;Lcrow/agent/Capability;Lcrow/agent/GrantDuration;J)Lcrow/agent/AgentEvent$CapabilityGranted;
+	public static synthetic fun copy$default (Lcrow/agent/AgentEvent$CapabilityGranted;Ljava/lang/String;Lcrow/agent/Capability;Lcrow/agent/GrantDuration;JILjava/lang/Object;)Lcrow/agent/AgentEvent$CapabilityGranted;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getCapability ()Lcrow/agent/Capability;
+	public final fun getDuration ()Lcrow/agent/GrantDuration;
+	public final fun getRunId ()Ljava/lang/String;
+	public fun getTimestampMillis ()J
 	public fun hashCode ()I
 	public fun toString ()Ljava/lang/String;
 }
@@ -477,8 +499,8 @@ public final class crow/agent/AgentReplay {
 }
 
 public final class crow/agent/AgentReplayState {
-	public fun <init> (Ljava/util/List;Ljava/lang/String;Lcrow/agent/AgentRunStatus;ZLcrow/agent/PendingApproval;Ljava/util/List;Ljava/util/Map;Ljava/util/List;Ljava/lang/String;Ljava/lang/String;Ljava/util/Set;Ljava/util/Set;IJLcrow/agent/ModelErrorKind;Ljava/util/List;ILjava/util/Set;I)V
-	public synthetic fun <init> (Ljava/util/List;Ljava/lang/String;Lcrow/agent/AgentRunStatus;ZLcrow/agent/PendingApproval;Ljava/util/List;Ljava/util/Map;Ljava/util/List;Ljava/lang/String;Ljava/lang/String;Ljava/util/Set;Ljava/util/Set;IJLcrow/agent/ModelErrorKind;Ljava/util/List;ILjava/util/Set;IILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public fun <init> (Ljava/util/List;Ljava/lang/String;Lcrow/agent/AgentRunStatus;ZLcrow/agent/PendingApproval;Ljava/util/List;Ljava/util/Map;Ljava/util/List;Ljava/lang/String;Ljava/lang/String;Ljava/util/Set;Ljava/util/Set;IJLcrow/agent/ModelErrorKind;Ljava/util/List;ILjava/util/Set;ILjava/util/Set;)V
+	public synthetic fun <init> (Ljava/util/List;Ljava/lang/String;Lcrow/agent/AgentRunStatus;ZLcrow/agent/PendingApproval;Ljava/util/List;Ljava/util/Map;Ljava/util/List;Ljava/lang/String;Ljava/lang/String;Ljava/util/Set;Ljava/util/Set;IJLcrow/agent/ModelErrorKind;Ljava/util/List;ILjava/util/Set;ILjava/util/Set;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public final fun component1 ()Ljava/util/List;
 	public final fun component10 ()Ljava/lang/String;
 	public final fun component11 ()Ljava/util/Set;
@@ -491,6 +513,7 @@ public final class crow/agent/AgentReplayState {
 	public final fun component18 ()Ljava/util/Set;
 	public final fun component19 ()I
 	public final fun component2 ()Ljava/lang/String;
+	public final fun component20 ()Ljava/util/Set;
 	public final fun component3 ()Lcrow/agent/AgentRunStatus;
 	public final fun component4 ()Z
 	public final fun component5 ()Lcrow/agent/PendingApproval;
@@ -498,8 +521,8 @@ public final class crow/agent/AgentReplayState {
 	public final fun component7 ()Ljava/util/Map;
 	public final fun component8 ()Ljava/util/List;
 	public final fun component9 ()Ljava/lang/String;
-	public final fun copy (Ljava/util/List;Ljava/lang/String;Lcrow/agent/AgentRunStatus;ZLcrow/agent/PendingApproval;Ljava/util/List;Ljava/util/Map;Ljava/util/List;Ljava/lang/String;Ljava/lang/String;Ljava/util/Set;Ljava/util/Set;IJLcrow/agent/ModelErrorKind;Ljava/util/List;ILjava/util/Set;I)Lcrow/agent/AgentReplayState;
-	public static synthetic fun copy$default (Lcrow/agent/AgentReplayState;Ljava/util/List;Ljava/lang/String;Lcrow/agent/AgentRunStatus;ZLcrow/agent/PendingApproval;Ljava/util/List;Ljava/util/Map;Ljava/util/List;Ljava/lang/String;Ljava/lang/String;Ljava/util/Set;Ljava/util/Set;IJLcrow/agent/ModelErrorKind;Ljava/util/List;ILjava/util/Set;IILjava/lang/Object;)Lcrow/agent/AgentReplayState;
+	public final fun copy (Ljava/util/List;Ljava/lang/String;Lcrow/agent/AgentRunStatus;ZLcrow/agent/PendingApproval;Ljava/util/List;Ljava/util/Map;Ljava/util/List;Ljava/lang/String;Ljava/lang/String;Ljava/util/Set;Ljava/util/Set;IJLcrow/agent/ModelErrorKind;Ljava/util/List;ILjava/util/Set;ILjava/util/Set;)Lcrow/agent/AgentReplayState;
+	public static synthetic fun copy$default (Lcrow/agent/AgentReplayState;Ljava/util/List;Ljava/lang/String;Lcrow/agent/AgentRunStatus;ZLcrow/agent/PendingApproval;Ljava/util/List;Ljava/util/Map;Ljava/util/List;Ljava/lang/String;Ljava/lang/String;Ljava/util/Set;Ljava/util/Set;IJLcrow/agent/ModelErrorKind;Ljava/util/List;ILjava/util/Set;ILjava/util/Set;ILjava/lang/Object;)Lcrow/agent/AgentReplayState;
 	public fun equals (Ljava/lang/Object;)Z
 	public final fun getAbsorbedEventIds ()Ljava/util/Set;
 	public final fun getActiveRunId ()Ljava/lang/String;
@@ -520,6 +543,7 @@ public final class crow/agent/AgentReplayState {
 	public final fun getStartedToolCallIds ()Ljava/util/Set;
 	public final fun getStatus ()Lcrow/agent/AgentRunStatus;
 	public final fun getTainted ()Z
+	public final fun getTaskGrantedCapabilities ()Ljava/util/Set;
 	public fun hashCode ()I
 	public fun toString ()Ljava/lang/String;
 	public final fun turnCallKey (Ljava/lang/String;)Ljava/lang/String;
@@ -570,8 +594,8 @@ public final class crow/agent/AgentRunner {
 	public static final field DEFAULT_CONTEXT_CHARS I
 	public static final field DEFAULT_CONTEXT_EXCHANGES I
 	public static final field DEFAULT_MAX_RESUMES I
-	public fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Lcrow/agent/ModelProvider;Lcrow/agent/AgentToolRegistry;Lcrow/agent/AgentEventLog;Lcrow/agent/AgentInbox;Lcrow/agent/SecretVault;Lcrow/agent/AgentScope;Lcrow/agent/AgentClock;Ljava/lang/String;Ljava/lang/Long;ILkotlin/jvm/functions/Function0;III)V
-	public synthetic fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Lcrow/agent/ModelProvider;Lcrow/agent/AgentToolRegistry;Lcrow/agent/AgentEventLog;Lcrow/agent/AgentInbox;Lcrow/agent/SecretVault;Lcrow/agent/AgentScope;Lcrow/agent/AgentClock;Ljava/lang/String;Ljava/lang/Long;ILkotlin/jvm/functions/Function0;IIIILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Lcrow/agent/ModelProvider;Lcrow/agent/AgentToolRegistry;Lcrow/agent/AgentEventLog;Lcrow/agent/AgentInbox;Lcrow/agent/SecretVault;Lcrow/agent/AgentScope;Lcrow/agent/AgentClock;Ljava/lang/String;Ljava/lang/Long;ILkotlin/jvm/functions/Function0;IIILcrow/agent/ScopeStore;Lkotlin/jvm/functions/Function0;)V
+	public synthetic fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Lcrow/agent/ModelProvider;Lcrow/agent/AgentToolRegistry;Lcrow/agent/AgentEventLog;Lcrow/agent/AgentInbox;Lcrow/agent/SecretVault;Lcrow/agent/AgentScope;Lcrow/agent/AgentClock;Ljava/lang/String;Ljava/lang/Long;ILkotlin/jvm/functions/Function0;IIILcrow/agent/ScopeStore;Lkotlin/jvm/functions/Function0;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public final fun getAgentId ()Ljava/lang/String;
 	public final fun getEventLog ()Lcrow/agent/AgentEventLog;
 	public final fun getInbox ()Lcrow/agent/AgentInbox;
@@ -588,8 +612,8 @@ public final class crow/agent/AgentRunner {
 	public static synthetic fun sendUserMessage$default (Lcrow/agent/AgentRunner;Ljava/lang/String;Ljava/lang/String;Lcrow/agent/Provenance;ILjava/lang/Object;)J
 	public final fun startFresh (Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public final fun stop ()V
-	public final fun submitApproval (Ljava/lang/String;ZLjava/lang/String;)J
-	public static synthetic fun submitApproval$default (Lcrow/agent/AgentRunner;Ljava/lang/String;ZLjava/lang/String;ILjava/lang/Object;)J
+	public final fun submitApproval (Ljava/lang/String;ZLjava/lang/String;Lcrow/agent/GrantDuration;)J
+	public static synthetic fun submitApproval$default (Lcrow/agent/AgentRunner;Ljava/lang/String;ZLjava/lang/String;Lcrow/agent/GrantDuration;ILjava/lang/Object;)J
 }
 
 public final class crow/agent/AgentRunner$Companion {
@@ -650,20 +674,24 @@ public final class crow/agent/AgentTimer {
 }
 
 public abstract interface class crow/agent/AgentTool {
+	public fun callCapabilities (Ljava/lang/Object;)Ljava/util/Set;
 	public abstract fun execute (Ljava/lang/Object;Lcrow/agent/ToolCallContext;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public fun getApprovalReason ()Ljava/lang/String;
 	public abstract fun getDescription ()Ljava/lang/String;
 	public abstract fun getName ()Ljava/lang/String;
 	public abstract fun getParameters ()Lcrow/schema/Schema;
 	public fun getReplayPolicy ()Lcrow/agent/ToolReplayPolicy;
+	public fun getRequiredCapabilities ()Ljava/util/Set;
 	public fun getRequiresApproval ()Z
 	public fun getRisk ()Lcrow/agent/ToolRisk;
 	public fun recoverAfterInterrupt (Ljava/lang/Object;Lcrow/agent/ToolCallContext;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 }
 
 public final class crow/agent/AgentTool$DefaultImpls {
+	public static fun callCapabilities (Lcrow/agent/AgentTool;Ljava/lang/Object;)Ljava/util/Set;
 	public static fun getApprovalReason (Lcrow/agent/AgentTool;)Ljava/lang/String;
 	public static fun getReplayPolicy (Lcrow/agent/AgentTool;)Lcrow/agent/ToolReplayPolicy;
+	public static fun getRequiredCapabilities (Lcrow/agent/AgentTool;)Ljava/util/Set;
 	public static fun getRequiresApproval (Lcrow/agent/AgentTool;)Z
 	public static fun getRisk (Lcrow/agent/AgentTool;)Lcrow/agent/ToolRisk;
 	public static fun recoverAfterInterrupt (Lcrow/agent/AgentTool;Ljava/lang/Object;Lcrow/agent/ToolCallContext;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
@@ -675,12 +703,53 @@ public final class crow/agent/AgentToolRegistry {
 	public synthetic fun <init> (Ljava/util/Collection;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public final fun all ()Ljava/util/List;
 	public final fun definitions (Lcrow/agent/AgentScope;)Ljava/util/List;
+	public final fun definitions (Lcrow/agent/AgentScope;Lcrow/agent/ScopeStore;Ljava/lang/String;)Ljava/util/List;
 	public final fun find (Ljava/lang/String;)Lcrow/agent/AgentTool;
 	public final fun register (Lcrow/agent/AgentTool;)V
 }
 
 public final class crow/agent/AgentToolsKt {
 	public static final fun requireArgument (ZLkotlin/jvm/functions/Function0;)V
+}
+
+public final class crow/agent/ApprovalKind : java/lang/Enum {
+	public static final field Action Lcrow/agent/ApprovalKind;
+	public static final field AlwaysAsk Lcrow/agent/ApprovalKind;
+	public static final field PhonePoolMissing Lcrow/agent/ApprovalKind;
+	public static final field ScopeGrant Lcrow/agent/ApprovalKind;
+	public static fun getEntries ()Lkotlin/enums/EnumEntries;
+	public static fun valueOf (Ljava/lang/String;)Lcrow/agent/ApprovalKind;
+	public static fun values ()[Lcrow/agent/ApprovalKind;
+}
+
+public final class crow/agent/Capability : java/lang/Enum {
+	public static final field Browser Lcrow/agent/Capability;
+	public static final field Calendar Lcrow/agent/Capability;
+	public static final field Camera Lcrow/agent/Capability;
+	public static final field Contacts Lcrow/agent/Capability;
+	public static final field ImageGeneration Lcrow/agent/Capability;
+	public static final field Intents Lcrow/agent/Capability;
+	public static final field Location Lcrow/agent/Capability;
+	public static final field NotificationListener Lcrow/agent/Capability;
+	public static final field Photos Lcrow/agent/Capability;
+	public static final field ScreenContext Lcrow/agent/Capability;
+	public static final field Timers Lcrow/agent/Capability;
+	public static final field Vault Lcrow/agent/Capability;
+	public static final field WorkspaceRead Lcrow/agent/Capability;
+	public static final field WorkspaceShell Lcrow/agent/Capability;
+	public static final field WorkspaceWrite Lcrow/agent/Capability;
+	public static fun getEntries ()Lkotlin/enums/EnumEntries;
+	public static fun valueOf (Ljava/lang/String;)Lcrow/agent/Capability;
+	public static fun values ()[Lcrow/agent/Capability;
+}
+
+public final class crow/agent/CapabilityGrantState : java/lang/Enum {
+	public static final field Allowed Lcrow/agent/CapabilityGrantState;
+	public static final field Ask Lcrow/agent/CapabilityGrantState;
+	public static final field Denied Lcrow/agent/CapabilityGrantState;
+	public static fun getEntries ()Lkotlin/enums/EnumEntries;
+	public static fun valueOf (Ljava/lang/String;)Lcrow/agent/CapabilityGrantState;
+	public static fun values ()[Lcrow/agent/CapabilityGrantState;
 }
 
 public final class crow/agent/CreateTimerResult {
@@ -733,6 +802,16 @@ public final class crow/agent/FileAgentInbox : crow/agent/AgentInbox {
 	public final fun getDirectory ()Ljava/io/File;
 	public fun lastAckedSeq ()J
 	public fun pending ()Ljava/util/List;
+}
+
+public final class crow/agent/FileScopeStore : crow/agent/ScopeStore {
+	public fun <init> (Ljava/io/File;)V
+	public fun agentScopes (Ljava/lang/String;)Ljava/util/Map;
+	public fun deleteAgent (Ljava/lang/String;)V
+	public final fun getFile ()Ljava/io/File;
+	public fun grantState (Ljava/lang/String;Lcrow/agent/Capability;)Lcrow/agent/CapabilityGrantState;
+	public fun setAgentScopes (Ljava/lang/String;Ljava/util/Map;)V
+	public fun setGrantState (Ljava/lang/String;Lcrow/agent/Capability;Lcrow/agent/CapabilityGrantState;)V
 }
 
 public final class crow/agent/FileTimerStore : crow/agent/TimerStore {
@@ -804,6 +883,15 @@ public final class crow/agent/FireTimerOutcome$Fired : crow/agent/FireTimerOutco
 	public fun toString ()Ljava/lang/String;
 }
 
+public final class crow/agent/GrantDuration : java/lang/Enum {
+	public static final field Always Lcrow/agent/GrantDuration;
+	public static final field ForThisTask Lcrow/agent/GrantDuration;
+	public static final field Once Lcrow/agent/GrantDuration;
+	public static fun getEntries ()Lkotlin/enums/EnumEntries;
+	public static fun valueOf (Ljava/lang/String;)Lcrow/agent/GrantDuration;
+	public static fun values ()[Lcrow/agent/GrantDuration;
+}
+
 public final class crow/agent/InMemoryAgentEventLog : crow/agent/AgentEventLog {
 	public fun <init> ()V
 	public fun append (Lcrow/agent/AgentEvent;)J
@@ -819,6 +907,17 @@ public final class crow/agent/InMemoryAgentInbox : crow/agent/AgentInbox {
 	public fun enqueue (Lcrow/agent/InboxEvent;)J
 	public fun lastAckedSeq ()J
 	public fun pending ()Ljava/util/List;
+}
+
+public final class crow/agent/InMemoryScopeStore : crow/agent/ScopeStore {
+	public fun <init> ()V
+	public fun <init> (Ljava/util/Map;)V
+	public synthetic fun <init> (Ljava/util/Map;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public fun agentScopes (Ljava/lang/String;)Ljava/util/Map;
+	public fun deleteAgent (Ljava/lang/String;)V
+	public fun grantState (Ljava/lang/String;Lcrow/agent/Capability;)Lcrow/agent/CapabilityGrantState;
+	public fun setAgentScopes (Ljava/lang/String;Ljava/util/Map;)V
+	public fun setGrantState (Ljava/lang/String;Lcrow/agent/Capability;Lcrow/agent/CapabilityGrantState;)V
 }
 
 public final class crow/agent/InMemorySecretVault : crow/agent/SecretVault {
@@ -851,18 +950,20 @@ public abstract interface class crow/agent/InboxEvent {
 }
 
 public final class crow/agent/InboxEvent$ApprovalDecision : crow/agent/InboxEvent {
-	public fun <init> (Ljava/lang/String;ZLjava/lang/String;J)V
-	public synthetic fun <init> (Ljava/lang/String;ZLjava/lang/String;JILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public fun <init> (Ljava/lang/String;ZLjava/lang/String;JLcrow/agent/GrantDuration;)V
+	public synthetic fun <init> (Ljava/lang/String;ZLjava/lang/String;JLcrow/agent/GrantDuration;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public final fun component1 ()Ljava/lang/String;
 	public final fun component2 ()Z
 	public final fun component3 ()Ljava/lang/String;
 	public final fun component4 ()J
-	public final fun copy (Ljava/lang/String;ZLjava/lang/String;J)Lcrow/agent/InboxEvent$ApprovalDecision;
-	public static synthetic fun copy$default (Lcrow/agent/InboxEvent$ApprovalDecision;Ljava/lang/String;ZLjava/lang/String;JILjava/lang/Object;)Lcrow/agent/InboxEvent$ApprovalDecision;
+	public final fun component5 ()Lcrow/agent/GrantDuration;
+	public final fun copy (Ljava/lang/String;ZLjava/lang/String;JLcrow/agent/GrantDuration;)Lcrow/agent/InboxEvent$ApprovalDecision;
+	public static synthetic fun copy$default (Lcrow/agent/InboxEvent$ApprovalDecision;Ljava/lang/String;ZLjava/lang/String;JLcrow/agent/GrantDuration;ILjava/lang/Object;)Lcrow/agent/InboxEvent$ApprovalDecision;
 	public fun equals (Ljava/lang/Object;)Z
 	public final fun getApprovalId ()Ljava/lang/String;
 	public final fun getApproved ()Z
 	public fun getCreatedAtMillis ()J
+	public final fun getGrantDuration ()Lcrow/agent/GrantDuration;
 	public final fun getNote ()Ljava/lang/String;
 	public fun hashCode ()I
 	public fun toString ()Ljava/lang/String;
@@ -1223,7 +1324,8 @@ public final class crow/agent/OutboxPost {
 }
 
 public final class crow/agent/PendingApproval {
-	public fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Z)V
+	public fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;ZLcrow/agent/ApprovalKind;Ljava/util/Set;)V
+	public synthetic fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;ZLcrow/agent/ApprovalKind;Ljava/util/Set;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public final fun component1 ()Ljava/lang/String;
 	public final fun component2 ()Ljava/lang/String;
 	public final fun component3 ()Ljava/lang/String;
@@ -1231,18 +1333,42 @@ public final class crow/agent/PendingApproval {
 	public final fun component5 ()Ljava/lang/String;
 	public final fun component6 ()Ljava/lang/String;
 	public final fun component7 ()Z
-	public final fun copy (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Z)Lcrow/agent/PendingApproval;
-	public static synthetic fun copy$default (Lcrow/agent/PendingApproval;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;ZILjava/lang/Object;)Lcrow/agent/PendingApproval;
+	public final fun component8 ()Lcrow/agent/ApprovalKind;
+	public final fun component9 ()Ljava/util/Set;
+	public final fun copy (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;ZLcrow/agent/ApprovalKind;Ljava/util/Set;)Lcrow/agent/PendingApproval;
+	public static synthetic fun copy$default (Lcrow/agent/PendingApproval;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;ZLcrow/agent/ApprovalKind;Ljava/util/Set;ILjava/lang/Object;)Lcrow/agent/PendingApproval;
 	public fun equals (Ljava/lang/Object;)Z
 	public final fun getApprovalId ()Ljava/lang/String;
 	public final fun getArgumentsJson ()Ljava/lang/String;
 	public final fun getCallId ()Ljava/lang/String;
+	public final fun getKind ()Lcrow/agent/ApprovalKind;
+	public final fun getMissingCapabilities ()Ljava/util/Set;
 	public final fun getReason ()Ljava/lang/String;
 	public final fun getRunId ()Ljava/lang/String;
 	public final fun getTainted ()Z
 	public final fun getToolName ()Ljava/lang/String;
 	public fun hashCode ()I
 	public fun toString ()Ljava/lang/String;
+}
+
+public final class crow/agent/PhonePoolState {
+	public static final field Companion Lcrow/agent/PhonePoolState$Companion;
+	public fun <init> ()V
+	public fun <init> (Ljava/util/Set;)V
+	public synthetic fun <init> (Ljava/util/Set;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()Ljava/util/Set;
+	public final fun contains (Lcrow/agent/Capability;)Z
+	public final fun copy (Ljava/util/Set;)Lcrow/agent/PhonePoolState;
+	public static synthetic fun copy$default (Lcrow/agent/PhonePoolState;Ljava/util/Set;ILjava/lang/Object;)Lcrow/agent/PhonePoolState;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getGranted ()Ljava/util/Set;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class crow/agent/PhonePoolState$Companion {
+	public final fun getDefault ()Lcrow/agent/PhonePoolState;
+	public final fun getNO_OS_GATE ()Ljava/util/Set;
 }
 
 public final class crow/agent/PrivacyReceipt {
@@ -1288,6 +1414,22 @@ public final class crow/agent/QuietHours {
 	public final fun getStartMinute ()I
 	public fun hashCode ()I
 	public fun toString ()Ljava/lang/String;
+}
+
+public final class crow/agent/ScopeMode : java/lang/Enum {
+	public static final field Simple Lcrow/agent/ScopeMode;
+	public static final field Strict Lcrow/agent/ScopeMode;
+	public static fun getEntries ()Lkotlin/enums/EnumEntries;
+	public static fun valueOf (Ljava/lang/String;)Lcrow/agent/ScopeMode;
+	public static fun values ()[Lcrow/agent/ScopeMode;
+}
+
+public abstract interface class crow/agent/ScopeStore {
+	public abstract fun agentScopes (Ljava/lang/String;)Ljava/util/Map;
+	public abstract fun deleteAgent (Ljava/lang/String;)V
+	public abstract fun grantState (Ljava/lang/String;Lcrow/agent/Capability;)Lcrow/agent/CapabilityGrantState;
+	public abstract fun setAgentScopes (Ljava/lang/String;Ljava/util/Map;)V
+	public abstract fun setGrantState (Ljava/lang/String;Lcrow/agent/Capability;Lcrow/agent/CapabilityGrantState;)V
 }
 
 public abstract interface class crow/agent/SecretVault {
