@@ -13,6 +13,7 @@ import crow.signals.currentOwner
 import crow.signals.effect
 import crow.signals.runWithOwner
 import crow.signals.untrack
+import crow.ui.node.androidContext
 
 /**
  * Destination opened when the user taps an app shortcut (`SHORTCUTS.md` §2, §4).
@@ -263,7 +264,8 @@ public val ShortcutsProcessKey: ProcessKey<Shortcuts> = ProcessKey("crow.system.
 public val ProcessHost.shortcuts: Shortcuts
     get() =
         getOrPut(ShortcutsProcessKey) {
-            FakeShortcuts(this)
+            val ctx = runCatching { androidContext }.getOrNull()
+            if (ctx != null) AndroidShortcuts(this, ctx) else FakeShortcuts(this)
         }
 
 /**
