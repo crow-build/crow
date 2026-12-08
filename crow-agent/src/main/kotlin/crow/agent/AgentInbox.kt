@@ -61,13 +61,20 @@ public sealed interface InboxEvent {
         val provenance: Provenance = Provenance.Trusted,
     ) : InboxEvent
 
-    /** External event (notification, webhook, other raven message), untrusted by default. */
+    /** External event (notification, screen snapshot, webhook, other raven message), untrusted by default. */
     public data class ExternalEvent(
         val id: String,
         val source: String,
         val text: String,
         val provenance: Provenance = Provenance.Untrusted,
         override val createdAtMillis: Long,
+        /**
+         * Counts of sensitive tokens already redacted at the capture boundary (for example
+         * `AndroidAssistantRelay`) before this event entered the inbox (`RAVEN-R8.md` §§2.1, 4.3).
+         * Merged with any additional matches caught during [AgentRunner] ingestion so
+         * [PrivacyReceipt.hiddenItems] stays accurate even when [text] is pre-filtered.
+         */
+        val hiddenItems: List<HiddenItem> = emptyList(),
     ) : InboxEvent
 }
 
@@ -321,14 +328,26 @@ public class FileAgentInbox(
                         "ts" to num(event.createdAtMillis),
                     )
                 is InboxEvent.ExternalEvent ->
-                    obj(
-                        "type" to str("external_event"),
-                        "id" to str(event.id),
-                        "source" to str(event.source),
-                        "text" to str(event.text),
-                        "provenance" to str(event.provenance.name),
-                        "ts" to num(event.createdAtMillis),
-                    )
+                    if (event.hiddenItems.isEmpty()) {
+                        obj(
+                            "type" to str("external_event"),
+                            "id" to str(event.id),
+                            "source" to str(event.source),
+                            "text" to str(event.text),
+                            "provenance" to str(event.provenance.name),
+                            "ts" to num(event.createdAtMillis),
+                        )
+                    } else {
+                        obj(
+                            "type" to str("external_event"),
+                            "id" to str(event.id),
+                            "source" to str(event.source),
+                            "text" to str(event.text),
+                            "provenance" to str(event.provenance.name),
+                            "ts" to num(event.createdAtMillis),
+                            "hiddenItems" to AgentJsonCodec.encodeHiddenItems(event.hiddenItems),
+                        )
+                    }
             }.toJsonString()
 
         fun decodeInboxEvent(raw: String): InboxEvent {
@@ -370,6 +389,7 @@ public class FileAgentInbox(
                         text = o.reqString("text"),
                         provenance = Provenance.valueOf(o.reqString("provenance")),
                         createdAtMillis = ts,
+                        hiddenItems = AgentJsonCodec.decodeHiddenItems(o),
                     )
                 else -> throw IllegalStateException("Unknown InboxEvent type: '$type'")
             }

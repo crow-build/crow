@@ -1317,6 +1317,14 @@ public class AgentRunner(
                             } else {
                                 SensitiveFilterResult(text = ev.text)
                             }
+                        val mergedHidden =
+                            if (ev.hiddenItems.isEmpty()) {
+                                filterResult.hiddenItems
+                            } else if (filterResult.hiddenItems.isEmpty()) {
+                                SensitiveContentFilter.mergeHiddenItems(ev.hiddenItems)
+                            } else {
+                                SensitiveContentFilter.mergeHiddenItems(ev.hiddenItems + filterResult.hiddenItems)
+                            }
                         val safeText =
                             VaultPlaceholders.redactSecrets(
                                 "[${ev.source}] ${filterResult.text}",
@@ -1335,7 +1343,7 @@ public class AgentRunner(
                                 provenance = ev.provenance,
                                 timestampMillis = ev.createdAtMillis,
                                 source = source,
-                                hiddenItems = filterResult.hiddenItems,
+                                hiddenItems = mergedHidden,
                             )
                         )
                         appendedAny = true
