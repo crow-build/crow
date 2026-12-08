@@ -288,10 +288,10 @@ public interface Shortcuts {
      * [Shortcut.id] values). On Android, drawing icons ([ShortcutIcon.Symbol], `AdaptiveImage`,
      * `AdaptiveFile`, `Monogram`), their LRU cache, and `ShortcutManager.setDynamicShortcuts` run
      * off the UI thread on `Dispatchers.Default` so reactive effects on `Dispatchers.Crow` never
-     * block.
-     * Each call advances a monotonic generation counter and cancels any in-flight publish so a slow
-     * superseded list can never overwrite a newer list, [remove], [disable], or [removeAll], and
-     * disposing `ProcessHost.owner` cancels pending work and clears cached bitmaps.
+     * block. Every change ([setDynamic], [pushDynamic], [remove], [disable], [removeAll]) applies
+     * in call order, so a later call always lands after an earlier one; a list replaced by a newer
+     * [setDynamic] before its turn is skipped. Disposing `ProcessHost.owner` drops pending work and
+     * clears cached bitmaps.
      *
      * Returns `true` when accepted for publishing (immediately in [FakeShortcuts], or scheduled
      * off-thread on Android), or `false` when deferred due to platform background rate limiting
