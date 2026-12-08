@@ -578,7 +578,8 @@ class RavenR8e2DeviceDataTest {
                         assertEquals("Off, tap to grant", node.stateDescription?.toString())
                     }
 
-                    // Tapping Location chip while Off requests coarse + fine together and flips to On.
+                    // Tapping Location chip while Off requests coarse + fine together. The person
+                    // picks "Approximate" (Android grants coarse only), which still counts as On.
                     app.setPermission(
                         PhonePermissions.ACCESS_COARSE_LOCATION,
                         PermissionStatus.Denied,
@@ -587,7 +588,7 @@ class RavenR8e2DeviceDataTest {
                     app.setPermission(
                         PhonePermissions.ACCESS_FINE_LOCATION,
                         PermissionStatus.Denied,
-                        onPromptResult = PermissionStatus.Granted,
+                        onPromptResult = PermissionStatus.Denied,
                     )
                     tapByContentDescription(app, "Location phone permission")
                     app.settle()
@@ -596,7 +597,7 @@ class RavenR8e2DeviceDataTest {
                         fakePermissions.status(PhonePermissions.ACCESS_COARSE_LOCATION).peek(),
                     )
                     assertEquals(
-                        PermissionStatus.Granted,
+                        PermissionStatus.Denied,
                         fakePermissions.status(PhonePermissions.ACCESS_FINE_LOCATION).peek(),
                     )
                     assertEquals(

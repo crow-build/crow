@@ -103,6 +103,43 @@ class PhonePoolGateTest {
     }
 
     @Test
+    fun twoDecisionsForOneApprovalInOneBatchKeepTheFirst() = runBlocking {
+        // An in-app Allow and a notification Deny can both land in the inbox before the runner
+        // absorbs either; the first decision stands and the second is ignored.
+        val (tool, runs) = probeTool("get_location", ToolRisk.ReadOnly, setOf(Capability.Location))
+        val scopes = InMemoryScopeStore(mapOf("a1" to mapOf(Capability.Location to CapabilityGrantState.Allowed)))
+        var pool = PhonePoolState.Default
+        val log = InMemoryAgentEventLog()
+        val runner =
+            AgentRunner(
+                agentId = "a1",
+                model = "test/m",
+                systemPrompt = "",
+                provider = FakeModelProvider(listOf(callTurn("c1", "get_location"), ModelResponse("Here."))),
+                tools = AgentToolRegistry(listOf(tool)),
+                eventLog = log,
+                inbox = InMemoryAgentInbox(),
+                clock = TestAgentClock(),
+                scopeStore = scopes,
+                phonePool = { pool },
+            )
+        runner.sendUserMessage("where am I?")
+        val pending = assertNotNull(runner.runPending().pendingApproval)
+        assertEquals(ApprovalKind.PhonePoolMissing, pending.kind)
+
+        pool = PhonePoolState(PhonePoolState.NO_OS_GATE + Capability.Location)
+        runner.submitApproval(pending.approvalId, approved = true, grantDuration = GrantDuration.Once)
+        runner.submitApproval(pending.approvalId, approved = false)
+        val done = runner.runPending()
+        assertEquals(AgentRunStatus.Completed, done.status)
+        assertEquals(1, runs.get())
+        val resolved =
+            log.readFrom(0L).map { it.event }.filterIsInstance<AgentEvent.ApprovalResolved>()
+                .filter { it.approvalId == pending.approvalId }
+        assertEquals(listOf(true), resolved.map { it.approved })
+    }
+
+    @Test
     fun taintedRunWithSideEffectToolPausesAgainAfterPhonePoolIsGranted() = runBlocking {
         val (tool, runs) = probeTool("send_loc", ToolRisk.SideEffect, setOf(Capability.Location))
         val scopes = InMemoryScopeStore(mapOf("a1" to mapOf(Capability.Location to CapabilityGrantState.Allowed)))
