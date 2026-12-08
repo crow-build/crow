@@ -5,11 +5,13 @@ import crow.build.resolve.MavenResolver
 import crow.build.resolve.ResolutionQuery
 import crow.build.resolve.ResolvedGraphCache
 import crow.codegen.app.AppSource
+import crow.codegen.app.CrowAppException
 import crow.codegen.app.CrowAssistantResources
 import crow.codegen.app.CrowBackupResources
 import crow.codegen.app.CrowConfigGenerator
 import crow.codegen.app.CrowManifestOptions
 import crow.codegen.app.CrowMediaManifestConfig
+import crow.codegen.app.CrowShortcutsResources
 import crow.codegen.app.CrowSystemManifestConfig
 import crow.codegen.app.CrowThemeConfig
 import crow.codegen.app.CrowThemeResources
@@ -505,6 +507,7 @@ public class AndroidBuildPipeline(private val k2Compiler: K2BuildCompiler = K2Bu
             }
 
             // 3b. CrowAppGenerator (when @CrowApp or @CrowApplication is declared)
+            val hasShortcuts = manifest.android.shortcuts.isNotEmpty()
             var generatedManifestXml: String? = null
             var launchActivity: String? = null
             if (crowPlan != null) {
@@ -531,6 +534,11 @@ public class AndroidBuildPipeline(private val k2Compiler: K2BuildCompiler = K2Bu
                     out.parentFile.mkdirs()
                     out.writeText(actKt)
                     generatedKt += out
+                    if (hasShortcuts && targetPkg.isBlank()) {
+                        throw CrowAppException(
+                            listOf(CrowShortcutsResources.NEEDS_QUALIFIED_LAUNCHER_CLASS)
+                        )
+                    }
                     launchActivity =
                         if (targetPkg.isEmpty()) ".${entry.activityName}"
                         else "$targetPkg.${entry.activityName}"
@@ -553,6 +561,7 @@ public class AndroidBuildPipeline(private val k2Compiler: K2BuildCompiler = K2Bu
                             ),
                         system = systemConfig,
                         deepLinks = manifest.android.deepLinks,
+                        hasShortcuts = hasShortcuts,
                         queryLauncherApps = manifest.android.queryLauncherApps,
                     )
                 generatedManifestXml =
@@ -576,8 +585,11 @@ public class AndroidBuildPipeline(private val k2Compiler: K2BuildCompiler = K2Bu
                                 parseSourceManifestApplicationAttributes(userManifestXml),
                             deepLinks = manifest.android.deepLinks,
                             queryLauncherApps = manifest.android.queryLauncherApps,
+                            hasShortcuts = hasShortcuts,
                         )
                     )
+            } else if (hasShortcuts) {
+                throw crow.codegen.app.CrowAppException(listOf(CrowShortcutsResources.NEEDS_CROW_APP))
             }
             finishStep(
                 "Generated ${generatedKt.size} ${plural(generatedKt.size, "source file", "source files")}",
@@ -694,6 +706,26 @@ public class AndroidBuildPipeline(private val k2Compiler: K2BuildCompiler = K2Bu
                 }
                 aapt2
                     .compileResDir(assistantResDir, File(buildRoot, "res-crow-assistant.zip"))
+                    ?.let { compiledRes += it }
+            }
+            if (hasShortcuts) {
+                val shortcutsResDir =
+                    File(buildRoot, "res-crow-shortcuts").apply { deleteRecursively() }
+                val launcherClass =
+                    requireNotNull(launchActivity) { CrowShortcutsResources.NEEDS_CROW_APP }
+                require(!launcherClass.startsWith(".") && '.' in launcherClass) {
+                    CrowShortcutsResources.NEEDS_QUALIFIED_LAUNCHER_CLASS
+                }
+                for ((path, content) in
+                    CrowShortcutsResources.files(
+                        shortcuts = manifest.android.shortcuts,
+                        applicationId = appId,
+                        launcherActivityClass = launcherClass,
+                    )) {
+                    File(shortcutsResDir, path).apply { parentFile.mkdirs() }.writeText(content)
+                }
+                aapt2
+                    .compileResDir(shortcutsResDir, File(buildRoot, "res-crow-shortcuts.zip"))
                     ?.let { compiledRes += it }
             }
             if (appResDir != null) {

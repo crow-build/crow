@@ -74,6 +74,7 @@ Android APK & manifest build settings.
 | `android.proguardFiles` | `array<string>` | No | — |
 | `android.queryLauncherApps` | `boolean` | No | Lets the app list installed apps that have a launcher icon (a MAIN/LAUNCHER &lt;queries&gt; entry, never QUERY_ALL_PACKAGES) |
 | `android.roundIcon` | `string \| null` | No | minLength `1` |
+| `android.shortcuts` | `array<object>` | No | Static Android app shortcuts emitted to @xml/crow_shortcuts (up to 10; launchers show at most 4); needs @CrowApp. unique items; Static Android app shortcut entry |
 | `android.signing` | `object \| null` | No | Android release keystore signing configuration (referencing environment variables) |
 | `android.splash` | `object \| null` | No | Splash screen appearance (docs/proposal/SPLASH.md §1) |
 | `android.supportsRtl` | `boolean` | No | — |

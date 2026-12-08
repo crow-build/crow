@@ -2,9 +2,11 @@ package crow.app.gradle
 
 import com.android.build.api.dsl.ApplicationExtension
 import crow.codegen.app.CrowBackupResources
+import crow.codegen.app.CrowShortcutsResources
 import crow.codegen.app.CrowThemeConfig
 import crow.codegen.app.CrowThemeResources
 import crow.codegen.manifest.AndroidBackupConfig
+import crow.codegen.manifest.AndroidShortcutConfig
 import crow.codegen.manifest.ManifestLoader
 import crow.routes.gradle.RoutesExtension
 import java.io.File
@@ -1522,6 +1524,211 @@ class CrowManifestGradleConfigTest {
             assertTrue("2.3.20" in applyErr.message.orEmpty(), applyErr.message)
         } finally {
             dir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun crowJsoncShortcutsGenerateResourcesAndManifestMetaData() {
+        for (withShortcuts in listOf(true, false)) {
+            val rootDir = Files.createTempDirectory("crow-plugin-shortcuts-").toFile()
+            try {
+                val appDir = File(rootDir, "app").apply { mkdirs() }
+                File(appDir, "src/main/kotlin/com/example/sc").apply { mkdirs() }
+                File(appDir, "src/main/kotlin/com/example/sc/App.kt")
+                    .writeText(
+                        """
+                        package com.example.sc
+                        import crow.runtime.CrowApp
+                        import crow.runtime.Ui
+                        @CrowApp @Ui fun Root() {}
+                        """
+                            .trimIndent()
+                    )
+                val shortcutsBlock =
+                    if (withShortcuts) {
+                        """
+                        ,"shortcuts": [
+                          {
+                            "id": "new_chat",
+                            "shortLabel": "New chat",
+                            "longLabel": "Start a new chat",
+                            "icon": "@drawable/ic_new_chat",
+                            "route": "/chat/new"
+                          }
+                        ]
+                        """
+                            .trimIndent()
+                    } else {
+                        ""
+                    }
+                File(appDir, "crow.jsonc")
+                    .writeText(
+                        """{"name": "sc-app", "package": "com.example.sc", "android": {"applicationId": "com.example.sc.id"$shortcutsBlock}, "dependencies": {"crow-ui": "bom"}}"""
+                    )
+                val rootProject =
+                    ProjectBuilder.builder().withProjectDir(rootDir).withName("root").build()
+                ProjectBuilder.builder().withParent(rootProject).withName("crow-ui").build()
+                ProjectBuilder.builder().withParent(rootProject).withName("crow-compiler").build()
+                val appProject =
+                    ProjectBuilder.builder()
+                        .withParent(rootProject)
+                        .withProjectDir(appDir)
+                        .withName("app")
+                        .build()
+                appProject.plugins.apply(CrowAppPlugin::class.java)
+                (appProject as ProjectInternal).evaluate()
+
+                val manifestTask =
+                    appProject.tasks.getByName("generateCrowAppDebugManifest")
+                        as GenerateCrowAppManifest
+                assertEquals(withShortcuts, manifestTask.hasShortcuts.get())
+                manifestTask.runtimeLibraries.set(setOf("crow-ui"))
+                manifestTask.generate()
+                val manifestXml = manifestTask.outputFile.get().asFile.readText()
+                assertEquals(
+                    withShortcuts,
+                    """android:name="android.app.shortcuts"""" in manifestXml &&
+                        """android:resource="@xml/crow_shortcuts"""" in manifestXml,
+                    manifestXml,
+                )
+
+                val shortcutsTask =
+                    appProject.tasks.findByName("generateCrowAppDebugShortcutsResources")
+                        as GenerateCrowShortcutsResources?
+                if (!withShortcuts) {
+                    assertEquals(null, shortcutsTask, "no shortcuts, no shortcuts resource task")
+                    continue
+                }
+                checkNotNull(shortcutsTask) { "shortcuts must register shortcuts resource task" }
+                shortcutsTask.generate()
+                val out = shortcutsTask.outputDir.get().asFile
+                val expected =
+                    CrowShortcutsResources.files(
+                        shortcuts =
+                            listOf(
+                                AndroidShortcutConfig(
+                                    id = "new_chat",
+                                    shortLabel = "New chat",
+                                    longLabel = "Start a new chat",
+                                    icon = "@drawable/ic_new_chat",
+                                    route = "/chat/new",
+                                )
+                            ),
+                        applicationId = "com.example.sc.id",
+                        launcherActivityClass = "com.example.sc.CrowMainActivity",
+                    )
+                assertEquals(
+                    expected,
+                    expected.keys.associateWith { File(out, it).readText() },
+                    "Gradle plugin must emit the exact same shortcut files as crow-build",
+                )
+            } finally {
+                rootDir.deleteRecursively()
+            }
+        }
+    }
+
+    @Test
+    fun crowJsoncShortcutsRequireCrowAppInGradleTasks() {
+        val rootDir = Files.createTempDirectory("crow-plugin-shortcuts-no-app-").toFile()
+        try {
+            val appDir = File(rootDir, "app").apply { mkdirs() }
+            File(appDir, "src/main/kotlin/com/example/sc").apply { mkdirs() }
+            File(appDir, "src/main/kotlin/com/example/sc/Plain.kt")
+                .writeText("package com.example.sc\nclass Plain\n")
+            File(appDir, "src/main/AndroidManifest.xml")
+                .writeText(
+                    """<manifest xmlns:android="http://schemas.android.com/apk/res/android"><application /></manifest>"""
+                )
+            File(appDir, "crow.jsonc")
+                .writeText(
+                    """
+                    {
+                      "name": "sc-no-app",
+                      "package": "com.example.sc",
+                      "android": {
+                        "shortcuts": [
+                          {"id": "home", "shortLabel": "Home", "route": "/"}
+                        ]
+                      },
+                      "dependencies": {"crow-ui": "bom"}
+                    }
+                    """
+                        .trimIndent()
+                )
+            val rootProject =
+                ProjectBuilder.builder().withProjectDir(rootDir).withName("root").build()
+            ProjectBuilder.builder().withParent(rootProject).withName("crow-ui").build()
+            ProjectBuilder.builder().withParent(rootProject).withName("crow-compiler").build()
+            val appProject =
+                ProjectBuilder.builder()
+                    .withParent(rootProject)
+                    .withProjectDir(appDir)
+                    .withName("app")
+                    .build()
+            appProject.plugins.apply(CrowAppPlugin::class.java)
+            (appProject as ProjectInternal).evaluate()
+
+            val manifestTask =
+                appProject.tasks.getByName("generateCrowAppDebugManifest")
+                    as GenerateCrowAppManifest
+            manifestTask.runtimeLibraries.set(setOf("crow-ui"))
+            val manifestErr = assertFailsWith<GradleException> { manifestTask.generate() }
+            assertTrue(
+                CrowShortcutsResources.NEEDS_CROW_APP in manifestErr.message.orEmpty(),
+                manifestErr.message,
+            )
+
+            val shortcutsTask =
+                appProject.tasks.getByName("generateCrowAppDebugShortcutsResources")
+                    as GenerateCrowShortcutsResources
+            val resErr = assertFailsWith<GradleException> { shortcutsTask.generate() }
+            assertTrue(
+                CrowShortcutsResources.NEEDS_CROW_APP in resErr.message.orEmpty(),
+                resErr.message,
+            )
+        } finally {
+            rootDir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun crowShortcutsTaskRejectsEmptyPackageInsteadOfLeadingDotActivity() {
+        val rootDir = Files.createTempDirectory("crow-plugin-shortcuts-empty-pkg-").toFile()
+        try {
+            val srcDir = File(rootDir, "src/main/kotlin").apply { mkdirs() }
+            File(srcDir, "App.kt")
+                .writeText(
+                    """
+                    import crow.runtime.CrowApp
+                    import crow.runtime.Ui
+                    @CrowApp @Ui fun Root() {}
+                    """
+                        .trimIndent()
+                )
+            val outDir = File(rootDir, "out")
+            val project = ProjectBuilder.builder().withProjectDir(rootDir).build()
+            val task =
+                project.tasks
+                    .register("genShortcutsEmptyPkg", GenerateCrowShortcutsResources::class.java)
+                    .get()
+            task.sourceDir.set(srcDir)
+            task.packageName.set("")
+            task.applicationId.set("com.example.sc")
+            task.shortcutsJson.set(
+                """{"shortcuts":[{"categories":[],"disabledMessage":null,"enabled":true,"icon":null,"id":"home","longLabel":null,"route":"/","shortLabel":"Home"}]}"""
+            )
+            task.outputDir.set(outDir)
+
+            val err = assertFailsWith<GradleException> { task.generate() }
+            assertTrue(
+                "@CrowApp shortcuts codegen failed:" in err.message.orEmpty() &&
+                    CrowShortcutsResources.NEEDS_QUALIFIED_LAUNCHER_CLASS in err.message.orEmpty(),
+                err.message,
+            )
+            assertTrue(!outDir.exists() || outDir.listFiles().isNullOrEmpty())
+        } finally {
+            rootDir.deleteRecursively()
         }
     }
 }

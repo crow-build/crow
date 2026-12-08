@@ -446,4 +446,242 @@ class BuildParityFixesTest {
             tmp.deleteRecursively()
         }
     }
+
+    @Test
+    fun crowShortcutsResourcesCompileAndLinkCleanlyWithAapt2() {
+        val sdk = runCatching { AndroidSdkLocator.locate() }.getOrNull() ?: return
+        val tmp = Files.createTempDirectory("crow-shortcuts-aapt2-").toFile()
+        try {
+            val aapt2 = Aapt2Driver(sdk.aapt2, File(tmp, "cache"))
+            val appResDir = File(tmp, "app-res/drawable").apply { mkdirs() }
+            File(appResDir, "ic_new_chat.xml")
+                .writeText(
+                    """
+                    <vector xmlns:android="http://schemas.android.com/apk/res/android"
+                        android:width="24dp" android:height="24dp"
+                        android:viewportWidth="24" android:viewportHeight="24">
+                        <path android:fillColor="#FFFFFFFF" android:pathData="M12,2L22,22L2,22Z"/>
+                    </vector>
+                    """
+                        .trimIndent()
+                )
+            val appValuesDir = File(tmp, "app-res/values").apply { mkdirs() }
+            File(appValuesDir, "strings.xml")
+                .writeText(
+                    """<resources><string name="shortcut_search">Search</string></resources>"""
+                )
+            val appCompiled = aapt2.compileResDir(File(tmp, "app-res"), File(tmp, "app.zip"))!!
+
+            val shortcutsDir = File(tmp, "shortcuts-res")
+            val files =
+                crow.codegen.app.CrowShortcutsResources.files(
+                    shortcuts =
+                        listOf(
+                            crow.codegen.manifest.AndroidShortcutConfig(
+                                id = "new_chat",
+                                shortLabel = "New's \"A\" & 50%s",
+                                longLabel = "Start a new chat",
+                                disabledMessage = "Unavailable",
+                                icon = "@drawable/ic_new_chat",
+                                route = "/chat/new?draft=1&mode=fast",
+                            ),
+                            crow.codegen.manifest.AndroidShortcutConfig(
+                                id = "search",
+                                shortLabel = "@string/shortcut_search",
+                                route = "raven://agent/primary",
+                            ),
+                        ),
+                    applicationId = "com.example.sc",
+                    launcherActivityClass = "com.example.sc.CrowMainActivity",
+                )
+            for ((path, content) in files) {
+                File(shortcutsDir, path).apply { parentFile.mkdirs() }.writeText(content)
+            }
+            val shortcutsCompiled =
+                aapt2.compileResDir(shortcutsDir, File(tmp, "shortcuts.zip"))!!
+
+            val manifest =
+                File(tmp, "AndroidManifest.xml").apply {
+                    writeText(
+                        """
+                        <manifest xmlns:android="http://schemas.android.com/apk/res/android" package="com.example.sc">
+                            <application>
+                                <activity android:name="com.example.sc.CrowMainActivity" android:exported="true">
+                                    <meta-data
+                                        android:name="android.app.shortcuts"
+                                        android:resource="@xml/crow_shortcuts" />
+                                </activity>
+                            </application>
+                        </manifest>
+                        """
+                            .trimIndent()
+                    )
+                }
+            val linked =
+                aapt2.link(
+                    androidJar = sdk.androidJar(36),
+                    mergedManifest = manifest,
+                    compiledResourceArchives = listOf(shortcutsCompiled, appCompiled),
+                    outputApk = File(tmp, "base.apk"),
+                    rTxtOut = File(tmp, "R.txt"),
+                    minSdk = 26,
+                    targetSdk = 36,
+                    versionCode = 1,
+                    versionName = "1.0",
+                )
+            val dump =
+                ProcessBuilder(
+                        sdk.aapt2.absolutePath,
+                        "dump",
+                        "resources",
+                        linked.baseApk.absolutePath,
+                    )
+                    .redirectErrorStream(true)
+                    .start()
+                    .inputStream
+                    .readBytes()
+                    .decodeToString()
+            assertTrue("xml/crow_shortcuts" in dump, dump)
+            assertTrue("string/crow_shortcut_new_chat_short_label" in dump, dump)
+            assertTrue("string/crow_shortcut_new_chat_long_label" in dump, dump)
+            assertTrue("string/crow_shortcut_new_chat_disabled_message" in dump, dump)
+
+            val xmlTree =
+                ProcessBuilder(
+                        sdk.aapt2.absolutePath,
+                        "dump",
+                        "xmltree",
+                        "--file",
+                        "res/xml/crow_shortcuts.xml",
+                        linked.baseApk.absolutePath,
+                    )
+                    .redirectErrorStream(true)
+                    .start()
+                    .inputStream
+                    .readBytes()
+                    .decodeToString()
+            assertTrue("E: shortcuts" in xmlTree, xmlTree)
+            assertTrue("crow-shortcut://chat/new?draft=1&mode=fast" in xmlTree, xmlTree)
+            assertTrue("crow.system.SHORTCUT_ID" in xmlTree, xmlTree)
+        } finally {
+            tmp.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun androidBuildPipelineRejectsAndroidShortcutsWithoutCrowApp() {
+        val sdk = runCatching { AndroidSdkLocator.locate() }.getOrNull() ?: return
+        val tmp = Files.createTempDirectory("crow-build-shortcuts-no-app-").toFile()
+        try {
+            File(tmp, "src/main/kotlin/com/example").apply { mkdirs() }
+            File(tmp, "src/main/kotlin/com/example/Plain.kt")
+                .writeText("package com.example\nclass Plain\n")
+            File(tmp, "src/main/AndroidManifest.xml")
+                .writeText(
+                    """<manifest xmlns:android="http://schemas.android.com/apk/res/android"><application /></manifest>"""
+                )
+            File(tmp, "crow.jsonc")
+                .writeText(
+                    """
+                    {
+                      "name": "no-app-sc",
+                      "package": "com.example",
+                      "android": {
+                        "shortcuts": [
+                          {"id": "home", "shortLabel": "Home", "route": "/"}
+                        ]
+                      }
+                    }
+                    """
+                        .trimIndent()
+                )
+            val res =
+                AndroidBuildPipeline()
+                    .build(
+                        projectDir = tmp,
+                        options =
+                            AndroidBuildOptions(
+                                androidSdkDir = sdk.sdkDir,
+                                writeLockfile = false,
+                                hotReload = false,
+                            ),
+                    )
+            assertFalse(res.ok, "Build must fail when android.shortcuts is set without @CrowApp")
+            assertTrue(
+                crow.codegen.app.CrowShortcutsResources.NEEDS_CROW_APP in res.errorMessage.orEmpty(),
+                res.errorMessage,
+            )
+        } finally {
+            tmp.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun testResourcesBuilderRejectsShortcutsWithEmptyPackageInsteadOfLeadingDotActivity() {
+        val sdk = runCatching { AndroidSdkLocator.locate() }.getOrNull() ?: return
+        val tmp = Files.createTempDirectory("crow-build-shortcuts-empty-pkg-").toFile()
+        try {
+            val appKt =
+                File(tmp, "src/main/kotlin/App.kt").apply {
+                    parentFile.mkdirs()
+                    writeText(
+                        """
+                        import crow.runtime.CrowApp
+                        import crow.runtime.Ui
+                        @CrowApp @Ui fun Root() {}
+                        """
+                            .trimIndent()
+                    )
+                }
+            val manifest =
+                crow.codegen.manifest.CrowManifest(
+                    app =
+                        crow.codegen.manifest.AppMetadata(
+                            name = "empty-pkg-sc",
+                            version = "1.0.0",
+                            packageName = "",
+                        ),
+                    android =
+                        crow.codegen.manifest.AndroidConfig(
+                            applicationId = "com.example.sc",
+                            shortcuts =
+                                listOf(
+                                    crow.codegen.manifest.AndroidShortcutConfig(
+                                        id = "home",
+                                        shortLabel = "Home",
+                                        route = "/",
+                                    )
+                                ),
+                        ),
+                )
+            val err =
+                kotlin.test.assertFailsWith<crow.codegen.app.CrowAppException> {
+                    crow.build.headless.TestResourcesBuilder.build(
+                        projectDir = tmp,
+                        manifest = manifest,
+                        resolved =
+                            crow.build.resolve.ResolvedGraph(
+                                lock =
+                                    crow.build.resolve.CrowLock(
+                                        manifestHash = "test",
+                                        repositories = emptyList(),
+                                        artifacts = emptyMap(),
+                                    ),
+                                artifacts = emptyList(),
+                                localProjects = emptyList(),
+                            ),
+                        mainSources = listOf(appKt),
+                        androidSdkDir = sdk.sdkDir,
+                        cacheDir = File(tmp, "cache"),
+                    )
+                }
+            assertTrue(
+                crow.codegen.app.CrowShortcutsResources.NEEDS_QUALIFIED_LAUNCHER_CLASS in
+                    err.errors,
+                err.errors.toString(),
+            )
+        } finally {
+            tmp.deleteRecursively()
+        }
+    }
 }
