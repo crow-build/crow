@@ -72,10 +72,26 @@ At 120 Hz the UI thread and the RenderThread each take about the whole 8.3 ms bu
 
 **Where markdown's UI time goes** (simpleperf, markdown 400, compiled with `speed`): re-parsing the streaming tail (`IncrementalMarkdownParser.reparseStreaming`, ~12%), rebuilding the whole paragraph's `Spanned` on every chunk (`AnnotatedText.toSpanned` → `SpannableStringBuilder.setSpan`, ~11%), and garbage collection (`HeapTaskDaemon`, a quarter of the process's samples). The RenderThread half is the next suspect: Lens glass chrome re-blurs the moving list under it every frame ([GLASS.md](GLASS.md)).
 
+**After eliminating redundant text shaping, per-chunk `Spanned` rebuilds, and MIUI `Paint.checkMiuiFont` calls on code blocks (`agent/stream-alloc`, 2026-12-08):** same Snapdragon 695 phone at 120 Hz, `release` R8 build compiled with `speed`, 5 runs each: round 1 ([`stream-alloc`](stream-md-phone-sd695-2026-12-08-120hz-stream-alloc.jsonl)) and round 2 ([`direct-code-draw`](stream-md-phone-sd695-2026-12-08-120hz-direct-code-draw.jsonl)).
+- **Round 1:** skip `Layout.getDesiredWidth()` on LTR `ALIGN_NORMAL` unwrapped text (`UNWRAPPED_LAYOUT_WIDTH`), skip doomed `MeasuredText`/`BoringLayout.isBoring()` shaping on multi-line text, skip `Layout.getLineWidth()` on exact-width soft-wrapped text, attach `lineHeightSpan` directly on node-owned `Spannable`s, update live `AnnotatedText` `SpannableStringBuilder` in place via `IncrementalSpannedBinder` (and pass raw `String` when `spanStyles` is empty), and reuse `activeText` when `commitDelta == 0`.
+- **Round 2 (from real-phone `simpleperf` showing 18.1% UI thread in MIUI's `Paint.checkMiuiFont` via `TextPaint.set` on every `ForegroundColorSpan`):** measure non-`MetricAffectingSpan` LTR line widths directly with `style.paint.measureText`, draw start-aligned LTR monospace color-only `Spanned` runs directly with `Canvas.drawText` (zero `TextLine` / `TextPaint.set` / `checkMiuiFont`), and coalesce adjacent same-style syntax tokens across horizontal whitespace in `IncrementalCodeHighlighter`.
+
+| Mode | Frames | Missed deadline | Total p50 / p90 / p99 (ms) | UI thread p50 / p90 / p99 (ms) | RenderThread p50 / p90 (ms) |
+|---|---:|---:|---:|---:|---:|
+| markdown 400 (round 1) | 321 | 89% | 20.3 / 28.5 / 38.2 | 6.7 / 16.6 / 24.2 | 8.9 / 12.4 |
+| markdown 400 (round 2) | 321 | 86% | **18.6 / 26.0 / 31.6** | **6.1 / 13.2 / 18.9** (was 7.9 / 19.4 / 27.9) | 8.7 / 12.2 |
+| markdown 1500 (round 1) | 161 | 57% | 15.9 / 23.1 / 32.5 | 5.1 / 11.7 / 18.1 | 6.5 / 9.7 |
+| markdown 1500 (round 2) | 161 | 56% | **15.7 / 22.0 / 26.5** | **4.8 / 9.6 / 15.2** (was 6.0 / 12.3 / 22.9) | 7.0 / 9.6 |
+| plain 400 (control, round 2) | 322 | 89% | 21.6 / 32.2 / 39.4 | 14.0 / 24.5 / 30.0 (was 14.7 / 23.1 / 28.4) | 5.2 / 7.5 |
+
+UI thread time dropped **21–23% at p50** and **32–33% at p99** on both markdown speeds while the `plain 400` control stayed flat (`markdown 400` p99 fell from 27.9 to 18.9 ms; `markdown 1500` p99 from 22.9 to 15.2 ms). Because `StreamActivity` has no glass chrome and RenderThread still takes **8.7 ms p50 / 12.2 ms p90** on `markdown 400` (vs 5.2 / 7.5 ms on `plain 400`, with 29% in `SkCanvas::drawTextBlob` and 27% in `SkSurface::flushAndSubmit`), RenderThread is now the primary 120 Hz bottleneck.
+
+**After review (Claude, same phone and build, 3 runs, [`stream-alloc-review`](stream-md-phone-sd695-2026-12-08-120hz-stream-alloc-review.jsonl)):** the color runs are now computed once per layout and wide wrapped text no longer clips; medians match round 2: markdown 400 UI 6.3 / 12.7 / 18.6 ms, markdown 1500 UI 5.3 / 9.7 / 15.0 ms, plain 400 UI 14.8 / 24.5 / 29.5 ms. Plain text is now the slowest case on the UI thread: one growing paragraph is laid out again on every chunk.
+
 ## What to try next
 
-1. **Allocate less per chunk:** build the tail paragraph's `Spanned` incrementally instead of from scratch, and cut the parser's per-chunk garbage.
-2. **RenderThread:** a Perfetto trace of the same run, with and without glass chrome, to split blur cost from list drawing.
+1. **RenderThread:** isolate why `markdown 400` RenderThread is 8.9 ms vs `plain 400`'s 5.3 ms (no glass chrome is present in `StreamActivity`), e.g. layer/RenderNode caching for committed markdown blocks or rounded-clip/border cost on Snapdragon 695.
+2. **UI tail:** profile the remaining `markdown 400` UI p90 (16.6 ms) on the Snapdragon 695 phone with `simpleperf`.
 
 ## Reproduce
 

@@ -7,13 +7,17 @@ import android.graphics.text.MeasuredText
 import android.os.Build
 import android.text.BoringLayout
 import android.text.Layout
+import android.text.Spannable
 import android.text.SpannableString
 import android.text.Spanned
 import android.text.StaticLayout
 import android.text.TextDirectionHeuristics
 import android.text.TextPaint
 import android.text.TextUtils
+import android.text.style.AlignmentSpan
+import android.text.style.ForegroundColorSpan
 import android.text.style.LineHeightSpan
+import android.text.style.MetricAffectingSpan
 import crow.signals.Bindable
 import kotlin.math.ceil
 import kotlin.math.min
@@ -234,6 +238,7 @@ public class TextNode constructor(text: CharSequence, style: TextNodeStyle) :
     private var measuredTextWidth = 0f
     private var singleLine = false
     private var clipToBox = false
+    private var textOwnedSpannable = false
 
     private var layout: Layout? = null
     private var layoutMaxWidth = -1
@@ -251,6 +256,7 @@ public class TextNode constructor(text: CharSequence, style: TextNodeStyle) :
     public fun setText(value: CharSequence) {
         if (value == text) return
         text = value
+        textOwnedSpannable = false
         chars = null
         measured = null
         layout = null
@@ -258,6 +264,42 @@ public class TextNode constructor(text: CharSequence, style: TextNodeStyle) :
         cachedMinWidthPx = -1
         // A node never measured has nothing to invalidate (it is born dirty): its binding's first
         // apply must not count as a change (layer promotion) or allocate the node's extension.
+        if (neverMeasured) return
+        invalidateLayout()
+    }
+
+    /**
+     * Replaces the text from an internal [crow.ui.AnnotatedText] binder, marking whether this node
+     * exclusively owns the [Spannable] so [buildLayout] can attach [TextNodeStyle.lineHeightSpan]
+     * in place without copying into a fresh [SpannableString].
+     */
+    internal fun setOwnedText(value: CharSequence, ownedSpannable: Boolean) {
+        if (value === text && textOwnedSpannable == ownedSpannable) return
+        if (!ownedSpannable && !textOwnedSpannable && value == text) return
+        text = value
+        textOwnedSpannable = ownedSpannable
+        chars = null
+        measured = null
+        layout = null
+        cachedMaxWidthPx = -1f
+        cachedMinWidthPx = -1
+        if (neverMeasured) return
+        invalidateLayout()
+    }
+
+    /**
+     * Invalidates cached shaping and layout after the internal [crow.ui.AnnotatedText] binder
+     * mutates its owned [Spannable] in place (e.g. appending streamed tokens without rebuilding
+     * unchanged prefix spans).
+     */
+    internal fun notifyOwnedSpannableMutated(value: Spannable) {
+        text = value
+        textOwnedSpannable = true
+        chars = null
+        measured = null
+        layout = null
+        cachedMaxWidthPx = -1f
+        cachedMinWidthPx = -1
         if (neverMeasured) return
         invalidateLayout()
     }
@@ -278,6 +320,13 @@ public class TextNode constructor(text: CharSequence, style: TextNodeStyle) :
             // draw sets on the paint it draws with.
             if (color != oldColor && !neverMeasured) invalidateDraw()
             return
+        }
+        if (textOwnedSpannable) {
+            val s = text as? Spannable
+            val oldLhs = old.lineHeightSpan
+            if (s != null && oldLhs != null) {
+                s.removeSpan(oldLhs)
+            }
         }
         chars = null
         measured = null
@@ -515,13 +564,16 @@ public class TextNode constructor(text: CharSequence, style: TextNodeStyle) :
                 !keepLayout &&
                 text !is Spanned &&
                 text.indexOf('\n') < 0 &&
-                !containsRtlChars(text)
+                !containsRtlChars(text) &&
+                (maxWidth == INFINITE ||
+                    measured != null ||
+                    text.length * style.paint.textSize * SINGLE_LINE_MIN_EM_PER_CHAR <= maxWidth)
         ) {
             if (measured == null) shape()
             if (measuredTextWidth <= maxWidth) {
                 singleLine = true
                 clipToBox = false
-                layoutRtl = rtl
+                    layoutRtl = rtl
                 contentWidth = min(ceil(measuredTextWidth).toInt(), maxWidth)
                 contentHeight = minL * style.lineHeight
                 return
@@ -536,12 +588,6 @@ public class TextNode constructor(text: CharSequence, style: TextNodeStyle) :
             layoutRtl = rtl
         }
         val visibleLines = min(current.lineCount, maxLines)
-        var w = 0
-        for (line in 0 until visibleLines) w = maxOf(w, ceil(current.getLineWidth(line)).toInt())
-        // Aligned lines are placed within the layout's width, so the text takes all of it.
-        contentWidth =
-            if (style.align != TextNodeStyle.ALIGN_START && maxWidth != INFINITE) maxWidth
-            else min(w, maxWidth)
         // Android's StaticLayout ignores setMaxLines when ellipsize is null, so cap height at
         // the last visible line and clip any remaining lines in drawContent.
         val layoutHeight =
@@ -555,12 +601,75 @@ public class TextNode constructor(text: CharSequence, style: TextNodeStyle) :
             h += (minL - visibleLines) * style.lineHeight
         }
         contentHeight = h
-        clipToBox =
-            overflow == OVERFLOW_CLIP &&
-                (visibleLines < current.lineCount ||
-                    w > contentWidth ||
-                    (!softWrap && w > maxWidth) ||
-                    layoutHeight > maxHeight)
+        // LNode.measureBox overrides measuredWidth with outerW when width is FILL (bounded) or
+        // fixed, and non-start alignment fills maxWidth anyway. Skipping Layout.getLineWidth()
+        // avoids re-shaping every visible line via TextLine.metrics() on fillMaxWidth paragraphs.
+        // Soft-wrapped lines never draw past maxWidth (only trailing spaces, which draw nothing,
+        // can hang over it) unless the box is narrower than a single glyph, so boxes under
+        // FIXED_BOX_MIN_EMS keep measuring their lines to decide whether to clip.
+        val fixedBoxWidth =
+            maxWidth != INFINITE &&
+                softWrap &&
+                (width == FILL || width >= 0 || style.align != TextNodeStyle.ALIGN_START) &&
+                maxWidth >=
+                    style.paint.textSize *
+                        (FIXED_BOX_MIN_EMS + maxOf(0f, style.paint.letterSpacing))
+        if (fixedBoxWidth) {
+            contentWidth = maxWidth
+            clipToBox =
+                overflow == OVERFLOW_CLIP &&
+                    (visibleLines < current.lineCount || layoutHeight > maxHeight)
+        } else {
+            // When a Spanned has no MetricAffectingSpans (e.g. syntax-highlighted code with only
+            // ForegroundColorSpans), measuring each LTR line on style.paint avoids StaticLayout's
+            // TextLine.handleRun -> TextPaint.set path (which triggers expensive OEM font hooks on
+            // every colored token without changing glyph advances).
+            val plainForMeasure =
+                if (
+                    text is Spanned &&
+                        !layoutRtl &&
+                        !containsRtlChars(text) &&
+                        text.indexOf('\t') < 0 &&
+                        !hasMetricAffectingSpan(text as Spanned)
+                ) {
+                    text.toString()
+                } else {
+                    null
+                }
+            var w = 0
+            if (plainForMeasure != null) {
+                val paint = style.paint
+                for (line in 0 until visibleLines) {
+                    val lineW =
+                        if (current.getEllipsisCount(line) > 0) {
+                            current.getLineWidth(line)
+                        } else {
+                            val start = current.getLineStart(line)
+                            val end = current.getLineEnd(line)
+                            if (end > start) {
+                                paint.getRunAdvance(plainForMeasure, start, end, start, end, false, end)
+                            } else {
+                                0f
+                            }
+                        }
+                    w = maxOf(w, ceil(lineW).toInt())
+                }
+            } else {
+                for (line in 0 until visibleLines) {
+                    w = maxOf(w, ceil(current.getLineWidth(line)).toInt())
+                }
+            }
+            // Aligned lines are placed within the layout's width, so the text takes all of it.
+            contentWidth =
+                if (style.align != TextNodeStyle.ALIGN_START && maxWidth != INFINITE) maxWidth
+                else min(w, maxWidth)
+            clipToBox =
+                overflow == OVERFLOW_CLIP &&
+                    (visibleLines < current.lineCount ||
+                        w > contentWidth ||
+                        (!softWrap && w > maxWidth) ||
+                        layoutHeight > maxHeight)
+        }
     }
 
     /**
@@ -817,11 +926,159 @@ public class TextNode constructor(text: CharSequence, style: TextNodeStyle) :
         return false
     }
 
+    private fun hasAlignmentSpan(cs: CharSequence): Boolean {
+        if (cs !is Spanned) return false
+        return cs.getSpans(0, cs.length, AlignmentSpan::class.java).isNotEmpty()
+    }
+
+    private fun hasMetricAffectingSpan(spanned: Spanned): Boolean =
+        spanned.getSpans(0, spanned.length, MetricAffectingSpan::class.java).isNotEmpty()
+
+    /**
+     * The non-overlapping [ForegroundColorSpan] runs of a color-only [Spanned], sorted by start, with
+     * the text as a plain [String]: what [drawColorRuns] needs, computed once per [Layout] instead
+     * of on every frame (a streaming code block redraws each chunk; per-draw copies and span
+     * queries would bring back the garbage this path exists to avoid).
+     */
+    private class ColorRuns(
+        val plain: String,
+        val starts: IntArray,
+        val ends: IntArray,
+        val colors: IntArray,
+    )
+
+    // Cache for [colorRunsFor]: the layout it was computed for, and its runs (null = not eligible).
+    private var colorRunsLayout: Layout? = null
+    private var colorRuns: ColorRuns? = null
+
+    /**
+     * Returns [ColorRuns] for [layout] when its text qualifies for [drawColorRuns] (an LTR, tab-free
+     * [Spanned] whose only spans are [ForegroundColorSpan]s and [LineHeightSpan]s, colors not
+     * overlapping, no ellipsized line), or null. Cached per layout: every text or span change
+     * builds a new layout.
+     */
+    private fun colorRunsFor(layout: Layout): ColorRuns? {
+        if (colorRunsLayout === layout) return colorRuns
+        colorRunsLayout = layout
+        colorRuns = computeColorRuns(layout)
+        return colorRuns
+    }
+
+    private fun computeColorRuns(layout: Layout): ColorRuns? {
+        val spanned = text as? Spanned ?: return null
+        if (spanned.indexOf('\t') >= 0 || containsRtlChars(spanned)) return null
+        for (line in 0 until layout.lineCount) {
+            if (layout.getEllipsisCount(line) > 0) return null
+        }
+        val all = spanned.getSpans(0, spanned.length, Any::class.java)
+        if (all.isEmpty()) return null
+        var count = 0
+        for (span in all) {
+            if (span is ForegroundColorSpan) count++
+            else if (span !is LineHeightSpan) return null
+        }
+        val starts = IntArray(count)
+        val ends = IntArray(count)
+        val colors = IntArray(count)
+        var n = 0
+        for (span in all) {
+            if (span !is ForegroundColorSpan) continue
+            val st = spanned.getSpanStart(span)
+            val en = spanned.getSpanEnd(span)
+            if (en <= st) continue
+            // Insertion sort by start: spans arrive almost sorted (in the order they were set).
+            var j = n - 1
+            while (j >= 0 && starts[j] > st) {
+                starts[j + 1] = starts[j]
+                ends[j + 1] = ends[j]
+                colors[j + 1] = colors[j]
+                j--
+            }
+            starts[j + 1] = st
+            ends[j + 1] = en
+            colors[j + 1] = span.foregroundColor
+            n++
+        }
+        for (i in 1 until n) {
+            if (starts[i] < ends[i - 1]) return null
+        }
+        return ColorRuns(
+            spanned.toString(),
+            starts.copyOf(n),
+            ends.copyOf(n),
+            colors.copyOf(n),
+        )
+    }
+
+    /**
+     * Fast path for LTR start-aligned monospace text whose only visual spans are non-overlapping
+     * [ForegroundColorSpan]s (syntax-highlighted code blocks).
+     *
+     * Draws each colored run with [Canvas.drawText], changing only `paint.color`, instead of
+     * [Layout.draw], whose `TextLine.handleRun` calls `TextPaint.set` for every span (OEM font
+     * hooks run there; on MIUI `Paint.checkMiuiFont` took 18% of the UI thread). Monospace, so
+     * splitting a line into runs changes no glyph positions.
+     */
+    private fun drawColorRuns(canvas: Canvas, layout: Layout, runs: ColorRuns, baseColor: Int) {
+        val visibleLines = min(layout.lineCount, maxLines)
+        val starts = runs.starts
+        val ends = runs.ends
+        val colors = runs.colors
+        val count = starts.size
+        val plain = runs.plain
+        val paint = layout.paint
+        val prevColor = paint.color
+        var spanIdx = 0
+        try {
+            for (line in 0 until visibleLines) {
+                val lineStart = layout.getLineStart(line)
+                val lineEnd = layout.getLineVisibleEnd(line)
+                if (lineStart >= lineEnd) continue
+                val baseline = layout.getLineBaseline(line).toFloat()
+                var pos = lineStart
+                var runX = 0f
+                while (spanIdx < count && ends[spanIdx] <= lineStart) spanIdx++
+                var cur = spanIdx
+                while (pos < lineEnd) {
+                    val nextSpanStart = if (cur < count) starts[cur] else lineEnd
+                    if (pos < nextSpanStart) {
+                        val segEnd = min(nextSpanStart, lineEnd)
+                        paint.color = baseColor
+                        canvas.drawText(plain, pos, segEnd, runX, baseline, paint)
+                        if (segEnd < lineEnd) runX += paint.measureText(plain, pos, segEnd)
+                        pos = segEnd
+                    } else {
+                        val segEnd = min(ends[cur], lineEnd)
+                        paint.color = colors[cur]
+                        canvas.drawText(plain, pos, segEnd, runX, baseline, paint)
+                        if (segEnd < lineEnd) runX += paint.measureText(plain, pos, segEnd)
+                        pos = segEnd
+                        if (ends[cur] <= lineEnd) cur++
+                    }
+                }
+            }
+        } finally {
+            paint.color = prevColor
+        }
+    }
+
     private fun buildLayout(maxWidth: Int, rtl: Boolean = effectiveRtl()): Layout {
         val paint = style.paint
         val truncate = truncateAt()
         val hasLineHeight = style.lineHeightSpan != null
-        if (!rtl && !hasLineHeight && maxLines == Int.MAX_VALUE && truncate == null && softWrap) {
+        val maybeSingleLine =
+            !(measured != null && measuredTextWidth > maxWidth) &&
+                text.indexOf('\n') < 0 &&
+                (maxWidth == INFINITE ||
+                    text.length * paint.textSize * BORING_MIN_EM_PER_CHAR <= maxWidth)
+        if (
+            maybeSingleLine &&
+                !rtl &&
+                !hasLineHeight &&
+                maxLines == Int.MAX_VALUE &&
+                truncate == null &&
+                softWrap
+        ) {
             val boring = BoringLayout.isBoring(text, paint)
             if (boring != null && boring.width <= maxWidth) {
                 return BoringLayout.make(
@@ -838,23 +1095,22 @@ public class TextNode constructor(text: CharSequence, style: TextNodeStyle) :
         }
         val source: CharSequence =
             if (hasLineHeight) {
-                SpannableString(text).apply {
-                    setSpan(style.lineHeightSpan, 0, length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                val lhs = style.lineHeightSpan
+                val owned = if (textOwnedSpannable) text as? Spannable else null
+                if (owned != null && lhs != null) {
+                    if (owned.getSpanStart(lhs) != 0 || owned.getSpanEnd(lhs) != owned.length) {
+                        owned.setSpan(lhs, 0, owned.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                    }
+                    owned
+                } else {
+                    SpannableString(text).apply {
+                        setSpan(lhs, 0, length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                    }
                 }
             } else {
                 text
             }
         val unbounded = maxWidth == INFINITE
-        // When softWrap is false without ellipsizing, lay out at the natural unwrapped width so
-        // lines only break at explicit '\n' and drawContent clips horizontally to contentWidth.
-        val layoutWidth =
-            when {
-                unbounded -> ceil(Layout.getDesiredWidth(source, paint)).toInt().coerceAtLeast(0)
-                !softWrap && truncate == null ->
-                    maxOf(maxWidth, ceil(Layout.getDesiredWidth(source, paint)).toInt())
-                else -> maxOf(0, maxWidth)
-            }
-        val effectiveMaxLines = if (!softWrap && truncate != null) 1 else maxLines
         // The paragraph's direction comes from its content (an English sentence in an RTL layout
         // keeps its period at the end); RTL is only the fallback for text with no strong
         // characters.
@@ -873,6 +1129,26 @@ public class TextNode constructor(text: CharSequence, style: TextNodeStyle) :
             } else {
                 style.layoutAlignment
             }
+        // When softWrap is false without ellipsizing, lay out at the natural unwrapped width so
+        // lines only break at explicit '\n' and drawContent clips horizontally to contentWidth.
+        // For LTR ALIGN_NORMAL text, StaticLayout places every line at x = 0 regardless of
+        // outerWidth, so passing UNWRAPPED_LAYOUT_WIDTH skips a redundant full-text
+        // Layout.getDesiredWidth shaping pass before StaticLayout shapes the same text.
+        val needsUnwrappedWidth = unbounded || (!softWrap && truncate == null)
+        val layoutWidth =
+            when {
+                needsUnwrappedWidth &&
+                    !rtl &&
+                    alignment == Layout.Alignment.ALIGN_NORMAL &&
+                    source.length <= UNWRAPPED_FAST_MAX_CHARS &&
+                    !containsRtlChars(source) &&
+                    !hasAlignmentSpan(source) -> UNWRAPPED_LAYOUT_WIDTH
+                unbounded -> ceil(Layout.getDesiredWidth(source, paint)).toInt().coerceAtLeast(0)
+                !softWrap && truncate == null ->
+                    maxOf(maxWidth, ceil(Layout.getDesiredWidth(source, paint)).toInt())
+                else -> maxOf(0, maxWidth)
+            }
+        val effectiveMaxLines = if (!softWrap && truncate != null) 1 else maxLines
         val builder =
             StaticLayout.Builder.obtain(source, 0, source.length, paint, layoutWidth)
                 .setAlignment(alignment)
@@ -975,7 +1251,19 @@ public class TextNode constructor(text: CharSequence, style: TextNodeStyle) :
             if (clipToBox) {
                 canvas.clipRect(0f, 0f, boxW.toFloat(), boxH.toFloat())
             }
-            l.draw(canvas)
+            val runs =
+                if (
+                    !hasBrush &&
+                        style.monospace &&
+                        !layoutRtl &&
+                        !rtl &&
+                        style.align == TextNodeStyle.ALIGN_START
+                ) {
+                    colorRunsFor(l)
+                } else {
+                    null
+                }
+            if (runs != null) drawColorRuns(canvas, l, runs, color) else l.draw(canvas)
         } finally {
             if (hasBrush) {
                 if (contentOffsetX != 0f && shimmer == null) l.paint.shader?.setLocalMatrix(null)
@@ -1100,5 +1388,17 @@ public class TextNode constructor(text: CharSequence, style: TextNodeStyle) :
          * (transparent text is `0`), so a fade to transparent never collides with it.
          */
         public const val COLOR_UNSPECIFIED: Int = 0x00000001
+
+        // Large exact IEEE-754 float width used to lay out LTR ALIGN_NORMAL unwrapped text without
+        // running a redundant full-text Layout.getDesiredWidth() pass first.
+        private const val UNWRAPPED_LAYOUT_WIDTH: Int = 1 shl 24
+        private const val UNWRAPPED_FAST_MAX_CHARS: Int = 100_000
+        // Lower-bound em-per-character ratios used to skip doomed single-line fast-path shaping
+        // (MeasuredText / BoringLayout) on text that clearly wraps across multiple lines.
+        private const val SINGLE_LINE_MIN_EM_PER_CHAR: Float = 0.25f
+        private const val BORING_MIN_EM_PER_CHAR: Float = 0.50f
+        // Widest single glyph cluster, in ems, a soft-wrapped line can be forced to hold (emoji
+        // and CJK are about 1.2 em) with headroom; narrower boxes measure lines to decide clipping.
+        private const val FIXED_BOX_MIN_EMS: Float = 4f
     }
 }

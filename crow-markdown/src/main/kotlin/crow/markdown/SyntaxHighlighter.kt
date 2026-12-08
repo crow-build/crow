@@ -195,7 +195,21 @@ public class IncrementalCodeHighlighter(
             for (tok in entry.tokens) {
                 if (tok.type == SyntaxTokenType.Plain || tok.end <= tok.start) continue
                 val color = colors.colorFor(tok.type)
-                if (color != Unspecified) {
+                val italic = tok.type == SyntaxTokenType.Comment
+                if (color == Unspecified || (color == colors.plain && !italic)) continue
+                val spanStart = offset + tok.start
+                val spanEnd = offset + tok.end
+                val prev = spans.lastOrNull()
+                if (
+                    prev != null &&
+                        prev.item.color == color &&
+                        prev.item.italic == italic &&
+                        isHorizontalWhitespaceOnly(code, prev.end, spanStart)
+                ) {
+                    // Coalesce adjacent same-line tokens of the same style across invisible spaces
+                    // so StaticLayout and RenderThread emit fewer spans and SkTextBlobs.
+                    spans[spans.lastIndex] = prev.copy(end = spanEnd)
+                } else {
                     spans.add(
                         SpanRange(
                             item =
@@ -204,10 +218,10 @@ public class IncrementalCodeHighlighter(
                                 // each run re-set the paint's typeface on every measure and draw.
                                 SpanStyle(
                                     color = color,
-                                    italic = tok.type == SyntaxTokenType.Comment,
+                                    italic = italic,
                                 ),
-                            start = offset + tok.start,
-                            end = offset + tok.end,
+                            start = spanStart,
+                            end = spanEnd,
                         )
                     )
                 }
@@ -218,6 +232,15 @@ public class IncrementalCodeHighlighter(
             cachedLines.removeAt(cachedLines.lastIndex)
         }
         return AnnotatedText(text = code, spanStyles = spans)
+    }
+
+    private fun isHorizontalWhitespaceOnly(text: String, start: Int, end: Int): Boolean {
+        if (start > end || start < 0 || end > text.length) return false
+        for (i in start until end) {
+            val c = text[i]
+            if (c != ' ' && c != '\t') return false
+        }
+        return true
     }
 
     /** Tokenizes [code] completely into flat [SyntaxToken] offsets relative to [code]. */
