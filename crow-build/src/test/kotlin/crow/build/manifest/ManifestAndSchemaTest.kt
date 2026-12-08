@@ -16,12 +16,14 @@ import crow.codegen.manifest.CrowManifest
 import crow.codegen.manifest.CrowToolchainConfig
 import crow.codegen.manifest.DependencySpec
 import crow.codegen.manifest.JsoncParser
+import crow.codegen.manifest.ManifestFormat
 import crow.codegen.manifest.ManifestLoader
 import crow.codegen.manifest.ManifestValidator
 import crow.codegen.manifest.RepositorySpec
 import crow.codegen.manifest.RoutesConfig
 import crow.codegen.manifest.SourceRootsConfig
 import crow.codegen.manifest.SymbolsConfig
+import crow.schema.ParseResult
 import java.io.File
 import java.nio.file.Files
 import kotlin.test.Test
@@ -1254,6 +1256,12 @@ class ManifestAndSchemaTest {
         val androidShortcutObj =
             (androidProps.entries["shortcuts"] as ConfigNode.ObjectNode).entries["items"]
                 as ConfigNode.ObjectNode
+        val androidSharesObj =
+            ((androidProps.entries["shares"] as ConfigNode.ObjectNode).entries["anyOf"]
+                    as ConfigNode.ArrayNode)
+                .elements
+                .map { it as ConfigNode.ObjectNode }
+                .first { (it.entries["type"] as? ConfigNode.StringNode)?.value == "object" }
         val androidSigningObj =
             ((androidProps.entries["signing"] as ConfigNode.ObjectNode).entries["anyOf"]
                     as ConfigNode.ArrayNode)
@@ -1316,6 +1324,7 @@ class ManifestAndSchemaTest {
         checkSingle("android.system.foreground", androidSystemForegroundObj)
         checkSingle("android.backup", androidBackupObj)
         checkSingle("android.shortcuts[]", androidShortcutObj)
+        checkSingle("android.shares", androidSharesObj)
         checkSingle("android.signing", androidSigningObj)
         checkSingle("routes", routesObj)
         checkSingle("symbols", symbolsObj)
@@ -1459,6 +1468,72 @@ class ManifestAndSchemaTest {
             assertEquals(DependencySpec.Version("2.1.0"), m2.dependencies["org.example:http"])
         } finally {
             dir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun androidSharesSchemaMatchesManifestValidatorErrors() {
+        val valid =
+            ManifestLoader.parseString(
+                """
+                {
+                  "name": "demo",
+                  "package": "com.example.demo",
+                  "android": {
+                    "shares": {
+                      "mimeTypes": ["text/plain", "image/*"],
+                      "multipleMimeTypes": ["image/*"],
+                      "directShare": ["crow.shortcut.category.TEXT_SHARE_TARGET"]
+                    }
+                  }
+                }
+                """
+                    .trimIndent(),
+                ManifestFormat.Jsonc,
+            )
+        assertTrue(CrowManifestSchema.validate(valid) is ParseResult.Success)
+
+        val badCases =
+            listOf(
+                """{ "mimeTypes": [] }""",
+                """{ "mimeTypes": ["TEXT/PLAIN"] }""",
+                """{ "mimeTypes": ["text/plain", "text/plain"] }""",
+                """{ "mimeTypes": ["text/plain"], "multipleMimeTypes": ["*/png"] }""",
+                """{ "mimeTypes": ["text/plain"], "directShare": ["9bad"] }""",
+                """{ "mimeTypes": ["text/plain"], "directShare": ["a.b", "a.b"] }""",
+            )
+        for (sharesJson in badCases) {
+            val ast =
+                JsoncParser.parseObject(
+                    """
+                    {
+                      "name": "demo",
+                      "package": "com.example.demo",
+                      "android": { "shares": $sharesJson }
+                    }
+                    """
+                        .trimIndent(),
+                    "crow.jsonc",
+                )
+            val decoded = ManifestLoader.decode(ast)
+            val validatorErrors =
+                ManifestValidator.validate(decoded, ast).filter {
+                    it.severity == crow.codegen.manifest.ManifestIssueSeverity.ERROR
+                }
+            val schemaResult = CrowManifestSchema.validate(decoded)
+            assertTrue(
+                validatorErrors.isNotEmpty(),
+                "Expected ManifestValidator error for $sharesJson",
+            )
+            assertTrue(
+                schemaResult is ParseResult.Failure,
+                "Expected CrowManifestSchema error for $sharesJson",
+            )
+            assertEquals(
+                validatorErrors.map { it.pathString to it.code },
+                schemaResult.issues.map { it.pathString to it.code },
+                "Lockstep mismatch for $sharesJson",
+            )
         }
     }
 }

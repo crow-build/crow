@@ -15,6 +15,7 @@ import crow.codegen.app.CrowAssistantResources
 import crow.codegen.app.CrowBackupResources
 import crow.codegen.app.CrowManifestOptions
 import crow.codegen.app.CrowMediaManifestConfig
+import crow.codegen.app.CrowSharesManifest
 import crow.codegen.app.CrowShortcutsResources
 import crow.codegen.app.CrowSystemManifestConfig
 import crow.codegen.app.CrowThemeConfig
@@ -247,7 +248,10 @@ public object TestResourcesBuilder {
                 compiledRes += it
             }
         }
-        if (manifest.android.shortcuts.isNotEmpty()) {
+        val hasShortcutsXml =
+            manifest.android.shortcuts.isNotEmpty() ||
+                (manifest.android.shares?.directShare?.isNotEmpty() == true)
+        if (hasShortcutsXml) {
             val shortcutsResDir = File(resRoot, "res-crow-shortcuts").apply { deleteRecursively() }
             val launcherClass =
                 requireNotNull(launcherActivityClass) { CrowShortcutsResources.NEEDS_CROW_APP }
@@ -259,6 +263,7 @@ public object TestResourcesBuilder {
                     shortcuts = manifest.android.shortcuts,
                     applicationId = appId,
                     launcherActivityClass = launcherClass,
+                    shares = manifest.android.shares,
                 )) {
                 File(shortcutsResDir, path).apply { parentFile.mkdirs() }.writeText(content)
             }
@@ -352,7 +357,10 @@ public object TestResourcesBuilder {
         appResDir: File?,
         userManifestXml: String?,
     ): GeneratedManifestResult {
-        val hasShortcuts = manifest.android.shortcuts.isNotEmpty()
+        val sharesConfig = manifest.android.shares
+        val hasShortcutsXml =
+            manifest.android.shortcuts.isNotEmpty() ||
+                (sharesConfig?.directShare?.isNotEmpty() == true)
         val systemConfig =
             CrowSystemManifestConfig(
                 exactAlarms = manifest.android.system.exactAlarms,
@@ -389,7 +397,8 @@ public object TestResourcesBuilder {
                             ),
                         system = systemConfig,
                         deepLinks = manifest.android.deepLinks,
-                        hasShortcuts = hasShortcuts,
+                        hasShortcuts = hasShortcutsXml,
+                        shares = sharesConfig,
                         queryLauncherApps = manifest.android.queryLauncherApps,
                     )
                 val xml =
@@ -402,7 +411,7 @@ public object TestResourcesBuilder {
                 val launcherClass =
                     crowPlan.app?.let { entry ->
                         if (targetPkg.isBlank()) {
-                            if (hasShortcuts) {
+                            if (hasShortcutsXml) {
                                 throw CrowAppException(
                                     listOf(CrowShortcutsResources.NEEDS_QUALIFIED_LAUNCHER_CLASS)
                                 )
@@ -427,12 +436,14 @@ public object TestResourcesBuilder {
                                     parseSourceManifestApplicationAttributes(userManifestXml),
                                 deepLinks = manifest.android.deepLinks,
                                 queryLauncherApps = manifest.android.queryLauncherApps,
-                                hasShortcuts = hasShortcuts,
+                                hasShortcuts = hasShortcutsXml,
+                                shares = sharesConfig,
                             )
                         ),
                     launcherActivityClass = null,
                 )
-            hasShortcuts -> throw CrowAppException(listOf(CrowShortcutsResources.NEEDS_CROW_APP))
+            sharesConfig != null -> throw CrowAppException(listOf(CrowSharesManifest.NEEDS_CROW_APP))
+            hasShortcutsXml -> throw CrowAppException(listOf(CrowShortcutsResources.NEEDS_CROW_APP))
             else -> GeneratedManifestResult(xml = null, launcherActivityClass = null)
         }
     }

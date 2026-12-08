@@ -3,12 +3,14 @@ package crow.build.manifest
 import crow.codegen.app.CrowBackupResources
 import crow.codegen.app.CrowConfigGenerator
 import crow.codegen.app.CrowDeepLinks
+import crow.codegen.app.CrowSharesManifest
 import crow.codegen.app.CrowShortcutsResources
 import crow.codegen.app.CrowSystemManifestContributor
 import crow.codegen.app.CrowThemeResources
 import crow.codegen.manifest.AndroidBackupConfig
 import crow.codegen.manifest.AndroidConfig
 import crow.codegen.manifest.AndroidMediaConfig
+import crow.codegen.manifest.AndroidSharesConfig
 import crow.codegen.manifest.AndroidShortcutConfig
 import crow.codegen.manifest.AndroidSigningConfig
 import crow.codegen.manifest.AndroidSplashConfig
@@ -386,6 +388,54 @@ public object CrowManifestSchema {
                 "Static Android app shortcuts emitted to @xml/crow_shortcuts (up to 10; launchers show at most 4); needs @CrowApp"
             )
 
+    private val shareMimeTypeSchema: Schema<String> =
+        Schemas.string()
+            .matches(CrowSharesManifest.MIME_TYPE_PATTERN, CrowSharesManifest.MIME_TYPE_ERROR)
+
+    private val directShareCategorySchema: Schema<String> =
+        Schemas.string()
+            .matches(
+                CrowSharesManifest.DIRECT_SHARE_CATEGORY_PATTERN,
+                CrowSharesManifest.DIRECT_SHARE_CATEGORY_ERROR,
+            )
+
+    private val androidSharesSchema: Schema<AndroidSharesConfig> =
+        Schemas.objectOf<AndroidSharesConfig> {
+                field(
+                    "mimeTypes",
+                    AndroidSharesConfig::mimeTypes,
+                    Schemas.list(shareMimeTypeSchema)
+                        .nonEmpty()
+                        .unique(CrowSharesManifest.DUPLICATE_MIME_TYPE)
+                        .describe(
+                            "MIME types accepted for single-item Android shares (ACTION_SEND)"
+                        ),
+                )
+                field(
+                    "multipleMimeTypes",
+                    AndroidSharesConfig::multipleMimeTypes,
+                    Schemas.list(shareMimeTypeSchema)
+                        .unique(CrowSharesManifest.DUPLICATE_MIME_TYPE)
+                        .describe(
+                            "Optional MIME types accepted for multi-item Android shares (ACTION_SEND_MULTIPLE)"
+                        ),
+                    required = false,
+                )
+                field(
+                    "directShare",
+                    AndroidSharesConfig::directShare,
+                    Schemas.list(directShareCategorySchema)
+                        .unique(CrowSharesManifest.DUPLICATE_DIRECT_SHARE_CATEGORY)
+                        .describe(
+                            "Optional Direct Share shortcut categories emitted into a <share-target> in @xml/crow_shortcuts"
+                        ),
+                    required = false,
+                )
+            }
+            .describe(
+                "Incoming Android share receiving (ACTION_SEND / ACTION_SEND_MULTIPLE) and Direct Share targets; needs @CrowApp, CrowApplication, and crow-system"
+            )
+
     private val androidSigningSchema: Schema<AndroidSigningConfig> =
         Schemas.objectOf<AndroidSigningConfig> {
                 field("storeFile", AndroidSigningConfig::storeFile, Schemas.string().nonBlank())
@@ -543,6 +593,12 @@ public object CrowManifestSchema {
                     "shortcuts",
                     AndroidConfig::shortcuts,
                     androidShortcutsListSchema,
+                    required = false,
+                )
+                field(
+                    "shares",
+                    AndroidConfig::shares,
+                    androidSharesSchema.nullable(),
                     required = false,
                 )
                 field(
@@ -719,6 +775,12 @@ public object CrowManifestSchema {
                     "shortcuts",
                     FlavorAndroidOverride::shortcuts,
                     androidShortcutsListSchema.nullable(),
+                    required = false,
+                )
+                field(
+                    "shares",
+                    FlavorAndroidOverride::shares,
+                    androidSharesSchema.nullable(),
                     required = false,
                 )
                 field(
@@ -1582,6 +1644,30 @@ public object CrowManifestSchema {
                             )
                     }
                 }
+                (androidProps["shares"] as? ConfigNode.ObjectNode)?.let { sharesNullable ->
+                    val anyOf = (sharesNullable.entries["anyOf"] as? ConfigNode.ArrayNode)?.elements
+                    if (anyOf != null) {
+                        val closed = anyOf.map { branch ->
+                            val bObj = branch as? ConfigNode.ObjectNode
+                            if (
+                                bObj != null &&
+                                    (bObj.entries["type"] as? ConfigNode.StringNode)?.value ==
+                                        "object"
+                            ) {
+                                ConfigNode.ObjectNode(
+                                    bObj.entries +
+                                        ("additionalProperties" to ConfigNode.BoolNode(false))
+                                )
+                            } else {
+                                branch
+                            }
+                        }
+                        androidProps["shares"] =
+                            ConfigNode.ObjectNode(
+                                sharesNullable.entries + ("anyOf" to ConfigNode.ArrayNode(closed))
+                            )
+                    }
+                }
                 val updatedAndroid = LinkedHashMap(androidObj.entries)
                 updatedAndroid["properties"] = ConfigNode.ObjectNode(androidProps)
                 updatedAndroid["additionalProperties"] = ConfigNode.BoolNode(false)
@@ -1722,6 +1808,38 @@ public object CrowManifestSchema {
                                                     nullableArr.entries +
                                                         ("anyOf" to
                                                             ConfigNode.ArrayNode(closedArrAnyOf))
+                                                )
+                                        }
+                                    }
+                                    (faProps["shares"] as? ConfigNode.ObjectNode)?.let {
+                                        sharesNullable ->
+                                        val sAnyOf =
+                                            (sharesNullable.entries["anyOf"]
+                                                    as? ConfigNode.ArrayNode)
+                                                ?.elements
+                                        if (sAnyOf != null) {
+                                            val closedSAnyOf = sAnyOf.map { sBranch ->
+                                                val sbObj = sBranch as? ConfigNode.ObjectNode
+                                                if (
+                                                    sbObj != null &&
+                                                        (sbObj.entries["type"]
+                                                                as? ConfigNode.StringNode)
+                                                            ?.value == "object"
+                                                ) {
+                                                    ConfigNode.ObjectNode(
+                                                        sbObj.entries +
+                                                            ("additionalProperties" to
+                                                                ConfigNode.BoolNode(false))
+                                                    )
+                                                } else {
+                                                    sBranch
+                                                }
+                                            }
+                                            faProps["shares"] =
+                                                ConfigNode.ObjectNode(
+                                                    sharesNullable.entries +
+                                                        ("anyOf" to
+                                                            ConfigNode.ArrayNode(closedSAnyOf))
                                                 )
                                         }
                                     }

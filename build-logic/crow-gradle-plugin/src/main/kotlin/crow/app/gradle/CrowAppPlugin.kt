@@ -17,6 +17,7 @@ import crow.codegen.app.checkCapabilityLibraries
 import crow.codegen.app.checkSourceManifestTheme
 import crow.codegen.app.renderCrowManifest
 import crow.codegen.manifest.AndroidBackupConfig
+import crow.codegen.manifest.AndroidSharesConfig
 import crow.codegen.manifest.AndroidShortcutConfig
 import crow.codegen.manifest.AndroidSigningConfig
 import crow.codegen.manifest.ConfigNode
@@ -503,7 +504,10 @@ public class CrowAppPlugin : Plugin<Project> {
                 val variantAndroid = flavorPlan?.resolvedManifest?.manifest?.android
                 val effectiveAndroid = variantAndroid ?: manifestPlan?.manifest?.android
                 val variantShortcuts = effectiveAndroid?.shortcuts.orEmpty()
-                val variantHasShortcuts = variantShortcuts.isNotEmpty()
+                val variantShares = effectiveAndroid?.shares
+                val variantHasShortcutsXml =
+                    variantShortcuts.isNotEmpty() ||
+                        (variantShares?.directShare?.isNotEmpty() == true)
                 val genManifest =
                     project.tasks.register(
                         "generateCrowApp${cap}Manifest",
@@ -545,7 +549,11 @@ public class CrowAppPlugin : Plugin<Project> {
                         systemForegroundTypes.set(systemExtension.foregroundTypes)
                         systemSpecialUseReason.set(systemExtension.specialUseReason)
                         deepLinks.set(effectiveAndroid?.deepLinks.orEmpty())
-                        hasShortcuts.set(variantHasShortcuts)
+                        hasShortcuts.set(variantHasShortcutsXml)
+                        sharesEnabled.set(variantShares != null)
+                        sharesMimeTypes.set(variantShares?.mimeTypes.orEmpty())
+                        sharesMultipleMimeTypes.set(variantShares?.multipleMimeTypes.orEmpty())
+                        sharesDirectShare.set(variantShares?.directShare.orEmpty())
                         queryLauncherApps.set(effectiveAndroid?.queryLauncherApps ?: false)
                         if (mainManifest.asFile.exists()) {
                             sourceManifest.set(mainManifest)
@@ -651,7 +659,7 @@ public class CrowAppPlugin : Plugin<Project> {
                     genAssistant,
                     GenerateCrowAssistantResources::outputDir,
                 )
-                if (variantHasShortcuts) {
+                if (variantHasShortcutsXml) {
                     val genShortcuts =
                         project.tasks.register(
                             "generateCrowApp${cap}ShortcutsResources",
@@ -666,6 +674,8 @@ public class CrowAppPlugin : Plugin<Project> {
                             applicationName.set(extension.applicationName)
                             accessor.set(extension.accessor)
                             shortcutsJson.set(encodeShortcutsPayload(variantShortcuts))
+                            sharesMimeTypes.set(variantShares?.mimeTypes.orEmpty())
+                            sharesDirectShare.set(variantShares?.directShare.orEmpty())
                             outputDir.set(
                                 project.layout.buildDirectory.dir(
                                     "generated/crow/app/${variant.name}/shortcuts-res"
@@ -1643,6 +1653,10 @@ public abstract class GenerateCrowShortcutsResources : DefaultTask() {
 
     @get:Input public abstract val shortcutsJson: Property<String>
 
+    @get:Input public abstract val sharesMimeTypes: ListProperty<String>
+
+    @get:Input public abstract val sharesDirectShare: ListProperty<String>
+
     @get:OutputDirectory public abstract val outputDir: DirectoryProperty
 
     @TaskAction
@@ -1683,12 +1697,23 @@ public abstract class GenerateCrowShortcutsResources : DefaultTask() {
         }
         val launcherClass = "$pkg.${appEntry.activityName}"
         val shortcuts = decodeShortcutsPayload(shortcutsJson.get())
+        val directShareCats = sharesDirectShare.getOrElse(emptyList())
+        val sharesConfig =
+            if (directShareCats.isNotEmpty()) {
+                AndroidSharesConfig(
+                    mimeTypes = sharesMimeTypes.getOrElse(emptyList()),
+                    directShare = directShareCats,
+                )
+            } else {
+                null
+            }
         val files =
             try {
                 CrowShortcutsResources.files(
                     shortcuts = shortcuts,
                     applicationId = applicationId.get(),
                     launcherActivityClass = launcherClass,
+                    shares = sharesConfig,
                 )
             } catch (e: IllegalArgumentException) {
                 throw GradleException("Invalid Crow shortcuts configuration: ${e.message}", e)
@@ -1753,8 +1778,20 @@ public abstract class GenerateCrowAppManifest : DefaultTask() {
     /** `crow.jsonc` `android.deepLinks`, opened by the generated launch activity. */
     @get:Input public abstract val deepLinks: ListProperty<String>
 
-    /** Whether `crow.jsonc` declares `android.shortcuts`. */
+    /** Whether `crow.jsonc` declares `android.shortcuts` or `android.shares.directShare`. */
     @get:Input public abstract val hasShortcuts: Property<Boolean>
+
+    /** Whether `crow.jsonc` declares `android.shares`. */
+    @get:Input public abstract val sharesEnabled: Property<Boolean>
+
+    /** `crow.jsonc` `android.shares.mimeTypes`. */
+    @get:Input public abstract val sharesMimeTypes: ListProperty<String>
+
+    /** `crow.jsonc` `android.shares.multipleMimeTypes`. */
+    @get:Input public abstract val sharesMultipleMimeTypes: ListProperty<String>
+
+    /** `crow.jsonc` `android.shares.directShare`. */
+    @get:Input public abstract val sharesDirectShare: ListProperty<String>
 
     /** `crow.jsonc` `android.queryLauncherApps`: a `MAIN`/`LAUNCHER` `<queries>` entry. */
     @get:Input public abstract val queryLauncherApps: Property<Boolean>
@@ -1806,6 +1843,16 @@ public abstract class GenerateCrowAppManifest : DefaultTask() {
                 notificationListener = systemNotificationListener.getOrElse(false),
                 assistant = systemAssistant.getOrElse(false),
             )
+        val sharesConfig =
+            if (sharesEnabled.getOrElse(false)) {
+                AndroidSharesConfig(
+                    mimeTypes = sharesMimeTypes.getOrElse(emptyList()),
+                    multipleMimeTypes = sharesMultipleMimeTypes.getOrElse(emptyList()),
+                    directShare = sharesDirectShare.getOrElse(emptyList()),
+                )
+            } else {
+                null
+            }
         try {
             if (systemConfig.hasAnyConfig) {
                 CrowSystemManifestContributor.validate(systemConfig)
@@ -1814,6 +1861,7 @@ public abstract class GenerateCrowAppManifest : DefaultTask() {
                 system = systemConfig,
                 plan = plan,
                 sourceManifestXml = manifestXml,
+                shares = sharesConfig,
             )
             checkCapabilityLibraries(
                 system = systemConfig,
@@ -1823,6 +1871,7 @@ public abstract class GenerateCrowAppManifest : DefaultTask() {
                         pictureInPicture = mediaPictureInPicture.getOrElse(false),
                     ),
                 presentLibraries = runtimeLibraries.get(),
+                shares = sharesConfig,
             )
             checkSourceManifestTheme(manifestXml, theme.get())
         } catch (e: CrowAppException) {
@@ -1845,6 +1894,7 @@ public abstract class GenerateCrowAppManifest : DefaultTask() {
                                 deepLinks = deepLinks.getOrElse(emptyList()),
                                 queryLauncherApps = queryLauncherApps.getOrElse(false),
                                 hasShortcuts = hasShortcuts.getOrElse(false),
+                                shares = sharesConfig,
                             )
                         )
                     } catch (e: CrowAppException) {
@@ -1901,6 +1951,7 @@ public abstract class GenerateCrowAppManifest : DefaultTask() {
                 system = systemConfig,
                 deepLinks = deepLinks.getOrElse(emptyList()),
                 hasShortcuts = hasShortcuts.getOrElse(false),
+                shares = sharesConfig,
                 queryLauncherApps = queryLauncherApps.getOrElse(false),
             )
         val xml =
