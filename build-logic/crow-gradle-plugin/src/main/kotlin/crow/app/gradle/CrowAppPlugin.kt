@@ -17,7 +17,6 @@ import crow.codegen.app.checkCapabilityLibraries
 import crow.codegen.app.checkSourceManifestTheme
 import crow.codegen.app.renderCrowManifest
 import crow.codegen.manifest.AndroidBackupConfig
-import crow.codegen.manifest.AndroidShareTargetConfig
 import crow.codegen.manifest.AndroidShortcutConfig
 import crow.codegen.manifest.AndroidSigningConfig
 import crow.codegen.manifest.ConfigNode
@@ -504,9 +503,7 @@ public class CrowAppPlugin : Plugin<Project> {
                 val variantAndroid = flavorPlan?.resolvedManifest?.manifest?.android
                 val effectiveAndroid = variantAndroid ?: manifestPlan?.manifest?.android
                 val variantShortcuts = effectiveAndroid?.shortcuts.orEmpty()
-                val variantShareTargets = effectiveAndroid?.shareTargets.orEmpty()
-                val variantHasShortcuts =
-                    variantShortcuts.isNotEmpty() || variantShareTargets.isNotEmpty()
+                val variantHasShortcuts = variantShortcuts.isNotEmpty()
                 val genManifest =
                     project.tasks.register(
                         "generateCrowApp${cap}Manifest",
@@ -668,9 +665,7 @@ public class CrowAppPlugin : Plugin<Project> {
                             applicationId.set(variant.applicationId)
                             applicationName.set(extension.applicationName)
                             accessor.set(extension.accessor)
-                            shortcutsJson.set(
-                                encodeShortcutsPayload(variantShortcuts, variantShareTargets)
-                            )
+                            shortcutsJson.set(encodeShortcutsPayload(variantShortcuts))
                             outputDir.set(
                                 project.layout.buildDirectory.dir(
                                     "generated/crow/app/${variant.name}/shortcuts-res"
@@ -1681,14 +1676,17 @@ public abstract class GenerateCrowShortcutsResources : DefaultTask() {
                     "@CrowApp shortcuts validation failed:\n  ${CrowShortcutsResources.NEEDS_CROW_APP}"
                 )
         val pkg = packageName.orNull?.takeIf { it.isNotBlank() } ?: plan.defaultPackageName
-        val launcherClass =
-            if (pkg.isEmpty()) ".${appEntry.activityName}" else "$pkg.${appEntry.activityName}"
-        val (shortcuts, shareTargets) = decodeShortcutsPayload(shortcutsJson.get())
+        if (pkg.isBlank()) {
+            throw GradleException(
+                "@CrowApp shortcuts codegen failed:\n  ${CrowShortcutsResources.NEEDS_QUALIFIED_LAUNCHER_CLASS}"
+            )
+        }
+        val launcherClass = "$pkg.${appEntry.activityName}"
+        val shortcuts = decodeShortcutsPayload(shortcutsJson.get())
         val files =
             try {
                 CrowShortcutsResources.files(
                     shortcuts = shortcuts,
-                    shareTargets = shareTargets,
                     applicationId = applicationId.get(),
                     launcherActivityClass = launcherClass,
                 )
@@ -1755,7 +1753,7 @@ public abstract class GenerateCrowAppManifest : DefaultTask() {
     /** `crow.jsonc` `android.deepLinks`, opened by the generated launch activity. */
     @get:Input public abstract val deepLinks: ListProperty<String>
 
-    /** Whether `crow.jsonc` declares `android.shortcuts` or `android.shareTargets`. */
+    /** Whether `crow.jsonc` declares `android.shortcuts`. */
     @get:Input public abstract val hasShortcuts: Property<Boolean>
 
     /** `crow.jsonc` `android.queryLauncherApps`: a `MAIN`/`LAUNCHER` `<queries>` entry. */
@@ -2085,10 +2083,7 @@ public abstract class GenerateCrowConfigKotlin : DefaultTask() {
     }
 }
 
-private fun encodeShortcutsPayload(
-    shortcuts: List<AndroidShortcutConfig>,
-    shareTargets: List<AndroidShareTargetConfig>,
-): String =
+private fun encodeShortcutsPayload(shortcuts: List<AndroidShortcutConfig>): String =
     ConfigNode.ObjectNode(
             linkedMapOf(
                 "shortcuts" to
@@ -2116,67 +2111,33 @@ private fun encodeShortcutsPayload(
                                 )
                             )
                         }
-                    ),
-                "shareTargets" to
-                    ConfigNode.ArrayNode(
-                        shareTargets.map { t ->
-                            ConfigNode.ObjectNode(
-                                linkedMapOf(
-                                    "category" to ConfigNode.StringNode(t.category),
-                                    "mimeTypes" to
-                                        ConfigNode.ArrayNode(
-                                            t.mimeTypes.map(ConfigNode::StringNode)
-                                        ),
-                                )
-                            )
-                        }
-                    ),
+                    )
             )
         )
         .toCanonicalJson()
 
-private fun decodeShortcutsPayload(
-    rawJson: String
-): Pair<List<AndroidShortcutConfig>, List<AndroidShareTargetConfig>> {
+private fun decodeShortcutsPayload(rawJson: String): List<AndroidShortcutConfig> {
     val root = JsoncParser.parseObject(rawJson, "crow-shortcuts-task-input.json")
-    val shortcuts =
-        (root.entries["shortcuts"] as? ConfigNode.ArrayNode)
-            ?.elements
-            .orEmpty()
-            .map { el ->
-                val obj = el as ConfigNode.ObjectNode
-                AndroidShortcutConfig(
-                    id = (obj.entries["id"] as ConfigNode.StringNode).value,
-                    shortLabel = (obj.entries["shortLabel"] as ConfigNode.StringNode).value,
-                    route = (obj.entries["route"] as ConfigNode.StringNode).value,
-                    longLabel = (obj.entries["longLabel"] as? ConfigNode.StringNode)?.value,
-                    disabledMessage =
-                        (obj.entries["disabledMessage"] as? ConfigNode.StringNode)?.value,
-                    icon = (obj.entries["icon"] as? ConfigNode.StringNode)?.value,
-                    enabled = (obj.entries["enabled"] as? ConfigNode.BoolNode)?.value ?: true,
-                    categories =
-                        (obj.entries["categories"] as? ConfigNode.ArrayNode)
-                            ?.elements
-                            .orEmpty()
-                            .map { (it as ConfigNode.StringNode).value },
-                )
-            }
-    val shareTargets =
-        (root.entries["shareTargets"] as? ConfigNode.ArrayNode)
-            ?.elements
-            .orEmpty()
-            .map { el ->
-                val obj = el as ConfigNode.ObjectNode
-                AndroidShareTargetConfig(
-                    category = (obj.entries["category"] as ConfigNode.StringNode).value,
-                    mimeTypes =
-                        (obj.entries["mimeTypes"] as? ConfigNode.ArrayNode)
-                            ?.elements
-                            .orEmpty()
-                            .map { (it as ConfigNode.StringNode).value },
-                )
-            }
-    return shortcuts to shareTargets
+    return (root.entries["shortcuts"] as? ConfigNode.ArrayNode)
+        ?.elements
+        .orEmpty()
+        .map { el ->
+            val obj = el as ConfigNode.ObjectNode
+            AndroidShortcutConfig(
+                id = (obj.entries["id"] as ConfigNode.StringNode).value,
+                shortLabel = (obj.entries["shortLabel"] as ConfigNode.StringNode).value,
+                route = (obj.entries["route"] as ConfigNode.StringNode).value,
+                longLabel = (obj.entries["longLabel"] as? ConfigNode.StringNode)?.value,
+                disabledMessage = (obj.entries["disabledMessage"] as? ConfigNode.StringNode)?.value,
+                icon = (obj.entries["icon"] as? ConfigNode.StringNode)?.value,
+                enabled = (obj.entries["enabled"] as? ConfigNode.BoolNode)?.value ?: true,
+                categories =
+                    (obj.entries["categories"] as? ConfigNode.ArrayNode)
+                        ?.elements
+                        .orEmpty()
+                        .map { (it as ConfigNode.StringNode).value },
+            )
+        }
 }
 
 private fun encodeRawConfigEntry(key: String, value: ConfigValue): String {

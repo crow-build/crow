@@ -6,7 +6,6 @@ import crow.codegen.app.CrowShortcutsResources
 import crow.codegen.app.CrowThemeConfig
 import crow.codegen.app.CrowThemeResources
 import crow.codegen.manifest.AndroidBackupConfig
-import crow.codegen.manifest.AndroidShareTargetConfig
 import crow.codegen.manifest.AndroidShortcutConfig
 import crow.codegen.manifest.ManifestLoader
 import crow.routes.gradle.RoutesExtension
@@ -1556,12 +1555,6 @@ class CrowManifestGradleConfigTest {
                             "icon": "@drawable/ic_new_chat",
                             "route": "/chat/new"
                           }
-                        ],
-                        "shareTargets": [
-                          {
-                            "category": "crow.shortcut.category.TEXT_SHARE_TARGET",
-                            "mimeTypes": ["text/plain"]
-                          }
                         ]
                         """
                             .trimIndent()
@@ -1619,13 +1612,6 @@ class CrowManifestGradleConfigTest {
                                     longLabel = "Start a new chat",
                                     icon = "@drawable/ic_new_chat",
                                     route = "/chat/new",
-                                )
-                            ),
-                        shareTargets =
-                            listOf(
-                                AndroidShareTargetConfig(
-                                    category = "crow.shortcut.category.TEXT_SHARE_TARGET",
-                                    mimeTypes = listOf("text/plain"),
                                 )
                             ),
                         applicationId = "com.example.sc.id",
@@ -1701,6 +1687,46 @@ class CrowManifestGradleConfigTest {
                 CrowShortcutsResources.NEEDS_CROW_APP in resErr.message.orEmpty(),
                 resErr.message,
             )
+        } finally {
+            rootDir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun crowShortcutsTaskRejectsEmptyPackageInsteadOfLeadingDotActivity() {
+        val rootDir = Files.createTempDirectory("crow-plugin-shortcuts-empty-pkg-").toFile()
+        try {
+            val srcDir = File(rootDir, "src/main/kotlin").apply { mkdirs() }
+            File(srcDir, "App.kt")
+                .writeText(
+                    """
+                    import crow.runtime.CrowApp
+                    import crow.runtime.Ui
+                    @CrowApp @Ui fun Root() {}
+                    """
+                        .trimIndent()
+                )
+            val outDir = File(rootDir, "out")
+            val project = ProjectBuilder.builder().withProjectDir(rootDir).build()
+            val task =
+                project.tasks
+                    .register("genShortcutsEmptyPkg", GenerateCrowShortcutsResources::class.java)
+                    .get()
+            task.sourceDir.set(srcDir)
+            task.packageName.set("")
+            task.applicationId.set("com.example.sc")
+            task.shortcutsJson.set(
+                """{"shortcuts":[{"categories":[],"disabledMessage":null,"enabled":true,"icon":null,"id":"home","longLabel":null,"route":"/","shortLabel":"Home"}]}"""
+            )
+            task.outputDir.set(outDir)
+
+            val err = assertFailsWith<GradleException> { task.generate() }
+            assertTrue(
+                "@CrowApp shortcuts codegen failed:" in err.message.orEmpty() &&
+                    CrowShortcutsResources.NEEDS_QUALIFIED_LAUNCHER_CLASS in err.message.orEmpty(),
+                err.message,
+            )
+            assertTrue(!outDir.exists() || outDir.listFiles().isNullOrEmpty())
         } finally {
             rootDir.deleteRecursively()
         }
