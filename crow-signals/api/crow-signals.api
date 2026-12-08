@@ -458,6 +458,7 @@ public abstract interface class crow/signals/Prop {
 }
 
 public final class crow/signals/PropsKt {
+	public static final fun propOf (Lcrow/signals/Read;)Lcrow/signals/Prop;
 	public static final fun readBooleanProp (Lcrow/signals/BooleanProp;Z)Z
 	public static final fun readDoubleProp (Lcrow/signals/DoubleProp;D)D
 	public static final fun readFloatProp (Lcrow/signals/FloatProp;F)F

@@ -1,0 +1,7 @@
+# R8 release dex (minifyReleaseWithR8 output, all classes*.dex summed), main 93f7c60c vs agent/cc4 50afe18c.
+# Branch rebuilt with --rerun-tasks; obfuscated, so only totals are comparable.
+# gradle :benchmarks:pokedex-crow:minifyReleaseWithR8 :apps:raven:minifyReleaseWithR8
+# cat <app>/build/intermediates/dex/release/minifyReleaseWithR8/*.dex | wc -c
+app            main      cc4       delta
+pokedex-crow   527264    527360    +96
+raven          2048176   2047984   -192

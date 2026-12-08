@@ -13,6 +13,7 @@ import crow.signals.*
 class Rec(val log: MutableList<String>) : UiScope {
     var openedRegions = 0
     var capturedIntProp: IntProp? = null
+    val capturedProps = ArrayList<Prop<*>?>()
     val clicks = HashMap<String, () -> Unit>()
     override fun openRegion(): UiRegion {
         openedRegions++
@@ -32,6 +33,7 @@ class Sink(val log: MutableList<String>, val id: String) : Bindable<String>, Int
 @Ui fun Label(@Once id: String, text: String) {
     val rec = currentUiScope() as Rec
     val live = liveProp(text)
+    rec.capturedProps += live
     if (live != null) bind(live, Sink(rec.log, id)) else rec.log += id + "=" + untrack { text }
 }
 
@@ -108,6 +110,136 @@ class E2OptimizationTest {
             bytecode.contains("IntTable"),
             "direct IntSignal pass-through must not create IntTable:\n$bytecode",
         )
+    }
+
+    @Test
+    fun signalAndDerivedReadsPassDirectlyAsPropWithoutSlotOrTable() {
+        val result =
+            compile(
+                "directRefSignal",
+                """
+                import crow.runtime.*
+                import crow.signals.*
+
+                @Ui fun Screen(title: Signal<String>, upper: Derived<String>) {
+                    Label("a", title.value)
+                    Label("b", upper.value)
+                    Label("c", title())
+                }
+
+                @OptIn(GeneratedCodeApi::class)
+                fun run(): List<String> {
+                    val log = ArrayList<String>()
+                    val rec = Rec(log)
+                    val title = signal("Hi")
+                    root { dispose ->
+                        val upper = derived { title.value.uppercase() }
+                        invokeUi({ Screen(title, upper) }, rec)
+                        val props = rec.capturedProps
+                        log += "same=" + (props[0] === title) + "," + (props[1] === upper) + "," +
+                            (props[2] === title)
+                        title.value = "Yo"
+                        flush()
+                        dispose()
+                    }
+                    return log
+                }
+                """
+                    .trimIndent(),
+            )
+        assertEquals(
+            listOf("a=Hi", "b=HI", "c=Hi", "same=true,true,true", "a=Yo", "b=YO", "c=Yo"),
+            run(result),
+        )
+        val bytecode = javap(result, "AppKt")
+        assertFalse(bytecode.contains("RefSlot"), "bare reads must not use RefSlot:\n$bytecode")
+        assertFalse(bytecode.contains("RefTable"), "bare reads must not use RefTable:\n$bytecode")
+    }
+
+    @Test
+    fun otherReadImplementationsGetAGetterThatReadsValue() {
+        val result =
+            compile(
+                "directRefCustomRead",
+                """
+                import crow.runtime.*
+                import crow.signals.*
+
+                class Shout(private val source: Signal<String>) : Read<String> {
+                    override val value: String get() = source.value + "!"
+                    override fun peek(): String = source.peek() + "!"
+                }
+
+                @Ui fun Screen(shout: Shout) {
+                    Label("a", shout.value)
+                }
+
+                @OptIn(GeneratedCodeApi::class)
+                fun run(): List<String> {
+                    val log = ArrayList<String>()
+                    val rec = Rec(log)
+                    val source = signal("hey")
+                    val shout = Shout(source)
+                    root { dispose ->
+                        invokeUi({ Screen(shout) }, rec)
+                        log += "wrapped=" + (rec.capturedProps[0] !== (shout as Any))
+                        source.value = "ho"
+                        flush()
+                        dispose()
+                    }
+                    return log
+                }
+                """
+                    .trimIndent(),
+            )
+        assertEquals(listOf("a=hey!", "wrapped=true", "a=ho!"), run(result))
+        val bytecode = javap(result, "AppKt")
+        assertTrue(bytecode.contains("propOf"), "a stable Read uses propOf:\n$bytecode")
+        assertFalse(bytecode.contains("RefSlot"), "no RefSlot for a stable Read:\n$bytecode")
+    }
+
+    @Test
+    fun readsThroughAnOpenPropertyOrAnInvokeOverrideKeepTheGeneralPath() {
+        val result =
+            compile(
+                "directRefNegative",
+                """
+                import crow.runtime.*
+                import crow.signals.*
+
+                open class Holder(open val title: Signal<String>)
+
+                class Loud(private val source: Signal<String>) : Read<String> {
+                    override val value: String get() = source.value
+                    override fun peek(): String = source.peek()
+                    override fun invoke(): String = source.value.uppercase()
+                }
+
+                @Ui fun Screen(holder: Holder, loud: Loud) {
+                    Label("a", holder.title.value)
+                    Label("b", loud())
+                }
+
+                @OptIn(GeneratedCodeApi::class)
+                fun run(): List<String> {
+                    val log = ArrayList<String>()
+                    val rec = Rec(log)
+                    val title = signal("x")
+                    root { dispose ->
+                        invokeUi({ Screen(Holder(title), Loud(title)) }, rec)
+                        title.value = "y"
+                        flush()
+                        dispose()
+                    }
+                    return log
+                }
+                """
+                    .trimIndent(),
+            )
+        assertEquals(listOf("a=x", "b=X", "a=y", "b=Y"), run(result))
+        val bytecode = javap(result, "AppKt")
+        assertFalse(bytecode.contains("propOf"), "these reads must skip propOf:\n$bytecode")
+        assertTrue(bytecode.contains("RefSlot"), "they keep the thunk-table path:\n$bytecode")
     }
 
     @Test
