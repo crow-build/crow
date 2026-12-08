@@ -12,6 +12,7 @@ import crow.codegen.lint.CrowLinter
 import crow.codegen.lint.LintOptions
 import crow.codegen.lint.LintSeverity
 import crow.codegen.app.buildSourceManifestOverlayModel
+import crow.codegen.app.checkCapabilityLibraries
 import crow.codegen.app.checkSourceManifestTheme
 import crow.codegen.app.renderCrowManifest
 import crow.codegen.manifest.AndroidBackupConfig
@@ -34,11 +35,19 @@ import org.gradle.api.Project
 import org.gradle.api.artifacts.ExternalModuleDependency
 import org.gradle.api.artifacts.ModuleDependency
 import org.gradle.api.artifacts.ProjectDependency
+import org.gradle.api.artifacts.component.ModuleComponentIdentifier
+import org.gradle.api.artifacts.component.ModuleComponentSelector
+import org.gradle.api.artifacts.component.ProjectComponentSelector
+import org.gradle.api.artifacts.component.ProjectComponentIdentifier
+import org.gradle.api.artifacts.result.ResolvedComponentResult
+import org.gradle.api.artifacts.result.ResolvedDependencyResult
+import org.gradle.api.artifacts.result.UnresolvedDependencyResult
 import org.gradle.api.file.DirectoryProperty
 import org.gradle.api.file.RegularFileProperty
 import org.gradle.api.provider.ListProperty
 import org.gradle.api.provider.MapProperty
 import org.gradle.api.provider.Property
+import org.gradle.api.provider.SetProperty
 import org.gradle.api.tasks.CacheableTask
 import org.gradle.api.tasks.Input
 import org.gradle.api.tasks.InputDirectory
@@ -518,6 +527,10 @@ public class CrowAppPlugin : Plugin<Project> {
                         backupRules.set(manifestPlan?.backup != null)
                         mediaBackgroundAudio.set(mediaExtension.backgroundAudio)
                         mediaPictureInPicture.set(mediaExtension.pictureInPicture)
+                        runtimeLibraries.set(
+                            variant.runtimeConfiguration.incoming.resolutionResult.rootComponent
+                                .map(::runtimeLibraryNames)
+                        )
                         systemExactAlarms.set(systemExtension.exactAlarms)
                         systemNotificationListener.set(systemExtension.notificationListener)
                         systemAssistant.set(systemExtension.assistant)
@@ -1611,6 +1624,12 @@ public abstract class GenerateCrowAppManifest : DefaultTask() {
 
     @get:Input public abstract val mediaPictureInPicture: Property<Boolean>
 
+    /**
+     * Artifact and project names on the variant's resolved runtime classpath, direct or
+     * transitive, for [checkCapabilityLibraries].
+     */
+    @get:Input public abstract val runtimeLibraries: SetProperty<String>
+
     @get:Input public abstract val systemExactAlarms: Property<Boolean>
 
     @get:Input public abstract val systemNotificationListener: Property<Boolean>
@@ -1682,6 +1701,15 @@ public abstract class GenerateCrowAppManifest : DefaultTask() {
                 system = systemConfig,
                 plan = plan,
                 sourceManifestXml = manifestXml,
+            )
+            checkCapabilityLibraries(
+                system = systemConfig,
+                media =
+                    CrowMediaManifestConfig(
+                        backgroundAudio = mediaBackgroundAudio.getOrElse(false),
+                        pictureInPicture = mediaPictureInPicture.getOrElse(false),
+                    ),
+                presentLibraries = runtimeLibraries.get(),
             )
             checkSourceManifestTheme(manifestXml, theme.get())
         } catch (e: CrowAppException) {
@@ -1963,4 +1991,36 @@ private fun hasDrawableResource(resDir: File, iconRef: String?): Boolean {
                 (dir.name == "drawable" || dir.name.startsWith("drawable-")) &&
                 dir.listFiles().orEmpty().any { it.isFile && it.nameWithoutExtension == name }
         }
+}
+
+/**
+ * Names of every component reachable from [root]: a project's name or a module's artifact name
+ * (`crow-system`, `media3-session`), plus the requested name of any dependency that didn't
+ * resolve. The app's own project is included and is harmless.
+ */
+internal fun runtimeLibraryNames(root: ResolvedComponentResult): Set<String> {
+    val names = HashSet<String>()
+    val seen = HashSet<ResolvedComponentResult>()
+    val queue = ArrayDeque<ResolvedComponentResult>().apply { add(root) }
+    while (queue.isNotEmpty()) {
+        val component = queue.removeFirst()
+        if (!seen.add(component)) continue
+        when (val id = component.id) {
+            is ProjectComponentIdentifier -> names += id.projectName
+            is ModuleComponentIdentifier -> names += id.module
+        }
+        for (dep in component.dependencies) {
+            when (dep) {
+                is ResolvedDependencyResult -> queue.add(dep.selected)
+                // Requested but unresolved: the build fails on it elsewhere with its own error,
+                // so it counts as present here rather than adding a second, misleading one.
+                is UnresolvedDependencyResult ->
+                    when (val requested = dep.requested) {
+                        is ProjectComponentSelector -> names += requested.projectPath.substringAfterLast(':')
+                        is ModuleComponentSelector -> names += requested.module
+                    }
+            }
+        }
+    }
+    return names
 }

@@ -25,6 +25,7 @@ Every capability attaches lazily to `ProcessHost` (`process.notifications`, `pro
 }
 ```
 
+- Any `android.system` flag needs `crow-system` on the runtime classpath (directly or through another library); without it both build paths fail, since Android would crash on the missing service class only when it starts the service.
 - Starting a `ForegroundType` not declared in `android.system.foreground.types` throws `IllegalStateException` immediately.
 - **Process-death rule:** Register ALL notification action handlers (`onAction`), work handlers (`work.register`), and alarm handlers (`alarms.register`) once at process start (inside `@CrowApplication` or your `@CrowApp(process = ...)` entry) so cold wake-ups after OS kill always find their handler. Registering a duplicate name throws `IllegalArgumentException`; referencing an unregistered handler throws `IllegalStateException` in debug builds.
 - **Payload & threading rules:** All action/work/alarm string payloads are capped at **8 KB UTF-8** (checked at construction). Handlers start on `Dispatchers.Crow` (UI/signal thread) — move disk/network/CPU work to `Dispatchers.IO`/`Default` via `withContext` so frames don't drop and receiver 9-second budgets can cancel cleanly.
