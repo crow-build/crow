@@ -11,6 +11,7 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Paint
+import android.graphics.Rect
 import android.graphics.Typeface
 import android.graphics.drawable.Icon
 import android.net.Uri
@@ -26,10 +27,9 @@ import crow.signals.externalSignal
 import crow.signals.flush
 import crow.signals.onCleanup
 import crow.signals.runWithOwner
-import crow.ui.ADAPTIVE_ICON_DEFAULT_SIZE_PX
-import crow.ui.adaptiveIconSizePx
 import crow.ui.toAdaptiveIconBitmap
 import java.util.Locale
+import kotlin.math.roundToInt
 import kotlin.coroutines.coroutineContext
 import kotlinx.coroutines.CompletableJob
 import kotlinx.coroutines.CoroutineDispatcher
@@ -546,7 +546,21 @@ internal class AndroidShortcuts(
 
     internal companion object {
         internal const val TAG: String = "CrowSystem"
-        internal const val ADAPTIVE_ICON_SIZE_PX: Int = ADAPTIVE_ICON_DEFAULT_SIZE_PX
+        /** `108 dp` at `2×` (xhdpi): the smallest adaptive icon bitmap we publish. */
+        internal const val ADAPTIVE_ICON_SIZE_PX: Int = 216
+
+        /** `108 dp` at `3×`: larger bitmaps only grow the Binder payload, not the sharpness. */
+        internal const val ADAPTIVE_ICON_MAX_SIZE_PX: Int = 324
+
+        /** The adaptive icon size for [density], clamped to `216..324` px. */
+        internal fun adaptiveIconSizePx(density: Float): Int {
+            require(density.isFinite() && density > 0f) {
+                "Adaptive icon density must be positive and finite: $density"
+            }
+            return (108f * density)
+                .roundToInt()
+                .coerceIn(ADAPTIVE_ICON_SIZE_PX, ADAPTIVE_ICON_MAX_SIZE_PX)
+        }
         internal const val DEFAULT_ICON_CACHE_CAPACITY: Int = 16
         private const val MONOGRAM_BASE_TEXT_RATIO: Float = 64f / 216f
         private const val MONOGRAM_SAFE_WIDTH_RATIO: Float = 56f / 108f
@@ -592,6 +606,16 @@ internal class AndroidShortcuts(
         ): Icon? =
             when (icon) {
                 is ShortcutIcon.Resource -> Icon.createWithResource(context, icon.resId)
+                is ShortcutIcon.Symbol ->
+                    Icon.createWithAdaptiveBitmap(
+                        icon.symbol.toAdaptiveIconBitmap(
+                            tint = icon.tint,
+                            background = icon.background,
+                            sizePx = sizePx,
+                            style = icon.style,
+                            context = context,
+                        )
+                    )
                 is ShortcutIcon.Monogram ->
                     Icon.createWithAdaptiveBitmap(renderMonogramBitmap(icon, sizePx))
                 is ShortcutIcon.AdaptiveImage -> {
@@ -663,8 +687,8 @@ internal class AndroidShortcuts(
                 decoded.recycle()
                 return null
             }
-            // Preserve crisp pre-rendered square adaptive PNGs (for example 216x216 from
-            // VectorSymbol.toAdaptiveIconPng) without blurry upscaling on higher-density screens.
+            // Keep a square image already between 216 px and the target as is: scaling it up would
+            // only blur it.
             if (
                 decoded.width == decoded.height &&
                     decoded.width in ADAPTIVE_ICON_SIZE_PX..targetSizePx &&
@@ -672,9 +696,60 @@ internal class AndroidShortcuts(
             ) {
                 return decoded
             }
-            val cropped = decoded.toAdaptiveIconBitmap(targetSizePx)
+            val cropped = centerCropAdaptiveBitmap(decoded, targetSizePx)
             if (cropped !== decoded) decoded.recycle()
             return cropped
+        }
+
+        /**
+         * Center-crops [source] full bleed into a new square `ARGB_8888` bitmap of [sizePx]. Never
+         * mutates or recycles [source]; a hardware bitmap is copied to software first.
+         */
+        internal fun centerCropAdaptiveBitmap(source: Bitmap, sizePx: Int): Bitmap {
+            require(sizePx > 0) { "Adaptive icon sizePx must be positive: $sizePx" }
+            require(!source.isRecycled && source.width > 0 && source.height > 0) {
+                "Source bitmap must be non-recycled with positive dimensions"
+            }
+            val readable =
+                if (source.config == Bitmap.Config.HARDWARE) {
+                    checkNotNull(source.copy(Bitmap.Config.ARGB_8888, false)) {
+                        "Failed to copy a hardware bitmap to software"
+                    }
+                } else {
+                    source
+                }
+            try {
+                val side = minOf(readable.width, readable.height)
+                // Crop to an exact square before scaling: API 26-28 Skia bleeds pixels from
+                // outside a srcRect into a filtered scale.
+                val square =
+                    if (readable.width == readable.height) {
+                        readable
+                    } else {
+                        Bitmap.createBitmap(
+                            readable,
+                            (readable.width - side) / 2,
+                            (readable.height - side) / 2,
+                            side,
+                            side,
+                        )
+                    }
+                try {
+                    val out = Bitmap.createBitmap(sizePx, sizePx, Bitmap.Config.ARGB_8888)
+                    Canvas(out)
+                        .drawBitmap(
+                            square,
+                            Rect(0, 0, side, side),
+                            Rect(0, 0, sizePx, sizePx),
+                            Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG),
+                        )
+                    return out
+                } finally {
+                    if (square !== readable) square.recycle()
+                }
+            } finally {
+                if (readable !== source) readable.recycle()
+            }
         }
 
         internal fun renderMonogramBitmap(

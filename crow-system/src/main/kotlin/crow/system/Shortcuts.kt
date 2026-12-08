@@ -13,6 +13,8 @@ import crow.signals.currentOwner
 import crow.signals.effect
 import crow.signals.runWithOwner
 import crow.signals.untrack
+import crow.ui.SymbolStyle
+import crow.ui.VectorSymbol
 import crow.ui.node.androidContext
 
 /**
@@ -50,14 +52,13 @@ public sealed interface ShortcutTarget {
  * Icon rendered for a dynamic or pinned shortcut (`SHORTCUTS.md` §2, §2.3).
  *
  * Pure data variants keep shortcut descriptors testable in JVM fakes ([FakeShortcuts]) with value
- * equality for reactive diffing. On Android, `ProcessHost.shortcuts` rasterizes `AdaptiveImage`,
- * `AdaptiveFile`, and `Monogram` icons off the UI thread (`Dispatchers.Default`) into platform
- * `android.graphics.drawable.Icon` instances sized for Android's 108 dp adaptive icon canvas (with
- * a 72 dp centered safe zone) and caches them in a bounded content-keyed LRU cache.
+ * equality for reactive diffing. On Android, `ProcessHost.shortcuts` draws [Symbol],
+ * [AdaptiveImage], [AdaptiveFile] and [Monogram] icons off the main thread (`Dispatchers.Default`)
+ * onto Android's 108 dp adaptive canvas (72 dp safe zone) and keeps recent ones in a small cache,
+ * so an [AppShortcuts] block can describe icons freely.
  *
- * To build adaptive icons from a `crow.ui.VectorSymbol` or `crow-image` source (`Bitmap` /
- * `ImageLoader`), use `toAdaptiveIconPng` / `loadAdaptiveIconPng` from `crow-ui` and pass the
- * encoded bytes to [AdaptiveImage].
+ * For an image from `crow-image`, pass its encoded bytes as [AdaptiveImage] or its file as
+ * [AdaptiveFile]; both are center-cropped full bleed.
  */
 public sealed interface ShortcutIcon {
     /**
@@ -71,6 +72,25 @@ public sealed interface ShortcutIcon {
             require(resId != 0) { "ShortcutIcon.Resource resId must not be 0" }
         }
     }
+
+    /**
+     * A [VectorSymbol] (for example from `crow-symbols`) drawn in [tint] at 48 dp in the middle of a
+     * full-bleed [background], the way `Icon` draws it (variable-font glyph when the app ships the
+     * font, vector paths otherwise). Use it for shortcuts that stand for a place or an action.
+     *
+     * Equality uses the symbol's identity, which is what `crow-symbols` constants give you.
+     *
+     * @property symbol The symbol to draw.
+     * @property tint ARGB color of the symbol.
+     * @property background ARGB color of the whole adaptive canvas.
+     * @property style Fill, weight, grade and softness of the symbol.
+     */
+    public data class Symbol(
+        public val symbol: VectorSymbol,
+        public val tint: Int,
+        public val background: Int,
+        public val style: SymbolStyle = SymbolStyle.Regular,
+    ) : ShortcutIcon
 
     /**
      * Encoded PNG/JPEG/WebP image bytes scaled center-crop across the 108 dp adaptive canvas. Use
@@ -210,9 +230,10 @@ public interface Shortcuts {
      *
      * **Threading:** Validation, normalization, and background rate-limit checks run synchronously
      * on the calling thread (throwing [IllegalArgumentException] immediately on duplicate
-     * [Shortcut.id] values). On Android, icon rasterization (`AdaptiveImage`, `AdaptiveFile`,
-     * `Monogram`), content-keyed LRU caching, and `ShortcutManager.setDynamicShortcuts` execute off
-     * the UI thread on `Dispatchers.Default` so reactive effects on `Dispatchers.Crow` never block.
+     * [Shortcut.id] values). On Android, drawing icons ([ShortcutIcon.Symbol], `AdaptiveImage`,
+     * `AdaptiveFile`, `Monogram`), their LRU cache, and `ShortcutManager.setDynamicShortcuts` run
+     * off the UI thread on `Dispatchers.Default` so reactive effects on `Dispatchers.Crow` never
+     * block.
      * Each call advances a monotonic generation counter and cancels any in-flight publish so a slow
      * superseded list can never overwrite a newer list, [remove], [disable], or [removeAll], and
      * disposing `ProcessHost.owner` cancels pending work and clears cached bitmaps.

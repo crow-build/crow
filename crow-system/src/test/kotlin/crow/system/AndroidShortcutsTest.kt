@@ -5,7 +5,9 @@ import android.content.Intent
 import android.content.pm.ShortcutInfo
 import android.content.pm.ShortcutManager
 import android.graphics.Bitmap
+import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.Paint
 import android.graphics.drawable.Icon
 import android.net.Uri
 import android.os.Build
@@ -19,7 +21,6 @@ import crow.signals.effect
 import crow.signals.flush
 import crow.signals.runWithOwner
 import crow.ui.node.CrowApplication
-import crow.ui.toAdaptiveIconPng
 import crow.ui.vectorSymbol
 import java.io.ByteArrayOutputStream
 import java.io.File
@@ -31,6 +32,7 @@ import java.util.concurrent.atomic.AtomicReference
 import kotlin.math.abs
 import kotlin.math.sqrt
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertNotEquals
 import kotlin.test.assertNotNull
@@ -722,27 +724,25 @@ class AndroidShortcutsTest {
     @Test
     @Config(application = TestShortcutsApp::class)
     @GraphicsMode(GraphicsMode.Mode.NATIVE)
-    fun vectorSymbolAdaptivePngPublishesAdaptiveIconEndToEnd() {
+    fun symbolIconPublishesFullBleedAdaptiveIconAndReusesTheCache() {
         val app = RuntimeEnvironment.getApplication() as TestShortcutsApp
         val sm = app.getSystemService(ShortcutManager::class.java)
         shadowOf(sm).setMaxShortcutCountPerActivity(5)
 
         val sym = vectorSymbol("badge", "M4,4H20V20H4Z", viewport = 24f)
-        val png = sym.toAdaptiveIconPng(tint = Color.WHITE, background = 0xFF6366F1.toInt())
+        val indigo = 0xFF6366F1.toInt()
+        fun badge() =
+            Shortcut(
+                id = "sym_badge",
+                shortLabel = "Badge",
+                target = ShortcutTarget.Uri("crow://badge"),
+                icon = ShortcutIcon.Symbol(sym, tint = Color.WHITE, background = indigo),
+            )
+        // Same symbol and colors compare equal, so AppShortcuts skips a redundant push.
+        assertEquals(badge(), badge())
 
         val shortcuts = app.processHost.shortcuts as AndroidShortcuts
-        assertTrue(
-            shortcuts.setDynamic(
-                listOf(
-                    Shortcut(
-                        id = "sym_badge",
-                        shortLabel = "Badge",
-                        target = ShortcutTarget.Uri("crow://badge"),
-                        icon = ShortcutIcon.AdaptiveImage(png),
-                    )
-                )
-            )
-        )
+        assertTrue(shortcuts.setDynamic(listOf(badge())))
         shortcuts.awaitPendingPublish()
 
         val published = sm.dynamicShortcuts.single()
@@ -751,6 +751,53 @@ class AndroidShortcutsTest {
             assertNotNull(ReflectionHelpers.callInstanceMethod<Icon?>(published, "getIcon"))
         if (Build.VERSION.SDK_INT >= 28) {
             assertEquals(Icon.TYPE_ADAPTIVE_BITMAP, icon.type)
+            val bmp = ReflectionHelpers.callInstanceMethod<Bitmap>(icon, "getBitmap")
+            // Background fills the bleed; the white symbol sits in the middle.
+            assertEquals(indigo, bmp.getPixel(0, 0))
+            assertEquals(Color.WHITE, bmp.getPixel(bmp.width / 2, bmp.height / 2))
         }
+
+        // A second publish of the same icon is a cache hit, not a second rasterization.
+        val misses = shortcuts.iconCache.missCount
+        val hits = shortcuts.iconCache.hitCount
+        assertTrue(shortcuts.setDynamic(listOf(badge().copy(shortLabel = "Badge 2"))))
+        shortcuts.awaitPendingPublish()
+        assertEquals(misses, shortcuts.iconCache.missCount)
+        assertEquals(hits + 1, shortcuts.iconCache.hitCount)
+        assertEquals("Badge 2", sm.dynamicShortcuts.single().shortLabel)
+    }
+
+    @Test
+    fun adaptiveIconSizeFollowsDensityBetween216And324() {
+        assertEquals(216, AndroidShortcuts.adaptiveIconSizePx(1.0f))
+        assertEquals(216, AndroidShortcuts.adaptiveIconSizePx(2.0f))
+        assertEquals(270, AndroidShortcuts.adaptiveIconSizePx(2.5f))
+        assertEquals(324, AndroidShortcuts.adaptiveIconSizePx(3.0f))
+        assertEquals(324, AndroidShortcuts.adaptiveIconSizePx(4.0f))
+        assertFailsWith<IllegalArgumentException> { AndroidShortcuts.adaptiveIconSizePx(0f) }
+        assertFailsWith<IllegalArgumentException> { AndroidShortcuts.adaptiveIconSizePx(Float.NaN) }
+    }
+
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun centerCropFillsTheCanvasFromTheMiddleWithoutTouchingTheSource() {
+        // Landscape 400x200: red side strips, green 200x200 middle.
+        val landscape = Bitmap.createBitmap(400, 200, Bitmap.Config.ARGB_8888)
+        landscape.eraseColor(Color.RED)
+        Canvas(landscape).drawRect(100f, 0f, 300f, 200f, Paint().apply { color = Color.GREEN })
+        val cropped = AndroidShortcuts.centerCropAdaptiveBitmap(landscape, 216)
+        assertFalse(landscape.isRecycled)
+        assertEquals(216, cropped.width)
+        for ((x, y) in listOf(0 to 0, 215 to 0, 0 to 215, 215 to 215, 108 to 108)) {
+            assertEquals(Color.GREEN, cropped.getPixel(x, y), "($x, $y)")
+        }
+
+        // Portrait 200x400: blue top and bottom, yellow middle.
+        val portrait = Bitmap.createBitmap(200, 400, Bitmap.Config.ARGB_8888)
+        portrait.eraseColor(Color.BLUE)
+        Canvas(portrait).drawRect(0f, 100f, 200f, 300f, Paint().apply { color = Color.YELLOW })
+        val croppedPortrait = AndroidShortcuts.centerCropAdaptiveBitmap(portrait, 216)
+        assertEquals(Color.YELLOW, croppedPortrait.getPixel(0, 0))
+        assertEquals(Color.YELLOW, croppedPortrait.getPixel(215, 215))
     }
 }

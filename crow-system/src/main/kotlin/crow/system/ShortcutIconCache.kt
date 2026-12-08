@@ -19,6 +19,9 @@ internal sealed interface ShortcutIconCacheKey {
         val sizePx: Int,
     ) : ShortcutIconCacheKey
 
+    /** Holds the symbol itself: `VectorSymbol` compares by identity, like `crow-symbols` constants. */
+    data class Symbol(val icon: ShortcutIcon.Symbol, val sizePx: Int) : ShortcutIconCacheKey
+
     data class AdaptiveImageHash(
         val sha256: ByteArray,
         val byteLength: Int,
@@ -54,6 +57,7 @@ internal sealed interface ShortcutIconCacheKey {
         fun from(icon: ShortcutIcon, sizePx: Int): ShortcutIconCacheKey? =
             when (icon) {
                 is ShortcutIcon.Resource -> null
+                is ShortcutIcon.Symbol -> Symbol(icon, sizePx)
                 is ShortcutIcon.Monogram ->
                     Monogram(
                         label = AndroidShortcuts.formatMonogramText(icon.text),
