@@ -4,6 +4,7 @@ import crow.agent.AgentEvent
 import crow.agent.Capability
 import crow.agent.CapabilityGrantState
 import crow.agent.GrantDuration
+import crow.agent.InterAgentTools
 import crow.agent.ScopeMode
 import crow.agent.VaultAuditEntry
 import crow.agent.VaultAuditOutcome
@@ -331,6 +332,7 @@ internal object ActivityFormatter {
                             toolName = ev.toolName,
                             argumentsJson = req?.argumentsJson,
                             isError = ev.isError,
+                            ravenNames = ravenNames,
                         )
                     items +=
                         ActivityItem(
@@ -352,7 +354,7 @@ internal object ActivityFormatter {
                                 id = id,
                                 agentId = entry.agentId,
                                 ravenName = ravenName,
-                                description = formatPendingTool(ev.toolName, ev.argumentsJson),
+                                description = formatPendingTool(ev.toolName, ev.argumentsJson, ravenNames),
                                 timestampMillis = ev.timestampMillis,
                                 category = ActivityCategory.Action,
                                 tone = ActivityTone.Neutral,
@@ -366,7 +368,7 @@ internal object ActivityFormatter {
                             id = id,
                             agentId = entry.agentId,
                             ravenName = ravenName,
-                            description = formatApprovalRequest(ev.toolName, ev.argumentsJson),
+                            description = formatApprovalRequest(ev.toolName, ev.argumentsJson, ravenNames),
                             timestampMillis = ev.timestampMillis,
                             category = ActivityCategory.Approval,
                             tone = if (ev.tainted) ActivityTone.Warning else ActivityTone.Neutral,
@@ -393,7 +395,7 @@ internal object ActivityFormatter {
                         continue
                     }
                     val req = approvalRequests[entry.agentId to ev.approvalId]
-                    val action = shortActionLabel(req?.toolName, req?.argumentsJson)
+                    val action = shortActionLabel(req?.toolName, req?.argumentsJson, ravenNames)
                     val desc =
                         if (ev.approved) "You allowed $action once"
                         else "You denied $action"
@@ -504,9 +506,11 @@ internal object ActivityFormatter {
         toolName: String,
         argumentsJson: String?,
         isError: Boolean,
+        ravenNames: Map<String, String>,
     ): String {
         val path = safePath(argumentsJson)
         val timerLabel = safeField(argumentsJson, "label")
+        val targetRaven = safeTargetRaven(argumentsJson, ravenNames)
         return if (isError) {
             when (toolName) {
                 "read" -> if (path != null) "Couldn't read $path" else "Couldn't read file"
@@ -518,6 +522,8 @@ internal object ActivityFormatter {
                     if (timerLabel != null) "Couldn't set timer “$timerLabel”" else "Couldn't set timer"
                 "list_timers" -> "Couldn't check timers"
                 "cancel_timer" -> "Couldn't cancel timer"
+                InterAgentTools.TOOL_SEND_TO_RAVEN ->
+                    if (targetRaven != null) "Couldn't message $targetRaven" else "Couldn't message another raven"
                 "generate_image" -> "Couldn't generate image"
                 else -> INTENT_WORDS[toolName]?.failed ?: "Couldn't use $toolName"
             }
@@ -533,15 +539,22 @@ internal object ActivityFormatter {
                     if (timerLabel != null) "Set timer “$timerLabel”" else "Set a timer"
                 "list_timers" -> "Checked timers"
                 "cancel_timer" -> "Cancelled a timer"
+                InterAgentTools.TOOL_SEND_TO_RAVEN ->
+                    if (targetRaven != null) "Messaged $targetRaven" else "Messaged another raven"
                 "generate_image" -> "Generated an image"
                 else -> INTENT_WORDS[toolName]?.done ?: "Used $toolName"
             }
         }
     }
 
-    private fun formatPendingTool(toolName: String, argumentsJson: String?): String {
+    private fun formatPendingTool(
+        toolName: String,
+        argumentsJson: String?,
+        ravenNames: Map<String, String>,
+    ): String {
         val path = safePath(argumentsJson)
         val timerLabel = safeField(argumentsJson, "label")
+        val targetRaven = safeTargetRaven(argumentsJson, ravenNames)
         return when (toolName) {
             "read" -> if (path != null) "Reading $path" else "Reading a file"
             "write" -> if (path != null) "Saving $path" else "Saving a file"
@@ -551,13 +564,19 @@ internal object ActivityFormatter {
             "set_timer" -> if (timerLabel != null) "Setting timer “$timerLabel”" else "Setting a timer"
             "list_timers" -> "Checking timers"
             "cancel_timer" -> "Cancelling a timer"
+            InterAgentTools.TOOL_SEND_TO_RAVEN ->
+                if (targetRaven != null) "Messaging $targetRaven" else "Messaging another raven"
             "generate_image" -> "Generating an image"
             else -> INTENT_WORDS[toolName]?.pending ?: "Using $toolName"
         }
     }
 
-    private fun formatApprovalRequest(toolName: String, argumentsJson: String?): String =
-        "Asked to ${shortActionLabel(toolName, argumentsJson)}"
+    private fun formatApprovalRequest(
+        toolName: String,
+        argumentsJson: String?,
+        ravenNames: Map<String, String>,
+    ): String =
+        "Asked to ${shortActionLabel(toolName, argumentsJson, ravenNames)}"
 
     private fun formatCapabilityGrant(capability: Capability, duration: GrantDuration): String {
         val capLabel = CapabilityMeta.label(capability)
@@ -570,9 +589,14 @@ internal object ActivityFormatter {
         return "You allowed $capLabel $suffix"
     }
 
-    private fun shortActionLabel(toolName: String?, argumentsJson: String?): String {
+    private fun shortActionLabel(
+        toolName: String?,
+        argumentsJson: String?,
+        ravenNames: Map<String, String>,
+    ): String {
         val path = safePath(argumentsJson)
         val timerLabel = safeField(argumentsJson, "label")
+        val targetRaven = safeTargetRaven(argumentsJson, ravenNames)
         return when (toolName) {
             "read" -> if (path != null) "read $path" else "read a file"
             "write" -> if (path != null) "save $path" else "save a file"
@@ -582,10 +606,23 @@ internal object ActivityFormatter {
             "set_timer" -> if (timerLabel != null) "set timer “$timerLabel”" else "set a timer"
             "list_timers" -> "check timers"
             "cancel_timer" -> "cancel a timer"
+            InterAgentTools.TOOL_SEND_TO_RAVEN ->
+                if (targetRaven != null) "message $targetRaven" else "message another raven"
             "generate_image" -> "generate an image"
             null -> "run an action"
             else -> INTENT_WORDS[toolName]?.action ?: "use $toolName"
         }
+    }
+
+    /** Resolves `to_raven_id` to its display name; never reads `message` (`RAVEN-R8.md` §7). */
+    private fun safeTargetRaven(
+        argumentsJson: String?,
+        ravenNames: Map<String, String>,
+    ): String? {
+        val targetId = safeField(argumentsJson, "to_raven_id") ?: return null
+        val displayName = ravenNames[targetId]?.replace(Regex("\\s+"), " ")?.trim()?.takeIf { it.isNotEmpty() }
+        val resolved = displayName ?: targetId
+        return if (resolved.length <= LABEL_LIMIT) resolved else resolved.take(LABEL_LIMIT) + "…"
     }
 
     private fun safePath(argumentsJson: String?): String? =

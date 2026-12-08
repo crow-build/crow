@@ -746,6 +746,63 @@ class RavenRepliesTest {
     }
 
     @Test
+    fun aRavenMessageThatArrivesMidRunGetsItsOwnTaggedReplyAfterTheRun() {
+        // Messages from other ravens are never absorbed mid-run; they start the next run.
+        val gate = Gate()
+        val s =
+            setup(
+                handler = { _, idx ->
+                    if (idx == 0) {
+                        gate.entered.complete(Unit)
+                        kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) { gate.release.await() }
+                        call("c1", "read", """{"path":"USER.md"}""")
+                    } else {
+                        ModelResponse(text = if (idx == 1) "Nothing new." else "Added oat milk.")
+                    }
+                },
+                io = Dispatchers.IO,
+            )
+        val muninn =
+            s.ravens.create(
+                crow.agent.AgentProfile(
+                    id = "",
+                    identity = crow.agent.AgentIdentity("Muninn", Ravens.AVATARS.last(), Ravens.COLORS.last()),
+                    rules = "",
+                    primary = false,
+                )
+            )
+        assertTrue(s.chat.send("Check my notes"))
+        s.awaitCondition { gate.entered.isCompleted }
+        checkNotNull(s.chat.ravenReplies).host.enqueue(
+            agentId = s.id,
+            event =
+                crow.agent.InboxEvent.ExternalEvent(
+                    id = "raven:m1",
+                    source = "raven:${muninn.id}",
+                    text = "Add oat milk to the list.",
+                    provenance = crow.agent.Provenance.Untrusted,
+                    createdAtMillis = 60_000L,
+                    hopCount = 1,
+                ),
+            wake = true,
+        )
+        gate.release.complete(Unit)
+        s.awaitCondition {
+            s.chat.state.messages.peek().let { all ->
+                all.count { it.role == MessageRole.Assistant } == 2 &&
+                    all.last().status.peek() == MessageStatus.Complete
+            }
+        }
+
+        val replies = s.chat.state.messages.peek().filter { it.role == MessageRole.Assistant }
+        assertEquals("Nothing new.", replies[0].text.peek())
+        assertNull(replies[0].senderLabel.peek(), "the person's message started the first reply")
+        assertEquals("Muninn", replies[1].senderLabel.peek())
+        assertEquals("Added oat milk.", replies[1].text.peek())
+        assertEquals("Muninn", s.chat.repository.loadMessages(s.conversationId).last().senderLabel)
+    }
+
+    @Test
     fun aReplyHasOneImage() {
         val s =
             setup(
@@ -1005,6 +1062,7 @@ class RavenRepliesTest {
                 "set_timer",
                 "list_timers",
                 "cancel_timer",
+                "send_to_raven",
             ),
             toolNames,
         )

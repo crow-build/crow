@@ -99,7 +99,8 @@ internal object ConversationCodec : StoreCodec<Conversation> {
  * Message records. Field positions are kept from earlier layouts so old records still decode: 9 and
  * 11 are retired (always empty), 10 held the parent message in schema 1. 13 holds the reply's steps,
  * one per line as `<state>|<title>`; 14 is `1` when the person started fresh after the message;
- * 15 holds the durable `runId` for raven runs; 16 holds the timer label when a timer woke the reply.
+ * 15 holds the durable `runId` for raven runs; 16 holds the timer label when a timer woke the reply;
+ * 17 holds the sender raven's name when another raven woke the reply (`RAVEN-R8.md` §7).
  */
 internal object MessageCodec : StoreCodec<ChatMessage> {
     override fun encode(value: ChatMessage): String =
@@ -122,6 +123,7 @@ internal object MessageCodec : StoreCodec<ChatMessage> {
                 if (value.freshAfter) "1" else "",
                 value.runId.orEmpty(),
                 value.timerLabel.orEmpty(),
+                value.senderLabel.orEmpty(),
             )
         )
 
@@ -148,6 +150,7 @@ internal object MessageCodec : StoreCodec<ChatMessage> {
             freshAfter = f.getOrNull(14) == "1",
             runId = f.getOrNull(15)?.ifEmpty { null },
             timerLabel = f.getOrNull(16)?.ifEmpty { null },
+            senderLabel = f.getOrNull(17)?.ifEmpty { null },
         )
     }
 

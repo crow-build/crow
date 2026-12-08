@@ -161,6 +161,16 @@ public data class AgentReplayState(
     val resolvedPhonePoolApprovals: Map<String, AgentEvent.ApprovalResolved> = emptyMap(),
     /** Set of approval IDs already resolved in this log (for idempotent inbox deduplication). */
     val resolvedApprovalIds: Set<String> = emptySet(),
+    /**
+     * Maximum cross-raven relay hop count absorbed by the currently active run (`RAVEN-R8.md` §7).
+     * Reset to `0` whenever a run starts, finishes, stops, or fails.
+     */
+    val activeRunHopCount: Int = 0,
+    /**
+     * Per-tool count of non-error [AgentEvent.ToolResult] completions recorded in the currently
+     * active run, keyed by tool name. Reset whenever a run starts, finishes, stops, or fails.
+     */
+    val activeRunToolSuccessCounts: Map<String, Int> = emptyMap(),
 ) {
     /** Returns the turn-scoped key identifying [callId] within [currentTurnSeq]. */
     public fun turnCallKey(callId: String): String = "$currentTurnSeq:$callId"
@@ -245,6 +255,7 @@ public object AgentReplay {
         val resolvedPhonePoolByCallKey = LinkedHashMap<String, AgentEvent.ApprovalResolved>()
         val resolvedApprovalIds = LinkedHashSet<String>()
         val taskGrantedCapabilities = LinkedHashSet<Capability>()
+        val activeRunToolSuccessCounts = LinkedHashMap<String, Int>()
 
         var activeRunId: String? = null
         var currentTurnSeq = 0L
@@ -255,6 +266,7 @@ public object AgentReplay {
         var lastErrorKind: ModelErrorKind? = null
         var runCount = 0
         var resumeAttempts = 0
+        var activeRunHopCount = 0
 
         fun add(
             message: ModelMessage,
@@ -308,6 +320,8 @@ public object AgentReplay {
                     runCount++
                     resumeAttempts = 0
                     taskGrantedCapabilities.clear()
+                    activeRunHopCount = 0
+                    activeRunToolSuccessCounts.clear()
                 }
                 is AgentEvent.RunResumed -> {
                     if (e.runId == activeRunId) {
@@ -316,6 +330,9 @@ public object AgentReplay {
                 }
                 is AgentEvent.UserMessage -> {
                     absorbedIds += e.id
+                    if (activeRunId != null && e.hopCount > activeRunHopCount) {
+                        activeRunHopCount = e.hopCount
+                    }
                     val msg = ModelMessage(role = ModelRole.User, content = e.text)
                     val tainted = e.provenance == Provenance.Untrusted
                     val sources = if (tainted && e.source != null) listOf(e.source) else emptyList()
@@ -428,6 +445,10 @@ public object AgentReplay {
                     val key = "$currentTurnSeq:${e.callId}"
                     completedCallKeys += key
                     requestedCalls.remove(key)
+                    if (activeRunId != null && e.runId == activeRunId && !e.isError) {
+                        activeRunToolSuccessCounts[e.toolName] =
+                            (activeRunToolSuccessCounts[e.toolName] ?: 0) + 1
+                    }
                     val tainted = e.provenance == Provenance.Untrusted
                     val sources = if (tainted && e.source != null) listOf(e.source) else emptyList()
                     add(
@@ -457,6 +478,8 @@ public object AgentReplay {
                     lastFinalText = e.finalText
                     resumeAttempts = 0
                     taskGrantedCapabilities.clear()
+                    activeRunHopCount = 0
+                    activeRunToolSuccessCounts.clear()
                     requestedCalls.clear()
                     pendingApprovals.clear()
                     flushDeferredIfReady()
@@ -466,6 +489,8 @@ public object AgentReplay {
                     status = AgentRunStatus.Stopped
                     resumeAttempts = 0
                     taskGrantedCapabilities.clear()
+                    activeRunHopCount = 0
+                    activeRunToolSuccessCounts.clear()
                     answerCutOffCalls(STOPPED_TOOL_RESULT)
                     if (e.partialText.isNotBlank()) {
                         add(
@@ -482,6 +507,8 @@ public object AgentReplay {
                     lastErrorKind = e.kind
                     resumeAttempts = 0
                     taskGrantedCapabilities.clear()
+                    activeRunHopCount = 0
+                    activeRunToolSuccessCounts.clear()
                     // A dead run's unfinished calls never run, and later runs never resurrect them.
                     answerCutOffCalls(FAILED_TOOL_RESULT)
                 }
@@ -525,6 +552,8 @@ public object AgentReplay {
             messageHiddenItems = messageHiddenItems,
             resolvedPhonePoolApprovals = resolvedPhonePoolByCallKey,
             resolvedApprovalIds = resolvedApprovalIds,
+            activeRunHopCount = activeRunHopCount,
+            activeRunToolSuccessCounts = activeRunToolSuccessCounts.toMap(),
         )
     }
 
@@ -1339,6 +1368,7 @@ public class AgentRunner(
                                 timestampMillis = ev.createdAtMillis,
                                 source = source,
                                 hiddenItems = mergedHidden,
+                                hopCount = ev.hopCount,
                             )
                         )
                         appendedAny = true
@@ -1518,6 +1548,7 @@ public class AgentRunner(
             }
         }
         val secretValues = vault.knownSecretValues()
+        val toolSuccessCounts = state.activeRunToolSuccessCounts.toMutableMap()
         for (call in state.pendingToolCalls) {
             currentCoroutineContext().ensureActive()
             val callKey = state.turnCallKey(call.callId)
@@ -1766,6 +1797,8 @@ public class AgentRunner(
                     vault = vault,
                     clock = clock,
                     idempotencyKey = "$runId:${state.currentTurnSeq}:${call.callId}",
+                    hopCount = state.activeRunHopCount,
+                    priorSuccessfulCallsInRun = toolSuccessCounts[tool.name] ?: 0,
                 )
             val result =
                 runOrRecoverCall(
@@ -1775,6 +1808,9 @@ public class AgentRunner(
                     alreadyStarted = callKey in state.startedToolCallIds,
                     context = ctx,
                 )
+            if (!result.isError) {
+                toolSuccessCounts[tool.name] = (toolSuccessCounts[tool.name] ?: 0) + 1
+            }
             val safeSource =
                 if (result.provenance == Provenance.Untrusted) {
                     TaintSources.normalize(result.source, secretValues)
