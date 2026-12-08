@@ -18,7 +18,7 @@ internal class SignalNode<T>(
     override val immediate: Boolean = false,
     /** Mirrors state outside the graph ([externalSignal]): writes are never staged by an action. */
     private val external: Boolean = false,
-) : StagedSignal, Signal<T> {
+) : StagedSignal, Signal<T>, Prop<T> {
     override var subsHead: Link? = null
     override var subsTail: Link? = null
     override var version: Int = 0
@@ -58,6 +58,9 @@ internal class SignalNode<T>(
     }
 
     override fun set(value: T) = write(value)
+
+    /** Reads [value], so [propOf] can pass this signal to a reference prop as is. */
+    override fun get(): T = value
 
     override fun update(transform: (T) -> T) = write(transform(peekLatest()))
 
@@ -116,7 +119,7 @@ internal class DerivedNode<T>(
      * Owned, non-lazy derived values stay subscribed to their sources for their owner's lifetime.
      */
     private val keepAlive: Boolean,
-) : Computation(parent), Source, Derived<T> {
+) : Computation(parent), Source, Derived<T>, Prop<T> {
     override var subsHead: Link? = null
     override var subsTail: Link? = null
     override var version: Int = 0
@@ -134,6 +137,9 @@ internal class DerivedNode<T>(
 
     override val subscribesToDeps: Boolean
         get() = flags and SUBSCRIBED != 0
+
+    /** Reads [value], so [propOf] can pass this derived value to a reference prop as is. */
+    override fun get(): T = value
 
     override val value: T
         get() {
