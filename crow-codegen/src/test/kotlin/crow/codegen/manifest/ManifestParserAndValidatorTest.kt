@@ -545,6 +545,7 @@ class ManifestParserAndValidatorTest {
               "android": {
                 "system": {
                   "exactAlarms": true,
+                  "notificationListener": true,
                   "foreground": {
                     "types": ["dataSync", "specialUse", "mediaProcessing"],
                     "specialUseReason": "Runs user-configured local agent tasks"
@@ -561,6 +562,7 @@ class ManifestParserAndValidatorTest {
 
             [android.system]
             exactAlarms = true
+            notificationListener = true
 
             [android.system.foreground]
             types = ["dataSync", "specialUse", "mediaProcessing"]
@@ -573,6 +575,8 @@ class ManifestParserAndValidatorTest {
         assertEquals(fromJsonc, fromToml)
         assertEquals(fromJsonc.manifestHash(), fromToml.manifestHash())
         assertTrue(fromJsonc.android.system.exactAlarms)
+        assertTrue(fromJsonc.android.system.notificationListener)
+        assertTrue(fromJsonc.android.system.isEnabled)
         assertEquals(
             listOf("dataSync", "specialUse", "mediaProcessing"),
             fromJsonc.android.system.foreground?.types,
@@ -591,6 +595,22 @@ class ManifestParserAndValidatorTest {
             )
         val plainAndroid = plain.toCanonicalConfigNode().entries["android"] as ConfigNode.ObjectNode
         assertTrue("system" !in plainAndroid.entries)
+        assertFalse(plain.android.system.notificationListener)
+        assertFalse(plain.android.system.isEnabled)
+
+        // Enabling only notificationListener marks android.system as enabled and includes it in
+        // the canonical config node.
+        val listenerOnly =
+            ManifestLoader.parseString(
+                """{"name": "sys-demo", "package": "com.example.sysdemo", "android": {"system": {"notificationListener": true}}}""",
+                ManifestFormat.Jsonc,
+            )
+        assertTrue(listenerOnly.android.system.notificationListener)
+        assertTrue(listenerOnly.android.system.isEnabled)
+        val listenerAndroid =
+            listenerOnly.toCanonicalConfigNode().entries["android"] as ConfigNode.ObjectNode
+        val listenerSystem = listenerAndroid.entries["system"] as ConfigNode.ObjectNode
+        assertEquals(ConfigNode.BoolNode(true), listenerSystem.entries["notificationListener"])
 
         // Unknown keys under android.system and android.system.foreground fail with span.
         val unknownSystem =

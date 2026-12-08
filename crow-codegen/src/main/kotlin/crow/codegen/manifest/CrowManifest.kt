@@ -79,10 +79,14 @@ public data class AndroidSystemForegroundConfig(
 public data class AndroidSystemConfig(
     public val exactAlarms: Boolean = false,
     public val foreground: AndroidSystemForegroundConfig? = null,
+    public val notificationListener: Boolean = false,
 ) {
     /** `true` when any `android.system` capability is enabled and requires a `CrowApplication`. */
     public val isEnabled: Boolean
-        get() = exactAlarms || (foreground != null && foreground.types.isNotEmpty())
+        get() =
+            exactAlarms ||
+                notificationListener ||
+                (foreground != null && foreground.types.isNotEmpty())
 }
 
 /**
@@ -602,11 +606,18 @@ public data class CrowManifest(
                     )
                 )
         }
-        if (android.system.exactAlarms || android.system.foreground != null) {
+        if (
+            android.system.exactAlarms ||
+                android.system.notificationListener ||
+                android.system.foreground != null
+        ) {
             val sysMap =
                 linkedMapOf<String, ConfigNode>(
                     "exactAlarms" to ConfigNode.BoolNode(android.system.exactAlarms)
                 )
+            if (android.system.notificationListener) {
+                sysMap["notificationListener"] = ConfigNode.BoolNode(true)
+            }
             android.system.foreground?.let { fg ->
                 sysMap["foreground"] =
                     ConfigNode.ObjectNode(
@@ -906,7 +917,7 @@ public object ManifestLoader {
         )
     private val ANDROID_MEDIA_KEYS = setOf("backgroundAudio", "pictureInPicture")
     private val ANDROID_SPLASH_KEYS = setOf("icon", "iconBackground")
-    private val ANDROID_SYSTEM_KEYS = setOf("exactAlarms", "foreground")
+    private val ANDROID_SYSTEM_KEYS = setOf("exactAlarms", "foreground", "notificationListener")
     private val ANDROID_SYSTEM_FOREGROUND_KEYS = setOf("types", "specialUseReason")
     private val ANDROID_BACKUP_KEYS = setOf("exclude", "excludeFromCloud")
     private val ANDROID_SIGNING_KEYS =
@@ -1425,6 +1436,8 @@ public object ManifestLoader {
                                     specialUseReason = optStr(fg, "specialUseReason"),
                                 )
                             },
+                        notificationListener =
+                            systemObj?.let { optBool(it, "notificationListener") } ?: false,
                     ),
                 proguardFiles = androidObj?.let { optStrList(it, "proguardFiles") } ?: emptyList(),
                 signing =

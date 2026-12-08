@@ -159,22 +159,30 @@ public class CrowMediaManifestContributor(public val config: CrowMediaManifestCo
  * @param specialUseReason Play-review subtype description emitted via
  *   `android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE`; required when `specialUse` is listed and
  *   forbidden otherwise.
+ * @param notificationListener Emits `crow.system.CrowNotificationListenerService` with
+ *   `android.permission.BIND_NOTIFICATION_LISTENER_SERVICE` and the `NotificationListenerService`
+ *   intent filter (`android:exported="true"`).
  */
 public data class CrowSystemManifestConfig(
     public val exactAlarms: Boolean = false,
     public val foregroundTypes: List<String> = emptyList(),
     public val specialUseReason: String? = null,
+    public val notificationListener: Boolean = false,
 ) {
     /** `true` when any `android.system` capability is enabled and requires a `CrowApplication`. */
     public val isEnabled: Boolean
-        get() = exactAlarms || foregroundTypes.isNotEmpty()
+        get() = exactAlarms || notificationListener || foregroundTypes.isNotEmpty()
 
     /**
      * `true` when any system field is populated (including an invalid standalone
      * `specialUseReason`).
      */
     public val hasAnyConfig: Boolean
-        get() = exactAlarms || foregroundTypes.isNotEmpty() || specialUseReason != null
+        get() =
+            exactAlarms ||
+                notificationListener ||
+                foregroundTypes.isNotEmpty() ||
+                specialUseReason != null
 }
 
 /**
@@ -182,8 +190,10 @@ public data class CrowSystemManifestConfig(
  * §4).
  *
  * Emits `SCHEDULE_EXACT_ALARM`, `FOREGROUND_SERVICE` + per-type `FOREGROUND_SERVICE_*` permissions,
- * the `crow.system.CrowForegroundService` `<service>` declaration (`android:exported="false"`), and
- * the `android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE` `<property>` when `specialUse` is listed.
+ * the `crow.system.CrowForegroundService` `<service>` declaration (`android:exported="false"`), the
+ * `android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE` `<property>` when `specialUse` is listed, and the
+ * `crow.system.CrowNotificationListenerService` `<service>` declaration when `notificationListener`
+ * is enabled.
  */
 public class CrowSystemManifestContributor(public val config: CrowSystemManifestConfig) :
     CrowManifestContributor {
@@ -204,8 +214,12 @@ public class CrowSystemManifestContributor(public val config: CrowSystemManifest
         }
         val updatedPermissions = (model.permissions + addedPermissions).distinct()
 
-        val updatedServices =
-            if (config.foregroundTypes.isNotEmpty()) {
+        val updatedServices = buildList {
+            addAll(model.services)
+            if (
+                config.foregroundTypes.isNotEmpty() &&
+                    none { FOREGROUND_SERVICE_CLASS in it }
+            ) {
                 val typeAttr = config.foregroundTypes.joinToString("|")
                 val systemService =
                     if ("specialUse" in config.foregroundTypes) {
@@ -230,14 +244,27 @@ public class CrowSystemManifestContributor(public val config: CrowSystemManifest
                 """
                             .trimIndent()
                     }
-                if (model.services.any { FOREGROUND_SERVICE_CLASS in it }) {
-                    model.services
-                } else {
-                    model.services + systemService
-                }
-            } else {
-                model.services
+                add(systemService)
             }
+            if (
+                config.notificationListener &&
+                    none { NOTIFICATION_LISTENER_SERVICE_CLASS in it }
+            ) {
+                add(
+                    """
+                    <service
+                        android:name="$NOTIFICATION_LISTENER_SERVICE_CLASS"
+                        android:exported="true"
+                        android:permission="$BIND_NOTIFICATION_LISTENER_PERMISSION">
+                        <intent-filter>
+                            <action android:name="$NOTIFICATION_LISTENER_ACTION" />
+                        </intent-filter>
+                    </service>
+                    """
+                        .trimIndent()
+                )
+            }
+        }
 
         return model.copy(
             services = updatedServices,
@@ -256,6 +283,21 @@ public class CrowSystemManifestContributor(public val config: CrowSystemManifest
 
         /** Fully qualified Android `Service` class hosted by `crow-system` (`SYSTEM.md` §4). */
         public const val FOREGROUND_SERVICE_CLASS: String = "crow.system.CrowForegroundService"
+
+        /**
+         * Fully qualified Android `NotificationListenerService` class hosted by `crow-system`
+         * (`RAVEN-R8.md` §3.1).
+         */
+        public const val NOTIFICATION_LISTENER_SERVICE_CLASS: String =
+            "crow.system.CrowNotificationListenerService"
+
+        /** Android permission guarding a `NotificationListenerService` `<service>` entry. */
+        public const val BIND_NOTIFICATION_LISTENER_PERMISSION: String =
+            "android.permission.BIND_NOTIFICATION_LISTENER_SERVICE"
+
+        /** Intent-filter action Android binds `NotificationListenerService` implementations with. */
+        public const val NOTIFICATION_LISTENER_ACTION: String =
+            "android.service.notification.NotificationListenerService"
 
         /**
          * Android manifest `<property>` name for Play-review `specialUse` foreground service

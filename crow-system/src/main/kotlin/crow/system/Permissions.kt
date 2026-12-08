@@ -57,6 +57,17 @@ public enum class SpecialAccess {
      * `ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS` dialog.
      */
     IgnoreBatteryOptimizations,
+
+    /**
+     * Notification listener access (`NotificationManager.isNotificationListenerAccessGranted` on
+     * API 27+, `Settings.Secure` `"enabled_notification_listeners"` on API 26).
+     *
+     * Backed by the same reactive signal as [ProcessHost.notificationListener]'s
+     * [NotificationListener.connected] so listener and permission readers never drift. Requires
+     * opting into `android.system.notificationListener: true` in `crow.jsonc`.
+     * [Permissions.openSettings] opens `Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS`.
+     */
+    NotificationListener,
 }
 
 /**
@@ -148,6 +159,7 @@ public val ProcessHost.permissions: Permissions
                     context = ctx,
                     notificationsSource = notificationsAllowedSource,
                     exactAlarmsSource = exactAlarmsAllowedSource,
+                    notificationListenerSource = notificationListenerAllowedSource,
                 )
             } else {
                 FakePermissions(this)
@@ -164,6 +176,7 @@ internal class AndroidPermissions(
     private val context: Context,
     private val notificationsSource: NotificationsAllowedSource,
     private val exactAlarmsSource: ExactAlarmsAllowedSource,
+    private val notificationListenerSource: NotificationListenerAllowedSource,
     private val sdkInt: Int = Build.VERSION.SDK_INT,
 ) : Permissions, AutoCloseable {
     private val lock = Any()
@@ -254,6 +267,7 @@ internal class AndroidPermissions(
             SpecialAccess.Notifications -> notificationsSource.allowed
             SpecialAccess.ExactAlarms -> exactAlarmsSource.allowed
             SpecialAccess.IgnoreBatteryOptimizations -> batteryOptimizationsSignal
+            SpecialAccess.NotificationListener -> notificationListenerSource.allowed
         }
 
     override fun openSettings(access: SpecialAccess): Boolean {
@@ -462,6 +476,8 @@ internal class AndroidPermissions(
                     }
                 SpecialAccess.IgnoreBatteryOptimizations ->
                     Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
+                SpecialAccess.NotificationListener ->
+                    Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)
             }
     }
 }

@@ -23,7 +23,9 @@ import crow.signals.runWithOwner
  * - [SpecialAccess.Notifications] and [SpecialAccess.ExactAlarms] default to `true` (and share the
  *   same underlying process signal sources as `FakeNotifications` and `FakeAlarms` when bound to a
  *   [ProcessHost]).
- * - [SpecialAccess.IgnoreBatteryOptimizations] defaults to `false`.
+ * - [SpecialAccess.IgnoreBatteryOptimizations] and [SpecialAccess.NotificationListener] default to
+ *   `false` ([SpecialAccess.NotificationListener] shares the same underlying process signal source
+ *   as [FakeNotificationListener] when bound to a [ProcessHost]).
  * - [canOpenSettings] defaults to `true`; [openSettings] also returns `false` while the bound
  *   [ProcessHost.isForeground] is `false`, matching Android background-launch restrictions.
  *
@@ -36,6 +38,8 @@ public class FakePermissions(private val process: ProcessHost? = null) :
     private val notificationsSource: NotificationsAllowedSource? =
         process?.notificationsAllowedSource
     private val exactAlarmsSource: ExactAlarmsAllowedSource? = process?.exactAlarmsAllowedSource
+    private val notificationListenerSource: NotificationListenerAllowedSource? =
+        process?.notificationListenerAllowedSource
 
     private val lock = Any()
     private val statuses = LinkedHashMap<String, PermissionStatus>()
@@ -56,6 +60,12 @@ public class FakePermissions(private val process: ProcessHost? = null) :
             lane = Lane.Immediate,
         )
     private val batteryOptimizationsSignal =
+        externalSignal(
+            initial = false,
+            equality = Equality.Structural,
+            lane = Lane.Immediate,
+        )
+    private val fallbackNotificationListenerSignal =
         externalSignal(
             initial = false,
             equality = Equality.Structural,
@@ -162,6 +172,14 @@ public class FakePermissions(private val process: ProcessHost? = null) :
             SpecialAccess.IgnoreBatteryOptimizations -> {
                 batteryOptimizationsSignal.value = allowed
             }
+            SpecialAccess.NotificationListener -> {
+                val src = notificationListenerSource
+                if (src != null) {
+                    src.set(allowed)
+                } else {
+                    fallbackNotificationListenerSignal.value = allowed
+                }
+            }
         }
     }
 
@@ -193,6 +211,8 @@ public class FakePermissions(private val process: ProcessHost? = null) :
                 notificationsSource?.allowed ?: fallbackNotificationsSignal
             SpecialAccess.ExactAlarms -> exactAlarmsSource?.allowed ?: fallbackExactAlarmsSignal
             SpecialAccess.IgnoreBatteryOptimizations -> batteryOptimizationsSignal
+            SpecialAccess.NotificationListener ->
+                notificationListenerSource?.allowed ?: fallbackNotificationListenerSignal
         }
 
     override fun openSettings(access: SpecialAccess): Boolean {

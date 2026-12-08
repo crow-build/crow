@@ -221,7 +221,7 @@ class CrowAppGeneratorTest {
                 )
             )
 
-        // Exact alarms + dataSync + specialUse + mediaProcessing.
+        // Exact alarms + notificationListener + dataSync + specialUse + mediaProcessing.
         val fullXml =
             generateCrowAppManifest(
                 plan = processPlan,
@@ -234,6 +234,7 @@ class CrowAppGeneratorTest {
                                 foregroundTypes =
                                     listOf("dataSync", "specialUse", "mediaProcessing"),
                                 specialUseReason = "Agent & inbox <sync>",
+                                notificationListener = true,
                             )
                     ),
             )
@@ -253,6 +254,91 @@ class CrowAppGeneratorTest {
             fullXml,
         )
         assertTrue("""android:value="Agent &amp; inbox &lt;sync&gt;"""" in fullXml, fullXml)
+        assertTrue(
+            """android:name="crow.system.CrowNotificationListenerService"""" in fullXml,
+            fullXml,
+        )
+        assertTrue(
+            """android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE"""" in
+                fullXml,
+            fullXml,
+        )
+        assertTrue(
+            """android:name="android.service.notification.NotificationListenerService"""" in fullXml,
+            fullXml,
+        )
+
+        // Notification listener only: emits CrowNotificationListenerService (exported=true,
+        // BIND_NOTIFICATION_LISTENER_SERVICE, NotificationListenerService intent filter) and zero
+        // foreground-service or exact-alarm entries.
+        val listenerOnlyXml =
+            generateCrowAppManifest(
+                plan = processPlan,
+                targetPackage = "com.example",
+                options =
+                    CrowManifestOptions(
+                        system = CrowSystemManifestConfig(notificationListener = true)
+                    ),
+            )
+        assertTrue(
+            """android:name="crow.system.CrowNotificationListenerService"""" in listenerOnlyXml,
+            listenerOnlyXml,
+        )
+        assertTrue(
+            """
+                    <service
+                        android:name="crow.system.CrowNotificationListenerService"
+                        android:exported="true"
+                        android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
+                        <intent-filter>
+                            <action android:name="android.service.notification.NotificationListenerService" />
+                        </intent-filter>
+                    </service>
+            """
+                .trimIndent()
+                .lines()
+                .joinToString("\n") { "        $it" } in listenerOnlyXml,
+            listenerOnlyXml,
+        )
+        assertTrue("""CrowForegroundService""" !in listenerOnlyXml, listenerOnlyXml)
+        assertTrue("""SCHEDULE_EXACT_ALARM""" !in listenerOnlyXml, listenerOnlyXml)
+
+        // Notification listener off (default): zero listener entries (SYSTEM.md Principle 3).
+        val defaultXml =
+            generateCrowAppManifest(
+                plan = processPlan,
+                targetPackage = "com.example",
+                options = CrowManifestOptions(),
+            )
+        assertTrue("""CrowNotificationListenerService""" !in defaultXml, defaultXml)
+        assertTrue("""BIND_NOTIFICATION_LISTENER_SERVICE""" !in defaultXml, defaultXml)
+        assertTrue("""NotificationListenerService""" !in defaultXml, defaultXml)
+
+        // Source-manifest overlay path also emits CrowNotificationListenerService identically.
+        val overlayXml =
+            renderCrowManifest(
+                buildSourceManifestOverlayModel(
+                    theme = CrowThemeResources.THEME,
+                    permissions = emptyList(),
+                    backgroundAudio = false,
+                    system = CrowSystemManifestConfig(notificationListener = true),
+                    existingAppAttrs = emptySet(),
+                )
+            )
+        assertTrue(
+            """android:name="crow.system.CrowNotificationListenerService"""" in overlayXml,
+            overlayXml,
+        )
+        assertTrue(
+            """android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE"""" in
+                overlayXml,
+            overlayXml,
+        )
+        assertTrue(
+            """android:name="android.service.notification.NotificationListenerService"""" in
+                overlayXml,
+            overlayXml,
+        )
 
         // Without specialUse: no PROPERTY_SPECIAL_USE_FGS_SUBTYPE and no SCHEDULE_EXACT_ALARM.
         val syncOnlyXml =
@@ -350,10 +436,11 @@ class CrowAppGeneratorTest {
             )
         val enabled = CrowSystemManifestConfig(exactAlarms = true)
         val fgEnabled = CrowSystemManifestConfig(foregroundTypes = listOf("dataSync"))
+        val listenerEnabled = CrowSystemManifestConfig(notificationListener = true)
         val disabled = CrowSystemManifestConfig()
 
         // Tier 1 without manifest android:name fails with instructions.
-        for (cfg in listOf(enabled, fgEnabled)) {
+        for (cfg in listOf(enabled, fgEnabled, listenerEnabled)) {
             val ex =
                 assertFailsWith<CrowAppException> {
                     checkSystemRequiresCrowApplication(cfg, tier1Plan, null)
@@ -376,6 +463,7 @@ class CrowAppGeneratorTest {
         // Generated CrowApplication (Tier 2) passes.
         checkSystemRequiresCrowApplication(enabled, tier2Plan, null)
         checkSystemRequiresCrowApplication(fgEnabled, tier2Plan, null)
+        checkSystemRequiresCrowApplication(listenerEnabled, tier2Plan, null)
 
         // Manually declared <application android:name="..."> (Tier 3) passes.
         checkSystemRequiresCrowApplication(

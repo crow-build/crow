@@ -871,6 +871,26 @@ public final class crow/agent/CapabilityGrantState : java/lang/Enum {
 	public static fun values ()[Lcrow/agent/CapabilityGrantState;
 }
 
+public final class crow/agent/CapturedNotification {
+	public fun <init> (Lcrow/agent/NotificationMetadata;Ljava/lang/String;Ljava/lang/String;Ljava/util/List;Ljava/util/List;)V
+	public synthetic fun <init> (Lcrow/agent/NotificationMetadata;Ljava/lang/String;Ljava/lang/String;Ljava/util/List;Ljava/util/List;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()Lcrow/agent/NotificationMetadata;
+	public final fun component2 ()Ljava/lang/String;
+	public final fun component3 ()Ljava/lang/String;
+	public final fun component4 ()Ljava/util/List;
+	public final fun component5 ()Ljava/util/List;
+	public final fun copy (Lcrow/agent/NotificationMetadata;Ljava/lang/String;Ljava/lang/String;Ljava/util/List;Ljava/util/List;)Lcrow/agent/CapturedNotification;
+	public static synthetic fun copy$default (Lcrow/agent/CapturedNotification;Lcrow/agent/NotificationMetadata;Ljava/lang/String;Ljava/lang/String;Ljava/util/List;Ljava/util/List;ILjava/lang/Object;)Lcrow/agent/CapturedNotification;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getHiddenItems ()Ljava/util/List;
+	public final fun getMessages ()Ljava/util/List;
+	public final fun getMetadata ()Lcrow/agent/NotificationMetadata;
+	public final fun getText ()Ljava/lang/String;
+	public final fun getTitle ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
 public final class crow/agent/ContactSummary {
 	public fun <init> (Ljava/lang/String;Ljava/util/List;Ljava/util/List;Ljava/lang/String;)V
 	public synthetic fun <init> (Ljava/lang/String;Ljava/util/List;Ljava/util/List;Ljava/lang/String;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
@@ -1701,6 +1721,30 @@ public final class crow/agent/ModelToolDefinition {
 	public fun toString ()Ljava/lang/String;
 }
 
+public abstract interface class crow/agent/NotificationBackend {
+	public abstract fun list (Ljava/lang/String;Ljava/lang/Long;ILkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public static synthetic fun list$default (Lcrow/agent/NotificationBackend;Ljava/lang/String;Ljava/lang/Long;ILkotlin/coroutines/Continuation;ILjava/lang/Object;)Ljava/lang/Object;
+	public abstract fun read (Ljava/util/List;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public abstract fun reply (Ljava/lang/String;Ljava/lang/String;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+}
+
+public final class crow/agent/NotificationBackend$DefaultImpls {
+	public static synthetic fun list$default (Lcrow/agent/NotificationBackend;Ljava/lang/String;Ljava/lang/Long;ILkotlin/coroutines/Continuation;ILjava/lang/Object;)Ljava/lang/Object;
+}
+
+public final class crow/agent/NotificationCategory : java/lang/Enum {
+	public static final field Calendar Lcrow/agent/NotificationCategory;
+	public static final field Delivery Lcrow/agent/NotificationCategory;
+	public static final field Other Lcrow/agent/NotificationCategory;
+	public static final field Personal Lcrow/agent/NotificationCategory;
+	public static final field Promo Lcrow/agent/NotificationCategory;
+	public static final field Security Lcrow/agent/NotificationCategory;
+	public static final field Work Lcrow/agent/NotificationCategory;
+	public static fun getEntries ()Lkotlin/enums/EnumEntries;
+	public static fun valueOf (Ljava/lang/String;)Lcrow/agent/NotificationCategory;
+	public static fun values ()[Lcrow/agent/NotificationCategory;
+}
+
 public final class crow/agent/NotificationLevel : java/lang/Enum {
 	public static final field Balanced Lcrow/agent/NotificationLevel;
 	public static final field Chatty Lcrow/agent/NotificationLevel;
@@ -1710,6 +1754,175 @@ public final class crow/agent/NotificationLevel : java/lang/Enum {
 	public static fun getEntries ()Lkotlin/enums/EnumEntries;
 	public static fun valueOf (Ljava/lang/String;)Lcrow/agent/NotificationLevel;
 	public static fun values ()[Lcrow/agent/NotificationLevel;
+}
+
+public abstract interface class crow/agent/NotificationListOutcome {
+}
+
+public final class crow/agent/NotificationListOutcome$Found : crow/agent/NotificationListOutcome {
+	public fun <init> (Ljava/util/List;)V
+	public final fun component1 ()Ljava/util/List;
+	public final fun copy (Ljava/util/List;)Lcrow/agent/NotificationListOutcome$Found;
+	public static synthetic fun copy$default (Lcrow/agent/NotificationListOutcome$Found;Ljava/util/List;ILjava/lang/Object;)Lcrow/agent/NotificationListOutcome$Found;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getNotifications ()Ljava/util/List;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class crow/agent/NotificationListOutcome$ListenerDisconnected : crow/agent/NotificationListOutcome {
+	public static final field INSTANCE Lcrow/agent/NotificationListOutcome$ListenerDisconnected;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class crow/agent/NotificationListOutcome$Unavailable : crow/agent/NotificationListOutcome {
+	public static final field INSTANCE Lcrow/agent/NotificationListOutcome$Unavailable;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class crow/agent/NotificationMessage {
+	public fun <init> (Ljava/lang/String;Ljava/lang/String;J)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun component2 ()Ljava/lang/String;
+	public final fun component3 ()J
+	public final fun copy (Ljava/lang/String;Ljava/lang/String;J)Lcrow/agent/NotificationMessage;
+	public static synthetic fun copy$default (Lcrow/agent/NotificationMessage;Ljava/lang/String;Ljava/lang/String;JILjava/lang/Object;)Lcrow/agent/NotificationMessage;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getSender ()Ljava/lang/String;
+	public final fun getText ()Ljava/lang/String;
+	public final fun getTimestampMillis ()J
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class crow/agent/NotificationMetadata {
+	public fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;JLjava/lang/String;Z)V
+	public synthetic fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;JLjava/lang/String;ZILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun component2 ()Ljava/lang/String;
+	public final fun component3 ()Ljava/lang/String;
+	public final fun component4 ()J
+	public final fun component5 ()Ljava/lang/String;
+	public final fun component6 ()Z
+	public final fun copy (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;JLjava/lang/String;Z)Lcrow/agent/NotificationMetadata;
+	public static synthetic fun copy$default (Lcrow/agent/NotificationMetadata;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;JLjava/lang/String;ZILjava/lang/Object;)Lcrow/agent/NotificationMetadata;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getAppLabel ()Ljava/lang/String;
+	public final fun getCanReply ()Z
+	public final fun getCategory ()Ljava/lang/String;
+	public final fun getId ()Ljava/lang/String;
+	public final fun getPackageName ()Ljava/lang/String;
+	public final fun getPostedAtMillis ()J
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public abstract interface class crow/agent/NotificationReadOutcome {
+}
+
+public final class crow/agent/NotificationReadOutcome$Found : crow/agent/NotificationReadOutcome {
+	public fun <init> (Ljava/util/List;)V
+	public final fun component1 ()Ljava/util/List;
+	public final fun copy (Ljava/util/List;)Lcrow/agent/NotificationReadOutcome$Found;
+	public static synthetic fun copy$default (Lcrow/agent/NotificationReadOutcome$Found;Ljava/util/List;ILjava/lang/Object;)Lcrow/agent/NotificationReadOutcome$Found;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getNotifications ()Ljava/util/List;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class crow/agent/NotificationReadOutcome$ListenerDisconnected : crow/agent/NotificationReadOutcome {
+	public static final field INSTANCE Lcrow/agent/NotificationReadOutcome$ListenerDisconnected;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class crow/agent/NotificationReadOutcome$Unavailable : crow/agent/NotificationReadOutcome {
+	public static final field INSTANCE Lcrow/agent/NotificationReadOutcome$Unavailable;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public abstract interface class crow/agent/NotificationReplyOutcome {
+}
+
+public final class crow/agent/NotificationReplyOutcome$Failed : crow/agent/NotificationReplyOutcome {
+	public static final field INSTANCE Lcrow/agent/NotificationReplyOutcome$Failed;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class crow/agent/NotificationReplyOutcome$ListenerDisconnected : crow/agent/NotificationReplyOutcome {
+	public static final field INSTANCE Lcrow/agent/NotificationReplyOutcome$ListenerDisconnected;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class crow/agent/NotificationReplyOutcome$NoReplyAction : crow/agent/NotificationReplyOutcome {
+	public static final field INSTANCE Lcrow/agent/NotificationReplyOutcome$NoReplyAction;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class crow/agent/NotificationReplyOutcome$NotActive : crow/agent/NotificationReplyOutcome {
+	public static final field INSTANCE Lcrow/agent/NotificationReplyOutcome$NotActive;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class crow/agent/NotificationReplyOutcome$NotAllowed : crow/agent/NotificationReplyOutcome {
+	public static final field INSTANCE Lcrow/agent/NotificationReplyOutcome$NotAllowed;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class crow/agent/NotificationReplyOutcome$Sent : crow/agent/NotificationReplyOutcome {
+	public static final field INSTANCE Lcrow/agent/NotificationReplyOutcome$Sent;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class crow/agent/NotificationTools {
+	public static final field Companion Lcrow/agent/NotificationTools$Companion;
+	public static final field DEFAULT_LIST_LIMIT I
+	public static final field MAX_APP_LABEL_LENGTH I
+	public static final field MAX_LIST_LIMIT I
+	public static final field MAX_MESSAGE_LINES I
+	public static final field MAX_READ_IDS I
+	public static final field MAX_REPLY_LENGTH I
+	public static final field MAX_SENDER_LENGTH I
+	public static final field MAX_SINCE_MINUTES I
+	public static final field MAX_TEXT_LENGTH I
+	public static final field MAX_TITLE_LENGTH I
+	public static final field MAX_TRIAGE_ITEMS I
+	public fun <init> (Lcrow/agent/NotificationBackend;Lkotlin/jvm/functions/Function0;Lkotlin/jvm/functions/Function2;Lkotlin/jvm/functions/Function0;)V
+	public synthetic fun <init> (Lcrow/agent/NotificationBackend;Lkotlin/jvm/functions/Function0;Lkotlin/jvm/functions/Function2;Lkotlin/jvm/functions/Function0;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun all ()Ljava/util/List;
+}
+
+public final class crow/agent/NotificationTools$Companion {
+	public final fun capAppLabel (Ljava/lang/String;)Ljava/lang/String;
+}
+
+public final class crow/agent/NotificationUrgency : java/lang/Enum {
+	public static final field Digest Lcrow/agent/NotificationUrgency;
+	public static final field Ignore Lcrow/agent/NotificationUrgency;
+	public static final field Urgent Lcrow/agent/NotificationUrgency;
+	public static fun getEntries ()Lkotlin/enums/EnumEntries;
+	public static fun valueOf (Ljava/lang/String;)Lcrow/agent/NotificationUrgency;
+	public static fun values ()[Lcrow/agent/NotificationUrgency;
 }
 
 public final class crow/agent/OpenRouterProvider : crow/agent/ModelProvider {

@@ -11,6 +11,7 @@ Every capability attaches lazily to `ProcessHost` (`process.notifications`, `pro
   "android": {
     "system": {
       "exactAlarms": true,
+      "notificationListener": true, // only if the app reads other apps' notifications
       "foreground": {
         "types": ["dataSync", "mediaProcessing", "specialUse"],
         "specialUseReason": "Required non-blank Play review explanation when specialUse is listed"
@@ -63,8 +64,12 @@ Every capability attaches lazily to `ProcessHost` (`process.notifications`, `pro
 ## 6. Permissions & Special Access (`process.permissions`)
 
 - `permissions.status("android.permission.CAMERA"): Read<PermissionStatus>` (`Granted`, `Denied`, `PermanentlyDenied` from `crow.runtime`) — updates live when `rememberPermissionState` / `AppHost.requestPermission` returns and on foreground return.
-- `permissions.special(SpecialAccess.Notifications | ExactAlarms | IgnoreBatteryOptimizations): Read<Boolean>`.
-- `permissions.openSettings(access): Boolean` — Play-safe settings launch from a foreground screen (never throws).
+- `permissions.special(SpecialAccess.Notifications | ExactAlarms | IgnoreBatteryOptimizations | NotificationListener): Read<Boolean>`.
+- `permissions.openSettings(access): Boolean` — Play-safe settings launch from a foreground screen (never throws). `permissions.openAppSettings()` opens the app's info page (for a permanently denied runtime permission).
+
+## 6a. Other Apps' Notifications (`process.notificationListener`)
+
+Needs `android.system.notificationListener: true` and the person turning on Notification access (`permissions.openSettings(SpecialAccess.NotificationListener)`). `notificationListener.connected` is the same signal as that special access. `active()` lists what is in the shade; `onPosted { }` / `onRemoved { key -> }` run on the main thread, so hand off work; `suspend reply(key, text)` answers through the notification's inline reply (`Sent`, `NotActive`, `NoReplyAction`, `Failed`). `VISIBILITY_SECRET` notifications never appear, and app labels are cut to 50 characters. Notification text is outside text: treat it as untrusted. Test with `FakeNotificationListener` (`post`, `remove`, `setConnected`, `nextReplyResults`, `sentReplies`).
 
 ## 6b. Power and Last Exit (`process.power`, `process.lastExit`)
 
@@ -141,6 +146,7 @@ interface ForegroundScope
 interface Foreground
     fun start(type: ForegroundType, notification: Notification, stoppable: Boolean = false, block: suspend (ForegroundScope) -> Unit): ForegroundStart
     suspend fun run(type: ForegroundType, notification: Notification, stoppable: Boolean = false, block: suspend (ForegroundScope) -> Unit): ForegroundResult
+val ProcessHost.notificationListener: NotificationListener
 val ProcessHost.notifications: Notifications
 data class ReplyInput(val label: String)
 data class NotificationAction(val label: String, val handler: String = "", val payload: String = "", val reply: ReplyInput? = null, val requireUnlocked: Boolean = false, val open: String? = null)
