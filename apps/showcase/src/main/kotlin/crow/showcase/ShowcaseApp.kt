@@ -19,6 +19,8 @@ import crow.showcase.gestures.GesturesChatStudio
 import crow.showcase.overlays.OverlaysTourStudio
 import crow.showcase.parallax.ParallaxScrollStudio
 import crow.signals.untrack
+import crow.system.AppShortcuts
+import crow.system.ShortcutIcon
 import crow.ui.Box
 import crow.ui.ContainerTransformNavTransition
 import crow.ui.CupertinoSlideTransition
@@ -136,6 +138,25 @@ public fun ShowcaseRoot(
     appHost?.onDeepLink { uri ->
         val target = parseStudioDeepLink(uri)
         if (target != null) openTarget(target)
+    }
+
+    // Publish reactive dynamic shortcuts tinted with the active accent (2 static + 2 dynamic = 4).
+    AppShortcuts {
+        val accent = store.accentColor.value
+        shortcut(
+            id = "design",
+            shortLabel = "Design",
+            uri = "crow://showcase/design",
+            longLabel = "OKLCH Design Studio",
+            icon = ShortcutIcon.Monogram("DS", backgroundColor = accent),
+        )
+        shortcut(
+            id = "data",
+            shortLabel = "Data",
+            uri = "crow://showcase/data",
+            longLabel = "Live Data & Device",
+            icon = ShortcutIcon.Monogram("DD", backgroundColor = accent),
+        )
     }
 
     // Keep system bar icons legible automatically when flipping Dark <-> Light theme.

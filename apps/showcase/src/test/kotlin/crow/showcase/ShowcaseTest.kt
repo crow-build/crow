@@ -9,6 +9,9 @@ import crow.showcase.data.parseOpenMeteoResponse
 import crow.showcase.data.parseStudioDeepLink
 import crow.signals.SignalInspection
 import crow.signals.subscriberCount
+import crow.system.FakeShortcuts
+import crow.system.ShortcutIcon
+import crow.system.shortcuts
 import crow.ui.test.headless
 import java.io.File
 import kotlin.test.assertEquals
@@ -334,6 +337,56 @@ class ShowcaseTest {
         } finally {
             graph.queryClient.close()
             graph.close()
+        }
+    }
+
+    @Test
+    fun dynamicShortcutsSyncWithAccentAndOpenRoutesWithoutLeaks() {
+        TestProcessHost().use { process ->
+            val graph =
+                createGraph<ShowcaseGraph>(process) {
+                    replace<WeatherRepository>(MockWeatherRepository())
+                }
+            val store = graph.store
+            store.dataSourceMode.value = DataSourceMode.LocalMock
+            val fake = process.shortcuts as FakeShortcuts
+            try {
+                headless(widthDp = 411, heightDp = 891, density = 1f, processHost = process) {
+                        ShowcaseRoot(graph = graph)
+                    }
+                    .use { app ->
+                        app.settle()
+                        assertEquals(listOf("design", "data"), fake.dynamicShortcuts.map { it.id })
+                        val initialIcon = fake.dynamicShortcuts[0].icon as ShortcutIcon.Monogram
+                        assertEquals(store.accentColor.peek(), initialIcon.backgroundColor)
+
+                        // Changing accent updates dynamic shortcut monogram colors reactively.
+                        val pink = 0xFFE11D48.toInt()
+                        store.accentColor.value = pink
+                        app.settle()
+                        val updatedIcon = fake.dynamicShortcuts[0].icon as ShortcutIcon.Monogram
+                        assertEquals(pink, updatedIcon.backgroundColor)
+
+                        // Tapping dynamic shortcuts opens their Showcase routes.
+                        val designUri = requireNotNull(fake.tap("design"))
+                        assertEquals("crow://showcase/design", designUri)
+                        app.openDeepLink(designUri)
+                        app.settle()
+                        assertEquals(3, store.selectedTab.peek())
+                        assertNotNull(app.findOrNull("OKLCH Studio"))
+
+                        val dataUri = requireNotNull(fake.tap("data"))
+                        assertEquals("crow://showcase/data", dataUri)
+                        app.openDeepLink(dataUri)
+                        app.settle()
+                        assertNotNull(app.findOrNull("Live Data & Device"))
+                    }
+                assertEquals(0, subscriberCount(store.accentColor))
+                assertEquals(0, subscriberCount(store.darkTheme))
+            } finally {
+                graph.queryClient.close()
+                graph.close()
+            }
         }
     }
 
