@@ -136,17 +136,6 @@ public data class AndroidShortcutConfig(
 )
 
 /**
- * Direct Share target declared under `android.shareTargets` (`docs/proposal/SHORTCUTS.md` §3.1).
- *
- * Emitted as `<share-target>` inside `res/xml/crow_shortcuts.xml` targeting the app's generated
- * `@CrowApp` launcher activity.
- */
-public data class AndroidShareTargetConfig(
-    public val category: String,
-    public val mimeTypes: List<String> = listOf("text/plain"),
-)
-
-/**
  * Optional signing configuration referencing secret environment variables (never plaintext
  * passwords).
  */
@@ -196,11 +185,6 @@ public data class AndroidConfig(
      * requires `@CrowApp`.
      */
     public val shortcuts: List<AndroidShortcutConfig> = emptyList(),
-    /**
-     * Direct Share targets emitted into `res/xml/crow_shortcuts.xml` (`SHORTCUTS.md` §3.1);
-     * requires `@CrowApp`.
-     */
-    public val shareTargets: List<AndroidShareTargetConfig> = emptyList(),
     /**
      * Lets the app see installed apps that have a launcher icon: a `<queries>` entry for
      * `MAIN`/`LAUNCHER` intents. Android 11+ hides other apps without it; this is the narrow,
@@ -309,7 +293,6 @@ public data class FlavorAndroidOverride(
     public val targetSdk: Int? = null,
     public val permissions: List<String> = emptyList(),
     public val shortcuts: List<AndroidShortcutConfig>? = null,
-    public val shareTargets: List<AndroidShareTargetConfig>? = null,
     public val proguardFiles: List<String> = emptyList(),
     public val signing: AndroidSigningConfig? = null,
     public val signingEnvPrefix: String? = null,
@@ -521,7 +504,6 @@ public data class CrowManifest(
                 roundIcon = expOpt(flavor?.roundIcon ?: android.roundIcon),
                 permissions = (android.permissions + fa?.permissions.orEmpty()).distinct(),
                 shortcuts = fa?.shortcuts ?: android.shortcuts,
-                shareTargets = fa?.shareTargets ?: android.shareTargets,
                 proguardFiles = (android.proguardFiles + fa?.proguardFiles.orEmpty()).distinct(),
                 signing = mergedSigning,
             )
@@ -698,9 +680,6 @@ public data class CrowManifest(
         if (android.shortcuts.isNotEmpty()) {
             androidMap["shortcuts"] = encodeShortcutsNode(android.shortcuts)
         }
-        if (android.shareTargets.isNotEmpty()) {
-            androidMap["shareTargets"] = encodeShareTargetsNode(android.shareTargets)
-        }
         root["android"] = ConfigNode.ObjectNode(androidMap)
 
         root["routes"] =
@@ -866,7 +845,6 @@ public data class CrowManifest(
                     ConfigNode.ArrayNode(fa.permissions.sorted().map(ConfigNode::StringNode))
             }
             fa.shortcuts?.let { am["shortcuts"] = encodeShortcutsNode(it) }
-            fa.shareTargets?.let { am["shareTargets"] = encodeShareTargetsNode(it) }
             if (fa.proguardFiles.isNotEmpty()) {
                 am["proguardFiles"] =
                     ConfigNode.ArrayNode(fa.proguardFiles.map(ConfigNode::StringNode))
@@ -917,21 +895,6 @@ public data class CrowManifest(
                         "enabled" to ConfigNode.BoolNode(s.enabled),
                         "categories" to
                             ConfigNode.ArrayNode(s.categories.map(ConfigNode::StringNode)),
-                    )
-                )
-            }
-        )
-
-    private fun encodeShareTargetsNode(
-        shareTargets: List<AndroidShareTargetConfig>
-    ): ConfigNode.ArrayNode =
-        ConfigNode.ArrayNode(
-            shareTargets.map { t ->
-                ConfigNode.ObjectNode(
-                    linkedMapOf(
-                        "category" to ConfigNode.StringNode(t.category),
-                        "mimeTypes" to
-                            ConfigNode.ArrayNode(t.mimeTypes.map(ConfigNode::StringNode)),
                     )
                 )
             }
@@ -1007,7 +970,6 @@ public object ManifestLoader {
             "permissions",
             "deepLinks",
             "shortcuts",
-            "shareTargets",
             "queryLauncherApps",
             "media",
             "system",
@@ -1032,7 +994,6 @@ public object ManifestLoader {
             "enabled",
             "categories",
         )
-    private val ANDROID_SHARE_TARGET_KEYS = setOf("category", "mimeTypes")
     private val ANDROID_SIGNING_KEYS =
         setOf("storeFile", "keyAlias", "storePasswordEnv", "passwordEnv", "keyPasswordEnv")
     private val ROUTES_KEYS = setOf("enabled", "dir", "package")
@@ -1061,7 +1022,6 @@ public object ManifestLoader {
             "targetSdk",
             "permissions",
             "shortcuts",
-            "shareTargets",
             "proguardFiles",
             "signing",
             "signingEnvPrefix",
@@ -1084,7 +1044,6 @@ public object ManifestLoader {
             "android.system.foreground" to ANDROID_SYSTEM_FOREGROUND_KEYS,
             "android.backup" to ANDROID_BACKUP_KEYS,
             "android.shortcuts[]" to ANDROID_SHORTCUT_KEYS,
-            "android.shareTargets[]" to ANDROID_SHARE_TARGET_KEYS,
             "android.signing" to ANDROID_SIGNING_KEYS,
             "routes" to ROUTES_KEYS,
             "symbols" to SYMBOLS_KEYS,
@@ -1455,50 +1414,6 @@ public object ManifestLoader {
             return out
         }
 
-        fun decodeShareTargets(
-            parent: ConfigNode.ObjectNode,
-            pathPrefix: List<String>,
-        ): List<AndroidShareTargetConfig>? {
-            val node = parent.entries["shareTargets"] ?: return null
-            if (node is ConfigNode.NullNode) return null
-            val arr =
-                node as? ConfigNode.ArrayNode
-                    ?: run {
-                        val msg = "'shareTargets' must be an array of share target objects"
-                        recordError(
-                            "${node.span ?: "shareTargets"}: $msg",
-                            pathPrefix + "shareTargets",
-                            "invalid_type",
-                            msg,
-                            node.span,
-                        )
-                        return null
-                    }
-            val prefixDot = (pathPrefix + "shareTargets").joinToString(".")
-            val out = ArrayList<AndroidShareTargetConfig>(arr.elements.size)
-            arr.elements.forEachIndexed { idx, el ->
-                val obj = el as? ConfigNode.ObjectNode
-                if (obj == null) {
-                    val msg = "share target entry must be an object"
-                    recordError(
-                        "${el.span ?: "$prefixDot[$idx]"}: $msg",
-                        pathPrefix + listOf("shareTargets", "[$idx]"),
-                        "invalid_type",
-                        msg,
-                        el.span,
-                    )
-                    return@forEachIndexed
-                }
-                checkUnknownKeys(obj, ANDROID_SHARE_TARGET_KEYS, "$prefixDot[$idx]")
-                out +=
-                    AndroidShareTargetConfig(
-                        category = optStr(obj, "category") ?: "",
-                        mimeTypes = optStrList(obj, "mimeTypes") ?: listOf("text/plain"),
-                    )
-            }
-            return out
-        }
-
         checkUnknownKeys(root, ROOT_KEYS, "")
 
         val appTable = optObj(root, "app")?.also { checkUnknownKeys(it, APP_KEYS, "app") }
@@ -1632,8 +1547,6 @@ public object ManifestLoader {
                 deepLinks = androidObj?.let { optStrList(it, "deepLinks") } ?: emptyList(),
                 shortcuts =
                     androidObj?.let { decodeShortcuts(it, listOf("android")) } ?: emptyList(),
-                shareTargets =
-                    androidObj?.let { decodeShareTargets(it, listOf("android")) } ?: emptyList(),
                 queryLauncherApps = androidObj?.let { optBool(it, "queryLauncherApps") } ?: false,
                 media =
                     AndroidMediaConfig(
@@ -1839,8 +1752,6 @@ public object ManifestLoader {
                             permissions = optStrList(fa, "permissions") ?: emptyList(),
                             shortcuts =
                                 decodeShortcuts(fa, listOf("flavors", flavorName, "android")),
-                            shareTargets =
-                                decodeShareTargets(fa, listOf("flavors", flavorName, "android")),
                             proguardFiles = optStrList(fa, "proguardFiles") ?: emptyList(),
                             signing =
                                 fSigningObj?.let { s ->

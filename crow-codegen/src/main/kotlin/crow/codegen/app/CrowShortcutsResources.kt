@@ -1,22 +1,21 @@
 package crow.codegen.app
 
-import crow.codegen.manifest.AndroidShareTargetConfig
 import crow.codegen.manifest.AndroidShortcutConfig
-import java.security.MessageDigest
 
 /**
- * Generated XML and string resources for `crow.jsonc` `android.shortcuts` and
- * `android.shareTargets` (`docs/proposal/SHORTCUTS.md` §3.3).
+ * Generated XML and string resources for `crow.jsonc` `android.shortcuts`
+ * (`docs/proposal/SHORTCUTS.md` §3.3).
  *
  * Android's `ShortcutService` parser rejects literal strings in `shortcuts.xml` (every label
  * attribute must be `@string/...`). Literal `shortLabel`, `longLabel`, and `disabledMessage`
  * entries are emitted into `res/values/crow_shortcuts_strings.xml` as
- * `crow_shortcut_<sanitizedId>_{short_label,long_label,disabled_message}`, while explicit
- * `@string/...` references pass through unchanged so apps can localize them across `values-<lang>/`.
+ * `crow_shortcut_<fragment>_{short_label,long_label,disabled_message}` (where `<fragment>` is
+ * [sanitizeId]), while explicit `@string/...` references pass through unchanged so apps can
+ * localize them across `values-<lang>/`.
  *
  * Both build paths (the `build.crow.app` Gradle plugin and `crow-build`) call [files] with the
- * resolved `applicationId` and qualified launcher `<activity>` class name so `checkBuildParity`
- * stays byte-identical and apps without shortcuts emit zero files.
+ * resolved `applicationId` and fully qualified launcher `<activity>` class name so
+ * `checkBuildParity` stays byte-identical and apps without shortcuts emit zero files.
  */
 public object CrowShortcutsResources {
     /** Manifest `<meta-data>` name registering static shortcuts on the launcher `<activity>`. */
@@ -65,15 +64,13 @@ public object CrowShortcutsResources {
     public val ROUTE_PATTERN: Regex =
         Regex("""^(/[^\s#]*|[a-z][a-z0-9+.-]*://[a-z0-9-]+(\.[a-z0-9-]+)*(/[^\s?#]*)?)$""")
 
-    /** Accepted MIME type entry for `android.shareTargets[].mimeTypes`. */
-    public val MIME_TYPE_PATTERN: Regex = Regex("""^[a-z0-9.+-]+/(\*|[a-z0-9.+-]+)$""")
-
     /** Validation message for an invalid shortcut `id`. */
     public const val ID_ERROR: String =
         "Must start with an ASCII letter and contain at most 64 letters, digits, '_', '.', or '-'"
 
-    /** Validation message when two static shortcuts declare the same `id`. */
-    public const val DUPLICATE_ID: String = "Duplicate shortcut id"
+    /** Validation message when two static shortcut ids collide after resource-name sanitization. */
+    public const val DUPLICATE_ID: String =
+        "Shortcut ids must stay distinct after lowercasing and replacing '.' and '-' with '_'"
 
     /** Validation message when a label starting with `@` is not a valid `@string/...` reference. */
     public const val LABEL_REF_ERROR: String =
@@ -82,13 +79,6 @@ public object CrowShortcutsResources {
     /** Validation message for an invalid shortcut `route`. */
     public const val ROUTE_ERROR: String =
         "Must be a relative path starting with '/' (no whitespace or '#') or a deep-link URI like raven://agent/primary"
-
-    /** Validation message when two share targets declare the same `category`. */
-    public const val DUPLICATE_CATEGORY: String = "Duplicate share target category"
-
-    /** Validation message for an invalid share-target MIME type. */
-    public const val MIME_TYPE_ERROR: String =
-        "Must be a lowercase MIME type like text/plain or image/*"
 
     /** Advisory warning when literal `shortLabel` exceeds [RECOMMENDED_SHORT_LABEL_LENGTH] chars. */
     public const val SHORT_LABEL_TOO_LONG_WARNING: String =
@@ -102,11 +92,27 @@ public object CrowShortcutsResources {
     public const val TOO_MANY_SHORTCUTS_WARNING: String =
         "Android launchers typically display at most 4 shortcuts; extra static shortcuts may be hidden"
 
-    /** Error when `android.shortcuts` or `android.shareTargets` is set without an `@CrowApp` entry point. */
+    /** Error when `android.shortcuts` is set without an `@CrowApp` entry point. */
     public const val NEEDS_CROW_APP: String =
-        "android.shortcuts and android.shareTargets need an @CrowApp entry point (its generated launcher activity receives the shortcuts); without one, declare android.app.shortcuts on your own activity in AndroidManifest.xml"
+        "android.shortcuts needs an @CrowApp entry point (its generated launcher activity receives the shortcuts); without one, declare android.app.shortcuts on your own activity in AndroidManifest.xml"
+
+    /**
+     * Error when `android.shortcuts` cannot resolve a fully qualified launcher activity class name
+     * (Android's `shortcuts.xml` `android:targetClass` does not resolve leading-dot class names).
+     */
+    public const val NEEDS_QUALIFIED_LAUNCHER_CLASS: String =
+        "android.shortcuts needs a fully qualified launcher activity class (shortcuts.xml android:targetClass does not resolve leading-dot names); configure a package name"
 
     private val NON_RESOURCE_CHARS: Regex = Regex("""[^a-z0-9_]""")
+
+    /**
+     * Converts a shortcut [id] into its Android resource-name fragment by lowercasing and
+     * replacing every character outside `[a-z0-9_]` with `_`.
+     *
+     * Used by [files] to name generated `crow_shortcut_<fragment>_*` string resources and by
+     * manifest validators to reject colliding shortcut ids.
+     */
+    public fun sanitizeId(id: String): String = id.lowercase().replace(NON_RESOURCE_CHARS, "_")
 
     /**
      * Returns `true` when [value] is a non-blank literal label or a valid `@string/...` reference.
@@ -141,22 +147,25 @@ public object CrowShortcutsResources {
      * Generates the resource files (`xml/crow_shortcuts.xml` and, when any literal labels are
      * present, `values/crow_shortcuts_strings.xml`) keyed by path inside a `res/` directory.
      *
-     * Returns an empty map when both [shortcuts] and [shareTargets] are empty.
+     * Returns an empty map when [shortcuts] is empty.
      */
     public fun files(
         shortcuts: List<AndroidShortcutConfig>,
-        shareTargets: List<AndroidShareTargetConfig> = emptyList(),
         applicationId: String,
         launcherActivityClass: String,
     ): Map<String, String> {
-        if (shortcuts.isEmpty() && shareTargets.isEmpty()) return emptyMap()
+        if (shortcuts.isEmpty()) return emptyMap()
         require(applicationId.isNotBlank()) { "applicationId must not be blank" }
-        require(launcherActivityClass.isNotBlank()) { "launcherActivityClass must not be blank" }
+        require(
+            launcherActivityClass.isNotBlank() &&
+                !launcherActivityClass.startsWith(".") &&
+                '.' in launcherActivityClass
+        ) {
+            "launcherActivityClass must be a fully qualified class name (got '$launcherActivityClass'): $NEEDS_QUALIFIED_LAUNCHER_CLASS"
+        }
 
-        val sanitizedIds = assignSanitizedIds(shortcuts.map(AndroidShortcutConfig::id))
         val stringEntries = LinkedHashMap<String, String>()
-        val seenIds = HashSet<String>(shortcuts.size)
-        val seenCategories = HashSet<String>(shareTargets.size)
+        val seenSanitizedIds = HashSet<String>(shortcuts.size)
 
         fun resolveLabelRef(raw: String, sanitizedId: String, suffix: String): String {
             require(raw.isNotBlank()) { "Shortcut label must not be blank" }
@@ -179,10 +188,10 @@ public object CrowShortcutsResources {
                 require(ID_PATTERN.matches(shortcut.id)) {
                     "Invalid shortcut id '${shortcut.id}': $ID_ERROR"
                 }
-                require(seenIds.add(shortcut.id)) {
+                val sanitizedId = sanitizeId(shortcut.id)
+                require(seenSanitizedIds.add(sanitizedId)) {
                     "Duplicate shortcut id '${shortcut.id}': $DUPLICATE_ID"
                 }
-                val sanitizedId = sanitizedIds.getValue(shortcut.id)
                 val shortRef = resolveLabelRef(shortcut.shortLabel, sanitizedId, "short_label")
                 val longRef =
                     shortcut.longLabel?.let { resolveLabelRef(it, sanitizedId, "long_label") }
@@ -244,31 +253,6 @@ public object CrowShortcutsResources {
                 }
                 append("    </shortcut>\n")
             }
-
-            for (target in shareTargets) {
-                require(target.category.isNotBlank()) { "Share target category must not be blank" }
-                require(seenCategories.add(target.category)) {
-                    "Duplicate share target category '${target.category}': $DUPLICATE_CATEGORY"
-                }
-                require(target.mimeTypes.isNotEmpty()) {
-                    "Share target '${target.category}' must declare at least one MIME type"
-                }
-                append("    <share-target android:targetClass=\"")
-                    .append(escapeXml(launcherActivityClass))
-                    .append("\">\n")
-                for (mime in target.mimeTypes) {
-                    require(MIME_TYPE_PATTERN.matches(mime)) {
-                        "Invalid share target MIME type '$mime': $MIME_TYPE_ERROR"
-                    }
-                    append("        <data android:mimeType=\"")
-                        .append(escapeXml(mime))
-                        .append("\" />\n")
-                }
-                append("        <category android:name=\"")
-                    .append(escapeXml(target.category))
-                    .append("\" />\n")
-                append("    </share-target>\n")
-            }
             append("</shortcuts>\n")
         }
 
@@ -313,48 +297,6 @@ public object CrowShortcutsResources {
                 c == '\r' -> append("\\r")
                 c == '\t' -> append("\\t")
                 else -> append(c)
-            }
-        }
-    }
-
-    /**
-     * Maps each distinct shortcut `id` to a valid, collision-free Android resource identifier
-     * fragment (`[a-z0-9_]+`). Plain lowercase `[a-z0-9_]+` ids stay readable (`new_chat` ->
-     * `new_chat`); when two ids normalize to the same base (for example `new_chat` and `new-chat`),
-     * non-canonical entries receive a deterministic 8-hex SHA-256 suffix.
-     */
-    internal fun assignSanitizedIds(ids: List<String>): Map<String, String> {
-        val baseById = ids.associateWith { id -> id.lowercase().replace(NON_RESOURCE_CHARS, "_") }
-        val baseCounts = HashMap<String, Int>()
-        for (base in baseById.values) {
-            baseCounts[base] = (baseCounts[base] ?: 0) + 1
-        }
-        val assigned = LinkedHashMap<String, String>(ids.size)
-        val used = HashSet<String>(ids.size)
-        for (id in ids) {
-            val base = baseById.getValue(id)
-            val candidate =
-                if ((baseCounts[base] ?: 0) == 1 || (id == base && base !in used)) {
-                    base
-                } else {
-                    "${base}_${shortHash(id)}"
-                }
-            var unique = candidate
-            var salt = 1
-            while (!used.add(unique)) {
-                unique = "${base}_${shortHash("$id#$salt")}"
-                salt++
-            }
-            assigned[id] = unique
-        }
-        return assigned
-    }
-
-    private fun shortHash(input: String): String {
-        val digest = MessageDigest.getInstance("SHA-256").digest(input.encodeToByteArray())
-        return buildString(8) {
-            for (i in 0 until 4) {
-                append("%02x".format(digest[i].toInt() and 0xFF))
             }
         }
     }

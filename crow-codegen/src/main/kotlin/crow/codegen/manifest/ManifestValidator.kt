@@ -216,7 +216,7 @@ public object ManifestValidator {
                     ManifestIssueSeverity.WARNING,
                 )
             }
-            val seenIds = HashSet<String>(shortcuts.size)
+            val seenSanitizedIds = HashSet<String>(shortcuts.size)
             shortcuts.forEachIndexed { idx, shortcut ->
                 val sPath = basePath + "[$idx]"
                 val errorsBefore = issues.count { it.severity == ManifestIssueSeverity.ERROR }
@@ -259,39 +259,9 @@ public object ManifestValidator {
                 checkNonBlankList(sPath + "categories", shortcut.categories)
                 if (
                     issues.count { it.severity == ManifestIssueSeverity.ERROR } == errorsBefore &&
-                        !seenIds.add(shortcut.id)
+                        !seenSanitizedIds.add(CrowShortcutsResources.sanitizeId(shortcut.id))
                 ) {
                     add(sPath, "duplicate", CrowShortcutsResources.DUPLICATE_ID)
-                }
-            }
-        }
-
-        // Same checks, order, and messages as CrowManifestSchema's android.shareTargets.
-        fun validateShareTargets(
-            basePath: List<String>,
-            shareTargets: List<AndroidShareTargetConfig>,
-        ) {
-            val seenCategories = HashSet<String>(shareTargets.size)
-            shareTargets.forEachIndexed { idx, target ->
-                val tPath = basePath + "[$idx]"
-                val errorsBefore = issues.count { it.severity == ManifestIssueSeverity.ERROR }
-                checkNonBlank(tPath + "category", target.category)
-                if (target.mimeTypes.isEmpty()) {
-                    add(tPath + "mimeTypes", "too_small", "Must contain at least 1 item(s)")
-                }
-                target.mimeTypes.forEachIndexed { mIdx, mime ->
-                    checkRegex(
-                        tPath + listOf("mimeTypes", "[$mIdx]"),
-                        mime,
-                        CrowShortcutsResources.MIME_TYPE_PATTERN,
-                        CrowShortcutsResources.MIME_TYPE_ERROR,
-                    )
-                }
-                if (
-                    issues.count { it.severity == ManifestIssueSeverity.ERROR } == errorsBefore &&
-                        !seenCategories.add(target.category)
-                ) {
-                    add(tPath, "duplicate", CrowShortcutsResources.DUPLICATE_CATEGORY)
                 }
             }
         }
@@ -422,7 +392,6 @@ public object ManifestValidator {
             }
         }
         validateShortcuts(listOf("android", "shortcuts"), android.shortcuts)
-        validateShareTargets(listOf("android", "shareTargets"), android.shareTargets)
         // Same checks, order, and messages as CrowManifestSchema's android.system.
         android.system.foreground?.let { fg ->
             val typesPath = listOf("android", "system", "foreground", "types")
@@ -727,7 +696,6 @@ public object ManifestValidator {
                 }
                 checkNonBlankList(faPath + "permissions", fa.permissions)
                 fa.shortcuts?.let { validateShortcuts(faPath + "shortcuts", it) }
-                fa.shareTargets?.let { validateShareTargets(faPath + "shareTargets", it) }
                 checkProjectPathList(faPath + "proguardFiles", fa.proguardFiles)
                 fa.signing?.let { s ->
                     checkNonBlank(faPath + "signing" + "storeFile", s.storeFile)

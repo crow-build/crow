@@ -1,6 +1,5 @@
 package crow.codegen.app
 
-import crow.codegen.manifest.AndroidShareTargetConfig
 import crow.codegen.manifest.AndroidShortcutConfig
 import crow.codegen.manifest.ConfigNode
 import crow.codegen.manifest.ManifestFormat
@@ -38,12 +37,11 @@ class CrowShortcutsResourcesTest {
         )
 
     @Test
-    fun emptyShortcutsAndShareTargetsEmitZeroFiles() {
+    fun emptyShortcutsEmitZeroFiles() {
         assertEquals(
             emptyMap(),
             CrowShortcutsResources.files(
                 shortcuts = emptyList(),
-                shareTargets = emptyList(),
                 applicationId = "com.example.demo",
                 launcherActivityClass = "com.example.demo.CrowMainActivity",
             ),
@@ -51,7 +49,7 @@ class CrowShortcutsResourcesTest {
     }
 
     @Test
-    fun emitsShortcutsXmlGeneratedStringsAndShareTarget() {
+    fun emitsShortcutsXmlAndGeneratedStrings() {
         val files =
             CrowShortcutsResources.files(
                 shortcuts =
@@ -72,13 +70,6 @@ class CrowShortcutsResourcesTest {
                             enabled = false,
                             route = "raven://agent/primary",
                         ),
-                    ),
-                shareTargets =
-                    listOf(
-                        AndroidShareTargetConfig(
-                            category = "crow.shortcut.category.TEXT_SHARE_TARGET",
-                            mimeTypes = listOf("text/plain", "image/*"),
-                        )
                     ),
                 applicationId = "com.example.demo.dev",
                 launcherActivityClass = "com.example.demo.CrowMainActivity",
@@ -128,11 +119,6 @@ class CrowShortcutsResourcesTest {
                             android:value="search" />
                     </intent>
                 </shortcut>
-                <share-target android:targetClass="com.example.demo.CrowMainActivity">
-                    <data android:mimeType="text/plain" />
-                    <data android:mimeType="image/*" />
-                    <category android:name="crow.shortcut.category.TEXT_SHARE_TARGET" />
-                </share-target>
             </shortcuts>
 
             """
@@ -158,7 +144,7 @@ class CrowShortcutsResourcesTest {
     }
 
     @Test
-    fun allStringRefsOrShareTargetsOnlyOmitStringsXml() {
+    fun allStringRefsOmitStringsXml() {
         val refsOnly =
             CrowShortcutsResources.files(
                 shortcuts =
@@ -176,21 +162,6 @@ class CrowShortcutsResourcesTest {
             )
         assertEquals(setOf(CrowShortcutsResources.XML_FILE_PATH), refsOnly.keys)
         assertTrue("""android:data="crow-shortcut:///"""" in refsOnly.getValue(CrowShortcutsResources.XML_FILE_PATH))
-
-        val shareOnly =
-            CrowShortcutsResources.files(
-                shortcuts = emptyList(),
-                shareTargets =
-                    listOf(
-                        AndroidShareTargetConfig(
-                            category = "crow.shortcut.category.TEXT_SHARE_TARGET"
-                        )
-                    ),
-                applicationId = "com.example.demo",
-                launcherActivityClass = "com.example.demo.CrowMainActivity",
-            )
-        assertEquals(setOf(CrowShortcutsResources.XML_FILE_PATH), shareOnly.keys)
-        assertTrue("<share-target" in shareOnly.getValue(CrowShortcutsResources.XML_FILE_PATH))
     }
 
     @Test
@@ -235,33 +206,69 @@ class CrowShortcutsResourcesTest {
     }
 
     @Test
-    fun sanitizedIdsNeverCollideAcrossPunctuationOrCase() {
+    fun sanitizedIdProducesDirectResourceNamesAndRejectsCollisions() {
         val files =
             CrowShortcutsResources.files(
                 shortcuts =
                     listOf(
-                        AndroidShortcutConfig(id = "new_chat", shortLabel = "One", route = "/one"),
-                        AndroidShortcutConfig(id = "new-chat", shortLabel = "Two", route = "/two"),
-                        AndroidShortcutConfig(
-                            id = "new.chat",
-                            shortLabel = "Three",
-                            route = "/three",
-                        ),
-                        AndroidShortcutConfig(
-                            id = "New_Chat",
-                            shortLabel = "Four",
-                            route = "/four",
-                        ),
+                        AndroidShortcutConfig(id = "New-Chat.1", shortLabel = "One", route = "/one"),
+                        AndroidShortcutConfig(id = "search", shortLabel = "Two", route = "/two"),
                     ),
                 applicationId = "com.example.demo",
                 launcherActivityClass = "com.example.demo.CrowMainActivity",
             )
         val strings = files.getValue(CrowShortcutsResources.STRINGS_FILE_PATH)
-        val names = Regex("""name="([^"]+)"""").findAll(strings).map { it.groupValues[1] }.toList()
-        assertEquals(4, names.size, strings)
-        assertEquals(4, names.toSet().size, "String resource names must not collide: $names")
-        assertTrue("crow_shortcut_new_chat_short_label" in names, names.toString())
-        assertTrue(names.all { Regex("""^[a-z0-9_]+$""").matches(it) }, names.toString())
+        assertTrue("""name="crow_shortcut_new_chat_1_short_label"""" in strings, strings)
+        assertTrue("""name="crow_shortcut_search_short_label"""" in strings, strings)
+
+        for (colliding in listOf("new-chat", "new.chat", "New_Chat")) {
+            val err =
+                assertFailsWith<IllegalArgumentException> {
+                    CrowShortcutsResources.files(
+                        shortcuts =
+                            listOf(
+                                AndroidShortcutConfig(
+                                    id = "new_chat",
+                                    shortLabel = "One",
+                                    route = "/one",
+                                ),
+                                AndroidShortcutConfig(
+                                    id = colliding,
+                                    shortLabel = "Two",
+                                    route = "/two",
+                                ),
+                            ),
+                        applicationId = "com.example.demo",
+                        launcherActivityClass = "com.example.demo.CrowMainActivity",
+                    )
+                }
+            assertTrue(CrowShortcutsResources.DUPLICATE_ID in err.message.orEmpty(), err.message)
+        }
+    }
+
+    @Test
+    fun rejectsUnqualifiedOrLeadingDotLauncherActivityClass() {
+        for (badClass in listOf(".CrowMainActivity", "CrowMainActivity", "  ")) {
+            val err =
+                assertFailsWith<IllegalArgumentException> {
+                    CrowShortcutsResources.files(
+                        shortcuts =
+                            listOf(
+                                AndroidShortcutConfig(
+                                    id = "home",
+                                    shortLabel = "Home",
+                                    route = "/",
+                                )
+                            ),
+                        applicationId = "com.example.demo",
+                        launcherActivityClass = badClass,
+                    )
+                }
+            assertTrue(
+                CrowShortcutsResources.NEEDS_QUALIFIED_LAUNCHER_CLASS in err.message.orEmpty(),
+                err.message,
+            )
+        }
     }
 
     @Test
@@ -349,7 +356,6 @@ class CrowShortcutsResourcesTest {
         val plain = parse("{}")
         val plainAndroid = plain.toCanonicalConfigNode().entries["android"] as ConfigNode.ObjectNode
         assertFalse("shortcuts" in plainAndroid.entries)
-        assertFalse("shareTargets" in plainAndroid.entries)
 
         val fromJsonc =
             parse(
@@ -363,11 +369,6 @@ class CrowShortcutsResourcesTest {
                       "icon": "@drawable/ic_new_chat",
                       "route": "/chat/new"
                     }
-                  ],
-                  "shareTargets": [
-                    {
-                      "category": "crow.shortcut.category.TEXT_SHARE_TARGET"
-                    }
                   ]
                 }
                 """
@@ -375,7 +376,6 @@ class CrowShortcutsResourcesTest {
             )
         assertEquals(1, fromJsonc.android.shortcuts.size)
         assertEquals(true, fromJsonc.android.shortcuts[0].enabled)
-        assertEquals(listOf("text/plain"), fromJsonc.android.shareTargets[0].mimeTypes)
         assertNotEquals(plain.manifestHash(), fromJsonc.manifestHash())
 
         val fromToml =
@@ -386,7 +386,6 @@ class CrowShortcutsResourcesTest {
 
                 [android]
                 shortcuts = [{ id = "new_chat", shortLabel = "New chat", longLabel = "Start a new chat", icon = "@drawable/ic_new_chat", route = "/chat/new" }]
-                shareTargets = [{ category = "crow.shortcut.category.TEXT_SHARE_TARGET" }]
                 """
                     .trimIndent(),
                 ManifestFormat.Toml,
@@ -395,7 +394,7 @@ class CrowShortcutsResourcesTest {
     }
 
     @Test
-    fun validatorEnforcesAllShortcutAndShareTargetRules() {
+    fun validatorEnforcesAllShortcutRules() {
         // Invalid id (starts with digit)
         val badId =
             decodeAndValidate(
@@ -403,20 +402,32 @@ class CrowShortcutsResourcesTest {
             )
         assertTrue(badId.any { it.pathString == "android.shortcuts[0].id" && it.code == "invalid_regex" }, "$badId")
 
-        // Duplicate id
+        // Duplicate id (exact and colliding after sanitization: case, '.', '-')
         val dupId =
             decodeAndValidate(
                 """
                 {
                   "shortcuts": [
-                    {"id": "a", "shortLabel": "A", "route": "/a"},
-                    {"id": "a", "shortLabel": "B", "route": "/b"}
+                    {"id": "new_chat", "shortLabel": "A", "route": "/a"},
+                    {"id": "new_chat", "shortLabel": "B", "route": "/b"},
+                    {"id": "new-chat", "shortLabel": "C", "route": "/c"},
+                    {"id": "new.chat", "shortLabel": "D", "route": "/d"},
+                    {"id": "New_Chat", "shortLabel": "E", "route": "/e"}
                   ]
                 }
                 """
                     .trimIndent()
             )
-        assertTrue(dupId.any { it.pathString == "android.shortcuts[1]" && it.code == "duplicate" }, "$dupId")
+        for (idx in 1..4) {
+            assertTrue(
+                dupId.any {
+                    it.pathString == "android.shortcuts[$idx]" &&
+                        it.code == "duplicate" &&
+                        it.message == CrowShortcutsResources.DUPLICATE_ID
+                },
+                "Expected duplicate error at index $idx: $dupId",
+            )
+        }
 
         // Blank shortLabel & invalid @ref
         val badLabel =
@@ -521,33 +532,21 @@ class CrowShortcutsResourcesTest {
             "$longLabelIssues",
         )
 
-        // shareTargets rules: blank category, duplicate category, empty mimeTypes, bad mimeType
-        val badShare =
-            decodeAndValidate(
-                """
-                {
-                  "shareTargets": [
-                    {"category": "", "mimeTypes": ["text/plain"]},
-                    {"category": "cat.a", "mimeTypes": []},
-                    {"category": "cat.b", "mimeTypes": ["TEXT/PLAIN"]},
-                    {"category": "cat.c", "mimeTypes": ["text/plain"]},
-                    {"category": "cat.c", "mimeTypes": ["image/*"]}
-                  ]
-                }
-                """
-                    .trimIndent()
-            )
-        assertTrue(badShare.any { it.pathString == "android.shareTargets[0].category" && it.code == "required" }, "$badShare")
-        assertTrue(badShare.any { it.pathString == "android.shareTargets[1].mimeTypes" && it.code == "too_small" }, "$badShare")
-        assertTrue(badShare.any { it.pathString == "android.shareTargets[2].mimeTypes[0]" && it.code == "invalid_regex" }, "$badShare")
-        assertTrue(badShare.any { it.pathString == "android.shareTargets[4]" && it.code == "duplicate" }, "$badShare")
-
-        // Unknown key rejection
+        // Unknown key rejection (including deferred shareTargets)
         val unknownKey =
             assertFailsWith<ManifestValidationException> {
                 parse("""{"shortcuts": [{"id": "a", "shortLabel": "A", "route": "/a", "rank": 1}]}""")
             }
         assertTrue("android.shortcuts[0].rank" in unknownKey.message.orEmpty(), unknownKey.message)
+
+        val unknownShareTargets =
+            assertFailsWith<ManifestValidationException> {
+                parse("""{"shareTargets": [{"category": "cat.a", "mimeTypes": ["text/plain"]}]}""")
+            }
+        assertTrue(
+            "android.shareTargets" in unknownShareTargets.message.orEmpty(),
+            unknownShareTargets.message,
+        )
     }
 
     @Test

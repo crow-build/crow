@@ -519,9 +519,9 @@ public data class CrowManifestOptions(
     /** `android.deepLinks` entries the launch activity opens ([CrowDeepLinks]). */
     public val deepLinks: List<String> = emptyList(),
     /**
-     * Whether `android.shortcuts` or `android.shareTargets` is non-empty, so the generated launcher
-     * activity registers `<meta-data android:name="android.app.shortcuts"
-     * android:resource="@xml/crow_shortcuts" />` ([CrowShortcutsResources]).
+     * Whether `android.shortcuts` is non-empty, so the generated launcher activity registers
+     * `<meta-data android:name="android.app.shortcuts" android:resource="@xml/crow_shortcuts" />`
+     * ([CrowShortcutsResources]).
      */
     public val hasShortcuts: Boolean = false,
     /** `android.queryLauncherApps`: adds [LAUNCHER_APPS_QUERY] so the app can list launcher apps. */
