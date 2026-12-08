@@ -43,7 +43,8 @@ public fun <K, C, P> infiniteQuery(
  *
  * Calling [invoke] observes a key in the current [crow.signals.Owner] using [LocalQueryClient];
  * cache operations ([invalidate], [invalidateAll], [prefetch]) run on the graph thread and default
- * to [LocalQueryClient] (pass `client` explicitly outside the UI tree, such as in a click handler).
+ * to [LocalQueryClient] (pass `client` explicitly where no owner is active, such as in a coroutine
+ * or unowned callback).
  */
 public class InfiniteQuery<K, C, P> internal constructor(private val def: PagedQuery<K, C, P>) {
     private val base = Query(def)

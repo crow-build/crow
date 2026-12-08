@@ -56,7 +56,7 @@ public fun <K, T> query(
  * Invoking it creates an observer tied to the current [crow.signals.Owner] (throwing
  * [crow.signals.NoOwnerException] outside an owner); the other methods act on the cache and take
  * their client from [LocalQueryClient] by default (pass `client` explicitly where no owner context
- * is active, such as inside a click handler or background coroutine). All methods must be called on
+ * is active, such as inside a coroutine or unowned callback). All methods must be called on
  * the graph thread.
  */
 public class Query<K, T> internal constructor(internal val def: QueryDef<K, T>) {

@@ -137,6 +137,10 @@ public val LocalQueryClient: Context<QueryClient> = contextOf()
 
 /**
  * The client provided by [LocalQueryClient], with an error that says what to do when there is none.
+ *
+ * Works during mount and inside core owner-restoring handlers (such as `Modifier.clickable`,
+ * `Modifier.drawBehind`, and `onBack`). For coroutines or unowned callbacks, read
+ * `val client = LocalQueryClient.current` during mount and pass `client = client`.
  */
 public fun currentQueryClient(): QueryClient =
     try {
@@ -144,7 +148,7 @@ public fun currentQueryClient(): QueryClient =
     } catch (e: ContextNotFoundException) {
         throw ContextNotFoundException(
             "No QueryClient here. Provide one at the app root with LocalQueryClient(QueryClient()) { … }. " +
-                "Code that runs outside the UI tree (a click handler, a coroutine) has no context: read " +
+                "Code that runs without a UI owner (a coroutine or an unowned callback) has no context: read " +
                 "`val client = LocalQueryClient.current` in the component and pass `client = client`."
         )
     }

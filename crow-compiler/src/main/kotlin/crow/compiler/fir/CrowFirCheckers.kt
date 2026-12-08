@@ -195,8 +195,8 @@ object CrowErrorMessages : BaseDiagnosticRendererFactory() {
             )
             map.put(
                 CrowErrors.CR3002_CONTEXT_LOOKUP_IN_HANDLER,
-                "[CR3002] ''{0}'' reads Crow context inside an event/callback lambda where no UI owner is active. " +
-                    "Read it once in the enclosing @Ui body (e.g. ''val r = router()'') and capture that value in the handler.",
+                "[CR3002] ''{0}'' reads Crow context inside a callback lambda that is not guaranteed to restore a UI owner. " +
+                    "Read it once in the enclosing @Ui body (e.g. ''val r = router()'') and capture that value in the callback.",
                 CommonRenderers.STRING,
             )
             map.put(
@@ -322,6 +322,7 @@ internal object CrowIds {
             "root",
             "detachedRoot",
             "runWithOwner",
+            "withContextOwner",
             "onSettled",
             "onCleanup",
             "catchErrors",
@@ -329,6 +330,27 @@ internal object CrowIds {
             "untrackOr",
             "provideDelegate",
         ).map(Name::identifier).toSet()
+
+    val onBack: CallableId = CallableId(runtime, Name.identifier("onBack"))
+
+    /**
+     * Core APIs in `crow.ui` and `crow.runtime` that capture and restore the active `Owner` when
+     * invoking their callbacks, so context lookups (`router()`, `Local*.current`, etc.) work inside
+     * their lambdas without manual capture.
+     */
+    val ownerPreservingCallables: Set<CallableId> =
+        setOf(
+            CallableId(FqName("crow.ui"), Name.identifier("drawBehind")),
+            CallableId(FqName("crow.ui"), Name.identifier("drawWithContent")),
+            CallableId(FqName("crow.ui"), Name.identifier("Canvas")),
+            CallableId(FqName("crow.ui"), Name.identifier("clickable")),
+            CallableId(FqName("crow.ui"), Name.identifier("combinedClickable")),
+            CallableId(FqName("crow.ui"), Name.identifier("onKeyEvent")),
+            CallableId(FqName("crow.ui"), Name.identifier("onSizeChanged")),
+            CallableId(FqName("crow.ui"), Name.identifier("onPlaced")),
+            CallableId(FqName("crow.ui"), Name.identifier("onGloballyPositioned")),
+            onBack,
+        )
 
     val mountDslReceivers: Set<ClassId> =
         setOf(
@@ -877,6 +899,10 @@ private fun CheckerContext.isOwnerPreservingLambda(
                     return true
                 }
                 val param = el.resolvedArgumentMapping?.entries?.firstOrNull { (k, _) -> matches(k) }?.value
+                if (cid in CrowIds.ownerPreservingCallables) {
+                    return param != null &&
+                        (cid != CrowIds.onBack || param.name.asString() != "enabled")
+                }
                 if (param != null) {
                     val paramType = param.returnTypeRef.coneType.fullyExpandedType()
                     // A lambda returning a `@Props` carrier (e.g. `Modifier`) passed to a `@Ui`

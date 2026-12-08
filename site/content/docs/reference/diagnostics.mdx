@@ -434,11 +434,11 @@ These diagnostics are emitted as compiler **warnings** so they surface in `crow 
 
 ### CR3002
 
-**Context lookup inside an event or callback handler.**
+**Context lookup inside a callback lambda that is not guaranteed to restore a UI owner.**
 
-- **What triggers it:** Calling `router()`, `windowInsets()`, `appContext()`, `processHost()`, `hapticFeedback()`, `focusController()`, `layoutDirection()`, or reading `Local*.current` (`Context.current`) inside a non-`@Ui` event handler lambda (such as `onClick = { ... }`) nested in a `@Ui` function.
-- **Why it exists:** Event handlers run after mount when no UI owner is active, so context lookups either throw or fall back to defaults.
-- **How to fix it:** Capture the context value once in the enclosing `@Ui` body (for example `val r = router()`) and use that captured reference inside the handler.
+- **What triggers it:** Calling `router()`, `windowInsets()`, `appContext()`, `processHost()`, `hapticFeedback()`, `focusController()`, `layoutDirection()`, or reading `Local*.current` (`Context.current`) inside a non-`@Ui` callback lambda nested in a `@Ui` function — such as a coroutine `launch { ... }`, a third-party callback, or an arbitrary `@Ui` component callback (for example `Button(onClick = { ... })`). Core owner-restoring APIs (`Modifier.drawBehind`, `Modifier.drawWithContent`, `Canvas`, `Modifier.clickable`, `Modifier.combinedClickable`, `Modifier.onKeyEvent`, `Modifier.onSizeChanged`, `Modifier.onPlaced`, `Modifier.onGloballyPositioned`, and `onBack`'s `handle`/`preview` lambdas) are exempt because they restore their captured UI owner automatically.
+- **Why it exists:** Unowned callbacks and coroutines run after mount when no UI owner is active, so context lookups either throw or fall back to defaults.
+- **How to fix it:** Capture the context value once in the enclosing `@Ui` body (for example `val r = router()`) and use that captured reference inside the callback.
 
 ### CR3003
 
