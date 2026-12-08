@@ -1,6 +1,6 @@
 # Proposal: Receiving Shares & Direct Share Targets (SH6)
 
-Status: design, 2026-12-08 · Closes SH6 of [SHORTCUTS.md](SHORTCUTS.md) (§8, §10 decision 5) · Touches: `crow-runtime`, `crow-ui`, `crow-system`, `crow-codegen`, `crow-build`, `build-logic`, `crow-agent`, `apps/showcase`, `apps/raven`
+Status: design reviewed, 2026-12-08 (§10 overrides the sections above where they differ) · Closes SH6 of [SHORTCUTS.md](SHORTCUTS.md) (§8, §10 decision 5) · Touches: `crow-runtime`, `crow-ui`, `crow-system`, `crow-codegen`, `crow-build`, `build-logic`, `crow-agent`, `apps/showcase`, `apps/raven`
 
 ---
 
@@ -403,3 +403,16 @@ Raven already models untrusted external text via `AttachedScreenContext` (`apps/
 5. **Tier 1 `@CrowApp` apps without `CrowApplication`:**
    - **(A, recommended)** Require `CrowApplication` when `android.shares` or `android.shareTargets` is set (matching `android.system.*`, `SYSTEM.md` Principle 4), since `ProcessHost.shares` is process-scoped.
    - **(B)** Also add a minimal `AppHost.onShare` fallback on `CrowActivity` for Tier 1 apps (pulls incoming-share types into `crow-runtime` / `crow-ui`).
+
+---
+
+## 10. Decisions (Claude review, 2026-12-08)
+
+1. **Copy shared streams in `CrowShareActivity`, before it finishes.** The forwarding in §3.4 loses the grant: when the target UID already holds read access (it does, through the trampoline), Android creates no new grant, and the one it has belongs to the trampoline's activity record, which `noHistory` destroys at once. The app's later `copyToFile` would then fail. So the trampoline reads each accepted stream itself on `Dispatchers.IO` (same scheme, own-authority and own-UID checks as §2.4, per-stream cap default 25 MB, at most 8 streams, sniffed MIME), writes it to `cacheDir/crow-shares/<share id>/`, and forwards only the token. It stays translucent until the copy is done (a progress-free wait; a photo takes well under a second). `SharedStream` becomes an app-owned `file: File` plus `sniffedMimeType`, `declaredMimeType`, `displayName` and `sizeBytes`; `copyToFile`, `readBytes`, `ShareCopyResult` and the fstat-on-read path go away. Unaccepted or over-cap streams count in `droppedStreamCount`. Files of a share are deleted when the app calls `share.release()` or 24 h after delivery, whichever is first. **SH6b's first step proves this on a phone** (Photos → app, cold and warm) before building the rest.
+2. **One key: `android.shares`.** `{ "mimeTypes": [...], "multipleMimeTypes": [...], "directShare": ["crow.shortcut.category.TEXT_SHARE_TARGET"] }`. `directShare` lists the categories of one generated `<share-target>` that uses `mimeTypes`, so a share target without a matching filter can't be written at all (no cross-key validator rule). `android.shareTargets` does not come back. Several targets with different MIME sets wait until an app needs them.
+3. **(A) `multipleMimeTypes` list.** Raven takes several images but not several texts.
+4. **(B) `onShare` only.** One undelivered share is held until a handler attaches (cold start, or a handler registered only after login), then delivered once. No `pending`/`consume` pair; a gated app registers its handler when it's ready.
+5. **(A) Require `CrowApplication`**, like `android.system.*`.
+6. **(A) The trampoline**, for the reasons in §3, with decision 1's copy.
+7. **SH6a also adds the showcase share** (text and images into a small "Shared with Showcase" page) so the share sheet check runs on the emulator, not only in Raven.
+
