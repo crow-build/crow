@@ -446,4 +446,61 @@ class QueryTest {
         flush()
         assertEquals(2, api.calls.size)
     }
+
+    @Test
+    fun revalidateOnForegroundFalseSkipsOwnerActiveResumeAndRootReactivation() = queryTest {
+        val noForegroundQuery =
+            details(QueryPolicy(staleTime = 1.minutes, retries = 0, revalidateOnForeground = false))
+        val foregroundQuery =
+            details(QueryPolicy(staleTime = 1.minutes, retries = 0, revalidateOnForeground = true))
+        lateinit var appRootOwner: crow.signals.Owner
+        lateinit var screenOwner: crow.signals.Owner
+        lateinit var staticRes: QueryResource<String>
+        lateinit var liveRes: QueryResource<String>
+        root {
+            appRootOwner = currentOwner()!!
+            root {
+                screenOwner = currentOwner()!!
+                staticRes = noForegroundQuery("ada")
+                liveRes = foregroundQuery("grace")
+                show { "${staticRes.value}|${liveRes.value}" }
+            }
+        }
+        flush()
+        api.answer(0, "ada-v1")
+        api.answer(1, "grace-v1")
+        flush()
+        assertEquals("ada-v1", staticRes.peek())
+        assertEquals("grace-v1", liveRes.peek())
+        assertEquals(2, api.calls.size)
+
+        // Simulate app backgrounding (root owner deactivated) past staleTime, then foregrounding.
+        appRootOwner.setActive(false)
+        flush()
+        clock.advance(2.minutes.inWholeMilliseconds)
+        flush()
+        appRootOwner.setActive(true)
+        flush()
+
+        // Only the revalidateOnForeground=true query refetches; the false one stays untouched.
+        assertEquals(3, api.calls.size)
+        assertEquals("grace", api.calls[2].key)
+        api.answer(2, "grace-v2")
+        flush()
+        assertEquals("grace-v2", liveRes.peek())
+        assertEquals("ada-v1", staticRes.peek())
+
+        // Screen-level cover/reveal also honors revalidateOnForeground=false.
+        screenOwner.setActive(false)
+        flush()
+        clock.advance(2.minutes.inWholeMilliseconds)
+        screenOwner.setActive(true)
+        flush()
+        assertEquals(4, api.calls.size)
+        assertEquals("grace", api.calls[3].key)
+        api.answer(3, "grace-v3")
+        flush()
+        assertEquals("ada-v1", staticRes.peek())
+        assertEquals("grace-v3", liveRes.peek())
+    }
 }

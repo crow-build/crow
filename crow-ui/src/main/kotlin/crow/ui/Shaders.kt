@@ -9,9 +9,12 @@ import android.view.View
 import crow.motion.Motion
 import crow.runtime.Props
 import crow.runtime.liveProp
+import crow.signals.Disposable
+import crow.signals.Owner
 import crow.signals.Prop
 import crow.signals.reaction
 import crow.signals.renderEffect
+import crow.signals.runWithOwner
 import crow.signals.untrack
 import crow.ui.node.LNode
 import kotlin.math.max
@@ -180,7 +183,7 @@ internal class NodeShaderCache(private val node: LNode) {
     /** Pauses this node's `uTime` timer (node disposed or animations cancelled). */
     fun pause() {
         val t = timer ?: return
-        t.pause()
+        t.dispose()
         ShaderClock.remove(t)
     }
 
@@ -385,14 +388,38 @@ internal class ShaderTimer(internal val node: LNode) {
 
     private var lastFrameNanos: Long = -1L
     private var drawnRoot: LNode? = null
+    private var subscribedOwner: Owner? = null
+    private var ownerSubscription: Disposable? = null
 
     fun onDrawn() {
         val root = rootOf(node)
         drawnRoot = root
+        ensureOwnerSubscription()
         if (isShownAndActive()) {
             ShaderClock.arm(this)
         } else {
             pause()
+        }
+    }
+
+    private fun ensureOwnerSubscription() {
+        val owner = node.resolvedOwner() ?: return
+        if (owner === subscribedOwner || owner.isDisposed) return
+        ownerSubscription?.dispose()
+        subscribedOwner = owner
+        runWithOwner(owner) {
+            ownerSubscription =
+                renderEffect({ owner.active.value }) { active, prev ->
+                    if (!active) {
+                        pause()
+                        ShaderClock.remove(this@ShaderTimer)
+                    } else if (prev == false) {
+                        if (drawnRoot != null && isShownAndActive()) {
+                            ShaderClock.arm(this@ShaderTimer)
+                            node.invalidateDraw()
+                        }
+                    }
+                }
         }
     }
 
@@ -401,6 +428,8 @@ internal class ShaderTimer(internal val node: LNode) {
         var root: LNode? = null
         while (cur != null) {
             if (cur.isDormant || cur.isHidden || cur.isUnplaced) return false
+            val o = cur.directOwner()
+            if (o != null && !o.isActive) return false
             val p = cur.parent
             if (p == null) root = cur
             cur = p
@@ -424,6 +453,13 @@ internal class ShaderTimer(internal val node: LNode) {
 
     fun pause() {
         lastFrameNanos = -1L
+    }
+
+    fun dispose() {
+        pause()
+        ownerSubscription?.dispose()
+        ownerSubscription = null
+        subscribedOwner = null
     }
 
     private fun rootOf(from: LNode): LNode {

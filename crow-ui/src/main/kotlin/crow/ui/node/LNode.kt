@@ -2457,6 +2457,7 @@ public open class LNode(@JvmField public val kind: Int) : IntBindable {
     ) {
         val e = ext()
         val drawOwner = crow.signals.currentOwner()
+        if (e.nodeOwner == null && drawOwner != null) e.nodeOwner = drawOwner
         if (behind != null) {
             val belowBackground =
                 !has(F_HAS_BG) && background == 0 && !e.hasGradient && e.brushBackground == null
@@ -2738,6 +2739,7 @@ public open class LNode(@JvmField public val kind: Int) : IntBindable {
         alwaysTrack: Boolean,
     ) {
         val e = ext()
+        if (e.nodeOwner == null) e.nodeOwner = crow.signals.currentOwner()
         val changed = e.brushBackground !== brush
         e.brushBackground = brush
         if ((alwaysTrack || brush is crow.ui.ShaderBrush) && e.drawReaction == null) {
@@ -3669,15 +3671,18 @@ public open class LNode(@JvmField public val kind: Int) : IntBindable {
         ext?.interactionState?.pause()
     }
 
-    private fun animator(): NodeAnimator =
-        ext().animator ?: NodeAnimator(this).also { ext().animator = it }
+    private fun animator(): NodeAnimator {
+        val e = ext()
+        if (e.nodeOwner == null) e.nodeOwner = crow.signals.currentOwner()
+        return e.animator ?: NodeAnimator(this).also { e.animator = it }
+    }
 
     /**
      * Springs the background to [color] (in OKLab), or sets it at once when [spring] is null or the
      * node has never been drawn (nothing animates on its first frame).
      */
     public fun animateBackground(color: Int, spring: Spring?) {
-        if (spring == null || !has(F_DRAWN)) {
+        if (spring == null || !has(F_DRAWN) || isInactiveInTree()) {
             ext?.animator?.snapBackground(color)
             setBackgroundColor(color)
         } else {
@@ -3687,7 +3692,7 @@ public open class LNode(@JvmField public val kind: Int) : IntBindable {
 
     /** Springs the shadow's elevation to [elevationPx]; see [animateBackground]. */
     public fun animateElevation(elevationPx: Float, spring: Spring?) {
-        if (spring == null || !has(F_DRAWN)) {
+        if (spring == null || !has(F_DRAWN) || isInactiveInTree()) {
             ext?.animator?.snapElevation(elevationPx)
             setElevation(elevationPx)
         } else {
@@ -3697,7 +3702,7 @@ public open class LNode(@JvmField public val kind: Int) : IntBindable {
 
     /** Springs the overlay to [color]; see [animateBackground]. */
     public fun animateOverlay(color: Int, spring: Spring?) {
-        if (spring == null || !has(F_DRAWN)) {
+        if (spring == null || !has(F_DRAWN) || isInactiveInTree()) {
             ext?.animator?.snapOverlay(color)
             setOverlayColor(color)
         } else {
@@ -3735,7 +3740,7 @@ public open class LNode(@JvmField public val kind: Int) : IntBindable {
                 ext?.animator == null
         )
             return
-        if (alphaSpring == null || spatialSpring == null || !has(F_DRAWN)) {
+        if (alphaSpring == null || spatialSpring == null || !has(F_DRAWN) || isInactiveInTree()) {
             ext?.animator?.snapLayer(
                 alpha,
                 scale,
@@ -3827,10 +3832,44 @@ public open class LNode(@JvmField public val kind: Int) : IntBindable {
         return node.host
     }
 
+    /** Captures [owner] as this node's mounting owner (first write wins) for animation gating. */
+    internal fun captureNodeOwner(owner: crow.signals.Owner? = crow.signals.currentOwner()) {
+        if (owner != null) {
+            val e = ext()
+            if (e.nodeOwner == null) e.nodeOwner = owner
+        }
+    }
+
+    /** Direct owner stored on this node (reusing handler/indication owner when present). */
+    internal fun directOwner(): crow.signals.Owner? =
+        ext?.let { it.nodeOwner ?: it.handlerOwner ?: it.indicationOwner }
+
+    /** Nearest owner captured on this node or an ancestor. */
+    internal fun resolvedOwner(): crow.signals.Owner? {
+        var cur: LNode? = this
+        while (cur != null) {
+            cur.directOwner()?.let { return it }
+            cur = cur.parent
+        }
+        return null
+    }
+
+    /** Whether this node or an ancestor is hidden, dormant, or unplaced (0x0 / not laid out). */
+    internal fun isUnshownInTree(): Boolean {
+        var cur: LNode? = this
+        while (cur != null) {
+            if (cur.has(F_HIDDEN) || cur.has(F_DORMANT) || cur.isUnplaced) return true
+            cur = cur.parent
+        }
+        return false
+    }
+
     internal fun isInactiveInTree(): Boolean {
         var cur: LNode? = this
         while (cur != null) {
             if (cur.has(F_HIDDEN) || cur.has(F_DORMANT) || cur.isUnplaced) return true
+            val o = cur.directOwner()
+            if (o != null && !o.isActive) return true
             cur = cur.parent
         }
         return false
@@ -5943,6 +5982,7 @@ internal class NodeExt {
      * Explicit layout direction when [LNode.F_DIR_EXPLICIT] is set (`true` = RTL, `false` = LTR).
      */
     var explicitRtl: Boolean = false
+    var nodeOwner: crow.signals.Owner? = null
     var handlerOwner: crow.signals.Owner? = null
     var onClick: (() -> Unit)? = null
     var clickLabel: String? = null

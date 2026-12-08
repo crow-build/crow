@@ -294,6 +294,7 @@ public abstract class CrowActivity : Activity() {
     override fun onStart() {
         super.onStart()
         androidHost.setLifecycle(HostLifecycle.Inactive)
+        rootOwner?.setActive(true)
         flush()
     }
 
@@ -312,6 +313,7 @@ public abstract class CrowActivity : Activity() {
 
     override fun onStop() {
         androidHost.setLifecycle(HostLifecycle.Background)
+        rootOwner?.setActive(false)
         flush()
         super.onStop()
     }
