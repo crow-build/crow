@@ -91,7 +91,8 @@ public abstract class Owner internal constructor(parent: Owner?) : Disposable {
      * thrown out of [flush]. A disposed owner returns an already-cancelled scope.
      *
      * Read it on the graph thread (at mount); launching from it is safe from any thread. In `@Ui`
-     * code, capture it with [currentCoroutineScope] while mounting, not in a click handler.
+     * code, capture it with [currentCoroutineScope] while mounting before using it in coroutines or
+     * unowned callbacks.
      */
     public val coroutineScope: CoroutineScope
         get() {
