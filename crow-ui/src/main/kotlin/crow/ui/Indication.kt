@@ -6,9 +6,11 @@ import crow.signals.Context
 import crow.signals.Lane
 import crow.signals.Read
 import crow.signals.contextOf
+import crow.signals.currentOwner
 import crow.signals.externalSignal
 import crow.signals.onCleanup
 import crow.signals.reaction
+import crow.signals.renderEffect
 import crow.style.Interaction
 import crow.ui.node.LNode
 import crow.ui.node.hostIsVisible
@@ -270,6 +272,8 @@ internal constructor(
         var root: LNode? = null
         while (cur != null) {
             if (cur.isDormant || cur.isHidden) return false
+            val o = cur.directOwner()
+            if (o != null && !o.isActive) return false
             val p = cur.parent
             if (p == null) root = cur
             cur = p
@@ -386,6 +390,14 @@ internal class IndicationModifier(
         val stage = node.anchorSurface()
         val state = InteractionState(interaction, node, LocalContentColor.current)
         interaction.attachInteractionState(state)
+        val owner = currentOwner()
+        if (owner != null) {
+            // Every clock tick checks isShownAndActive(), so only waking needs a nudge: a redraw
+            // re-arms the clock.
+            renderEffect({ owner.active.value }) { active, prev ->
+                if (active && prev == false) node.invalidateDraw()
+            }
+        }
         onCleanup {
             state.pause()
             interaction.detachInteractionState(state)

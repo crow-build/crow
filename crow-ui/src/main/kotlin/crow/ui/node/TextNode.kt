@@ -331,9 +331,12 @@ public class TextNode constructor(text: CharSequence, style: TextNodeStyle) :
                 textBrush != value
             }
         textBrush = value
-        if (value is crow.ui.ShaderBrush && extOrNull?.drawReaction == null) {
-            ext().drawReaction =
-                crow.signals.runWithOwner(owner) { crow.signals.reaction { invalidateDraw() } }
+        if (value is crow.ui.ShaderBrush) {
+            captureNodeOwner(owner)
+            if (extOrNull?.drawReaction == null) {
+                ext().drawReaction =
+                    crow.signals.runWithOwner(owner) { crow.signals.reaction { invalidateDraw() } }
+            }
         }
         if (changed && !neverMeasured) invalidateDraw()
     }

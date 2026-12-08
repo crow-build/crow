@@ -415,6 +415,80 @@ class ShaderTest {
     }
 
     @Test
+    @OptIn(crow.signals.SignalInspection::class)
+    fun uTimePausesOnInactiveOwnerAloneAndResumesWithoutUnrelatedRedraw() {
+        val agsl =
+            """
+            uniform float uTime;
+            half4 main(float2 fragCoord) {
+                return half4(fract(uTime), 0.0, 0.0, 1.0);
+            }
+            """
+                .trimIndent()
+        val timeBrush = ShaderBrush(agsl = agsl, fallback = SolidColor(Red))
+        var capturedOwner: crow.signals.Owner? = null
+
+        headless(widthDp = 100, heightDp = 100, density = 1f) {
+                capturedOwner = crow.signals.currentOwner()
+                Column {
+                    Box(Modifier.size(40.dp).background(timeBrush))
+                }
+            }
+            .use { app ->
+                val owner = assertNotNull(capturedOwner)
+                val container = app.root.child(0)
+                val shaderNode = container.child(0)
+
+                app.drawHardware()
+                val timer = assertNotNull(shaderNode.shaderCache?.timer)
+                app.frame()
+                val t1 = timer.elapsedSeconds
+                assertTrue(t1 > 0f, "uTime should advance while owner is active (was $t1)")
+                app.drawHardware()
+
+                // Deactivate owner ALONE (do NOT set container.isDormant = true).
+                owner.setActive(false)
+                app.frame()
+                assertFalse(container.isDormant)
+                assertFalse(shaderNode.isDormant)
+                assertFalse(
+                    app.hasPendingWork(),
+                    "ShaderTimer must stop requesting frames when owner becomes inactive alone",
+                )
+                val pausedTime = timer.elapsedSeconds
+
+                // Multiple frames while inactive keep uTime frozen with zero pending work.
+                app.frames(5)
+                assertEquals(pausedTime, timer.elapsedSeconds)
+                assertFalse(app.hasPendingWork())
+
+                // Reactivate owner WITHOUT calling app.drawHardware() or changing unrelated state:
+                // ShaderTimer must re-arm and resume advancing uTime on its own.
+                owner.setActive(true)
+                app.frame(dtMillis = 0L)
+                assertTrue(
+                    app.hasPendingWork(),
+                    "Reactivating owner must re-arm ShaderTimer without an unrelated redraw",
+                )
+                app.frame()
+                assertTrue(
+                    timer.elapsedSeconds > pausedTime,
+                    "uTime should advance after owner reactivation (${timer.elapsedSeconds} <= $pausedTime)",
+                )
+                assertTrue(
+                    timer.elapsedSeconds - pausedTime < 0.05f,
+                    "Resuming should not jump across the inactive pause",
+                )
+            }
+
+        assertEquals(
+            0,
+            crow.signals.subscriberCount(assertNotNull(capturedOwner).active),
+            "ShaderTimer must not leak owner.active subscribers after disposal",
+        )
+    }
+
+    @Test
     fun shaderWithoutUTimeDoesNotRequestAnimationFrames() {
         val agsl =
             """

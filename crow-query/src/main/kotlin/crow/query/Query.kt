@@ -200,10 +200,12 @@ internal class QueryObserver<K, T>(
             entry?.unobserve(owner)
             entry = null
         }
-        // When a covered/dormant screen becomes active again, revalidate stale data in the
-        // background.
-        renderEffect({ owner.active.value }) { active, prev ->
-            if (active && prev == false) entry?.revalidateIfShown()
+        // When the owning scope resumes (returning from background or revealing a covered screen),
+        // revalidate stale data in the background if the query's policy permits it.
+        if (def.policy.revalidateOnForeground) {
+            renderEffect({ owner.active.value }) { active, prev ->
+                if (active && prev == false) entry?.revalidateIfShown()
+            }
         }
         node = resource {
             val e = client.entry(def, keyOf())

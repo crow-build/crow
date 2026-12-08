@@ -260,4 +260,120 @@ class AppHostAndroidTest {
         )
         ctrlReplayCheck.destroy()
     }
+
+    class LifecycleOwnerActivity : CrowActivity() {
+        var contentOwner: crow.signals.Owner? = null
+        val targetSignal = crow.signals.signal(0f)
+        lateinit var phase: crow.signals.Read<Float>
+        lateinit var anim: crow.signals.Read<Float>
+        var backCalls = 0
+        val viewForTest: CrowView
+            get() = hostView
+
+        @Ui
+        override fun Content() {
+            contentOwner = crow.signals.currentOwner()
+            phase = crow.ui.loopingPhase(period = kotlin.time.Duration.parse("1s"))
+            anim = crow.motion.animateFloat(crow.motion.Spring.Calm) { targetSignal.value }
+            crow.runtime.onBack { backCalls++ }
+            Box(Modifier.size(80.dp))
+        }
+    }
+
+    @Test
+    fun crowActivityOnStopDeactivatesRootOwnerPausingLoopingPhaseAndAnimateFloat() {
+        val pendingFrames = ArrayList<(Long) -> Unit>()
+        var nowNanos = 0L
+        val manualClock =
+            crow.motion.FrameClock { cb ->
+                pendingFrames += cb
+            }
+        fun stepFrames(count: Int = 1) {
+            repeat(count) {
+                nowNanos += 16_666_667L
+                if (pendingFrames.isEmpty()) return
+                val batch = ArrayList(pendingFrames)
+                pendingFrames.clear()
+                for (cb in batch) cb(nowNanos)
+            }
+        }
+
+        val previousClock = crow.motion.Motion.clock
+        val previousTimeScale = crow.motion.Motion.timeScale
+        val controller = Robolectric.buildActivity(LifecycleOwnerActivity::class.java)
+        try {
+            controller.create().start().resume()
+            val activity = controller.get()
+            // Install a deterministic manual clock after CrowActivity's host attaches so frames
+            // step predictably under Robolectric.
+            crow.motion.Motion.clock = manualClock
+            crow.motion.Motion.timeScale = 1f
+            crow.signals.flush()
+
+            val owner = kotlin.test.assertNotNull(activity.contentOwner)
+            assertTrue(owner.isActive, "Root owner must be active after onStart/onResume")
+
+            // Kick both loopingPhase (re-armed via start on active) and animateFloat.
+            activity.targetSignal.value = 100f
+            crow.signals.flush()
+            stepFrames(2)
+            val activePhase = activity.phase.peek()
+            val midAnim = activity.anim.peek()
+            assertTrue(midAnim > 0f && midAnim < 100f, "animateFloat should be mid-flight ($midAnim)")
+
+            // onPause() (HostLifecycle.Inactive) MUST NOT deactivate rootOwner (split-screen/PiP).
+            controller.pause()
+            assertEquals(HostLifecycle.Inactive, activity.appHost.lifecycle.peek())
+            assertTrue(owner.isActive, "onPause must keep rootOwner active")
+            stepFrames(1)
+            val pausedAnim = activity.anim.peek()
+            assertTrue(pausedAnim > midAnim, "animateFloat should keep advancing during onPause")
+
+            // onStop() (HostLifecycle.Background) MUST deactivate rootOwner, snapping animateFloat
+            // and pausing loopingPhase & BackDispatcher.
+            controller.stop()
+            assertEquals(HostLifecycle.Background, activity.appHost.lifecycle.peek())
+            kotlin.test.assertFalse(owner.isActive, "onStop must deactivate rootOwner")
+            kotlin.test.assertFalse(owner.active.peek())
+            assertEquals(100f, activity.anim.peek(), "animateFloat must snap when activity stops")
+            // Drain any already-scheduled frame callback; no new frames should be requested.
+            stepFrames(1)
+            val stoppedPhase = activity.phase.peek()
+            stepFrames(5)
+            assertEquals(stoppedPhase, activity.phase.peek(), "loopingPhase must pause on onStop")
+            kotlin.test.assertFalse(
+                activity.viewForTest.backDispatcher?.hasHandler ?: true,
+                "BackDispatcher must report no live handler while stopped",
+            )
+
+            // Returning to foreground (onStart -> onResume) reactivates rootOwner: loopingPhase,
+            // animateFloat, and back dispatch all resume cleanly.
+            controller.start().resume()
+            crow.motion.Motion.clock = manualClock
+            assertTrue(owner.isActive, "onStart must reactivate rootOwner")
+            assertTrue(owner.active.peek())
+            assertTrue(
+                activity.viewForTest.backDispatcher?.hasHandler ?: false,
+                "BackDispatcher must restore live handler after onStart",
+            )
+            assertTrue(activity.viewForTest.backDispatcher?.dispatch() == true)
+            assertEquals(1, activity.backCalls)
+
+            activity.targetSignal.value = 20f
+            crow.signals.flush()
+            stepFrames(3)
+            assertTrue(
+                activity.anim.peek() < 100f && activity.anim.peek() > 20f,
+                "animateFloat should resume animating smoothly after onStart (was ${activity.anim.peek()})",
+            )
+            assertTrue(
+                activity.phase.peek() != stoppedPhase,
+                "loopingPhase should resume advancing after onStart",
+            )
+        } finally {
+            controller.destroy()
+            crow.motion.Motion.clock = previousClock
+            crow.motion.Motion.timeScale = previousTimeScale
+        }
+    }
 }

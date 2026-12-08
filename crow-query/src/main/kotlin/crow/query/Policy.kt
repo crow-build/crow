@@ -23,8 +23,10 @@ import kotlinx.coroutines.launch
  *   pressure ([QueryClient.trim]) and the client's entry cap can drop it sooner.
  * @param retries how many times a failed fetch is retried before the error is shown.
  * @param retryDelay the wait before retry number `attempt` (1-based); exponential by default.
- * @param revalidateOnForeground revalidate stale observed entries when the app returns to the
- *   foreground ([QueryClient.onForeground]).
+ * @param revalidateOnForeground revalidate stale observed entries whenever an observing scope
+ *   becomes active again — both when the app returns to the foreground (via
+ *   [QueryClient.onForeground] or the host reactivating its root owner) and when a covered or
+ *   off-screen UI scope is revealed.
  * @param revalidateOnReconnect revalidate stale observed entries when the network comes back
  *   ([QueryClient.onReconnect]).
  */
