@@ -4,35 +4,20 @@ import android.app.assist.AssistContent
 import android.app.assist.AssistStructure
 import android.content.Context
 import android.content.Intent
-import android.content.res.ColorStateList
-import android.content.res.Configuration
 import android.graphics.Bitmap
-import android.graphics.Color
-import android.graphics.Typeface
-import android.graphics.drawable.GradientDrawable
-import android.graphics.drawable.RippleDrawable
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
-import android.provider.Settings
 import android.service.voice.VoiceInteractionService
 import android.service.voice.VoiceInteractionSession
 import android.service.voice.VoiceInteractionSessionService
 import android.speech.RecognitionService
 import android.speech.SpeechRecognizer
-import android.util.TypedValue
-import android.view.Gravity
 import android.view.View
-import android.view.ViewGroup
 import android.view.ViewTreeObserver
-import android.view.WindowInsets
-import android.view.accessibility.AccessibilityNodeInfo
-import android.widget.Button
 import android.widget.FrameLayout
-import android.widget.LinearLayout
-import android.widget.TextView
 import crow.runtime.ProcessHost
 import crow.signals.Read
 import crow.signals.effect
@@ -154,11 +139,8 @@ public class CrowVoiceInteractionSessionService : VoiceInteractionSessionService
  *   `ASSIST_TIMEOUT_MILLIS`), extracts bounded non-password screen text via
  *   [AssistStructureExtractor], reports the [AssistInvocation] synchronously right before launching
  *   `<scheme>://assistant?token=<id>`, and closes once the app foregrounds.
- * - If an OEM (such as Xiaomi MIUI/HyperOS with `MIUIOP(10021)` disabled by default) blocks the
- *   automatic background activity launch so the app does not foreground within
- *   `LAUNCH_VERIFY_TIMEOUT_MILLIS`, displays a lightweight native fallback card inside the
- *   session's own window offering **Open** and **Allow instant open** actions (and manual guidance
- *   if the OEM blocks those launches too).
+ * - If the app is not in the foreground within `LAUNCH_WAIT_MILLIS` (an OEM blocked the launch),
+ *   the session closes so its window never holds the screen.
  * - [onHandleScreenshot] is unconditionally ignored in R8.
  */
 public class CrowVoiceInteractionSession(context: Context) : VoiceInteractionSession(context) {
@@ -167,9 +149,6 @@ public class CrowVoiceInteractionSession(context: Context) : VoiceInteractionSes
         CollectingAssist,
         WaitingForWindow,
         Launching,
-        FallbackPrompt,
-        VerifyingFallbackOpenApp,
-        FallbackManualGuidance,
         PendingFinish,
         Finishing,
         Destroyed,
@@ -186,7 +165,6 @@ public class CrowVoiceInteractionSession(context: Context) : VoiceInteractionSes
     private var windowReady: Boolean = false
     private var launchDispatched: Boolean = false
     private var pendingSnapshot: ScreenSnapshot? = null
-    private var pendingIntent: Intent? = null
 
     private var foregroundObserverDispose: (() -> Unit)? = null
     private var windowAttachView: View? = null
@@ -194,42 +172,17 @@ public class CrowVoiceInteractionSession(context: Context) : VoiceInteractionSes
     private var windowFocusView: View? = null
     private var windowFocusListener: ViewTreeObserver.OnWindowFocusChangeListener? = null
 
-    private var rootContainer: FrameLayout? = null
-    private var cardContainer: LinearLayout? = null
-    private var titleView: TextView? = null
-    private var bodyView: TextView? = null
-    private var primaryButton: TextView? = null
-    private var secondaryButton: TextView? = null
-
-    internal val fallbackBackdropView: View?
-        get() = rootContainer
-
-    internal val fallbackCardView: View?
-        get() = cardContainer
-
-    internal val fallbackTitleView: TextView?
-        get() = titleView
-
-    internal val fallbackBodyView: TextView?
-        get() = bodyView
-
-    internal val fallbackPrimaryButton: TextView?
-        get() = primaryButton
-
-    internal val fallbackSecondaryButton: TextView?
-        get() = secondaryButton
-
     internal var tokenGenerator: () -> String = { UUID.randomUUID().toString() }
     internal var clock: () -> Long = System::currentTimeMillis
     internal var activityLauncher: ((Intent) -> Unit)? = null
-    internal var settingsLauncher: ((Intent) -> Boolean)? = null
     internal var onSessionFinished: (() -> Unit)? = null
-    internal var isMiuiDevice: () -> Boolean = ::defaultIsMiuiDevice
     internal var decorViewProvider: () -> View? = {
         runCatching { window?.window?.decorView }.getOrNull()
     }
 
-    override fun onCreateContentView(): View = ensureFallbackViews()
+    // An empty transparent view gives the session window something to draw, so it is attached,
+    // focused, and drawn before the handoff launch (the platform default has no content view).
+    override fun onCreateContentView(): View = FrameLayout(context)
 
     override fun onShow(args: Bundle?, showFlags: Int) {
         super.onShow(args, showFlags)
@@ -382,7 +335,6 @@ public class CrowVoiceInteractionSession(context: Context) : VoiceInteractionSes
     override fun onDestroy() {
         showGeneration++
         resetTransientState()
-        clearFallbackViews()
         currentState = SessionState.Destroyed
         super.onDestroy()
     }
@@ -476,7 +428,6 @@ public class CrowVoiceInteractionSession(context: Context) : VoiceInteractionSes
         assistant?.deliverInvocation(AssistInvocation(token = token, snapshot = snapshot))
 
         val intent = buildHandoffIntent(context, assistant?.deepLinkScheme, token)
-        pendingIntent = intent
         if (intent == null) {
             currentState = SessionState.PendingFinish
             postMain(gen) { hideAndFinish() }
@@ -496,9 +447,10 @@ public class CrowVoiceInteractionSession(context: Context) : VoiceInteractionSes
         launchApp(intent)
         if (currentState != SessionState.Launching || gen != showGeneration) return
 
-        postMainDelayed(gen, LAUNCH_VERIFY_TIMEOUT_MILLIS) {
+        postMainDelayed(gen, LAUNCH_WAIT_MILLIS) {
             if (currentState == SessionState.Launching) {
-                showFallbackPrompt(gen)
+                SystemLog.warn(TAG, "App did not open from the assistant session; closing it")
+                hideAndFinish()
             }
         }
     }
@@ -520,132 +472,7 @@ public class CrowVoiceInteractionSession(context: Context) : VoiceInteractionSes
     }
 
     private fun onAppForegrounded() {
-        if (
-            currentState == SessionState.Launching ||
-                currentState == SessionState.FallbackPrompt ||
-                currentState == SessionState.VerifyingFallbackOpenApp ||
-                currentState == SessionState.FallbackManualGuidance
-        ) {
-            hideAndFinish()
-        }
-    }
-
-    private fun showFallbackPrompt(gen: Int) {
-        if (gen != showGeneration || currentState != SessionState.Launching) return
-        cancelPendingRunnables()
-        currentState = SessionState.FallbackPrompt
-
-        ensureFallbackViews()
-        val appLabel = resolveOwnAppLabel()
-        applyFallbackTheme(showScrim = true)
-
-        rootContainer?.apply {
-            isClickable = true
-            contentDescription = "Dismiss assistant overlay"
-            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_YES
-            setOnClickListener { hideAndFinish() }
-        }
-        cardContainer?.visibility = View.VISIBLE
-        titleView?.text = "Open $appLabel"
-        bodyView?.text = "Your device blocked opening $appLabel automatically."
-
-        primaryButton?.apply {
-            text = "Open $appLabel"
-            contentDescription = "Open $appLabel"
-            visibility = View.VISIBLE
-            setOnClickListener { onFallbackOpenAppClicked(gen) }
-        }
-        secondaryButton?.apply {
-            text = "Allow instant open"
-            contentDescription = "Allow instant open"
-            visibility = View.VISIBLE
-            setOnClickListener { onFallbackOpenSettingsClicked(gen) }
-        }
-
-        postMainDelayed(gen, FALLBACK_AUTO_DISMISS_MILLIS) { hideAndFinish() }
-    }
-
-    private fun onFallbackOpenAppClicked(gen: Int) {
-        if (gen != showGeneration || currentState != SessionState.FallbackPrompt) return
-        val intent = pendingIntent
-        if (intent == null) {
-            hideAndFinish()
-            return
-        }
-        cancelPendingRunnables()
-        currentState = SessionState.VerifyingFallbackOpenApp
-        if (foregroundObserverDispose == null) {
-            observeForeground(resolveProcessHost(), gen)
-        }
-        launchFromFallbackButton(intent)
-        if (currentState != SessionState.VerifyingFallbackOpenApp || gen != showGeneration) return
-        postMainDelayed(gen, LAUNCH_VERIFY_TIMEOUT_MILLIS) {
-            if (currentState == SessionState.VerifyingFallbackOpenApp) {
-                showFallbackManualGuidance(gen)
-            }
-        }
-    }
-
-    private fun onFallbackOpenSettingsClicked(gen: Int) {
-        if (gen != showGeneration || currentState != SessionState.FallbackPrompt) return
-        cancelPendingRunnables()
-
-        // TYPE_VOICE_INTERACTION sits above TYPE_APPLICATION windows, so once a Settings Activity
-        // dispatches cleanly we finish immediately to reveal it rather than staying layered over
-        // Settings. Only show manual guidance when no settings intent could be dispatched.
-        if (openPermissionSettings()) {
-            hideAndFinish()
-        } else {
-            showFallbackManualGuidance(gen)
-        }
-    }
-
-    private fun showFallbackManualGuidance(gen: Int) {
-        if (
-            gen != showGeneration ||
-                (currentState != SessionState.FallbackPrompt &&
-                    currentState != SessionState.VerifyingFallbackOpenApp)
-        ) {
-            return
-        }
-        cancelPendingRunnables()
-        detachWindowListeners()
-        currentState = SessionState.FallbackManualGuidance
-
-        ensureFallbackViews()
-        val appLabel = resolveOwnAppLabel()
-        applyFallbackTheme(showScrim = true)
-
-        rootContainer?.apply {
-            isClickable = true
-            contentDescription = "Dismiss assistant overlay"
-            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_YES
-            setOnClickListener { hideAndFinish() }
-        }
-        cardContainer?.visibility = View.VISIBLE
-        titleView?.text = "Allow $appLabel to open"
-        bodyView?.text =
-            if (isMiuiDevice()) {
-                "MIUI blocked opening $appLabel from the assistant. Go to Settings → Apps → " +
-                    "Manage apps → $appLabel → Other permissions → enable " +
-                    "\"Display pop-up windows while running in the background\"."
-            } else {
-                "Your device blocked opening $appLabel from the assistant. Open $appLabel " +
-                    "directly, or allow background pop-up permissions in App info."
-            }
-
-        primaryButton?.apply {
-            text = "Got it"
-            contentDescription = "Got it"
-            visibility = View.VISIBLE
-            setOnClickListener { hideAndFinish() }
-        }
-        secondaryButton?.apply {
-            visibility = View.GONE
-            setOnClickListener(null)
-        }
-
-        postMainDelayed(gen, FALLBACK_AUTO_DISMISS_MILLIS) { hideAndFinish() }
+        if (currentState == SessionState.Launching) hideAndFinish()
     }
 
     private fun launchApp(intent: Intent) {
@@ -666,48 +493,6 @@ public class CrowVoiceInteractionSession(context: Context) : VoiceInteractionSes
                     SystemLog.warn(TAG, "Failed to hand off assistant session to app activity", err)
                 }
         }
-    }
-
-    private fun launchFromFallbackButton(intent: Intent) {
-        val custom = activityLauncher
-        if (custom != null) {
-            custom(intent)
-            return
-        }
-        // Prefer context.startActivity from an explicit user tap inside the focused session window
-        // so ActivityTaskManager receives the real callingPid (unlike startAssistantActivity, which
-        // passes caller = null / pid = -1), falling back to startAssistantActivity on exception.
-        val launchedDirectly =
-            runCatching {
-                    context.startActivity(intent)
-                    true
-                }
-                .getOrDefault(false)
-        if (!launchedDirectly) {
-            runCatching { startAssistantActivity(intent) }
-                .onFailure { err ->
-                    SystemLog.warn(TAG, "Failed to open app from assistant fallback card", err)
-                }
-        }
-    }
-
-    private fun openPermissionSettings(): Boolean {
-        val candidates = buildPermissionSettingsIntents(context, isMiuiDevice())
-        for (candidate in candidates) {
-            val custom = settingsLauncher
-            val started =
-                if (custom != null) {
-                    runCatching { custom(candidate) }.getOrDefault(false)
-                } else {
-                    runCatching {
-                            context.startActivity(candidate)
-                            true
-                        }
-                        .getOrDefault(false)
-                }
-            if (started) return true
-        }
-        return false
     }
 
     private fun hideAndFinish() {
@@ -741,21 +526,6 @@ public class CrowVoiceInteractionSession(context: Context) : VoiceInteractionSes
         windowReady = false
         launchDispatched = false
         pendingSnapshot = null
-        pendingIntent = null
-        hideFallbackCard()
-    }
-
-    private fun hideFallbackCard() {
-        rootContainer?.apply {
-            setBackgroundColor(Color.TRANSPARENT)
-            isClickable = false
-            contentDescription = null
-            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
-            setOnClickListener(null)
-        }
-        cardContainer?.visibility = View.GONE
-        primaryButton?.setOnClickListener(null)
-        secondaryButton?.setOnClickListener(null)
     }
 
     private fun disposeForegroundObserver() {
@@ -792,19 +562,9 @@ public class CrowVoiceInteractionSession(context: Context) : VoiceInteractionSes
         }
     }
 
-    private fun postMain(gen: Int, block: () -> Unit) {
-        val runnable =
-            object : Runnable {
-                override fun run() {
-                    pendingRunnables.remove(this)
-                    if (gen != showGeneration) return
-                    block()
-                }
-            }
-        pendingRunnables += runnable
-        mainHandler.post(runnable)
-    }
+    private fun postMain(gen: Int, block: () -> Unit) = postMainDelayed(gen, 0L, block)
 
+    /** Runs [block] later unless the session moved on (a new show, hide, finish or destroy). */
     private fun postMainDelayed(gen: Int, delayMillis: Long, block: () -> Unit) {
         val runnable =
             object : Runnable {
@@ -825,233 +585,6 @@ public class CrowVoiceInteractionSession(context: Context) : VoiceInteractionSes
         pendingRunnables.clear()
     }
 
-    private fun ensureFallbackViews(): View {
-        rootContainer?.let { return it }
-
-        val horizontalPadding = dp(16)
-        val baseBottomPadding = dp(16)
-
-        val root =
-            FrameLayout(context).apply {
-                layoutParams =
-                    ViewGroup.LayoutParams(
-                        ViewGroup.LayoutParams.MATCH_PARENT,
-                        ViewGroup.LayoutParams.MATCH_PARENT,
-                    )
-                setBackgroundColor(Color.TRANSPARENT)
-                setPadding(horizontalPadding, 0, horizontalPadding, baseBottomPadding)
-                isClickable = false
-                contentDescription = null
-                importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
-                setOnApplyWindowInsetsListener { view, insets ->
-                    val (leftInset, rightInset, bottomInset) = extractSystemInsets(insets)
-                    view.setPadding(
-                        horizontalPadding + leftInset,
-                        0,
-                        horizontalPadding + rightInset,
-                        baseBottomPadding + bottomInset,
-                    )
-                    insets
-                }
-            }
-
-        val card =
-            LinearLayout(context).apply {
-                orientation = LinearLayout.VERTICAL
-                layoutParams =
-                    FrameLayout.LayoutParams(
-                        ViewGroup.LayoutParams.MATCH_PARENT,
-                        ViewGroup.LayoutParams.WRAP_CONTENT,
-                        Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL,
-                    )
-                val pad = dp(20)
-                setPadding(pad, pad, pad, pad)
-                elevation = dp(12).toFloat()
-                // Absorbs backdrop touches without being announced as a clickable container by
-                // TalkBack (its child title, body, and action buttons stay accessible).
-                isClickable = true
-                importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
-                visibility = View.GONE
-            }
-
-        val title =
-            TextView(context).apply {
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 18f)
-                setTypeface(Typeface.DEFAULT, Typeface.BOLD)
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-                    isAccessibilityHeading = true
-                }
-                layoutParams =
-                    LinearLayout.LayoutParams(
-                        ViewGroup.LayoutParams.MATCH_PARENT,
-                        ViewGroup.LayoutParams.WRAP_CONTENT,
-                    )
-            }
-
-        val body =
-            TextView(context).apply {
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
-                setLineSpacing(0f, 1.25f)
-                layoutParams =
-                    LinearLayout.LayoutParams(
-                            ViewGroup.LayoutParams.MATCH_PARENT,
-                            ViewGroup.LayoutParams.WRAP_CONTENT,
-                        )
-                        .apply { topMargin = dp(8) }
-            }
-
-        val primary =
-            createActionPill(topMarginDp = 18).apply {
-                setTypeface(Typeface.DEFAULT, Typeface.BOLD)
-            }
-
-        val secondary = createActionPill(topMarginDp = 10)
-
-        card.addView(title)
-        card.addView(body)
-        card.addView(primary)
-        card.addView(secondary)
-        root.addView(card)
-
-        rootContainer = root
-        cardContainer = card
-        titleView = title
-        bodyView = body
-        primaryButton = primary
-        secondaryButton = secondary
-        applyFallbackTheme(showScrim = false)
-        return root
-    }
-
-    private fun createActionPill(topMarginDp: Int): TextView =
-        TextView(context).apply {
-            gravity = Gravity.CENTER
-            minHeight = dp(48)
-            setPadding(dp(16), dp(12), dp(16), dp(12))
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
-            isClickable = true
-            isFocusable = true
-            accessibilityDelegate =
-                object : View.AccessibilityDelegate() {
-                    override fun onInitializeAccessibilityNodeInfo(
-                        host: View,
-                        info: AccessibilityNodeInfo,
-                    ) {
-                        super.onInitializeAccessibilityNodeInfo(host, info)
-                        info.className = Button::class.java.name
-                    }
-                }
-            layoutParams =
-                LinearLayout.LayoutParams(
-                        ViewGroup.LayoutParams.MATCH_PARENT,
-                        ViewGroup.LayoutParams.WRAP_CONTENT,
-                    )
-                    .apply { topMargin = dp(topMarginDp) }
-        }
-
-    private fun applyFallbackTheme(showScrim: Boolean) {
-        val isDark =
-            (context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
-                Configuration.UI_MODE_NIGHT_YES
-        val scrimColor =
-            if (!showScrim) {
-                Color.TRANSPARENT
-            } else if (isDark) {
-                0x66000000
-            } else {
-                0x4D000000
-            }
-        val cardFill = if (isDark) 0xFF18181B.toInt() else 0xFFFFFFFF.toInt()
-        val cardBorder = if (isDark) 0x26FFFFFF else 0x1A000000
-        val titleColor = if (isDark) 0xFFFAFAFA.toInt() else 0xFF09090B.toInt()
-        val bodyColor = if (isDark) 0xFFA1A1AA.toInt() else 0xFF52525B.toInt()
-        val primaryFill = if (isDark) 0xFFFAFAFA.toInt() else 0xFF18181B.toInt()
-        val primaryText = if (isDark) 0xFF09090B.toInt() else 0xFFFAFAFA.toInt()
-        val primaryRipple = if (isDark) 0x33000000 else 0x33FFFFFF
-        val secondaryFill = if (isDark) 0xFF27272A.toInt() else 0xFFF4F4F5.toInt()
-        val secondaryText = if (isDark) 0xFFFAFAFA.toInt() else 0xFF18181B.toInt()
-        val secondaryRipple = if (isDark) 0x33FFFFFF else 0x1F000000
-
-        rootContainer?.setBackgroundColor(scrimColor)
-        cardContainer?.background =
-            GradientDrawable().apply {
-                shape = GradientDrawable.RECTANGLE
-                cornerRadius = dp(20).toFloat()
-                setColor(cardFill)
-                setStroke(dp(1), cardBorder)
-            }
-        titleView?.setTextColor(titleColor)
-        bodyView?.setTextColor(bodyColor)
-        primaryButton?.apply {
-            setTextColor(primaryText)
-            background =
-                RippleDrawable(
-                    ColorStateList.valueOf(primaryRipple),
-                    GradientDrawable().apply {
-                        shape = GradientDrawable.RECTANGLE
-                        cornerRadius = dp(12).toFloat()
-                        setColor(primaryFill)
-                    },
-                    null,
-                )
-        }
-        secondaryButton?.apply {
-            setTextColor(secondaryText)
-            background =
-                RippleDrawable(
-                    ColorStateList.valueOf(secondaryRipple),
-                    GradientDrawable().apply {
-                        shape = GradientDrawable.RECTANGLE
-                        cornerRadius = dp(12).toFloat()
-                        setColor(secondaryFill)
-                        setStroke(dp(1), cardBorder)
-                    },
-                    null,
-                )
-        }
-    }
-
-    private fun clearFallbackViews() {
-        rootContainer?.setOnClickListener(null)
-        rootContainer?.setOnApplyWindowInsetsListener(null)
-        primaryButton?.setOnClickListener(null)
-        secondaryButton?.setOnClickListener(null)
-        rootContainer = null
-        cardContainer = null
-        titleView = null
-        bodyView = null
-        primaryButton = null
-        secondaryButton = null
-    }
-
-    private fun resolveOwnAppLabel(): String =
-        AssistStructureExtractor.resolveAppLabel(context, context.packageName)
-
-    private fun dp(value: Int): Int =
-        TypedValue.applyDimension(
-                TypedValue.COMPLEX_UNIT_DIP,
-                value.toFloat(),
-                context.resources.displayMetrics,
-            )
-            .toInt()
-            .coerceAtLeast(1)
-
-    @Suppress("DEPRECATION")
-    private fun extractSystemInsets(insets: WindowInsets): Triple<Int, Int, Int> =
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            val bars =
-                insets.getInsets(
-                    WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout()
-                )
-            Triple(bars.left, bars.right, bars.bottom)
-        } else {
-            Triple(
-                insets.systemWindowInsetLeft,
-                insets.systemWindowInsetRight,
-                insets.systemWindowInsetBottom,
-            )
-        }
-
     private fun resolveProcessHost(): ProcessHost? =
         context.applicationContext?.crowProcessHost ?: context.crowProcessHost
 
@@ -1071,50 +604,13 @@ public class CrowVoiceInteractionSession(context: Context) : VoiceInteractionSes
         internal const val WINDOW_READY_TIMEOUT_MILLIS: Long = 300L
 
         /**
-         * How long the session waits after dispatching the handoff `Intent` (automatically or from
-         * the fallback card's **Open** button) for `ProcessHost.isForeground` to become `true`
-         * before escalating to the fallback card / manual OEM guidance.
-         *
-         * Sized above cold Activity startup latency on mid-range hardware (~430 ms measured on a
-         * Snapdragon 695) so slow cold starts never flash the fallback card prematurely, while an
-         * OEM-blocked launch still surfaces guidance in under a second.
+         * How long the session stays open after the handoff launch, waiting for
+         * `ProcessHost.isForeground`, before it closes on its own. Staying open until the app is in
+         * front keeps the launch tied to a visible session window; a cold start took about 430 ms on
+         * a Snapdragon 695, so this leaves room for slower phones while a blocked launch frees the
+         * screen within two seconds.
          */
-        internal const val LAUNCH_VERIFY_TIMEOUT_MILLIS: Long = 900L
-
-        /** Auto-dismiss timeout for the fallback card (< 60 s `AndroidAssistantRelay` TTL). */
-        internal const val FALLBACK_AUTO_DISMISS_MILLIS: Long = 30_000L
-
-        internal const val MIUI_PERM_EDITOR_ACTION: String = "miui.intent.action.APP_PERM_EDITOR"
-        internal const val MIUI_SECURITY_CENTER_PACKAGE: String = "com.miui.securitycenter"
-        internal const val MIUI_EXTRA_PKGNAME: String = "extra_pkgname"
-
-        internal fun defaultIsMiuiDevice(): Boolean =
-            Build.MANUFACTURER.equals("Xiaomi", ignoreCase = true) ||
-                Build.BRAND.equals("Xiaomi", ignoreCase = true) ||
-                Build.BRAND.equals("Redmi", ignoreCase = true) ||
-                Build.BRAND.equals("POCO", ignoreCase = true)
-
-        internal fun buildPermissionSettingsIntents(
-            context: Context,
-            isMiui: Boolean,
-        ): List<Intent> {
-            val result = ArrayList<Intent>(2)
-            if (isMiui) {
-                result +=
-                    Intent(MIUI_PERM_EDITOR_ACTION).apply {
-                        setPackage(MIUI_SECURITY_CENTER_PACKAGE)
-                        putExtra(MIUI_EXTRA_PKGNAME, context.packageName)
-                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                    }
-            }
-            result +=
-                Intent(
-                        Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
-                        Uri.fromParts("package", context.packageName, null),
-                    )
-                    .apply { addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) }
-            return result
-        }
+        internal const val LAUNCH_WAIT_MILLIS: Long = 2_000L
 
         internal fun buildDeepLinkUri(scheme: String, token: String): Uri =
             Uri.Builder()
