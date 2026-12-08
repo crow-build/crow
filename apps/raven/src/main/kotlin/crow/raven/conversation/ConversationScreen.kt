@@ -92,6 +92,12 @@ internal fun ConversationScreen(
     @Once screenAttachment: Read<AttachedScreenContext?>? = null,
     /** Drops the screen chip after a send or `×`; the relay entry was consumed when it appeared. */
     @Once onClearScreenAttachment: () -> Unit = {},
+    /** Untrusted incoming share waiting above this raven's composer (`SHARE-TARGETS.md` §7). */
+    @Once shareAttachment: Read<AttachedShareContext?>? = null,
+    @Once onDismissShareText: () -> Unit = {},
+    @Once onDismissShareImage: (workspaceRelativePath: String) -> Unit = {},
+    /** Clears the share chip after a successful send without deleting staged workspace files. */
+    @Once onConsumeShareAttachment: () -> Unit = {},
     @Once onOpenRavens: () -> Unit,
     @Once onOpenMedia: () -> Unit,
     @Once onOpenSettings: () -> Unit,
@@ -199,17 +205,27 @@ internal fun ConversationScreen(
         val attached = screenAttachment?.value ?: return@derived null
         attached.takeIf { it.conversationId == state.activeConversationId.value }
     }
+    val activeShareAttachment = derived {
+        val attached = shareAttachment?.value ?: return@derived null
+        attached.takeIf { it.conversationId == state.activeConversationId.value && it.hasContent }
+    }
 
     fun submitComposer() {
         val text = composer.text.trim()
-        if (text.isEmpty() || (state.isStreaming.peek() && !state.canSteer.peek())) return
-        val attached =
-            screenAttachment?.peek()?.takeIf { it.conversationId == state.activeConversationId.peek() }
+        val openConvId = state.activeConversationId.peek()
+        val attachedShare =
+            shareAttachment?.peek()?.takeIf { it.conversationId == openConvId && it.hasContent }
+        if ((text.isEmpty() && attachedShare == null) || (state.isStreaming.peek() && !state.canSteer.peek())) {
+            return
+        }
+        val attachedScreen =
+            screenAttachment?.peek()?.takeIf { it.conversationId == openConvId }
         haptics.perform(HapticType.Light)
         composer.setText("")
         stickToBottom.jumpToBottom(animate = false)
-        if (state.send(text, attachedScreen = attached) && attached != null) {
-            onClearScreenAttachment()
+        if (state.send(text, attachedScreen = attachedScreen, attachedShare = attachedShare)) {
+            if (attachedScreen != null) onClearScreenAttachment()
+            if (attachedShare != null) onConsumeShareAttachment()
         }
     }
 
@@ -300,6 +316,15 @@ internal fun ConversationScreen(
                     onDismissScreenAttachment = {
                         haptics.perform(HapticType.Selection)
                         onClearScreenAttachment()
+                    },
+                    shareAttachment = activeShareAttachment.value,
+                    onDismissShareText = {
+                        haptics.perform(HapticType.Selection)
+                        onDismissShareText()
+                    },
+                    onDismissShareImage = { relPath ->
+                        haptics.perform(HapticType.Selection)
+                        onDismissShareImage(relPath)
                     },
                     composerFocusRequester = composerFocusRequester,
                     onComposerPlaced = ::tryFocusComposer,
