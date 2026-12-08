@@ -585,6 +585,105 @@ class PagerTest {
             }
     }
 
+    @Test
+    @OptIn(crow.signals.SignalInspection::class)
+    fun horizontalAndVerticalPagersDeactivateOffScreenNeighborPagesAndReactivateOnScroll() {
+        fun verifyPager(vertical: Boolean) {
+            val state = PagerState(initialPage = 0, pageCount = 3)
+            val pageOwners = HashMap<Int, crow.signals.Owner>()
+            val backHits = ArrayList<Int>()
+            val targetSignal = signal(0f)
+            val pageAnims = HashMap<Int, crow.signals.Read<Float>>()
+
+            headless(widthDp = 300, heightDp = 300, density = 1f) {
+                    val content: @crow.runtime.Ui crow.ui.PagerPageScope.(Int) -> Unit = { page ->
+                        pageOwners[page] = crow.signals.currentOwner()!!
+                        onBack { backHits += page }
+                        pageAnims[page] =
+                            crow.motion.animateFloat(crow.motion.Spring.Calm) { targetSignal.value }
+                        Box(Modifier.fillMaxSize()) { Text("Page $page") }
+                    }
+                    if (vertical) {
+                        VerticalPager(
+                            state = state,
+                            beyondViewportPageCount = 1,
+                            modifier = Modifier.fillMaxSize(),
+                            pageContent = content,
+                        )
+                    } else {
+                        HorizontalPager(
+                            state = state,
+                            beyondViewportPageCount = 1,
+                            modifier = Modifier.fillMaxSize(),
+                            pageContent = content,
+                        )
+                    }
+                }
+                .use { app ->
+                    app.settle()
+                    // Page 0 and neighbor page 1 are mounted; only page 0 is active.
+                    assertEquals(setOf(0, 1), pageOwners.keys)
+                    assertTrue(pageOwners[0]!!.isActive, "Visible page 0 must be active")
+                    assertFalse(
+                        pageOwners[1]!!.isActive,
+                        "Off-screen neighbor page 1 must be inactive",
+                    )
+
+                    // Back press must go to visible page 0, NOT off-screen neighbor page 1
+                    // (even though page 1 mounted after page 0).
+                    assertTrue(app.back())
+                    assertEquals(listOf(0), backHits)
+
+                    // Changing animateFloat target: page 0 animates smoothly, off-screen page 1
+                    // snaps directly without running a spring.
+                    targetSignal.value = 100f
+                    app.frame(dtMillis = 16L)
+                    assertTrue(
+                        pageAnims[0]!!.peek() < 99f,
+                        "Active page 0 should animate smoothly",
+                    )
+                    assertEquals(
+                        100f,
+                        pageAnims[1]!!.peek(),
+                        "Inactive neighbor page 1 should snap directly",
+                    )
+                    app.settle()
+
+                    // Scroll to page 1: page 1 activates, page 0 deactivates, new neighbor page 2
+                    // starts inactive.
+                    state.animateScrollToPage(1)
+                    app.frame(dtMillis = 16L)
+                    assertTrue(
+                        pageOwners[1]!!.isActive,
+                        "Target page 1 must activate as soon as scrolling toward it",
+                    )
+                    app.settle()
+
+                    assertFalse(pageOwners[0]!!.isActive, "Off-screen page 0 must now be inactive")
+                    assertTrue(pageOwners[1]!!.isActive, "Visible page 1 must be active")
+                    assertFalse(
+                        pageOwners[2]!!.isActive,
+                        "Newly mounted off-screen neighbor page 2 must start inactive",
+                    )
+
+                    assertTrue(app.back())
+                    assertEquals(listOf(0, 1), backHits)
+                }
+
+            assertEquals(0, crow.signals.subscriberCount(targetSignal))
+            for ((page, owner) in pageOwners) {
+                assertEquals(
+                    0,
+                    crow.signals.subscriberCount(owner.active),
+                    "Page $page leaked owner.active subscribers",
+                )
+            }
+        }
+
+        verifyPager(vertical = false)
+        verifyPager(vertical = true)
+    }
+
     private fun a11yTexts(app: HeadlessApp): List<String> {
         val provider = checkNotNull(app.host.accessibilityNodeProvider)
         val getChildId =

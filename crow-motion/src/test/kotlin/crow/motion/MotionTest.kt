@@ -1,11 +1,14 @@
 package crow.motion
 
+import crow.signals.SignalInspection
+import crow.signals.currentOwner
 import crow.signals.flush
 import crow.signals.isTransitionPending
 import crow.signals.renderEffect
 import crow.signals.resource
 import crow.signals.root
 import crow.signals.signal
+import crow.signals.subscriberCount
 import kotlin.math.abs
 import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
@@ -332,6 +335,109 @@ class MotionTest {
             "expected resumed spring, got ${anim.peek()}",
         )
         dispose()
+    }
+
+    @OptIn(SignalInspection::class)
+    @Test
+    fun bindToOwnerSnapsOnDeactivationBlocksFramesWhileDormantAndCleansUpOnDispose() {
+        lateinit var owner: crow.signals.Owner
+        lateinit var anim: Animatable
+        val dispose = root { d ->
+            owner = currentOwner()!!
+            anim = Animatable(0f).bindToOwner()
+            d
+        }
+        flush()
+
+        // Active owner: animates normally.
+        val ends = ArrayList<Boolean>()
+        anim.animateTo(100f, Spring.Calm) { ends += it }
+        clock.frames(2)
+        assertTrue(anim.isRunning)
+        assertTrue(anim.peek() > 0f && anim.peek() < 100f)
+
+        // Deactivate owner: snaps to target, stops scheduling frames, interrupts onEnd(false).
+        owner.setActive(false)
+        flush()
+        assertEquals(100f, anim.peek())
+        assertFalse(anim.isRunning)
+        assertEquals(listOf(false), ends)
+        clock.frames(1)
+        assertFalse(clock.hasFrameRequested)
+
+        // Calling animateTo while inactive finishes synchronously without requesting frames.
+        var inactiveEnded: Boolean? = null
+        anim.animateTo(25f, Spring.Calm) { inactiveEnded = it }
+        assertEquals(25f, anim.peek())
+        assertFalse(anim.isRunning)
+        assertFalse(clock.hasFrameRequested)
+        assertEquals(true, inactiveEnded)
+
+        // Reactivate owner: animates smoothly again.
+        owner.setActive(true)
+        flush()
+        anim.animateTo(80f, Spring.Calm)
+        assertTrue(anim.isRunning)
+        clock.frames(2)
+        assertTrue(anim.peek() > 25f && anim.peek() < 80f)
+
+        // Disposing owner snaps in-flight spring, drops active subscribers, and blocks new frames.
+        val activeRead = owner.active
+        dispose()
+        flush()
+        assertEquals(80f, anim.peek())
+        assertFalse(anim.isRunning)
+        assertEquals(0, subscriberCount(activeRead))
+        clock.frames(1)
+        assertFalse(clock.hasFrameRequested)
+
+        anim.animateTo(10f, Spring.Calm)
+        assertEquals(10f, anim.peek())
+        assertFalse(anim.isRunning)
+        assertFalse(clock.hasFrameRequested)
+    }
+
+    @Test
+    fun bindToOwnerSupportsExplicitOwnerRebindingAndNullNoOp() {
+        // Null owner leaves Animatable unbound and animating normally.
+        val unbound = Animatable(0f).bindToOwner(null)
+        unbound.animateTo(50f, Spring.Calm)
+        assertTrue(unbound.isRunning)
+        unbound.snapTo(50f)
+
+        lateinit var owner1: crow.signals.Owner
+        lateinit var owner2: crow.signals.Owner
+        val dispose1 = root { d ->
+            owner1 = currentOwner()!!
+            d
+        }
+        val dispose2 = root { d ->
+            owner2 = currentOwner()!!
+            d
+        }
+        flush()
+
+        // Explicit owner from outside any owner scope.
+        val anim = Animatable(0f).bindToOwner(owner1)
+        anim.animateTo(100f, Spring.Calm)
+        clock.frames(2)
+        assertTrue(anim.isRunning)
+
+        // Rebinding to a live active owner keeps the spring running and detaches from owner1.
+        anim.bindToOwner(owner2)
+        assertTrue(anim.isRunning)
+        owner1.setActive(false)
+        flush()
+        assertTrue(anim.isRunning, "deactivating old owner must not snap rebound animatable")
+
+        // Deactivating the new owner snaps it even if a frame ticks before flush.
+        owner2.setActive(false)
+        clock.frames(1)
+        assertFalse(anim.isRunning)
+        assertEquals(100f, anim.peek())
+
+        dispose1()
+        dispose2()
     }
 }
 

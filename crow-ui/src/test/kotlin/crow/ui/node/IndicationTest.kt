@@ -25,6 +25,7 @@ import crow.ui.test.headless
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNotEquals
+import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -308,5 +309,76 @@ class IndicationTest {
                 )
                 assertEquals(1, defaultDrawn, "Overridden button must not invoke LocalIndication")
             }
+    }
+
+    @Test
+    @OptIn(crow.signals.SignalInspection::class)
+    fun indicationClockPausesOnInactiveOwnerAloneWithoutIsDormantAndResumes() {
+        val interaction = Interaction()
+        var capturedOwner: crow.signals.Owner? = null
+        var lastTime = -1f
+        val continuousIndication =
+            object : Indication {
+                override fun draw(scope: DrawScope, state: InteractionState) {
+                    if (state.isPressed) {
+                        lastTime = state.timeSeconds
+                        state.requestFrame()
+                    }
+                }
+            }
+
+        headless(widthDp = 100, heightDp = 100, density = 1f) {
+                capturedOwner = crow.signals.currentOwner()
+                Box(
+                    Modifier.size(60.dp)
+                        .clickable {}
+                        .indication(interaction, continuousIndication)
+                )
+            }
+            .use { app ->
+                val owner = assertNotNull(capturedOwner)
+                val node = app.root.child(0)
+                app.settle()
+
+                interaction.set(Interaction.PRESSED, true)
+                app.frame()
+                app.frame()
+                val tActive = lastTime
+                assertTrue(tActive > 0f, "indication clock should advance while active (was $tActive)")
+                assertTrue(app.hasPendingWork())
+
+                // Pause via owner.setActive(false) ALONE without setting node.isDormant = true.
+                owner.setActive(false)
+                app.frame()
+                assertFalse(node.isDormant)
+                assertFalse(
+                    app.hasPendingWork(),
+                    "IndicationClock must stop requesting frames on owner.setActive(false) alone",
+                )
+                val tPaused = lastTime
+                app.frames(5)
+                assertEquals(tPaused, lastTime, "indication clock must stay frozen while inactive")
+                assertFalse(app.hasPendingWork())
+
+                // Reactivate owner: indication redraws and resumes advancing without a time jump.
+                owner.setActive(true)
+                app.frame(dtMillis = 0L)
+                assertTrue(app.hasPendingWork())
+                app.frame()
+                assertTrue(
+                    lastTime > tPaused,
+                    "indication clock should resume after owner reactivation ($lastTime <= $tPaused)",
+                )
+                assertTrue(
+                    lastTime - tPaused < 0.05f,
+                    "indication clock should not jump across the inactive pause",
+                )
+            }
+
+        assertEquals(
+            0,
+            crow.signals.subscriberCount(assertNotNull(capturedOwner).active),
+            "Indication must not leak owner.active subscribers after disposal",
+        )
     }
 }

@@ -157,6 +157,7 @@ internal class AnimateBoundsModifier(
         }
 
         if (owner != null) {
+            node.captureNodeOwner(owner)
             renderEffect({ owner.active.value }) { active, prev ->
                 if (!active && prev == true) {
                     if (animX.isRunning) animX.snapTo(0f)

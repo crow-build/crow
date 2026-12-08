@@ -275,7 +275,7 @@ internal fun LNode.recordLayerIfDirty() {
     if (!has(LNode.F_LAYER_DIRTY)) return
     // Never record a hidden or dormant layer (e.g. a tab just made dormant at 0x0): keep
     // F_LAYER_DIRTY set so it records cleanly at its fresh layout size when it wakes.
-    if (isInactiveInTree()) return
+    if (isUnshownInTree()) return
     recordLayer(l)
 }
 

@@ -484,6 +484,7 @@ internal fun applyStyle(node: LNode, env: UiEnv, style: Style, interaction: Inte
             base.shape ?: Shape.Rectangle,
         )
 
+    if (drawDynamic || layerDynamic) node.captureNodeOwner()
     if (drawDynamic) {
         // Draw phase: background, overlay, border color and (when states change them) shape and
         // border width, one binding.

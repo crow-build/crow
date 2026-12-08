@@ -8,15 +8,20 @@ import crow.runtime.For
 import crow.runtime.LayoutDirection
 import crow.runtime.Once
 import crow.runtime.Ui
+import crow.runtime.currentUiScope
+import crow.runtime.invokeUi
 import crow.signals.Equality
 import crow.signals.Lane
+import crow.signals.Owner
 import crow.signals.Read
+import crow.signals.currentOwner
 import crow.signals.derived
 import crow.signals.externalSignal
 import crow.signals.getValue
 import crow.signals.onCleanup
 import crow.signals.provideDelegate
 import crow.signals.renderEffect
+import crow.signals.root
 import crow.signals.setValue
 import crow.signals.signal
 import crow.signals.untrack
@@ -838,6 +843,7 @@ private fun PagerCore(
                         state = state,
                         layoutDir = dir,
                     )
+                lateinit var pageOwner: Owner
                 Box(
                     Modifier.fillMaxSize()
                         // Neighbours stay mounted for swiping but are off screen: a screen reader
@@ -854,11 +860,28 @@ private fun PagerCore(
                             }
                         }
                 ) {
-                    pageScope.pageContent(page)
+                    val uiScope = currentUiScope()
+                    root {
+                        pageOwner = currentOwner()!!
+                        pageOwner.setActive(isPageActive(state, page))
+                        invokeUi({ pageScope.pageContent(page) }, uiScope)
+                    }
+                }
+                renderEffect({ isPageActive(state, page) }) { active, _ ->
+                    pageOwner.setActive(active)
                 }
             }
         }
     }
+}
+
+private fun isPageActive(state: PagerState, page: Int): Boolean {
+    val count = state.pageCount
+    if (count <= 0) return false
+    val pos = state.continuousPage.coerceIn(0f, (count - 1).toFloat())
+    return page == state.currentPage ||
+        page == state.targetPage ||
+        abs(pos - page) < 1f - 1e-4f
 }
 
 private class PagerSemanticsModifier(

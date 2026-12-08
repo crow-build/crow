@@ -13,6 +13,7 @@ import crow.signals.contextOf
 import crow.signals.currentOwner
 import crow.signals.signal
 import crow.signals.subscriberCount
+import crow.style.style
 import crow.ui.Box
 import crow.ui.Column
 import crow.ui.DraggableState
@@ -22,6 +23,7 @@ import crow.ui.Orientation
 import crow.ui.TextField
 import crow.ui.TransformableState
 import crow.ui.animateBounds
+import crow.ui.background
 import crow.ui.clickable
 import crow.ui.dp
 import crow.ui.draggable
@@ -39,6 +41,7 @@ import crow.ui.test.headless
 import crow.ui.transformable
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNotEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 import org.junit.Test
@@ -338,16 +341,77 @@ class HandlerOwnerContextTest {
                 )
                 targetNode.animateBackground(0xFF00FF00.toInt(), Spring.Default)
 
-                // Making owner inactive and node dormant snaps both animations immediately.
+                // Making owner inactive alone (without isDormant) snaps both animations.
                 owner.setActive(false)
-                targetNode.isDormant = true
                 app.frame(dtMillis = 0L)
                 app.frame(dtMillis = 16L)
+                assertFalse(targetNode.isDormant)
                 assertEquals(0f, targetNode.layerProperties()[2], 1e-3f)
                 assertEquals(0xFF00FF00.toInt(), targetNode.background)
                 assertFalse(app.hasPendingWork(), "Dormant animations must stop requesting frames")
             }
 
         assertEquals(0, subscriberCount(showHeader))
+    }
+
+    @Test
+    @OptIn(crow.signals.SignalInspection::class)
+    fun inactiveOwnerAloneSnapsNodeAnimatorWithoutIsDormantAndBlocksNewSprings() {
+        var capturedOwner: Owner? = null
+        val colorSignal = signal(0xFF112233.toInt())
+        val animatedStyle = crow.style.style { background { colorSignal.value } }
+
+        headless(widthDp = 200, heightDp = 200, density = 1f) {
+                capturedOwner = currentOwner()
+                Box(Modifier.size(80.dp).style(animatedStyle))
+            }
+            .use { app ->
+                app.settle()
+                val owner = assertNotNull(capturedOwner)
+                val targetNode = app.root.child(0)
+                assertFalse(targetNode.isDormant)
+                assertEquals(0xFF112233.toInt(), targetNode.background)
+
+                // Start a NodeAnimator background spring while owner is active.
+                colorSignal.value = 0xFF00FF00.toInt()
+                app.frame(dtMillis = 0L)
+                app.frame(dtMillis = 16L)
+                assertNotEquals(
+                    0xFF00FF00.toInt(),
+                    targetNode.background,
+                    "Expected mid-flight color before owner deactivation",
+                )
+                assertTrue(app.hasPendingWork())
+
+                // Deactivate owner ALONE (without setting targetNode.isDormant = true).
+                owner.setActive(false)
+                app.frame(dtMillis = 16L)
+                assertFalse(targetNode.isDormant)
+                assertEquals(0xFF00FF00.toInt(), targetNode.background)
+                assertFalse(
+                    app.hasPendingWork(),
+                    "NodeAnimator must stop requesting frames on owner.setActive(false) alone",
+                )
+
+                // Starting a new NodeAnimator spring while owner is inactive snaps immediately
+                // without requesting frames.
+                colorSignal.value = 0xFFFF0000.toInt()
+                app.frame(dtMillis = 0L)
+                assertEquals(0xFFFF0000.toInt(), targetNode.background)
+                assertFalse(app.hasPendingWork())
+
+                // Reactivating owner lets future springs animate normally again.
+                owner.setActive(true)
+                app.frame(dtMillis = 0L)
+                colorSignal.value = 0xFF0000FF.toInt()
+                app.frame(dtMillis = 0L)
+                app.frame(dtMillis = 16L)
+                assertNotEquals(0xFF0000FF.toInt(), targetNode.background)
+                assertTrue(app.hasPendingWork())
+                app.settle()
+                assertEquals(0xFF0000FF.toInt(), targetNode.background)
+            }
+
+        assertEquals(0, subscriberCount(colorSignal))
     }
 }

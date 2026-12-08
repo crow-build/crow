@@ -141,6 +141,7 @@ public fun CrowView.setContent(
         }
         currentOwner()!!
     }
+    rootNode.captureNodeOwner(owner)
     root = rootNode
     return owner
 }

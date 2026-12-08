@@ -1,8 +1,14 @@
 package crow.runtime
 
+import crow.signals.Owner
+import crow.signals.contextOf
+import crow.signals.currentOwner
 import crow.signals.root
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
 
 /** Back layers: an overlay's handlers stay above the screen's, whenever the screen registers. */
 class BackLayerTest {
@@ -68,5 +74,92 @@ class BackLayerTest {
         crow.signals.flush()
         assertEquals(listOf(false, true, false, true), observed)
         dispose()
+    }
+
+    @Test
+    fun dispatchAndPredictiveGestureRestoreHandlerOwnerContext() {
+        val localTag = contextOf("default")
+        val back = BackDispatcher()
+        val seen = ArrayList<String>()
+        lateinit var disposeRoot: () -> Unit
+
+        root { dispose ->
+            disposeRoot = dispose
+            LocalBack(back) {
+                localTag("screen-a") {
+                    onBack(
+                        preview = {
+                            seen += "preview:${localTag.current}"
+                            object : BackPreview {
+                                override fun progress(event: BackEvent) {}
+
+                                override fun cancel() {}
+                            }
+                        }
+                    ) {
+                        seen += "handle:${localTag.current}"
+                    }
+                }
+            }
+        }
+
+        // Dispatch from outside any owner still sees the handler's provided context.
+        assertTrue(back.dispatch())
+        // Dispatch from under a different context provider still sees the handler's context.
+        root { dispose ->
+            localTag("caller") {
+                assertTrue(back.startGesture(BackEvent(0.2f)))
+                assertTrue(back.commitGesture())
+            }
+            dispose()
+        }
+
+        assertEquals(listOf("handle:screen-a", "preview:screen-a", "handle:screen-a"), seen)
+        disposeRoot()
+    }
+
+    @Test
+    fun commitGestureSkipsDisposedOwnerWhenRestoringContext() {
+        val localTag = contextOf("default")
+        val back = BackDispatcher()
+        lateinit var disposeHandlerOwner: () -> Unit
+        var ownerDuringHandle: Owner? = null
+        var tagDuringHandle: String? = null
+
+        val disposeOuter = root { d ->
+            LocalBack(back) {
+                localTag("inner") {
+                    root { dispose ->
+                        disposeHandlerOwner = dispose
+                        onBack(
+                            preview = {
+                                object : BackPreview {
+                                    override fun progress(event: BackEvent) {}
+
+                                    override fun cancel() {}
+
+                                    override fun commit() {
+                                        // Disposing during commit must prevent runWithOwner from
+                                        // restoring the disposed owner.
+                                        disposeHandlerOwner()
+                                    }
+                                }
+                            }
+                        ) {
+                            ownerDuringHandle = currentOwner()
+                            tagDuringHandle = localTag.current
+                        }
+                    }
+                }
+            }
+            d
+        }
+
+        assertTrue(back.startGesture())
+        assertTrue(back.commitGesture())
+        assertNull(ownerDuringHandle, "disposed handler owner must not be restored")
+        assertEquals("default", tagDuringHandle)
+        assertFalse(back.dispatch(), "disposed handler must not be selected again")
+        disposeOuter()
     }
 }
