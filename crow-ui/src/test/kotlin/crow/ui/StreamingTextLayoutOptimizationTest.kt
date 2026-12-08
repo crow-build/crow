@@ -270,59 +270,113 @@ class StreamingTextLayoutOptimizationTest {
     }
 
     @Test
-    fun monospaceColorOnlySpannedMeasuresAndDrawsDirectlyWithoutCrashing() {
-        val code =
-            "fun parseForecast(json: JSONObject): List<String> {\n" +
-                "    return emptyList()\n" +
-                "}"
-        val monoStyle =
-            TextNodeStyle(
-                sizePx = 28f,
-                color = 0xFFE6EDF3.toInt(),
-                lineHeightPx = 38f,
-                monospace = true,
-            )
-        val annotated =
+    fun monospaceColorOnlyCodeDrawsEachColorRunAndRedrawsAfterAStreamedAppend() {
+        val base = 0xFFE6EDF3.toInt()
+        val keyword = 0xFFFF7B72.toInt()
+        val name = 0xFFD2A8FF.toInt()
+        val monoStyle = TextNodeStyle(sizePx = 28f, color = base, lineHeightPx = 38f, monospace = true)
+        val binder = IncrementalSpannedBinder()
+        val node = TextNode("", monoStyle).apply { softWrap = false }
+        binder.bind(
             AnnotatedText(
-                text = code,
+                text = "fun parse(x)\nval y",
                 spanStyles =
                     listOf(
-                        SpanRange(SpanStyle(color = 0xFFFF7B72.toInt()), 0, 3),
-                        SpanRange(SpanStyle(color = 0xFFD2A8FF.toInt()), 4, 17),
-                        SpanRange(SpanStyle(color = 0xFFFFA657.toInt()), 24, 34),
-                        SpanRange(SpanStyle(color = 0xFFFF7B72.toInt()), 56, 62),
+                        SpanRange(SpanStyle(color = keyword), 0, 3),
+                        SpanRange(SpanStyle(color = name), 4, 9),
+                        SpanRange(SpanStyle(color = keyword), 13, 16),
                     ),
-            )
-        val binder = IncrementalSpannedBinder()
-        val styledNode = TextNode("", monoStyle).apply {
-            softWrap = false
-            keepLayout = true
+            ),
+            2f,
+            node,
+        )
+        node.measure(maxWidth = LNode.INFINITE, maxHeight = LNode.INFINITE)
+        val canvas = RecordingCanvas()
+        node.drawContent(canvas, 0f, 0f)
+
+        val advance = node.style.paint.measureText("f")
+        assertEquals(
+            listOf(
+                "fun" to keyword,
+                " " to base,
+                "parse" to name,
+                "(x)" to base,
+                "val" to keyword,
+                " y" to base,
+            ),
+            canvas.texts.map { it.text to it.color },
+        )
+        // Monospace: each run starts where the previous one ended on its line.
+        assertEquals(listOf(0f, 3f, 4f, 9f, 0f, 3f), canvas.texts.map { it.x / advance })
+        assertTrue(canvas.texts[4].y > canvas.texts[0].y)
+
+        // A streamed append mutates the same Spannable; the next draw shows the new run.
+        binder.bind(
+            AnnotatedText(
+                text = "fun parse(x)\nval y = 1",
+                spanStyles =
+                    listOf(
+                        SpanRange(SpanStyle(color = keyword), 0, 3),
+                        SpanRange(SpanStyle(color = name), 4, 9),
+                        SpanRange(SpanStyle(color = keyword), 13, 16),
+                        SpanRange(SpanStyle(color = name), 21, 22),
+                    ),
+            ),
+            2f,
+            node,
+        )
+        node.measure(maxWidth = LNode.INFINITE, maxHeight = LNode.INFINITE)
+        val again = RecordingCanvas()
+        node.drawContent(again, 0f, 0f)
+        assertEquals(
+            listOf("val" to keyword, " y = " to base, "1" to name),
+            again.texts.drop(4).map { it.text to it.color },
+        )
+    }
+
+    @Test
+    fun softWrappedFillTextClipsOnlyWhenTheBoxIsNarrowerThanAGlyph() {
+        val style = TextNodeStyle(sizePx = 32f, color = 0xFF111111.toInt())
+        val wide = TextNode("An italic f at the very end of a wrapped line", style).apply {
+            width = LNode.FILL
         }
-        binder.bind(annotated, 2f, styledNode)
-        styledNode.measure(maxWidth = LNode.INFINITE, maxHeight = LNode.INFINITE)
+        wide.measure(maxWidth = 360, maxHeight = LNode.INFINITE)
+        val wideCanvas = RecordingCanvas()
+        wide.drawContent(wideCanvas, 0f, 0f)
+        assertEquals(0, wideCanvas.clips, "a wide box never clips glyph overhang")
 
-        val plainNode = TextNode(code, monoStyle).apply {
-            softWrap = false
-            keepLayout = true
+        val narrow = TextNode("WWW", style).apply { width = LNode.FILL }
+        narrow.measure(maxWidth = 8, maxHeight = LNode.INFINITE)
+        assertTrue(narrow.style.paint.measureText("W") > 8f)
+        val narrowCanvas = RecordingCanvas()
+        narrow.drawContent(narrowCanvas, 0f, 0f)
+        assertEquals(1, narrowCanvas.clips, "a glyph wider than the box is clipped to it")
+    }
+
+    private data class DrawnText(val text: String, val color: Int, val x: Float, val y: Float)
+
+    /** Records [drawText] runs and clip calls; Layout.draw's own paths are not recorded. */
+    private class RecordingCanvas :
+        android.graphics.Canvas(
+            android.graphics.Bitmap.createBitmap(1, 1, android.graphics.Bitmap.Config.ARGB_8888)
+        ) {
+        val texts = ArrayList<DrawnText>()
+        var clips = 0
+
+        override fun drawText(
+            text: String,
+            start: Int,
+            end: Int,
+            x: Float,
+            y: Float,
+            paint: android.graphics.Paint,
+        ) {
+            texts += DrawnText(text.substring(start, end), paint.color, x, y)
         }
-        plainNode.measure(maxWidth = LNode.INFINITE, maxHeight = LNode.INFINITE)
 
-        assertEquals(plainNode.lineCount, styledNode.lineCount)
-        assertEquals(plainNode.measuredWidth, styledNode.measuredWidth)
-        assertEquals(plainNode.measuredHeight, styledNode.measuredHeight)
-
-        // Exercise direct monospace color-run drawContent path and verify paint color is restored.
-        val bitmap =
-            android.graphics.Bitmap.createBitmap(
-                styledNode.measuredWidth.coerceAtLeast(1),
-                styledNode.measuredHeight.coerceAtLeast(1),
-                android.graphics.Bitmap.Config.ARGB_8888,
-            )
-        try {
-            val canvas = android.graphics.Canvas(bitmap)
-            styledNode.drawContent(canvas, 0f, 0f)
-        } finally {
-            bitmap.recycle()
+        override fun clipRect(left: Float, top: Float, right: Float, bottom: Float): Boolean {
+            clips++
+            return super.clipRect(left, top, right, bottom)
         }
     }
 
