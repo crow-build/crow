@@ -2608,17 +2608,9 @@ public open class LNode(@JvmField public val kind: Int) : IntBindable {
         owner: crow.signals.Owner?,
     ) {
         val e = ext()
-        val resolved = owner ?: crow.signals.currentOwner()
-        if (e.handlerOwner == null) e.handlerOwner = resolved
+        val own = e.adoptHandlerOwner(owner)
         val bound: (Int, Int) -> Unit =
-            if (resolved != null && resolved !== e.handlerOwner) {
-                { w, h ->
-                    if (!resolved.isDisposed) crow.signals.runWithOwner(resolved) { callback(w, h) }
-                    else callback(w, h)
-                }
-            } else {
-                callback
-            }
+            if (own == null) callback else { w, h -> runOwned(own) { callback(w, h) } }
         val prev = e.onSizeChanged
         e.onSizeChanged =
             if (prev == null) bound
@@ -2647,20 +2639,10 @@ public open class LNode(@JvmField public val kind: Int) : IntBindable {
         owner: crow.signals.Owner?,
     ) {
         val e = ext()
-        val resolved = owner ?: crow.signals.currentOwner()
-        if (e.handlerOwner == null) e.handlerOwner = resolved
+        val own = e.adoptHandlerOwner(owner)
         val bound: (Int, Int, Int, Int) -> Unit =
-            if (resolved != null && resolved !== e.handlerOwner) {
-                { px, py, w, h ->
-                    if (!resolved.isDisposed) {
-                        crow.signals.runWithOwner(resolved) { callback(px, py, w, h) }
-                    } else {
-                        callback(px, py, w, h)
-                    }
-                }
-            } else {
-                callback
-            }
+            if (own == null) callback
+            else { px, py, w, h -> runOwned(own) { callback(px, py, w, h) } }
         val prev = e.onPlaced
         e.onPlaced =
             if (prev == null) bound
@@ -2693,20 +2675,10 @@ public open class LNode(@JvmField public val kind: Int) : IntBindable {
         owner: crow.signals.Owner?,
     ) {
         val e = ext()
-        val resolved = owner ?: crow.signals.currentOwner()
-        if (e.handlerOwner == null) e.handlerOwner = resolved
+        val own = e.adoptHandlerOwner(owner)
         val bound: (Int, Int, Int, Int) -> Unit =
-            if (resolved != null && resolved !== e.handlerOwner) {
-                { rx, ry, w, h ->
-                    if (!resolved.isDisposed) {
-                        crow.signals.runWithOwner(resolved) { callback(rx, ry, w, h) }
-                    } else {
-                        callback(rx, ry, w, h)
-                    }
-                }
-            } else {
-                callback
-            }
+            if (own == null) callback
+            else { rx, ry, w, h -> runOwned(own) { callback(rx, ry, w, h) } }
         val prev = e.onGloballyPositioned
         e.onGloballyPositioned =
             if (prev == null) bound
@@ -3024,6 +2996,20 @@ public open class LNode(@JvmField public val kind: Int) : IntBindable {
 
     internal val clickOwner: crow.signals.Owner?
         get() = ext?.clickOwner
+
+    /**
+     * Records [owner] (or the current one) as this node's handler owner if it has none, and returns
+     * it when it differs, so a callback added by another modifier on the same node still runs under
+     * the owner it was created in (`CORE-COMPLETION.md` §3.2).
+     */
+    private fun NodeExt.adoptHandlerOwner(owner: crow.signals.Owner?): crow.signals.Owner? {
+        val resolved = owner ?: crow.signals.currentOwner()
+        if (handlerOwner == null) handlerOwner = resolved
+        return resolved?.takeIf { it !== handlerOwner }
+    }
+
+    private inline fun <R> runOwned(owner: crow.signals.Owner, crossinline block: () -> R): R =
+        if (owner.isDisposed) block() else crow.signals.runWithOwner(owner) { block() }
 
     /** Sets only the click handler: not focusable, no role (an overlay's outside-tap catcher). */
     internal fun setClickHandler(onClick: (() -> Unit)?) {
@@ -3668,20 +3654,9 @@ public open class LNode(@JvmField public val kind: Int) : IntBindable {
         owner: crow.signals.Owner?,
     ): () -> Unit {
         val e = ext()
-        val resolved = owner ?: crow.signals.currentOwner()
-        if (e.handlerOwner == null) e.handlerOwner = resolved
+        val own = e.adoptHandlerOwner(owner)
         val bound: (Boolean) -> Unit =
-            if (resolved != null && resolved !== e.handlerOwner) {
-                { hovered ->
-                    if (!resolved.isDisposed) {
-                        crow.signals.runWithOwner(resolved) { listener(hovered) }
-                    } else {
-                        listener(hovered)
-                    }
-                }
-            } else {
-                listener
-            }
+            if (own == null) listener else { hovered -> runOwned(own) { listener(hovered) } }
         val list =
             e.onHoveredChanged ?: ArrayList<(Boolean) -> Unit>(2).also { e.onHoveredChanged = it }
         list += bound
@@ -3715,20 +3690,10 @@ public open class LNode(@JvmField public val kind: Int) : IntBindable {
         owner: crow.signals.Owner?,
     ): () -> Unit {
         val e = ext()
-        val resolved = owner ?: crow.signals.currentOwner()
-        if (e.handlerOwner == null) e.handlerOwner = resolved
+        val own = e.adoptHandlerOwner(owner)
         val bound: (Boolean, Boolean) -> Unit =
-            if (resolved != null && resolved !== e.handlerOwner) {
-                { focused, visible ->
-                    if (!resolved.isDisposed) {
-                        crow.signals.runWithOwner(resolved) { listener(focused, visible) }
-                    } else {
-                        listener(focused, visible)
-                    }
-                }
-            } else {
-                listener
-            }
+            if (own == null) listener
+            else { focused, visible -> runOwned(own) { listener(focused, visible) } }
         val list =
             e.onFocusChanged
                 ?: ArrayList<(Boolean, Boolean) -> Unit>(2).also { e.onFocusChanged = it }
@@ -3757,17 +3722,9 @@ public open class LNode(@JvmField public val kind: Int) : IntBindable {
         owner: crow.signals.Owner?,
     ): () -> Unit {
         val e = ext()
-        val resolved = owner ?: crow.signals.currentOwner()
-        if (e.handlerOwner == null) e.handlerOwner = resolved
+        val own = e.adoptHandlerOwner(owner)
         val bound: (crow.ui.PlatformKeyEvent) -> Boolean =
-            if (resolved != null && resolved !== e.handlerOwner) {
-                { event ->
-                    if (!resolved.isDisposed) crow.signals.runWithOwner(resolved) { handler(event) }
-                    else handler(event)
-                }
-            } else {
-                handler
-            }
+            if (own == null) handler else { event -> runOwned(own) { handler(event) } }
         val list =
             e.onKeyEvent
                 ?: ArrayList<(crow.ui.PlatformKeyEvent) -> Boolean>(1).also { e.onKeyEvent = it }

@@ -37,6 +37,7 @@ import crow.ui.focusable
 import crow.ui.height
 import crow.ui.onGloballyPositioned
 import crow.ui.onKeyEvent
+import crow.ui.onLongPress
 import crow.ui.onPlaced
 import crow.ui.onSizeChanged
 import crow.ui.size
@@ -508,6 +509,8 @@ class HandlerOwnerContextTest {
 
         var reverseClickSeen: String? = null
         var reverseKeySeen: String? = null
+        var reverseSizeSeen: String? = null
+        var longPressSeen: String? = null
 
         var combinedClickSeen: String? = null
         var combinedLongSeen: String? = null
@@ -554,6 +557,19 @@ class HandlerOwnerContextTest {
             }
         }
 
+        // A long press with no click on the node: its owner must not fall back to the child's.
+        @Ui
+        fun ChildWithLongPress(@Once callerModifier: Modifier) {
+            localTag("child-long") {
+                Box(
+                    Modifier.size(40.dp)
+                        .focusable()
+                        .onKeyEvent { true }
+                        .then(callerModifier)
+                )
+            }
+        }
+
         @Ui
         fun ChildWithCombined(@Once callerModifier: Modifier) {
             localTag("child-combined") {
@@ -578,6 +594,7 @@ class HandlerOwnerContextTest {
                         )
                         ChildWithKeyFirst(
                             Modifier.clickable { reverseClickSeen = localTag.current }
+                                .onSizeChanged { _, _ -> reverseSizeSeen = localTag.current }
                         )
                         ChildWithCombined(
                             Modifier.size(80.dp)
@@ -590,6 +607,9 @@ class HandlerOwnerContextTest {
                     }
                     localTag("mount-fallback") {
                         Box(unownedConstantModifier)
+                    }
+                    localTag("caller-long") {
+                        ChildWithLongPress(Modifier.onLongPress { longPressSeen = localTag.current })
                     }
                 }
             }
@@ -624,6 +644,9 @@ class HandlerOwnerContextTest {
                 assertEquals("caller", reverseClickSeen)
                 assertTrue(reverseBox.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_B)))
                 assertEquals("child-rev", reverseKeySeen)
+                // The caller's size callback, added after the child's key handler took the node's
+                // handler owner, still runs under the caller's owner.
+                assertEquals("caller", reverseSizeSeen)
 
                 // CombinedClickable: click, long-click, double-click all use caller's owner while
                 // child's onKeyEvent on the same node still uses child-combined's owner.
@@ -643,6 +666,10 @@ class HandlerOwnerContextTest {
                 assertTrue(constantDrawSeen.isNotEmpty())
                 app.tap(constantBox.x + 20f, constantBox.y + 20f)
                 assertEquals("mount-fallback", constantClickSeen)
+
+                val longBox = column.child(4)
+                longBox.invokeClickHandler { longBox.onLongClick?.invoke() }
+                assertEquals("caller-long", longPressSeen)
             }
     }
 }
