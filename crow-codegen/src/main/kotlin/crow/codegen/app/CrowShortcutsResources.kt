@@ -280,13 +280,14 @@ public object CrowShortcutsResources {
 
     /**
      * Escapes [value] for use inside an Android `<string>` resource element: XML special characters
-     * plus Android `aapt2` escapes (`\\`, `\'`, `\"`, `\n`, `\r`, `\t`, and leading `?`/`@`).
+     * plus Android `aapt2` escapes (`\\`, `\'`, `\"`, `\n`, `\r`, `\t`, and a leading `?`).
      */
     internal fun escapeAndroidString(value: String): String = buildString(value.length) {
         for (i in value.indices) {
             val c = value[i]
             when {
-                i == 0 && (c == '?' || c == '@') -> append('\\').append(c)
+                // A literal never starts with '@': that is parsed as a @string/ reference.
+                i == 0 && c == '?' -> append('\\').append(c)
                 c == '&' -> append("&amp;")
                 c == '<' -> append("&lt;")
                 c == '>' -> append("&gt;")
