@@ -34,7 +34,6 @@ import crow.ui.SystemBars
 import crow.ui.dp
 import crow.ui.fillMaxSize
 import crow.ui.interactiveNavGesture
-import crow.ui.toAdaptiveIconPng
 
 /** Top-level navigation destinations in Crow Showcase. */
 public sealed interface ShowcaseRoute {
@@ -144,7 +143,7 @@ public fun ShowcaseRoot(
     }
 
     // Publish reactive dynamic shortcuts tinted with the active accent (2 static + 2 dynamic = 4):
-    // Design uses a crow-symbols VectorSymbol adaptive icon; Data uses a Monogram adaptive icon.
+    // Design draws a crow-symbols symbol; Data a monogram. Both are drawn off the main thread.
     AppShortcuts {
         val accent = store.accentColor.value
         shortcut(
@@ -153,11 +152,10 @@ public fun ShowcaseRoot(
             uri = "crow://showcase/design",
             longLabel = "OKLCH Design Studio",
             icon =
-                ShortcutIcon.AdaptiveImage(
-                    Symbols.Rounded.Palette.toAdaptiveIconPng(
-                        tint = 0xFFFFFFFF.toInt(),
-                        background = accent,
-                    )
+                ShortcutIcon.Symbol(
+                    Symbols.Rounded.Palette,
+                    tint = 0xFFFFFFFF.toInt(),
+                    background = accent,
                 ),
         )
         shortcut(
