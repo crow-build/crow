@@ -88,6 +88,7 @@ internal fun SettingsScreen(
     @Once onOpenModels: () -> Unit,
     @Once onOpenPermissions: () -> Unit,
     @Once onOpenVault: () -> Unit = {},
+    @Once onOpenNotificationAccess: () -> Unit = {},
     @Once onBack: () -> Unit,
 ) {
     val scrollState = ScrollState()
@@ -250,6 +251,7 @@ internal fun SettingsScreen(
                 reactiveScopes = reactiveScopes,
                 onOpenPermissions = onOpenPermissions,
                 onOpenVault = onOpenVault,
+                onOpenNotificationAccess = onOpenNotificationAccess,
             )
 
             // 7. Timers: shown only when the OS requires user permission for exact alarms

@@ -24,11 +24,13 @@ import crow.system.PostedNotification
 import crow.system.notificationListener
 import crow.ui.node.CrowApplication
 import java.io.File
+import java.io.IOException
 import java.nio.file.Files
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertTrue
@@ -129,6 +131,56 @@ class AndroidNotificationStoreTest {
                 assertFalse(store.setAllowed("com.whatsapp", false))
                 assertFalse("WhatsApp msg" in recentFile.readText()) // before any list() prunes
                 assertTrue(store.list().isEmpty())
+            } finally {
+                store.close()
+            }
+        }
+    }
+
+    @Test
+    fun failedAllowListWriteLeavesMemoryDiskAndCaptureOnTheOldList() = runBlocking {
+        val dir = tempDir("notif-allow-fail")
+        val allowDir = File(dir, "raven")
+        val allowFile = File(allowDir, "notification_apps.json")
+        val recentFile = File(dir, "noBackup/recent.json")
+        val clock = TestAgentClock(initialMillis = 100_000L)
+
+        TestProcessHost().use { process ->
+            val listener = assertIs<FakeNotificationListener>(process.notificationListener)
+            listener.setConnected(true)
+            val store =
+                AndroidNotificationStore(
+                    context = context,
+                    process = process,
+                    allowListFile = allowFile,
+                    recentFile = recentFile,
+                    clock = clock,
+                    io = Dispatchers.IO,
+                )
+            try {
+                assertTrue(store.setAllowed("com.google.android.gm", true))
+                val before = allowFile.readText()
+
+                // The folder turns read-only (stands in for a full disk): the write fails.
+                assertTrue(allowDir.setWritable(false))
+                try {
+                    assertFailsWith<IOException> { store.setAllowed("com.whatsapp", true) }
+                    assertFailsWith<IOException> { store.setAllowed("com.google.android.gm", false) }
+                } finally {
+                    allowDir.setWritable(true)
+                }
+
+                // Memory and disk both still hold the old list, so nothing is captured from an
+                // app the screen shows as off, and Gmail is still on.
+                assertEquals(before, allowFile.readText())
+                assertEquals(setOf("com.google.android.gm"), store.allowedPackagesSnapshot())
+                listener.post(posted("k1", packageName = "com.whatsapp", postedAtMillis = 95_000L))
+                store.awaitPendingWrites()
+                assertTrue(store.list().isEmpty())
+
+                // Once the disk works again the same change goes through.
+                assertTrue(store.setAllowed("com.whatsapp", true))
+                assertEquals(setOf("com.google.android.gm", "com.whatsapp"), store.allowedPackagesSnapshot())
             } finally {
                 store.close()
             }

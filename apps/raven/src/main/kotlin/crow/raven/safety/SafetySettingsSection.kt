@@ -40,6 +40,7 @@ internal fun SafetySettingsSection(
     @Once reactiveScopes: ReactiveScopeStore,
     @Once onOpenPermissions: () -> Unit,
     @Once onOpenVault: () -> Unit = {},
+    @Once onOpenNotificationAccess: () -> Unit = {},
 ) {
     val resetFeedback = signal<String?>(null)
     val resetting = signal(false)
@@ -59,6 +60,11 @@ internal fun SafetySettingsSection(
             title = "Vault",
             subtitle = "Encrypted logins, cards, addresses, and notes",
             onClick = onOpenVault,
+        )
+        ListRow(
+            title = "Notification access",
+            subtitle = "Choose which apps ravens may read notifications from",
+            onClick = onOpenNotificationAccess,
         )
         ListRow(
             title = "Hide 2FA codes and money amounts",

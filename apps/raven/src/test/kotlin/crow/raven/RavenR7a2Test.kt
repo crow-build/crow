@@ -204,7 +204,7 @@ class RavenR7a2Test {
                         tapVisible(app, "Edit scopes")
                         app.settle()
                         assertNotNull(onScreen(app, "Always asks"), "Shell must show Always asks badge")
-                        assertNull(onScreen(app, "Location"), "Reserved R8/R9 capabilities must stay hidden")
+                        assertNull(onScreen(app, "Camera"), "Reserved R9 capabilities must stay hidden")
 
                         val timersSwitch =
                             checkNotNull(
@@ -477,10 +477,9 @@ class RavenR7a2Test {
                     assertNotNull(onScreen(app, "Timers"))
                     assertNotNull(onScreen(app, "Images"))
                     assertNotNull(onScreen(app, "Vault"))
-                    assertNull(onScreen(app, "Location"), "Reserved R8/R9 capabilities must be hidden")
-                    assertNull(onScreen(app, "Contacts"), "Reserved R8/R9 capabilities must be hidden")
-                    assertNull(onScreen(app, "Browser"), "Reserved R8/R9 capabilities must be hidden")
-                    assertNull(onScreen(app, "Phone pool"), "No phone-pool bar in R7")
+                    assertNotNull(onScreen(app, "Phone permissions"))
+                    assertNull(onScreen(app, "Camera"), "Reserved R9 capabilities must be hidden")
+                    assertNull(onScreen(app, "Browser"), "Reserved R9 capabilities must be hidden")
 
                     // Verify TalkBack label & toggle Timers OFF mid-run.
                     val switchRect =

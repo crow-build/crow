@@ -22,7 +22,12 @@
       "android.permission.INTERNET",
       "android.permission.ACCESS_NETWORK_STATE",
       // set_alarm and set_countdown open the clock app's own screen (normal permission, no dialog).
-      "com.android.alarm.permission.SET_ALARM"
+      "com.android.alarm.permission.SET_ALARM",
+      // Foreground-only location (no ACCESS_BACKGROUND_LOCATION) and read-only contacts/calendar.
+      "android.permission.ACCESS_COARSE_LOCATION",
+      "android.permission.ACCESS_FINE_LOCATION",
+      "android.permission.READ_CONTACTS",
+      "android.permission.READ_CALENDAR"
     ],
     // open_app finds installed apps by name (launcher apps only, never QUERY_ALL_PACKAGES).
     "queryLauncherApps": true,
@@ -37,8 +42,10 @@
       // Generated images would fill the user's Drive quota; they still move in a device transfer.
       "excludeFromCloud": ["file:raven/media/"]
     },
-    // One specialUse foreground service keeps active raven runs alive while Raven is backgrounded.
+    // One specialUse foreground service keeps active raven runs alive while Raven is backgrounded;
+    // notificationListener lets the person opt in to reading/replying to allow-listed apps' notifications.
     "system": {
+      "notificationListener": true,
       "foreground": {
         "types": ["specialUse"],
         "specialUseReason": "Keeps active user-initiated and scheduled AI assistant runs working while Raven is in the background."

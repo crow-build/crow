@@ -879,6 +879,66 @@ class LensAgentComponentsTest {
         assertEquals(0, subscriberCount(dark))
     }
 
+    @Test
+    fun lensApprovalCardPhonePoolMissingShowsOsGrantButtonAndTransitionsToScopeGrant() {
+        val kind = signal(ApprovalKind.PhonePoolMissing)
+        val label = signal("Grant permission")
+        var grantClicks = 0
+        var approveClicks = 0
+        var denyClicks = 0
+
+        headless(widthDp = 400, heightDp = 500, density = 1f) {
+                LensTheme {
+                    Column(Modifier.padding(16.dp)) {
+                        ApprovalCard(
+                            title = "Check your location?",
+                            actionSummary = "Reads your approximate location.",
+                            onApprove = { approveClicks++ },
+                            onDeny = { denyClicks++ },
+                            kind = kind.value,
+                            grantDurations =
+                                listOf(GrantDuration.Once, GrantDuration.ForThisTask, GrantDuration.Always),
+                            onGrantOsPermission = { grantClicks++ },
+                            grantOsPermissionLabel = label.value,
+                        )
+                    }
+                }
+            }
+            .use { app ->
+                app.settle()
+                assertNotNull(app.findOrNull("Grant permission"))
+                assertNotNull(app.findOrNull("Deny"))
+                assertNull(app.findOrNull("Approve"))
+                assertNull(app.findOrNull("Once"))
+
+                app.tap("Grant permission")
+                app.settle()
+                assertEquals(1, grantClicks)
+                assertEquals(0, approveClicks)
+
+                label.value = "Open app settings"
+                app.settle()
+                assertNotNull(app.findOrNull("Open app settings"))
+                app.tap("Open app settings")
+                app.settle()
+                assertEquals(2, grantClicks)
+
+                kind.value = ApprovalKind.ScopeGrant
+                app.settle()
+                assertNull(app.findOrNull("Open app settings"))
+                assertNotNull(app.findOrNull("Once"))
+                assertNotNull(app.findOrNull("For this task"))
+                assertNotNull(app.findOrNull("Always"))
+
+                app.tap("Deny")
+                app.settle()
+                assertEquals(1, denyClicks)
+            }
+
+        assertEquals(0, subscriberCount(kind))
+        assertEquals(0, subscriberCount(label))
+    }
+
     private fun HeadlessApp.captureBitmap(): Bitmap {
         val bitmap = Bitmap.createBitmap(widthPx, heightPx, Bitmap.Config.ARGB_8888)
         host.draw(AndroidCanvas(bitmap))

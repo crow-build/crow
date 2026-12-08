@@ -92,7 +92,10 @@ public fun ApprovalCard(
     confirmation: ApprovalConfirmation = ApprovalConfirmation.Tap,
     alwaysAskCategory: AlwaysAskCategory? = null,
     @Once onSetScreenLock: (() -> Unit)? = null,
+    @Once onGrantOsPermission: (() -> Unit)? = null,
+    grantOsPermissionLabel: String = "Grant permission",
 ) {
+    val useOsGrant by { kind == ApprovalKind.PhonePoolMissing && onGrantOsPermission != null }
     val effectiveDurations by {
         if (
             kind == ApprovalKind.ScopeGrant &&
@@ -148,6 +151,7 @@ public fun ApprovalCard(
                         symbol =
                             when {
                                 prov == Provenance.Untrusted -> Symbols.Rounded.GppMaybe
+                                useOsGrant -> Symbols.Rounded.Shield
                                 confirmation == ApprovalConfirmation.Biometrics ->
                                     Symbols.Rounded.Fingerprint
                                 confirmation == ApprovalConfirmation.ScreenLock ||
@@ -159,7 +163,7 @@ public fun ApprovalCard(
                         tint =
                             when {
                                 (prov == Provenance.Untrusted ||
-                                    confirmation == ApprovalConfirmation.NoScreenLock) &&
+                                    (!useOsGrant && confirmation == ApprovalConfirmation.NoScreenLock)) &&
                                     dec == ApprovalDecision.Pending -> Lens.colors.orange
                                 dec == ApprovalDecision.Approved -> Lens.colors.green
                                 dec == ApprovalDecision.Denied -> Lens.colors.mutedForeground
@@ -211,7 +215,7 @@ public fun ApprovalCard(
                     modifier = Modifier.fillMaxWidth(),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    if (confirmation == ApprovalConfirmation.NoScreenLock) {
+                    if (!useOsGrant && confirmation == ApprovalConfirmation.NoScreenLock) {
                         Text(
                             text = "Set a screen lock in Android Settings to confirm this action.",
                             style = Lens.typography.caption1,
@@ -223,7 +227,17 @@ public fun ApprovalCard(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        if (effectiveDurations.isNotEmpty()) {
+                        val grantOsCb = actions.grantOsPermission
+                        if (useOsGrant && grantOsCb != null) {
+                            Button(
+                                onClick = grantOsCb,
+                                variant = ButtonVariant.Default,
+                                size = ButtonSize.Sm,
+                                enabled = actionsEnabled,
+                            ) {
+                                Text(grantOsPermissionLabel)
+                            }
+                        } else if (effectiveDurations.isNotEmpty()) {
                             For(effectiveDurations, key = { it }) { duration ->
                                 Button(
                                     onClick = { actions.approveWithDuration(duration) },
@@ -351,6 +365,8 @@ public fun ApprovalCard(
         confirmation = confirmation,
         onSetScreenLock = onSetScreenLock,
         alwaysAskCategory = alwaysAskCategory,
+        onGrantOsPermission = onGrantOsPermission,
+        grantOsPermissionLabel = grantOsPermissionLabel,
     )
 }
 

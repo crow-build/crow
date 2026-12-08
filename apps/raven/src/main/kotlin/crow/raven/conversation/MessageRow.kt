@@ -27,12 +27,16 @@ import crow.raven.data.ChatErrorKind
 import crow.raven.data.MediaItem
 import crow.raven.data.MessageRole
 import crow.raven.data.MessageStatus
+import crow.raven.safety.PhonePermissions
+import crow.runtime.LocalAppHost
+import crow.runtime.LocalProcessHost
 import crow.runtime.Once
 import crow.runtime.Ui
 import crow.signals.Read
 import crow.signals.getValue
 import crow.signals.provideDelegate
 import crow.system.BiometricAvailability
+import crow.system.permissions
 import crow.symbols.Symbols
 import crow.symbols.rounded.Error
 import crow.symbols.rounded.ReceiptLong
@@ -262,9 +266,12 @@ private fun ApprovalPrompt(
     @Once biometricAvailability: Read<BiometricAvailability>?,
     @Once onSetScreenLock: (() -> Unit)?,
 ) {
+    val processHost = LocalProcessHost.current
+    val appHost = LocalAppHost.current
+    val permissions = processHost?.permissions
     val confirmation by {
         val req = message.approval.value
-        if (req == null || !req.requiresBiometrics) {
+        if (req == null || !req.requiresBiometrics || req.kind == ApprovalKind.PhonePoolMissing) {
             ApprovalConfirmation.Tap
         } else {
             when (biometricAvailability?.value) {
@@ -276,6 +283,30 @@ private fun ApprovalPrompt(
             }
         }
     }
+    val grantOsLabel by {
+        val req = message.approval.value
+        val perms = permissions
+        if (perms != null && req?.kind == ApprovalKind.PhonePoolMissing) {
+            PhonePermissions.grantLabel(req.missingCapabilities, perms)
+        } else {
+            "Grant permission"
+        }
+    }
+    val onGrantOsPermission: (() -> Unit)? =
+        if (permissions != null) {
+            {
+                val req = message.approval.peek()
+                if (req != null && req.kind == ApprovalKind.PhonePoolMissing) {
+                    PhonePermissions.grantMissingOrOpenSettings(
+                        missingCapabilities = req.missingCapabilities,
+                        permissions = permissions,
+                        appHost = appHost,
+                    )
+                }
+            }
+        } else {
+            null
+        }
     ApprovalCard(
         title = message.approval.value?.title.orEmpty(),
         actionSummary = message.approval.value?.summary.orEmpty(),
@@ -290,6 +321,8 @@ private fun ApprovalPrompt(
         confirmation = confirmation,
         alwaysAskCategory = message.approval.value?.alwaysAskCategory,
         onSetScreenLock = onSetScreenLock,
+        onGrantOsPermission = onGrantOsPermission,
+        grantOsPermissionLabel = grantOsLabel,
         details = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(

@@ -22,6 +22,7 @@ import crow.raven.ravens.RavenEditorScreen
 import crow.raven.ravens.Ravens
 import crow.raven.ravens.RavensScreen
 import crow.raven.safety.ActivityLogScreen
+import crow.raven.safety.NotificationAccessScreen
 import crow.raven.safety.PermissionsMatrixScreen
 import crow.raven.safety.VaultItemEditorScreen
 import crow.raven.safety.VaultScreen
@@ -100,6 +101,9 @@ public sealed interface ChatRoute {
 
     /** Creates (`itemId == null`) or edits one encrypted vault item (`SecureWindow`). */
     public data class VaultEditor(val itemId: String? = null) : ChatRoute
+
+    /** Settings → Safety → Notification access allow-list and retention controls (`RAVEN-R8.md` §3). */
+    public data object NotificationAccess : ChatRoute
 }
 
 /**
@@ -296,6 +300,7 @@ public fun RavenRoot(
                                     onOpenModels = { stack.push(ChatRoute.Models) },
                                     onOpenPermissions = { stack.push(ChatRoute.Permissions(null)) },
                                     onOpenVault = { stack.push(ChatRoute.Vault) },
+                                    onOpenNotificationAccess = { stack.push(ChatRoute.NotificationAccess) },
                                     onBack = { stack.pop() },
                                 )
                             }
@@ -339,6 +344,13 @@ public fun RavenRoot(
                                     reactiveVault = graph.reactiveVault,
                                     existingId = route.itemId,
                                     onSaved = { stack.pop() },
+                                    onBack = { stack.pop() },
+                                )
+                            }
+                        ChatRoute.NotificationAccess ->
+                            Box(Modifier.fillMaxSize().interactiveNavGesture(navTransition)) {
+                                NotificationAccessScreen(
+                                    access = graph.notificationAccess,
                                     onBack = { stack.pop() },
                                 )
                             }
