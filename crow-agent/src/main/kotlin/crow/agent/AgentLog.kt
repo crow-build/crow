@@ -39,7 +39,16 @@ public sealed interface AgentEvent {
          * untrusted external source (`RAVEN-R8.md` §2.1). Always empty for person-typed messages.
          */
         val hiddenItems: List<HiddenItem> = emptyList(),
-    ) : AgentEvent
+        /**
+         * Cross-raven relay hop count copied from an absorbed [InboxEvent.ExternalEvent]
+         * (`RAVEN-R8.md` §7). `0` for direct user messages and non-raven external events.
+         */
+        val hopCount: Int = 0,
+    ) : AgentEvent {
+        init {
+            require(hopCount >= 0) { "hopCount must be non-negative: $hopCount" }
+        }
+    }
 
     /** Completed assistant response from a model call. */
     public data class AssistantMessage(
@@ -528,13 +537,19 @@ internal object AgentJsonCodec {
             when (event) {
                 is AgentEvent.UserMessage ->
                     obj(
-                        "type" to str("user_message"),
-                        "id" to str(event.id),
-                        "text" to str(event.text),
-                        "provenance" to str(event.provenance.name),
-                        "source" to strOrNull(event.source),
-                        "hiddenItems" to encodeHiddenItems(event.hiddenItems),
-                        "ts" to num(event.timestampMillis),
+                        *listOfNotNull(
+                                "type" to str("user_message"),
+                                "id" to str(event.id),
+                                "text" to str(event.text),
+                                "provenance" to str(event.provenance.name),
+                                "source" to strOrNull(event.source),
+                                "hiddenItems" to encodeHiddenItems(event.hiddenItems),
+                                event.hopCount
+                                    .takeIf { it > 0 }
+                                    ?.let { "hopCount" to num(it.toLong()) },
+                                "ts" to num(event.timestampMillis),
+                            )
+                            .toTypedArray()
                     )
                 is AgentEvent.AssistantMessage ->
                     obj(
@@ -692,6 +707,10 @@ internal object AgentJsonCodec {
                     timestampMillis = ts,
                     source = o.optString("source"),
                     hiddenItems = decodeHiddenItems(o),
+                    hopCount =
+                        o.optLong("hopCount")?.toInt()?.also {
+                            check(it >= 0) { "Negative hopCount: $it" }
+                        } ?: 0,
                 )
             "assistant_message" ->
                 AgentEvent.AssistantMessage(

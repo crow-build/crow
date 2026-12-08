@@ -51,6 +51,7 @@ public final class crow/agent/android/AgentHost : java/lang/AutoCloseable {
 	public fun <init> (Lcrow/runtime/ProcessHost;Lcrow/agent/AgentDirectory;Lcrow/agent/android/AgentRuntimeFactory;Lkotlinx/coroutines/CoroutineScope;Lkotlin/coroutines/CoroutineContext;Lcrow/agent/AgentClock;Lcrow/agent/android/AgentForegroundConfig;Lcrow/agent/ScopeStore;Lkotlin/jvm/functions/Function0;Lcrow/agent/ApprovalProofVerifier;Lcrow/agent/VaultStore;Lkotlin/jvm/functions/Function0;)V
 	public synthetic fun <init> (Lcrow/runtime/ProcessHost;Lcrow/agent/AgentDirectory;Lcrow/agent/android/AgentRuntimeFactory;Lkotlinx/coroutines/CoroutineScope;Lkotlin/coroutines/CoroutineContext;Lcrow/agent/AgentClock;Lcrow/agent/android/AgentForegroundConfig;Lcrow/agent/ScopeStore;Lkotlin/jvm/functions/Function0;Lcrow/agent/ApprovalProofVerifier;Lcrow/agent/VaultStore;Lkotlin/jvm/functions/Function0;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public fun close ()V
+	public final fun deliverToAgent (Ljava/lang/String;Lcrow/agent/InboxEvent$ExternalEvent;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public final fun enqueue (Ljava/lang/String;Lcrow/agent/InboxEvent;ZZZ)V
 	public final fun enqueue (Ljava/lang/String;Ljava/util/List;ZZZ)V
 	public static synthetic fun enqueue$default (Lcrow/agent/android/AgentHost;Ljava/lang/String;Lcrow/agent/InboxEvent;ZZZILjava/lang/Object;)V

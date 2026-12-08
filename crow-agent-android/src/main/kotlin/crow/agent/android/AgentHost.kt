@@ -17,6 +17,7 @@ import crow.agent.ModelStreamEvent
 import crow.agent.PendingApproval
 import crow.agent.PhonePoolState
 import crow.agent.PrivacyReceipt
+import crow.agent.RavenRelayOutcome
 import crow.agent.ScopeStore
 import crow.agent.SensitiveFilterMode
 import crow.agent.SystemAgentClock
@@ -354,6 +355,81 @@ public class AgentHost(
                 waitForInbox = inboxJob,
                 canStartForeground = canStartForeground,
             )
+        }
+    }
+
+    /**
+     * Durably writes a cross-raven [InboxEvent.ExternalEvent] into [toAgentId]'s `inbox.wal` on
+     * [io], waits until the WAL write completes, and schedules a non-interactive wake-up for
+     * [toAgentId] (`RAVEN-R8.md` §7).
+     *
+     * Safe to invoke from inside another agent's tool execution on [io]: inbox writes never wait on
+     * the recipient's active model turn, so mutual sends between two agents cannot deadlock.
+     */
+    public suspend fun deliverToAgent(
+        toAgentId: String,
+        event: InboxEvent.ExternalEvent,
+    ): RavenRelayOutcome {
+        if (closed) return RavenRelayOutcome.Unavailable
+        if (!AgentDirectory.isValidId(toAgentId)) return RavenRelayOutcome.UnknownTarget
+        val targetName =
+            withContext(io) {
+                val home = directory.home(toAgentId)
+                if (!home.exists()) null else home.readProfile().identity.name
+            } ?: return RavenRelayOutcome.UnknownTarget
+        val slot = getOrCreateSlotIfOpen(toAgentId) ?: return RavenRelayOutcome.Unavailable
+        val writeOutcome = CompletableDeferred<Boolean>()
+        val inboxJob =
+            try {
+                slot.enqueueInbox { before ->
+                    scope.launch(NonCancellable + io, start = CoroutineStart.ATOMIC) {
+                        before?.join()
+                        if (slot.closed) {
+                            writeOutcome.complete(false)
+                            return@launch
+                        }
+                        try {
+                            val hook = onInboxWriteForTest
+                            slot.inbox().enqueueAll(listOf(event)) { written ->
+                                hook?.invoke(toAgentId, written)
+                            }
+                            writeOutcome.complete(true)
+                        } catch (ce: CancellationException) {
+                            writeOutcome.complete(false)
+                            throw ce
+                        } catch (e: Exception) {
+                            updates.trySend(HostUpdate.Error(toAgentId, e))
+                            writeOutcome.complete(false)
+                        }
+                    }
+                }
+            } catch (_: IllegalStateException) {
+                return RavenRelayOutcome.Unavailable
+            }
+        val persisted = writeOutcome.await()
+        if (!persisted) return RavenRelayOutcome.Unavailable
+        val woken =
+            withContext(scopeDispatcher) {
+                if (closed || slot.closing || slot.closed) {
+                    false
+                } else {
+                    try {
+                        wakeSlot(
+                            slot = slot,
+                            interactive = false,
+                            waitForInbox = inboxJob,
+                            canStartForeground = process.isForeground.peek(),
+                        )
+                        true
+                    } catch (_: IllegalStateException) {
+                        false
+                    }
+                }
+            }
+        return if (woken) {
+            RavenRelayOutcome.Delivered(targetName = targetName)
+        } else {
+            RavenRelayOutcome.Unavailable
         }
     }
 
