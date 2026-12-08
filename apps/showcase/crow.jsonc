@@ -53,7 +53,9 @@
     "crow-schema": "bom",
     "crow-color": "bom",
     "crow-guide": "bom",
-    "crow-inject": "bom"
+    "crow-inject": "bom",
+    // Holds the services android.system declares; without it Android crashes binding them.
+    "crow-system": "bom"
   },
   "testDependencies": {
     "crow-ui-test": "bom"

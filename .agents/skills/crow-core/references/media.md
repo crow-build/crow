@@ -18,6 +18,8 @@ Package: `crow.media` (`:crow-media`, Android library encapsulating Media3 `ExoP
 }
 ```
 
+`backgroundAudio` needs `crow-media` on the runtime classpath; without it both build paths fail (Android would crash on the missing `CrowMediaSessionService` only when playback starts).
+
 ## 2. `CrowPlayer` & `CrowMediaRuntime` (`ProcessHost` / Media3 Session)
 
 - **`rememberMediaPlayer(key = null, backgroundAudio = false): CrowPlayer`** inside `@Ui`:

@@ -291,6 +291,58 @@ class BuildParityFixesTest {
     }
 
     @Test
+    fun androidBuildPipelineRejectsAndroidSystemWithoutCrowSystem() {
+        val sdk =
+            runCatching { AndroidSdkLocator.locate() }.getOrNull() ?: return // needs Android SDK
+        val tmp = Files.createTempDirectory("crow-build-system-no-lib-").toFile()
+        try {
+            File(tmp, "src/main/kotlin/com/example").apply { mkdirs() }
+            File(tmp, "src/main/kotlin/com/example/App.kt")
+                .writeText(
+                    """
+                    package com.example
+                    import crow.runtime.CrowApp
+                    import crow.runtime.CrowApplication
+                    import crow.runtime.Ui
+                    @CrowApplication fun boot() {}
+                    @CrowApp @Ui fun Root() {}
+                    """
+                        .trimIndent()
+                )
+            File(tmp, "crow.jsonc")
+                .writeText(
+                    """
+                    {
+                      "name": "no-lib-sys",
+                      "package": "com.example",
+                      "android": { "system": { "notificationListener": true } }
+                    }
+                    """
+                        .trimIndent()
+                )
+            val res =
+                AndroidBuildPipeline()
+                    .build(
+                        projectDir = tmp,
+                        options =
+                            AndroidBuildOptions(
+                                androidSdkDir = sdk.sdkDir,
+                                writeLockfile = false,
+                                // No dev agent: nothing to resolve, so the check runs offline.
+                                hotReload = false,
+                            ),
+                    )
+            // Android would accept the manifest and crash with ClassNotFoundException when it
+            // binds CrowNotificationListenerService, so the build must stop here.
+            assertFalse(res.ok, "Build must fail when android.system is enabled without crow-system")
+            val msg = res.errorMessage.orEmpty()
+            assertTrue("\"crow-system\": \"bom\"" in msg, msg)
+        } finally {
+            tmp.deleteRecursively()
+        }
+    }
+
+    @Test
     fun crowThemeResourcesWithSplashAndCrowUiAttrsCompileAndLinkCleanlyWithAapt2() {
         val sdk = runCatching { AndroidSdkLocator.locate() }.getOrNull() ?: return
         val tmp = Files.createTempDirectory("crow-splash-aapt2-").toFile()

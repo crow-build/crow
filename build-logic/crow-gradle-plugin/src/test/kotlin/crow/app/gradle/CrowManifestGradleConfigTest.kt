@@ -874,7 +874,7 @@ class CrowManifestGradleConfigTest {
                               }
                             }
                           },
-                          "dependencies": { "crow-ui": "bom" }
+                          "dependencies": { "crow-ui": "bom", "crow-system": "bom" }
                         }
                         """
                             .trimIndent()
@@ -882,6 +882,7 @@ class CrowManifestGradleConfigTest {
                 val rootProject =
                     ProjectBuilder.builder().withProjectDir(rootDir).withName("root").build()
                 ProjectBuilder.builder().withParent(rootProject).withName("crow-ui").build()
+                ProjectBuilder.builder().withParent(rootProject).withName("crow-system").build()
                 ProjectBuilder.builder().withParent(rootProject).withName("crow-compiler").build()
                 val appProject =
                     ProjectBuilder.builder()
@@ -1028,6 +1029,67 @@ class CrowManifestGradleConfigTest {
                 val err = assertFailsWith<GradleException> { manifestTask.generate() }
                 val msg = err.message.orEmpty()
                 assertTrue("CrowApplication" in msg && "@CrowApplication" in msg, msg)
+            } finally {
+                rootDir.deleteRecursively()
+            }
+        }
+
+        // 3. With @CrowApplication but without crow-system on the runtime classpath: the manifest
+        // would name classes the APK doesn't contain, so generation fails with the fix.
+        run {
+            val rootDir = Files.createTempDirectory("crow-plugin-system-nolib-").toFile()
+            try {
+                val appDir = File(rootDir, "app").apply { mkdirs() }
+                File(appDir, "src/main/kotlin/com/example/sys").apply { mkdirs() }
+                File(appDir, "src/main/kotlin/com/example/sys/App.kt")
+                    .writeText(
+                        """
+                        package com.example.sys
+                        import crow.runtime.CrowApp
+                        import crow.runtime.CrowApplication
+                        import crow.runtime.ProcessHost
+                        import crow.runtime.Ui
+
+                        @CrowApplication
+                        fun boot(process: ProcessHost) {}
+
+                        @CrowApp
+                        @Ui fun Root() {}
+                        """
+                            .trimIndent()
+                    )
+                File(appDir, "crow.jsonc")
+                    .writeText(
+                        """
+                        {
+                          "name": "sys-app",
+                          "package": "com.example.sys",
+                          "android": { "system": { "assistant": true } },
+                          "dependencies": { "crow-ui": "bom" }
+                        }
+                        """
+                            .trimIndent()
+                    )
+                val rootProject =
+                    ProjectBuilder.builder().withProjectDir(rootDir).withName("root").build()
+                ProjectBuilder.builder().withParent(rootProject).withName("crow-ui").build()
+                ProjectBuilder.builder().withParent(rootProject).withName("crow-system").build()
+                ProjectBuilder.builder().withParent(rootProject).withName("crow-compiler").build()
+                val appProject =
+                    ProjectBuilder.builder()
+                        .withParent(rootProject)
+                        .withProjectDir(appDir)
+                        .withName("app")
+                        .build()
+                appProject.plugins.apply(CrowAppPlugin::class.java)
+                (appProject as ProjectInternal).evaluate()
+
+                val manifestTask =
+                    appProject.tasks.getByName("generateCrowAppDebugManifest")
+                        as GenerateCrowAppManifest
+                val err = assertFailsWith<GradleException> { manifestTask.generate() }
+                val msg = err.message.orEmpty()
+                assertTrue("\"crow-system\": \"bom\"" in msg, msg)
             } finally {
                 rootDir.deleteRecursively()
             }

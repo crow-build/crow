@@ -890,6 +890,42 @@ public fun checkSystemRequiresCrowApplication(
 }
 
 /**
+ * Fails the build when a `crow.jsonc` flag declares a service or receiver whose class lives in a
+ * library the app doesn't ship. Android accepts the manifest entry and only fails when it binds
+ * the component (a `ClassNotFoundException` the first time it starts an alarm, a foreground
+ * service, a notification listener or the assistant), so without this check the mistake ships.
+ *
+ * [presentLibraries] holds the artifact names on the app's resolved runtime classpath, direct or
+ * transitive (`crow-system`, `crow-media`; a `group:` prefix is ignored). Both build paths call
+ * this with their own resolved graph.
+ */
+public fun checkCapabilityLibraries(
+    system: CrowSystemManifestConfig,
+    media: CrowMediaManifestConfig,
+    presentLibraries: Set<String>,
+) {
+    val names = presentLibraries.mapTo(HashSet()) { it.substringAfterLast(':') }
+    val errors = buildList {
+        if (system.isEnabled && CROW_SYSTEM_ARTIFACT !in names) {
+            add(
+                "android.system declares crow-system's services and receivers, but crow-system isn't " +
+                    "a dependency. Add \"$CROW_SYSTEM_ARTIFACT\": \"bom\" to dependencies in crow.jsonc."
+            )
+        }
+        if (media.backgroundAudio && CROW_MEDIA_ARTIFACT !in names) {
+            add(
+                "android.media.backgroundAudio declares crow-media's playback service, but crow-media " +
+                    "isn't a dependency. Add \"$CROW_MEDIA_ARTIFACT\": \"bom\" to dependencies in crow.jsonc."
+            )
+        }
+    }
+    if (errors.isNotEmpty()) throw CrowAppException(errors)
+}
+
+private const val CROW_SYSTEM_ARTIFACT: String = "crow-system"
+private const val CROW_MEDIA_ARTIFACT: String = "crow-media"
+
+/**
  * Extracts all `android:<attr>` names declared on `<application ...>` in [sourceManifestXml] so
  * generated defaults never collide with attributes a user explicitly declared in
  * `src/main/AndroidManifest.xml`.

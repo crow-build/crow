@@ -740,4 +740,40 @@ class CrowAppGeneratorTest {
             assertNull(CrowDeepLinks.parse(bad), bad)
         }
     }
+
+    @Test
+    fun capabilityFlagsNeedTheLibraryThatHoldsTheirServices() {
+        val none = CrowSystemManifestConfig()
+        val media = CrowMediaManifestConfig(backgroundAudio = true)
+        // Every android.system flag declares a crow-system class.
+        for (system in
+            listOf(
+                CrowSystemManifestConfig(exactAlarms = true),
+                CrowSystemManifestConfig(foregroundTypes = listOf("dataSync")),
+                CrowSystemManifestConfig(notificationListener = true),
+                CrowSystemManifestConfig(assistant = true),
+            )) {
+            val ex =
+                assertFailsWith<CrowAppException> {
+                    checkCapabilityLibraries(system, CrowMediaManifestConfig(), setOf("crow-ui"))
+                }
+            assertTrue("\"crow-system\": \"bom\"" in ex.message.orEmpty(), ex.message)
+            // Present directly, transitively or with a group prefix: passes.
+            checkCapabilityLibraries(system, CrowMediaManifestConfig(), setOf("crow-system"))
+            checkCapabilityLibraries(system, CrowMediaManifestConfig(), setOf("build.crow:crow-system"))
+        }
+        // Background audio declares crow-media's service; picture-in-picture declares no class.
+        val ex = assertFailsWith<CrowAppException> { checkCapabilityLibraries(none, media, emptySet()) }
+        assertTrue("\"crow-media\": \"bom\"" in ex.message.orEmpty(), ex.message)
+        checkCapabilityLibraries(none, media, setOf("crow-media"))
+        checkCapabilityLibraries(none, CrowMediaManifestConfig(pictureInPicture = true), emptySet())
+        // Both missing: both reported.
+        val both =
+            assertFailsWith<CrowAppException> {
+                checkCapabilityLibraries(CrowSystemManifestConfig(exactAlarms = true), media, emptySet())
+            }
+        assertEquals(2, both.errors.size)
+        // Nothing enabled: nothing needed.
+        checkCapabilityLibraries(none, CrowMediaManifestConfig(), emptySet())
+    }
 }

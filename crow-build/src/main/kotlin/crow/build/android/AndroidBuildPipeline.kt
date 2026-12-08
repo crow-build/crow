@@ -14,6 +14,7 @@ import crow.codegen.app.CrowSystemManifestConfig
 import crow.codegen.app.CrowThemeConfig
 import crow.codegen.app.CrowThemeResources
 import crow.codegen.app.buildSourceManifestOverlayModel
+import crow.codegen.app.checkCapabilityLibraries
 import crow.codegen.app.checkManifestApplicationNameConflict
 import crow.codegen.app.checkSourceManifestTheme
 import crow.codegen.app.checkSystemRequiresCrowApplication
@@ -426,6 +427,17 @@ public class AndroidBuildPipeline(private val k2Compiler: K2BuildCompiler = K2Bu
                 "Resolved $depCount ${plural(depCount, "dependency", "dependencies")}",
                 percent = 28,
                 count = depCount,
+            )
+            checkCapabilityLibraries(
+                system = systemConfig,
+                media =
+                    CrowMediaManifestConfig(
+                        backgroundAudio = manifest.android.media.backgroundAudio,
+                        pictureInPicture = manifest.android.media.pictureInPicture,
+                    ),
+                presentLibraries =
+                    resolved.artifacts.mapTo(HashSet()) { it.artifact } +
+                        resolved.localProjects.map { it.name },
             )
 
             // Prefetch the pinned R8/D8 jar in the background while codegen, aapt2, and K2
