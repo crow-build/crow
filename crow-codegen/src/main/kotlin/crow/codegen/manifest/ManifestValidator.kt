@@ -3,6 +3,7 @@ package crow.codegen.manifest
 import crow.codegen.app.CrowBackupResources
 import crow.codegen.app.CrowConfigGenerator
 import crow.codegen.app.CrowDeepLinks
+import crow.codegen.app.CrowShortcutsResources
 import crow.codegen.app.CrowSystemManifestContributor
 import crow.codegen.app.CrowThemeResources
 import java.io.File
@@ -179,6 +180,122 @@ public object ManifestValidator {
             }
         }
 
+        fun checkShortcutLabel(
+            path: List<String>,
+            value: String,
+            recommendedMaxLength: Int? = null,
+            tooLongWarning: String? = null,
+        ) {
+            if (value.isBlank()) {
+                add(path, "required", "Must not be blank")
+            } else if (!CrowShortcutsResources.isValidLabel(value)) {
+                add(path, "invalid_regex", CrowShortcutsResources.LABEL_REF_ERROR)
+            } else if (
+                recommendedMaxLength != null &&
+                    tooLongWarning != null &&
+                    !value.startsWith("@") &&
+                    value.length > recommendedMaxLength
+            ) {
+                add(path, "too_long", tooLongWarning, ManifestIssueSeverity.WARNING)
+            }
+        }
+
+        // Same checks, order, and messages as CrowManifestSchema's android.shortcuts.
+        fun validateShortcuts(basePath: List<String>, shortcuts: List<AndroidShortcutConfig>) {
+            if (shortcuts.size > CrowShortcutsResources.MAX_STATIC_SHORTCUTS) {
+                add(
+                    basePath,
+                    "too_big",
+                    "Must contain at most ${CrowShortcutsResources.MAX_STATIC_SHORTCUTS} item(s)",
+                )
+            } else if (shortcuts.size > CrowShortcutsResources.RECOMMENDED_STATIC_SHORTCUTS) {
+                add(
+                    basePath,
+                    "too_big",
+                    CrowShortcutsResources.TOO_MANY_SHORTCUTS_WARNING,
+                    ManifestIssueSeverity.WARNING,
+                )
+            }
+            val seenIds = HashSet<String>(shortcuts.size)
+            shortcuts.forEachIndexed { idx, shortcut ->
+                val sPath = basePath + "[$idx]"
+                val errorsBefore = issues.count { it.severity == ManifestIssueSeverity.ERROR }
+                checkNonBlank(sPath + "id", shortcut.id)
+                checkRegex(
+                    sPath + "id",
+                    shortcut.id,
+                    CrowShortcutsResources.ID_PATTERN,
+                    CrowShortcutsResources.ID_ERROR,
+                )
+                checkShortcutLabel(
+                    path = sPath + "shortLabel",
+                    value = shortcut.shortLabel,
+                    recommendedMaxLength = CrowShortcutsResources.RECOMMENDED_SHORT_LABEL_LENGTH,
+                    tooLongWarning = CrowShortcutsResources.SHORT_LABEL_TOO_LONG_WARNING,
+                )
+                checkNonBlank(sPath + "route", shortcut.route)
+                checkRegex(
+                    sPath + "route",
+                    shortcut.route,
+                    CrowShortcutsResources.ROUTE_PATTERN,
+                    CrowShortcutsResources.ROUTE_ERROR,
+                )
+                shortcut.longLabel?.let { lbl ->
+                    checkShortcutLabel(
+                        path = sPath + "longLabel",
+                        value = lbl,
+                        recommendedMaxLength = CrowShortcutsResources.RECOMMENDED_LONG_LABEL_LENGTH,
+                        tooLongWarning = CrowShortcutsResources.LONG_LABEL_TOO_LONG_WARNING,
+                    )
+                }
+                shortcut.disabledMessage?.let { msg ->
+                    checkShortcutLabel(path = sPath + "disabledMessage", value = msg)
+                }
+                shortcut.icon?.let { icon ->
+                    if (!CrowThemeResources.isIconRef(icon)) {
+                        add(sPath + "icon", "invalid_regex", CrowThemeResources.ICON_REF_ERROR)
+                    }
+                }
+                checkNonBlankList(sPath + "categories", shortcut.categories)
+                if (
+                    issues.count { it.severity == ManifestIssueSeverity.ERROR } == errorsBefore &&
+                        !seenIds.add(shortcut.id)
+                ) {
+                    add(sPath, "duplicate", CrowShortcutsResources.DUPLICATE_ID)
+                }
+            }
+        }
+
+        // Same checks, order, and messages as CrowManifestSchema's android.shareTargets.
+        fun validateShareTargets(
+            basePath: List<String>,
+            shareTargets: List<AndroidShareTargetConfig>,
+        ) {
+            val seenCategories = HashSet<String>(shareTargets.size)
+            shareTargets.forEachIndexed { idx, target ->
+                val tPath = basePath + "[$idx]"
+                val errorsBefore = issues.count { it.severity == ManifestIssueSeverity.ERROR }
+                checkNonBlank(tPath + "category", target.category)
+                if (target.mimeTypes.isEmpty()) {
+                    add(tPath + "mimeTypes", "too_small", "Must contain at least 1 item(s)")
+                }
+                target.mimeTypes.forEachIndexed { mIdx, mime ->
+                    checkRegex(
+                        tPath + listOf("mimeTypes", "[$mIdx]"),
+                        mime,
+                        CrowShortcutsResources.MIME_TYPE_PATTERN,
+                        CrowShortcutsResources.MIME_TYPE_ERROR,
+                    )
+                }
+                if (
+                    issues.count { it.severity == ManifestIssueSeverity.ERROR } == errorsBefore &&
+                        !seenCategories.add(target.category)
+                ) {
+                    add(tPath, "duplicate", CrowShortcutsResources.DUPLICATE_CATEGORY)
+                }
+            }
+        }
+
         // $schema (nullable)
         manifest.schemaRef?.let { checkNonBlank(listOf("\$schema"), it) }
 
@@ -304,6 +421,8 @@ public object ManifestValidator {
                 add(listOf("android", "deepLinks", "[$idx]"), "invalid_regex", CrowDeepLinks.ERROR)
             }
         }
+        validateShortcuts(listOf("android", "shortcuts"), android.shortcuts)
+        validateShareTargets(listOf("android", "shareTargets"), android.shareTargets)
         // Same checks, order, and messages as CrowManifestSchema's android.system.
         android.system.foreground?.let { fg ->
             val typesPath = listOf("android", "system", "foreground", "types")
@@ -607,6 +726,8 @@ public object ManifestValidator {
                     }
                 }
                 checkNonBlankList(faPath + "permissions", fa.permissions)
+                fa.shortcuts?.let { validateShortcuts(faPath + "shortcuts", it) }
+                fa.shareTargets?.let { validateShareTargets(faPath + "shareTargets", it) }
                 checkProjectPathList(faPath + "proguardFiles", fa.proguardFiles)
                 fa.signing?.let { s ->
                     checkNonBlank(faPath + "signing" + "storeFile", s.storeFile)

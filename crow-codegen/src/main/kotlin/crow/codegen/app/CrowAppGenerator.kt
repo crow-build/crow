@@ -73,6 +73,12 @@ public data class ActivityManifestEntry(
     public val supportsAssist: Boolean = false,
     /** Links this activity opens, each as a `VIEW` + `BROWSABLE` intent filter. */
     public val deepLinks: List<DeepLink> = emptyList(),
+    /**
+     * Optional `@xml/...` shortcuts resource emitted as `<meta-data
+     * android:name="android.app.shortcuts" android:resource="..." />` on this activity
+     * (`SHORTCUTS.md` §3.3).
+     */
+    public val shortcutsResource: String? = null,
 )
 
 /**
@@ -512,6 +518,12 @@ public data class CrowManifestOptions(
     public val contributors: List<CrowManifestContributor> = emptyList(),
     /** `android.deepLinks` entries the launch activity opens ([CrowDeepLinks]). */
     public val deepLinks: List<String> = emptyList(),
+    /**
+     * Whether `android.shortcuts` or `android.shareTargets` is non-empty, so the generated launcher
+     * activity registers `<meta-data android:name="android.app.shortcuts"
+     * android:resource="@xml/crow_shortcuts" />` ([CrowShortcutsResources]).
+     */
+    public val hasShortcuts: Boolean = false,
     /** `android.queryLauncherApps`: adds [LAUNCHER_APPS_QUERY] so the app can list launcher apps. */
     public val queryLauncherApps: Boolean = false,
 )
@@ -957,6 +969,9 @@ public fun buildCrowManifestModel(
     if (options.deepLinks.isNotEmpty() && plan.app == null) {
         throw CrowAppException(listOf(CrowDeepLinks.NEEDS_CROW_APP))
     }
+    if (options.hasShortcuts && plan.app == null) {
+        throw CrowAppException(listOf(CrowShortcutsResources.NEEDS_CROW_APP))
+    }
     val deepLinks =
         options.deepLinks.map { raw ->
             CrowDeepLinks.parse(raw)
@@ -969,6 +984,8 @@ public fun buildCrowManifestModel(
                     name = qualifyClassName(targetPackage, entry.activityName),
                     label = entry.label,
                     deepLinks = deepLinks,
+                    shortcutsResource =
+                        CrowShortcutsResources.RESOURCE_REF.takeIf { options.hasShortcuts },
                 )
             )
         } ?: emptyList()
@@ -1031,9 +1048,12 @@ public fun buildSourceManifestOverlayModel(
     existingAppAttrs: Set<String>,
     deepLinks: List<String> = emptyList(),
     queryLauncherApps: Boolean = false,
+    hasShortcuts: Boolean = false,
 ): CrowManifestModel {
-    // Such apps declare their own activities, so there is no generated one to give the links to.
+    // Such apps declare their own activities, so there is no generated one to give the links or
+    // shortcuts to.
     if (deepLinks.isNotEmpty()) throw CrowAppException(listOf(CrowDeepLinks.NEEDS_CROW_APP))
+    if (hasShortcuts) throw CrowAppException(listOf(CrowShortcutsResources.NEEDS_CROW_APP))
     val base =
         CrowManifestModel(
             applicationTheme =
@@ -1141,6 +1161,11 @@ public fun renderCrowManifest(model: CrowManifestModel): String = buildString {
                     """                <data android:scheme="${escapeXml(link.scheme)}" android:host="${escapeXml(link.host)}"$path />"""
                 )
                 appendLine("""            </intent-filter>""")
+            }
+            act.shortcutsResource?.let { resRef ->
+                appendLine("""            <meta-data""")
+                appendLine("""                android:name="${CrowShortcutsResources.META_DATA_NAME}"""")
+                appendLine("""                android:resource="${escapeXml(resRef)}" />""")
             }
             appendLine("""        </activity>""")
         }
