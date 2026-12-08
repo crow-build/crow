@@ -1195,7 +1195,7 @@ class UiScopeLowering(private val context: IrPluginContext, scopeClass: IrClassS
         }
 
         /**
-         * If [arg] is a bare `read.value` or `read()` on a stable, non-null [crow.signals.Read],
+         * If [arg] is a bare `read.value` or `read()` on a stable, non-null `crow.signals.Read`,
          * returns `propOf(read)`: the signal or derived value is the reference prop's getter, with
          * no thunk-table entry or slot. `invoke()` qualifies only where it is `Read.invoke` itself,
          * whose contract is "same as value"; an override declared on the receiver's static type
