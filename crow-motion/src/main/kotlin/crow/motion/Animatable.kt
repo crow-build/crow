@@ -171,10 +171,6 @@ public class Animatable(initial: Float, private val threshold: Float = 0.001f) :
 
     /** Advances by [dt] seconds of animation time; returns whether it is still running. */
     internal fun step(dt: Double, scratch: DoubleArray): Boolean {
-        if (boundOwner?.isActive == false) {
-            snapTo(target)
-            return false
-        }
         elapsed += dt
         spring.solve(startValue - target, startVelocity, elapsed, scratch)
         val x = scratch[0]

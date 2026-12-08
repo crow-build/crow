@@ -409,15 +409,12 @@ internal class ShaderTimer(internal val node: LNode) {
         subscribedOwner = owner
         runWithOwner(owner) {
             ownerSubscription =
+                // Pausing needs nothing here: every tick checks isShownAndActive(). Waking does,
+                // since a parked timer only re-arms when its node draws again.
                 renderEffect({ owner.active.value }) { active, prev ->
-                    if (!active) {
-                        pause()
-                        ShaderClock.remove(this@ShaderTimer)
-                    } else if (prev == false) {
-                        if (drawnRoot != null && isShownAndActive()) {
-                            ShaderClock.arm(this@ShaderTimer)
-                            node.invalidateDraw()
-                        }
+                    if (active && prev == false && drawnRoot != null && isShownAndActive()) {
+                        ShaderClock.arm(this@ShaderTimer)
+                        node.invalidateDraw()
                     }
                 }
         }

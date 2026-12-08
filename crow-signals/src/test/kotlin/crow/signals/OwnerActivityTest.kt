@@ -44,6 +44,19 @@ class OwnerActivityTest {
     }
 
     @Test
+    fun aScopeOpenedUnderADisposedOwnerStartsInactive() = reactiveTest {
+        // A late callback can still run with a disposed owner current (for example a coroutine
+        // resuming after its screen closed); anything it opens must not animate or run effects.
+        lateinit var parent: Owner
+        root { parent = currentOwner()!! }
+        parent.dispose()
+        lateinit var late: Owner
+        runWithOwner(parent) { root { late = currentOwner()!! } }
+        assertFalse(late.isActive)
+        assertFalse(late.active.peek())
+    }
+
+    @Test
     fun activeReadAfterDisposalIsFalseWithoutLeakingSubscribers() = reactiveTest {
         lateinit var child: Owner
         root { child = currentOwner()!! }

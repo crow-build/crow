@@ -3,6 +3,8 @@ package crow.ui.node
 import android.app.Application
 import android.content.ComponentCallbacks2
 import android.content.pm.PackageManager
+import crow.runtime.HostLifecycle
+import crow.runtime.LocalAppHost
 import crow.runtime.LocalProcessHost
 import crow.runtime.MemoryPressure
 import crow.runtime.PermissionStatus
@@ -82,6 +84,34 @@ class CrowApplicationAndroidTest {
             seenProcess = LocalProcessHost.current
             Box(Modifier.size(80.dp))
         }
+    }
+
+    class ForegroundWatchingActivity : CrowActivity() {
+        val foregroundSeen = mutableListOf<Boolean>()
+        val lifecycleSeen = mutableListOf<HostLifecycle>()
+
+        @Ui
+        override fun Content() {
+            val process = LocalProcessHost.current
+            // A screen that hides revealed secrets when the app leaves the foreground (Raven's
+            // vault) must see that happen, although the screen's owner pauses on onStop.
+            if (process != null) effect({ process.isForeground.value }) { fg, _ -> foregroundSeen += fg }
+            val host = LocalAppHost.current
+            if (host != null) effect({ host.lifecycle.value }) { state, _ -> lifecycleSeen += state }
+            Box(Modifier.size(80.dp))
+        }
+    }
+
+    @Test
+    @Config(application = TestCrowApplication::class)
+    fun screenEffectsSeeTheAppGoToTheBackgroundBeforeTheScreenPauses() {
+        val ctrl = Robolectric.buildActivity(ForegroundWatchingActivity::class.java).setup()
+        val activity = ctrl.get()
+        ctrl.pause().stop()
+        ctrl.start().resume()
+        assertEquals(listOf(true, false, true), activity.foregroundSeen)
+        assertTrue(HostLifecycle.Background in activity.lifecycleSeen, activity.lifecycleSeen.toString())
+        ctrl.pause().stop().destroy()
     }
 
     @Test

@@ -292,9 +292,11 @@ public abstract class CrowActivity : Activity() {
     }
 
     override fun onStart() {
+        // Wake the screen before super.onStart() reports the app in the foreground, so its effects
+        // run on that change instead of resuming late with it already folded in.
+        rootOwner?.setActive(true)
         super.onStart()
         androidHost.setLifecycle(HostLifecycle.Inactive)
-        rootOwner?.setActive(true)
         flush()
     }
 
@@ -313,9 +315,13 @@ public abstract class CrowActivity : Activity() {
 
     override fun onStop() {
         androidHost.setLifecycle(HostLifecycle.Background)
+        // super.onStop() reports the app in the background (ProcessHost.isForeground); flush while
+        // the screen is still active so effects that react to leaving (hiding revealed secrets,
+        // saving drafts) run now, then pause the screen's animations, clocks and effects.
+        super.onStop()
+        flush()
         rootOwner?.setActive(false)
         flush()
-        super.onStop()
     }
 
     override fun onNewIntent(intent: Intent?) {

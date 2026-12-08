@@ -392,12 +392,10 @@ internal class IndicationModifier(
         interaction.attachInteractionState(state)
         val owner = currentOwner()
         if (owner != null) {
+            // Every clock tick checks isShownAndActive(), so only waking needs a nudge: a redraw
+            // re-arms the clock.
             renderEffect({ owner.active.value }) { active, prev ->
-                if (!active) {
-                    state.pause()
-                } else if (prev == false) {
-                    node.invalidateDraw()
-                }
+                if (active && prev == false) node.invalidateDraw()
             }
         }
         onCleanup {
