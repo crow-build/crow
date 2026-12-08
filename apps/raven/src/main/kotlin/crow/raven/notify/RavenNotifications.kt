@@ -120,6 +120,8 @@ public class RavenNotifications(
                     approvalLink = ::approvalDeepLink,
                     replyHandler = REPLY_HANDLER,
                     denyHandler = DENY_HANDLER,
+                    shortcutId = RavenShortcuts::shortcutId,
+                    shortcutDisabledMessage = RavenShortcuts.DELETED_MESSAGE,
                 ),
             viewingAgentId = viewingAgentId,
             onReply = { agentId, text -> handleReply(agentId, text) },

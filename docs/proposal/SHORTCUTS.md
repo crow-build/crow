@@ -331,7 +331,7 @@ New `CrowShortcutsResources` object in `crow-codegen/src/main/kotlin/crow/codege
 Raven (`apps/raven`, `crow-agent-android/src/main/kotlin/crow/agent/android/AgentNotifier.kt`) already gives each raven a `MessagingStyle` notification (`AgentNotifier.kt:72-73`) and a `raven://agent/<id>` deep link (`RavenApp.kt:182-212`). With `crow-system` shortcuts:
 
 1. In `apps/raven/crow.jsonc`, declare static `"New message"` / `"Ravens"` shortcuts and `"shareTargets": [{ "category": "crow.shortcut.category.TEXT_SHARE_TARGET", "mimeTypes": ["text/plain"] }]`.
-2. In Raven's process entry, `process.shortcuts.sync(process.owner)` publishes active ravens as long-lived conversation shortcuts (`id = "raven:${raven.id}"`, `target = ShortcutTarget.Uri("raven://agent/${raven.id}")`, `isBot = true`, monogram or avatar icon).
+2. In Raven's process entry, `process.shortcuts.sync(process.owner)` publishes active ravens as long-lived conversation shortcuts (`id = "raven:${raven.id}"`, `target = ShortcutTarget.Uri("raven://agent/${raven.id}")`, `isBot = false`, monogram or avatar icon). Decided at the SH5 review (2026-12-08): Android leaves a notification whose shortcut's persons are all bots out of the Conversations section (no Priority, no bubbles); that rule is for automated senders, and a raven is a companion the user talks to.
 3. `AgentNotifier` attaches `shortcutId = "raven:${agentId}"` to each raven's `MessagingStyle` notification (`Notifications.kt:182`), placing raven replies in Android 11+'s Conversations shade section and enabling user-opted Bubbles.
 4. `AgentNotifier.deleteAgent(agentId)` (`AgentNotifier.kt:183`) calls `process.shortcuts.remove(listOf("raven:$agentId"), includeLongLived = true)` and `disable(..., "Raven deleted")` for any pinned shortcut.
 

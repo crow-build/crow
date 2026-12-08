@@ -29,6 +29,15 @@ public sealed interface RavenDeepLink {
     public data class Assistant(
         public val token: String? = null,
     ) : RavenDeepLink
+
+    /**
+     * Opens the primary raven's conversation and focuses the composer for a new message
+     * (`raven://new`, static launcher shortcut).
+     */
+    public data object NewMessage : RavenDeepLink
+
+    /** Opens the Ravens list page (`raven://ravens`, static launcher shortcut). */
+    public data object Ravens : RavenDeepLink
 }
 
 /**
@@ -56,9 +65,15 @@ public fun assistantDeepLink(token: String? = null): String {
     return if (clean != null) "raven://assistant?token=${encodeSegment(clean)}" else "raven://assistant"
 }
 
+/** Canonical deep link for the "New message" static shortcut (`raven://new`). */
+public const val NEW_MESSAGE_DEEP_LINK: String = "raven://new"
+
+/** Canonical deep link for the "Ravens" static shortcut (`raven://ravens`). */
+public const val RAVENS_DEEP_LINK: String = "raven://ravens"
+
 /**
- * Parses `raven://agent/<id>`, `raven://agent/<id>/approval/<aprId>`, and
- * `raven://assistant[?token=<id>]` deep links.
+ * Parses `raven://agent/<id>`, `raven://agent/<id>/approval/<aprId>`,
+ * `raven://assistant[?token=<id>]`, `raven://new`, and `raven://ravens` deep links.
  *
  * Returns `null` for any other scheme, host, or malformed path so unknown links are ignored safely.
  */
@@ -67,14 +82,19 @@ public fun parseRavenDeepLink(uri: String): RavenDeepLink? {
     if (!trimmed.startsWith("raven://", ignoreCase = true)) return null
     val parsed = runCatching { URI(trimmed) }.getOrNull() ?: return null
     if (!parsed.scheme.equals("raven", ignoreCase = true)) return null
+    val rawPath = parsed.rawPath.orEmpty()
     if (parsed.host.equals("assistant", ignoreCase = true)) {
-        val rawPath = parsed.rawPath.orEmpty()
         if (rawPath.isNotEmpty() && rawPath != "/") return null
         val token = extractQueryParam(parsed.rawQuery, "token")?.trim()?.takeIf { it.isNotEmpty() }
         return RavenDeepLink.Assistant(token = token)
     }
+    if (parsed.host.equals("new", ignoreCase = true)) {
+        return if (rawPath.isEmpty() || rawPath == "/") RavenDeepLink.NewMessage else null
+    }
+    if (parsed.host.equals("ravens", ignoreCase = true)) {
+        return if (rawPath.isEmpty() || rawPath == "/") RavenDeepLink.Ravens else null
+    }
     if (!parsed.host.equals("agent", ignoreCase = true)) return null
-    val rawPath = parsed.rawPath.orEmpty()
     val segments = rawPath.split('/').filter { it.isNotEmpty() }.mapNotNull(::decodeSegment)
     return when {
         segments.size == 1 && segments[0].isNotBlank() ->

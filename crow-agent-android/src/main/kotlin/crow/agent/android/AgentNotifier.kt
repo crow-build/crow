@@ -23,6 +23,7 @@ import crow.system.Work
 import crow.system.WorkResult
 import crow.system.WorkSchedule
 import crow.system.notifications
+import crow.system.shortcuts
 import crow.system.work
 import java.time.LocalTime
 import kotlin.coroutines.CoroutineContext
@@ -51,6 +52,12 @@ import kotlinx.coroutines.withContext
  *   [OutboxItem.requiresBiometrics] is `true` (`RAVEN-R7.md` §5).
  * @property outboxWork Work name and handler of the durable wake that re-checks held items
  *   (registered by the notifier; `RAVEN-R8.md` §1).
+ * @property shortcutId Optional conversation shortcut id for an agent (for example,
+ *   `"raven:$agentId"`). When non-blank, attached to the agent's `MessagingStyle` notification so
+ *   Android 11+ places it in the Conversations shade, and evicted (and disabled if pinned) by
+ *   [AgentNotifier.deleteAgent] (`SHORTCUTS.md` §6).
+ * @property shortcutDisabledMessage Message shown by launchers if the user taps a pinned shortcut
+ *   for a deleted agent (`SHORTCUTS.md` §6).
  */
 public data class AgentNotificationNames(
     val channelPrefix: String = "agent:",
@@ -63,6 +70,8 @@ public data class AgentNotificationNames(
     val denyLabel: String = "Deny",
     val biometricNote: String = "Biometric confirmation required in app.",
     val outboxWork: String = "crow.agent.outbox",
+    val shortcutId: (agentId: String) -> String? = { null },
+    val shortcutDisabledMessage: String = "Agent deleted",
 )
 
 /**
@@ -179,10 +188,26 @@ public class AgentNotifier(
         )
     }
 
-    /** Removes [agentId]'s channel, notifications and outbox entries (the agent was deleted). */
+    /**
+     * Removes [agentId]'s channel, notifications, conversation shortcut (including cached long-lived
+     * entries, disabling any pinned copy with [AgentNotificationNames.shortcutDisabledMessage]),
+     * and outbox entries (the agent was deleted).
+     */
     public fun deleteAgent(agentId: String) {
         notifications.cancel(conversationId(agentId))
         notifications.deleteChannel(names.channelPrefix + agentId)
+        val shortcutId = names.shortcutId(agentId)?.takeIf { it.isNotBlank() }
+        if (shortcutId != null) {
+            val shortcuts = process.shortcuts
+            val ids = listOf(shortcutId)
+            shortcuts.remove(ids, includeLongLived = true)
+            if (shortcutId in shortcuts.pinnedIds.peek()) {
+                shortcuts.disable(
+                    ids,
+                    names.shortcutDisabledMessage.ifBlank { DEFAULT_SHORTCUT_DISABLED_MESSAGE },
+                )
+            }
+        }
         scope.launch {
             mutex.withLock {
                 withContext(io) { outbox.forget(agentId) }
@@ -268,6 +293,7 @@ public class AgentNotifier(
             post.messages.map { NotificationStyle.Messaging.Message(it.title, it.text, it.createdAtMillis) } +
                 listOfNotNull(reply?.let { NotificationStyle.Messaging.Message(null, it, clock()) })
         val last = post.messages.last()
+        val shortcutId = names.shortcutId(post.agentId)?.takeIf { it.isNotBlank() }
         notifications.post(
             Notification(
                 id = conversationId(post.agentId),
@@ -287,6 +313,7 @@ public class AgentNotifier(
                             requireUnlocked = true,
                         )
                     ),
+                shortcutId = shortcutId,
             )
         )
     }
@@ -360,5 +387,7 @@ public class AgentNotifier(
 
         /** Notification id of an agent's conversation: `"conversation:<agentId>"`. */
         public const val CONVERSATION_ID_PREFIX: String = "conversation:"
+
+        private const val DEFAULT_SHORTCUT_DISABLED_MESSAGE: String = "Agent deleted"
     }
 }

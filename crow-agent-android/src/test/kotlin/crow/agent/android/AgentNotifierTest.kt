@@ -12,12 +12,17 @@ import crow.signals.flush
 import crow.signals.signal
 import crow.signals.subscriberCount
 import crow.system.FakeNotifications
+import crow.system.FakeShortcuts
 import crow.system.FakeWork
 import crow.system.Importance
 import crow.system.NotificationStyle
+import crow.system.Shortcut
+import crow.system.ShortcutPerson
+import crow.system.ShortcutTarget
 import crow.system.WorkSchedule
 import crow.system.WorkStatus
 import crow.system.notifications
+import crow.system.shortcuts
 import crow.system.work
 import java.nio.file.Files
 import java.util.concurrent.ConcurrentLinkedQueue
@@ -45,6 +50,8 @@ class AgentNotifierTest {
         foreground: Boolean = false,
         useWorkClock: Boolean = false,
         minuteOfDay: () -> Int = { 12 * 60 },
+        shortcutId: (agentId: String) -> String? = { null },
+        shortcutDisabledMessage: String = "Agent deleted",
     ) : AutoCloseable {
         val process = TestProcessHost(initialForeground = foreground)
         val fake = process.notifications as FakeNotifications
@@ -62,6 +69,8 @@ class AgentNotifierTest {
                     AgentNotificationNames(
                         agentLink = { "raven://agent/$it" },
                         approvalLink = { agent, approval -> "raven://agent/$agent/approval/$approval" },
+                        shortcutId = shortcutId,
+                        shortcutDisabledMessage = shortcutDisabledMessage,
                     ),
                 viewingAgentId = viewing,
                 onReply = { agent, text -> replies += agent to text },
@@ -377,5 +386,72 @@ class AgentNotifierTest {
                 rig.fakeWork.status(OUTBOX_WORK).peek() == WorkStatus.Idle
             }
             assertTrue(rig.fakeWork.pendingWork.none { it.name == OUTBOX_WORK })
+        }
+
+    @Test
+    fun conversationNotificationCarriesShortcutIdAndPreservesItAfterInlineReply() = runBlocking {
+        Rig(shortcutId = { "raven:$it" }).use { rig ->
+            rig.notifier.enqueue(rig.message("msg:r1", proactive = false, text = "Ready."))
+            val posted = rig.fake.posted.getValue("conversation:huginn").notification
+            assertEquals("raven:huginn", posted.shortcutId)
+
+            rig.fake.reply("conversation:huginn", "Reply", "Thanks")
+            val afterReply = rig.fake.posted.getValue("conversation:huginn").notification
+            assertEquals("raven:huginn", afterReply.shortcutId)
+
+            // Approval notifications use BigTextStyle, not MessagingStyle, so shortcutId stays null.
+            val approvalKey = AgentNotifier.approvalKey("huginn", "a1")
+            rig.notifier.enqueue(
+                OutboxItem(approvalKey, "huginn", OutboxKind.Approval, "Huginn", "Run sh?", 2L, false)
+            )
+            assertNull(rig.fake.posted.getValue(approvalKey).notification.shortcutId)
+        }
+    }
+
+    @Test
+    fun deleteAgentRemovesLongLivedShortcutAndDisablesPinnedCopyWithMessage() =
+        Rig(
+            shortcutId = { "raven:$it" },
+            shortcutDisabledMessage = "Raven deleted",
+        ).use { rig ->
+            val fakeShortcuts = rig.process.shortcuts as FakeShortcuts
+            val huginnShortcut =
+                Shortcut(
+                    id = "raven:huginn",
+                    shortLabel = "Huginn",
+                    target = ShortcutTarget.Uri("raven://agent/huginn"),
+                    longLived = true,
+                    persons = listOf(ShortcutPerson(name = "Huginn", key = "raven:huginn", isBot = true)),
+                    locusId = "raven:huginn",
+                )
+            val muninnShortcut =
+                Shortcut(
+                    id = "raven:muninn",
+                    shortLabel = "Muninn",
+                    target = ShortcutTarget.Uri("raven://agent/muninn"),
+                    longLived = true,
+                    persons = listOf(ShortcutPerson(name = "Muninn", key = "raven:muninn", isBot = true)),
+                    locusId = "raven:muninn",
+                )
+            fakeShortcuts.pushDynamic(huginnShortcut)
+            fakeShortcuts.pushDynamic(muninnShortcut)
+
+            // Unpinned agent deletion removes dynamic and cached long-lived shortcut without disabling.
+            rig.notifier.deleteAgent("huginn")
+            assertTrue(fakeShortcuts.dynamicShortcuts.none { it.id == "raven:huginn" })
+            assertNull(fakeShortcuts.longLivedShortcuts["raven:huginn"])
+            assertNull(fakeShortcuts.disabledShortcuts["raven:huginn"])
+            // Other agent's shortcut remains untouched.
+            assertTrue(fakeShortcuts.dynamicShortcuts.any { it.id == "raven:muninn" })
+            assertEquals(muninnShortcut, fakeShortcuts.longLivedShortcuts["raven:muninn"])
+
+            // Pinned agent deletion removes dynamic + long-lived AND disables the pinned copy.
+            fakeShortcuts.requestPin(muninnShortcut)
+            assertTrue(fakeShortcuts.confirmPin("raven:muninn"))
+            rig.notifier.deleteAgent("muninn")
+            assertTrue(fakeShortcuts.dynamicShortcuts.none { it.id == "raven:muninn" })
+            assertNull(fakeShortcuts.longLivedShortcuts["raven:muninn"])
+            assertEquals("Raven deleted", fakeShortcuts.disabledShortcuts["raven:muninn"])
+            assertNull(fakeShortcuts.tap("raven:muninn"))
         }
 }
