@@ -35,6 +35,7 @@ import crow.raven.data.openChatStore
 import crow.raven.models.ModelCatalog
 import crow.raven.models.OpenRouterModelSource
 import crow.raven.notify.RavenNotifications
+import crow.raven.notify.RavenShortcuts
 import crow.raven.ravens.RavenReplies
 import crow.raven.ravens.Ravens
 import crow.raven.safety.RavenNotificationAccess
@@ -80,6 +81,7 @@ public interface RavenGraph {
     public val ravens: Ravens
     public val ravenReplies: RavenReplies
     public val notifications: RavenNotifications
+    public val shortcuts: RavenShortcuts
     public val timers: RavenTimers
 }
 
@@ -98,6 +100,7 @@ public fun createRavenGraph(process: ProcessHost): RavenGraph {
     graph.ravenReplies
     graph.timers
     graph.notifications
+    graph.shortcuts
     graph.assistantRelay
     runWithOwner(process.owner) {
         effect({ process.isForeground.value }) { foreground, previous ->
@@ -359,6 +362,19 @@ public fun ravenNotifications(
         conversation = conversation,
         store = store,
         settings = settings,
+    )
+
+/** Process-scoped conversation shortcut sync for active ravens (`SHORTCUTS.md` §6). */
+@Provides(App::class)
+public fun ravenShortcuts(
+    process: ProcessHost,
+    ravens: Ravens,
+    conversation: ConversationState,
+): RavenShortcuts =
+    RavenShortcuts(
+        process = process,
+        ravens = ravens,
+        conversation = conversation,
     )
 
 /**
