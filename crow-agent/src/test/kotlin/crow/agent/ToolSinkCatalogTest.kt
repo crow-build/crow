@@ -69,6 +69,12 @@ class ToolSinkCatalogTest {
             "get_location" to ToolSinkClass.LocalOnly,
             "search_contacts" to ToolSinkClass.LocalOnly,
             "list_calendar_events" to ToolSinkClass.LocalOnly,
+            // NotificationTools (reads/triage stay local or use the configured model provider;
+            // reply_notification sends an inline reply to another party, RAVEN-R8.md decisions 2 & 3).
+            "list_notifications" to ToolSinkClass.LocalOnly,
+            "triage_notifications" to ToolSinkClass.LocalOnly,
+            "read_notification" to ToolSinkClass.LocalOnly,
+            "reply_notification" to ToolSinkClass.OffDeviceSink,
         )
 
     private fun buildShippedTools(): List<AgentTool<*>> {
@@ -116,7 +122,24 @@ class ToolSinkCatalogTest {
                         ): CalendarOutcome = CalendarOutcome.Found(emptyList())
                     },
             ).all()
-        return workspaceTools + timerTools + intentTools + deviceDataTools
+        val notificationTools =
+            NotificationTools(
+                backend =
+                    object : NotificationBackend {
+                        override suspend fun list(
+                            appFilter: String?,
+                            sinceMillis: Long?,
+                            limit: Int,
+                        ): NotificationListOutcome = NotificationListOutcome.Found(emptyList())
+
+                        override suspend fun read(ids: List<String>): NotificationReadOutcome =
+                            NotificationReadOutcome.Found(emptyList())
+
+                        override suspend fun reply(id: String, text: String): NotificationReplyOutcome =
+                            NotificationReplyOutcome.NotActive
+                    }
+            ).all()
+        return workspaceTools + timerTools + intentTools + deviceDataTools + notificationTools
     }
 
     @Test
