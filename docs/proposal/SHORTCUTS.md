@@ -375,7 +375,7 @@ Raven (`apps/raven`, `crow-agent-android/src/main/kotlin/crow/agent/android/Agen
 
 ## 10. Decisions (Claude review, 2026-12-08)
 
-1. **(A):** `crow-ui` exposes `VectorSymbol.toAdaptiveIconPng(...)`; `crow-system`'s public API stays free of UI types.
+1. ~~**(A):** `crow-ui` exposes `VectorSymbol.toAdaptiveIconPng(...)`; `crow-system`'s public API stays free of UI types.~~ **Reversed in the SH3 review:** building the PNG inside an `AppShortcuts` block rasterized on the UI thread on every change. `ShortcutIcon.Symbol(symbol, tint, background, style)` is pure data that `AndroidShortcuts` draws off the main thread; `crow-system` exposes `crow-ui` as `api`, and `crow-ui` adds only `VectorSymbol.toAdaptiveIconBitmap`.
 2. **Reuse `routeConfig { deepLink = true }`.** The launcher activity is exported, so a shortcut route is the same boundary as a deep link; no new concept.
 3. **v1 static icons are `@drawable/...` / `@mipmap/...` only.**
 4. **Bubbles deferred.** SH4 ships `Notification.shortcutId` only; `BubbleConfig` waits until Raven asks for floating bubbles.

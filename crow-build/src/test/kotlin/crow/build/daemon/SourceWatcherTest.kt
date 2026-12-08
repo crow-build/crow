@@ -17,6 +17,10 @@ import kotlin.test.assertTrue
  * watcher took up to ~10 s), once per save even when an editor saves in several steps.
  */
 class SourceWatcherTest {
+    private companion object {
+        /** `SourceWatcher`'s default settle time for source files. */
+        const val SETTLE_MS = 30L
+    }
 
     private class Running(val batches: LinkedBlockingQueue<List<File>>, val stop: () -> Unit)
 
@@ -70,19 +74,34 @@ class SourceWatcherTest {
             Files.move(tmp.toPath(), app.toPath(), StandardCopyOption.REPLACE_EXISTING)
             assertEquals(listOf(app), w.batches.poll(2, TimeUnit.SECONDS))
 
-            // A burst of writes to two files spanning several scans (20 ms apart, under the settle
-            // time): one batch once it settles, not one per scan.
+            // A burst of writes to two files spanning several scans (5 ms apart, well under the
+            // settle time): one batch once it settles, not one per scan.
             val other = File(root, "app/Other.kt").apply { writeText("fun b() = 1") }
-            repeat(6) { i ->
+            var lastWriteNs = System.nanoTime()
+            var longestGapMs = 0L
+            repeat(30) { i ->
+                Thread.sleep(5)
                 app.writeText("fun a() = ${10 + i}")
-                Thread.sleep(20)
+                val now = System.nanoTime()
+                longestGapMs = maxOf(longestGapMs, (now - lastWriteNs) / 1_000_000)
+                lastWriteNs = now
             }
-            val burst = assertNotNull(w.batches.poll(2, TimeUnit.SECONDS))
-            assertEquals(setOf(app, other), burst.toSet())
-            assertNull(
-                w.batches.poll(300, TimeUnit.MILLISECONDS),
-                "the burst was reported more than once",
-            )
+            val burst = assertNotNull(w.batches.poll(2, TimeUnit.SECONDS)).toMutableSet()
+            if (longestGapMs < SETTLE_MS) {
+                assertEquals(setOf(app, other), burst)
+                assertNull(
+                    w.batches.poll(300, TimeUnit.MILLISECONDS),
+                    "the burst was reported more than once",
+                )
+            } else {
+                // A starved runner paused the writer longer than the settle time, so the watcher
+                // was right to report the burst in two parts: still both files, nothing else.
+                while (burst.size < 2) {
+                    burst += assertNotNull(w.batches.poll(2, TimeUnit.SECONDS), "rest of burst")
+                }
+                assertEquals(setOf(app, other), burst)
+                while (w.batches.poll(300, TimeUnit.MILLISECONDS) != null) Unit
+            }
 
             // A new file in a new directory, and nothing for other extensions.
             File(root, "notes.txt").writeText("not source")

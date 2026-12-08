@@ -39,6 +39,7 @@ public class FakeShortcuts(
     private var rateLimitedFlag: Boolean = false
     private val dynamicList = ArrayList<Shortcut>()
     private var pendingDynamic: List<Shortcut>? = null
+    private val longLivedMap = LinkedHashMap<String, Shortcut>()
     private val pinnedMap = LinkedHashMap<String, Shortcut>()
     private val pendingPinMap = LinkedHashMap<String, Shortcut>()
     private val disabledMap = LinkedHashMap<String, String>()
@@ -46,6 +47,7 @@ public class FakeShortcuts(
     private val openedDeepLinkList = ArrayList<String>()
     private val deepLinkListeners = ArrayList<(String) -> Unit>()
     private var dynamicSetCount: Int = 0
+    private var dynamicPushCount: Int = 0
     private val pinnedIdsSignal: Signal<Set<String>> = externalSignal(emptySet())
 
     init {
@@ -89,6 +91,14 @@ public class FakeShortcuts(
     public val dynamicShortcuts: List<Shortcut>
         get() = synchronized(lock) { dynamicList.toList() }
 
+    /**
+     * Long-lived conversation shortcuts retained in simulated cached storage (`longLived = true`)
+     * even after eviction from [dynamicShortcuts], keyed by [Shortcut.id]. Evicted only via
+     * [remove]`(ids, includeLongLived = true)`.
+     */
+    public val longLivedShortcuts: Map<String, Shortcut>
+        get() = synchronized(lock) { LinkedHashMap(longLivedMap) }
+
     /** Currently pinned shortcuts keyed by [Shortcut.id] after [confirmPin]. */
     public val pinnedShortcuts: Map<String, Shortcut>
         get() = synchronized(lock) { LinkedHashMap(pinnedMap) }
@@ -113,6 +123,10 @@ public class FakeShortcuts(
     public val setDynamicCallCount: Int
         get() = synchronized(lock) { dynamicSetCount }
 
+    /** Total number of times [pushDynamic] was invoked. */
+    public val pushDynamicCallCount: Int
+        get() = synchronized(lock) { dynamicPushCount }
+
     /** Whether simulated background rate limiting is currently active via [setRateLimited]. */
     public val rateLimited: Boolean
         get() = synchronized(lock) { rateLimitedFlag }
@@ -131,6 +145,28 @@ public class FakeShortcuts(
             }
         }
     }
+
+    override fun pushDynamic(shortcut: Shortcut): Boolean =
+        synchronized(lock) {
+            dynamicPushCount++
+            val budget = (maxPerActivity - staticList.size).coerceAtLeast(0)
+            val merged =
+                ArrayList<Shortcut>(dynamicList.size + 1).apply {
+                    for (existing in dynamicList) {
+                        if (existing.id != shortcut.id) add(existing)
+                    }
+                    add(shortcut)
+                }
+            val normalized =
+                if (budget == 0) emptyList() else merged.sortedBy { it.rank }.take(budget)
+            dynamicList.clear()
+            dynamicList.addAll(normalized)
+            if (shortcut.longLived) {
+                longLivedMap[shortcut.id] = shortcut
+            }
+            disabledMap.remove(shortcut.id)
+            true
+        }
 
     override fun reportUsed(id: String) {
         require(id.isNotBlank()) { "Shortcut id must not be blank" }
@@ -161,7 +197,7 @@ public class FakeShortcuts(
         }
     }
 
-    override fun remove(ids: List<String>) {
+    override fun remove(ids: List<String>, includeLongLived: Boolean) {
         if (ids.isEmpty()) return
         for (id in ids) {
             require(id.isNotBlank()) { "Shortcut id must not be blank" }
@@ -170,6 +206,11 @@ public class FakeShortcuts(
         synchronized(lock) {
             dynamicList.removeAll { it.id in idSet }
             pendingDynamic = pendingDynamic?.filterNot { it.id in idSet }
+            if (includeLongLived) {
+                for (id in ids) {
+                    longLivedMap.remove(id)
+                }
+            }
         }
     }
 
@@ -285,6 +326,7 @@ public class FakeShortcuts(
                 val shortcut =
                     dynamicList.firstOrNull { it.id == id }
                         ?: pinnedMap[id]
+                        ?: longLivedMap[id]
                         ?: staticList.firstOrNull { it.id == id }
                         ?: throw IllegalStateException("No shortcut with id '$id'")
                 if (id in disabledMap) return null
@@ -311,6 +353,9 @@ public class FakeShortcuts(
         dynamicList.clear()
         dynamicList.addAll(normalized)
         for (shortcut in normalized) {
+            if (shortcut.longLived) {
+                longLivedMap[shortcut.id] = shortcut
+            }
             disabledMap.remove(shortcut.id)
         }
     }
