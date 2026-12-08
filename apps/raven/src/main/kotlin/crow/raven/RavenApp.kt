@@ -356,12 +356,6 @@ public fun RavenRoot(
                                 approvalFocus = approvalFocus,
                                 composerFocus = composerFocus,
                                 screenAttachment = attachedScreen,
-                                onDismissScreenAttachment = {
-                                    val current = attachedScreen.peek()
-                                    assistantRelay.discard(current?.token)
-                                    assistantRelay.discard()
-                                    attachedScreen.value = null
-                                },
                                 onClearScreenAttachment = { attachedScreen.value = null },
                                 onOpenSettings = { stack.push(ChatRoute.Settings) },
                                 onOpenImage = { item -> stack.push(ChatRoute.Viewer(item.id)) },
@@ -560,7 +554,6 @@ internal fun HomePager(
     @Once approvalFocus: Read<ApprovalFocusRequest?>? = null,
     @Once composerFocus: Read<ComposerFocusRequest?>? = null,
     @Once screenAttachment: Read<AttachedScreenContext?>? = null,
-    @Once onDismissScreenAttachment: () -> Unit = {},
     @Once onClearScreenAttachment: () -> Unit = {},
     @Once onOpenSettings: () -> Unit,
     @Once onOpenImage: (MediaItem) -> Unit,
@@ -607,7 +600,6 @@ internal fun HomePager(
                 approvalFocus = approvalFocus,
                 composerFocus = composerFocus,
                 screenAttachment = screenAttachment,
-                onDismissScreenAttachment = onDismissScreenAttachment,
                 onClearScreenAttachment = onClearScreenAttachment,
                 onOpenRavens = { pager.animateScrollToPage(HomePage.RAVENS) },
                 onOpenMedia = { pager.animateScrollToPage(HomePage.MEDIA) },

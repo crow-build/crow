@@ -1317,14 +1317,9 @@ public class AgentRunner(
                             } else {
                                 SensitiveFilterResult(text = ev.text)
                             }
+                        // Capture-boundary counts (ev.hiddenItems) plus anything caught here.
                         val mergedHidden =
-                            if (ev.hiddenItems.isEmpty()) {
-                                filterResult.hiddenItems
-                            } else if (filterResult.hiddenItems.isEmpty()) {
-                                SensitiveContentFilter.mergeHiddenItems(ev.hiddenItems)
-                            } else {
-                                SensitiveContentFilter.mergeHiddenItems(ev.hiddenItems + filterResult.hiddenItems)
-                            }
+                            SensitiveContentFilter.mergeHiddenItems(ev.hiddenItems + filterResult.hiddenItems)
                         val safeText =
                             VaultPlaceholders.redactSecrets(
                                 "[${ev.source}] ${filterResult.text}",

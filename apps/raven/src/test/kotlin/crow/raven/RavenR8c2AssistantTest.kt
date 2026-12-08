@@ -3,6 +3,7 @@
 package crow.raven
 
 import android.graphics.Rect
+import android.os.Looper
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityNodeProvider
 import crow.agent.AgentDirectory
@@ -15,6 +16,7 @@ import crow.agent.FakeModelProvider
 import crow.agent.FileScopeStore
 import crow.agent.HiddenItem
 import crow.agent.HiddenItemKind
+import crow.agent.ModelRequest
 import crow.agent.ModelResponse
 import crow.agent.ModelRole
 import crow.agent.ModelToolCall
@@ -29,6 +31,7 @@ import crow.lens.LensTheme
 import crow.raven.backend.ChatBackends
 import crow.raven.backend.FakeBackend
 import crow.raven.backend.FakeImageBackend
+import crow.raven.conversation.AttachedScreenContext
 import crow.raven.data.BackendMode
 import crow.raven.data.ChatKeys
 import crow.raven.data.ChatSettings
@@ -71,10 +74,12 @@ import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 
 /**
@@ -627,6 +632,85 @@ class RavenR8c2AssistantTest {
         }
 
     @Test
+    fun midRunSendWithChipHoldsScreenAndMessageTogetherForTheNextRun() {
+        val dir = Files.createTempDirectory("raven-r8c2-steer").toFile().apply { deleteOnExit() }
+        val process = TestProcessHost(dataDir = dir.absolutePath)
+        val turn1Entered = CompletableDeferred<Unit>()
+        val releaseTurn1 = CompletableDeferred<Unit>()
+        val provider =
+            FakeModelProvider { _, idx ->
+                if (idx == 0) {
+                    turn1Entered.complete(Unit)
+                    releaseTurn1.await()
+                    ModelResponse(
+                        text = "Checking.",
+                        toolCalls =
+                            listOf(
+                                ModelToolCall("c1", "write", """{"path":"memory/draft.md","content":"v1"}""")
+                            ),
+                    )
+                } else {
+                    ModelResponse("Done $idx.")
+                }
+            }
+        try {
+            val (graph, fakeAssistant) =
+                buildGraph(dir, process, provider = provider, initialIncludeScreenText = true)
+            val (primaryId, _) = seedRavens(graph)
+            val convId = Ravens.conversationId(primaryId)
+            val relay = graph.assistantRelay
+            val chat = graph.conversation
+            chat.open(convId)
+
+            assertTrue(chat.send("Write a note"))
+            awaitCondition { turn1Entered.isCompleted }
+            assertTrue(chat.canSteer.peek())
+
+            val inv =
+                fakeAssistant.invoke(
+                    snapshot =
+                        ScreenSnapshot(
+                            packageName = "com.android.chrome",
+                            appLabel = "Chrome",
+                            webUri = null,
+                            text = "Bread recipe",
+                            capturedAtMillis = 5_000L,
+                        ),
+                    token = "tok_steer",
+                )
+            val snapshot = assertNotNull(relay.consume(inv.token))
+            val attached =
+                AttachedScreenContext(token = inv.token, conversationId = convId, snapshot = snapshot)
+            assertTrue(chat.send("Summarize this", attachedScreen = attached))
+            releaseTurn1.complete(Unit)
+            awaitCondition { provider.recordedRequests.size >= 3 && !chat.isStreaming.peek() }
+
+            fun ModelRequest.userTexts() = messages.filter { it.role == ModelRole.User }.map { it.content }
+            // The active run's continuation never absorbs half of the pair.
+            val continuation = provider.recordedRequests[1].userTexts()
+            assertFalse(continuation.any { "Summarize this" in it || "Bread recipe" in it }, "$continuation")
+            // The next run sees the screen event right before the person's message.
+            val next = provider.recordedRequests[2].userTexts()
+            val screenIdx = next.indexOfFirst { "Bread recipe" in it }
+            assertTrue(screenIdx >= 0, "Screen event missing from the next run: $next")
+            assertEquals("Summarize this", next[screenIdx + 1])
+        } finally {
+            process.close()
+        }
+    }
+
+    private fun awaitCondition(timeoutMs: Long = 10_000L, condition: () -> Boolean) {
+        val deadline = System.currentTimeMillis() + timeoutMs
+        while (true) {
+            shadowOf(Looper.getMainLooper()).idle()
+            flush()
+            if (condition()) return
+            check(System.currentTimeMillis() < deadline) { "Condition not met within ${timeoutMs}ms" }
+            Thread.sleep(2)
+        }
+    }
+
+    @Test
     fun switchOffOrDeniedScreenContextNeverShowsChipAndDiscardsRelaySnapshot() {
         val dir = Files.createTempDirectory("raven-r8c2-gates").toFile().apply { deleteOnExit() }
         val process = TestProcessHost(dataDir = dir.absolutePath)
@@ -704,6 +788,37 @@ class RavenR8c2AssistantTest {
                         graph.assistantRelay.consume(deniedInv.token),
                         "Relay snapshot must be discarded when Primary's ScreenContext is Denied",
                     )
+
+                    // 3. Revoking ScreenContext while a chip is showing drops the chip.
+                    graph.reactiveScopes.setGrantState(
+                        primaryId,
+                        Capability.ScreenContext,
+                        CapabilityGrantState.Allowed,
+                    )
+                    app.settle()
+                    val shownInv =
+                        fakeAssistant.invoke(
+                            snapshot =
+                                ScreenSnapshot(
+                                    packageName = "com.android.chrome",
+                                    appLabel = "Chrome",
+                                    text = "Shown then revoked",
+                                    capturedAtMillis = 3_000L,
+                                ),
+                            token = "tok_revoked",
+                        )
+                    app.openDeepLink(assistantDeepLink(shownInv.token))
+                    awaitUiCondition(app, "Expected Screen · Chrome chip") {
+                        findNodeByContentDescription(app, "Attached screen text: Screen · Chrome") != null
+                    }
+                    graph.reactiveScopes.setGrantState(
+                        primaryId,
+                        Capability.ScreenContext,
+                        CapabilityGrantState.Denied,
+                    )
+                    awaitUiCondition(app, "Expected the chip to clear after revoking ScreenContext") {
+                        findNodeByContentDescription(app, "Attached screen text: Screen · Chrome") == null
+                    }
                 }
         } finally {
             process.close()

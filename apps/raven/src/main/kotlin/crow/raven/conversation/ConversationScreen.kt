@@ -90,7 +90,7 @@ internal fun ConversationScreen(
     @Once approvalFocus: Read<ApprovalFocusRequest?>? = null,
     @Once composerFocus: Read<ComposerFocusRequest?>? = null,
     @Once screenAttachment: Read<AttachedScreenContext?>? = null,
-    @Once onDismissScreenAttachment: () -> Unit = {},
+    /** Drops the screen chip after a send or `×`; the relay entry was consumed when it appeared. */
     @Once onClearScreenAttachment: () -> Unit = {},
     @Once onOpenRavens: () -> Unit,
     @Once onOpenMedia: () -> Unit,
@@ -299,7 +299,7 @@ internal fun ConversationScreen(
                     screenAttachmentLabel = activeScreenAttachment.value?.chipLabel,
                     onDismissScreenAttachment = {
                         haptics.perform(HapticType.Selection)
-                        onDismissScreenAttachment()
+                        onClearScreenAttachment()
                     },
                     composerFocusRequester = composerFocusRequester,
                     onComposerPlaced = ::tryFocusComposer,

@@ -417,7 +417,7 @@ public class RavenReplies(
             ravenId = ravenId,
             history = history,
             latest = user,
-            attachedScreen = attachedScreen,
+            screenEvent = screenEvent,
         )
         notifyAttached(reply)
     }
@@ -1351,7 +1351,7 @@ public class RavenReplies(
         ravenId: String,
         history: List<LiveMessage>,
         latest: LiveMessage,
-        attachedScreen: AttachedScreenContext? = null,
+        screenEvent: InboxEvent.ExternalEvent? = null,
     ) {
         val lastSentIdx =
             history.indexOfLast { it.role == MessageRole.Assistant && it.runId.peek() != null }
@@ -1361,11 +1361,10 @@ public class RavenReplies(
                 .filter { it.role == MessageRole.User }
                 .let { list -> if (list.any { it.id == latest.id }) list else list + latest }
         val canFg = process.isForeground.peek()
-        val batch = ArrayList<InboxEvent>(pendingUsers.size + if (attachedScreen != null) 1 else 0)
+        val batch = ArrayList<InboxEvent>(pendingUsers.size + 1)
         for ((idx, msg) in pendingUsers.withIndex()) {
-            if (idx == pendingUsers.lastIndex && attachedScreen != null) {
-                batch += attachedScreen.toExternalEvent(createdAtMillis = msg.createdAtMs)
-            }
+            // The screen event goes right before the message it was attached to (RAVEN-R8.md §4.3).
+            if (idx == pendingUsers.lastIndex && screenEvent != null) batch += screenEvent
             batch +=
                 InboxEvent.UserMessage(
                     id = msg.id,

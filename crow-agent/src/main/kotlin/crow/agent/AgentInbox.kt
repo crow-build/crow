@@ -328,26 +328,21 @@ public class FileAgentInbox(
                         "ts" to num(event.createdAtMillis),
                     )
                 is InboxEvent.ExternalEvent ->
-                    if (event.hiddenItems.isEmpty()) {
-                        obj(
-                            "type" to str("external_event"),
-                            "id" to str(event.id),
-                            "source" to str(event.source),
-                            "text" to str(event.text),
-                            "provenance" to str(event.provenance.name),
-                            "ts" to num(event.createdAtMillis),
-                        )
-                    } else {
-                        obj(
-                            "type" to str("external_event"),
-                            "id" to str(event.id),
-                            "source" to str(event.source),
-                            "text" to str(event.text),
-                            "provenance" to str(event.provenance.name),
-                            "ts" to num(event.createdAtMillis),
-                            "hiddenItems" to AgentJsonCodec.encodeHiddenItems(event.hiddenItems),
-                        )
-                    }
+                    obj(
+                        *listOfNotNull(
+                                "type" to str("external_event"),
+                                "id" to str(event.id),
+                                "source" to str(event.source),
+                                "text" to str(event.text),
+                                "provenance" to str(event.provenance.name),
+                                "ts" to num(event.createdAtMillis),
+                                // Omitted when empty so pre-R8c2 readers and WAL files stay identical.
+                                event.hiddenItems
+                                    .takeIf { it.isNotEmpty() }
+                                    ?.let { "hiddenItems" to AgentJsonCodec.encodeHiddenItems(it) },
+                            )
+                            .toTypedArray()
+                    )
             }.toJsonString()
 
         fun decodeInboxEvent(raw: String): InboxEvent {
