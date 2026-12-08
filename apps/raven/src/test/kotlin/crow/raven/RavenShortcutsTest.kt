@@ -51,6 +51,7 @@ import crow.ui.test.headless
 import java.io.File
 import java.nio.file.Files
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
@@ -195,7 +196,8 @@ class RavenShortcutsTest {
             val person = published.persons.single()
             assertEquals("Huginn", person.name)
             assertEquals("raven:${huginn.id}", person.key)
-            assertTrue(person.isBot)
+            // A bot-only shortcut keeps the notification out of Android's Conversations section.
+            assertFalse(person.isBot)
             assertEquals(icon, person.icon)
 
             // Redundant flush must not re-publish unchanged shortcuts.

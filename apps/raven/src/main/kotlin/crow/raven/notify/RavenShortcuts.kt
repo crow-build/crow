@@ -20,7 +20,7 @@ import crow.system.shortcuts
  * ravens and conversation recency (`SHORTCUTS.md` §6).
  *
  * - Publishes each active raven as a long-lived conversation shortcut (`id = "raven:<agentId>"`,
- *   `target = raven://agent/<agentId>`, bot [ShortcutPerson], `locusId = "raven:<agentId>"`, and
+ *   `target = raven://agent/<agentId>`, a non-bot [ShortcutPerson] (see [conversationShortcut]), `locusId = "raven:<agentId>"`, and
  *   a color-matched [ShortcutIcon.Monogram]).
  * - Orders ravens by most recent conversation activity first, then the primary raven, then
  *   [Ravens.list] order. Respects Android's 4-item launcher menu budget together with Raven's two
@@ -183,7 +183,10 @@ public class RavenShortcuts(
                             name = name,
                             key = id,
                             icon = icon,
-                            isBot = true,
+                            // Not a bot: Android keeps bot-only shortcuts out of the
+                            // Conversations section (no Priority, no bubbles), which is meant
+                            // for automated senders; a raven is a companion the user talks to.
+                            isBot = false,
                         )
                     ),
                 categories = emptySet(),
