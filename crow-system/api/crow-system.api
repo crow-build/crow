@@ -1058,6 +1058,24 @@ public final class crow/system/ShortcutIcon$Resource : crow/system/ShortcutIcon 
 	public fun toString ()Ljava/lang/String;
 }
 
+public final class crow/system/ShortcutIcon$Symbol : crow/system/ShortcutIcon {
+	public fun <init> (Lcrow/ui/VectorSymbol;IILcrow/ui/SymbolStyle;)V
+	public synthetic fun <init> (Lcrow/ui/VectorSymbol;IILcrow/ui/SymbolStyle;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()Lcrow/ui/VectorSymbol;
+	public final fun component2 ()I
+	public final fun component3 ()I
+	public final fun component4 ()Lcrow/ui/SymbolStyle;
+	public final fun copy (Lcrow/ui/VectorSymbol;IILcrow/ui/SymbolStyle;)Lcrow/system/ShortcutIcon$Symbol;
+	public static synthetic fun copy$default (Lcrow/system/ShortcutIcon$Symbol;Lcrow/ui/VectorSymbol;IILcrow/ui/SymbolStyle;ILjava/lang/Object;)Lcrow/system/ShortcutIcon$Symbol;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getBackground ()I
+	public final fun getStyle ()Lcrow/ui/SymbolStyle;
+	public final fun getSymbol ()Lcrow/ui/VectorSymbol;
+	public final fun getTint ()I
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
 public final class crow/system/ShortcutPinResult : java/lang/Enum {
 	public static final field AlreadyPinned Lcrow/system/ShortcutPinResult;
 	public static final field Requested Lcrow/system/ShortcutPinResult;
