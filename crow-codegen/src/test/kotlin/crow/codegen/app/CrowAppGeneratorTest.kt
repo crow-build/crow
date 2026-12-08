@@ -303,7 +303,7 @@ class CrowAppGeneratorTest {
         assertTrue("""CrowForegroundService""" !in listenerOnlyXml, listenerOnlyXml)
         assertTrue("""SCHEDULE_EXACT_ALARM""" !in listenerOnlyXml, listenerOnlyXml)
 
-        // Notification listener off (default): zero listener entries (SYSTEM.md Principle 3).
+        // Notification listener off (default): zero listener or assistant entries (SYSTEM.md Principle 3).
         val defaultXml =
             generateCrowAppManifest(
                 plan = processPlan,
@@ -313,6 +313,87 @@ class CrowAppGeneratorTest {
         assertTrue("""CrowNotificationListenerService""" !in defaultXml, defaultXml)
         assertTrue("""BIND_NOTIFICATION_LISTENER_SERVICE""" !in defaultXml, defaultXml)
         assertTrue("""NotificationListenerService""" !in defaultXml, defaultXml)
+        assertTrue("""CrowVoiceInteractionService""" !in defaultXml, defaultXml)
+        assertTrue("""CrowVoiceInteractionSessionService""" !in defaultXml, defaultXml)
+        assertTrue("""CrowRecognitionService""" !in defaultXml, defaultXml)
+        assertTrue("""BIND_VOICE_INTERACTION""" !in defaultXml, defaultXml)
+        assertTrue("""crow_voice_interaction""" !in defaultXml, defaultXml)
+        assertTrue("""android.intent.action.ASSIST""" !in defaultXml, defaultXml)
+
+        // Assistant only: emits VoiceInteractionService + VoiceInteractionSessionService +
+        // RecognitionService + ACTION_ASSIST on launcher Activity, and zero notification listener,
+        // foreground-service, or exact-alarm entries.
+        val assistantOnlyXml =
+            generateCrowAppManifest(
+                plan = processPlan,
+                targetPackage = "com.example",
+                options =
+                    CrowManifestOptions(
+                        system = CrowSystemManifestConfig(assistant = true)
+                    ),
+            )
+        assertTrue(
+            """android:name="crow.system.CrowVoiceInteractionService"""" in assistantOnlyXml,
+            assistantOnlyXml,
+        )
+        assertTrue(
+            """android:permission="android.permission.BIND_VOICE_INTERACTION"""" in assistantOnlyXml,
+            assistantOnlyXml,
+        )
+        assertTrue(
+            """android:name="android.voice_interaction"""" in assistantOnlyXml &&
+                """android:resource="@xml/crow_voice_interaction"""" in assistantOnlyXml,
+            assistantOnlyXml,
+        )
+        assertTrue(
+            """android:name="android.service.voice.VoiceInteractionService"""" in assistantOnlyXml,
+            assistantOnlyXml,
+        )
+        assertTrue(
+            """android:name="crow.system.CrowVoiceInteractionSessionService"""" in assistantOnlyXml,
+            assistantOnlyXml,
+        )
+        assertTrue(
+            """android:name="crow.system.CrowRecognitionService"""" in assistantOnlyXml &&
+                """android:name="android.speech.RecognitionService"""" in assistantOnlyXml,
+            assistantOnlyXml,
+        )
+        assertTrue(
+            """android:name="android.intent.action.ASSIST"""" in assistantOnlyXml &&
+                """android:name="android.intent.category.DEFAULT"""" in assistantOnlyXml,
+            assistantOnlyXml,
+        )
+        assertTrue("""CrowNotificationListenerService""" !in assistantOnlyXml, assistantOnlyXml)
+        assertTrue("""CrowForegroundService""" !in assistantOnlyXml, assistantOnlyXml)
+        assertTrue("""SCHEDULE_EXACT_ALARM""" !in assistantOnlyXml, assistantOnlyXml)
+
+        // Source-manifest overlay path also emits assistant services identically.
+        val assistantOverlayXml =
+            renderCrowManifest(
+                buildSourceManifestOverlayModel(
+                    theme = CrowThemeResources.THEME,
+                    permissions = emptyList(),
+                    backgroundAudio = false,
+                    system = CrowSystemManifestConfig(assistant = true),
+                    existingAppAttrs = emptySet(),
+                )
+            )
+        assertTrue(
+            """android:name="crow.system.CrowVoiceInteractionService"""" in assistantOverlayXml,
+            assistantOverlayXml,
+        )
+        assertTrue(
+            """android:name="crow.system.CrowVoiceInteractionSessionService"""" in assistantOverlayXml,
+            assistantOverlayXml,
+        )
+        assertTrue(
+            """android:name="crow.system.CrowRecognitionService"""" in assistantOverlayXml,
+            assistantOverlayXml,
+        )
+        assertTrue(
+            """android:resource="@xml/crow_voice_interaction"""" in assistantOverlayXml,
+            assistantOverlayXml,
+        )
 
         // Source-manifest overlay path also emits CrowNotificationListenerService identically.
         val overlayXml =
@@ -437,10 +518,11 @@ class CrowAppGeneratorTest {
         val enabled = CrowSystemManifestConfig(exactAlarms = true)
         val fgEnabled = CrowSystemManifestConfig(foregroundTypes = listOf("dataSync"))
         val listenerEnabled = CrowSystemManifestConfig(notificationListener = true)
+        val assistantEnabled = CrowSystemManifestConfig(assistant = true)
         val disabled = CrowSystemManifestConfig()
 
         // Tier 1 without manifest android:name fails with instructions.
-        for (cfg in listOf(enabled, fgEnabled, listenerEnabled)) {
+        for (cfg in listOf(enabled, fgEnabled, listenerEnabled, assistantEnabled)) {
             val ex =
                 assertFailsWith<CrowAppException> {
                     checkSystemRequiresCrowApplication(cfg, tier1Plan, null)
@@ -464,6 +546,7 @@ class CrowAppGeneratorTest {
         checkSystemRequiresCrowApplication(enabled, tier2Plan, null)
         checkSystemRequiresCrowApplication(fgEnabled, tier2Plan, null)
         checkSystemRequiresCrowApplication(listenerEnabled, tier2Plan, null)
+        checkSystemRequiresCrowApplication(assistantEnabled, tier2Plan, null)
 
         // Manually declared <application android:name="..."> (Tier 3) passes.
         checkSystemRequiresCrowApplication(

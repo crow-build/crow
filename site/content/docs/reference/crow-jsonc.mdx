@@ -77,7 +77,7 @@ Android APK & manifest build settings.
 | `android.signing` | `object \| null` | No | Android release keystore signing configuration (referencing environment variables) |
 | `android.splash` | `object \| null` | No | Splash screen appearance (docs/proposal/SPLASH.md §1) |
 | `android.supportsRtl` | `boolean` | No | — |
-| `android.system` | `object` | No | Android system capabilities (exact alarms, foreground work, and notification listener) |
+| `android.system` | `object` | No | Android system capabilities (exact alarms, foreground work, notification listener, and digital assistant) |
 | `android.targetSdk` | `integer` | No | range `26..40` |
 | `android.theme` | `string` | No | minLength `1` |
 | `android.versionCode` | `integer` | No | >= `1` |
@@ -124,10 +124,11 @@ Splash screen appearance (docs/proposal/SPLASH.md §1). May be set to `null` or 
 
 ### `android.system`
 
-Android system capabilities (exact alarms, foreground work, and notification listener).
+Android system capabilities (exact alarms, foreground work, notification listener, and digital assistant).
 
 | Field | Type | Required | Details |
 | --- | --- | --- | --- |
+| `android.system.assistant` | `boolean` | No | Declares CrowVoiceInteractionService, CrowVoiceInteractionSessionService, CrowRecognitionService, @xml/crow_voice_interaction, and ACTION_ASSIST so the app can be selected as the Android digital assistant |
 | `android.system.exactAlarms` | `boolean` | No | — |
 | `android.system.foreground` | `object \| null` | No | Foreground service configuration for crow-system |
 | `android.system.notificationListener` | `boolean` | No | Declares CrowNotificationListenerService (BIND_NOTIFICATION_LISTENER_SERVICE) so the app can observe and reply to notifications after the user grants Notification access |

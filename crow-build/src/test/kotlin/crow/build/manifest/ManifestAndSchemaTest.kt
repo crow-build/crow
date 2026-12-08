@@ -646,6 +646,14 @@ class ManifestAndSchemaTest {
                     ),
                 ),
                 Case(
+                    "system assistant valid",
+                    true,
+                    base.copy(
+                        android =
+                            base.android.copy(system = AndroidSystemConfig(assistant = true))
+                    ),
+                ),
+                Case(
                     "system foreground dataSync+mediaProcessing valid",
                     true,
                     base.copy(

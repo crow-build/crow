@@ -69,6 +69,8 @@ public data class ActivityManifestEntry(
     public val windowSoftInputMode: String = "adjustResize",
     public val configChanges: String = DEFAULT_CONFIG_CHANGES,
     public val supportsPictureInPicture: Boolean = false,
+    /** Whether this activity handles `android.intent.action.ASSIST` (`android.system.assistant`). */
+    public val supportsAssist: Boolean = false,
     /** Links this activity opens, each as a `VIEW` + `BROWSABLE` intent filter. */
     public val deepLinks: List<DeepLink> = emptyList(),
 )
@@ -162,16 +164,22 @@ public class CrowMediaManifestContributor(public val config: CrowMediaManifestCo
  * @param notificationListener Emits `crow.system.CrowNotificationListenerService` with
  *   `android.permission.BIND_NOTIFICATION_LISTENER_SERVICE` and the `NotificationListenerService`
  *   intent filter (`android:exported="true"`).
+ * @param assistant Emits `crow.system.CrowVoiceInteractionService` (with
+ *   `android.permission.BIND_VOICE_INTERACTION` and `@xml/crow_voice_interaction` meta-data),
+ *   `crow.system.CrowVoiceInteractionSessionService`, `crow.system.CrowRecognitionService`, and an
+ *   `android.intent.action.ASSIST` filter on generated launcher activities (`RAVEN-R8.md` §4.1,
+ *   Decision 7).
  */
 public data class CrowSystemManifestConfig(
     public val exactAlarms: Boolean = false,
     public val foregroundTypes: List<String> = emptyList(),
     public val specialUseReason: String? = null,
     public val notificationListener: Boolean = false,
+    public val assistant: Boolean = false,
 ) {
     /** `true` when any `android.system` capability is enabled and requires a `CrowApplication`. */
     public val isEnabled: Boolean
-        get() = exactAlarms || notificationListener || foregroundTypes.isNotEmpty()
+        get() = exactAlarms || notificationListener || assistant || foregroundTypes.isNotEmpty()
 
     /**
      * `true` when any system field is populated (including an invalid standalone
@@ -181,6 +189,7 @@ public data class CrowSystemManifestConfig(
         get() =
             exactAlarms ||
                 notificationListener ||
+                assistant ||
                 foregroundTypes.isNotEmpty() ||
                 specialUseReason != null
 }
@@ -264,9 +273,60 @@ public class CrowSystemManifestContributor(public val config: CrowSystemManifest
                         .trimIndent()
                 )
             }
+            if (config.assistant && none { VOICE_INTERACTION_SERVICE_CLASS in it }) {
+                add(
+                    """
+                    <service
+                        android:name="$VOICE_INTERACTION_SERVICE_CLASS"
+                        android:exported="true"
+                        android:permission="$BIND_VOICE_INTERACTION_PERMISSION">
+                        <meta-data
+                            android:name="$VOICE_INTERACTION_META_DATA_NAME"
+                            android:resource="$VOICE_INTERACTION_RESOURCE" />
+                        <intent-filter>
+                            <action android:name="$VOICE_INTERACTION_ACTION" />
+                        </intent-filter>
+                    </service>
+                    """
+                        .trimIndent()
+                )
+            }
+            if (config.assistant && none { VOICE_INTERACTION_SESSION_SERVICE_CLASS in it }) {
+                add(
+                    """
+                    <service
+                        android:name="$VOICE_INTERACTION_SESSION_SERVICE_CLASS"
+                        android:exported="false"
+                        android:permission="$BIND_VOICE_INTERACTION_PERMISSION" />
+                    """
+                        .trimIndent()
+                )
+            }
+            if (config.assistant && none { RECOGNITION_SERVICE_CLASS in it }) {
+                add(
+                    """
+                    <service
+                        android:name="$RECOGNITION_SERVICE_CLASS"
+                        android:exported="true">
+                        <intent-filter>
+                            <action android:name="$RECOGNITION_SERVICE_ACTION" />
+                        </intent-filter>
+                    </service>
+                    """
+                        .trimIndent()
+                )
+            }
         }
 
+        val updatedActivities =
+            if (config.assistant) {
+                model.activities.map { if (it.launcher) it.copy(supportsAssist = true) else it }
+            } else {
+                model.activities
+            }
+
         return model.copy(
+            activities = updatedActivities,
             services = updatedServices,
             permissions = updatedPermissions,
         )
@@ -298,6 +358,43 @@ public class CrowSystemManifestContributor(public val config: CrowSystemManifest
         /** Intent-filter action Android binds `NotificationListenerService` implementations with. */
         public const val NOTIFICATION_LISTENER_ACTION: String =
             "android.service.notification.NotificationListenerService"
+
+        /**
+         * Fully qualified Android `VoiceInteractionService` class hosted by `crow-system`
+         * (`RAVEN-R8.md` §4.1).
+         */
+        public const val VOICE_INTERACTION_SERVICE_CLASS: String =
+            "crow.system.CrowVoiceInteractionService"
+
+        /**
+         * Fully qualified Android `VoiceInteractionSessionService` class hosted by `crow-system`
+         * (`RAVEN-R8.md` §4.1).
+         */
+        public const val VOICE_INTERACTION_SESSION_SERVICE_CLASS: String =
+            "crow.system.CrowVoiceInteractionSessionService"
+
+        /**
+         * Fully qualified stub `RecognitionService` class hosted by `crow-system` (`RAVEN-R8.md`
+         * Decision 7). Required by AOSP's `VoiceInteractionServiceInfo`.
+         */
+        public const val RECOGNITION_SERVICE_CLASS: String = "crow.system.CrowRecognitionService"
+
+        /** Android permission guarding `VoiceInteractionService` and its session service. */
+        public const val BIND_VOICE_INTERACTION_PERMISSION: String =
+            "android.permission.BIND_VOICE_INTERACTION"
+
+        /** Intent-filter action Android binds `VoiceInteractionService` implementations with. */
+        public const val VOICE_INTERACTION_ACTION: String =
+            "android.service.voice.VoiceInteractionService"
+
+        /** Manifest `<meta-data>` key pointing to [CrowAssistantResources.RESOURCE_REF]. */
+        public const val VOICE_INTERACTION_META_DATA_NAME: String = "android.voice_interaction"
+
+        /** Resource reference for the generated `<voice-interaction-service>` XML metadata. */
+        public const val VOICE_INTERACTION_RESOURCE: String = CrowAssistantResources.RESOURCE_REF
+
+        /** Intent-filter action Android binds `RecognitionService` implementations with. */
+        public const val RECOGNITION_SERVICE_ACTION: String = "android.speech.RecognitionService"
 
         /**
          * Android manifest `<property>` name for Play-review `specialUse` foreground service
@@ -979,6 +1076,16 @@ public fun renderCrowManifest(model: CrowManifestModel): String = buildString {
                 )
                 appendLine(
                     """                <category android:name="android.intent.category.LAUNCHER" />"""
+                )
+                appendLine("""            </intent-filter>""")
+            }
+            if (act.supportsAssist) {
+                appendLine("""            <intent-filter>""")
+                appendLine(
+                    """                <action android:name="android.intent.action.ASSIST" />"""
+                )
+                appendLine(
+                    """                <category android:name="android.intent.category.DEFAULT" />"""
                 )
                 appendLine("""            </intent-filter>""")
             }
