@@ -327,6 +327,42 @@ public final class crow/agent/android/AndroidLocationBackend : crow/agent/Locati
 public final class crow/agent/android/AndroidLocationBackend$Companion {
 }
 
+public final class crow/agent/android/AndroidNotificationBackend : crow/agent/NotificationBackend {
+	public fun <init> (Lcrow/agent/android/AndroidNotificationStore;)V
+	public fun list (Ljava/lang/String;Ljava/lang/Long;ILkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public fun read (Ljava/util/List;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public fun reply (Ljava/lang/String;Ljava/lang/String;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+}
+
+public final class crow/agent/android/AndroidNotificationStore : java/lang/AutoCloseable {
+	public static final field Companion Lcrow/agent/android/AndroidNotificationStore$Companion;
+	public static final field MAX_ENTRIES I
+	public static final field RETENTION_MILLIS J
+	public fun <init> (Landroid/content/Context;Lcrow/runtime/ProcessHost;Ljava/io/File;Ljava/io/File;Lcrow/agent/AgentClock;Lkotlin/coroutines/CoroutineContext;Lkotlin/jvm/functions/Function0;)V
+	public synthetic fun <init> (Landroid/content/Context;Lcrow/runtime/ProcessHost;Ljava/io/File;Ljava/io/File;Lcrow/agent/AgentClock;Lkotlin/coroutines/CoroutineContext;Lkotlin/jvm/functions/Function0;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public fun <init> (Landroid/content/Context;Lcrow/system/NotificationListener;Lcrow/signals/Owner;Ljava/io/File;Ljava/io/File;Lcrow/agent/AgentClock;Lkotlin/coroutines/CoroutineContext;Lkotlin/jvm/functions/Function0;)V
+	public synthetic fun <init> (Landroid/content/Context;Lcrow/system/NotificationListener;Lcrow/signals/Owner;Ljava/io/File;Ljava/io/File;Lcrow/agent/AgentClock;Lkotlin/coroutines/CoroutineContext;Lkotlin/jvm/functions/Function0;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun allowedPackagesSnapshot (Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public final fun awaitPendingWrites (Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public final fun clearRecent (Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public fun close ()V
+	public final fun getAllowListFile ()Ljava/io/File;
+	public final fun getAllowedPackages ()Lcrow/signals/Read;
+	public final fun getRecentCount ()Lcrow/signals/Read;
+	public final fun getRecentFile ()Ljava/io/File;
+	public final fun isHardExcluded (Ljava/lang/String;)Z
+	public final fun list (Ljava/lang/String;Ljava/lang/Long;ILkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public static synthetic fun list$default (Lcrow/agent/android/AndroidNotificationStore;Ljava/lang/String;Ljava/lang/Long;ILkotlin/coroutines/Continuation;ILjava/lang/Object;)Ljava/lang/Object;
+	public final fun read (Ljava/util/List;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public final fun setAllowed (Ljava/lang/String;ZLkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public final fun setAllowedPackages (Ljava/util/Set;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+}
+
+public final class crow/agent/android/AndroidNotificationStore$Companion {
+	public final fun defaultRecentFile (Landroid/content/Context;)Ljava/io/File;
+	public final fun getHARD_EXCLUDED_PACKAGES ()Ljava/util/Set;
+}
+
 public final class crow/agent/android/AndroidPhonePool : java/lang/AutoCloseable {
 	public fun <init> (Lcrow/runtime/ProcessHost;Ljava/util/Map;)V
 	public synthetic fun <init> (Lcrow/runtime/ProcessHost;Ljava/util/Map;ILkotlin/jvm/internal/DefaultConstructorMarker;)V

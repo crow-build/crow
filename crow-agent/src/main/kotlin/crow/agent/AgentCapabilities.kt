@@ -33,7 +33,7 @@ public enum class Capability {
     /** Accessing vault items (item-scoped in addition to this capability). */
     Vault,
 
-    /** Reserved for R8 notification listener access. */
+    /** Reading, triaging, and replying to notifications from allow-listed apps (`NotificationTools`). */
     NotificationListener,
 
     /** Reserved for R8 screen-context reading. */
