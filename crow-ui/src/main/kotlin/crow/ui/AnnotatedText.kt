@@ -154,71 +154,7 @@ public data class AnnotatedText(
         val builder = SpannableStringBuilder(text)
         val len = text.length
         for (range in spanStyles) {
-            val s = range.start.coerceIn(0, len)
-            val e = range.end.coerceIn(s, len)
-            if (s == e) continue
-            val st = range.item
-            if (st.color != Unspecified) {
-                builder.setSpan(
-                    ForegroundColorSpan(st.color),
-                    s,
-                    e,
-                    Spanned.SPAN_EXCLUSIVE_EXCLUSIVE,
-                )
-            }
-            if (st.background != Unspecified) {
-                builder.setSpan(
-                    BackgroundColorSpan(st.background),
-                    s,
-                    e,
-                    Spanned.SPAN_EXCLUSIVE_EXCLUSIVE,
-                )
-            }
-            if (!st.fontSizeSp.isNaN() && st.fontSizeSp > 0f) {
-                builder.setSpan(
-                    AbsoluteSizeSpan(
-                        (st.fontSizeSp * scaledDensity).roundToInt().coerceAtLeast(1),
-                        false,
-                    ),
-                    s,
-                    e,
-                    Spanned.SPAN_EXCLUSIVE_EXCLUSIVE,
-                )
-            }
-            if (st.monospace || st.fontWeight != null || st.italic) {
-                builder.setSpan(
-                    SpanTypefaceMetricSpan(
-                        weight = st.fontWeight?.weight,
-                        italic = st.italic,
-                        monospace = st.monospace,
-                    ),
-                    s,
-                    e,
-                    Spanned.SPAN_EXCLUSIVE_EXCLUSIVE,
-                )
-            }
-            if (st.underline) {
-                builder.setSpan(UnderlineSpan(), s, e, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-            }
-            if (st.strikethrough) {
-                builder.setSpan(StrikethroughSpan(), s, e, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-            }
-            if (!st.letterSpacingSp.isNaN()) {
-                builder.setSpan(
-                    LetterSpacingSpan(st.letterSpacingSp * scaledDensity),
-                    s,
-                    e,
-                    Spanned.SPAN_EXCLUSIVE_EXCLUSIVE,
-                )
-            }
-            if (!st.fontSizeScale.isNaN() && st.fontSizeScale > 0f && st.fontSizeScale != 1f) {
-                builder.setSpan(RelativeSizeSpan(st.fontSizeScale), s, e, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-            }
-            val shift = st.baselineShift
-            if (shift != null && shift.multiplier != 0f) {
-                // Set after the size spans on the same range, so the ascent is the span's own.
-                builder.setSpan(BaselineShiftSpan(shift.multiplier), s, e, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-            }
+            applySpanRange(builder, range, len, scaledDensity, outSpans = null)
         }
         return builder
     }
@@ -230,6 +166,167 @@ public data class AnnotatedText(
 
         /** Empty [AnnotatedText] singleton. */
         public val Empty: AnnotatedText = AnnotatedText("")
+    }
+}
+
+private fun applySpanRange(
+    builder: SpannableStringBuilder,
+    range: SpanRange<SpanStyle>,
+    len: Int,
+    scaledDensity: Float,
+    outSpans: ArrayList<Any>?,
+) {
+    val s = range.start.coerceIn(0, len)
+    val e = range.end.coerceIn(s, len)
+    if (s == e) return
+    val st = range.item
+    fun attach(span: Any) {
+        builder.setSpan(span, s, e, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        outSpans?.add(span)
+    }
+    if (st.color != Unspecified) {
+        attach(ForegroundColorSpan(st.color))
+    }
+    if (st.background != Unspecified) {
+        attach(BackgroundColorSpan(st.background))
+    }
+    if (!st.fontSizeSp.isNaN() && st.fontSizeSp > 0f) {
+        attach(
+            AbsoluteSizeSpan(
+                (st.fontSizeSp * scaledDensity).roundToInt().coerceAtLeast(1),
+                false,
+            )
+        )
+    }
+    if (st.monospace || st.fontWeight != null || st.italic) {
+        attach(
+            SpanTypefaceMetricSpan(
+                weight = st.fontWeight?.weight,
+                italic = st.italic,
+                monospace = st.monospace,
+            )
+        )
+    }
+    if (st.underline) {
+        attach(UnderlineSpan())
+    }
+    if (st.strikethrough) {
+        attach(StrikethroughSpan())
+    }
+    if (!st.letterSpacingSp.isNaN()) {
+        attach(LetterSpacingSpan(st.letterSpacingSp * scaledDensity))
+    }
+    if (!st.fontSizeScale.isNaN() && st.fontSizeScale > 0f && st.fontSizeScale != 1f) {
+        attach(RelativeSizeSpan(st.fontSizeScale))
+    }
+    val shift = st.baselineShift
+    if (shift != null && shift.multiplier != 0f) {
+        // Set after the size spans on the same range, so the ascent is the span's own.
+        attach(BaselineShiftSpan(shift.multiplier))
+    }
+}
+
+/**
+ * Incrementally synchronizes a live [AnnotatedText] into a [TextNode], avoiding full
+ * [SpannableStringBuilder] and span-object rebuilds on streaming appends and passing plain
+ * [String] directly when [AnnotatedText.spanStyles] is empty.
+ */
+internal class IncrementalSpannedBinder {
+    private var builder: SpannableStringBuilder? = null
+    private var prevAnnotated: AnnotatedText = AnnotatedText.Empty
+    private var lastScaledDensity: Float = Float.NaN
+    private var hasBound: Boolean = false
+    // Parallel to prevAnnotated.spanStyles; stores either a single span object, an Array<Any>, or null.
+    private val attachedSpans = ArrayList<Any?>()
+    private val scratch = ArrayList<Any>(4)
+
+    internal val currentSpannable: SpannableStringBuilder?
+        get() = builder
+
+    fun bind(next: AnnotatedText, scaledDensity: Float, node: TextNode) {
+        if (hasBound && next == prevAnnotated && scaledDensity == lastScaledDensity) return
+        val prev = prevAnnotated
+        val b = builder
+        if (next.spanStyles.isEmpty()) {
+            builder = null
+            attachedSpans.clear()
+            prevAnnotated = next
+            lastScaledDensity = scaledDensity
+            hasBound = true
+            node.setOwnedText(next.text, ownedSpannable = false)
+            return
+        }
+        val canAppend =
+            hasBound &&
+                scaledDensity == lastScaledDensity &&
+                prev.text.isNotEmpty() &&
+                next.text.length >= prev.text.length &&
+                next.text.startsWith(prev.text)
+        if (b != null && canAppend) {
+            val prevSpans = prev.spanStyles
+            val nextSpans = next.spanStyles
+            val limit = minOf(prevSpans.size, nextSpans.size)
+            val prevLen = prev.text.length
+            var common = 0
+            while (common < limit) {
+                val p = prevSpans[common]
+                if (p.end > prevLen || p != nextSpans[common]) break
+                common++
+            }
+            for (i in attachedSpans.size - 1 downTo common) {
+                removeEntry(b, attachedSpans.removeAt(i))
+            }
+            if (next.text.length > prevLen) {
+                b.append(next.text, prevLen, next.text.length)
+            }
+            val nextLen = next.text.length
+            for (i in common until nextSpans.size) {
+                attachedSpans.add(addEntry(b, nextSpans[i], nextLen, scaledDensity))
+            }
+            prevAnnotated = next
+            node.notifyOwnedSpannableMutated(b)
+            return
+        }
+        val fresh = SpannableStringBuilder(next.text)
+        attachedSpans.clear()
+        val nextLen = next.text.length
+        val nextSpans = next.spanStyles
+        attachedSpans.ensureCapacity(nextSpans.size)
+        for (i in nextSpans.indices) {
+            attachedSpans.add(addEntry(fresh, nextSpans[i], nextLen, scaledDensity))
+        }
+        builder = fresh
+        prevAnnotated = next
+        lastScaledDensity = scaledDensity
+        hasBound = true
+        node.setOwnedText(fresh, ownedSpannable = true)
+    }
+
+    private fun addEntry(
+        b: SpannableStringBuilder,
+        range: SpanRange<SpanStyle>,
+        len: Int,
+        scaledDensity: Float,
+    ): Any? {
+        scratch.clear()
+        applySpanRange(b, range, len, scaledDensity, scratch)
+        return when (scratch.size) {
+            0 -> null
+            1 -> scratch[0]
+            else -> scratch.toTypedArray()
+        }
+    }
+
+    private fun removeEntry(b: SpannableStringBuilder, entry: Any?) {
+        when (entry) {
+            null -> return
+            is Array<*> -> {
+                for (span in entry) {
+                    if (span != null) b.removeSpan(span)
+                }
+            }
+            else -> b.removeSpan(entry)
+        }
     }
 }
 
@@ -441,6 +538,7 @@ private class LinkActions(
     private var current: List<SemanticsAction> = emptyList()
 
     fun update(annotated: AnnotatedText) {
+        if (current.isEmpty() && annotated.annotations.isEmpty()) return
         val len = annotated.text.length
         val next =
             annotated.annotations.mapNotNull { r ->
@@ -500,9 +598,17 @@ public fun Text(
             letterSpacing,
         )
     var currentAnnotated = if (liveText == null) untrack { text } else AnnotatedText.Empty
-    val initialSpanned: CharSequence =
-        if (liveText == null) currentAnnotated.toSpanned(env.scaledDensity) else ""
-    val node = TextNode(initialSpanned, env.textStyle(initialStyle))
+    val node = TextNode("", env.textStyle(initialStyle))
+    if (liveText == null) {
+        if (currentAnnotated.spanStyles.isEmpty()) {
+            node.setOwnedText(currentAnnotated.text, ownedSpannable = false)
+        } else {
+            node.setOwnedText(
+                currentAnnotated.toSpanned(env.scaledDensity),
+                ownedSpannable = true,
+            )
+        }
+    }
     if (onLinkClick != null) node.keepLayout = true
     node.setColor(untrackOr(Unspecified) { color })
     node.setMaxLines(untrackOr(Int.MAX_VALUE) { maxLines })
@@ -527,10 +633,11 @@ public fun Text(
     links?.update(currentAnnotated)
 
     if (liveText != null) {
+        val binder = IncrementalSpannedBinder()
         renderEffect({ liveText.get() }) { next, prev ->
             currentAnnotated = next
             if (prev != next) {
-                node.setText(next.toSpanned(env.scaledDensity))
+                binder.bind(next, env.scaledDensity, node)
                 links?.update(next)
             }
         }
@@ -672,9 +779,17 @@ public fun SelectableText(
     var currentAnnotated = if (liveText == null) untrack { text } else AnnotatedText.Empty
     if (liveText == null) state.bindText(currentAnnotated.text)
 
-    val initialSpanned: CharSequence =
-        if (liveText == null) currentAnnotated.toSpanned(env.scaledDensity) else ""
-    val node = TextNode(initialSpanned, env.textStyle(initialStyle))
+    val node = TextNode("", env.textStyle(initialStyle))
+    if (liveText == null) {
+        if (currentAnnotated.spanStyles.isEmpty()) {
+            node.setOwnedText(currentAnnotated.text, ownedSpannable = false)
+        } else {
+            node.setOwnedText(
+                currentAnnotated.toSpanned(env.scaledDensity),
+                ownedSpannable = true,
+            )
+        }
+    }
     node.keepLayout = true
     node.setColor(untrackOr(Unspecified) { color })
     node.setMaxLines(untrackOr(Int.MAX_VALUE) { maxLines })
@@ -743,11 +858,12 @@ public fun SelectableText(
     links?.update(currentAnnotated)
 
     if (liveText != null) {
+        val binder = IncrementalSpannedBinder()
         renderEffect({ liveText.get() }) { next, prev ->
             currentAnnotated = next
             state.bindText(next.text)
             if (prev != next) {
-                node.setText(next.toSpanned(env.scaledDensity))
+                binder.bind(next, env.scaledDensity, node)
                 links?.update(next)
             }
         }

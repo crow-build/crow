@@ -34,6 +34,7 @@ import android.widget.ImageView
 import android.window.SplashScreenView
 import crow.motion.Motion
 import crow.runtime.AppHost
+import crow.runtime.EXTRA_SHARE_TOKEN
 import crow.runtime.EXTRA_SHORTCUT_ID
 import crow.runtime.HostLifecycle
 import crow.runtime.LayoutDirection
@@ -49,6 +50,7 @@ import crow.runtime.SystemConfig
 import crow.runtime.Ui
 import crow.runtime.WindowController
 import crow.runtime.WindowStateModel
+import crow.runtime.deliverShareToken
 import crow.runtime.reportPermissionResult
 import crow.runtime.reportShortcutUsed
 import crow.signals.Owner
@@ -241,6 +243,10 @@ public abstract class CrowActivity : Activity() {
         val shortcutId = intent?.getStringExtra(EXTRA_SHORTCUT_ID)?.takeIf { it.isNotBlank() }
         val fromHistory =
             ((intent?.flags ?: 0) and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) != 0
+        val shareToken = intent?.getStringExtra(EXTRA_SHARE_TOKEN)?.takeIf { it.isNotBlank() }
+        if (shareToken != null && !fromHistory && savedInstanceState == null) {
+            processHost?.deliverShareToken(shareToken)
+        }
         val liveShortcut = shortcutId != null && !fromHistory && savedInstanceState == null
         if (liveShortcut && shortcutId != null) {
             reportShortcutUsage(processHost, shortcutId)
@@ -342,8 +348,16 @@ public abstract class CrowActivity : Activity() {
         super.onNewIntent(intent)
         if (intent != null) setIntent(intent)
         if (intent == null) return
-        val shortcutId = intent.getStringExtra(EXTRA_SHORTCUT_ID)?.takeIf { it.isNotBlank() }
         val fromHistory = (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) != 0
+        val shareToken = intent.getStringExtra(EXTRA_SHARE_TOKEN)?.takeIf { it.isNotBlank() }
+        if (shareToken != null) {
+            if (!fromHistory) {
+                (application as? CrowApplication)?.processHost?.deliverShareToken(shareToken)
+                flush()
+            }
+            return
+        }
+        val shortcutId = intent.getStringExtra(EXTRA_SHORTCUT_ID)?.takeIf { it.isNotBlank() }
         if (shortcutId != null && fromHistory) return
         if (shortcutId != null) {
             reportShortcutUsage((application as? CrowApplication)?.processHost, shortcutId)

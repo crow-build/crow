@@ -11,6 +11,7 @@ import crow.codegen.app.CrowBackupResources
 import crow.codegen.app.CrowConfigGenerator
 import crow.codegen.app.CrowManifestOptions
 import crow.codegen.app.CrowMediaManifestConfig
+import crow.codegen.app.CrowSharesManifest
 import crow.codegen.app.CrowShortcutsResources
 import crow.codegen.app.CrowSystemManifestConfig
 import crow.codegen.app.CrowThemeConfig
@@ -353,6 +354,7 @@ public class AndroidBuildPipeline(private val k2Compiler: K2BuildCompiler = K2Bu
                 system = systemConfig,
                 plan = crowPlan,
                 sourceManifestXml = userManifestXml,
+                shares = manifest.android.shares,
             )
             checkSourceManifestTheme(userManifestXml, manifest.android.theme)
 
@@ -440,6 +442,7 @@ public class AndroidBuildPipeline(private val k2Compiler: K2BuildCompiler = K2Bu
                 presentLibraries =
                     resolved.artifacts.mapTo(HashSet()) { it.artifact } +
                         resolved.localProjects.map { it.name },
+                shares = manifest.android.shares,
             )
 
             // Prefetch the pinned R8/D8 jar in the background while codegen, aapt2, and K2
@@ -507,7 +510,10 @@ public class AndroidBuildPipeline(private val k2Compiler: K2BuildCompiler = K2Bu
             }
 
             // 3b. CrowAppGenerator (when @CrowApp or @CrowApplication is declared)
-            val hasShortcuts = manifest.android.shortcuts.isNotEmpty()
+            val sharesConfig = manifest.android.shares
+            val hasShortcutsXml =
+                manifest.android.shortcuts.isNotEmpty() ||
+                    (sharesConfig?.directShare?.isNotEmpty() == true)
             var generatedManifestXml: String? = null
             var launchActivity: String? = null
             if (crowPlan != null) {
@@ -534,7 +540,7 @@ public class AndroidBuildPipeline(private val k2Compiler: K2BuildCompiler = K2Bu
                     out.parentFile.mkdirs()
                     out.writeText(actKt)
                     generatedKt += out
-                    if (hasShortcuts && targetPkg.isBlank()) {
+                    if (hasShortcutsXml && targetPkg.isBlank()) {
                         throw CrowAppException(
                             listOf(CrowShortcutsResources.NEEDS_QUALIFIED_LAUNCHER_CLASS)
                         )
@@ -561,7 +567,8 @@ public class AndroidBuildPipeline(private val k2Compiler: K2BuildCompiler = K2Bu
                             ),
                         system = systemConfig,
                         deepLinks = manifest.android.deepLinks,
-                        hasShortcuts = hasShortcuts,
+                        hasShortcuts = hasShortcutsXml,
+                        shares = sharesConfig,
                         queryLauncherApps = manifest.android.queryLauncherApps,
                     )
                 generatedManifestXml =
@@ -585,10 +592,13 @@ public class AndroidBuildPipeline(private val k2Compiler: K2BuildCompiler = K2Bu
                                 parseSourceManifestApplicationAttributes(userManifestXml),
                             deepLinks = manifest.android.deepLinks,
                             queryLauncherApps = manifest.android.queryLauncherApps,
-                            hasShortcuts = hasShortcuts,
+                            hasShortcuts = hasShortcutsXml,
+                            shares = sharesConfig,
                         )
                     )
-            } else if (hasShortcuts) {
+            } else if (sharesConfig != null) {
+                throw crow.codegen.app.CrowAppException(listOf(CrowSharesManifest.NEEDS_CROW_APP))
+            } else if (hasShortcutsXml) {
                 throw crow.codegen.app.CrowAppException(listOf(CrowShortcutsResources.NEEDS_CROW_APP))
             }
             finishStep(
@@ -708,7 +718,7 @@ public class AndroidBuildPipeline(private val k2Compiler: K2BuildCompiler = K2Bu
                     .compileResDir(assistantResDir, File(buildRoot, "res-crow-assistant.zip"))
                     ?.let { compiledRes += it }
             }
-            if (hasShortcuts) {
+            if (hasShortcutsXml) {
                 val shortcutsResDir =
                     File(buildRoot, "res-crow-shortcuts").apply { deleteRecursively() }
                 val launcherClass =
@@ -721,6 +731,7 @@ public class AndroidBuildPipeline(private val k2Compiler: K2BuildCompiler = K2Bu
                         shortcuts = manifest.android.shortcuts,
                         applicationId = appId,
                         launcherActivityClass = launcherClass,
+                        shares = sharesConfig,
                     )) {
                     File(shortcutsResDir, path).apply { parentFile.mkdirs() }.writeText(content)
                 }

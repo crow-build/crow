@@ -6,6 +6,7 @@ import crow.lens.LensTheme
 import crow.query.LocalQueryClient
 import crow.runtime.CrowApp
 import crow.runtime.LocalAppHost
+import crow.runtime.LocalProcessHost
 import crow.runtime.NavHost
 import crow.runtime.Once
 import crow.runtime.Saver
@@ -18,11 +19,16 @@ import crow.showcase.explore.MainShell
 import crow.showcase.gestures.GesturesChatStudio
 import crow.showcase.overlays.OverlaysTourStudio
 import crow.showcase.parallax.ParallaxScrollStudio
+import crow.showcase.share.SharedWithShowcasePage
+import crow.signals.onCleanup
+import crow.signals.signal
 import crow.signals.untrack
 import crow.symbols.Symbols
 import crow.symbols.rounded.Palette
 import crow.system.AppShortcuts
+import crow.system.IncomingShare
 import crow.system.ShortcutIcon
+import crow.system.shares
 import crow.ui.Box
 import crow.ui.ContainerTransformNavTransition
 import crow.ui.CupertinoSlideTransition
@@ -48,6 +54,8 @@ public sealed interface ShowcaseRoute {
     public data object OverlaysTour : ShowcaseRoute
 
     public data object DataDevice : ShowcaseRoute
+
+    public data class Shared(public val shareId: String) : ShowcaseRoute
 }
 
 private val ShowcaseRouteSaver: Saver<ShowcaseRoute> =
@@ -60,6 +68,7 @@ private val ShowcaseRouteSaver: Saver<ShowcaseRoute> =
                 ShowcaseRoute.GesturesChat -> "gestures"
                 ShowcaseRoute.OverlaysTour -> "overlays"
                 ShowcaseRoute.DataDevice -> "data"
+                is ShowcaseRoute.Shared -> "main"
             }
         },
         restore = { raw ->
@@ -142,6 +151,25 @@ public fun ShowcaseRoot(
         if (target != null) openTarget(target)
     }
 
+    val receivedShare = signal<IncomingShare?>(null)
+    val processHost = LocalProcessHost.current
+    processHost?.shares?.onShare { incoming ->
+        val previous = receivedShare.peek()
+        receivedShare.value = incoming
+        if (previous != null && previous !== incoming) {
+            previous.release()
+        }
+        if (stack.top.route is ShowcaseRoute.Shared) {
+            stack.replace(ShowcaseRoute.Shared(incoming.id))
+        } else {
+            stack.push(ShowcaseRoute.Shared(incoming.id))
+        }
+    }
+    onCleanup {
+        receivedShare.peek()?.release()
+        receivedShare.value = null
+    }
+
     // Publish reactive dynamic shortcuts tinted with the active accent (2 static + 2 dynamic = 4):
     // Design draws a crow-symbols symbol; Data a monogram. Both are drawn off the main thread.
     AppShortcuts {
@@ -216,6 +244,15 @@ public fun ShowcaseRoot(
                             ShowcaseRoute.OverlaysTour ->
                                 OverlaysTourStudio(onBack = { stack.pop() })
                             ShowcaseRoute.DataDevice -> DataDeviceStudio(onBack = { stack.pop() })
+                            is ShowcaseRoute.Shared ->
+                                SharedWithShowcasePage(
+                                    share = untrack { receivedShare.value },
+                                    onDismiss = {
+                                        receivedShare.peek()?.release()
+                                        receivedShare.value = null
+                                        if (stack.canPop) stack.pop()
+                                    },
+                                )
                         }
                     }
                 }

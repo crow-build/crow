@@ -74,6 +74,7 @@ Android APK & manifest build settings.
 | `android.proguardFiles` | `array<string>` | No | — |
 | `android.queryLauncherApps` | `boolean` | No | Lets the app list installed apps that have a launcher icon (a MAIN/LAUNCHER &lt;queries&gt; entry, never QUERY_ALL_PACKAGES) |
 | `android.roundIcon` | `string \| null` | No | minLength `1` |
+| `android.shares` | `object \| null` | No | Incoming Android share receiving (ACTION_SEND / ACTION_SEND_MULTIPLE) and Direct Share targets; needs @CrowApp, CrowApplication, and crow-system |
 | `android.shortcuts` | `array<object>` | No | Static Android app shortcuts emitted to @xml/crow_shortcuts (up to 10; launchers show at most 4); needs @CrowApp. unique items; Static Android app shortcut entry |
 | `android.signing` | `object \| null` | No | Android release keystore signing configuration (referencing environment variables) |
 | `android.splash` | `object \| null` | No | Splash screen appearance (docs/proposal/SPLASH.md §1) |
@@ -101,6 +102,16 @@ Android media playback capabilities.
 | --- | --- | --- | --- |
 | `android.media.backgroundAudio` | `boolean` | No | — |
 | `android.media.pictureInPicture` | `boolean` | No | — |
+
+### `android.shares`
+
+Incoming Android share receiving (ACTION_SEND / ACTION_SEND_MULTIPLE) and Direct Share targets; needs @CrowApp, CrowApplication, and crow-system. May be set to `null` or omitted.
+
+| Field | Type | Required | Details |
+| --- | --- | --- | --- |
+| `android.shares.directShare` | `array<string>` | No | Optional Direct Share shortcut categories emitted into a &lt;share-target&gt; in @xml/crow_shortcuts. unique items |
+| `android.shares.mimeTypes` | `array<string>` | Yes | MIME types accepted for single-item Android shares (ACTION_SEND). minItems `1`; unique items |
+| `android.shares.multipleMimeTypes` | `array<string>` | No | Optional MIME types accepted for multi-item Android shares (ACTION_SEND_MULTIPLE). unique items |
 
 ### `android.signing`
 

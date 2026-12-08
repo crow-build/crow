@@ -1,5 +1,6 @@
 package crow.codegen.app
 
+import crow.codegen.manifest.AndroidSharesConfig
 import crow.codegen.manifest.AndroidShortcutConfig
 
 /**
@@ -147,21 +148,40 @@ public object CrowShortcutsResources {
      * Generates the resource files (`xml/crow_shortcuts.xml` and, when any literal labels are
      * present, `values/crow_shortcuts_strings.xml`) keyed by path inside a `res/` directory.
      *
-     * Returns an empty map when [shortcuts] is empty.
+     * Also emits a `<share-target>` block inside `xml/crow_shortcuts.xml` when [shares] declares
+     * non-empty `directShare` categories (`SHARE-TARGETS.md` §4.3, §10 decision 2). Returns an
+     * empty map when both [shortcuts] and [shares]?.directShare are empty.
      */
     public fun files(
         shortcuts: List<AndroidShortcutConfig>,
         applicationId: String,
         launcherActivityClass: String,
+        shares: AndroidSharesConfig? = null,
+        shareTargetClass: String = CrowSharesManifest.SHARE_ACTIVITY_CLASS,
     ): Map<String, String> {
-        if (shortcuts.isEmpty()) return emptyMap()
-        require(applicationId.isNotBlank()) { "applicationId must not be blank" }
-        require(
-            launcherActivityClass.isNotBlank() &&
-                !launcherActivityClass.startsWith(".") &&
-                '.' in launcherActivityClass
-        ) {
-            "launcherActivityClass must be a fully qualified class name (got '$launcherActivityClass'): $NEEDS_QUALIFIED_LAUNCHER_CLASS"
+        val directShares = shares?.takeIf { it.directShare.isNotEmpty() }
+        if (shortcuts.isEmpty() && directShares == null) return emptyMap()
+        if (shortcuts.isNotEmpty()) {
+            require(applicationId.isNotBlank()) { "applicationId must not be blank" }
+            require(
+                launcherActivityClass.isNotBlank() &&
+                    !launcherActivityClass.startsWith(".") &&
+                    '.' in launcherActivityClass
+            ) {
+                "launcherActivityClass must be a fully qualified class name (got '$launcherActivityClass'): $NEEDS_QUALIFIED_LAUNCHER_CLASS"
+            }
+        }
+        if (directShares != null) {
+            require(directShares.mimeTypes.isNotEmpty()) {
+                "android.shares.mimeTypes must contain at least 1 MIME type when directShare is set"
+            }
+            require(
+                shareTargetClass.isNotBlank() &&
+                    !shareTargetClass.startsWith(".") &&
+                    '.' in shareTargetClass
+            ) {
+                "shareTargetClass must be a fully qualified class name (got '$shareTargetClass')"
+            }
         }
 
         val stringEntries = LinkedHashMap<String, String>()
@@ -252,6 +272,30 @@ public object CrowShortcutsResources {
                         .append("\" />\n")
                 }
                 append("    </shortcut>\n")
+            }
+            if (directShares != null) {
+                append("    <share-target android:targetClass=\"")
+                    .append(escapeXml(shareTargetClass))
+                    .append("\">\n")
+                for (mime in directShares.mimeTypes) {
+                    require(CrowSharesManifest.MIME_TYPE_PATTERN.matches(mime)) {
+                        "Invalid share MIME type '$mime': ${CrowSharesManifest.MIME_TYPE_ERROR}"
+                    }
+                    append("        <data android:mimeType=\"")
+                        .append(escapeXml(mime))
+                        .append("\" />\n")
+                }
+                for (category in directShares.directShare) {
+                    require(CrowSharesManifest.DIRECT_SHARE_CATEGORY_PATTERN.matches(category)) {
+                        "Invalid directShare category '$category': ${CrowSharesManifest.DIRECT_SHARE_CATEGORY_ERROR}"
+                    }
+                    // Android's <share-target> uses singular <category>, distinct from <shortcut>'s
+                    // plural <categories>.
+                    append("        <category android:name=\"")
+                        .append(escapeXml(category))
+                        .append("\" />\n")
+                }
+                append("    </share-target>\n")
             }
             append("</shortcuts>\n")
         }

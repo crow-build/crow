@@ -44,6 +44,13 @@
         "route": "crow://showcase/3d-stack"
       }
     ],
+    // Keeps CrowShareActivity (SEND / SEND_MULTIPLE) and Direct Share <share-target> under
+    // checkBuildParity; sharing text or images opens the "Shared with Showcase" page.
+    "shares": {
+      "mimeTypes": ["text/plain", "image/*"],
+      "multipleMimeTypes": ["image/*"],
+      "directShare": ["crow.shortcut.category.TEXT_SHARE_TARGET"]
+    },
     // Keeps <queries> generation under checkBuildParity (the showcase itself lists no apps).
     "queryLauncherApps": true,
     // Keeps CrowNotificationListenerService and CrowVoiceInteractionService manifest/XML

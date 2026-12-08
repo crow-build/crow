@@ -790,6 +790,12 @@ public final class crow/runtime/ScreenChange : java/lang/Enum {
 	public static fun values ()[Lcrow/runtime/ScreenChange;
 }
 
+public final class crow/runtime/ShareHandoffKt {
+	public static final field EXTRA_SHARE_TOKEN Ljava/lang/String;
+	public static final fun deliverShareToken (Lcrow/runtime/ProcessHost;Ljava/lang/String;)Z
+	public static final fun onShareToken (Lcrow/runtime/ProcessHost;Lkotlin/jvm/functions/Function1;)Lkotlin/jvm/functions/Function0;
+}
+
 public final class crow/runtime/ShortcutUsageKt {
 	public static final field EXTRA_SHORTCUT_ID Ljava/lang/String;
 	public static final field SHORTCUT_URI_SCHEME Ljava/lang/String;

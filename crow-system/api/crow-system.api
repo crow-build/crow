@@ -473,6 +473,16 @@ public final class crow/system/FakeProcessExit : crow/system/ProcessExitSource {
 	public final fun set (Lcrow/system/ProcessExit;)V
 }
 
+public final class crow/system/FakeShares : crow/system/Shares, java/lang/AutoCloseable {
+	public fun <init> (Lcrow/runtime/ProcessHost;)V
+	public fun close ()V
+	public final fun getDeliveredShares ()Ljava/util/List;
+	public final fun getHeldUndeliveredShare ()Lcrow/system/IncomingShare;
+	public final fun getReleasedIds ()Ljava/util/List;
+	public fun onShare (Lkotlin/jvm/functions/Function1;)Lkotlin/jvm/functions/Function0;
+	public final fun send (Lcrow/system/IncomingShare;)V
+}
+
 public final class crow/system/FakeShortcuts : crow/system/Shortcuts {
 	public static final field Companion Lcrow/system/FakeShortcuts$Companion;
 	public static final field DEFAULT_MAX_SHORTCUT_COUNT I
@@ -622,6 +632,35 @@ public final class crow/system/Importance : java/lang/Enum {
 	public static fun getEntries ()Lkotlin/enums/EnumEntries;
 	public static fun valueOf (Ljava/lang/String;)Lcrow/system/Importance;
 	public static fun values ()[Lcrow/system/Importance;
+}
+
+public final class crow/system/IncomingShare {
+	public static final field Companion Lcrow/system/IncomingShare$Companion;
+	public static final field MAX_DISPLAY_NAME_LENGTH I
+	public static final field MAX_STREAMS I
+	public static final field MAX_STREAM_BYTES J
+	public static final field MAX_SUBJECT_LENGTH I
+	public static final field MAX_TEXT_LENGTH I
+	public static final field RETENTION_MILLIS J
+	public fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/util/List;Ljava/lang/String;ZIZJ)V
+	public synthetic fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/util/List;Ljava/lang/String;ZIZJILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun getDroppedStreamCount ()I
+	public final fun getId ()Ljava/lang/String;
+	public final fun getMimeType ()Ljava/lang/String;
+	public final fun getReceivedAtMillis ()J
+	public final fun getShortcutId ()Ljava/lang/String;
+	public final fun getStreams ()Ljava/util/List;
+	public final fun getSubject ()Ljava/lang/String;
+	public final fun getText ()Ljava/lang/String;
+	public final fun getTruncated ()Z
+	public final fun getUrl ()Ljava/lang/String;
+	public final fun isMultiple ()Z
+	public final fun isReleased ()Z
+	public final fun release ()V
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class crow/system/IncomingShare$Companion {
 }
 
 public final class crow/system/Network : java/lang/Enum {
@@ -985,6 +1024,35 @@ public final class crow/system/ScreenSnapshot {
 }
 
 public final class crow/system/ScreenSnapshot$Companion {
+}
+
+public final class crow/system/SharedStream {
+	public fun <init> (Ljava/io/File;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;J)V
+	public synthetic fun <init> (Ljava/io/File;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;JILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()Ljava/io/File;
+	public final fun component2 ()Ljava/lang/String;
+	public final fun component3 ()Ljava/lang/String;
+	public final fun component4 ()Ljava/lang/String;
+	public final fun component5 ()J
+	public final fun copy (Ljava/io/File;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;J)Lcrow/system/SharedStream;
+	public static synthetic fun copy$default (Lcrow/system/SharedStream;Ljava/io/File;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;JILjava/lang/Object;)Lcrow/system/SharedStream;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getDeclaredMimeType ()Ljava/lang/String;
+	public final fun getDisplayName ()Ljava/lang/String;
+	public final fun getFile ()Ljava/io/File;
+	public final fun getSizeBytes ()J
+	public final fun getSniffedMimeType ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public abstract interface class crow/system/Shares {
+	public abstract fun onShare (Lkotlin/jvm/functions/Function1;)Lkotlin/jvm/functions/Function0;
+}
+
+public final class crow/system/SharesKt {
+	public static final fun getShares (Lcrow/runtime/ProcessHost;)Lcrow/system/Shares;
+	public static final fun getSharesProcessKey ()Lcrow/runtime/ProcessKey;
 }
 
 public final class crow/system/Shortcut {

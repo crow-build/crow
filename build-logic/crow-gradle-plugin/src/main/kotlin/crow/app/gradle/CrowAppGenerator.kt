@@ -121,11 +121,13 @@ public fun checkSystemRequiresCrowApplication(
     system: CrowSystemManifestConfig,
     plan: CrowAppPlan?,
     sourceManifestXml: String?,
+    shares: crow.codegen.manifest.AndroidSharesConfig? = null,
 ): Unit =
     crow.codegen.app.checkSystemRequiresCrowApplication(
         system = system,
         plan = plan,
         sourceManifestXml = sourceManifestXml,
+        shares = shares,
     )
 
 /** Extracts all `android:<attr>` names declared on `<application ...>` in [sourceManifestXml]. */
