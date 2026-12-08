@@ -1,10 +1,12 @@
 package crow.system
 
 import android.app.PendingIntent
+import android.app.Person
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.content.LocusId
 import android.content.pm.ShortcutInfo
 import android.content.pm.ShortcutManager
 import android.graphics.Bitmap
@@ -97,8 +99,13 @@ internal class AndroidShortcuts(
     private var pinReceiver: BroadcastReceiver? = null
     private var pendingDynamic: List<Shortcut>? = null
     private var inFlightDynamic: List<Shortcut>? = null
+    private var lastKnownDynamic: List<Shortcut> = emptyList()
     private var activePublishJob: Job? = null
+    private var activePushJob: Job? = null
     private var activeGeneration: Long = 0L
+    private var pushBarrierGen: Long = 0L
+    private var mutationSeq: Long = 0L
+    private val idRevocationSeq = HashMap<String, Long>()
     private var closed: Boolean = false
 
     internal val isRasterScopeCancelled: Boolean
@@ -147,6 +154,50 @@ internal class AndroidShortcuts(
         return applyDynamic(normalized)
     }
 
+    override fun pushDynamic(shortcut: Shortcut): Boolean {
+        val sm = shortcutManager
+        if (sm == null) {
+            SystemLog.warn(TAG, "ShortcutManager system service is unavailable.")
+            return false
+        }
+        if (Build.VERSION.SDK_INT >= 30) {
+            val prevPush: Job?
+            val job: Job
+            val myBarrier: Long
+            val mySeq: Long
+            synchronized(stateLock) {
+                if (closed) return false
+                myBarrier = pushBarrierGen
+                mySeq = ++mutationSeq
+                prevPush = activePushJob
+                job =
+                    rasterScope.launch(start = CoroutineStart.LAZY) {
+                        prevPush?.join()
+                        rasterizeAndPushSingle(sm, shortcut, myBarrier, mySeq)
+                    }
+                activePushJob = job
+            }
+            job.start()
+            return true
+        }
+        // API 26-29 fallback: merge into the current dynamic list in rank order, evicting
+        // lowest-ranked entries beyond maxDynamicCount, and publish via applyDynamic.
+        val current =
+            synchronized(stateLock) {
+                if (closed) return false
+                inFlightDynamic ?: pendingDynamic ?: lastKnownDynamic
+            }
+        val merged =
+            ArrayList<Shortcut>(current.size + 1).apply {
+                for (existing in current) {
+                    if (existing.id != shortcut.id) add(existing)
+                }
+                add(shortcut)
+            }
+        val normalized = normalizeDynamicShortcuts(merged, maxDynamicCount)
+        return applyDynamic(normalized)
+    }
+
     override fun reportUsed(id: String) {
         require(id.isNotBlank()) { "Shortcut id must not be blank" }
         val sm = shortcutManager ?: return
@@ -179,12 +230,19 @@ internal class AndroidShortcuts(
             )
         val targetSizePx = resolveTargetIconSizePx()
         val resolvedIcon = shortcut.icon?.let { resolveShortcutIcon(it, targetSizePx) }
+        val resolvedPersonIcons =
+            if (Build.VERSION.SDK_INT >= 29 && shortcut.persons.isNotEmpty()) {
+                shortcut.persons.map { p -> p.icon?.let { resolveShortcutIcon(it, targetSizePx) } }
+            } else {
+                emptyList()
+            }
         val info =
             buildShortcutInfo(
                 context = context,
                 shortcut = shortcut,
                 effectiveRank = shortcut.rank,
                 resolvedIcon = resolvedIcon,
+                resolvedPersonIcons = resolvedPersonIcons,
             )
         val accepted =
             try {
@@ -208,7 +266,10 @@ internal class AndroidShortcuts(
         val previousJob: Job?
         val expectedGen: Long
         synchronized(stateLock) {
+            val seq = ++mutationSeq
+            for (id in ids) idRevocationSeq[id] = seq
             pendingDynamic = pendingDynamic?.filterNot { it.id in idSet }
+            lastKnownDynamic = lastKnownDynamic.filterNot { it.id in idSet }
             val currentInFlight = inFlightDynamic
             if (currentInFlight != null) {
                 expectedGen = ++activeGeneration
@@ -237,7 +298,7 @@ internal class AndroidShortcuts(
         }
     }
 
-    override fun remove(ids: List<String>) {
+    override fun remove(ids: List<String>, includeLongLived: Boolean) {
         if (ids.isEmpty()) return
         for (id in ids) {
             require(id.isNotBlank()) { "Shortcut id must not be blank" }
@@ -248,7 +309,10 @@ internal class AndroidShortcuts(
         val previousJob: Job?
         val expectedGen: Long
         synchronized(stateLock) {
+            val seq = ++mutationSeq
+            for (id in ids) idRevocationSeq[id] = seq
             pendingDynamic = pendingDynamic?.filterNot { it.id in idSet }
+            lastKnownDynamic = lastKnownDynamic.filterNot { it.id in idSet }
             val currentInFlight = inFlightDynamic
             if (currentInFlight != null) {
                 expectedGen = ++activeGeneration
@@ -270,6 +334,13 @@ internal class AndroidShortcuts(
                 } catch (t: Throwable) {
                     SystemLog.warn(TAG, "removeDynamicShortcuts failed for $ids.", t)
                 }
+                if (includeLongLived && Build.VERSION.SDK_INT >= 30) {
+                    try {
+                        sm.removeLongLivedShortcuts(ids)
+                    } catch (t: Throwable) {
+                        SystemLog.warn(TAG, "removeLongLivedShortcuts failed for $ids.", t)
+                    }
+                }
             }
         }
         if (filteredInFlight != null && !synchronized(stateLock) { closed }) {
@@ -279,14 +350,20 @@ internal class AndroidShortcuts(
 
     override fun removeAll() {
         val previousJob: Job?
+        val previousPush: Job?
         synchronized(stateLock) {
             activeGeneration++
+            pushBarrierGen++
             previousJob = activePublishJob
+            previousPush = activePushJob
             activePublishJob = null
+            activePushJob = null
             pendingDynamic = null
             inFlightDynamic = null
+            lastKnownDynamic = emptyList()
         }
         previousJob?.cancel()
+        previousPush?.cancel()
         val sm = shortcutManager ?: return
         synchronized(publishLock) {
             try {
@@ -299,19 +376,25 @@ internal class AndroidShortcuts(
 
     override fun close() {
         val previousJob: Job?
+        val previousPush: Job?
         val receiver: BroadcastReceiver?
         synchronized(stateLock) {
             if (closed) return
             closed = true
             activeGeneration++
+            pushBarrierGen++
             pendingDynamic = null
             inFlightDynamic = null
+            lastKnownDynamic = emptyList()
             previousJob = activePublishJob
+            previousPush = activePushJob
             activePublishJob = null
+            activePushJob = null
             receiver = pinReceiver
             pinReceiver = null
         }
         previousJob?.cancel()
+        previousPush?.cancel()
         rasterJob.cancel()
         iconCache.clear()
         if (receiver != null) {
@@ -324,18 +407,21 @@ internal class AndroidShortcuts(
     }
 
     /**
-     * Blocks until any currently scheduled off-thread dynamic-shortcut publish completes.
+     * Blocks until any currently scheduled off-thread dynamic-shortcut publish or push completes.
      * Intended strictly for deterministic unit and Robolectric tests.
      */
     internal fun awaitPendingPublish(timeoutMs: Long = 5_000L) {
         val deadline = System.nanoTime() + timeoutMs * 1_000_000L
         while (true) {
-            val job = synchronized(stateLock) { activePublishJob }
-            if (job == null || job.isCompleted) return
+            val (pubJob, pushJob) = synchronized(stateLock) { activePublishJob to activePushJob }
+            val pending =
+                when {
+                    pubJob != null && !pubJob.isCompleted -> pubJob
+                    pushJob != null && !pushJob.isCompleted -> pushJob
+                    else -> return
+                }
             val remainingMs = ((deadline - System.nanoTime()) / 1_000_000L).coerceAtLeast(1L)
-            runBlocking { withTimeout(remainingMs) { job.join() } }
-            val current = synchronized(stateLock) { activePublishJob }
-            if (current == null || current === job || current.isCompleted) return
+            runBlocking { withTimeout(remainingMs) { pending.join() } }
         }
     }
 
@@ -377,6 +463,7 @@ internal class AndroidShortcuts(
         }
 
         val previousJob: Job?
+        val previousPush: Job?
         val job: Job
         val gen: Long
         synchronized(stateLock) {
@@ -384,9 +471,12 @@ internal class AndroidShortcuts(
                 return false
             }
             gen = ++activeGeneration
+            pushBarrierGen++
             pendingDynamic = null
             inFlightDynamic = normalized
             previousJob = activePublishJob
+            previousPush = activePushJob
+            activePushJob = null
             job =
                 rasterScope.launch(start = CoroutineStart.LAZY) {
                     rasterizeAndPublish(sm, normalized, gen)
@@ -394,9 +484,51 @@ internal class AndroidShortcuts(
             activePublishJob = job
         }
         previousJob?.cancel()
+        previousPush?.cancel()
         job.start()
         return true
     }
+
+    private suspend fun rasterizeAndPushSingle(
+        sm: ShortcutManager,
+        shortcut: Shortcut,
+        myBarrier: Long,
+        mySeq: Long,
+    ) {
+        if (!coroutineContext.isActive || !isPushStillCurrent(shortcut.id, myBarrier, mySeq)) return
+        val targetSizePx = resolveTargetIconSizePx()
+        val resolvedIcon = shortcut.icon?.let { resolveShortcutIcon(it, targetSizePx) }
+        val resolvedPersonIcons =
+            if (Build.VERSION.SDK_INT >= 29 && shortcut.persons.isNotEmpty()) {
+                shortcut.persons.map { p -> p.icon?.let { resolveShortcutIcon(it, targetSizePx) } }
+            } else {
+                emptyList()
+            }
+        if (!coroutineContext.isActive || !isPushStillCurrent(shortcut.id, myBarrier, mySeq)) return
+        val info =
+            buildShortcutInfo(
+                context = context,
+                shortcut = shortcut,
+                effectiveRank = shortcut.rank,
+                resolvedIcon = resolvedIcon,
+                resolvedPersonIcons = resolvedPersonIcons,
+            )
+        synchronized(publishLock) {
+            if (!isPushStillCurrent(shortcut.id, myBarrier, mySeq)) return
+            if (Build.VERSION.SDK_INT >= 30) {
+                try {
+                    sm.pushDynamicShortcut(info)
+                } catch (t: Throwable) {
+                    SystemLog.warn(TAG, "pushDynamicShortcut failed for '${shortcut.id}'.", t)
+                }
+            }
+        }
+    }
+
+    private fun isPushStillCurrent(id: String, myBarrier: Long, mySeq: Long): Boolean =
+        synchronized(stateLock) {
+            !closed && pushBarrierGen == myBarrier && (idRevocationSeq[id] ?: 0L) < mySeq
+        }
 
     private suspend fun rasterizeAndPublish(
         sm: ShortcutManager,
@@ -409,6 +541,14 @@ internal class AndroidShortcuts(
             if (!coroutineContext.isActive || !isGenerationCurrent(gen)) return
             val shortcut = normalized[index]
             val resolvedIcon = shortcut.icon?.let { resolveShortcutIcon(it, targetSizePx) }
+            val resolvedPersonIcons =
+                if (Build.VERSION.SDK_INT >= 29 && shortcut.persons.isNotEmpty()) {
+                    shortcut.persons.map { p ->
+                        p.icon?.let { resolveShortcutIcon(it, targetSizePx) }
+                    }
+                } else {
+                    emptyList()
+                }
             if (!coroutineContext.isActive || !isGenerationCurrent(gen)) return
             infos +=
                 buildShortcutInfo(
@@ -416,6 +556,7 @@ internal class AndroidShortcuts(
                     shortcut = shortcut,
                     effectiveRank = index,
                     resolvedIcon = resolvedIcon,
+                    resolvedPersonIcons = resolvedPersonIcons,
                 )
         }
 
@@ -432,7 +573,9 @@ internal class AndroidShortcuts(
             synchronized(stateLock) {
                 if (!closed && gen == activeGeneration) {
                     inFlightDynamic = null
-                    if (!applied) {
+                    if (applied) {
+                        lastKnownDynamic = normalized
+                    } else {
                         pendingDynamic = normalized
                     }
                 }
@@ -573,6 +716,12 @@ internal class AndroidShortcuts(
             shortcut: Shortcut,
             effectiveRank: Int,
             resolvedIcon: Icon? = shortcut.icon?.let { buildShortcutIcon(context, it) },
+            resolvedPersonIcons: List<Icon?> =
+                if (Build.VERSION.SDK_INT >= 29 && shortcut.persons.isNotEmpty()) {
+                    shortcut.persons.map { p -> p.icon?.let { buildShortcutIcon(context, it) } }
+                } else {
+                    emptyList()
+                },
         ): ShortcutInfo {
             val builder =
                 ShortcutInfo.Builder(context, shortcut.id)
@@ -582,6 +731,30 @@ internal class AndroidShortcuts(
             shortcut.longLabel?.let { builder.setLongLabel(it) }
             shortcut.disabledMessage?.let { builder.setDisabledMessage(it) }
             resolvedIcon?.let { builder.setIcon(it) }
+            if (shortcut.categories.isNotEmpty()) {
+                builder.setCategories(shortcut.categories)
+            }
+            if (Build.VERSION.SDK_INT >= 29) {
+                if (shortcut.longLived) {
+                    builder.setLongLived(true)
+                }
+                if (shortcut.persons.isNotEmpty()) {
+                    val platformPersons =
+                        Array(shortcut.persons.size) { idx ->
+                            val person = shortcut.persons[idx]
+                            val personBuilder =
+                                Person.Builder()
+                                    .setName(person.name)
+                                    .setBot(person.isBot)
+                                    .setImportant(person.isImportant)
+                            person.key?.let { personBuilder.setKey(it) }
+                            resolvedPersonIcons.getOrNull(idx)?.let { personBuilder.setIcon(it) }
+                            personBuilder.build()
+                        }
+                    builder.setPersons(platformPersons)
+                }
+                shortcut.locusId?.let { builder.setLocusId(LocusId(it)) }
+            }
             return builder.build()
         }
 

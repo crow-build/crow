@@ -123,13 +123,51 @@ public sealed interface ShortcutIcon {
 }
 
 /**
- * Declarative descriptor for a dynamic or pinned app shortcut (`SHORTCUTS.md` §2).
+ * Person metadata attached to a conversation shortcut (`SHORTCUTS.md` §2).
  *
- * Pass to [Shortcuts.setDynamic], [Shortcuts.requestPin], or [ShortcutScope.add] when you need
- * full control over rank, labels, disabled text, or icons.
+ * On Android 10+ (API 29+), translated to `android.app.Person` and passed to
+ * `ShortcutInfo.Builder.setPersons` so the system Conversations shade, Direct Share, and launcher
+ * predictions identify the conversation participant. Ignored cleanly on API 26–28.
  *
- * @property id Stable non-blank identifier used for updates, usage reporting, removal, and
- *   disabling.
+ * @property name Non-blank display name of the person or agent.
+ * @property key Optional stable non-blank identifier for deduplicating the person across updates.
+ * @property icon Optional avatar rendered as an adaptive icon (cached alongside shortcut icons).
+ * @property isBot `true` when this participant is an automated bot or AI agent (e.g. a Raven).
+ * @property isImportant `true` when messages from this person are considered high priority.
+ */
+public data class ShortcutPerson(
+    public val name: String,
+    public val key: String? = null,
+    public val icon: ShortcutIcon? = null,
+    public val isBot: Boolean = false,
+    public val isImportant: Boolean = false,
+) {
+    init {
+        require(name.isNotBlank()) { "ShortcutPerson name must not be blank" }
+        require(key == null || key.isNotBlank()) {
+            "ShortcutPerson key must not be blank when provided"
+        }
+    }
+}
+
+/**
+ * Standard Android shortcut categories used for conversation classification and Direct Share
+ * (`SHORTCUTS.md` §2).
+ */
+public object ShortcutCategories {
+    /** Conversation / messaging share-target category matching `<share-target>` declarations. */
+    public const val TEXT_SHARE_TARGET: String = "crow.shortcut.category.TEXT_SHARE_TARGET"
+}
+
+/**
+ * Declarative descriptor for a dynamic, pinned, or conversation app shortcut (`SHORTCUTS.md` §2).
+ *
+ * Pass to [Shortcuts.setDynamic], [Shortcuts.pushDynamic], [Shortcuts.requestPin], or
+ * [ShortcutScope.add] when you need full control over rank, labels, disabled text, icons, or
+ * conversation metadata.
+ *
+ * @property id Stable non-blank identifier used for updates, usage reporting, removal, disabling,
+ *   and [Notification.shortcutId] linking.
  * @property shortLabel Concise launcher label (recommended <= 10 characters to avoid truncation).
  * @property target Destination opened when the user taps the shortcut.
  * @property longLabel Optional expanded label shown when the launcher has room (recommended <= 25
@@ -139,6 +177,13 @@ public sealed interface ShortcutIcon {
  * @property icon Optional shortcut icon; when `null`, launchers fall back to the app icon.
  * @property rank Non-negative display priority (lower values sort first; ties preserve input
  *   order).
+ * @property longLived When `true`, marks the shortcut long-lived on Android 10+ (API 29+) so
+ *   Android retains it in cached conversation storage for the Conversations shade even after
+ *   eviction from the active dynamic list.
+ * @property persons Optional conversation participants attached on Android 10+ (API 29+).
+ * @property categories Optional launcher / share-target category names (see [ShortcutCategories]).
+ * @property locusId Optional Android 10+ `LocusId` string linking the shortcut to a conversation
+ *   context for system prediction surfaces.
  */
 public data class Shortcut(
     public val id: String,
@@ -148,6 +193,10 @@ public data class Shortcut(
     public val disabledMessage: String? = null,
     public val icon: ShortcutIcon? = null,
     public val rank: Int = 0,
+    public val longLived: Boolean = false,
+    public val persons: List<ShortcutPerson> = emptyList(),
+    public val categories: Set<String> = emptySet(),
+    public val locusId: String? = null,
 ) {
     init {
         require(id.isNotBlank()) { "Shortcut id must not be blank" }
@@ -159,6 +208,12 @@ public data class Shortcut(
             "Shortcut disabledMessage must not be blank when provided"
         }
         require(rank >= 0) { "Shortcut rank must be non-negative: $rank" }
+        require(categories.all { it.isNotBlank() }) {
+            "Shortcut categories must not contain blank entries"
+        }
+        require(locusId == null || locusId.isNotBlank()) {
+            "Shortcut locusId must not be blank when provided"
+        }
     }
 }
 
@@ -224,6 +279,21 @@ public interface Shortcuts {
     public fun setDynamic(shortcuts: List<Shortcut>): Boolean
 
     /**
+     * Pushes a single dynamic or long-lived conversation [shortcut] (`SHORTCUTS.md` §2, §5).
+     *
+     * On Android 11+ (API 30+), delegates off-thread to `ShortcutManager.pushDynamicShortcut`,
+     * which automatically evicts the lowest-ranked dynamic shortcut when at capacity, does not
+     * count against background rate limits, and retains `longLived = true` shortcuts in Android's
+     * cached store for the Conversations shade. On Android 8–10 (API 26–29), merges [shortcut]
+     * into the current dynamic list in rank order (truncated to [maxDynamicCount]) and publishes
+     * through the same off-thread pipeline as [setDynamic].
+     *
+     * Returns `true` when accepted for publishing, or `false` if deferred on API 26–29 due to
+     * background rate limiting or when the controller is closed / unavailable.
+     */
+    public fun pushDynamic(shortcut: Shortcut): Boolean
+
+    /**
      * Reports that the user opened or interacted with [id] so launchers and prediction surfaces
      * rank it higher. Call when navigating to an entity inside the app that also has a shortcut
      * (shortcut taps themselves report usage automatically through `CrowActivity`).
@@ -251,8 +321,12 @@ public interface Shortcuts {
     /**
      * Removes dynamic shortcuts matching [ids] without affecting already-pinned home-screen icons
      * (use [disable] to explain why a deleted item is no longer available on Home).
+     *
+     * When [includeLongLived] is `true`, also evicts cached long-lived conversation shortcuts via
+     * `ShortcutManager.removeLongLivedShortcuts` on Android 11+ (API 30+) — call when deleting a
+     * conversation or agent so stale entries disappear from the Conversations shade.
      */
-    public fun remove(ids: List<String>)
+    public fun remove(ids: List<String>, includeLongLived: Boolean = false)
 
     /**
      * Removes all dynamic shortcuts (for example, on sign-out so account-scoped quick actions are
@@ -323,6 +397,50 @@ public class ShortcutScope {
                 disabledMessage = disabledMessage,
                 icon = icon,
                 rank = entries.size,
+            )
+    }
+
+    /**
+     * Declares a long-lived conversation shortcut for [name] opening [target] (`SHORTCUTS.md` §2).
+     *
+     * Sets `longLived = true`, attaches a [ShortcutPerson] with `key = id`, assigns [categories]
+     * (defaulting to [ShortcutCategories.TEXT_SHARE_TARGET]), and sets `locusId` (defaulting to
+     * [id]) so Android 11+ groups matching [Notification.shortcutId] notifications in the
+     * Conversations shade.
+     */
+    public fun conversation(
+        id: String,
+        name: String,
+        target: ShortcutTarget,
+        icon: ShortcutIcon? = null,
+        isBot: Boolean = false,
+        isImportant: Boolean = false,
+        categories: Set<String> = setOf(ShortcutCategories.TEXT_SHARE_TARGET),
+        locusId: String? = id,
+        disabledMessage: String? = null,
+    ) {
+        entries +=
+            Shortcut(
+                id = id,
+                shortLabel = name,
+                target = target,
+                longLabel = name,
+                disabledMessage = disabledMessage,
+                icon = icon,
+                rank = entries.size,
+                longLived = true,
+                persons =
+                    listOf(
+                        ShortcutPerson(
+                            name = name,
+                            key = id,
+                            icon = icon,
+                            isBot = isBot,
+                            isImportant = isImportant,
+                        )
+                    ),
+                categories = categories,
+                locusId = locusId,
             )
     }
 
