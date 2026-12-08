@@ -1915,9 +1915,12 @@ public class RavenReplies(
                             ?.let(NotificationTools::capAppLabel)
                             ?.takeIf { it.isNotEmpty() }
                     val title = if (target != null) "Reply to $target?" else "Reply to notification?"
+                    // The whole reply, never clipped: the person confirms with biometrics in their
+                    // own name, so a harmless opening must not hide the rest of a long message.
+                    // The tool's schema caps replies at NotificationTools.MAX_REPLY_LENGTH.
                     val replyText = args.text("text")
                     val summary =
-                        if (replyText.isNotBlank()) clip(replyText, SUMMARY_LIMIT)
+                        if (replyText.isNotBlank()) clip(replyText, NotificationTools.MAX_REPLY_LENGTH)
                         else "Sends an inline reply to this notification."
                     title to summary
                 }

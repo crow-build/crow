@@ -87,6 +87,7 @@ internal fun NotificationAccessScreen(
     val clearing = signal(false)
     val clearFeedback = signal<String?>(null)
     val mounted = signal(true)
+    val allowFeedback = signal<String?>(null)
 
     val loadJob =
         uiScope.launch {
@@ -336,7 +337,18 @@ internal fun NotificationAccessScreen(
                                     checked = isAllowed,
                                     onCheckedChange = { checked ->
                                         writeScope.launch {
-                                            access.setAllowed(app.packageName, checked)
+                                            // A failed write (disk full) leaves the switch on its
+                                            // stored value; it must not crash the process scope.
+                                            try {
+                                                access.setAllowed(app.packageName, checked)
+                                            } catch (ce: CancellationException) {
+                                                throw ce
+                                            } catch (_: Exception) {
+                                                if (mounted.peek()) {
+                                                    allowFeedback.value =
+                                                        "Couldn't save the change for ${app.label}."
+                                                }
+                                            }
                                         }
                                     },
                                     modifier =
@@ -345,6 +357,14 @@ internal fun NotificationAccessScreen(
                             }
                         }
                     }
+                }
+                if (allowFeedback.value != null) {
+                    Text(
+                        text = allowFeedback.value.orEmpty(),
+                        style = Lens.typography.footnote,
+                        color = Lens.colors.destructive,
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+                    )
                 }
             }
         }

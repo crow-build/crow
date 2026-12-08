@@ -260,15 +260,10 @@ public class AndroidNotificationStore(
             mutex.withLock {
                 ensureLoadedLocked()
                 if (allowed) {
-                    if (allowedSet.add(clean)) {
-                        persistAllowListLocked()
-                    }
+                    commitAllowListLocked(allowedSet + clean)
                     true
                 } else {
-                    val removed = allowedSet.remove(clean)
-                    if (removed) {
-                        persistAllowListLocked()
-                    }
+                    commitAllowListLocked(allowedSet - clean)
                     val hadEntries = records.removeAll { it.packageName == clean }
                     if (hadEntries) {
                         rebuildActiveKeyIndexLocked()
@@ -294,11 +289,7 @@ public class AndroidNotificationStore(
         return withContext(io) {
             mutex.withLock {
                 ensureLoadedLocked()
-                if (allowedSet != sanitized) {
-                    allowedSet.clear()
-                    allowedSet.addAll(sanitized)
-                    persistAllowListLocked()
-                }
+                commitAllowListLocked(sanitized)
                 val removedEntries = records.removeAll { it.packageName !in allowedSet }
                 if (removedEntries) {
                     rebuildActiveKeyIndexLocked()
@@ -692,17 +683,23 @@ public class AndroidNotificationStore(
         cachedAllowed = allowedSet.toSet()
     }
 
-    private fun persistAllowListLocked() {
-        val snapshot = allowedSet.toSet()
-        cachedAllowed = snapshot
+    /**
+     * Makes [next] the allow-list. The file is written first and memory changes only after the
+     * write succeeds, so a failed write (disk full) leaves memory, disk, and the published signal
+     * all on the old list instead of capturing from an app the screen shows as off.
+     */
+    private fun commitAllowListLocked(next: Set<String>) {
+        if (next == allowedSet) return
         val root =
             JsonValue.Obj(
                 linkedMapOf(
                     "version" to JsonValue.Number(FORMAT_VERSION.toString()),
-                    "packages" to JsonValue.Arr(snapshot.sorted().map { JsonValue.Str(it) }),
+                    "packages" to JsonValue.Arr(next.sorted().map { JsonValue.Str(it) }),
                 )
             )
         writeAtomically(allowListFile, root.toJsonString())
+        allowedSet.clear()
+        allowedSet.addAll(next)
         publishSignalsLocked()
     }
 

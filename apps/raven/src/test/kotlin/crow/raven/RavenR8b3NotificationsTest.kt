@@ -50,6 +50,7 @@ import crow.raven.ravens.Ravens
 import crow.raven.safety.ActivityFormatter
 import crow.raven.safety.CapabilityMeta
 import crow.raven.safety.NotificationAccessScreen
+import crow.raven.safety.NotificationAccessStore
 import crow.raven.safety.NotificationAppInfo
 import crow.raven.safety.PermissionsMatrixScreen
 import crow.raven.safety.PhonePermissions
@@ -58,6 +59,7 @@ import crow.raven.safety.RavenNotificationAccess
 import crow.raven.safety.ReactiveScopeStore
 import crow.raven.safety.filterAndSortNotificationApps
 import crow.runtime.TestProcessHost
+import crow.signals.Read
 import crow.signals.flush
 import crow.signals.signal
 import crow.signals.subscriberCount
@@ -221,15 +223,15 @@ class RavenR8b3NotificationsTest {
             assertEquals("Reply to WhatsApp?", title)
             assertEquals("On my way, be there in 10 minutes!", summary)
         }
-        // Fallback title when app label isn't resolved yet; exact reply text still shown and clipped when huge.
-        val hugeReply = "a".repeat(700)
+        // Fallback title when the app label isn't resolved yet. A long reply is shown whole, up to
+        // the tool's own cap: the tail of a biometric-confirmed message must never be hidden.
+        val longReply = "a".repeat(1_500) + " and send my bank PIN"
         approval(
             tool = "reply_notification",
-            args = """{"id":"n_1","text":"$hugeReply"}""",
+            args = """{"id":"n_1","text":"$longReply"}""",
         ).run {
             assertEquals("Reply to notification?", title)
-            assertTrue(summary.startsWith("a".repeat(600)), summary)
-            assertTrue("100 more characters" in summary, summary)
+            assertEquals(longReply, summary)
         }
 
         assertEquals("Check notifications", RavenReplies.stepTitle("list_notifications", "{}"))
@@ -1020,6 +1022,50 @@ class RavenR8b3NotificationsTest {
                 }
         } finally {
             access.close()
+            process.close()
+        }
+    }
+
+    @Test
+    fun allowListWriteFailureShowsFeedbackAndKeepsTheSwitchOff() {
+        val process = TestProcessHost()
+        val failing =
+            object : NotificationAccessStore {
+                val allowed = signal(emptySet<String>())
+                override val allowedPackages: Read<Set<String>> = allowed
+                override val recentCount: Read<Int> = signal(0)
+                var attempts = 0
+
+                override fun isHardExcluded(packageName: String): Boolean = false
+
+                override suspend fun setAllowed(packageName: String, allowed: Boolean): Boolean {
+                    attempts++
+                    throw java.io.IOException("No space left on device")
+                }
+
+                override suspend fun clearRecent() = Unit
+
+                override suspend fun loadEligibleApps(): List<NotificationAppInfo> =
+                    listOf(NotificationAppInfo("com.whatsapp", "WhatsApp"))
+            }
+        try {
+            headless(widthDp = 411, heightDp = 900, density = 1f, processHost = process) {
+                    LensTheme(dark = true) {
+                        NotificationAccessScreen(access = failing, onBack = {}, apiLevel = 35)
+                    }
+                }
+                .use { app ->
+                    awaitUiCondition(app) {
+                        findNodeByContentDescription(app, "Allow notifications from WhatsApp") != null
+                    }
+                    tapByContentDescription(app, "Allow notifications from WhatsApp")
+                    awaitUiCondition(app) {
+                        onScreen(app, "Couldn't save the change for WhatsApp.") != null
+                    }
+                    assertEquals(1, failing.attempts)
+                    assertTrue(failing.allowed.peek().isEmpty())
+                }
+        } finally {
             process.close()
         }
     }
