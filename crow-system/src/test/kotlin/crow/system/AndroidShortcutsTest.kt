@@ -21,6 +21,7 @@ import java.io.File
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import org.junit.After
 import org.junit.Test
@@ -30,6 +31,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
 import org.robolectric.shadows.ShadowLooper
 import org.robolectric.shadows.ShadowShortcutManager
 import org.robolectric.util.ReflectionHelpers
@@ -315,5 +317,85 @@ class AndroidShortcutsTest {
         } finally {
             tmpFile.delete()
         }
+    }
+
+    @Test
+    @Config(application = TestShortcutsApp::class)
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun adaptiveImageAndFileDownsampleCenterCropAndHandleCorruptInputs() {
+        val app = RuntimeEnvironment.getApplication() as TestShortcutsApp
+
+        assertEquals(1, AndroidShortcuts.computeInSampleSize(100, 100))
+        assertEquals(1, AndroidShortcuts.computeInSampleSize(431, 1000))
+        assertEquals(2, AndroidShortcuts.computeInSampleSize(1024, 512))
+        assertEquals(8, AndroidShortcuts.computeInSampleSize(2048, 2048))
+        assertEquals(1, AndroidShortcuts.computeInSampleSize(0, 0))
+
+        // 1024x512 image: red outer strips (x < 256 or x >= 768), green 512x512 center square.
+        val wide = Bitmap.createBitmap(1024, 512, Bitmap.Config.ARGB_8888)
+        wide.eraseColor(Color.RED)
+        val canvas = android.graphics.Canvas(wide)
+        val greenPaint = android.graphics.Paint().apply { color = Color.GREEN }
+        canvas.drawRect(256f, 0f, 768f, 512f, greenPaint)
+        val out = ByteArrayOutputStream()
+        wide.compress(Bitmap.CompressFormat.PNG, 100, out)
+        wide.recycle()
+        val widePng = out.toByteArray()
+
+        val croppedBytes = AndroidShortcuts.decodeAdaptiveBitmapFromBytes(widePng)
+        assertNotNull(croppedBytes)
+        assertEquals(AndroidShortcuts.ADAPTIVE_ICON_SIZE_PX, croppedBytes.width)
+        assertEquals(AndroidShortcuts.ADAPTIVE_ICON_SIZE_PX, croppedBytes.height)
+        assertEquals(Color.GREEN, croppedBytes.getPixel(0, 0))
+        assertEquals(Color.GREEN, croppedBytes.getPixel(108, 108))
+        assertEquals(Color.GREEN, croppedBytes.getPixel(215, 215))
+        croppedBytes.recycle()
+
+        val tmpFile = File.createTempFile("crow-shortcut-wide", ".png", app.cacheDir)
+        try {
+            tmpFile.writeBytes(widePng)
+            val croppedFile = AndroidShortcuts.decodeAdaptiveBitmapFromFile(tmpFile.path)
+            assertNotNull(croppedFile)
+            assertEquals(AndroidShortcuts.ADAPTIVE_ICON_SIZE_PX, croppedFile.width)
+            assertEquals(AndroidShortcuts.ADAPTIVE_ICON_SIZE_PX, croppedFile.height)
+            assertEquals(Color.GREEN, croppedFile.getPixel(0, 0))
+            assertEquals(Color.GREEN, croppedFile.getPixel(108, 108))
+            croppedFile.recycle()
+        } finally {
+            tmpFile.delete()
+        }
+
+        // Corrupt bytes & missing file log warnings and return null cleanly.
+        val warnings = ArrayList<String>()
+        SystemLog.sink = { _, _, msg, _ -> warnings += msg }
+        assertNull(
+            AndroidShortcuts.buildShortcutIcon(
+                app,
+                ShortcutIcon.AdaptiveImage(byteArrayOf(1, 2, 3, 4)),
+            )
+        )
+        assertNull(
+            AndroidShortcuts.buildShortcutIcon(
+                app,
+                ShortcutIcon.AdaptiveFile(File(app.cacheDir, "does-not-exist.png").path),
+            )
+        )
+        assertTrue(warnings.size >= 2, "Expected warnings for corrupt bytes and missing file")
+    }
+
+    @Test
+    @Config(application = TestShortcutsApp::class)
+    fun closeStopsFurtherPinRequests() {
+        val app = RuntimeEnvironment.getApplication() as TestShortcutsApp
+        shadowOf(app.getSystemService(ShortcutManager::class.java))
+            .setIsRequestPinShortcutSupported(true)
+        val androidShortcuts = AndroidShortcuts(app.processHost, app)
+        androidShortcuts.close()
+        assertEquals(
+            ShortcutPinResult.Unsupported,
+            androidShortcuts.requestPin(
+                Shortcut("after_close", "Closed", ShortcutTarget.Uri("crow://closed"))
+            ),
+        )
     }
 }

@@ -20,18 +20,24 @@ import crow.ui.node.androidContext
  *
  * Both variants deliver their resolved URI through `CrowActivity`'s existing deep-link pipeline
  * (`AppHost.onDeepLink` / `RouterHost`), preserving `crow-router`'s `routeConfig { deepLink = true
- * }` security boundary.
+ * }` security boundary. Choose [Route] when your app uses `crow-router` and [Uri] when routing
+ * manually through `AppHost.onDeepLink`.
  */
 public sealed interface ShortcutTarget {
     /**
-     * Typed `crow-router` destination encoded via [Route.url] using the `crow-shortcut://` scheme
-     * (`SHORTCUTS.md` §4.1).
+     * Typed `crow-router` destination encoded via [crow.router.Route.url] using the
+     * `crow-shortcut://` scheme (`SHORTCUTS.md` §4.1). Use when targeting a `crow-router` page
+     * that opts in with `routeConfig { deepLink = true }`.
+     *
+     * @property route Typed destination whose URL is encoded into the shortcut launch intent.
      */
     public data class Route(public val route: crow.router.Route) : ShortcutTarget
 
     /**
      * Explicit deep-link URI (for example, `"raven://agent/primary"` or `"crow://showcase/glass"`),
-     * used by apps handling links via `AppHost.onDeepLink`.
+     * used when an app handles incoming links directly via `AppHost.onDeepLink`.
+     *
+     * @property uri Non-blank target URI delivered verbatim when the shortcut is tapped.
      */
     public data class Uri(public val uri: String) : ShortcutTarget {
         init {
@@ -43,18 +49,30 @@ public sealed interface ShortcutTarget {
 /**
  * Icon rendered for a dynamic or pinned shortcut (`SHORTCUTS.md` §2, §2.3).
  *
- * Pure data variants work identically in JVM fakes (`FakeShortcuts`), while the Android
- * implementation maps them to platform `android.graphics.drawable.Icon` instances.
+ * Pure data variants keep shortcut descriptors testable in JVM fakes ([FakeShortcuts]) with value
+ * equality for reactive diffing, while the Android implementation rasterizes them into platform
+ * `android.graphics.drawable.Icon` instances sized for Android's 108 dp adaptive icon canvas.
  */
 public sealed interface ShortcutIcon {
-    /** App drawable or mipmap resource id (`R.drawable.*` / `R.mipmap.*`). */
+    /**
+     * App drawable or mipmap resource id (`R.drawable.*` / `R.mipmap.*`). Use when shipping a
+     * static vector or adaptive drawable bundled in app resources.
+     *
+     * @property resId Non-zero Android drawable or mipmap resource identifier.
+     */
     public data class Resource(public val resId: Int) : ShortcutIcon {
         init {
             require(resId != 0) { "ShortcutIcon.Resource resId must not be 0" }
         }
     }
 
-    /** Encoded PNG/JPEG/WebP image bytes scaled center-crop across the 108 dp adaptive canvas. */
+    /**
+     * Encoded PNG/JPEG/WebP image bytes scaled center-crop across the 108 dp adaptive canvas. Use
+     * for in-memory thumbnails, generated icon PNGs, or cached avatars without touching disk;
+     * implements byte-content equality so reactive [AppShortcuts] syncs avoid redundant pushes.
+     *
+     * @property bytes Non-empty encoded image payload.
+     */
     public data class AdaptiveImage(public val bytes: ByteArray) : ShortcutIcon {
         init {
             require(bytes.isNotEmpty()) { "ShortcutIcon.AdaptiveImage bytes must not be empty" }
@@ -66,7 +84,12 @@ public sealed interface ShortcutIcon {
         override fun hashCode(): Int = bytes.contentHashCode()
     }
 
-    /** Local file path decoded and center-cropped across the 108 dp adaptive canvas. */
+    /**
+     * Local file path decoded with downsampling and center-cropped across the 108 dp adaptive
+     * canvas. Use for on-disk user photos or downloaded avatar files.
+     *
+     * @property path Non-blank filesystem path to an encoded image file.
+     */
     public data class AdaptiveFile(public val path: String) : ShortcutIcon {
         init {
             require(path.isNotBlank()) { "ShortcutIcon.AdaptiveFile path must not be blank" }
@@ -74,8 +97,13 @@ public sealed interface ShortcutIcon {
     }
 
     /**
-     * Monogram badge (1–2 characters centered in the 72 dp adaptive safe zone on
-     * [backgroundColor]); ideal for avatars and quick actions.
+     * Monogram badge (1–2 uppercase characters centered inside the 72 dp adaptive safe zone on
+     * [backgroundColor]). Use as a lightweight avatar or studio badge when no photo or drawable
+     * resource is available.
+     *
+     * @property text Non-blank source text from which up to 2 uppercase characters are rendered.
+     * @property backgroundColor ARGB fill color painted across the full 108 dp adaptive bleed.
+     * @property textColor ARGB foreground color for the centered monogram glyphs (default white).
      */
     public data class Monogram(
         public val text: String,
@@ -91,15 +119,20 @@ public sealed interface ShortcutIcon {
 /**
  * Declarative descriptor for a dynamic or pinned app shortcut (`SHORTCUTS.md` §2).
  *
- * @param id Stable non-blank identifier used for updates, usage reporting, removal, and disabling.
- * @param shortLabel Concise launcher label (recommended <= 10 characters to avoid truncation).
- * @param target Destination opened when the user taps the shortcut.
- * @param longLabel Optional expanded label shown when the launcher has room (recommended <= 25
+ * Pass to [Shortcuts.setDynamic], [Shortcuts.requestPin], or [ShortcutScope.add] when you need
+ * full control over rank, labels, disabled text, or icons.
+ *
+ * @property id Stable non-blank identifier used for updates, usage reporting, removal, and
+ *   disabling.
+ * @property shortLabel Concise launcher label (recommended <= 10 characters to avoid truncation).
+ * @property target Destination opened when the user taps the shortcut.
+ * @property longLabel Optional expanded label shown when the launcher has room (recommended <= 25
  *   characters).
- * @param disabledMessage Optional message shown by launchers if the user taps a disabled pinned
+ * @property disabledMessage Optional message shown by launchers if the user taps a disabled pinned
  *   shortcut on Home.
- * @param icon Optional shortcut icon; when `null`, launchers fall back to the app icon.
- * @param rank Non-negative display priority (lower values sort first; ties preserve input order).
+ * @property icon Optional shortcut icon; when `null`, launchers fall back to the app icon.
+ * @property rank Non-negative display priority (lower values sort first; ties preserve input
+ *   order).
  */
 public data class Shortcut(
     public val id: String,
@@ -144,18 +177,30 @@ public enum class ShortcutPinResult {
  * [sync] / [AppShortcuts].
  */
 public interface Shortcuts {
-    /** Effective dynamic shortcut budget (`getMaxShortcutCountPerActivity() - staticCount`, >= 0). */
+    /**
+     * Effective dynamic shortcut budget (`getMaxShortcutCountPerActivity() - staticCount`, >= 0).
+     *
+     * Static shortcuts declared in `crow.jsonc` share the same per-activity platform limit, so read
+     * this before trimming dynamic entries manually or let [setDynamic] / [sync] truncate for you.
+     */
     public val maxDynamicCount: Int
 
-    /** Whether the current default launcher supports pinned shortcuts (API 26+). */
+    /**
+     * Whether the current default launcher supports pinned home-screen shortcuts (API 26+). Check
+     * before showing a "Pin to Home" affordance in UI.
+     */
     public val isPinSupported: Boolean
 
-    /** Reactive set of currently pinned shortcut ids; refreshes on foreground and pin callback. */
+    /**
+     * Reactive set of currently pinned shortcut ids; refreshes on foreground return and when the
+     * launcher confirms a pin request. Read inside UI or effects to toggle "Pinned" state.
+     */
     public val pinnedIds: Read<Set<String>>
 
     /**
      * Replaces the dynamic shortcut list, ordering by [Shortcut.rank] (preserving declaration order
-     * on ties) and truncating to [maxDynamicCount].
+     * on ties) and truncating to [maxDynamicCount]. Prefer [sync] or [AppShortcuts] when shortcuts
+     * derive from reactive signals, and use [setDynamic] for one-shot imperative publishes.
      *
      * Throws [IllegalArgumentException] if [shortcuts] contains duplicate [Shortcut.id] values.
      * Returns `true` when applied immediately, or `false` when deferred due to platform background
@@ -163,19 +208,37 @@ public interface Shortcuts {
      */
     public fun setDynamic(shortcuts: List<Shortcut>): Boolean
 
-    /** Reports that the user opened or interacted with [id] so launchers rank it higher. */
+    /**
+     * Reports that the user opened or interacted with [id] so launchers and prediction surfaces
+     * rank it higher. Call when navigating to an entity inside the app that also has a shortcut
+     * (shortcut taps themselves report usage automatically through `CrowActivity`).
+     */
     public fun reportUsed(id: String)
 
-    /** Asks the default launcher to pin [shortcut] to the home screen. */
+    /**
+     * Asks the default launcher to pin [shortcut] to the home screen. Call from a foreground user
+     * action (such as tapping a "Pin to Home" button); returns [ShortcutPinResult.AlreadyPinned] if
+     * [shortcut]'s id is already pinned or [ShortcutPinResult.Unsupported] if the launcher declines.
+     */
     public fun requestPin(shortcut: Shortcut): ShortcutPinResult
 
-    /** Disables pinned or dynamic shortcuts with [ids] and shows [message] if tapped on Home. */
+    /**
+     * Disables pinned or dynamic shortcuts with [ids] and shows [message] if tapped on Home. Call
+     * when the underlying item is deleted or revoked so existing home-screen icons fail gracefully
+     * instead of opening a broken route.
+     */
     public fun disable(ids: List<String>, message: String)
 
-    /** Removes dynamic shortcuts matching [ids]. */
+    /**
+     * Removes dynamic shortcuts matching [ids] without affecting already-pinned home-screen icons
+     * (use [disable] to explain why a deleted item is no longer available on Home).
+     */
     public fun remove(ids: List<String>)
 
-    /** Removes all dynamic shortcuts. */
+    /**
+     * Removes all dynamic shortcuts (for example, on sign-out so account-scoped quick actions are
+     * cleared immediately from the launcher menu).
+     */
     public fun removeAll()
 
     /**
@@ -196,7 +259,10 @@ public interface Shortcuts {
 public class ShortcutScope {
     private val entries = ArrayList<Shortcut>()
 
-    /** Declares a dynamic shortcut opening a typed `crow-router` [route]. */
+    /**
+     * Declares a dynamic shortcut opening a typed `crow-router` [route], assigning its rank from
+     * declaration order inside this scope. Use when your app routes with `crow-router`.
+     */
     public fun shortcut(
         id: String,
         shortLabel: String,
@@ -217,7 +283,10 @@ public class ShortcutScope {
             )
     }
 
-    /** Declares a dynamic shortcut opening an explicit deep-link [uri]. */
+    /**
+     * Declares a dynamic shortcut opening an explicit deep-link [uri], assigning its rank from
+     * declaration order inside this scope. Use when your app handles links via `AppHost.onDeepLink`.
+     */
     public fun shortcut(
         id: String,
         shortLabel: String,
@@ -238,7 +307,10 @@ public class ShortcutScope {
             )
     }
 
-    /** Adds a pre-built [Shortcut] descriptor, preserving its explicit [Shortcut.rank]. */
+    /**
+     * Adds a pre-built [Shortcut] descriptor, preserving its explicit [Shortcut.rank]. Use when
+     * ranking shortcuts numerically instead of by declaration order.
+     */
     public fun add(shortcut: Shortcut) {
         entries += shortcut
     }
@@ -328,7 +400,7 @@ internal fun syncShortcuts(
         )
     }
     if (owner.isDisposed) return NoOpDisposable
-    var lastPushed: List<Shortcut>? = null
+    var lastSubmitted: List<Shortcut>? = null
     return runWithOwner(owner) {
         effect(
             track = {
@@ -337,10 +409,9 @@ internal fun syncShortcuts(
                 normalizeDynamicShortcuts(scope.buildList(), shortcuts.maxDynamicCount)
             },
             run = { next, _ ->
-                if (next != lastPushed) {
-                    if (shortcuts.setDynamic(next)) {
-                        lastPushed = next
-                    }
+                if (next != lastSubmitted) {
+                    shortcuts.setDynamic(next)
+                    lastSubmitted = next
                 }
             },
         )

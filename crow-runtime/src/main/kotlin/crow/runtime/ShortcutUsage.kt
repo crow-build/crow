@@ -6,12 +6,19 @@ import crow.signals.onCleanup
 /**
  * Intent extra key carrying the tapped shortcut's identifier, matching
  * `CrowShortcutsResources.EXTRA_SHORTCUT_ID` in `crow-codegen` (`SHORTCUTS.md` §3.3, §4.2).
+ *
+ * Attached to static, dynamic, and pinned shortcut intents so `CrowActivity` can report shortcut
+ * usage on launch and distinguish live shortcut launches from Recents replays.
  */
 public const val EXTRA_SHORTCUT_ID: String = "crow.system.SHORTCUT_ID"
 
 /**
  * Custom URI scheme used to encode relative route paths in shortcut intents, matching
  * `CrowShortcutsResources.SHORTCUT_SCHEME` in `crow-codegen` (`SHORTCUTS.md` §4.1).
+ *
+ * Used whenever a shortcut targets a relative `crow-router` path (such as `"/chats/42"`) so
+ * `RouteTable.match` decodes it without colliding with `http(s)` links or app-specific deep-link
+ * schemes.
  */
 public const val SHORTCUT_URI_SCHEME: String = "crow-shortcut"
 

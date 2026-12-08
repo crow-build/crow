@@ -78,15 +78,18 @@ public class FakeShortcuts(
     override val pinnedIds: Read<Set<String>>
         get() = pinnedIdsSignal
 
-    /** Currently configured static shortcuts. */
+    /**
+     * Currently configured static shortcuts seeded to model `crow.jsonc` `android.shortcuts` in
+     * JVM tests.
+     */
     public val staticShortcuts: List<Shortcut>
         get() = synchronized(lock) { staticList.toList() }
 
-    /** Currently active dynamic shortcuts in rank/declaration order. */
+    /** Currently active dynamic shortcuts in normalized rank/declaration order. */
     public val dynamicShortcuts: List<Shortcut>
         get() = synchronized(lock) { dynamicList.toList() }
 
-    /** Currently pinned shortcuts keyed by [Shortcut.id]. */
+    /** Currently pinned shortcuts keyed by [Shortcut.id] after [confirmPin]. */
     public val pinnedShortcuts: Map<String, Shortcut>
         get() = synchronized(lock) { LinkedHashMap(pinnedMap) }
 
@@ -94,11 +97,11 @@ public class FakeShortcuts(
     public val pendingPins: Map<String, Shortcut>
         get() = synchronized(lock) { LinkedHashMap(pendingPinMap) }
 
-    /** Disabled shortcut ids mapped to their disabled message. */
+    /** Disabled shortcut ids mapped to their disabled message from [disable]. */
     public val disabledShortcuts: Map<String, String>
         get() = synchronized(lock) { LinkedHashMap(disabledMap) }
 
-    /** Chronological list of shortcut ids reported via [reportUsed] or [tap]. */
+    /** Chronological list of shortcut ids reported via [reportUsed], [tap], or `ProcessHost.reportShortcutUsed`. */
     public val usedIds: List<String>
         get() = synchronized(lock) { usedList.toList() }
 
@@ -106,11 +109,11 @@ public class FakeShortcuts(
     public val openedDeepLinks: List<String>
         get() = synchronized(lock) { openedDeepLinkList.toList() }
 
-    /** Total number of times [setDynamic] was invoked (useful for asserting zero redundant syncs). */
+    /** Total number of times [setDynamic] was invoked; assert on this to prove zero redundant syncs. */
     public val setDynamicCallCount: Int
         get() = synchronized(lock) { dynamicSetCount }
 
-    /** Whether simulated background rate limiting is currently active. */
+    /** Whether simulated background rate limiting is currently active via [setRateLimited]. */
     public val rateLimited: Boolean
         get() = synchronized(lock) { rateLimitedFlag }
 
@@ -177,7 +180,10 @@ public class FakeShortcuts(
         }
     }
 
-    /** Updates whether the simulated launcher supports pinned shortcuts. */
+    /**
+     * Updates whether the simulated launcher supports pinned shortcuts. Call in tests to verify
+     * graceful fallback UI when [requestPin] returns [ShortcutPinResult.Unsupported].
+     */
     public fun setPinSupported(supported: Boolean) {
         synchronized(lock) { pinSupportedFlag = supported }
     }
@@ -193,13 +199,19 @@ public class FakeShortcuts(
         synchronized(lock) { rateLimitedFlag = limited }
     }
 
-    /** Updates the simulated platform `getMaxShortcutCountPerActivity()` cap. */
+    /**
+     * Updates the simulated platform `getMaxShortcutCountPerActivity()` cap. Use in tests to
+     * exercise tight launcher budgets and truncation boundaries.
+     */
     public fun setMaxShortcutCount(max: Int) {
         require(max >= 0) { "maxShortcutCountPerActivity must be non-negative: $max" }
         synchronized(lock) { maxPerActivity = max }
     }
 
-    /** Replaces the seeded static shortcuts (validating unique ids). */
+    /**
+     * Replaces the seeded static shortcuts (validating unique ids) to test how static shortcuts
+     * reduce [maxDynamicCount] and remain tappable via [tap].
+     */
     public fun setStaticShortcuts(shortcuts: List<Shortcut>) {
         val seen = HashSet<String>(shortcuts.size)
         for (s in shortcuts) {
@@ -303,8 +315,9 @@ public class FakeShortcuts(
         }
     }
 
+    /** Defaults for [FakeShortcuts] configuration in JVM tests. */
     public companion object {
-        /** Default simulated platform `getMaxShortcutCountPerActivity()` budget. */
+        /** Default simulated platform `getMaxShortcutCountPerActivity()` budget (matches AOSP default). */
         public const val DEFAULT_MAX_SHORTCUT_COUNT: Int = 5
     }
 }

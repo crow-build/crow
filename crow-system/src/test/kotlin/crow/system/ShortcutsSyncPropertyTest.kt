@@ -251,4 +251,87 @@ class ShortcutsSyncPropertyTest {
             }
         }
     }
+
+    @Test
+    fun propertySyncWithRateLimitingAlwaysConvergesOnForegroundReturn() {
+        val rng = Random(20261209L)
+        repeat(40) { trial ->
+            val maxPerActivity = rng.nextInt(1, 7)
+            val staticCount = rng.nextInt(0, 3)
+            val staticShortcuts =
+                List(staticCount) { i ->
+                    Shortcut("st_$i", "ST$i", ShortcutTarget.Uri("crow://st/$i"))
+                }
+
+            TestProcessHost(initialForeground = true).use { process ->
+                val fake =
+                    FakeShortcuts(
+                        process = process,
+                        maxShortcutCountPerActivity = maxPerActivity,
+                        staticShortcuts = staticShortcuts,
+                    )
+                val budget = fake.maxDynamicCount
+                val pool =
+                    List(5) { idx ->
+                        Shortcut(
+                            id = "p_$idx",
+                            shortLabel = "P$idx",
+                            target = ShortcutTarget.Uri("crow://p/$idx"),
+                            rank = idx,
+                        )
+                    }
+                val desired = signal(listOf(pool[0]))
+
+                val dispose = root { d ->
+                    fake.sync {
+                        for (s in desired.value) add(s)
+                    }
+                    d
+                }
+                flush()
+
+                repeat(15) { step ->
+                    val goBackground = rng.nextBoolean()
+                    if (goBackground) {
+                        process.setForeground(false)
+                        flush()
+                        if (rng.nextBoolean()) {
+                            fake.setRateLimited(true)
+                        }
+                    } else {
+                        process.setForeground(true)
+                        flush()
+                    }
+                    val count = rng.nextInt(0, pool.size + 1)
+                    val next = pool.shuffled(rng).take(count)
+                    desired.value = next
+                    flush()
+
+                    if (process.isForeground.peek()) {
+                        val expected = next.sortedBy { it.rank }.take(budget)
+                        assertEquals(
+                            expected,
+                            fake.dynamicShortcuts,
+                            "trial=$trial step=$step mismatch while in foreground",
+                        )
+                    }
+                }
+
+                // Force a background->foreground cycle and assert exact convergence to latest desired.
+                process.setForeground(false)
+                flush()
+                process.setForeground(true)
+                flush()
+                val finalExpected = desired.peek().sortedBy { it.rank }.take(budget)
+                assertEquals(
+                    finalExpected,
+                    fake.dynamicShortcuts,
+                    "trial=$trial failed to converge after foreground return",
+                )
+
+                dispose()
+                assertEquals(0, subscriberCount(desired))
+            }
+        }
+    }
 }

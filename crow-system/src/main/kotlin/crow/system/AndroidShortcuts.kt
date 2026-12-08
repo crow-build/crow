@@ -100,6 +100,7 @@ internal class AndroidShortcuts(
     }
 
     override fun requestPin(shortcut: Shortcut): ShortcutPinResult {
+        if (synchronized(lock) { closed }) return ShortcutPinResult.Unsupported
         val sm = shortcutManager ?: return ShortcutPinResult.Unsupported
         if (!isPinSupported) return ShortcutPinResult.Unsupported
         val currentPinned = queryPinnedIds()
@@ -221,8 +222,13 @@ internal class AndroidShortcuts(
     }
 
     private fun onReturnedToForeground() {
+        val deferred =
+            synchronized(lock) {
+                if (closed) return
+                pendingDynamic.also { pendingDynamic = null }
+            }
         pinnedIdsSignal.value = queryPinnedIds()
-        val deferred = synchronized(lock) { pendingDynamic.also { pendingDynamic = null } } ?: return
+        if (deferred == null) return
         val rebounded = deferred.take(maxDynamicCount)
         applyDynamic(rebounded)
     }
@@ -252,11 +258,11 @@ internal class AndroidShortcuts(
     private fun queryManifestShortcutCount(sm: ShortcutManager): Int =
         runCatching {
                 @Suppress("DEPRECATION")
-                val deprecatedCount = sm.manifestShortcuts.size
-                if (Build.VERSION.SDK_INT >= 30 && deprecatedCount == 0) {
-                    sm.getShortcuts(ShortcutManager.FLAG_MATCH_MANIFEST).size
+                if (Build.VERSION.SDK_INT >= 30) {
+                    val modern = sm.getShortcuts(ShortcutManager.FLAG_MATCH_MANIFEST)
+                    if (modern.isNotEmpty()) modern.size else sm.manifestShortcuts.size
                 } else {
-                    deprecatedCount
+                    sm.manifestShortcuts.size
                 }
             }
             .getOrDefault(0)
@@ -322,31 +328,68 @@ internal class AndroidShortcuts(
                 is ShortcutIcon.Resource -> Icon.createWithResource(context, icon.resId)
                 is ShortcutIcon.Monogram -> Icon.createWithAdaptiveBitmap(renderMonogramBitmap(icon))
                 is ShortcutIcon.AdaptiveImage -> {
-                    val decoded = BitmapFactory.decodeByteArray(icon.bytes, 0, icon.bytes.size)
-                    if (decoded == null) {
+                    val bitmap = decodeAdaptiveBitmapFromBytes(icon.bytes)
+                    if (bitmap == null) {
                         SystemLog.warn(TAG, "Failed to decode ShortcutIcon.AdaptiveImage bytes.")
                         null
                     } else {
-                        val cropped = centerCropAdaptiveBitmap(decoded)
-                        if (cropped !== decoded) decoded.recycle()
-                        Icon.createWithAdaptiveBitmap(cropped)
+                        Icon.createWithAdaptiveBitmap(bitmap)
                     }
                 }
                 is ShortcutIcon.AdaptiveFile -> {
-                    val decoded = BitmapFactory.decodeFile(icon.path)
-                    if (decoded == null) {
+                    val bitmap = decodeAdaptiveBitmapFromFile(icon.path)
+                    if (bitmap == null) {
                         SystemLog.warn(
                             TAG,
                             "Failed to decode ShortcutIcon.AdaptiveFile at '${icon.path}'.",
                         )
                         null
                     } else {
-                        val cropped = centerCropAdaptiveBitmap(decoded)
-                        if (cropped !== decoded) decoded.recycle()
-                        Icon.createWithAdaptiveBitmap(cropped)
+                        Icon.createWithAdaptiveBitmap(bitmap)
                     }
                 }
             }
+
+        internal fun decodeAdaptiveBitmapFromBytes(bytes: ByteArray): Bitmap? =
+            decodeSampledAdaptiveBitmap { opts ->
+                BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)
+            }
+
+        internal fun decodeAdaptiveBitmapFromFile(path: String): Bitmap? =
+            decodeSampledAdaptiveBitmap { opts -> BitmapFactory.decodeFile(path, opts) }
+
+        internal fun computeInSampleSize(
+            srcWidth: Int,
+            srcHeight: Int,
+            targetSizePx: Int = ADAPTIVE_ICON_SIZE_PX,
+        ): Int {
+            val minSide = minOf(srcWidth, srcHeight)
+            if (minSide <= 0 || targetSizePx <= 0) return 1
+            var sampleSize = 1
+            while (minSide / (sampleSize * 2) >= targetSizePx) {
+                sampleSize *= 2
+            }
+            return sampleSize
+        }
+
+        private fun decodeSampledAdaptiveBitmap(
+            decode: (BitmapFactory.Options) -> Bitmap?
+        ): Bitmap? {
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            decode(bounds)?.recycle()
+            val options = BitmapFactory.Options()
+            if (bounds.outWidth > 0 && bounds.outHeight > 0) {
+                options.inSampleSize = computeInSampleSize(bounds.outWidth, bounds.outHeight)
+            }
+            val decoded = decode(options) ?: return null
+            if (decoded.width <= 0 || decoded.height <= 0) {
+                decoded.recycle()
+                return null
+            }
+            val cropped = centerCropAdaptiveBitmap(decoded)
+            if (cropped !== decoded) decoded.recycle()
+            return cropped
+        }
 
         internal fun renderMonogramBitmap(icon: ShortcutIcon.Monogram): Bitmap {
             val bitmap =

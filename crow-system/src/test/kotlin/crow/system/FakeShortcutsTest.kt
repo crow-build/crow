@@ -410,4 +410,43 @@ class FakeShortcutsTest {
             assertEquals(listOf("chat:99"), fake.usedIds)
         }
     }
+
+    @Test
+    fun syncOverwritesDeferredListWhenRevertingToPreviouslyAppliedShortcuts() {
+        TestProcessHost(initialForeground = true).use { process ->
+            val fake = process.shortcuts as FakeShortcuts
+            val active = signal(listOf("a"))
+
+            val dispose = root { d ->
+                fake.sync {
+                    for (id in active.value) {
+                        shortcut(id = id, shortLabel = id.uppercase(), uri = "crow://$id")
+                    }
+                }
+                d
+            }
+            flush()
+            assertEquals(listOf("a"), fake.dynamicShortcuts.map { it.id })
+
+            // Background + rate-limited: mutate to [b] (deferred), then revert back to [a].
+            process.setForeground(false)
+            flush()
+            fake.setRateLimited(true)
+
+            active.value = listOf("b")
+            flush()
+            assertEquals(listOf("a"), fake.dynamicShortcuts.map { it.id })
+
+            active.value = listOf("a")
+            flush()
+
+            // Returning to foreground must flush [a], not stale deferred [b].
+            process.setForeground(true)
+            flush()
+            assertEquals(listOf("a"), fake.dynamicShortcuts.map { it.id })
+
+            dispose()
+            assertEquals(0, subscriberCount(active))
+        }
+    }
 }
