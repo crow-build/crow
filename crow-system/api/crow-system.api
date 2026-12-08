@@ -482,19 +482,22 @@ public final class crow/system/FakeShortcuts : crow/system/Shortcuts {
 	public fun disable (Ljava/util/List;Ljava/lang/String;)V
 	public final fun getDisabledShortcuts ()Ljava/util/Map;
 	public final fun getDynamicShortcuts ()Ljava/util/List;
+	public final fun getLongLivedShortcuts ()Ljava/util/Map;
 	public fun getMaxDynamicCount ()I
 	public final fun getOpenedDeepLinks ()Ljava/util/List;
 	public final fun getPendingPins ()Ljava/util/Map;
 	public fun getPinnedIds ()Lcrow/signals/Read;
 	public final fun getPinnedShortcuts ()Ljava/util/Map;
+	public final fun getPushDynamicCallCount ()I
 	public final fun getRateLimited ()Z
 	public final fun getSetDynamicCallCount ()I
 	public final fun getStaticShortcuts ()Ljava/util/List;
 	public final fun getUsedIds ()Ljava/util/List;
 	public fun isPinSupported ()Z
 	public final fun onDeepLink (Lkotlin/jvm/functions/Function1;)Lkotlin/jvm/functions/Function0;
+	public fun pushDynamic (Lcrow/system/Shortcut;)Z
 	public final fun rejectPin (Ljava/lang/String;)Z
-	public fun remove (Ljava/util/List;)V
+	public fun remove (Ljava/util/List;Z)V
 	public fun removeAll ()V
 	public fun reportUsed (Ljava/lang/String;)V
 	public fun requestPin (Lcrow/system/Shortcut;)Lcrow/system/ShortcutPinResult;
@@ -631,9 +634,10 @@ public final class crow/system/Network : java/lang/Enum {
 }
 
 public final class crow/system/Notification {
-	public fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Lcrow/system/NotificationStyle;Ljava/lang/String;ZLjava/lang/Integer;Ljava/util/List;)V
-	public synthetic fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Lcrow/system/NotificationStyle;Ljava/lang/String;ZLjava/lang/Integer;Ljava/util/List;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Lcrow/system/NotificationStyle;Ljava/lang/String;ZLjava/lang/Integer;Ljava/util/List;Ljava/lang/String;)V
+	public synthetic fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Lcrow/system/NotificationStyle;Ljava/lang/String;ZLjava/lang/Integer;Ljava/util/List;Ljava/lang/String;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public final fun component1 ()Ljava/lang/String;
+	public final fun component10 ()Ljava/lang/String;
 	public final fun component2 ()Ljava/lang/String;
 	public final fun component3 ()Ljava/lang/String;
 	public final fun component4 ()Ljava/lang/String;
@@ -642,14 +646,15 @@ public final class crow/system/Notification {
 	public final fun component7 ()Z
 	public final fun component8 ()Ljava/lang/Integer;
 	public final fun component9 ()Ljava/util/List;
-	public final fun copy (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Lcrow/system/NotificationStyle;Ljava/lang/String;ZLjava/lang/Integer;Ljava/util/List;)Lcrow/system/Notification;
-	public static synthetic fun copy$default (Lcrow/system/Notification;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Lcrow/system/NotificationStyle;Ljava/lang/String;ZLjava/lang/Integer;Ljava/util/List;ILjava/lang/Object;)Lcrow/system/Notification;
+	public final fun copy (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Lcrow/system/NotificationStyle;Ljava/lang/String;ZLjava/lang/Integer;Ljava/util/List;Ljava/lang/String;)Lcrow/system/Notification;
+	public static synthetic fun copy$default (Lcrow/system/Notification;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Lcrow/system/NotificationStyle;Ljava/lang/String;ZLjava/lang/Integer;Ljava/util/List;Ljava/lang/String;ILjava/lang/Object;)Lcrow/system/Notification;
 	public fun equals (Ljava/lang/Object;)Z
 	public final fun getActions ()Ljava/util/List;
 	public final fun getChannel ()Ljava/lang/String;
 	public final fun getId ()Ljava/lang/String;
 	public final fun getOnTap ()Ljava/lang/String;
 	public final fun getOnlyAlertOnce ()Z
+	public final fun getShortcutId ()Ljava/lang/String;
 	public final fun getSmallIcon ()Ljava/lang/Integer;
 	public final fun getStyle ()Lcrow/system/NotificationStyle;
 	public final fun getText ()Ljava/lang/String;
@@ -983,27 +988,40 @@ public final class crow/system/ScreenSnapshot$Companion {
 }
 
 public final class crow/system/Shortcut {
-	public fun <init> (Ljava/lang/String;Ljava/lang/String;Lcrow/system/ShortcutTarget;Ljava/lang/String;Ljava/lang/String;Lcrow/system/ShortcutIcon;I)V
-	public synthetic fun <init> (Ljava/lang/String;Ljava/lang/String;Lcrow/system/ShortcutTarget;Ljava/lang/String;Ljava/lang/String;Lcrow/system/ShortcutIcon;IILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public fun <init> (Ljava/lang/String;Ljava/lang/String;Lcrow/system/ShortcutTarget;Ljava/lang/String;Ljava/lang/String;Lcrow/system/ShortcutIcon;IZLjava/util/List;Ljava/util/Set;Ljava/lang/String;)V
+	public synthetic fun <init> (Ljava/lang/String;Ljava/lang/String;Lcrow/system/ShortcutTarget;Ljava/lang/String;Ljava/lang/String;Lcrow/system/ShortcutIcon;IZLjava/util/List;Ljava/util/Set;Ljava/lang/String;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public final fun component1 ()Ljava/lang/String;
+	public final fun component10 ()Ljava/util/Set;
+	public final fun component11 ()Ljava/lang/String;
 	public final fun component2 ()Ljava/lang/String;
 	public final fun component3 ()Lcrow/system/ShortcutTarget;
 	public final fun component4 ()Ljava/lang/String;
 	public final fun component5 ()Ljava/lang/String;
 	public final fun component6 ()Lcrow/system/ShortcutIcon;
 	public final fun component7 ()I
-	public final fun copy (Ljava/lang/String;Ljava/lang/String;Lcrow/system/ShortcutTarget;Ljava/lang/String;Ljava/lang/String;Lcrow/system/ShortcutIcon;I)Lcrow/system/Shortcut;
-	public static synthetic fun copy$default (Lcrow/system/Shortcut;Ljava/lang/String;Ljava/lang/String;Lcrow/system/ShortcutTarget;Ljava/lang/String;Ljava/lang/String;Lcrow/system/ShortcutIcon;IILjava/lang/Object;)Lcrow/system/Shortcut;
+	public final fun component8 ()Z
+	public final fun component9 ()Ljava/util/List;
+	public final fun copy (Ljava/lang/String;Ljava/lang/String;Lcrow/system/ShortcutTarget;Ljava/lang/String;Ljava/lang/String;Lcrow/system/ShortcutIcon;IZLjava/util/List;Ljava/util/Set;Ljava/lang/String;)Lcrow/system/Shortcut;
+	public static synthetic fun copy$default (Lcrow/system/Shortcut;Ljava/lang/String;Ljava/lang/String;Lcrow/system/ShortcutTarget;Ljava/lang/String;Ljava/lang/String;Lcrow/system/ShortcutIcon;IZLjava/util/List;Ljava/util/Set;Ljava/lang/String;ILjava/lang/Object;)Lcrow/system/Shortcut;
 	public fun equals (Ljava/lang/Object;)Z
+	public final fun getCategories ()Ljava/util/Set;
 	public final fun getDisabledMessage ()Ljava/lang/String;
 	public final fun getIcon ()Lcrow/system/ShortcutIcon;
 	public final fun getId ()Ljava/lang/String;
+	public final fun getLocusId ()Ljava/lang/String;
 	public final fun getLongLabel ()Ljava/lang/String;
+	public final fun getLongLived ()Z
+	public final fun getPersons ()Ljava/util/List;
 	public final fun getRank ()I
 	public final fun getShortLabel ()Ljava/lang/String;
 	public final fun getTarget ()Lcrow/system/ShortcutTarget;
 	public fun hashCode ()I
 	public fun toString ()Ljava/lang/String;
+}
+
+public final class crow/system/ShortcutCategories {
+	public static final field INSTANCE Lcrow/system/ShortcutCategories;
+	public static final field TEXT_SHARE_TARGET Ljava/lang/String;
 }
 
 public abstract interface class crow/system/ShortcutIcon {
@@ -1076,6 +1094,26 @@ public final class crow/system/ShortcutIcon$Symbol : crow/system/ShortcutIcon {
 	public fun toString ()Ljava/lang/String;
 }
 
+public final class crow/system/ShortcutPerson {
+	public fun <init> (Ljava/lang/String;Ljava/lang/String;Lcrow/system/ShortcutIcon;ZZ)V
+	public synthetic fun <init> (Ljava/lang/String;Ljava/lang/String;Lcrow/system/ShortcutIcon;ZZILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun component2 ()Ljava/lang/String;
+	public final fun component3 ()Lcrow/system/ShortcutIcon;
+	public final fun component4 ()Z
+	public final fun component5 ()Z
+	public final fun copy (Ljava/lang/String;Ljava/lang/String;Lcrow/system/ShortcutIcon;ZZ)Lcrow/system/ShortcutPerson;
+	public static synthetic fun copy$default (Lcrow/system/ShortcutPerson;Ljava/lang/String;Ljava/lang/String;Lcrow/system/ShortcutIcon;ZZILjava/lang/Object;)Lcrow/system/ShortcutPerson;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getIcon ()Lcrow/system/ShortcutIcon;
+	public final fun getKey ()Ljava/lang/String;
+	public final fun getName ()Ljava/lang/String;
+	public fun hashCode ()I
+	public final fun isBot ()Z
+	public final fun isImportant ()Z
+	public fun toString ()Ljava/lang/String;
+}
+
 public final class crow/system/ShortcutPinResult : java/lang/Enum {
 	public static final field AlreadyPinned Lcrow/system/ShortcutPinResult;
 	public static final field Requested Lcrow/system/ShortcutPinResult;
@@ -1088,6 +1126,8 @@ public final class crow/system/ShortcutPinResult : java/lang/Enum {
 public final class crow/system/ShortcutScope {
 	public fun <init> ()V
 	public final fun add (Lcrow/system/Shortcut;)V
+	public final fun conversation (Ljava/lang/String;Ljava/lang/String;Lcrow/system/ShortcutTarget;Lcrow/system/ShortcutIcon;ZZLjava/util/Set;Ljava/lang/String;Ljava/lang/String;)V
+	public static synthetic fun conversation$default (Lcrow/system/ShortcutScope;Ljava/lang/String;Ljava/lang/String;Lcrow/system/ShortcutTarget;Lcrow/system/ShortcutIcon;ZZLjava/util/Set;Ljava/lang/String;Ljava/lang/String;ILjava/lang/Object;)V
 	public final fun shortcut (Ljava/lang/String;Ljava/lang/String;Lcrow/router/Route;Ljava/lang/String;Lcrow/system/ShortcutIcon;Ljava/lang/String;)V
 	public final fun shortcut (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Lcrow/system/ShortcutIcon;Ljava/lang/String;)V
 	public static synthetic fun shortcut$default (Lcrow/system/ShortcutScope;Ljava/lang/String;Ljava/lang/String;Lcrow/router/Route;Ljava/lang/String;Lcrow/system/ShortcutIcon;Ljava/lang/String;ILjava/lang/Object;)V
@@ -1124,7 +1164,9 @@ public abstract interface class crow/system/Shortcuts {
 	public abstract fun getMaxDynamicCount ()I
 	public abstract fun getPinnedIds ()Lcrow/signals/Read;
 	public abstract fun isPinSupported ()Z
-	public abstract fun remove (Ljava/util/List;)V
+	public abstract fun pushDynamic (Lcrow/system/Shortcut;)Z
+	public abstract fun remove (Ljava/util/List;Z)V
+	public static synthetic fun remove$default (Lcrow/system/Shortcuts;Ljava/util/List;ZILjava/lang/Object;)V
 	public abstract fun removeAll ()V
 	public abstract fun reportUsed (Ljava/lang/String;)V
 	public abstract fun requestPin (Lcrow/system/Shortcut;)Lcrow/system/ShortcutPinResult;
@@ -1134,6 +1176,7 @@ public abstract interface class crow/system/Shortcuts {
 }
 
 public final class crow/system/Shortcuts$DefaultImpls {
+	public static synthetic fun remove$default (Lcrow/system/Shortcuts;Ljava/util/List;ZILjava/lang/Object;)V
 	public static fun sync (Lcrow/system/Shortcuts;Lcrow/signals/Owner;Lkotlin/jvm/functions/Function1;)Lcrow/signals/Disposable;
 	public static synthetic fun sync$default (Lcrow/system/Shortcuts;Lcrow/signals/Owner;Lkotlin/jvm/functions/Function1;ILjava/lang/Object;)Lcrow/signals/Disposable;
 }

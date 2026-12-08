@@ -161,8 +161,10 @@ class AndroidShortcutsTest {
 
         // Remove one, then remove all.
         shortcuts.remove(listOf("second"))
+        shortcuts.awaitPendingPublish()
         assertEquals(listOf("first", "third"), sm.dynamicShortcuts.sortedBy { it.rank }.map { it.id })
         shortcuts.removeAll()
+        shortcuts.awaitPendingPublish()
         assertTrue(sm.dynamicShortcuts.isEmpty())
         ShadowLooper.idleMainLooper()
     }
@@ -227,6 +229,7 @@ class AndroidShortcutsTest {
         // Disable moves the pinned shortcut from activePinnedShortcuts into disabledPinnedShortcuts
         // in Robolectric's ShadowShortcutManager.
         shortcuts.disable(listOf("pin_1"), "No longer available")
+        (shortcuts as AndroidShortcuts).awaitPendingPublish()
         val activePinned =
             ReflectionHelpers.getStaticField<Map<String, ShortcutInfo>>(
                 ShadowShortcutManager::class.java,
@@ -622,7 +625,7 @@ class AndroidShortcutsTest {
                 AndroidShortcuts(
                     process = process,
                     context = app,
-                    rasterDispatcher = executor.asCoroutineDispatcher(),
+                    workDispatcher = executor.asCoroutineDispatcher(),
                     iconRasterizer = { ctx, icon, sizePx ->
                         if (icon is ShortcutIcon.Monogram && icon.text == "OL") {
                             slowEntered.countDown()
@@ -650,7 +653,8 @@ class AndroidShortcutsTest {
                     "Slow rasterizer must start before superseding",
                 )
 
-                // Supersede with [new] while [old] is blocked mid-decode.
+                // Supersede with [new] while [old] is blocked mid-decode. [new] waits its turn
+                // behind [old]; [old] then sees it was replaced and never publishes.
                 assertTrue(
                     androidShortcuts.setDynamic(
                         listOf(
@@ -663,16 +667,12 @@ class AndroidShortcutsTest {
                         )
                     )
                 )
+                releaseSlow.countDown()
                 androidShortcuts.awaitPendingPublish()
                 assertEquals(listOf("new"), sm.dynamicShortcuts.map { it.id })
                 assertNotNull(
                     ReflectionHelpers.callInstanceMethod<Icon?>(sm.dynamicShortcuts.single(), "getIcon")
                 )
-
-                // Release the superseded slow job and verify it never overwrites [new].
-                releaseSlow.countDown()
-                Thread.sleep(50)
-                assertEquals(listOf("new"), sm.dynamicShortcuts.map { it.id })
 
                 // Also verify removeAll racing an in-flight slow list leaves ShortcutManager empty.
                 val slowEntered2 = CountDownLatch(1)
@@ -681,7 +681,7 @@ class AndroidShortcutsTest {
                     AndroidShortcuts(
                         process = process,
                         context = app,
-                        rasterDispatcher = executor.asCoroutineDispatcher(),
+                        workDispatcher = executor.asCoroutineDispatcher(),
                         iconRasterizer = { ctx, icon, sizePx ->
                             if (icon is ShortcutIcon.Monogram && icon.text == "S2") {
                                 slowEntered2.countDown()
@@ -706,7 +706,7 @@ class AndroidShortcutsTest {
                     assertTrue(slowEntered2.await(5, TimeUnit.SECONDS))
                     androidShortcuts2.removeAll()
                     releaseSlow2.countDown()
-                    Thread.sleep(50)
+                    androidShortcuts2.awaitPendingPublish()
                     assertTrue(
                         sm.dynamicShortcuts.isEmpty(),
                         "Superseded publish must not resurrect shortcuts after removeAll()",

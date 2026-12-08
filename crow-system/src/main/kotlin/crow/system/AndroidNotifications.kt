@@ -368,6 +368,10 @@ internal class AndroidNotifications(
 
             applyStyle(builder, notification)
 
+            notification.shortcutId?.let { shortcutId ->
+                builder.setShortcutId(shortcutId)
+            }
+
             notification.onTap?.let { deepLink ->
                 builder.setContentIntent(buildTapPendingIntent(context, notification.id, deepLink))
             }
