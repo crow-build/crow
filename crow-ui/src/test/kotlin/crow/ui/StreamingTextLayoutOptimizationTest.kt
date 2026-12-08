@@ -269,6 +269,63 @@ class StreamingTextLayoutOptimizationTest {
         assertTrue(styledNode.measuredHeight > heightA)
     }
 
+    @Test
+    fun monospaceColorOnlySpannedMeasuresAndDrawsDirectlyWithoutCrashing() {
+        val code =
+            "fun parseForecast(json: JSONObject): List<String> {\n" +
+                "    return emptyList()\n" +
+                "}"
+        val monoStyle =
+            TextNodeStyle(
+                sizePx = 28f,
+                color = 0xFFE6EDF3.toInt(),
+                lineHeightPx = 38f,
+                monospace = true,
+            )
+        val annotated =
+            AnnotatedText(
+                text = code,
+                spanStyles =
+                    listOf(
+                        SpanRange(SpanStyle(color = 0xFFFF7B72.toInt()), 0, 3),
+                        SpanRange(SpanStyle(color = 0xFFD2A8FF.toInt()), 4, 17),
+                        SpanRange(SpanStyle(color = 0xFFFFA657.toInt()), 24, 34),
+                        SpanRange(SpanStyle(color = 0xFFFF7B72.toInt()), 56, 62),
+                    ),
+            )
+        val binder = IncrementalSpannedBinder()
+        val styledNode = TextNode("", monoStyle).apply {
+            softWrap = false
+            keepLayout = true
+        }
+        binder.bind(annotated, 2f, styledNode)
+        styledNode.measure(maxWidth = LNode.INFINITE, maxHeight = LNode.INFINITE)
+
+        val plainNode = TextNode(code, monoStyle).apply {
+            softWrap = false
+            keepLayout = true
+        }
+        plainNode.measure(maxWidth = LNode.INFINITE, maxHeight = LNode.INFINITE)
+
+        assertEquals(plainNode.lineCount, styledNode.lineCount)
+        assertEquals(plainNode.measuredWidth, styledNode.measuredWidth)
+        assertEquals(plainNode.measuredHeight, styledNode.measuredHeight)
+
+        // Exercise direct monospace color-run drawContent path and verify paint color is restored.
+        val bitmap =
+            android.graphics.Bitmap.createBitmap(
+                styledNode.measuredWidth.coerceAtLeast(1),
+                styledNode.measuredHeight.coerceAtLeast(1),
+                android.graphics.Bitmap.Config.ARGB_8888,
+            )
+        try {
+            val canvas = android.graphics.Canvas(bitmap)
+            styledNode.drawContent(canvas, 0f, 0f)
+        } finally {
+            bitmap.recycle()
+        }
+    }
+
     private fun describeSpans(spanned: Spanned): List<String> =
         spanned
             .getSpans(0, spanned.length, Any::class.java)

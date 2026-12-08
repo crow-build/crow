@@ -15,7 +15,9 @@ import android.text.TextDirectionHeuristics
 import android.text.TextPaint
 import android.text.TextUtils
 import android.text.style.AlignmentSpan
+import android.text.style.ForegroundColorSpan
 import android.text.style.LineHeightSpan
+import android.text.style.MetricAffectingSpan
 import crow.signals.Bindable
 import kotlin.math.ceil
 import kotlin.math.min
@@ -616,9 +618,44 @@ public class TextNode constructor(text: CharSequence, style: TextNodeStyle) :
                     (visibleLines < current.lineCount || layoutHeight > maxHeight)
             clipHorizontalToBox = overflow == OVERFLOW_CLIP && !clipToBox
         } else {
+            // When a Spanned has no MetricAffectingSpans (e.g. syntax-highlighted code with only
+            // ForegroundColorSpans), measuring each LTR line on style.paint avoids StaticLayout's
+            // TextLine.handleRun -> TextPaint.set path (which triggers expensive OEM font hooks on
+            // every colored token without changing glyph advances).
+            val plainForMeasure =
+                if (
+                    text is Spanned &&
+                        !layoutRtl &&
+                        !containsRtlChars(text) &&
+                        text.indexOf('\t') < 0 &&
+                        !hasMetricAffectingSpan(text as Spanned)
+                ) {
+                    text.toString()
+                } else {
+                    null
+                }
             var w = 0
-            for (line in 0 until visibleLines) {
-                w = maxOf(w, ceil(current.getLineWidth(line)).toInt())
+            if (plainForMeasure != null) {
+                val paint = style.paint
+                for (line in 0 until visibleLines) {
+                    val lineW =
+                        if (current.getEllipsisCount(line) > 0) {
+                            current.getLineWidth(line)
+                        } else {
+                            val start = current.getLineStart(line)
+                            val end = current.getLineEnd(line)
+                            if (end > start) {
+                                paint.getRunAdvance(plainForMeasure, start, end, start, end, false, end)
+                            } else {
+                                0f
+                            }
+                        }
+                    w = maxOf(w, ceil(lineW).toInt())
+                }
+            } else {
+                for (line in 0 until visibleLines) {
+                    w = maxOf(w, ceil(current.getLineWidth(line)).toInt())
+                }
             }
             // Aligned lines are placed within the layout's width, so the text takes all of it.
             contentWidth =
@@ -893,6 +930,107 @@ public class TextNode constructor(text: CharSequence, style: TextNodeStyle) :
         return cs.getSpans(0, cs.length, AlignmentSpan::class.java).isNotEmpty()
     }
 
+    private fun hasMetricAffectingSpan(spanned: Spanned): Boolean =
+        spanned.getSpans(0, spanned.length, MetricAffectingSpan::class.java).isNotEmpty()
+
+    private fun isColorOnlySpanned(spanned: Spanned): Boolean {
+        val all = spanned.getSpans(0, spanned.length, Any::class.java)
+        for (span in all) {
+            if (span !is ForegroundColorSpan && span !is LineHeightSpan) return false
+        }
+        return all.isNotEmpty()
+    }
+
+    /**
+     * Fast-path renderer for LTR start-aligned monospace [Spanned] text whose only visual spans
+     * are non-overlapping [ForegroundColorSpan]s (typical syntax-highlighted code blocks).
+     *
+     * Draws each colored run directly on [Canvas.drawText] updating only `paint.color`, bypassing
+     * `Layout.draw` -> `TextLine.handleRun` -> `TextPaint.set` (which invokes heavy OEM font hooks
+     * per token) and `SpannableStringBuilder.drawTextRun` gap-buffer copies. Returns `false` to
+     * fall back to [Layout.draw] if any line is ellipsized or spans overlap.
+     */
+    private fun drawMonospaceColorSpanned(
+        canvas: Canvas,
+        layout: Layout,
+        spanned: Spanned,
+        baseColor: Int,
+    ): Boolean {
+        val visibleLines = min(layout.lineCount, maxLines)
+        for (line in 0 until visibleLines) {
+            if (layout.getEllipsisCount(line) > 0) return false
+        }
+        val spans = spanned.getSpans(0, spanned.length, ForegroundColorSpan::class.java)
+        val starts = IntArray(spans.size)
+        val ends = IntArray(spans.size)
+        val colors = IntArray(spans.size)
+        var count = 0
+        for (s in spans) {
+            val st = spanned.getSpanStart(s)
+            val en = spanned.getSpanEnd(s)
+            if (en > st) {
+                starts[count] = st
+                ends[count] = en
+                colors[count] = s.foregroundColor
+                count++
+            }
+        }
+        for (i in 1 until count) {
+            val st = starts[i]
+            val en = ends[i]
+            val col = colors[i]
+            var j = i - 1
+            while (j >= 0 && starts[j] > st) {
+                starts[j + 1] = starts[j]
+                ends[j + 1] = ends[j]
+                colors[j + 1] = colors[j]
+                j--
+            }
+            starts[j + 1] = st
+            ends[j + 1] = en
+            colors[j + 1] = col
+        }
+        for (i in 1 until count) {
+            if (starts[i] < ends[i - 1]) return false
+        }
+        val paint = layout.paint
+        val plain = spanned.toString()
+        val prevColor = paint.color
+        var spanIdx = 0
+        try {
+            for (line in 0 until visibleLines) {
+                val lineStart = layout.getLineStart(line)
+                val lineEnd = layout.getLineVisibleEnd(line)
+                if (lineStart >= lineEnd) continue
+                val baseline = layout.getLineBaseline(line).toFloat()
+                var pos = lineStart
+                var runX = 0f
+                while (spanIdx < count && ends[spanIdx] <= lineStart) spanIdx++
+                var cur = spanIdx
+                while (pos < lineEnd) {
+                    val nextSpanStart = if (cur < count) starts[cur] else lineEnd
+                    if (pos < nextSpanStart) {
+                        val segEnd = min(nextSpanStart, lineEnd)
+                        paint.color = baseColor
+                        canvas.drawText(plain, pos, segEnd, runX, baseline, paint)
+                        if (segEnd < lineEnd) runX += paint.measureText(plain, pos, segEnd)
+                        pos = segEnd
+                    } else {
+                        val segEnd = min(ends[cur], lineEnd)
+                        paint.color = colors[cur]
+                        canvas.drawText(plain, pos, segEnd, runX, baseline, paint)
+                        if (segEnd < lineEnd) runX += paint.measureText(plain, pos, segEnd)
+                        pos = segEnd
+                        if (ends[cur] <= lineEnd) cur++
+                    }
+                }
+            }
+        } finally {
+            paint.color = prevColor
+        }
+        return true
+    }
+
     private fun buildLayout(maxWidth: Int, rtl: Boolean = effectiveRtl()): Layout {
         val paint = style.paint
         val truncate = truncateAt()
@@ -1084,7 +1222,20 @@ public class TextNode constructor(text: CharSequence, style: TextNodeStyle) :
             } else if (clipHorizontalToBox) {
                 canvas.clipRect(0f, -1_000_000f, boxW.toFloat(), boxH.toFloat() + 1_000_000f)
             }
-            l.draw(canvas)
+            val drewDirect =
+                !hasBrush &&
+                    style.monospace &&
+                    !layoutRtl &&
+                    !rtl &&
+                    style.align == TextNodeStyle.ALIGN_START &&
+                    text is Spanned &&
+                    !containsRtlChars(text) &&
+                    text.indexOf('\t') < 0 &&
+                    isColorOnlySpanned(text as Spanned) &&
+                    drawMonospaceColorSpanned(canvas, l, text as Spanned, color)
+            if (!drewDirect) {
+                l.draw(canvas)
+            }
         } finally {
             if (hasBrush) {
                 if (contentOffsetX != 0f && shimmer == null) l.paint.shader?.setLocalMatrix(null)
