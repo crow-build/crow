@@ -72,10 +72,20 @@ At 120 Hz the UI thread and the RenderThread each take about the whole 8.3 ms bu
 
 **Where markdown's UI time goes** (simpleperf, markdown 400, compiled with `speed`): re-parsing the streaming tail (`IncrementalMarkdownParser.reparseStreaming`, ~12%), rebuilding the whole paragraph's `Spanned` on every chunk (`AnnotatedText.toSpanned` → `SpannableStringBuilder.setSpan`, ~11%), and garbage collection (`HeapTaskDaemon`, a quarter of the process's samples). The RenderThread half is the next suspect: Lens glass chrome re-blurs the moving list under it every frame ([GLASS.md](GLASS.md)).
 
+**After eliminating redundant text shaping and per-chunk `Spanned` rebuilds (`agent/stream-alloc` `5047f3c8`, 2026-12-08):** same Snapdragon 695 phone at 120 Hz, `release` R8 build compiled with `speed`, 5 runs ([data](stream-md-phone-sd695-2026-12-08-120hz-stream-alloc.jsonl)). Changes: skip `Layout.getDesiredWidth()` on LTR `ALIGN_NORMAL` unwrapped text (`UNWRAPPED_LAYOUT_WIDTH`), skip doomed `MeasuredText`/`BoringLayout.isBoring()` shaping on multi-line text, skip `Layout.getLineWidth()` on exact-width soft-wrapped text, attach `lineHeightSpan` directly on node-owned `Spannable`s, update live `AnnotatedText` `SpannableStringBuilder` in place via `IncrementalSpannedBinder` (and pass raw `String` when `spanStyles` is empty), and reuse `activeText` when `commitDelta == 0`.
+
+| Mode | Frames | Missed deadline | Total p50 / p90 / p99 (ms) | UI thread p50 / p90 / p99 (ms) | RenderThread p50 / p90 (ms) |
+|---|---:|---:|---:|---:|---:|
+| markdown 400 | 321 | 89% | 20.3 / 28.5 / 38.2 | **6.7 / 16.6 / 24.2** (was 7.9 / 19.4 / 27.9) | 8.9 / 12.4 |
+| markdown 1500 | 161 | 57% | 15.9 / 23.1 / 32.5 | **5.1 / 11.7 / 18.1** (was 6.0 / 12.3 / 22.9) | 6.5 / 9.7 |
+| plain 400 (control) | 322 | 89% | 22.2 / 32.5 / 39.7 | 14.6 / 23.9 / 29.3 (was 14.7 / 23.1 / 28.4) | 5.3 / 7.6 |
+
+UI thread time dropped **14–15% at p50** and **13–21% at p99** on both markdown speeds while the `plain 400` control stayed flat. Because `StreamActivity` has no glass chrome and RenderThread still takes **8.9 ms p50 / 12.4 ms p90** on `markdown 400` (vs 5.3 / 7.6 ms on `plain 400`), RenderThread — redrawing committed markdown blocks, rounded clips, borders, and code/table chrome every frame — is now the primary 120 Hz bottleneck.
+
 ## What to try next
 
-1. **Allocate less per chunk:** build the tail paragraph's `Spanned` incrementally instead of from scratch, and cut the parser's per-chunk garbage.
-2. **RenderThread:** a Perfetto trace of the same run, with and without glass chrome, to split blur cost from list drawing.
+1. **RenderThread:** isolate why `markdown 400` RenderThread is 8.9 ms vs `plain 400`'s 5.3 ms (no glass chrome is present in `StreamActivity`), e.g. layer/RenderNode caching for committed markdown blocks or rounded-clip/border cost on Snapdragon 695.
+2. **UI tail:** profile the remaining `markdown 400` UI p90 (16.6 ms) on the Snapdragon 695 phone with `simpleperf`.
 
 ## Reproduce
 
