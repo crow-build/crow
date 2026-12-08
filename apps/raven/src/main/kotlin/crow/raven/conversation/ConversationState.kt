@@ -341,10 +341,15 @@ public class ConversationState(
         if (activeConversationId.peek() != live.conversationId) return
         val current = messages.peek()
         val liveRunId = live.runId.peek()
+        // By id first. A run can span several bubbles (a steering message splits it), so the run
+        // id only finds a bubble to replace when it is the run's latest one and no message of the
+        // person's comes after it; otherwise the live bubble is new and goes at the end.
         val idx =
-            current.indexOfFirst {
-                it.id == live.id || (liveRunId != null && it.runId.peek() == liveRunId)
-            }
+            current.indexOfFirst { it.id == live.id }.takeIf { it >= 0 }
+                ?: current.indexOfLast { liveRunId != null && it.runId.peek() == liveRunId }.takeIf { at ->
+                    at >= 0 && current.drop(at + 1).none { it.role == MessageRole.User }
+                }
+                ?: -1
         if (idx >= 0) {
             if (current[idx] !== live) {
                 messages.value = current.toMutableList().also { it[idx] = live }

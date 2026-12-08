@@ -673,10 +673,16 @@ class RavenR6b2Test {
             releaseTurn1.complete(Unit)
             awaitCondition { !chat.state.isStreaming.peek() }
 
-            val assistants = chat.repository.loadMessages(convId).filter { it.role == MessageRole.Assistant }
-            assertEquals(1, assistants.size, "Mid-run steering stays in the same run/bubble")
-            assertEquals("run_1", assistants.single().runId)
-            assertEquals("Checking.\n\nBrief answer.", assistants.single().text)
+            // Steering stays in the same run; the rest of the reply continues in a new bubble below
+            // the steering message, so the conversation reads in order.
+            val saved = chat.repository.loadMessages(convId)
+            assertEquals(
+                listOf(MessageRole.User, MessageRole.Assistant, MessageRole.User, MessageRole.Assistant),
+                saved.map { it.role },
+            )
+            assertEquals(listOf("run_1", "run_1"), saved.filter { it.role == MessageRole.Assistant }.map { it.runId })
+            assertEquals("Checking.", saved[1].text)
+            assertEquals("Brief answer.", saved[3].text)
         } finally {
             chat.close()
         }

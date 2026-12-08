@@ -784,7 +784,12 @@ public class RavenReplies(
                 return
             }
             is AgentEvent.UserMessage -> {
-                bubbleForRun(ravenId, activeLoggedRunId[ravenId])?.firstInboxSeen = true
+                val bubble = bubbleForRun(ravenId, activeLoggedRunId[ravenId]) ?: return
+                if (bubble.firstInboxSeen && bubble.message.hasVisibleContent()) {
+                    splitForSteering(ravenId, bubble)
+                } else {
+                    bubble.firstInboxSeen = true
+                }
                 return
             }
             is AgentEvent.SystemNote -> {
@@ -1249,6 +1254,44 @@ public class RavenReplies(
         var approvalLookupJob: Job? = null
         var firstInboxSeen: Boolean = false
     }
+
+    /**
+     * A running reply took in a message the person sent while it was going (mid-run steering).
+     * The bubble so far settles as complete and the rest of the run continues in a new bubble
+     * below that message, so the conversation reads in the order things happened, the message
+     * shows as seen once the new bubble starts, and each bubble keeps its own image (a reply has
+     * one image, so steering "now a dog" into the cat's bubble used to refuse the dog).
+     */
+    private fun splitForSteering(ravenId: String, bubble: RunBubble) {
+        val runId = bubble.runId ?: return
+        val done = bubble.message
+        finishThinking(bubble)
+        done.resuming.value = false
+        done.imageQueuePosition.value = null
+        done.status.value = MessageStatus.Complete
+        persistMessage(done, flush = false)
+        notifyAttached(done)
+        val next =
+            LiveMessage(
+                id = ids(),
+                conversationId = done.conversationId,
+                role = MessageRole.Assistant,
+                createdAtMs = nextTime(done.conversationId),
+                initialStatus = MessageStatus.Streaming,
+                initialRunId = runId,
+            )
+        val nextBubble = RunBubble(ravenId, next).apply { firstInboxSeen = true }
+        bubbles[ravenId] = nextBubble
+        persistMessage(next, flush = true)
+        notifyAttached(next)
+    }
+
+    private fun LiveMessage.hasVisibleContent(): Boolean =
+        text.peek().isNotEmpty() ||
+            thinking.peek().isNotEmpty() ||
+            steps.peek().isNotEmpty() ||
+            imagePrompt.peek() != null ||
+            image.peek() != null
 
     private fun runningSignal(ravenId: String): Signal<Boolean> =
         runningSignals.getOrPut(ravenId) { signal(false) }
