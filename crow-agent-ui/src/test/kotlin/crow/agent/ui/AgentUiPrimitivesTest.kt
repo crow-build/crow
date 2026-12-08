@@ -960,6 +960,75 @@ class AgentUiPrimitivesTest {
             }
     }
 
+    @Test
+    fun approvalCardBasePhonePoolMissingShowsOsGrantButtonAndHidesDurations() {
+        val kind = signal(ApprovalKind.PhonePoolMissing)
+        val grantLabel = signal("Grant permission")
+        val decision = signal(ApprovalDecision.Pending)
+        var grantClicks = 0
+        var approveClicks = 0
+        var denyClicks = 0
+
+        headless(widthDp = 360, heightDp = 400, density = 1f) {
+                ApprovalCardBase(
+                    title = "Check your location?",
+                    actionSummary = "Reads your approximate location.",
+                    onApprove = { approveClicks++ },
+                    onDeny = {
+                        denyClicks++
+                        decision.value = ApprovalDecision.Denied
+                    },
+                    decision = decision.value,
+                    kind = kind.value,
+                    grantDurations = listOf(GrantDuration.Once, GrantDuration.ForThisTask, GrantDuration.Always),
+                    onGrantOsPermission = { grantClicks++ },
+                    grantOsPermissionLabel = grantLabel.value,
+                )
+            }
+            .use { app ->
+                app.settle()
+                assertNotNull(app.findOrNull("Grant permission"))
+                assertNotNull(app.findOrNull("Deny"))
+                assertNull(app.findOrNull("Approve"))
+                assertNull(app.findOrNull("Once"))
+                assertNull(app.findOrNull("Always"))
+                assertTrue(allStateDescriptions(app).any { "device permission required" in it })
+
+                app.tap("Grant permission")
+                app.settle()
+                assertEquals(1, grantClicks)
+                assertEquals(0, approveClicks)
+
+                // Live transition to permanently denied updates button label in place.
+                grantLabel.value = "Open app settings"
+                app.settle()
+                assertNotNull(app.findOrNull("Open app settings"))
+                app.tap("Open app settings")
+                app.settle()
+                assertEquals(2, grantClicks)
+
+                // Transitioning to ScopeGrant reveals grantDurations and hides OS grant label.
+                kind.value = ApprovalKind.ScopeGrant
+                app.settle()
+                assertNull(app.findOrNull("Open app settings"))
+                assertNotNull(app.findOrNull("Once"))
+                assertNotNull(app.findOrNull("For this task"))
+                assertNotNull(app.findOrNull("Always"))
+
+                // Back to PhonePoolMissing, Deny still works and locks the card.
+                kind.value = ApprovalKind.PhonePoolMissing
+                app.settle()
+                app.tap("Deny")
+                app.settle()
+                assertEquals(1, denyClicks)
+                assertEquals(ApprovalDecision.Denied, decision.value)
+            }
+
+        assertEquals(0, subscriberCount(kind))
+        assertEquals(0, subscriberCount(grantLabel))
+        assertEquals(0, subscriberCount(decision))
+    }
+
     private fun findAllNodesWithActionId(app: HeadlessApp, actionId: Int): List<VirtualNode> {
         val out = ArrayList<VirtualNode>()
         walkA11y(app) { id, info ->
