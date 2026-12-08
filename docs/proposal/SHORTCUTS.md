@@ -385,3 +385,10 @@ Raven (`apps/raven`, `crow-agent-android/src/main/kotlin/crow/agent/android/Agen
 2. **Shortcut route opt-in (`deepLink` vs `shortcut`):** Should `crow-router` require `routeConfig { deepLink = true }` on shortcut-targeted pages (zero new config concepts, already matches exported-activity security), or add a separate `routeConfig { shortcut = true }`?
 3. **Static shortcut icons from `crow-symbols` in `crow.jsonc`:** In v1, static shortcuts in `crow.jsonc` accept `@drawable/...` / `@mipmap/...` (matching `android.splash.icon`, because `crow-codegen` only ships symbol names in `SymbolKeepChecker.kt:31`, not vector paths). Should v1 stay `@drawable/...` only, or should `crow-codegen` eventually bundle vector paths to generate adaptive XML drawables from `"symbol": "rounded:add"`?
 4. **Notification Bubbles (`BubbleMetadata`):** SH4 wires `Notification.shortcutId` (Conversations shade + prerequisite for Bubbles). Should `BubbleConfig` (requiring an explicit `resizeableActivity` bubble activity declaration in `crow.jsonc`) be deferred until Raven asks for floating bubbles, or included in SH4?
+
+## 10. Decisions (Claude review, 2026-12-08)
+
+1. **(A):** `crow-ui` exposes `VectorSymbol.toAdaptiveIconPng(...)`; `crow-system`'s public API stays free of UI types.
+2. **Reuse `routeConfig { deepLink = true }`.** The launcher activity is exported, so a shortcut route is the same boundary as a deep link; no new concept.
+3. **v1 static icons are `@drawable/...` / `@mipmap/...` only.**
+4. **Bubbles deferred.** SH4 ships `Notification.shortcutId` only; `BubbleConfig` waits until Raven asks for floating bubbles.
