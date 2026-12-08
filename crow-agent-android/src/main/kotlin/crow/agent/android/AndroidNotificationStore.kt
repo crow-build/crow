@@ -61,7 +61,8 @@ import kotlinx.coroutines.withContext
  *   allow-listed, even if edited manually on disk.
  * - **Pre-write redaction:** [SensitiveContentFilter] runs on every notification's `appLabel`,
  *   `title`, `text`, and `messages` **before** storing in memory or writing [recentFile]
- *   (`noBackupFilesDir/crow-notifications/recent.json`). Matched plaintext never touches disk.
+ *   (`noBackupFilesDir/crow-notifications/recent.json`), so matched plaintext never touches disk
+ *   unless [filterMode] is [SensitiveFilterMode.Off] (the person turned hiding off).
  * - **Bounded retention:** Keeps at most [MAX_ENTRIES] (100) notifications and drops any entry
  *   older than [RETENTION_MILLIS] (24 hours) on both writes and reads.
  * - **Atomic persistence & off-main-thread I/O:** Every file read and write runs on [io] using a
@@ -69,8 +70,9 @@ import kotlinx.coroutines.withContext
  * - **Owner-scoped subscriptions:** Subscribes to [NotificationListener.onPosted],
  *   [NotificationListener.onRemoved], and [NotificationListener.connected] under [owner] with zero
  *   leaked listeners or signal subscribers on [close] or owner disposal. Revoking notification
- *   access (`connected: true -> false`), removing an app from the allow-list, or calling
- *   [clearRecent] immediately wipes matching entries from memory and disk.
+ *   access (`connected: true -> false`, or already off when the store starts, since access may
+ *   have been revoked while the process was dead), removing an app from the allow-list, or
+ *   calling [clearRecent] immediately wipes matching entries from memory and disk.
  *
  * @param context Any context; the application context is used.
  * @param listener [NotificationListener] supplying posted/removed events and active shade state.
@@ -213,10 +215,16 @@ public class AndroidNotificationStore(
                 onCleanup { close() }
             }
             // Kick off initial off-thread load (+ initial active snapshot if already connected).
-            val initialActive = if (listener.connected.peek()) listener.active() else emptyList()
+            // Access revoked while the process was dead leaves no true -> false edge to observe,
+            // so a store that starts without access wipes what an earlier process kept.
+            val connectedAtStart = listener.connected.peek()
+            val initialActive = if (connectedAtStart) listener.active() else emptyList()
             enqueueWork {
                 mutex.withLock {
                     ensureLoadedLocked()
+                    if (!connectedAtStart && records.isNotEmpty()) {
+                        clearRecentLocked()
+                    }
                     if (initialActive.isNotEmpty()) {
                         ingestBatchLocked(initialActive)
                     }

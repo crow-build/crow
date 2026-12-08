@@ -127,8 +127,8 @@ class AndroidNotificationStoreTest {
 
                 // Removing WhatsApp immediately wipes its entries from memory AND recent.json on disk.
                 assertFalse(store.setAllowed("com.whatsapp", false))
+                assertFalse("WhatsApp msg" in recentFile.readText()) // before any list() prunes
                 assertTrue(store.list().isEmpty())
-                assertFalse("WhatsApp msg" in recentFile.readText())
             } finally {
                 store.close()
             }
@@ -418,8 +418,30 @@ class AndroidNotificationStoreTest {
                 s2.awaitPendingWrites()
                 assertTrue(s2.list().isEmpty())
                 assertFalse("Before revoke" in recentFile.readText())
+
+                // Capture one more, then the process dies with access still on.
+                l2.setConnected(true)
+                flush()
+                l2.post(posted("k5", title = "Ella", text = "Revoked while dead", postedAtMillis = 99_800L))
+                s2.awaitPendingWrites()
+                assertTrue("Revoked while dead" in recentFile.readText())
             } finally {
                 s2.close()
+            }
+        }
+
+        // Process 3: access was revoked while no process ran, so there is no true -> false edge.
+        TestProcessHost().use { p3 ->
+            val l3 = assertIs<FakeNotificationListener>(p3.notificationListener)
+            l3.setConnected(false)
+            val s3 = AndroidNotificationStore(context, p3, allowFile, recentFile, clock, Dispatchers.IO)
+            try {
+                s3.awaitPendingWrites()
+                assertTrue(s3.list().isEmpty())
+                assertFalse("Revoked while dead" in recentFile.readText())
+                assertEquals(setOf("com.whatsapp"), s3.allowedPackagesSnapshot())
+            } finally {
+                s3.close()
             }
         }
     }
@@ -556,6 +578,31 @@ class AndroidNotificationStoreTest {
     }
 
     @Test
+    fun ongoingNotificationsAlreadyInTheShadeAtStartAreNotCaptured() = runBlocking {
+        val dir = tempDir("notif-ongoing-start")
+        val allowFile = File(dir, "notification_apps.json").apply {
+            parentFile?.mkdirs()
+            writeText("""{"version":1,"packages":["com.whatsapp"]}""")
+        }
+        val recentFile = File(dir, "recent.json")
+        TestProcessHost().use { process ->
+            val listener = assertIs<FakeNotificationListener>(process.notificationListener)
+            listener.setConnected(true)
+            listener.post(posted("k_call", text = "Ongoing voice call", postedAtMillis = 99_000L, isOngoing = true))
+            listener.post(posted("k_msg", text = "Plain message", postedAtMillis = 99_500L))
+            val store =
+                AndroidNotificationStore(context, process, allowFile, recentFile, TestAgentClock(initialMillis = 100_000L), Dispatchers.IO)
+            try {
+                store.awaitPendingWrites()
+                assertEquals(listOf("Plain message"), store.read(store.list().map { it.id }).map { it.text })
+                assertFalse("Ongoing voice call" in recentFile.readText())
+            } finally {
+                store.close()
+            }
+        }
+    }
+
+    @Test
     fun androidNotificationBackendRepliesOnlyWhenConnectedActiveAndAllowed() = runBlocking {
         val dir = tempDir("notif-backend")
         val allowFile = File(dir, "notification_apps.json")
@@ -596,6 +643,17 @@ class AndroidNotificationStoreTest {
 
                 // Active + allowed + !canReply -> NoReplyAction.
                 assertEquals(NotificationReplyOutcome.NoReplyAction, backend.reply(noReplyId, "Test"))
+
+                // A notification that turned ongoing (a call, say) is no reply target, even if the
+                // listener would accept the reply.
+                listener.post(posted("k_call", title = "Carl", text = "Call me", postedAtMillis = 92_000L))
+                store.awaitPendingWrites()
+                val callId = assertIs<NotificationListOutcome.Found>(backend.list()).notifications.first().id
+                listener.post(posted("k_call", title = "Carl", text = "Ongoing call", postedAtMillis = 92_500L, isOngoing = true))
+                store.awaitPendingWrites()
+                val sentBeforeCall = listener.sentReplies.size
+                assertEquals(NotificationReplyOutcome.NotActive, backend.reply(callId, "Hello?"))
+                assertEquals(sentBeforeCall, listener.sentReplies.size)
 
                 // Listener returns Failed -> mapped to NotificationReplyOutcome.Failed.
                 listener.nextReplyResults(NotificationReplyResult.Failed("RemoteInput error"))

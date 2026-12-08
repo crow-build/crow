@@ -61,7 +61,8 @@ public enum class NotificationUrgency {
  * @property appLabel Human-readable app label, capped at [NotificationTools.MAX_APP_LABEL_LENGTH]
  *   characters (Decision 6).
  * @property postedAtMillis Epoch timestamp in milliseconds when the notification was posted.
- * @property category Optional Android `Notification.category` (for example `"msg"` or `"email"`).
+ * @property category Optional Android `Notification.category` (for example `"msg"` or `"email"`); tool
+ *   output keeps only Android's own `CATEGORY_*` values.
  * @property canReply `true` iff the notification is currently active in the shade with a free-form
  *   inline-reply action.
  */
@@ -297,9 +298,7 @@ public class NotificationTools(
                                 "postedAt" to JsonValue.Str(formatTimestamp(meta.postedAtMillis)),
                                 "canReply" to JsonValue.Bool(meta.canReply),
                             )
-                            meta.category?.trim()?.takeIf { it.isNotEmpty() }?.let {
-                                fields["category"] = JsonValue.Str(it.take(MAX_CATEGORY_LENGTH))
-                            }
+                            knownCategory(meta.category)?.let { fields["category"] = JsonValue.Str(it) }
                             JsonValue.Obj(fields)
                         }
                     val root =
@@ -492,9 +491,7 @@ public class NotificationTools(
                         "title" to JsonValue.Str(n.title),
                         "text" to JsonValue.Str(n.text),
                     )
-                    n.metadata.category?.trim()?.takeIf { it.isNotEmpty() }?.let {
-                        fields["category"] = JsonValue.Str(it.take(MAX_CATEGORY_LENGTH))
-                    }
+                    knownCategory(n.metadata.category)?.let { fields["category"] = JsonValue.Str(it) }
                     if (n.messages.isNotEmpty()) {
                         fields["messages"] = JsonValue.Arr(n.messages.map(::messageToJson))
                     }
@@ -565,9 +562,7 @@ public class NotificationTools(
                                 "text" to JsonValue.Str(n.text),
                                 "messages" to JsonValue.Arr(n.messages.map(::messageToJson)),
                             )
-                            n.metadata.category?.trim()?.takeIf { it.isNotEmpty() }?.let {
-                                fields["category"] = JsonValue.Str(it.take(MAX_CATEGORY_LENGTH))
-                            }
+                            knownCategory(n.metadata.category)?.let { fields["category"] = JsonValue.Str(it) }
                             JsonValue.Obj(fields)
                         }
 
@@ -761,7 +756,20 @@ public class NotificationTools(
 
         private const val MAX_ID_LENGTH = 64
         private const val MAX_APP_FILTER_LENGTH = 100
-        private const val MAX_CATEGORY_LENGTH = 40
+
+        /**
+         * Android's `Notification.CATEGORY_*` values. An app may set any string as its category,
+         * and `list_notifications` output is trusted, so anything else is dropped rather than shown
+         * to the model.
+         */
+        private val ANDROID_CATEGORIES: Set<String> =
+            setOf(
+                "alarm", "call", "email", "err", "event", "location_sharing", "missed_call", "msg",
+                "navigation", "progress", "promo", "recommendation", "reminder", "service", "social",
+                "status", "stopwatch", "sys", "transport", "voicemail", "workout",
+            )
+
+        private fun knownCategory(raw: String?): String? = raw?.trim()?.takeIf { it in ANDROID_CATEGORIES }
 
         private const val TRIAGE_INSTRUCTION =
             "Classify each notification in the JSON list by its exact 'id' into: " +
