@@ -8,8 +8,8 @@ import kotlinx.coroutines.Runnable
 import kotlinx.coroutines.SupervisorJob
 
 /**
- * The current owner's [Owner.coroutineScope]. Call it while mounting and launch from the captured
- * scope later: a click handler runs with no current owner.
+ * The current owner's [Owner.coroutineScope]. Call it while mounting (or inside an owner-restoring
+ * handler) and launch from the captured scope when running in coroutines or unowned callbacks.
  *
  * @throws NoOwnerException outside an owner.
  */

@@ -1138,7 +1138,7 @@ public open class CrowView(context: Context) : ViewGroup(context) {
                 if (doubleTapCandidate === target) {
                     doubleTapCandidate = null
                     target.onDoubleClick?.let {
-                        withChangeOrigin(ChangeOrigin.Person) { target.invokeHandler(it) }
+                        withChangeOrigin(ChangeOrigin.Person) { target.invokeClickHandler(it) }
                     }
                     flush()
                 } else {
@@ -1150,7 +1150,7 @@ public open class CrowView(context: Context) : ViewGroup(context) {
             } else {
                 // Handlers act on what the user saw (RFC §5.4), then flush synchronously.
                 target.onClick?.let {
-                    withChangeOrigin(ChangeOrigin.Person) { target.invokeHandler(it) }
+                    withChangeOrigin(ChangeOrigin.Person) { target.invokeClickHandler(it) }
                 }
                 flush() // input handlers flush synchronously (RFC §5.5)
             }
@@ -1175,7 +1175,7 @@ public open class CrowView(context: Context) : ViewGroup(context) {
         pressed = null // long press owns the gesture; ACTION_UP must not also fire onClick
         val boxPos = nodeBoxOffset(target, downX, downY)
         target.setLastPointerLocal(boxPos.x, boxPos.y)
-        withChangeOrigin(ChangeOrigin.Person) { target.invokeHandler(handler) }
+        withChangeOrigin(ChangeOrigin.Person) { target.invokeClickHandler(handler) }
         flush()
     }
 
@@ -1184,7 +1184,7 @@ public open class CrowView(context: Context) : ViewGroup(context) {
         pendingDoubleTapTarget = null
         if (target.isEnabled && isAttachedToRoot(target)) {
             target.onClick?.let {
-                withChangeOrigin(ChangeOrigin.Person) { target.invokeHandler(it) }
+                withChangeOrigin(ChangeOrigin.Person) { target.invokeClickHandler(it) }
             }
             flush()
         }
@@ -1459,7 +1459,9 @@ public open class CrowView(context: Context) : ViewGroup(context) {
                         doubleTapCandidate = prevPending
                     } else if (prevPending.isEnabled && isAttachedToRoot(prevPending)) {
                         prevPending.onClick?.let {
-                            withChangeOrigin(ChangeOrigin.Person) { prevPending.invokeHandler(it) }
+                            withChangeOrigin(ChangeOrigin.Person) {
+                                prevPending.invokeClickHandler(it)
+                            }
                         }
                         flush()
                     }
@@ -2949,7 +2951,7 @@ public open class CrowView(context: Context) : ViewGroup(context) {
             pressedByKey.notifyPressed(false)
             if (pressedByKey === focused && pressedByKey.isEnabled && !event.isCanceled) {
                 pressedByKey.onClick?.let {
-                    withChangeOrigin(ChangeOrigin.Person) { pressedByKey.invokeHandler(it) }
+                    withChangeOrigin(ChangeOrigin.Person) { pressedByKey.invokeClickHandler(it) }
                 }
             }
             flush()

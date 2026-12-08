@@ -820,8 +820,8 @@ private inline fun LNode.drawCustom(
     val count = canvas.save()
     canvas.translate(l, t)
     try {
-        if (crow.signals.currentOwner() == null && owner != null && !owner.isDisposed) {
-            crow.signals.runWithOwner(owner) { block(scope) }
+        if (owner != null && !owner.isDisposed && crow.signals.currentOwner() !== owner) {
+            crow.signals.withContextOwner(owner) { block(scope) }
         } else {
             block(scope)
         }

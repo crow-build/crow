@@ -34,10 +34,16 @@ internal class FocusableModifier(
 public fun Modifier.focusable(enabled: Boolean = true, interaction: Interaction? = null): Modifier =
     FocusableModifier(this, enabled, interaction)
 
-internal class FocusChangedModifier(outer: Modifier, private val onChange: (Boolean) -> Unit) :
-    Modifier(outer) {
+internal class FocusChangedModifier(
+    outer: Modifier,
+    private val onChange: (Boolean) -> Unit,
+    private val owner: crow.signals.Owner? = crow.signals.currentOwner(),
+) : Modifier(outer) {
     override fun applySelf(node: LNode, env: UiEnv) {
-        node.addOnFocusChanged { focused, _ -> onChange(focused) }
+        node.addOnFocusChangedWithOwner(
+            { focused, _ -> onChange(focused) },
+            owner ?: crow.signals.currentOwner(),
+        )
     }
 }
 
@@ -51,15 +57,19 @@ public fun Modifier.onFocusChanged(onFocusChanged: (focused: Boolean) -> Unit): 
 internal class FocusVisibleChangedModifier(
     outer: Modifier,
     private val onChange: (Boolean) -> Unit,
+    private val owner: crow.signals.Owner? = crow.signals.currentOwner(),
 ) : Modifier(outer) {
     override fun applySelf(node: LNode, env: UiEnv) {
         var lastVisible = false
-        node.addOnFocusChanged { focused, visible ->
-            val active = focused && visible
-            if (active == lastVisible) return@addOnFocusChanged
-            lastVisible = active
-            onChange(active)
-        }
+        node.addOnFocusChangedWithOwner(
+            { focused, visible ->
+                val active = focused && visible
+                if (active == lastVisible) return@addOnFocusChangedWithOwner
+                lastVisible = active
+                onChange(active)
+            },
+            owner ?: crow.signals.currentOwner(),
+        )
     }
 }
 
@@ -80,9 +90,10 @@ public fun Modifier.onFocusVisibleChanged(onChange: (visible: Boolean) -> Unit):
 internal class KeyEventModifier(
     outer: Modifier,
     private val handler: (PlatformKeyEvent) -> Boolean,
+    private val owner: crow.signals.Owner? = crow.signals.currentOwner(),
 ) : Modifier(outer) {
     override fun applySelf(node: LNode, env: UiEnv) {
-        node.addOnKeyEvent(handler)
+        node.addOnKeyEventWithOwner(handler, owner ?: crow.signals.currentOwner())
     }
 }
 

@@ -326,9 +326,13 @@ internal class BackgroundModifier(
         applyBackground(node, env, color, colorProp, shape)
 }
 
-internal class ClickableModifier(outer: Modifier, private val onClick: () -> Unit) :
-    Modifier(outer) {
-    override fun applySelf(node: LNode, env: UiEnv) = applyClickable(node, onClick)
+internal class ClickableModifier(
+    outer: Modifier,
+    private val onClick: () -> Unit,
+    private val owner: crow.signals.Owner? = crow.signals.currentOwner(),
+) : Modifier(outer) {
+    override fun applySelf(node: LNode, env: UiEnv) =
+        applyClickableWithOwner(node, onClick, owner ?: crow.signals.currentOwner())
 }
 
 // Appliers: what each intrinsic modifier writes into a node. Shared by the modifier objects above
@@ -385,9 +389,16 @@ internal fun applyBackground(
 }
 
 @PublishedApi
-internal fun applyClickable(node: LNode, onClick: () -> Unit) {
+internal fun applyClickable(node: LNode, onClick: () -> Unit): Unit =
+    applyClickableWithOwner(node, onClick, crow.signals.currentOwner())
+
+internal fun applyClickableWithOwner(
+    node: LNode,
+    onClick: () -> Unit,
+    owner: crow.signals.Owner?,
+) {
     val stage = node.anchorSurface()
-    node.clickable(onClick = onClick)
+    node.setClickable(onClick = onClick, owner = owner)
     node.setClickStage(stage)
 }
 
@@ -1413,23 +1424,32 @@ internal class BorderModifier(
 internal class OnSizeChangedModifier(
     outer: Modifier,
     private val onSizeChanged: (width: Int, height: Int) -> Unit,
+    private val owner: crow.signals.Owner? = crow.signals.currentOwner(),
 ) : Modifier(outer) {
-    override fun applySelf(node: LNode, env: UiEnv) = applyOnSizeChanged(node, onSizeChanged)
+    override fun applySelf(node: LNode, env: UiEnv) =
+        applyOnSizeChangedWithOwner(node, onSizeChanged, owner ?: crow.signals.currentOwner())
 }
 
 internal class OnPlacedModifier(
     outer: Modifier,
     private val onPlaced: (x: Int, y: Int, width: Int, height: Int) -> Unit,
+    private val owner: crow.signals.Owner? = crow.signals.currentOwner(),
 ) : Modifier(outer) {
-    override fun applySelf(node: LNode, env: UiEnv) = applyOnPlaced(node, onPlaced)
+    override fun applySelf(node: LNode, env: UiEnv) =
+        applyOnPlacedWithOwner(node, onPlaced, owner ?: crow.signals.currentOwner())
 }
 
 internal class OnGloballyPositionedModifier(
     outer: Modifier,
     private val onGloballyPositioned: (rootX: Int, rootY: Int, width: Int, height: Int) -> Unit,
+    private val owner: crow.signals.Owner? = crow.signals.currentOwner(),
 ) : Modifier(outer) {
     override fun applySelf(node: LNode, env: UiEnv) =
-        applyOnGloballyPositioned(node, onGloballyPositioned)
+        applyOnGloballyPositionedWithOwner(
+            node,
+            onGloballyPositioned,
+            owner ?: crow.signals.currentOwner(),
+        )
 }
 
 @PublishedApi
@@ -1489,9 +1509,16 @@ internal fun applyBorder(
 }
 
 @PublishedApi
-internal fun applyOnSizeChanged(node: LNode, onSizeChanged: (width: Int, height: Int) -> Unit) {
+internal fun applyOnSizeChanged(node: LNode, onSizeChanged: (width: Int, height: Int) -> Unit): Unit =
+    applyOnSizeChangedWithOwner(node, onSizeChanged, crow.signals.currentOwner())
+
+internal fun applyOnSizeChangedWithOwner(
+    node: LNode,
+    onSizeChanged: (width: Int, height: Int) -> Unit,
+    owner: crow.signals.Owner?,
+) {
     val stage = node.anchorSurface()
-    node.onSizeChanged(onSizeChanged)
+    node.addOnSizeChanged(onSizeChanged, owner)
     node.setSizeChangedStage(stage)
 }
 
@@ -1499,9 +1526,15 @@ internal fun applyOnSizeChanged(node: LNode, onSizeChanged: (width: Int, height:
 internal fun applyOnPlaced(
     node: LNode,
     onPlaced: (x: Int, y: Int, width: Int, height: Int) -> Unit,
+): Unit = applyOnPlacedWithOwner(node, onPlaced, crow.signals.currentOwner())
+
+internal fun applyOnPlacedWithOwner(
+    node: LNode,
+    onPlaced: (x: Int, y: Int, width: Int, height: Int) -> Unit,
+    owner: crow.signals.Owner?,
 ) {
     val stage = node.anchorSurface()
-    node.onPlaced(onPlaced)
+    node.addOnPlaced(onPlaced, owner)
     node.setPlacedStage(stage)
 }
 
@@ -1509,9 +1542,15 @@ internal fun applyOnPlaced(
 internal fun applyOnGloballyPositioned(
     node: LNode,
     onGloballyPositioned: (rootX: Int, rootY: Int, width: Int, height: Int) -> Unit,
+): Unit = applyOnGloballyPositionedWithOwner(node, onGloballyPositioned, crow.signals.currentOwner())
+
+internal fun applyOnGloballyPositionedWithOwner(
+    node: LNode,
+    onGloballyPositioned: (rootX: Int, rootY: Int, width: Int, height: Int) -> Unit,
+    owner: crow.signals.Owner?,
 ) {
     val stage = node.anchorSurface()
-    node.onGloballyPositioned(onGloballyPositioned)
+    node.addOnGloballyPositioned(onGloballyPositioned, owner)
     node.setGlobalPosStage(stage)
 }
 

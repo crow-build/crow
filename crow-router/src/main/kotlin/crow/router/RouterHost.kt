@@ -35,14 +35,16 @@ public val LocalRouter: crow.signals.Context<Router?> = contextOf(null)
 private val LocalRouteNode: crow.signals.Context<RouteNode?> = contextOf(null)
 
 /**
- * The router of the enclosing [RouterHost]. Call it while a screen mounts (`val router = router()`)
- * and use the value in click handlers: they run outside the screen's owner, where contexts can't be
- * read. Throws outside a RouterHost.
+ * The router of the enclosing [RouterHost]. Works while a screen mounts and inside core
+ * owner-restoring handlers (such as `Modifier.clickable`, `Modifier.drawBehind`,
+ * `Modifier.onKeyEvent`, and `onBack`). In coroutines or third-party callbacks that run without a
+ * UI owner, capture it once at mount (`val router = router()`) and use that reference. Throws
+ * outside a [RouterHost].
  */
 public fun router(): Router =
     untrack { LocalRouter.current }
         ?: throw IllegalStateException(
-            "router() found no RouterHost: call it while the screen mounts (val router = router()), not in a click handler"
+            "router() found no RouterHost: call it while the screen mounts (val router = router()) and capture the reference for coroutines or unowned callbacks"
         )
 
 /**

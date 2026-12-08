@@ -7,7 +7,9 @@ import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.inputmethod.EditorInfo
 import crow.motion.Spring
+import crow.runtime.Once
 import crow.runtime.TextState
+import crow.runtime.Ui
 import crow.signals.Owner
 import crow.signals.contextOf
 import crow.signals.currentOwner
@@ -25,6 +27,7 @@ import crow.ui.TransformableState
 import crow.ui.animateBounds
 import crow.ui.background
 import crow.ui.clickable
+import crow.ui.combinedClickable
 import crow.ui.dp
 import crow.ui.draggable
 import crow.ui.drawBehind
@@ -34,6 +37,7 @@ import crow.ui.focusable
 import crow.ui.height
 import crow.ui.onGloballyPositioned
 import crow.ui.onKeyEvent
+import crow.ui.onLongPress
 import crow.ui.onPlaced
 import crow.ui.onSizeChanged
 import crow.ui.size
@@ -413,5 +417,259 @@ class HandlerOwnerContextTest {
             }
 
         assertEquals(0, subscriberCount(colorSignal))
+    }
+
+    @Test
+    @OptIn(crow.signals.SignalInspection::class)
+    fun multipleDrawEntriesResolveTheirOwnContextOverridesDuringReactiveRedraw() {
+        val tickA = signal(0)
+        val tickB = signal(0)
+        val drawASeen = mutableListOf<String>()
+        val drawBSeen = mutableListOf<String>()
+        val withContentSeen = mutableListOf<String>()
+
+        headless(widthDp = 200, heightDp = 200, density = 1f) {
+                val modA =
+                    localTag("entry-A") {
+                        Modifier.size(100.dp).drawBehind {
+                            val v = tickA.value
+                            drawASeen += "${localTag.current}:$v"
+                        }
+                    }
+                val modAB =
+                    localTag("entry-B") {
+                        modA.drawBehind {
+                            val v = tickB.value
+                            drawBSeen += "${localTag.current}:$v"
+                        }
+                    }
+                localTag("entry-C") {
+                    Box(
+                        modAB.drawWithContent {
+                            withContentSeen += localTag.current
+                            drawContent()
+                        }
+                    )
+                }
+            }
+            .use { app ->
+                app.settle()
+                val bmp = Bitmap.createBitmap(200, 200, Bitmap.Config.ARGB_8888)
+                val canvas = Canvas(bmp)
+                app.host.draw(canvas)
+
+                assertEquals(setOf("entry-A:0"), drawASeen.toSet())
+                assertTrue(drawASeen.isNotEmpty())
+                assertEquals(setOf("entry-B:0"), drawBSeen.toSet())
+                assertTrue(drawBSeen.isNotEmpty())
+                assertEquals(setOf("entry-C"), withContentSeen.toSet())
+                assertTrue(withContentSeen.isNotEmpty())
+
+                // Mutate tickA: triggers reactive redraw of the node's single drawReaction;
+                // each draw entry must still read its own construction-time context owner.
+                drawASeen.clear()
+                drawBSeen.clear()
+                withContentSeen.clear()
+                tickA.value = 1
+                app.settle()
+                app.host.draw(canvas)
+
+                assertEquals(setOf("entry-A:1"), drawASeen.toSet())
+                assertTrue(drawASeen.isNotEmpty(), "Expected redraw after tickA change")
+                assertEquals(setOf("entry-B:0"), drawBSeen.toSet())
+                assertTrue(drawBSeen.isNotEmpty())
+                assertEquals(setOf("entry-C"), withContentSeen.toSet())
+
+                // Mutate tickB: also tracked inside withContextOwner, and preserves all owners.
+                drawASeen.clear()
+                drawBSeen.clear()
+                withContentSeen.clear()
+                tickB.value = 2
+                app.settle()
+                app.host.draw(canvas)
+
+                assertEquals(setOf("entry-A:1"), drawASeen.toSet())
+                assertTrue(drawASeen.isNotEmpty(), "Expected redraw after tickB change")
+                assertEquals(setOf("entry-B:2"), drawBSeen.toSet())
+                assertTrue(drawBSeen.isNotEmpty())
+                assertEquals(setOf("entry-C"), withContentSeen.toSet())
+            }
+
+        assertEquals(0, subscriberCount(tickA))
+        assertEquals(0, subscriberCount(tickB))
+    }
+
+    @Test
+    fun callerAndChildModifiersOnSameNodeKeepSeparateClickDrawAndHandlerOwners() {
+        val callerDrawSeen = mutableListOf<String>()
+        val childDrawSeen = mutableListOf<String>()
+        var callerClickSeen: String? = null
+        var childKeySeen: String? = null
+        var childSizeSeen: String? = null
+
+        var reverseClickSeen: String? = null
+        var reverseKeySeen: String? = null
+        var reverseSizeSeen: String? = null
+        var longPressSeen: String? = null
+
+        var combinedClickSeen: String? = null
+        var combinedLongSeen: String? = null
+        var combinedDoubleSeen: String? = null
+        var combinedChildKeySeen: String? = null
+
+        var constantClickSeen: String? = null
+        val constantDrawSeen = mutableListOf<String>()
+
+        // Constructed outside any owner: falls back to applySelf's mount owner.
+        val unownedConstantModifier =
+            Modifier.size(40.dp)
+                .drawBehind { constantDrawSeen += localTag.current }
+                .clickable { constantClickSeen = localTag.current }
+
+        @Ui
+        fun ChildWithOverride(@Once modifier: Modifier) {
+            localTag("child") {
+                Box(
+                    modifier
+                        .drawBehind { childDrawSeen += localTag.current }
+                        .focusable()
+                        .onKeyEvent {
+                            childKeySeen = localTag.current
+                            true
+                        }
+                        .onSizeChanged { _, _ -> childSizeSeen = localTag.current }
+                )
+            }
+        }
+
+        @Ui
+        fun ChildWithKeyFirst(@Once callerModifier: Modifier) {
+            localTag("child-rev") {
+                Box(
+                    Modifier.size(80.dp)
+                        .focusable()
+                        .onKeyEvent {
+                            reverseKeySeen = localTag.current
+                            true
+                        }
+                        .then(callerModifier)
+                )
+            }
+        }
+
+        // A long press with no click on the node: its owner must not fall back to the child's.
+        @Ui
+        fun ChildWithLongPress(@Once callerModifier: Modifier) {
+            localTag("child-long") {
+                Box(
+                    Modifier.size(40.dp)
+                        .focusable()
+                        .onKeyEvent { true }
+                        .then(callerModifier)
+                )
+            }
+        }
+
+        @Ui
+        fun ChildWithCombined(@Once callerModifier: Modifier) {
+            localTag("child-combined") {
+                Box(
+                    callerModifier
+                        .focusable()
+                        .onKeyEvent {
+                            combinedChildKeySeen = localTag.current
+                            true
+                        }
+                )
+            }
+        }
+
+        headless(widthDp = 240, heightDp = 320, density = 1f) {
+                Column(Modifier.fillMaxWidth()) {
+                    localTag("caller") {
+                        ChildWithOverride(
+                            Modifier.size(80.dp)
+                                .drawBehind { callerDrawSeen += localTag.current }
+                                .clickable { callerClickSeen = localTag.current }
+                        )
+                        ChildWithKeyFirst(
+                            Modifier.clickable { reverseClickSeen = localTag.current }
+                                .onSizeChanged { _, _ -> reverseSizeSeen = localTag.current }
+                        )
+                        ChildWithCombined(
+                            Modifier.size(80.dp)
+                                .combinedClickable(
+                                    onLongClick = { combinedLongSeen = localTag.current },
+                                    onDoubleClick = { combinedDoubleSeen = localTag.current },
+                                    onClick = { combinedClickSeen = localTag.current },
+                                )
+                        )
+                    }
+                    localTag("mount-fallback") {
+                        Box(unownedConstantModifier)
+                    }
+                    localTag("caller-long") {
+                        ChildWithLongPress(Modifier.onLongPress { longPressSeen = localTag.current })
+                    }
+                }
+            }
+            .use { app ->
+                app.settle()
+                val bmp = Bitmap.createBitmap(240, 320, Bitmap.Config.ARGB_8888)
+                app.host.draw(Canvas(bmp))
+
+                val column = app.root.child(0)
+                val firstBox = column.child(0)
+                val reverseBox = column.child(1)
+                val combinedBox = column.child(2)
+                val constantBox = column.child(3)
+
+                // Caller drawBehind vs child drawBehind on the same node.
+                assertEquals(setOf("caller"), callerDrawSeen.toSet())
+                assertTrue(callerDrawSeen.isNotEmpty())
+                assertEquals(setOf("child"), childDrawSeen.toSet())
+                assertTrue(childDrawSeen.isNotEmpty())
+
+                // Tap triggers caller's clickable under caller's owner without clobbering
+                // child's onKeyEvent / onSizeChanged owner.
+                app.tap(firstBox.x + 40f, firstBox.y + 40f)
+                assertEquals("caller", callerClickSeen)
+                assertEquals("child", childSizeSeen)
+                assertTrue(firstBox.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_A)))
+                assertEquals("child", childKeySeen)
+
+                // Reverse attachment order: child's onKeyEvent applied first, caller's clickable
+                // applied second — neither clobbers the other.
+                app.tap(reverseBox.x + 40f, reverseBox.y + 40f)
+                assertEquals("caller", reverseClickSeen)
+                assertTrue(reverseBox.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_B)))
+                assertEquals("child-rev", reverseKeySeen)
+                // The caller's size callback, added after the child's key handler took the node's
+                // handler owner, still runs under the caller's owner.
+                assertEquals("caller", reverseSizeSeen)
+
+                // CombinedClickable: click, long-click, double-click all use caller's owner while
+                // child's onKeyEvent on the same node still uses child-combined's owner.
+                combinedBox.invokeClickHandler { combinedBox.onClick?.invoke() }
+                combinedBox.invokeClickHandler { combinedBox.onLongClick?.invoke() }
+                combinedBox.invokeClickHandler { combinedBox.onDoubleClick?.invoke() }
+                assertEquals("caller", combinedClickSeen)
+                assertEquals("caller", combinedLongSeen)
+                assertEquals("caller", combinedDoubleSeen)
+                assertTrue(
+                    combinedBox.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_C))
+                )
+                assertEquals("child-combined", combinedChildKeySeen)
+
+                // Constant modifier constructed with no owner falls back to mount owner.
+                assertEquals(setOf("mount-fallback"), constantDrawSeen.toSet())
+                assertTrue(constantDrawSeen.isNotEmpty())
+                app.tap(constantBox.x + 20f, constantBox.y + 20f)
+                assertEquals("mount-fallback", constantClickSeen)
+
+                val longBox = column.child(4)
+                longBox.invokeClickHandler { longBox.onLongClick?.invoke() }
+                assertEquals("caller-long", longPressSeen)
+            }
     }
 }

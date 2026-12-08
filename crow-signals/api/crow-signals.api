@@ -41,8 +41,10 @@ public final class crow/signals/ApiKt {
 	public static final fun runWithOwner (Lcrow/signals/Owner;Lkotlin/jvm/functions/Function0;)Ljava/lang/Object;
 	public static final fun signal (Ljava/lang/Object;Lcrow/signals/Equality;ZLcrow/signals/Lane;)Lcrow/signals/Signal;
 	public static synthetic fun signal$default (Ljava/lang/Object;Lcrow/signals/Equality;ZLcrow/signals/Lane;ILjava/lang/Object;)Lcrow/signals/Signal;
+	public static final fun swapOwner (Lcrow/signals/Owner;)Lcrow/signals/Owner;
 	public static final fun untrack (Lkotlin/jvm/functions/Function0;)Ljava/lang/Object;
 	public static final fun untrackOr (Ljava/lang/Object;Lkotlin/jvm/functions/Function0;)Ljava/lang/Object;
+	public static final fun withContextOwner (Lcrow/signals/Owner;Lkotlin/jvm/functions/Function0;)Ljava/lang/Object;
 }
 
 public final class crow/signals/AsyncKt {

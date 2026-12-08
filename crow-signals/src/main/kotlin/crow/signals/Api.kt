@@ -204,11 +204,34 @@ public fun <T> detachedRoot(block: (dispose: () -> Unit) -> T): T {
     return runIn(scope) { block { scope.dispose() } }
 }
 
-/** The current owner, for use with [runWithOwner]. */
+/** The current owner, for use with [runWithOwner] and [withContextOwner]. */
 public fun currentOwner(): Owner? = Runtime.owner
 
 /** Runs [block] untracked with [owner] as the current owner (null detaches). */
 public fun <T> runWithOwner(owner: Owner?, block: () -> T): T = runIn(owner, block)
+
+/**
+ * Runs [block] with [owner] as the active context owner while preserving the current reactive
+ * tracking observer (unlike [runWithOwner], which runs untracked).
+ *
+ * Use this inside tracked work such as a draw [Reaction] that needs to resolve [Context] values
+ * from a specific [Owner] without suspending dependency tracking.
+ */
+public inline fun <T> withContextOwner(owner: Owner?, block: () -> T): T {
+    val prev = swapOwner(owner)
+    try {
+        return block()
+    } finally {
+        swapOwner(prev)
+    }
+}
+
+@PublishedApi
+internal fun swapOwner(owner: Owner?): Owner? {
+    val prev = Runtime.owner
+    Runtime.owner = owner
+    return prev
+}
 
 /** Runs [block] without tracking: reads inside it don't subscribe the current computation. */
 public inline fun <T> untrack(block: () -> T): T {

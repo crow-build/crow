@@ -185,6 +185,117 @@ class CrowLintDiagnosticsTest {
     }
 
     @Test
+    fun cr3002ExemptsCoreOwnerRestoringApisAndStillWarnsOnUnownedCallbacks() {
+        val result =
+            TestCompiler.compile(
+                "diag-cr3002-exemptions",
+                mapOf(
+                    "Prelude.kt" to prelude,
+                    "RouterStub.kt" to
+                        """
+                        package crow.router
+                        class Router { fun push(path: String) {} }
+                        fun router(): Router = Router()
+                        """
+                            .trimIndent(),
+                    "UiStubs.kt" to
+                        """
+                        package crow.ui
+                        import crow.runtime.Once
+                        import crow.runtime.Ui
+
+                        open class Modifier { companion object : Modifier() }
+                        class DrawScope
+                        class ContentDrawScope
+                        class PlatformKeyEvent
+
+                        fun Modifier.drawBehind(onDraw: DrawScope.() -> Unit): Modifier = this
+                        fun Modifier.drawWithContent(onDraw: ContentDrawScope.() -> Unit): Modifier = this
+                        @Ui fun Canvas(@Once modifier: Modifier, @Once onDraw: DrawScope.() -> Unit) {}
+                        fun Modifier.clickable(onClick: () -> Unit): Modifier = this
+                        fun Modifier.combinedClickable(
+                            onLongClick: (() -> Unit)? = null,
+                            onDoubleClick: (() -> Unit)? = null,
+                            onClick: () -> Unit,
+                        ): Modifier = this
+                        fun Modifier.onKeyEvent(onKeyEvent: (PlatformKeyEvent) -> Boolean): Modifier = this
+                        fun Modifier.onSizeChanged(onSizeChanged: (Int, Int) -> Unit): Modifier = this
+                        fun Modifier.onPlaced(onPlaced: (Int, Int, Int, Int) -> Unit): Modifier = this
+                        fun Modifier.onGloballyPositioned(
+                            onGloballyPositioned: (Int, Int, Int, Int) -> Unit
+                        ): Modifier = this
+                        @Ui fun Box(@Once modifier: Modifier = Modifier) {}
+                        """
+                            .trimIndent(),
+                    "App.kt" to
+                        """
+                        import crow.router.router
+                        import crow.runtime.*
+                        import crow.signals.*
+                        import crow.ui.*
+
+                        val LocalTag: Context<String> = contextOf("default")
+
+                        fun launchFake(block: () -> Unit) { block() }
+                        object FakeOther {
+                            fun clickable(onClick: () -> Unit) { onClick() }
+                        }
+
+                        @Ui fun ExemptedCoreApis() {
+                            Box(
+                                Modifier
+                                    .drawBehind { LocalTag.current }
+                                    .drawWithContent { LocalTag.current }
+                                    .clickable { router().push(LocalTag.current) }
+                                    .combinedClickable(
+                                        onLongClick = { LocalTag.current },
+                                        onDoubleClick = { router().push("/dbl") },
+                                        onClick = { LocalTag.current },
+                                    )
+                                    .onKeyEvent {
+                                        LocalTag.current
+                                        true
+                                    }
+                                    .onSizeChanged { _, _ -> LocalTag.current }
+                                    .onPlaced { _, _, _, _ -> LocalTag.current }
+                                    .onGloballyPositioned { _, _, _, _ -> LocalTag.current }
+                            )
+                            Canvas(Modifier) { LocalTag.current }
+                            onBack { router().push("/back") }
+                            onBack(
+                                enabled = { true },
+                                preview = {
+                                    LocalTag.current
+                                    null
+                                },
+                            ) {
+                                LocalTag.current
+                            }
+                        }
+
+                        @Ui fun StillWarnedUnownedCallbacks() {
+                            // 1: arbitrary @Ui callback (Button.onClick) is not guaranteed owner-preserving.
+                            Button(onClick = { router().push("/btn") })
+                            // 2: unowned coroutine/callback nested inside an exempted core API still warns.
+                            Box(Modifier.clickable { launchFake { LocalTag.current } })
+                            // 3: onBack(enabled = ...) does not restore owner.
+                            onBack(enabled = { LocalTag.current == "yes" }) {}
+                            // 4: unrelated function sharing a name outside crow.ui still warns.
+                            FakeOther.clickable { LocalTag.current }
+                        }
+                        """
+                            .trimIndent(),
+                ),
+            )
+        assertTrue(result.ok, "CR3002 must be a warning, not an error:\n${result.messages}")
+        assertEquals(
+            List(4) { "CR3002" },
+            warningCodes(result),
+            result.messages,
+        )
+    }
+
+    @Test
     fun cr3003WarnsOnSignalWriteInsideDerivationAndAllowsPureDerivations() {
         val result =
             TestCompiler.compile(
