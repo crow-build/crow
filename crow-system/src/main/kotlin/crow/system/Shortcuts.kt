@@ -50,8 +50,14 @@ public sealed interface ShortcutTarget {
  * Icon rendered for a dynamic or pinned shortcut (`SHORTCUTS.md` §2, §2.3).
  *
  * Pure data variants keep shortcut descriptors testable in JVM fakes ([FakeShortcuts]) with value
- * equality for reactive diffing, while the Android implementation rasterizes them into platform
- * `android.graphics.drawable.Icon` instances sized for Android's 108 dp adaptive icon canvas.
+ * equality for reactive diffing. On Android, `ProcessHost.shortcuts` rasterizes `AdaptiveImage`,
+ * `AdaptiveFile`, and `Monogram` icons off the UI thread (`Dispatchers.Default`) into platform
+ * `android.graphics.drawable.Icon` instances sized for Android's 108 dp adaptive icon canvas (with
+ * a 72 dp centered safe zone) and caches them in a bounded content-keyed LRU cache.
+ *
+ * To build adaptive icons from a `crow.ui.VectorSymbol` or `crow-image` source (`Bitmap` /
+ * `ImageLoader`), use `toAdaptiveIconPng` / `loadAdaptiveIconPng` from `crow-ui` and pass the
+ * encoded bytes to [AdaptiveImage].
  */
 public sealed interface ShortcutIcon {
     /**
@@ -202,9 +208,18 @@ public interface Shortcuts {
      * on ties) and truncating to [maxDynamicCount]. Prefer [sync] or [AppShortcuts] when shortcuts
      * derive from reactive signals, and use [setDynamic] for one-shot imperative publishes.
      *
-     * Throws [IllegalArgumentException] if [shortcuts] contains duplicate [Shortcut.id] values.
-     * Returns `true` when applied immediately, or `false` when deferred due to platform background
-     * rate limiting (pending updates automatically flush on the next foreground return).
+     * **Threading:** Validation, normalization, and background rate-limit checks run synchronously
+     * on the calling thread (throwing [IllegalArgumentException] immediately on duplicate
+     * [Shortcut.id] values). On Android, icon rasterization (`AdaptiveImage`, `AdaptiveFile`,
+     * `Monogram`), content-keyed LRU caching, and `ShortcutManager.setDynamicShortcuts` execute off
+     * the UI thread on `Dispatchers.Default` so reactive effects on `Dispatchers.Crow` never block.
+     * Each call advances a monotonic generation counter and cancels any in-flight publish so a slow
+     * superseded list can never overwrite a newer list, [remove], [disable], or [removeAll], and
+     * disposing `ProcessHost.owner` cancels pending work and clears cached bitmaps.
+     *
+     * Returns `true` when accepted for publishing (immediately in [FakeShortcuts], or scheduled
+     * off-thread on Android), or `false` when deferred due to platform background rate limiting
+     * (pending updates automatically flush on the next foreground return).
      */
     public fun setDynamic(shortcuts: List<Shortcut>): Boolean
 
@@ -219,6 +234,10 @@ public interface Shortcuts {
      * Asks the default launcher to pin [shortcut] to the home screen. Call from a foreground user
      * action (such as tapping a "Pin to Home" button); returns [ShortcutPinResult.AlreadyPinned] if
      * [shortcut]'s id is already pinned or [ShortcutPinResult.Unsupported] if the launcher declines.
+     *
+     * **Threading:** On Android, reuses the same content-keyed icon LRU cache as [setDynamic]; if
+     * the icon is not yet cached, it is rasterized synchronously on the calling thread so the
+     * launcher's acceptance result can be returned immediately.
      */
     public fun requestPin(shortcut: Shortcut): ShortcutPinResult
 

@@ -19,6 +19,8 @@ import crow.showcase.gestures.GesturesChatStudio
 import crow.showcase.overlays.OverlaysTourStudio
 import crow.showcase.parallax.ParallaxScrollStudio
 import crow.signals.untrack
+import crow.symbols.Symbols
+import crow.symbols.rounded.Palette
 import crow.system.AppShortcuts
 import crow.system.ShortcutIcon
 import crow.ui.Box
@@ -32,6 +34,7 @@ import crow.ui.SystemBars
 import crow.ui.dp
 import crow.ui.fillMaxSize
 import crow.ui.interactiveNavGesture
+import crow.ui.toAdaptiveIconPng
 
 /** Top-level navigation destinations in Crow Showcase. */
 public sealed interface ShowcaseRoute {
@@ -140,7 +143,8 @@ public fun ShowcaseRoot(
         if (target != null) openTarget(target)
     }
 
-    // Publish reactive dynamic shortcuts tinted with the active accent (2 static + 2 dynamic = 4).
+    // Publish reactive dynamic shortcuts tinted with the active accent (2 static + 2 dynamic = 4):
+    // Design uses a crow-symbols VectorSymbol adaptive icon; Data uses a Monogram adaptive icon.
     AppShortcuts {
         val accent = store.accentColor.value
         shortcut(
@@ -148,7 +152,13 @@ public fun ShowcaseRoot(
             shortLabel = "Design",
             uri = "crow://showcase/design",
             longLabel = "OKLCH Design Studio",
-            icon = ShortcutIcon.Monogram("DS", backgroundColor = accent),
+            icon =
+                ShortcutIcon.AdaptiveImage(
+                    Symbols.Rounded.Palette.toAdaptiveIconPng(
+                        tint = 0xFFFFFFFF.toInt(),
+                        background = accent,
+                    )
+                ),
         )
         shortcut(
             id = "data",

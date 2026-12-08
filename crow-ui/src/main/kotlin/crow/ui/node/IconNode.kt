@@ -189,12 +189,15 @@ internal class IconNode(
  * one).
  */
 internal object SymbolFonts {
+    private val lock = Any()
     private val faces = HashMap<String, Any>() // asset path -> Typeface, or MISSING
     private val MISSING = Any()
 
     fun typeface(context: android.content.Context, asset: String): android.graphics.Typeface? {
-        val known = faces[asset]
-        if (known != null) return known as? android.graphics.Typeface
+        synchronized(lock) {
+            val known = faces[asset]
+            if (known != null) return known as? android.graphics.Typeface
+        }
         val face =
             try {
                 context.assets.open(asset).close()
@@ -202,7 +205,11 @@ internal object SymbolFonts {
             } catch (_: java.io.IOException) {
                 null
             }
-        faces[asset] = face ?: MISSING
+        synchronized(lock) {
+            val existing = faces[asset]
+            if (existing != null) return existing as? android.graphics.Typeface
+            faces[asset] = face ?: MISSING
+        }
         return face
     }
 
@@ -227,16 +234,20 @@ internal object SymbolFonts {
         val key =
             (glyph.fontAsset.hashCode().toLong() shl 32) or
                 (glyph.codepoint.toLong() and 0xFFFFFFFFL)
-        outlines[key]?.let {
-            return it
-        }
-        probe.typeface = face
-        probe.textSize = 48f
-        val chars = Character.toChars(glyph.codepoint)
-        probePath.reset()
-        probe.getTextPath(chars, 0, chars.size, 0f, 48f, probePath)
-        val has = !probePath.isEmpty
-        outlines[key] = has
+        val has =
+            synchronized(lock) {
+                outlines[key]?.let {
+                    return it
+                }
+                probe.typeface = face
+                probe.textSize = 48f
+                val chars = Character.toChars(glyph.codepoint)
+                probePath.reset()
+                probe.getTextPath(chars, 0, chars.size, 0f, 48f, probePath)
+                val outlinePresent = !probePath.isEmpty
+                outlines[key] = outlinePresent
+                outlinePresent
+            }
         if (
             !has &&
                 context.applicationInfo.flags and
@@ -278,13 +289,24 @@ internal object SymbolFonts {
      */
     fun instance(base: android.graphics.Typeface, settings: String): android.graphics.Typeface {
         val key = base to settings
-        instances[key]?.let {
-            return it
+        synchronized(lock) {
+            instances[key]?.let {
+                return it
+            }
+            scratch.typeface = base
+            scratch.fontVariationSettings = settings
+            val derived = scratch.typeface ?: base
+            instances[key] = derived
+            return derived
         }
-        scratch.typeface = base
-        scratch.fontVariationSettings = settings
-        val derived = scratch.typeface ?: base
-        instances[key] = derived
-        return derived
+    }
+
+    /** Clears cached typefaces and outline checks for isolated unit tests. */
+    internal fun clearCachesForTest() {
+        synchronized(lock) {
+            faces.clear()
+            outlines.clear()
+            instances.clear()
+        }
     }
 }

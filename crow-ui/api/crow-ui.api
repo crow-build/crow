@@ -1,3 +1,14 @@
+public final class crow/image/AdaptiveIconImageLoaderKt {
+	public static final fun loadAdaptiveIconBitmap (Lcrow/image/ImageLoader;Lcrow/image/ImageRequest;ILkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public static final fun loadAdaptiveIconBitmap (Lcrow/image/ImageLoader;Ljava/lang/Object;ILkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public static synthetic fun loadAdaptiveIconBitmap$default (Lcrow/image/ImageLoader;Lcrow/image/ImageRequest;ILkotlin/coroutines/Continuation;ILjava/lang/Object;)Ljava/lang/Object;
+	public static synthetic fun loadAdaptiveIconBitmap$default (Lcrow/image/ImageLoader;Ljava/lang/Object;ILkotlin/coroutines/Continuation;ILjava/lang/Object;)Ljava/lang/Object;
+	public static final fun loadAdaptiveIconPng (Lcrow/image/ImageLoader;Lcrow/image/ImageRequest;ILkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public static final fun loadAdaptiveIconPng (Lcrow/image/ImageLoader;Ljava/lang/Object;ILkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public static synthetic fun loadAdaptiveIconPng$default (Lcrow/image/ImageLoader;Lcrow/image/ImageRequest;ILkotlin/coroutines/Continuation;ILjava/lang/Object;)Ljava/lang/Object;
+	public static synthetic fun loadAdaptiveIconPng$default (Lcrow/image/ImageLoader;Ljava/lang/Object;ILkotlin/coroutines/Continuation;ILjava/lang/Object;)Ljava/lang/Object;
+}
+
 public abstract class crow/image/BitmapTransformation : crow/image/Transformation {
 	public fun <init> ()V
 	public final fun transform (Ljava/lang/Object;IILkotlin/coroutines/Continuation;)Ljava/lang/Object;
@@ -247,6 +258,20 @@ public final class crow/ui/ActivityContracts$StartIntent : crow/ui/ActivityContr
 	public synthetic fun createIntent (Ljava/lang/Object;)Landroid/content/Intent;
 	public synthetic fun parseResult (ILandroid/content/Intent;)Ljava/lang/Object;
 	public fun parseResult (ILandroid/content/Intent;)Lkotlin/Pair;
+}
+
+public final class crow/ui/AdaptiveIconsKt {
+	public static final field ADAPTIVE_ICON_DEFAULT_SIZE_PX I
+	public static final field ADAPTIVE_ICON_MAX_SIZE_PX I
+	public static final fun adaptiveIconSizePx (F)I
+	public static final fun toAdaptiveIconBitmap (Landroid/graphics/Bitmap;I)Landroid/graphics/Bitmap;
+	public static final fun toAdaptiveIconBitmap (Lcrow/ui/VectorSymbol;IIILcrow/ui/SymbolStyle;Landroid/content/Context;)Landroid/graphics/Bitmap;
+	public static synthetic fun toAdaptiveIconBitmap$default (Landroid/graphics/Bitmap;IILjava/lang/Object;)Landroid/graphics/Bitmap;
+	public static synthetic fun toAdaptiveIconBitmap$default (Lcrow/ui/VectorSymbol;IIILcrow/ui/SymbolStyle;Landroid/content/Context;ILjava/lang/Object;)Landroid/graphics/Bitmap;
+	public static final fun toAdaptiveIconPng (Landroid/graphics/Bitmap;I)[B
+	public static final fun toAdaptiveIconPng (Lcrow/ui/VectorSymbol;IIILcrow/ui/SymbolStyle;Landroid/content/Context;)[B
+	public static synthetic fun toAdaptiveIconPng$default (Landroid/graphics/Bitmap;IILjava/lang/Object;)[B
+	public static synthetic fun toAdaptiveIconPng$default (Lcrow/ui/VectorSymbol;IIILcrow/ui/SymbolStyle;Landroid/content/Context;ILjava/lang/Object;)[B
 }
 
 public final class crow/ui/Alignment {

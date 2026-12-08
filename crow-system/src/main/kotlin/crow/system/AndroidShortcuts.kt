@@ -11,12 +11,12 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Paint
-import android.graphics.Rect
 import android.graphics.Typeface
 import android.graphics.drawable.Icon
 import android.net.Uri
 import android.os.Build
 import crow.runtime.EXTRA_SHORTCUT_ID
+import crow.runtime.MemoryPressure
 import crow.runtime.ProcessHost
 import crow.runtime.onShortcutUsed
 import crow.signals.Read
@@ -24,32 +24,85 @@ import crow.signals.Signal
 import crow.signals.effect
 import crow.signals.externalSignal
 import crow.signals.flush
+import crow.signals.onCleanup
 import crow.signals.runWithOwner
+import crow.ui.ADAPTIVE_ICON_DEFAULT_SIZE_PX
+import crow.ui.adaptiveIconSizePx
+import crow.ui.toAdaptiveIconBitmap
 import java.util.Locale
+import kotlin.coroutines.coroutineContext
+import kotlinx.coroutines.CompletableJob
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineExceptionHandler
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 
 /**
  * Android [Shortcuts] implementation backed by platform [ShortcutManager] (API 26–36, zero
- * AndroidX) (`SHORTCUTS.md` §2, §4–5).
+ * AndroidX) (`SHORTCUTS.md` §2, §2.3, §4–5).
  *
- * Defers background `setDynamic` updates when [ShortcutManager.isRateLimitingActive] is `true`
- * until [ProcessHost.isForeground] returns to `true`, refreshes [pinnedIds] on foreground return
- * and via a non-exported pin confirmation broadcast, and listens to [ProcessHost.onShortcutUsed] so
- * `CrowActivity` launches report shortcut usage automatically.
+ * **Threading & caching:**
+ * - [setDynamic] validates and normalizes synchronously on the calling thread, checks background
+ *   rate limiting, cancels any superseded in-flight publish, and dispatches icon rasterization plus
+ *   [ShortcutManager.setDynamicShortcuts] onto [rasterDispatcher] (default [Dispatchers.Default])
+ *   so reactive [AppShortcuts] / [Shortcuts.sync] effects never block `Dispatchers.Crow` / the UI
+ *   thread.
+ * - Rasterized icons (`Monogram`, `AdaptiveImage`, `AdaptiveFile`) are stored in a bounded
+ *   content-keyed LRU cache ([ShortcutIconCache]) that trims on [MemoryPressure] and clears on
+ *   [close].
+ * - A monotonic generation counter paired with a dedicated `publishLock` guarantees that a slow
+ *   superseded list can never overwrite a newer [setDynamic], [remove], [disable], or [removeAll],
+ *   and never publishes after [close] / [ProcessHost.owner] disposal.
+ * - Defers background `setDynamic` updates when [ShortcutManager.isRateLimitingActive] is `true`
+ *   until [ProcessHost.isForeground] returns to `true`, refreshes [pinnedIds] on foreground return
+ *   and via a non-exported pin confirmation broadcast, and listens to [ProcessHost.onShortcutUsed]
+ *   so `CrowActivity` launches report shortcut usage automatically.
  */
 internal class AndroidShortcuts(
     private val process: ProcessHost,
     private val context: Context,
     private val isRateLimiting: (ShortcutManager) -> Boolean = { it.isRateLimitingActive },
+    private val rasterDispatcher: CoroutineDispatcher = Dispatchers.Default,
+    maxCacheEntries: Int = DEFAULT_ICON_CACHE_CAPACITY,
+    private val iconRasterizer: ((Context, ShortcutIcon, Int) -> Icon?)? = null,
 ) : Shortcuts, AutoCloseable {
-    private val lock = Any()
+    // Lock ordering invariant: never acquire publishLock while holding stateLock
+    // (valid orders are publishLock -> stateLock, or stateLock alone).
+    private val stateLock = Any()
+    private val publishLock = Any()
     private val shortcutManager: ShortcutManager? =
         context.getSystemService(ShortcutManager::class.java)
     private val pinnedIdsSignal: Signal<Set<String>> = externalSignal(queryPinnedIds())
     private val pinBroadcastAction: String =
         "crow.system.SHORTCUT_PINNED.${System.identityHashCode(this)}"
+    private val rasterJob: CompletableJob = SupervisorJob()
+    private val rasterScope: CoroutineScope =
+        CoroutineScope(
+            rasterJob +
+                rasterDispatcher +
+                CoroutineExceptionHandler { _, throwable ->
+                    SystemLog.warn(TAG, "Shortcut icon rasterization failed.", throwable)
+                }
+        )
+
+    internal val iconCache: ShortcutIconCache = ShortcutIconCache(maxCacheEntries)
+
     private var pinReceiver: BroadcastReceiver? = null
     private var pendingDynamic: List<Shortcut>? = null
+    private var inFlightDynamic: List<Shortcut>? = null
+    private var activePublishJob: Job? = null
+    private var activeGeneration: Long = 0L
     private var closed: Boolean = false
+
+    internal val isRasterScopeCancelled: Boolean
+        get() = rasterJob.isCancelled
 
     override val maxDynamicCount: Int
         get() {
@@ -69,10 +122,15 @@ internal class AndroidShortcuts(
         get() = pinnedIdsSignal
 
     init {
-        if (!process.owner.isDisposed) {
+        if (process.owner.isDisposed) {
+            closed = true
+            rasterJob.cancel()
+        } else {
             var lastForeground = process.isForeground.peek()
             runWithOwner(process.owner) {
+                onCleanup { close() }
                 process.onShortcutUsed { id -> reportUsed(id) }
+                process.onMemoryPressure { pressure -> onMemoryPressure(pressure) }
                 effect({ process.isForeground.value }) { fg, _ ->
                     val wasForeground = lastForeground
                     lastForeground = fg
@@ -100,7 +158,7 @@ internal class AndroidShortcuts(
     }
 
     override fun requestPin(shortcut: Shortcut): ShortcutPinResult {
-        if (synchronized(lock) { closed }) return ShortcutPinResult.Unsupported
+        if (synchronized(stateLock) { closed }) return ShortcutPinResult.Unsupported
         val sm = shortcutManager ?: return ShortcutPinResult.Unsupported
         if (!isPinSupported) return ShortcutPinResult.Unsupported
         val currentPinned = queryPinnedIds()
@@ -119,7 +177,15 @@ internal class AndroidShortcuts(
                 callbackIntent,
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
             )
-        val info = buildShortcutInfo(context, shortcut, effectiveRank = shortcut.rank)
+        val targetSizePx = resolveTargetIconSizePx()
+        val resolvedIcon = shortcut.icon?.let { resolveShortcutIcon(it, targetSizePx) }
+        val info =
+            buildShortcutInfo(
+                context = context,
+                shortcut = shortcut,
+                effectiveRank = shortcut.rank,
+                resolvedIcon = resolvedIcon,
+            )
         val accepted =
             try {
                 sm.requestPinShortcut(info, callbackPending.intentSender)
@@ -137,12 +203,37 @@ internal class AndroidShortcuts(
             require(id.isNotBlank()) { "Shortcut id must not be blank" }
         }
         val idSet = ids.toSet()
-        synchronized(lock) { pendingDynamic = pendingDynamic?.filterNot { it.id in idSet } }
-        val sm = shortcutManager ?: return
-        try {
-            sm.disableShortcuts(ids, message)
-        } catch (t: Throwable) {
-            SystemLog.warn(TAG, "disableShortcuts failed for $ids.", t)
+        val sm = shortcutManager
+        val filteredInFlight: List<Shortcut>?
+        val previousJob: Job?
+        val expectedGen: Long
+        synchronized(stateLock) {
+            pendingDynamic = pendingDynamic?.filterNot { it.id in idSet }
+            val currentInFlight = inFlightDynamic
+            if (currentInFlight != null) {
+                expectedGen = ++activeGeneration
+                previousJob = activePublishJob
+                activePublishJob = null
+                inFlightDynamic = null
+                filteredInFlight = currentInFlight.filterNot { it.id in idSet }
+            } else {
+                expectedGen = -1L
+                previousJob = null
+                filteredInFlight = null
+            }
+        }
+        previousJob?.cancel()
+        if (sm != null) {
+            synchronized(publishLock) {
+                try {
+                    sm.disableShortcuts(ids, message)
+                } catch (t: Throwable) {
+                    SystemLog.warn(TAG, "disableShortcuts failed for $ids.", t)
+                }
+            }
+        }
+        if (filteredInFlight != null && !synchronized(stateLock) { closed }) {
+            applyDynamic(filteredInFlight, onlyIfGeneration = expectedGen)
         }
     }
 
@@ -152,89 +243,259 @@ internal class AndroidShortcuts(
             require(id.isNotBlank()) { "Shortcut id must not be blank" }
         }
         val idSet = ids.toSet()
-        synchronized(lock) { pendingDynamic = pendingDynamic?.filterNot { it.id in idSet } }
-        val sm = shortcutManager ?: return
-        try {
-            sm.removeDynamicShortcuts(ids)
-        } catch (t: Throwable) {
-            SystemLog.warn(TAG, "removeDynamicShortcuts failed for $ids.", t)
+        val sm = shortcutManager
+        val filteredInFlight: List<Shortcut>?
+        val previousJob: Job?
+        val expectedGen: Long
+        synchronized(stateLock) {
+            pendingDynamic = pendingDynamic?.filterNot { it.id in idSet }
+            val currentInFlight = inFlightDynamic
+            if (currentInFlight != null) {
+                expectedGen = ++activeGeneration
+                previousJob = activePublishJob
+                activePublishJob = null
+                inFlightDynamic = null
+                filteredInFlight = currentInFlight.filterNot { it.id in idSet }
+            } else {
+                expectedGen = -1L
+                previousJob = null
+                filteredInFlight = null
+            }
+        }
+        previousJob?.cancel()
+        if (sm != null) {
+            synchronized(publishLock) {
+                try {
+                    sm.removeDynamicShortcuts(ids)
+                } catch (t: Throwable) {
+                    SystemLog.warn(TAG, "removeDynamicShortcuts failed for $ids.", t)
+                }
+            }
+        }
+        if (filteredInFlight != null && !synchronized(stateLock) { closed }) {
+            applyDynamic(filteredInFlight, onlyIfGeneration = expectedGen)
         }
     }
 
     override fun removeAll() {
-        synchronized(lock) { pendingDynamic = null }
+        val previousJob: Job?
+        synchronized(stateLock) {
+            activeGeneration++
+            previousJob = activePublishJob
+            activePublishJob = null
+            pendingDynamic = null
+            inFlightDynamic = null
+        }
+        previousJob?.cancel()
         val sm = shortcutManager ?: return
-        try {
-            sm.removeAllDynamicShortcuts()
-        } catch (t: Throwable) {
-            SystemLog.warn(TAG, "removeAllDynamicShortcuts failed.", t)
+        synchronized(publishLock) {
+            try {
+                sm.removeAllDynamicShortcuts()
+            } catch (t: Throwable) {
+                SystemLog.warn(TAG, "removeAllDynamicShortcuts failed.", t)
+            }
         }
     }
 
     override fun close() {
-        val receiver =
-            synchronized(lock) {
-                if (closed) return
-                closed = true
-                pendingDynamic = null
-                val r = pinReceiver
-                pinReceiver = null
-                r
-            } ?: return
-        try {
-            context.unregisterReceiver(receiver)
-        } catch (_: Throwable) {
-            // Receiver may already be unregistered during teardown.
+        val previousJob: Job?
+        val receiver: BroadcastReceiver?
+        synchronized(stateLock) {
+            if (closed) return
+            closed = true
+            activeGeneration++
+            pendingDynamic = null
+            inFlightDynamic = null
+            previousJob = activePublishJob
+            activePublishJob = null
+            receiver = pinReceiver
+            pinReceiver = null
+        }
+        previousJob?.cancel()
+        rasterJob.cancel()
+        iconCache.clear()
+        if (receiver != null) {
+            try {
+                context.unregisterReceiver(receiver)
+            } catch (_: Throwable) {
+                // Receiver may already be unregistered during teardown.
+            }
         }
     }
 
-    private fun applyDynamic(normalized: List<Shortcut>): Boolean {
+    /**
+     * Blocks until any currently scheduled off-thread dynamic-shortcut publish completes.
+     * Intended strictly for deterministic unit and Robolectric tests.
+     */
+    internal fun awaitPendingPublish(timeoutMs: Long = 5_000L) {
+        val deadline = System.nanoTime() + timeoutMs * 1_000_000L
+        while (true) {
+            val job = synchronized(stateLock) { activePublishJob }
+            if (job == null || job.isCompleted) return
+            val remainingMs = ((deadline - System.nanoTime()) / 1_000_000L).coerceAtLeast(1L)
+            runBlocking { withTimeout(remainingMs) { job.join() } }
+            val current = synchronized(stateLock) { activePublishJob }
+            if (current == null || current === job || current.isCompleted) return
+        }
+    }
+
+    private fun applyDynamic(
+        normalized: List<Shortcut>,
+        onlyIfGeneration: Long? = null,
+    ): Boolean {
         val sm = shortcutManager
         if (sm == null) {
             SystemLog.warn(TAG, "ShortcutManager system service is unavailable.")
             return false
         }
+        if (
+            synchronized(stateLock) {
+                closed || (onlyIfGeneration != null && activeGeneration != onlyIfGeneration)
+            }
+        ) {
+            return false
+        }
         val rateLimited = runCatching { isRateLimiting(sm) }.getOrDefault(false)
         if (rateLimited) {
-            synchronized(lock) { pendingDynamic = normalized }
+            val previousJob: Job?
+            synchronized(stateLock) {
+                if (closed || (onlyIfGeneration != null && activeGeneration != onlyIfGeneration)) {
+                    return false
+                }
+                activeGeneration++
+                previousJob = activePublishJob
+                activePublishJob = null
+                inFlightDynamic = null
+                pendingDynamic = normalized
+            }
+            previousJob?.cancel()
             SystemLog.warn(
                 TAG,
                 "ShortcutManager rate limiting is active; deferring ${normalized.size} dynamic shortcut(s) until foreground.",
             )
             return false
         }
-        synchronized(lock) { pendingDynamic = null }
-        val infos =
-            normalized.mapIndexed { index, shortcut ->
-                buildShortcutInfo(context, shortcut, effectiveRank = index)
+
+        val previousJob: Job?
+        val job: Job
+        val gen: Long
+        synchronized(stateLock) {
+            if (closed || (onlyIfGeneration != null && activeGeneration != onlyIfGeneration)) {
+                return false
             }
-        val applied =
-            try {
-                sm.setDynamicShortcuts(infos)
-            } catch (t: Throwable) {
-                SystemLog.warn(TAG, "setDynamicShortcuts failed.", t)
-                false
-            }
-        if (!applied) {
-            synchronized(lock) { pendingDynamic = normalized }
+            gen = ++activeGeneration
+            pendingDynamic = null
+            inFlightDynamic = normalized
+            previousJob = activePublishJob
+            job =
+                rasterScope.launch(start = CoroutineStart.LAZY) {
+                    rasterizeAndPublish(sm, normalized, gen)
+                }
+            activePublishJob = job
         }
-        return applied
+        previousJob?.cancel()
+        job.start()
+        return true
+    }
+
+    private suspend fun rasterizeAndPublish(
+        sm: ShortcutManager,
+        normalized: List<Shortcut>,
+        gen: Long,
+    ) {
+        val targetSizePx = resolveTargetIconSizePx()
+        val infos = ArrayList<ShortcutInfo>(normalized.size)
+        for (index in normalized.indices) {
+            if (!coroutineContext.isActive || !isGenerationCurrent(gen)) return
+            val shortcut = normalized[index]
+            val resolvedIcon = shortcut.icon?.let { resolveShortcutIcon(it, targetSizePx) }
+            if (!coroutineContext.isActive || !isGenerationCurrent(gen)) return
+            infos +=
+                buildShortcutInfo(
+                    context = context,
+                    shortcut = shortcut,
+                    effectiveRank = index,
+                    resolvedIcon = resolvedIcon,
+                )
+        }
+
+        synchronized(publishLock) {
+            val stillCurrent = synchronized(stateLock) { !closed && gen == activeGeneration }
+            if (!stillCurrent) return
+            val applied =
+                try {
+                    sm.setDynamicShortcuts(infos)
+                } catch (t: Throwable) {
+                    SystemLog.warn(TAG, "setDynamicShortcuts failed.", t)
+                    false
+                }
+            synchronized(stateLock) {
+                if (!closed && gen == activeGeneration) {
+                    inFlightDynamic = null
+                    if (!applied) {
+                        pendingDynamic = normalized
+                    }
+                }
+            }
+        }
+    }
+
+    private fun isGenerationCurrent(gen: Long): Boolean =
+        synchronized(stateLock) { !closed && gen == activeGeneration }
+
+    private fun resolveTargetIconSizePx(): Int {
+        val density =
+            runCatching { context.resources.displayMetrics.density }.getOrDefault(2f)
+        return if (density.isFinite() && density > 0f) {
+            adaptiveIconSizePx(density)
+        } else {
+            ADAPTIVE_ICON_SIZE_PX
+        }
+    }
+
+    internal fun resolveShortcutIcon(icon: ShortcutIcon, sizePx: Int = ADAPTIVE_ICON_SIZE_PX): Icon? {
+        if (synchronized(stateLock) { closed }) return null
+        val key = ShortcutIconCacheKey.from(icon, sizePx)
+        val rasterize: () -> Icon? = {
+            if (iconRasterizer != null) {
+                iconRasterizer.invoke(context, icon, sizePx)
+            } else {
+                buildShortcutIcon(context, icon, sizePx)
+            }
+        }
+        if (key == null) return rasterize()
+        val resolved = iconCache.getOrPut(key, rasterize)
+        if (synchronized(stateLock) { closed }) {
+            iconCache.clear()
+            return null
+        }
+        return resolved
+    }
+
+    private fun onMemoryPressure(pressure: MemoryPressure) {
+        when (pressure) {
+            MemoryPressure.Moderate -> iconCache.trimTo(iconCache.maxEntries / 2)
+            MemoryPressure.Critical -> iconCache.clear()
+        }
     }
 
     private fun onReturnedToForeground() {
-        val deferred =
-            synchronized(lock) {
-                if (closed) return
-                pendingDynamic.also { pendingDynamic = null }
-            }
+        val deferred: List<Shortcut>?
+        val expectedGen: Long
+        synchronized(stateLock) {
+            if (closed) return
+            deferred = pendingDynamic
+            pendingDynamic = null
+            expectedGen = activeGeneration
+        }
         pinnedIdsSignal.value = queryPinnedIds()
         if (deferred == null) return
         val rebounded = deferred.take(maxDynamicCount)
-        applyDynamic(rebounded)
+        applyDynamic(rebounded, onlyIfGeneration = expectedGen)
     }
 
     private fun ensurePinReceiverRegistered() {
-        synchronized(lock) {
+        synchronized(stateLock) {
             if (closed || pinReceiver != null) return
             val receiver =
                 object : BroadcastReceiver() {
@@ -285,8 +546,10 @@ internal class AndroidShortcuts(
 
     internal companion object {
         internal const val TAG: String = "CrowSystem"
-        internal const val ADAPTIVE_ICON_SIZE_PX: Int = 216
-        private const val MONOGRAM_TEXT_SIZE_PX: Float = 64f
+        internal const val ADAPTIVE_ICON_SIZE_PX: Int = ADAPTIVE_ICON_DEFAULT_SIZE_PX
+        internal const val DEFAULT_ICON_CACHE_CAPACITY: Int = 16
+        private const val MONOGRAM_BASE_TEXT_RATIO: Float = 64f / 216f
+        private const val MONOGRAM_SAFE_WIDTH_RATIO: Float = 56f / 108f
 
         internal fun buildShortcutIntent(context: Context, shortcut: Shortcut): Intent {
             val uri = Uri.parse(shortcut.target.toUriString())
@@ -309,6 +572,7 @@ internal class AndroidShortcuts(
             context: Context,
             shortcut: Shortcut,
             effectiveRank: Int,
+            resolvedIcon: Icon? = shortcut.icon?.let { buildShortcutIcon(context, it) },
         ): ShortcutInfo {
             val builder =
                 ShortcutInfo.Builder(context, shortcut.id)
@@ -317,18 +581,21 @@ internal class AndroidShortcuts(
                     .setRank(effectiveRank)
             shortcut.longLabel?.let { builder.setLongLabel(it) }
             shortcut.disabledMessage?.let { builder.setDisabledMessage(it) }
-            shortcut.icon?.let { iconSpec ->
-                buildShortcutIcon(context, iconSpec)?.let { builder.setIcon(it) }
-            }
+            resolvedIcon?.let { builder.setIcon(it) }
             return builder.build()
         }
 
-        internal fun buildShortcutIcon(context: Context, icon: ShortcutIcon): Icon? =
+        internal fun buildShortcutIcon(
+            context: Context,
+            icon: ShortcutIcon,
+            sizePx: Int = ADAPTIVE_ICON_SIZE_PX,
+        ): Icon? =
             when (icon) {
                 is ShortcutIcon.Resource -> Icon.createWithResource(context, icon.resId)
-                is ShortcutIcon.Monogram -> Icon.createWithAdaptiveBitmap(renderMonogramBitmap(icon))
+                is ShortcutIcon.Monogram ->
+                    Icon.createWithAdaptiveBitmap(renderMonogramBitmap(icon, sizePx))
                 is ShortcutIcon.AdaptiveImage -> {
-                    val bitmap = decodeAdaptiveBitmapFromBytes(icon.bytes)
+                    val bitmap = decodeAdaptiveBitmapFromBytes(icon.bytes, sizePx)
                     if (bitmap == null) {
                         SystemLog.warn(TAG, "Failed to decode ShortcutIcon.AdaptiveImage bytes.")
                         null
@@ -337,7 +604,7 @@ internal class AndroidShortcuts(
                     }
                 }
                 is ShortcutIcon.AdaptiveFile -> {
-                    val bitmap = decodeAdaptiveBitmapFromFile(icon.path)
+                    val bitmap = decodeAdaptiveBitmapFromFile(icon.path, sizePx)
                     if (bitmap == null) {
                         SystemLog.warn(
                             TAG,
@@ -350,13 +617,21 @@ internal class AndroidShortcuts(
                 }
             }
 
-        internal fun decodeAdaptiveBitmapFromBytes(bytes: ByteArray): Bitmap? =
-            decodeSampledAdaptiveBitmap { opts ->
+        internal fun decodeAdaptiveBitmapFromBytes(
+            bytes: ByteArray,
+            targetSizePx: Int = ADAPTIVE_ICON_SIZE_PX,
+        ): Bitmap? =
+            decodeSampledAdaptiveBitmap(targetSizePx) { opts ->
                 BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)
             }
 
-        internal fun decodeAdaptiveBitmapFromFile(path: String): Bitmap? =
-            decodeSampledAdaptiveBitmap { opts -> BitmapFactory.decodeFile(path, opts) }
+        internal fun decodeAdaptiveBitmapFromFile(
+            path: String,
+            targetSizePx: Int = ADAPTIVE_ICON_SIZE_PX,
+        ): Bitmap? =
+            decodeSampledAdaptiveBitmap(targetSizePx) { opts ->
+                BitmapFactory.decodeFile(path, opts)
+            }
 
         internal fun computeInSampleSize(
             srcWidth: Int,
@@ -373,45 +648,61 @@ internal class AndroidShortcuts(
         }
 
         private fun decodeSampledAdaptiveBitmap(
-            decode: (BitmapFactory.Options) -> Bitmap?
+            targetSizePx: Int,
+            decode: (BitmapFactory.Options) -> Bitmap?,
         ): Bitmap? {
             val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
             decode(bounds)?.recycle()
             val options = BitmapFactory.Options()
             if (bounds.outWidth > 0 && bounds.outHeight > 0) {
-                options.inSampleSize = computeInSampleSize(bounds.outWidth, bounds.outHeight)
+                options.inSampleSize =
+                    computeInSampleSize(bounds.outWidth, bounds.outHeight, targetSizePx)
             }
             val decoded = decode(options) ?: return null
             if (decoded.width <= 0 || decoded.height <= 0) {
                 decoded.recycle()
                 return null
             }
-            val cropped = centerCropAdaptiveBitmap(decoded)
+            // Preserve crisp pre-rendered square adaptive PNGs (for example 216x216 from
+            // VectorSymbol.toAdaptiveIconPng) without blurry upscaling on higher-density screens.
+            if (
+                decoded.width == decoded.height &&
+                    decoded.width in ADAPTIVE_ICON_SIZE_PX..targetSizePx &&
+                    decoded.config == Bitmap.Config.ARGB_8888
+            ) {
+                return decoded
+            }
+            val cropped = decoded.toAdaptiveIconBitmap(targetSizePx)
             if (cropped !== decoded) decoded.recycle()
             return cropped
         }
 
-        internal fun renderMonogramBitmap(icon: ShortcutIcon.Monogram): Bitmap {
-            val bitmap =
-                Bitmap.createBitmap(
-                    ADAPTIVE_ICON_SIZE_PX,
-                    ADAPTIVE_ICON_SIZE_PX,
-                    Bitmap.Config.ARGB_8888,
-                )
+        internal fun renderMonogramBitmap(
+            icon: ShortcutIcon.Monogram,
+            sizePx: Int = ADAPTIVE_ICON_SIZE_PX,
+        ): Bitmap {
+            require(sizePx > 0) { "Adaptive icon sizePx must be positive: $sizePx" }
+            val bitmap = Bitmap.createBitmap(sizePx, sizePx, Bitmap.Config.ARGB_8888)
             bitmap.eraseColor(icon.backgroundColor)
             val canvas = Canvas(bitmap)
 
             val label = formatMonogramText(icon.text)
+            val baseTextSize = sizePx * MONOGRAM_BASE_TEXT_RATIO
             val paint =
                 Paint(Paint.ANTI_ALIAS_FLAG).apply {
                     color = icon.textColor
                     textAlign = Paint.Align.CENTER
-                    textSize = MONOGRAM_TEXT_SIZE_PX
+                    textSize = baseTextSize
                     typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
                 }
+            val maxSafeWidth = sizePx * MONOGRAM_SAFE_WIDTH_RATIO
+            val measured = paint.measureText(label)
+            if (measured > maxSafeWidth && measured > 0f) {
+                paint.textSize = baseTextSize * (maxSafeWidth / measured)
+            }
             val fm = paint.fontMetrics
-            val centerX = ADAPTIVE_ICON_SIZE_PX / 2f
-            val baselineY = ADAPTIVE_ICON_SIZE_PX / 2f - (fm.ascent + fm.descent) / 2f
+            val centerX = sizePx / 2f
+            val baselineY = sizePx / 2f - (fm.ascent + fm.descent) / 2f
             canvas.drawText(label, centerX, baselineY, paint)
             return bitmap
         }
@@ -430,25 +721,6 @@ internal class AndroidShortcuts(
                 i += Character.charCount(cp)
             }
             return out.toString().uppercase(Locale.ROOT)
-        }
-
-        private fun centerCropAdaptiveBitmap(source: Bitmap): Bitmap {
-            val size = ADAPTIVE_ICON_SIZE_PX
-            val srcW = source.width
-            val srcH = source.height
-            if (srcW == size && srcH == size && source.config == Bitmap.Config.ARGB_8888) {
-                return source
-            }
-            val cropSide = minOf(srcW, srcH)
-            val left = (srcW - cropSide) / 2
-            val top = (srcH - cropSide) / 2
-            val srcRect = Rect(left, top, left + cropSide, top + cropSide)
-            val dstRect = Rect(0, 0, size, size)
-            val out = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
-            val canvas = Canvas(out)
-            val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
-            canvas.drawBitmap(source, srcRect, dstRect, paint)
-            return out
         }
     }
 }

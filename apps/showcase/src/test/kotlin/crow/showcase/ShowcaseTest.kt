@@ -357,15 +357,24 @@ class ShowcaseTest {
                     .use { app ->
                         app.settle()
                         assertEquals(listOf("design", "data"), fake.dynamicShortcuts.map { it.id })
-                        val initialIcon = fake.dynamicShortcuts[0].icon as ShortcutIcon.Monogram
-                        assertEquals(store.accentColor.peek(), initialIcon.backgroundColor)
+                        val initialDesignIcon =
+                            fake.dynamicShortcuts[0].icon as ShortcutIcon.AdaptiveImage
+                        val initialDataIcon = fake.dynamicShortcuts[1].icon as ShortcutIcon.Monogram
+                        assertTrue(initialDesignIcon.bytes.isNotEmpty())
+                        assertEquals(store.accentColor.peek(), initialDataIcon.backgroundColor)
 
-                        // Changing accent updates dynamic shortcut monogram colors reactively.
+                        // Changing accent updates dynamic shortcut icons reactively.
                         val pink = 0xFFE11D48.toInt()
                         store.accentColor.value = pink
                         app.settle()
-                        val updatedIcon = fake.dynamicShortcuts[0].icon as ShortcutIcon.Monogram
-                        assertEquals(pink, updatedIcon.backgroundColor)
+                        val updatedDesignIcon =
+                            fake.dynamicShortcuts[0].icon as ShortcutIcon.AdaptiveImage
+                        val updatedDataIcon = fake.dynamicShortcuts[1].icon as ShortcutIcon.Monogram
+                        assertFalse(
+                            initialDesignIcon.bytes.contentEquals(updatedDesignIcon.bytes),
+                            "VectorSymbol adaptive icon PNG must update when accent changes",
+                        )
+                        assertEquals(pink, updatedDataIcon.backgroundColor)
 
                         // Tapping dynamic shortcuts opens their Showcase routes.
                         val designUri = requireNotNull(fake.tap("design"))

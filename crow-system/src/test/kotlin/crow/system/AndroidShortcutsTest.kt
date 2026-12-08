@@ -9,20 +9,34 @@ import android.graphics.Color
 import android.graphics.drawable.Icon
 import android.net.Uri
 import android.os.Build
+import android.os.Looper
 import crow.router.Route
 import crow.runtime.EXTRA_SHORTCUT_ID
+import crow.runtime.MemoryPressure
+import crow.runtime.TestProcessHost
 import crow.runtime.reportShortcutUsed
 import crow.signals.effect
 import crow.signals.flush
 import crow.signals.runWithOwner
 import crow.ui.node.CrowApplication
+import crow.ui.toAdaptiveIconPng
+import crow.ui.vectorSymbol
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
+import kotlin.math.abs
+import kotlin.math.sqrt
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNotEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import kotlinx.coroutines.asCoroutineDispatcher
 import org.junit.After
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -116,6 +130,7 @@ class AndroidShortcutsTest {
                 )
             )
         assertTrue(applied)
+        (shortcuts as AndroidShortcuts).awaitPendingPublish()
 
         val published = sm.dynamicShortcuts.sortedBy { it.rank }
         assertEquals(listOf("first", "second", "third"), published.map { it.id })
@@ -125,6 +140,14 @@ class AndroidShortcutsTest {
         assertEquals("First", firstInfo.shortLabel?.toString())
         assertEquals("Open Chat 42", firstInfo.longLabel?.toString())
         assertEquals("Chat gone", firstInfo.disabledMessage?.toString())
+        assertNotNull(
+            ReflectionHelpers.callInstanceMethod<Icon?>(firstInfo, "getIcon"),
+            "Published dynamic shortcut must carry its rasterized icon",
+        )
+        assertNotNull(
+            ReflectionHelpers.callInstanceMethod<Icon?>(published[1], "getIcon"),
+            "Published resource shortcut must carry its icon",
+        )
         assertEquals(Intent.ACTION_VIEW, firstInfo.intent?.action)
         assertEquals("crow-shortcut://chats/42?from=shortcut", firstInfo.intent?.dataString)
         assertEquals("first", firstInfo.intent?.getStringExtra(EXTRA_SHORTCUT_ID))
@@ -251,6 +274,7 @@ class AndroidShortcutsTest {
             simulatedRateLimited = false
             val actCtrl = Robolectric.buildActivity(ForegroundProbeActivity::class.java).setup()
             assertTrue(app.processHost.isForeground.peek())
+            androidShortcuts.awaitPendingPublish()
             assertEquals(listOf("s2"), sm.dynamicShortcuts.map { it.id })
             actCtrl.pause().stop().destroy()
         } finally {
@@ -397,5 +421,336 @@ class AndroidShortcutsTest {
                 Shortcut("after_close", "Closed", ShortcutTarget.Uri("crow://closed"))
             ),
         )
+    }
+
+    @Test
+    @Config(application = TestShortcutsApp::class)
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun monogramAdaptiveBitmapFills108DpBleedAndCentersInside72DpSafeZone() {
+        val bg = 0xFF4F46E5.toInt()
+        val fg = 0xFFFFFFFF.toInt()
+        for (raw in listOf("DS", "A", "WW")) {
+            val bmp =
+                AndroidShortcuts.renderMonogramBitmap(
+                    ShortcutIcon.Monogram(raw, backgroundColor = bg, textColor = fg)
+                )
+            try {
+                val size = bmp.width
+                assertEquals(AndroidShortcuts.ADAPTIVE_ICON_SIZE_PX, size)
+                assertEquals(size, bmp.height)
+                assertEquals(Bitmap.Config.ARGB_8888, bmp.config)
+
+                // Full 108 dp bleed on all edges.
+                for ((x, y) in
+                    listOf(
+                        0 to 0,
+                        size - 1 to 0,
+                        0 to size - 1,
+                        size - 1 to size - 1,
+                        size / 2 to 0,
+                        size / 2 to size - 1,
+                        0 to size / 2,
+                        size - 1 to size / 2,
+                    )) {
+                    assertEquals(bg, bmp.getPixel(x, y), "Monogram '$raw' bleed ($x,$y)")
+                }
+
+                val cx = size / 2.0
+                val cy = size / 2.0
+                val safeRadius = size / 3.0
+                val bleedPx = size / 6
+                var count = 0
+                var sumX = 0.0
+                var sumY = 0.0
+                var maxR2 = 0.0
+                var minX = size
+                var maxX = -1
+                var minY = size
+                var maxY = -1
+                for (y in 0 until size) {
+                    for (x in 0 until size) {
+                        if (bmp.getPixel(x, y) != bg) {
+                            count++
+                            sumX += x
+                            sumY += y
+                            if (x < minX) minX = x
+                            if (x > maxX) maxX = x
+                            if (y < minY) minY = y
+                            if (y > maxY) maxY = y
+                            val dx = (x + 0.5) - cx
+                            val dy = (y + 0.5) - cy
+                            val r2 = dx * dx + dy * dy
+                            if (r2 > maxR2) maxR2 = r2
+                        }
+                    }
+                }
+                assertTrue(count > 40, "Monogram '$raw' must render visible glyph pixels")
+                assertTrue(
+                    minX >= bleedPx && maxX < size - bleedPx && minY >= bleedPx && maxY < size - bleedPx,
+                    "Monogram '$raw' pixels [$minX..$maxX, $minY..$maxY] must stay inside safe-zone box",
+                )
+                assertTrue(
+                    maxR2 <= safeRadius * safeRadius,
+                    "Monogram '$raw' must fit inside 72 dp safe-zone circle (maxR=${sqrt(maxR2)} > $safeRadius)",
+                )
+                val centroidX = sumX / count
+                val centroidY = sumY / count
+                assertTrue(
+                    abs(centroidX - cx) <= 10.0 && abs(centroidY - cy) <= 10.0,
+                    "Monogram '$raw' centroid ($centroidX, $centroidY) must sit near ($cx, $cy)",
+                )
+            } finally {
+                bmp.recycle()
+            }
+        }
+    }
+
+    @Test
+    @Config(application = TestShortcutsApp::class)
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun setDynamicRasterizesOffMainThreadCachesRepeatedSyncsAndInvalidatesUpdatedFiles() {
+        val app = RuntimeEnvironment.getApplication() as TestShortcutsApp
+        val sm = app.getSystemService(ShortcutManager::class.java)
+        val shadowSm = shadowOf(sm)
+        shadowSm.setMaxShortcutCountPerActivity(6)
+        shadowSm.setIsRequestPinShortcutSupported(true)
+
+        val rasterThread = AtomicReference<Thread?>()
+        val rasterCalls = AtomicInteger(0)
+        val pngA = samplePngBytes(Color.CYAN, 64, 64)
+        val pngB = samplePngBytes(Color.YELLOW, 64, 64)
+        val avatarFile = File.createTempFile("crow-shortcut-cache", ".png", app.cacheDir)
+        avatarFile.writeBytes(pngA)
+
+        TestProcessHost().use { process ->
+            val androidShortcuts =
+                AndroidShortcuts(
+                    process = process,
+                    context = app,
+                    maxCacheEntries = 8,
+                    iconRasterizer = { ctx, icon, sizePx ->
+                        rasterThread.set(Thread.currentThread())
+                        rasterCalls.incrementAndGet()
+                        AndroidShortcuts.buildShortcutIcon(ctx, icon, sizePx)
+                    },
+                )
+            try {
+                val shortcutsList =
+                    listOf(
+                        Shortcut(
+                            id = "mono",
+                            shortLabel = "Mono",
+                            target = ShortcutTarget.Uri("crow://mono"),
+                            icon = ShortcutIcon.Monogram("DS", Color.BLUE),
+                        ),
+                        Shortcut(
+                            id = "img",
+                            shortLabel = "Img",
+                            target = ShortcutTarget.Uri("crow://img"),
+                            icon = ShortcutIcon.AdaptiveImage(pngA.copyOf()),
+                        ),
+                        Shortcut(
+                            id = "file",
+                            shortLabel = "File",
+                            target = ShortcutTarget.Uri("crow://file"),
+                            icon = ShortcutIcon.AdaptiveFile(avatarFile.path),
+                        ),
+                    )
+
+                assertTrue(androidShortcuts.setDynamic(shortcutsList))
+                androidShortcuts.awaitPendingPublish()
+
+                val worker = assertNotNull(rasterThread.get())
+                assertNotEquals(
+                    Looper.getMainLooper().thread,
+                    worker,
+                    "Shortcut icon rasterization must run off the main thread",
+                )
+                assertEquals(3, rasterCalls.get())
+                assertEquals(3, androidShortcuts.iconCache.size)
+
+                // Repeated sync with fresh AdaptiveImage byte array copy hits cache: zero re-decodes.
+                val secondList =
+                    listOf(
+                        shortcutsList[0],
+                        shortcutsList[1].copy(icon = ShortcutIcon.AdaptiveImage(pngA.copyOf())),
+                        shortcutsList[2],
+                    )
+                assertTrue(androidShortcuts.setDynamic(secondList))
+                androidShortcuts.awaitPendingPublish()
+                assertEquals(3, rasterCalls.get(), "Repeated sync must not re-decode cached icons")
+                assertEquals(3L, androidShortcuts.iconCache.hitCount)
+
+                // requestPin for an already-cached shortcut also reuses the LRU cache.
+                assertEquals(ShortcutPinResult.Requested, androidShortcuts.requestPin(shortcutsList[0]))
+                assertEquals(3, rasterCalls.get(), "requestPin must reuse cached icon")
+
+                // Updating the file on disk (different content + mtime) invalidates cache and re-decodes.
+                avatarFile.writeBytes(pngB)
+                avatarFile.setLastModified(avatarFile.lastModified() + 5_000L)
+                assertTrue(androidShortcuts.setDynamic(secondList))
+                androidShortcuts.awaitPendingPublish()
+                assertEquals(4, rasterCalls.get(), "Modified AdaptiveFile must re-decode")
+
+                // Memory pressure trims / clears cache.
+                process.trimMemory(MemoryPressure.Moderate)
+                assertTrue(androidShortcuts.iconCache.size <= 4)
+                process.trimMemory(MemoryPressure.Critical)
+                assertEquals(0, androidShortcuts.iconCache.size)
+            } finally {
+                androidShortcuts.close()
+                avatarFile.delete()
+            }
+        }
+    }
+
+    @Test
+    @Config(application = TestShortcutsApp::class)
+    fun supersededSetDynamicNeverOverwritesNewerListOrRemovals() {
+        val app = RuntimeEnvironment.getApplication() as TestShortcutsApp
+        val sm = app.getSystemService(ShortcutManager::class.java)
+        shadowOf(sm).setMaxShortcutCountPerActivity(5)
+
+        val executor = Executors.newFixedThreadPool(2)
+        val slowEntered = CountDownLatch(1)
+        val releaseSlow = CountDownLatch(1)
+
+        TestProcessHost().use { process ->
+            val androidShortcuts =
+                AndroidShortcuts(
+                    process = process,
+                    context = app,
+                    rasterDispatcher = executor.asCoroutineDispatcher(),
+                    iconRasterizer = { ctx, icon, sizePx ->
+                        if (icon is ShortcutIcon.Monogram && icon.text == "OL") {
+                            slowEntered.countDown()
+                            releaseSlow.await(5, TimeUnit.SECONDS)
+                        }
+                        AndroidShortcuts.buildShortcutIcon(ctx, icon, sizePx)
+                    },
+                )
+            try {
+                // Start slow publish for [old].
+                assertTrue(
+                    androidShortcuts.setDynamic(
+                        listOf(
+                            Shortcut(
+                                id = "old",
+                                shortLabel = "Old",
+                                target = ShortcutTarget.Uri("crow://old"),
+                                icon = ShortcutIcon.Monogram("OL", Color.RED),
+                            )
+                        )
+                    )
+                )
+                assertTrue(
+                    slowEntered.await(5, TimeUnit.SECONDS),
+                    "Slow rasterizer must start before superseding",
+                )
+
+                // Supersede with [new] while [old] is blocked mid-decode.
+                assertTrue(
+                    androidShortcuts.setDynamic(
+                        listOf(
+                            Shortcut(
+                                id = "new",
+                                shortLabel = "New",
+                                target = ShortcutTarget.Uri("crow://new"),
+                                icon = ShortcutIcon.Monogram("NW", Color.GREEN),
+                            )
+                        )
+                    )
+                )
+                androidShortcuts.awaitPendingPublish()
+                assertEquals(listOf("new"), sm.dynamicShortcuts.map { it.id })
+                assertNotNull(
+                    ReflectionHelpers.callInstanceMethod<Icon?>(sm.dynamicShortcuts.single(), "getIcon")
+                )
+
+                // Release the superseded slow job and verify it never overwrites [new].
+                releaseSlow.countDown()
+                Thread.sleep(50)
+                assertEquals(listOf("new"), sm.dynamicShortcuts.map { it.id })
+
+                // Also verify removeAll racing an in-flight slow list leaves ShortcutManager empty.
+                val slowEntered2 = CountDownLatch(1)
+                val releaseSlow2 = CountDownLatch(1)
+                val androidShortcuts2 =
+                    AndroidShortcuts(
+                        process = process,
+                        context = app,
+                        rasterDispatcher = executor.asCoroutineDispatcher(),
+                        iconRasterizer = { ctx, icon, sizePx ->
+                            if (icon is ShortcutIcon.Monogram && icon.text == "S2") {
+                                slowEntered2.countDown()
+                                releaseSlow2.await(5, TimeUnit.SECONDS)
+                            }
+                            AndroidShortcuts.buildShortcutIcon(ctx, icon, sizePx)
+                        },
+                    )
+                try {
+                    assertTrue(
+                        androidShortcuts2.setDynamic(
+                            listOf(
+                                Shortcut(
+                                    id = "s2",
+                                    shortLabel = "S2",
+                                    target = ShortcutTarget.Uri("crow://s2"),
+                                    icon = ShortcutIcon.Monogram("S2", Color.MAGENTA),
+                                )
+                            )
+                        )
+                    )
+                    assertTrue(slowEntered2.await(5, TimeUnit.SECONDS))
+                    androidShortcuts2.removeAll()
+                    releaseSlow2.countDown()
+                    Thread.sleep(50)
+                    assertTrue(
+                        sm.dynamicShortcuts.isEmpty(),
+                        "Superseded publish must not resurrect shortcuts after removeAll()",
+                    )
+                } finally {
+                    androidShortcuts2.close()
+                }
+            } finally {
+                androidShortcuts.close()
+                executor.shutdownNow()
+            }
+        }
+    }
+
+    @Test
+    @Config(application = TestShortcutsApp::class)
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun vectorSymbolAdaptivePngPublishesAdaptiveIconEndToEnd() {
+        val app = RuntimeEnvironment.getApplication() as TestShortcutsApp
+        val sm = app.getSystemService(ShortcutManager::class.java)
+        shadowOf(sm).setMaxShortcutCountPerActivity(5)
+
+        val sym = vectorSymbol("badge", "M4,4H20V20H4Z", viewport = 24f)
+        val png = sym.toAdaptiveIconPng(tint = Color.WHITE, background = 0xFF6366F1.toInt())
+
+        val shortcuts = app.processHost.shortcuts as AndroidShortcuts
+        assertTrue(
+            shortcuts.setDynamic(
+                listOf(
+                    Shortcut(
+                        id = "sym_badge",
+                        shortLabel = "Badge",
+                        target = ShortcutTarget.Uri("crow://badge"),
+                        icon = ShortcutIcon.AdaptiveImage(png),
+                    )
+                )
+            )
+        )
+        shortcuts.awaitPendingPublish()
+
+        val published = sm.dynamicShortcuts.single()
+        assertEquals("sym_badge", published.id)
+        val icon =
+            assertNotNull(ReflectionHelpers.callInstanceMethod<Icon?>(published, "getIcon"))
+        if (Build.VERSION.SDK_INT >= 28) {
+            assertEquals(Icon.TYPE_ADAPTIVE_BITMAP, icon.type)
+        }
     }
 }
