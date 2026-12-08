@@ -8,6 +8,8 @@ import android.graphics.Bitmap
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.service.voice.VoiceInteractionService
 import android.service.voice.VoiceInteractionSession
 import android.service.voice.VoiceInteractionSessionService
@@ -32,15 +34,37 @@ import java.util.UUID
  * with the assistant role through [ProcessHost.assistant] and [ProcessHost.permissions].
  */
 public class CrowVoiceInteractionService : VoiceInteractionService() {
+    /** Flags last passed to `setDisabledShowContext`, read by tests. */
+    internal var appliedDisabledShowContext: Int? = null
+        private set
 
     override fun onReady() {
         super.onReady()
-        resolveAndroidAssistant()?.onServiceReady()
+        val assistant = resolveAndroidAssistant()
+        assistant?.onServiceReady(this)
+        applyShowContext(screenTextEnabled = assistant?.screenTextEnabled ?: false)
     }
 
     override fun onShutdown() {
-        resolveExistingAndroidAssistant()?.onServiceShutdown()
+        resolveExistingAndroidAssistant()?.onServiceShutdown(this)
         super.onShutdown()
+    }
+
+    /**
+     * Tells Android what it may collect when the assistant is invoked: never a screenshot (R8
+     * discards them, `RAVEN-R8.md` §4.3), and no `AssistStructure` while screen text is off
+     * (decision 10C). Ignoring the data in the session would still let Android gather it from
+     * the foreground app and hand it to this process; this stops it at the source.
+     */
+    internal fun applyShowContext(screenTextEnabled: Boolean) {
+        val flags = disabledShowContextFlags(screenTextEnabled)
+        appliedDisabledShowContext = flags
+        try {
+            setDisabledShowContext(flags)
+        } catch (e: Exception) {
+            // Only the active assistant may call this; the session's own checks still hold.
+            SystemLog.warn(TAG, "Could not limit what Android collects for the assistant", e)
+        }
     }
 
     private fun resolveAndroidAssistant(): AndroidAssistant? {
@@ -69,8 +93,16 @@ public class CrowVoiceInteractionService : VoiceInteractionService() {
         return processHost?.get(AssistantProcessKey) as? AndroidAssistant
     }
 
-    private companion object {
-        const val TAG = "CrowVoiceInteraction"
+    internal companion object {
+        private const val TAG = "CrowVoiceInteraction"
+
+        /** `setDisabledShowContext` flags for [screenTextEnabled]. */
+        internal fun disabledShowContextFlags(screenTextEnabled: Boolean): Int =
+            if (screenTextEnabled) {
+                VoiceInteractionSession.SHOW_WITH_SCREENSHOT
+            } else {
+                VoiceInteractionSession.SHOW_WITH_ASSIST or VoiceInteractionSession.SHOW_WITH_SCREENSHOT
+            }
     }
 }
 
@@ -102,6 +134,15 @@ public class CrowVoiceInteractionSessionService : VoiceInteractionSessionService
 public class CrowVoiceInteractionSession(context: Context) : VoiceInteractionSession(context) {
     private var handledCurrentShow: Boolean = false
     private var awaitingAssistState: Boolean = false
+    private val mainHandler = Handler(Looper.getMainLooper())
+
+    // Android may never deliver assist data (the foreground app is slow or gone); the person
+    // still gets the app, without screen text.
+    private val assistTimeout = Runnable {
+        if (awaitingAssistState && !handledCurrentShow) {
+            deliverAndOpenApp(resolveAndroidAssistant(), snapshot = null)
+        }
+    }
 
     internal var tokenGenerator: () -> String = { UUID.randomUUID().toString() }
     internal var clock: () -> Long = System::currentTimeMillis
@@ -123,6 +164,7 @@ public class CrowVoiceInteractionSession(context: Context) : VoiceInteractionSes
             deliverAndOpenApp(assistant, snapshot = null)
         } else {
             awaitingAssistState = true
+            mainHandler.postDelayed(assistTimeout, ASSIST_TIMEOUT_MILLIS)
         }
     }
 
@@ -181,6 +223,7 @@ public class CrowVoiceInteractionSession(context: Context) : VoiceInteractionSes
 
     override fun onHide() {
         awaitingAssistState = false
+        mainHandler.removeCallbacks(assistTimeout)
         super.onHide()
     }
 
@@ -188,6 +231,7 @@ public class CrowVoiceInteractionSession(context: Context) : VoiceInteractionSes
         if (handledCurrentShow) return
         handledCurrentShow = true
         awaitingAssistState = false
+        mainHandler.removeCallbacks(assistTimeout)
 
         val token = tokenGenerator()
         assistant?.deliverInvocation(AssistInvocation(token = token, snapshot = snapshot))
@@ -244,6 +288,9 @@ public class CrowVoiceInteractionSession(context: Context) : VoiceInteractionSes
 
     internal companion object {
         private const val TAG = "CrowVoiceSession"
+
+        /** How long [onShow] waits for assist data before opening the app without it. */
+        internal const val ASSIST_TIMEOUT_MILLIS: Long = 3_000L
 
         internal fun buildDeepLinkUri(scheme: String, token: String): Uri =
             Uri.Builder()
@@ -326,7 +373,14 @@ internal class AndroidAssistant(
 
     @Volatile private var closed: Boolean = process.owner.isDisposed
 
-    @Volatile override var screenTextEnabled: Boolean = false
+    @Volatile private var service: CrowVoiceInteractionService? = null
+
+    @Volatile
+    override var screenTextEnabled: Boolean = false
+        set(value) {
+            field = value
+            service?.applyShowContext(value)
+        }
 
     @Volatile override var deepLinkScheme: String? = null
 
@@ -343,12 +397,14 @@ internal class AndroidAssistant(
         return { synchronized(lock) { listeners -= listener } }
     }
 
-    internal fun onServiceReady() {
+    internal fun onServiceReady(service: CrowVoiceInteractionService) {
         if (closed) return
+        this.service = service
         allowedSource.onServiceReady()
     }
 
-    internal fun onServiceShutdown() {
+    internal fun onServiceShutdown(service: CrowVoiceInteractionService) {
+        if (this.service === service) this.service = null
         if (closed) return
         allowedSource.onServiceShutdown()
     }
@@ -363,6 +419,7 @@ internal class AndroidAssistant(
 
     override fun close() {
         closed = true
+        service = null
         synchronized(lock) { listeners.clear() }
     }
 }

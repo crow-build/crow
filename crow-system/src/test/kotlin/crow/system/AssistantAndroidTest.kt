@@ -223,8 +223,54 @@ class AssistantAndroidTest {
         svc.onReady()
         assertTrue(isDefault.peek())
 
+        // Android is told never to collect a screenshot, and no assist data while screen text is
+        // off; turning screen text on lifts only the assist-data limit.
+        val noAssistNoScreenshot =
+            VoiceInteractionSession.SHOW_WITH_ASSIST or VoiceInteractionSession.SHOW_WITH_SCREENSHOT
+        assertEquals(noAssistNoScreenshot, svc.appliedDisabledShowContext)
+        process.assistant.screenTextEnabled = true
+        assertEquals(VoiceInteractionSession.SHOW_WITH_SCREENSHOT, svc.appliedDisabledShowContext)
+        process.assistant.screenTextEnabled = false
+        assertEquals(noAssistNoScreenshot, svc.appliedDisabledShowContext)
+
         svc.onShutdown()
         assertFalse(isDefault.peek())
+        // A shut-down service is no longer told anything.
+        process.assistant.screenTextEnabled = true
+        assertEquals(noAssistNoScreenshot, svc.appliedDisabledShowContext)
+        process.assistant.screenTextEnabled = false
+    }
+
+    @Test
+    @Suppress("DEPRECATION")
+    fun sessionOpensTheAppWithoutScreenTextWhenAssistDataNeverArrives() {
+        val app = RuntimeEnvironment.getApplication() as CrowApplication
+        val assistant = app.processHost.assistant
+        assistant.screenTextEnabled = true
+        assistant.deepLinkScheme = "raven"
+        val invocations = ArrayList<AssistInvocation>()
+        assistant.onAssist { invocations += it }
+        val launched = ArrayList<Intent>()
+        val session =
+            CrowVoiceInteractionSession(app).apply {
+                tokenGenerator = { "tok-timeout" }
+                activityLauncher = { launched += it }
+                onSessionFinished = {}
+            }
+
+        session.onShow(Bundle(), VoiceInteractionSession.SHOW_WITH_ASSIST)
+        shadowOf(android.os.Looper.getMainLooper())
+            .idleFor(java.time.Duration.ofMillis(CrowVoiceInteractionSession.ASSIST_TIMEOUT_MILLIS - 1))
+        assertTrue(invocations.isEmpty())
+        shadowOf(android.os.Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(1))
+        assertNull(invocations.single().snapshot)
+        assertEquals(Uri.parse("raven://assistant?token=tok-timeout"), launched.single().data)
+
+        // Late assist data is ignored: one invocation, one launch.
+        session.onHandleAssist(Bundle(), null, AssistContent())
+        assertEquals(1, invocations.size)
+        assertEquals(1, launched.size)
+        assistant.screenTextEnabled = false
     }
 
     @Test
@@ -406,6 +452,12 @@ class AssistantAndroidTest {
                         ),
                         // Hint-based password field:
                         FakeNode(text = "secret-hint-pw", hint = "Enter your password"),
+                        // Short tokens count only as whole words: a PIN or CSC field is dropped,
+                        // a shipping address or a spinner (both contain "pin") is kept.
+                        FakeNode(text = "secret-pin", hint = "Enter PIN"),
+                        FakeNode(text = "secret-csc", autofillHints = arrayOf("cc-csc")),
+                        FakeNode(text = "12 Main St", autofillHints = arrayOf("shippingAddress")),
+                        FakeNode(text = "Fast", hint = "Spinner speed"),
                         // Invisible & GONE subtrees:
                         FakeNode(
                             visibility = View.GONE,
@@ -436,7 +488,7 @@ class AssistantAndroidTest {
         assertEquals("com.android.chrome", snap.packageName)
         assertEquals("A".repeat(50), snap.appLabel)
         assertEquals("https://recipes.example.com:8443/bread", snap.webUri)
-        assertEquals("Order Summary\n2 cups flour\nAdd to shopping list", snap.text)
+        assertEquals("Order Summary\n12 Main St\nFast\n2 cups flour\nAdd to shopping list", snap.text)
         assertEquals(12345L, snap.capturedAtMillis)
 
         // 2. 200-node cap stops BFS traversal cleanly.

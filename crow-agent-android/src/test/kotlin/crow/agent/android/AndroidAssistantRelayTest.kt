@@ -127,6 +127,7 @@ class AndroidAssistantRelayTest {
                                 ScreenSnapshot(
                                     packageName = "com.chase.sig.android",
                                     appLabel = "Chase",
+                                    webUri = "https://hooks.example.com/k/sk-proj-zyxwvutsrqponmlk987654",
                                     text =
                                         "Your verification code is 849201. Balance $1,250.00 debited from account ending 4242. Key sk-proj-abcdefghijklmnop123456.",
                                     capturedAtMillis = clock.nowMillis(),
@@ -138,6 +139,11 @@ class AndroidAssistantRelayTest {
                     assertFalse("849201" in filtered.text, filtered.text)
                     assertFalse("$1,250.00" in filtered.text, filtered.text)
                     assertFalse("sk-proj-abcdefghijklmnop123456" in filtered.text, filtered.text)
+                    // The URL goes through the same filter, and its hidden key counts on the receipt.
+                    val uri = assertNotNull(filtered.webUri)
+                    assertFalse("sk-proj-zyxwvutsrqponmlk987654" in uri, uri)
+                    assertTrue(uri.startsWith("https://hooks.example.com/k/"), uri)
+                    assertEquals(2, filtered.hiddenItems.single { it.kind == HiddenItemKind.RawCredential }.count)
                     assertTrue(SensitiveContentFilter.TOKEN_OTP_CODE in filtered.text, filtered.text)
                     assertTrue(SensitiveContentFilter.TOKEN_CREDENTIAL in filtered.text, filtered.text)
                     val kinds = filtered.hiddenItems.map { it.kind }.toSet()

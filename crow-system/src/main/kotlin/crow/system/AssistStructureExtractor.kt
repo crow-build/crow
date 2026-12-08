@@ -242,11 +242,7 @@ public object AssistStructureExtractor {
 
     internal fun hasSensitiveAutofillHints(hints: Array<String>?): Boolean {
         if (hints.isNullOrEmpty()) return false
-        for (raw in hints) {
-            val normalized = normalizeHintToken(raw)
-            if (SENSITIVE_AUTOFILL_TOKENS.any { it in normalized }) return true
-        }
-        return false
+        return hints.any { matchesSensitive(it, SENSITIVE_AUTOFILL_TOKENS) }
     }
 
     internal fun hasSensitiveHtmlInfo(
@@ -259,9 +255,8 @@ public object AssistStructureExtractor {
             if (isInput && k.equals("type", ignoreCase = true) && v.equals("password", ignoreCase = true)) {
                 return true
             }
-            if (k.equals("autocomplete", ignoreCase = true)) {
-                val normalized = normalizeHintToken(v)
-                if (SENSITIVE_AUTOFILL_TOKENS.any { it in normalized }) return true
+            if (k.equals("autocomplete", ignoreCase = true) && matchesSensitive(v, SENSITIVE_AUTOFILL_TOKENS)) {
+                return true
             }
         }
         return false
@@ -269,8 +264,7 @@ public object AssistStructureExtractor {
 
     internal fun hasSensitiveHint(hint: String?): Boolean {
         if (hint.isNullOrBlank()) return false
-        val normalized = normalizeHintToken(hint)
-        return SENSITIVE_HINT_TOKENS.any { it in normalized }
+        return matchesSensitive(hint, SENSITIVE_HINT_TOKENS)
     }
 
     internal fun sanitizeWebUri(uri: Uri?): String? {
@@ -335,12 +329,44 @@ public object AssistStructureExtractor {
         return text.substring(0, idx)
     }
 
-    private fun normalizeHintToken(raw: String): String =
-        buildString(raw.length) {
-            for (ch in raw) {
-                if (ch.isLetterOrDigit()) append(ch.lowercaseChar())
+    /**
+     * Whether [raw] names a sensitive field. Long tokens match anywhere in the lowercased
+     * letters-and-digits form (`"one-time-code"`, `"creditCardNumber"`); short ones such as `pin`
+     * or `otp` must be a whole word, so `"shipping"` or `"spinner"` don't drop an ordinary field.
+     */
+    private fun matchesSensitive(raw: String, tokens: List<String>): Boolean {
+        val normalized = buildString(raw.length) {
+            for (ch in raw) if (ch.isLetterOrDigit()) append(ch.lowercaseChar())
+        }
+        val words = splitWords(raw)
+        return tokens.any { token ->
+            if (token.length > SHORT_TOKEN_LENGTH) token in normalized else token in words
+        }
+    }
+
+    /** Splits on non-alphanumerics and camelCase humps: `"ccCsc"` → `cc`, `csc`. */
+    private fun splitWords(raw: String): Set<String> {
+        val words = HashSet<String>()
+        val current = StringBuilder()
+        fun flush() {
+            if (current.isNotEmpty()) words += current.toString().lowercase()
+            current.setLength(0)
+        }
+        for ((i, ch) in raw.withIndex()) {
+            when {
+                !ch.isLetterOrDigit() -> flush()
+                ch.isUpperCase() && i > 0 && raw[i - 1].isLowerCase() -> {
+                    flush()
+                    current.append(ch)
+                }
+                else -> current.append(ch)
             }
         }
+        flush()
+        return words
+    }
+
+    private const val SHORT_TOKEN_LENGTH: Int = 4
 
     private const val EXTRA_IS_PASSWORD: String = "isPassword"
     private const val EXTRA_A11Y_PASSWORD: String = "android.view.accessibility.extra.PASSWORD"
@@ -378,5 +404,7 @@ public object AssistStructureExtractor {
             "onetimecode",
             "verificationcode",
             "2fa",
+            "pin",
+            "csc",
         )
 }

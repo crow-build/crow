@@ -167,14 +167,20 @@ public class AndroidAssistantRelay(
                 source = source,
                 mode = filterMode(),
             )
+        // A URL path can carry codes too (`/reset/123456`): it goes through the same filter.
+        val filteredUri =
+            raw.webUri?.let { SensitiveContentFilter.filter(text = it, source = source, mode = filterMode()) }
         val sanitized =
             FilteredScreenSnapshot(
                 packageName = raw.packageName,
                 appLabel = raw.appLabel,
-                webUri = raw.webUri,
+                webUri = filteredUri?.text,
                 text = filtered.text,
                 capturedAtMillis = raw.capturedAtMillis,
-                hiddenItems = filtered.hiddenItems,
+                hiddenItems =
+                    SensitiveContentFilter.mergeHiddenItems(
+                        filtered.hiddenItems + filteredUri?.hiddenItems.orEmpty()
+                    ),
             )
         val entry =
             BufferedEntry(
