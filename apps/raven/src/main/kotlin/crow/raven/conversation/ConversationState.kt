@@ -150,13 +150,17 @@ public class ConversationState(
     }
 
     /**
-     * Sends [rawText] as the next user message.
+     * Sends [rawText] as the next user message, optionally pairing [attachedScreen] as an
+     * untrusted `InboxEvent.ExternalEvent` in the same raven run (`RAVEN-R8.md` §4.3).
      *
      * For raven conversations, sending while a run is active steers that run by saving the user
      * message and enqueueing it into `AgentHost` (`RAVEN-R6.md` §2). Legacy chats refuse sending
      * while streaming.
      */
-    public fun send(rawText: String): Boolean {
+    public fun send(
+        rawText: String,
+        attachedScreen: AttachedScreenContext? = null,
+    ): Boolean {
         val text = rawText.trim()
         if (text.isEmpty()) return false
         val openId = activeConversationId.peek()
@@ -171,7 +175,12 @@ public class ConversationState(
         messages.value = updated
 
         if (isRaven(conversation.id)) {
-            checkNotNull(ravenReplies).sendUserMessage(conversation.id, user, history = updated)
+            checkNotNull(ravenReplies).sendUserMessage(
+                conversationId = conversation.id,
+                user = user,
+                history = updated,
+                attachedScreen = attachedScreen,
+            )
         } else {
             replyLegacy(after = updated, at = now + 1L)
         }

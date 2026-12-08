@@ -23,6 +23,7 @@ import crow.runtime.Ui
 import crow.signals.Read
 import crow.signals.currentCoroutineScope
 import crow.signals.derived
+import crow.signals.effect
 import crow.signals.onCleanup
 import crow.signals.renderEffect
 import crow.signals.signal
@@ -36,6 +37,7 @@ import crow.ui.Arrangement
 import crow.ui.Box
 import crow.ui.Column
 import crow.ui.Dp
+import crow.ui.FocusRequester
 import crow.ui.HapticType
 import crow.ui.LazyColumn
 import crow.ui.LazyListState
@@ -86,6 +88,10 @@ internal fun ConversationScreen(
     @Once settings: ChatSettings,
     @Once keys: ChatKeys,
     @Once approvalFocus: Read<ApprovalFocusRequest?>? = null,
+    @Once composerFocus: Read<ComposerFocusRequest?>? = null,
+    @Once screenAttachment: Read<AttachedScreenContext?>? = null,
+    @Once onDismissScreenAttachment: () -> Unit = {},
+    @Once onClearScreenAttachment: () -> Unit = {},
     @Once onOpenRavens: () -> Unit,
     @Once onOpenMedia: () -> Unit,
     @Once onOpenSettings: () -> Unit,
@@ -97,6 +103,8 @@ internal fun ConversationScreen(
     val listState = LazyListState()
     val stickToBottom = StickToBottomState(listState)
     val composer = TextState("")
+    val composerFocusRequester = FocusRequester()
+    var lastComposerFocusSeq = 0L
     val scope = currentCoroutineScope()
     val receiptSheet = SheetState(detents = listOf(SheetDetent.Medium, SheetDetent.Large))
     val activeReceipts = signal<List<PrivacyReceipt>>(emptyList())
@@ -172,13 +180,37 @@ internal fun ConversationScreen(
         }
     }
 
+    fun tryFocusComposer() {
+        val req = composerFocus?.peek() ?: return
+        if (req.sequence == lastComposerFocusSeq) return
+        if (req.conversationId != state.activeConversationId.peek()) return
+        if (composerFocusRequester.requestFocus()) {
+            lastComposerFocusSeq = req.sequence
+        }
+    }
+
+    if (composerFocus != null) {
+        effect({ composerFocus.value to state.activeConversationId.value }) { _, _ ->
+            tryFocusComposer()
+        }
+    }
+
+    val activeScreenAttachment = derived {
+        val attached = screenAttachment?.value ?: return@derived null
+        attached.takeIf { it.conversationId == state.activeConversationId.value }
+    }
+
     fun submitComposer() {
         val text = composer.text.trim()
         if (text.isEmpty() || (state.isStreaming.peek() && !state.canSteer.peek())) return
+        val attached =
+            screenAttachment?.peek()?.takeIf { it.conversationId == state.activeConversationId.peek() }
         haptics.perform(HapticType.Light)
         composer.setText("")
         stickToBottom.jumpToBottom(animate = false)
-        state.send(text)
+        if (state.send(text, attachedScreen = attached) && attached != null) {
+            onClearScreenAttachment()
+        }
     }
 
     Box(Modifier.fillMaxSize().background(Lens.colors.background)) {
@@ -264,6 +296,13 @@ internal fun ConversationScreen(
                     composer = composer,
                     isStreaming = state.isStreaming.value,
                     canSteer = state.canSteer.value,
+                    screenAttachmentLabel = activeScreenAttachment.value?.chipLabel,
+                    onDismissScreenAttachment = {
+                        haptics.perform(HapticType.Selection)
+                        onDismissScreenAttachment()
+                    },
+                    composerFocusRequester = composerFocusRequester,
+                    onComposerPlaced = ::tryFocusComposer,
                     onSend = ::submitComposer,
                     onStop = {
                         haptics.perform(HapticType.Medium)
