@@ -15,8 +15,14 @@ import android.service.voice.VoiceInteractionSession
 import android.service.voice.VoiceInteractionSessionService
 import android.speech.RecognitionService
 import android.speech.SpeechRecognizer
+import android.view.View
+import android.view.ViewTreeObserver
+import android.widget.FrameLayout
 import crow.runtime.ProcessHost
 import crow.signals.Read
+import crow.signals.effect
+import crow.signals.root
+import crow.signals.runWithOwner
 import crow.ui.node.crowProcessHost
 import java.util.UUID
 
@@ -122,60 +128,149 @@ public class CrowVoiceInteractionSessionService : VoiceInteractionSessionService
  * Android [VoiceInteractionSession] that hands off assistant invocations to the app's main Activity
  * via `<scheme>://assistant?token=<id>` (`RAVEN-R8.md` §4.2–4.3).
  *
+ * - Waits for the session window to become visible and focused (bounded by
+ *   `WINDOW_READY_TIMEOUT_MILLIS`) before launching the handoff `Intent`, and keeps the session
+ *   alive until `ProcessHost.isForeground` flips `true` so AOSP Background Activity Launch (BAL)
+ *   recognizes the active visible session window and never races `finish()` against `doShow()`.
  * - When [Assistant.screenTextEnabled] is `false` (default, Decision 10C), `AssistStructure` is
- *   **never read**; [onShow] immediately reports an invocation with `snapshot = null`, opens the
- *   app, and closes the system session.
- * - When [Assistant.screenTextEnabled] is `true`, waits for [onHandleAssist], extracts bounded
- *   non-password screen text via [AssistStructureExtractor], reports the [AssistInvocation]
- *   synchronously so an in-memory relay can filter and store the snapshot under its single-use
- *   token, launches `<scheme>://assistant?token=<id>`, and closes the system session.
+ *   **never read**; [onShow] marks assist capture resolved with `snapshot = null` immediately so
+ *   any subsequent [onHandleAssist] returns without inspecting `AssistStructure`.
+ * - When [Assistant.screenTextEnabled] is `true`, waits for [onHandleAssist] (bounded by
+ *   `ASSIST_TIMEOUT_MILLIS`), extracts bounded non-password screen text via
+ *   [AssistStructureExtractor], reports the [AssistInvocation] synchronously right before launching
+ *   `<scheme>://assistant?token=<id>`, and closes once the app foregrounds.
+ * - If the app is not in the foreground within `LAUNCH_WAIT_MILLIS` (an OEM blocked the launch),
+ *   the session closes so its window never holds the screen.
  * - [onHandleScreenshot] is unconditionally ignored in R8.
  */
 public class CrowVoiceInteractionSession(context: Context) : VoiceInteractionSession(context) {
-    private var handledCurrentShow: Boolean = false
-    private var awaitingAssistState: Boolean = false
-    private val mainHandler = Handler(Looper.getMainLooper())
-
-    // Android may never deliver assist data (the foreground app is slow or gone); the person
-    // still gets the app, without screen text.
-    private val assistTimeout = Runnable {
-        if (awaitingAssistState && !handledCurrentShow) {
-            deliverAndOpenApp(resolveAndroidAssistant(), snapshot = null)
-        }
+    internal enum class SessionState {
+        Idle,
+        CollectingAssist,
+        WaitingForWindow,
+        Launching,
+        PendingFinish,
+        Finishing,
+        Destroyed,
     }
+
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private val pendingRunnables = ArrayList<Runnable>()
+
+    internal var currentState: SessionState = SessionState.Idle
+        private set
+
+    private var showGeneration: Int = 0
+    private var assistResolved: Boolean = false
+    private var windowReady: Boolean = false
+    private var launchDispatched: Boolean = false
+    private var pendingSnapshot: ScreenSnapshot? = null
+
+    private var foregroundObserverDispose: (() -> Unit)? = null
+    private var windowAttachView: View? = null
+    private var windowAttachListener: View.OnAttachStateChangeListener? = null
+    private var windowFocusView: View? = null
+    private var windowFocusListener: ViewTreeObserver.OnWindowFocusChangeListener? = null
 
     internal var tokenGenerator: () -> String = { UUID.randomUUID().toString() }
     internal var clock: () -> Long = System::currentTimeMillis
     internal var activityLauncher: ((Intent) -> Unit)? = null
     internal var onSessionFinished: (() -> Unit)? = null
+    internal var decorViewProvider: () -> View? = {
+        runCatching { window?.window?.decorView }.getOrNull()
+    }
+
+    // An empty transparent view gives the session window something to draw, so it is attached,
+    // focused, and drawn before the handoff launch (the platform default has no content view).
+    override fun onCreateContentView(): View = FrameLayout(context)
 
     override fun onShow(args: Bundle?, showFlags: Int) {
         super.onShow(args, showFlags)
-        handledCurrentShow = false
+        if (currentState == SessionState.Destroyed) return
+        val gen = ++showGeneration
+        resetTransientState()
+
         val assistant = resolveAndroidAssistant()
         if (assistant == null) {
-            awaitingAssistState = false
-            hideAndFinish()
+            currentState = SessionState.PendingFinish
+            postMain(gen) { hideAndFinish() }
             return
         }
+
+        windowReady = false
+        launchDispatched = false
+
         val expectsAssist = (showFlags and SHOW_WITH_ASSIST) != 0
         if (!assistant.screenTextEnabled || !expectsAssist) {
-            awaitingAssistState = false
-            deliverAndOpenApp(assistant, snapshot = null)
+            // Decision 10C: mark assist resolved synchronously so a late onHandleAssist never
+            // touches AssistStructure while waiting for the session window to become visible.
+            assistResolved = true
+            pendingSnapshot = null
+            currentState = SessionState.WaitingForWindow
         } else {
-            awaitingAssistState = true
-            mainHandler.postDelayed(assistTimeout, ASSIST_TIMEOUT_MILLIS)
+            assistResolved = false
+            pendingSnapshot = null
+            currentState = SessionState.CollectingAssist
+            // Android may never deliver assist data (the foreground app is slow or gone); the
+            // person still gets the app, without screen text.
+            postMainDelayed(gen, ASSIST_TIMEOUT_MILLIS) {
+                if (!assistResolved) {
+                    resolveAssist(gen, snapshot = null)
+                }
+            }
         }
+
+        // Wait until VoiceInteractionSession.doShow() finishes calling showWindow(), then await
+        // window focus + first draw (capped by WINDOW_READY_TIMEOUT_MILLIS).
+        postMain(gen) { observeWindowReadyAfterShow(gen) }
+        postMainDelayed(gen, WINDOW_READY_TIMEOUT_MILLIS) { markWindowReady(gen) }
+    }
+
+    private fun observeWindowReadyAfterShow(gen: Int) {
+        if (
+            gen != showGeneration ||
+                windowReady ||
+                currentState == SessionState.Idle ||
+                currentState == SessionState.PendingFinish ||
+                currentState == SessionState.Finishing ||
+                currentState == SessionState.Destroyed
+        ) {
+            return
+        }
+        val decor = decorViewProvider()
+        if (decor == null) {
+            markWindowReady(gen)
+            return
+        }
+        if (decor.isAttachedToWindow) {
+            awaitWindowFocusAndDraw(decor, gen)
+            return
+        }
+        detachWindowListeners()
+        val attachListener =
+            object : View.OnAttachStateChangeListener {
+                override fun onViewAttachedToWindow(v: View) {
+                    if (gen != showGeneration || windowReady) return
+                    detachAttachListener()
+                    awaitWindowFocusAndDraw(v, gen)
+                }
+
+                override fun onViewDetachedFromWindow(v: View) = Unit
+            }
+        windowAttachView = decor
+        windowAttachListener = attachListener
+        decor.addOnAttachStateChangeListener(attachListener)
     }
 
     override fun onHandleAssist(state: AssistState) {
         // Do not call super.onHandleAssist(state): on API 29+ the platform default forwards to the
         // deprecated 3-arg overload, which would duplicate delivery.
-        if (handledCurrentShow) return
+        if (assistResolved) return
+        val gen = ensureGenerationForAssist() ?: return
         val assistant = resolveAndroidAssistant()
         if (assistant == null || !assistant.screenTextEnabled) {
             // Decision 10C: never read state.assistStructure when screen text is disabled.
-            deliverAndOpenApp(assistant, snapshot = null)
+            resolveAssist(gen, snapshot = null)
             return
         }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
@@ -190,7 +285,7 @@ public class CrowVoiceInteractionSession(context: Context) : VoiceInteractionSes
                 context = context,
                 capturedAtMillis = clock(),
             )
-        deliverAndOpenApp(assistant, snapshot)
+        resolveAssist(gen, snapshot)
     }
 
     @Deprecated("Deprecated in API 29; retained for API 26–28 devices.")
@@ -200,11 +295,12 @@ public class CrowVoiceInteractionSession(context: Context) : VoiceInteractionSes
         structure: AssistStructure?,
         content: AssistContent?,
     ) {
-        if (handledCurrentShow) return
+        if (assistResolved) return
+        val gen = ensureGenerationForAssist() ?: return
         val assistant = resolveAndroidAssistant()
         if (assistant == null || !assistant.screenTextEnabled) {
             // Decision 10C: never read AssistStructure when screen text is disabled.
-            deliverAndOpenApp(assistant, snapshot = null)
+            resolveAssist(gen, snapshot = null)
             return
         }
         val snapshot =
@@ -214,33 +310,169 @@ public class CrowVoiceInteractionSession(context: Context) : VoiceInteractionSes
                 context = context,
                 capturedAtMillis = clock(),
             )
-        deliverAndOpenApp(assistant, snapshot)
+        resolveAssist(gen, snapshot)
     }
 
     override fun onHandleScreenshot(screenshot: Bitmap?) {
         // Deferred to R9+ (RAVEN-R8.md §4.3): discard raw screenshots without storing or sending.
     }
 
+    override fun onBackPressed() {
+        hideAndFinish()
+    }
+
     override fun onHide() {
-        awaitingAssistState = false
-        mainHandler.removeCallbacks(assistTimeout)
+        showGeneration++
+        resetTransientState()
+        // Preserve Finishing so a synchronous hide() -> onHide() callback cannot clear
+        // hideAndFinish()'s re-entrancy guard before finish() executes, and preserve Destroyed.
+        if (currentState != SessionState.Finishing && currentState != SessionState.Destroyed) {
+            currentState = SessionState.Idle
+        }
         super.onHide()
     }
 
-    private fun deliverAndOpenApp(assistant: AndroidAssistant?, snapshot: ScreenSnapshot?) {
-        if (handledCurrentShow) return
-        handledCurrentShow = true
-        awaitingAssistState = false
-        mainHandler.removeCallbacks(assistTimeout)
+    override fun onDestroy() {
+        showGeneration++
+        resetTransientState()
+        currentState = SessionState.Destroyed
+        super.onDestroy()
+    }
 
+    private fun ensureGenerationForAssist(): Int? {
+        if (currentState == SessionState.CollectingAssist) return showGeneration
+        // Allow direct onHandleAssist only on an untouched session (before any onShow/onHide/
+        // hideAndFinish/onDestroy). Late assist callbacks arriving after dismissal or completion
+        // are ignored so they can never resurrect a closed session.
+        if (currentState == SessionState.Idle && showGeneration == 0) {
+            val gen = ++showGeneration
+            resetTransientState()
+            windowReady = false
+            launchDispatched = false
+            currentState = SessionState.CollectingAssist
+            postMainDelayed(gen, WINDOW_READY_TIMEOUT_MILLIS) { markWindowReady(gen) }
+            return gen
+        }
+        return null
+    }
+
+    private fun awaitWindowFocusAndDraw(decor: View, gen: Int) {
+        fun postAfterDraw() {
+            decor.postOnAnimation {
+                if (gen != showGeneration || windowReady) return@postOnAnimation
+                decor.post { markWindowReady(gen) }
+            }
+        }
+        if (decor.hasWindowFocus()) {
+            postAfterDraw()
+            return
+        }
+        val vto = decor.viewTreeObserver
+        if (!vto.isAlive) {
+            decor.post { markWindowReady(gen) }
+            return
+        }
+        detachFocusListener()
+        val listener =
+            ViewTreeObserver.OnWindowFocusChangeListener { focused ->
+                if (!focused || gen != showGeneration || windowReady) {
+                    return@OnWindowFocusChangeListener
+                }
+                detachFocusListener()
+                postAfterDraw()
+            }
+        windowFocusView = decor
+        windowFocusListener = listener
+        vto.addOnWindowFocusChangeListener(listener)
+    }
+
+    private fun resolveAssist(gen: Int, snapshot: ScreenSnapshot?) {
+        if (gen != showGeneration || assistResolved) return
+        assistResolved = true
+        pendingSnapshot = snapshot
+        if (windowReady) {
+            deliverAndLaunch(gen)
+        } else {
+            currentState = SessionState.WaitingForWindow
+        }
+    }
+
+    private fun markWindowReady(gen: Int) {
+        if (
+            gen != showGeneration ||
+                windowReady ||
+                currentState == SessionState.Idle ||
+                currentState == SessionState.PendingFinish ||
+                currentState == SessionState.Finishing ||
+                currentState == SessionState.Destroyed
+        ) {
+            return
+        }
+        windowReady = true
+        detachWindowListeners()
+        if (assistResolved) {
+            deliverAndLaunch(gen)
+        }
+    }
+
+    private fun deliverAndLaunch(gen: Int) {
+        if (gen != showGeneration || launchDispatched) return
+        launchDispatched = true
+        cancelPendingRunnables()
+
+        val assistant = resolveAndroidAssistant()
+        val process = resolveProcessHost()
         val token = tokenGenerator()
+        val snapshot = pendingSnapshot
+        pendingSnapshot = null
         assistant?.deliverInvocation(AssistInvocation(token = token, snapshot = snapshot))
 
         val intent = buildHandoffIntent(context, assistant?.deepLinkScheme, token)
-        if (intent != null) {
-            launchApp(intent)
+        if (intent == null) {
+            currentState = SessionState.PendingFinish
+            postMain(gen) { hideAndFinish() }
+            return
         }
-        hideAndFinish()
+
+        val alreadyForeground = process?.isForeground?.peek() == true
+        if (alreadyForeground) {
+            launchApp(intent)
+            currentState = SessionState.PendingFinish
+            postMain(gen) { hideAndFinish() }
+            return
+        }
+
+        currentState = SessionState.Launching
+        observeForeground(process, gen)
+        launchApp(intent)
+        if (currentState != SessionState.Launching || gen != showGeneration) return
+
+        postMainDelayed(gen, LAUNCH_WAIT_MILLIS) {
+            if (currentState == SessionState.Launching) {
+                SystemLog.warn(TAG, "App did not open from the assistant session; closing it")
+                hideAndFinish()
+            }
+        }
+    }
+
+    private fun observeForeground(process: ProcessHost?, gen: Int) {
+        disposeForegroundObserver()
+        if (process == null || process.owner.isDisposed) return
+        runWithOwner(process.owner) {
+            foregroundObserverDispose =
+                root { dispose ->
+                    effect({ process.isForeground.value }) { fg, _ ->
+                        if (fg && gen == showGeneration) {
+                            onAppForegrounded()
+                        }
+                    }
+                    dispose
+                }
+        }
+    }
+
+    private fun onAppForegrounded() {
+        if (currentState == SessionState.Launching) hideAndFinish()
     }
 
     private fun launchApp(intent: Intent) {
@@ -264,6 +496,11 @@ public class CrowVoiceInteractionSession(context: Context) : VoiceInteractionSes
     }
 
     private fun hideAndFinish() {
+        if (currentState == SessionState.Finishing || currentState == SessionState.Destroyed) return
+        currentState = SessionState.Finishing
+        showGeneration++
+        resetTransientState()
+
         val hook = onSessionFinished
         if (hook != null) {
             hook()
@@ -281,16 +518,99 @@ public class CrowVoiceInteractionSession(context: Context) : VoiceInteractionSes
         }
     }
 
-    private fun resolveAndroidAssistant(): AndroidAssistant? {
-        val processHost = context.applicationContext?.crowProcessHost ?: context.crowProcessHost
-        return processHost?.assistant as? AndroidAssistant
+    private fun resetTransientState() {
+        cancelPendingRunnables()
+        detachWindowListeners()
+        disposeForegroundObserver()
+        assistResolved = false
+        windowReady = false
+        launchDispatched = false
+        pendingSnapshot = null
     }
+
+    private fun disposeForegroundObserver() {
+        val dispose = foregroundObserverDispose
+        foregroundObserverDispose = null
+        dispose?.invoke()
+    }
+
+    private fun detachWindowListeners() {
+        detachAttachListener()
+        detachFocusListener()
+    }
+
+    private fun detachAttachListener() {
+        val view = windowAttachView
+        val listener = windowAttachListener
+        windowAttachView = null
+        windowAttachListener = null
+        if (view != null && listener != null) {
+            view.removeOnAttachStateChangeListener(listener)
+        }
+    }
+
+    private fun detachFocusListener() {
+        val view = windowFocusView
+        val listener = windowFocusListener
+        windowFocusView = null
+        windowFocusListener = null
+        if (view != null && listener != null) {
+            val vto = view.viewTreeObserver
+            if (vto.isAlive) {
+                vto.removeOnWindowFocusChangeListener(listener)
+            }
+        }
+    }
+
+    private fun postMain(gen: Int, block: () -> Unit) = postMainDelayed(gen, 0L, block)
+
+    /** Runs [block] later unless the session moved on (a new show, hide, finish or destroy). */
+    private fun postMainDelayed(gen: Int, delayMillis: Long, block: () -> Unit) {
+        val runnable =
+            object : Runnable {
+                override fun run() {
+                    pendingRunnables.remove(this)
+                    if (gen != showGeneration) return
+                    block()
+                }
+            }
+        pendingRunnables += runnable
+        mainHandler.postDelayed(runnable, delayMillis)
+    }
+
+    private fun cancelPendingRunnables() {
+        for (i in pendingRunnables.indices) {
+            mainHandler.removeCallbacks(pendingRunnables[i])
+        }
+        pendingRunnables.clear()
+    }
+
+    private fun resolveProcessHost(): ProcessHost? =
+        context.applicationContext?.crowProcessHost ?: context.crowProcessHost
+
+    private fun resolveAndroidAssistant(): AndroidAssistant? =
+        resolveProcessHost()?.assistant as? AndroidAssistant
 
     internal companion object {
         private const val TAG = "CrowVoiceSession"
 
         /** How long [onShow] waits for assist data before opening the app without it. */
         internal const val ASSIST_TIMEOUT_MILLIS: Long = 3_000L
+
+        /**
+         * Maximum wait for `VoiceInteractionSession`'s window to draw and gain input focus after
+         * [onShow] before dispatching the handoff `Intent`.
+         */
+        internal const val WINDOW_READY_TIMEOUT_MILLIS: Long = 300L
+
+        /**
+         * How long the session stays open after the handoff launch, waiting for
+         * `ProcessHost.isForeground`, before it closes on its own. Staying open until the app is in
+         * front keeps the launch tied to a visible session window; a cold start took about 430 ms on
+         * a Snapdragon 695, so this leaves room for slower phones while a blocked launch frees the
+         * screen within two seconds.
+         */
+        internal const val LAUNCH_WAIT_MILLIS: Long = 2_000L
 
         internal fun buildDeepLinkUri(scheme: String, token: String): Uri =
             Uri.Builder()
