@@ -29,6 +29,7 @@ import crow.raven.models.ModelCatalog
 import crow.raven.models.ModelPicker
 import crow.raven.notify.NotificationSettingsSection
 import crow.raven.ravens.Ravens
+import crow.raven.safety.AssistantSettingsSection
 import crow.raven.safety.ReactiveScopeStore
 import crow.raven.safety.SafetySettingsSection
 import crow.raven.timers.ExactAlarmsSettingsGroup
@@ -253,6 +254,9 @@ internal fun SettingsScreen(
                 onOpenVault = onOpenVault,
                 onOpenNotificationAccess = onOpenNotificationAccess,
             )
+
+            // 7. Assistant: Digital assistant role and default-off screen-text toggle
+            AssistantSettingsSection(settings = settings)
 
             // 7. Timers: shown only when the OS requires user permission for exact alarms
             ExactAlarmsSettingsGroup()
