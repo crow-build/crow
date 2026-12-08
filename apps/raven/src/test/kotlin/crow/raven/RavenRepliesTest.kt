@@ -941,6 +941,7 @@ class RavenRepliesTest {
                 "set_timer",
                 "list_timers",
                 "cancel_timer",
+                "send_to_raven",
             ),
             toolNames,
         )

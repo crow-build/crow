@@ -42,6 +42,7 @@ import crow.symbols.rounded.Error
 import crow.symbols.rounded.ReceiptLong
 import crow.symbols.rounded.Refresh
 import crow.symbols.rounded.Schedule
+import crow.symbols.rounded.Send
 import crow.ui.Alignment
 import crow.ui.Arrangement
 import crow.ui.Column
@@ -152,6 +153,9 @@ internal fun MessageRow(
                 if (message.timerLabel.value != null) {
                     TimerWakePill(label = message.timerLabel.value.orEmpty())
                 }
+                if (message.senderLabel.value != null) {
+                    SenderWakePill(label = message.senderLabel.value.orEmpty())
+                }
                 // Reasoning trace row: shimmering "Thinking" (no chevron before text), auto-opens
                 // while reasoning streams, then "Thought for Ns" and auto-closes unless toggled.
                 if (message.thinking.value.isNotEmpty() || thinkingLive) {
@@ -251,6 +255,34 @@ private fun TimerWakePill(label: String) {
         )
         Text(
             text = "Timer · $label",
+            style = Lens.typography.caption1.copy(fontWeight = FontWeight.Medium),
+            color = Lens.colors.mutedForeground,
+        )
+    }
+}
+
+/**
+ * Compact rounded tag shown above a reply woken by another raven (`RAVEN-R8.md` §7). Uses
+ * [LensRadius.xs] rounded corners matching [TimerWakePill].
+ */
+@Ui
+private fun SenderWakePill(label: String) {
+    val shape = RoundedCornerShape(LensRadius.xs)
+    Row(
+        Modifier.background(Lens.colors.secondaryBackground, shape)
+            .border(1.dp, Lens.colors.border, shape)
+            .padding(horizontal = 8.dp, vertical = 4.dp),
+        horizontalArrangement = Arrangement.spacedBy(5.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(
+            symbol = Symbols.Rounded.Send,
+            size = 13.dp,
+            tint = Lens.colors.mutedForeground,
+            contentDescription = null,
+        )
+        Text(
+            text = "From $label",
             style = Lens.typography.caption1.copy(fontWeight = FontWeight.Medium),
             color = Lens.colors.mutedForeground,
         )

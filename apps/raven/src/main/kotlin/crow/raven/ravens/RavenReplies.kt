@@ -17,6 +17,7 @@ import crow.agent.FileScopeStore
 import crow.agent.FileTimerStore
 import crow.agent.GrantDuration
 import crow.agent.InboxEvent
+import crow.agent.InterAgentTools
 import crow.agent.LocationBackend
 import crow.agent.ModelErrorKind
 import crow.agent.ModelProvider
@@ -30,6 +31,7 @@ import crow.agent.PhonePoolState
 import crow.agent.PrivacyReceipt
 import crow.agent.Provenance
 import crow.agent.QuarantinedReader
+import crow.agent.RavenRelay
 import crow.agent.ScopeStore
 import crow.agent.TaintSources
 import crow.agent.TimerBudget
@@ -539,7 +541,7 @@ public class RavenReplies(
             return
         }
         if (bubble.confirmingJob?.isActive == true) return
-        val current = bubble.message.approval.peek() ?: approvalFor(pending)
+        val current = bubble.message.approval.peek() ?: approvalFor(pending, ravenNames = currentRavenNames())
         bubble.message.approval.value = current.copy(confirming = true, feedback = null)
         val request =
             BiometricRequest(
@@ -695,7 +697,7 @@ public class RavenReplies(
             bubble.message.thinkingDurationSeconds.value = null
             bubble.thinkingStartedAtMs = null
             bubble.newTurn = live.streamingText.isNotEmpty()
-            bubble.message.steps.value = rebuildSteps(live.toolCalls)
+            bubble.message.steps.value = rebuildSteps(live.toolCalls, currentRavenNames())
             bubble.confirmingJob?.cancel()
             bubble.confirmingJob = null
             bubble.approvalLookupJob?.cancel()
@@ -717,7 +719,7 @@ public class RavenReplies(
             bubble.message.approval.value = null
             bubble.pendingApproval = null
             if (live != null && live.toolCalls.isNotEmpty()) {
-                bubble.message.steps.value = rebuildSteps(live.toolCalls)
+                bubble.message.steps.value = rebuildSteps(live.toolCalls, currentRavenNames())
             }
             if (bubble.message.text.peek().isEmpty() && live != null && live.streamingText.isNotEmpty()) {
                 bubble.message.text.value = live.streamingText
@@ -784,7 +786,21 @@ public class RavenReplies(
                 return
             }
             is AgentEvent.UserMessage -> {
-                bubbleForRun(ravenId, activeLoggedRunId[ravenId])?.firstInboxSeen = true
+                val bubble = bubbleForRun(ravenId, activeLoggedRunId[ravenId]) ?: return
+                if (!bubble.firstInboxSeen) {
+                    bubble.firstInboxSeen = true
+                    val senderId =
+                        event.source
+                            ?.takeIf { it.startsWith(TaintSources.PREFIX_RAVEN) }
+                            ?.removePrefix(TaintSources.PREFIX_RAVEN)
+                            ?.trim()
+                            ?.takeIf { it.isNotEmpty() }
+                    if (senderId != null) {
+                        val label = currentRavenNames()[senderId]?.takeIf { it.isNotBlank() } ?: senderId
+                        bubble.message.senderLabel.value = label
+                        persistMessage(bubble.message, flush = false)
+                    }
+                }
                 return
             }
             is AgentEvent.SystemNote -> {
@@ -814,7 +830,7 @@ public class RavenReplies(
                         reply.steps.value =
                             existing +
                                 ReplyStep(
-                                    stepTitle(event.toolName, event.argumentsJson),
+                                    stepTitle(event.toolName, event.argumentsJson, currentRavenNames()),
                                     StepState.Running,
                                     event.callId,
                                 )
@@ -908,7 +924,7 @@ public class RavenReplies(
                 reply.resuming.value = false
                 if (live != null) {
                     if (live.toolCalls.isNotEmpty()) {
-                        reply.steps.value = rebuildSteps(live.toolCalls)
+                        reply.steps.value = rebuildSteps(live.toolCalls, currentRavenNames())
                     }
                     if (reply.text.peek().isEmpty() && live.streamingText.isNotEmpty()) {
                         reply.text.value = live.streamingText
@@ -1044,6 +1060,12 @@ public class RavenReplies(
                     filterMode = settings::sensitiveFilterMode,
                 ).all()
             } ?: emptyList()
+        val interAgentTools =
+            InterAgentTools(
+                currentAgentId = profile.id,
+                relay = RavenRelay(host::deliverToAgent),
+                filterMode = settings::sensitiveFilterMode,
+            ).all()
         val tools =
             workspace.all() +
                 listOfNotNull(if (images != null) ImageTool(profile.id) else null) +
@@ -1051,6 +1073,7 @@ public class RavenReplies(
                 (intents?.let { IntentTools(it).all() } ?: emptyList()) +
                 deviceDataTools +
                 notificationTools +
+                interAgentTools +
                 listOfNotNull(
                     if (process.isDebug && debugBiometricEnabled && mode == BackendMode.Fake) {
                         DebugBiometricCheckTool
@@ -1398,7 +1421,8 @@ public class RavenReplies(
     private fun showApproval(bubble: RunBubble, pending: PendingApproval) {
         bubble.approvalLookupJob?.cancel()
         bubble.approvalLookupJob = null
-        bubble.message.approval.value = approvalFor(pending)
+        val names = currentRavenNames()
+        bubble.message.approval.value = approvalFor(pending, ravenNames = names)
         if (pending.toolName == "reply_notification" && notificationBackend != null) {
             val id = jsonFields(pending.argumentsJson).text("id").trim()
             if (id.isNotEmpty()) {
@@ -1431,7 +1455,7 @@ public class RavenReplies(
                                 bubble.pendingApproval?.approvalId == approvalId
                         ) {
                             val current = bubble.message.approval.peek()
-                            val updated = approvalFor(pending, notificationAppLabel = label)
+                            val updated = approvalFor(pending, notificationAppLabel = label, ravenNames = currentRavenNames())
                             if (current != null) {
                                 bubble.message.approval.value =
                                     current.copy(title = updated.title, summary = updated.summary)
@@ -1531,6 +1555,9 @@ public class RavenReplies(
         }
     }
 
+    private fun currentRavenNames(): Map<String, String> =
+        ravens.list.peek().associate { it.id to it.identity.name }
+
     internal fun formatWorkingText(activeIds: List<String>): String =
         if (activeIds.size == 1) {
             val id = activeIds.single()
@@ -1588,12 +1615,15 @@ public class RavenReplies(
             return File(store.dir, "$safe.png")
         }
 
-        fun rebuildSteps(toolCalls: List<AgentToolCallState>): List<ReplyStep> =
+        fun rebuildSteps(
+            toolCalls: List<AgentToolCallState>,
+            ravenNames: Map<String, String> = emptyMap(),
+        ): List<ReplyStep> =
             toolCalls
                 .filter { it.toolName != IMAGE_TOOL }
                 .map { tc ->
                     ReplyStep(
-                        title = stepTitle(tc.toolName, tc.argumentsJson),
+                        title = stepTitle(tc.toolName, tc.argumentsJson, ravenNames),
                         state =
                             when (tc.status) {
                                 AgentToolCallStatus.Running -> StepState.Running
@@ -1608,6 +1638,7 @@ public class RavenReplies(
         fun approvalFor(
             pending: PendingApproval,
             notificationAppLabel: String? = null,
+            ravenNames: Map<String, String> = emptyMap(),
         ): ReplyApproval {
             val args = jsonFields(pending.argumentsJson)
             val path = args.text("path")
@@ -1624,6 +1655,17 @@ public class RavenReplies(
                     "set_timer" -> "Set timer “${args.text("label")}”?" to clip(args.text("prompt"), SUMMARY_LIMIT)
                     "list_timers" -> "Check timers?" to "List this raven's scheduled timers."
                     "cancel_timer" -> "Cancel timer ${args.text("id")}?" to "Remove timer ${args.text("id")}."
+                    InterAgentTools.TOOL_SEND_TO_RAVEN -> {
+                        val targetId = args.text("to_raven_id").trim()
+                        val targetName =
+                            ravenNames[targetId]?.takeIf { it.isNotBlank() }
+                                ?: targetId.ifBlank { "another raven" }
+                        val body = args.text("message").trim()
+                        val bodySummary =
+                            if (body.isNotEmpty()) clip(body, SUMMARY_LIMIT)
+                            else "Sends a message to $targetName."
+                        "Message $targetName?" to bodySummary
+                    }
                     IMAGE_TOOL -> "Make an image?" to clip(args.text("prompt"), SUMMARY_LIMIT)
                     DEBUG_BIOMETRIC_TOOL ->
                         "Confirm ${args.text("action").ifBlank { "sensitive action" }}?" to
@@ -1641,7 +1683,7 @@ public class RavenReplies(
                     pending.kind == ApprovalKind.ScopeGrant &&
                     !pending.requiresBiometrics
             val (taintReason, taintFresh) =
-                if (pending.tainted) taintExplanation(pending.taintSources) else ("" to false)
+                if (pending.tainted) taintExplanation(pending.taintSources, ravenNames) else ("" to false)
             val reason =
                 when {
                     pending.kind == ApprovalKind.PhonePoolMissing -> {
@@ -1683,7 +1725,10 @@ public class RavenReplies(
         }
 
         /** Formats [taintSources] into `(reason, canStartFresh)` for a tainted approval (`RAVEN-R7.md` §4). */
-        internal fun taintExplanation(taintSources: List<String>): Pair<String, Boolean> {
+        internal fun taintExplanation(
+            taintSources: List<String>,
+            ravenNames: Map<String, String> = emptyMap(),
+        ): Pair<String, Boolean> {
             // Empty only on approvals logged before R7b named their sources.
             if (taintSources.isEmpty()) {
                 return "It read something from outside in this conversation. Start fresh to stop it asking." to true
@@ -1701,7 +1746,7 @@ public class RavenReplies(
                     }
                 val also =
                     if (otherSources.isNotEmpty()) {
-                        " Also saw ${otherSources.joinToString(", ", transform = ::shortTaintLabel)}."
+                        " Also saw ${otherSources.joinToString(", ") { shortTaintLabel(it, ravenNames) }}."
                     } else {
                         ""
                     }
@@ -1715,9 +1760,9 @@ public class RavenReplies(
                     val paths = otherSources.joinToString(", ") { it.removePrefix(TaintSources.PREFIX_FILE) }
                     "It read unreviewed notes ($paths) in this conversation"
                 } else {
-                    val primary = describeTaintSource(otherSources.first())
+                    val primary = describeTaintSource(otherSources.first(), ravenNames)
                     if (otherSources.size > 1) {
-                        val extras = otherSources.drop(1).joinToString(", ", transform = ::shortTaintLabel)
+                        val extras = otherSources.drop(1).joinToString(", ") { shortTaintLabel(it, ravenNames) }
                         "$primary; also: $extras"
                     } else {
                         primary
@@ -1729,7 +1774,10 @@ public class RavenReplies(
         private val PROMPT_FILE_SOURCES: Set<String> =
             setOf(TaintSources.FILE_USER, TaintSources.FILE_MEMORY_INDEX)
 
-        private fun describeTaintSource(source: String): String =
+        private fun describeTaintSource(
+            source: String,
+            ravenNames: Map<String, String> = emptyMap(),
+        ): String =
             when {
                 source.startsWith(TaintSources.PREFIX_FILE) ->
                     "It read an unreviewed note (${source.removePrefix(TaintSources.PREFIX_FILE)}) in this conversation"
@@ -1741,15 +1789,25 @@ public class RavenReplies(
                     "It read screen text (${source.removePrefix(TaintSources.PREFIX_SCREEN)}) in this conversation"
                 source.startsWith(TaintSources.PREFIX_WEB) ->
                     "It read a web page (${source.removePrefix(TaintSources.PREFIX_WEB)}) in this conversation"
-                source.startsWith(TaintSources.PREFIX_RAVEN) ->
-                    "It received a message from another raven (${source.removePrefix(TaintSources.PREFIX_RAVEN)}) in this conversation"
+                source.startsWith(TaintSources.PREFIX_RAVEN) -> {
+                    val senderId = source.removePrefix(TaintSources.PREFIX_RAVEN)
+                    val senderName = ravenNames[senderId]?.takeIf { it.isNotBlank() }
+                    if (senderName != null) {
+                        "It received a message from $senderName in this conversation"
+                    } else {
+                        "It received a message from another raven ($senderId) in this conversation"
+                    }
+                }
                 source == TaintSources.CONTACTS -> "It read contacts in this conversation"
                 source == TaintSources.CALENDAR -> "It read your calendar in this conversation"
                 source == TaintSources.UNLABELED -> "It read something from outside in this conversation"
                 else -> "It read outside text ($source) in this conversation"
             }
 
-        private fun shortTaintLabel(source: String): String =
+        private fun shortTaintLabel(
+            source: String,
+            ravenNames: Map<String, String> = emptyMap(),
+        ): String =
             when {
                 source.startsWith(TaintSources.PREFIX_FILE) -> source.removePrefix(TaintSources.PREFIX_FILE)
                 source.startsWith(TaintSources.PREFIX_TIMER) -> "timer ${source.removePrefix(TaintSources.PREFIX_TIMER)}"
@@ -1758,8 +1816,10 @@ public class RavenReplies(
                 source.startsWith(TaintSources.PREFIX_SCREEN) ->
                     "screen ${source.removePrefix(TaintSources.PREFIX_SCREEN)}"
                 source.startsWith(TaintSources.PREFIX_WEB) -> source.removePrefix(TaintSources.PREFIX_WEB)
-                source.startsWith(TaintSources.PREFIX_RAVEN) ->
-                    "raven ${source.removePrefix(TaintSources.PREFIX_RAVEN)}"
+                source.startsWith(TaintSources.PREFIX_RAVEN) -> {
+                    val senderId = source.removePrefix(TaintSources.PREFIX_RAVEN)
+                    ravenNames[senderId]?.takeIf { it.isNotBlank() } ?: "raven $senderId"
+                }
                 source == TaintSources.CONTACTS -> "contacts"
                 source == TaintSources.CALENDAR -> "calendar"
                 source == TaintSources.UNLABELED -> "something from outside"
@@ -1779,7 +1839,11 @@ public class RavenReplies(
          * outcome, so it reads right while the step runs or waits for approval, and after it fails;
          * the row's icon says which.
          */
-        fun stepTitle(tool: String, argumentsJson: String): String {
+        fun stepTitle(
+            tool: String,
+            argumentsJson: String,
+            ravenNames: Map<String, String> = emptyMap(),
+        ): String {
             val args = jsonFields(argumentsJson)
             val title =
                 when (tool) {
@@ -1792,6 +1856,11 @@ public class RavenReplies(
                     "set_timer" -> "Set timer “${args.text("label")}”"
                     "list_timers" -> "Check timers"
                     "cancel_timer" -> "Cancel timer ${args.text("id")}"
+                    InterAgentTools.TOOL_SEND_TO_RAVEN -> {
+                        val targetId = args.text("to_raven_id").trim()
+                        val targetName = ravenNames[targetId]?.takeIf { it.isNotBlank() } ?: targetId
+                        if (targetName.isNotBlank()) "Messaged $targetName" else "Messaged a raven"
+                    }
                     "set_alarm" -> "Set alarm ${clockTime(args)}"
                     "set_countdown" -> "Countdown ${duration(args.number("seconds"))}"
                     "insert_calendar_event" -> "Draft event “${args.text("title")}”"

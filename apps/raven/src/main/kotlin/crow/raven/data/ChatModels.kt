@@ -206,6 +206,11 @@ public data class ChatMessage(
      * replies. Shown as a `"Timer · <label>"` pill above the reply text (`RAVEN-R6.md` §4).
      */
     public val timerLabel: String? = null,
+    /**
+     * Display name of the raven whose `send_to_raven` message woke this reply (`RAVEN-R8.md` §7),
+     * or `null` for normal replies. Shown as a `"From <senderLabel>"` tag above the reply text.
+     */
+    public val senderLabel: String? = null,
 )
 
 /** One thing a raven did while replying, shown above its answer. */

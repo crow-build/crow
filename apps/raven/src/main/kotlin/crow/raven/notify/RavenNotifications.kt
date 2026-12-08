@@ -364,7 +364,7 @@ public class RavenNotifications(
                 agentId = agentId,
                 kind = OutboxKind.Approval,
                 title = ravenName(agentId),
-                text = formatApprovalText(pending),
+                text = formatApprovalText(pending, knownRavens.mapValues { it.value.first }),
                 createdAtMillis = clock(),
                 proactive = proactive,
                 requiresBiometrics = pending.requiresBiometrics,
@@ -426,8 +426,11 @@ public class RavenNotifications(
             "android.permission.POST_NOTIFICATIONS"
 
         /** Formats [pending] into concise notification body text matching the in-app approval card. */
-        internal fun formatApprovalText(pending: PendingApproval): String {
-            val formatted = RavenReplies.approvalFor(pending)
+        internal fun formatApprovalText(
+            pending: PendingApproval,
+            ravenNames: Map<String, String> = emptyMap(),
+        ): String {
+            val formatted = RavenReplies.approvalFor(pending, ravenNames = ravenNames)
             val summary = formatted.summary.trim()
             return if (summary.isEmpty()) formatted.title else "${formatted.title}\n$summary"
         }
