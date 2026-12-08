@@ -7,7 +7,9 @@ import crow.runtime.TestProcessHost
 import crow.signals.flush
 import crow.signals.signal
 import crow.ui.node.CrowApplication
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
@@ -83,6 +85,62 @@ class ConversationShortcutsTest {
 
     @Test
     @Config(application = TestConvApp::class)
+    fun pushAfterASlowSetDynamicLandsAfterIt() {
+        // Raven re-syncs its shortcut list and pushes a conversation from the same change. The
+        // push must land after the list, never under it, even while the list's icons are slow.
+        val app = RuntimeEnvironment.getApplication() as TestConvApp
+        val sm = app.getSystemService(ShortcutManager::class.java)
+        val executor = Executors.newFixedThreadPool(2)
+        val slowEntered = CountDownLatch(1)
+        val releaseSlow = CountDownLatch(1)
+        try {
+            val shortcuts =
+                AndroidShortcuts(
+                    process = app.processHost,
+                    context = app,
+                    isRateLimiting = { false },
+                    workDispatcher = executor.asCoroutineDispatcher(),
+                    iconRasterizer = { ctx, icon, sizePx ->
+                        if (icon is ShortcutIcon.Monogram && icon.text == "SL") {
+                            slowEntered.countDown()
+                            releaseSlow.await(5, TimeUnit.SECONDS)
+                        }
+                        AndroidShortcuts.buildShortcutIcon(ctx, icon, sizePx)
+                    },
+                )
+            val list =
+                Shortcut(
+                    id = "home",
+                    shortLabel = "Home",
+                    target = ShortcutTarget.Uri("raven://home"),
+                    icon = ShortcutIcon.Monogram("SL", backgroundColor = 0xFF2563EB.toInt()),
+                )
+            val conversation =
+                Shortcut(
+                    id = "raven:a",
+                    shortLabel = "Alpha",
+                    target = ShortcutTarget.Uri("raven://agent/a"),
+                    rank = 1,
+                    longLived = true,
+                    categories = setOf(ShortcutCategories.TEXT_SHARE_TARGET),
+                )
+            assertTrue(shortcuts.setDynamic(listOf(list)))
+            assertTrue(slowEntered.await(5, TimeUnit.SECONDS))
+            assertTrue(shortcuts.pushDynamic(conversation))
+            Thread.sleep(50) // room for a push that wrongly runs beside the blocked list
+            releaseSlow.countDown()
+            shortcuts.awaitPendingPublish()
+
+            assertEquals(setOf("home", "raven:a"), sm.dynamicShortcuts.map { it.id }.toSet())
+            shortcuts.close()
+        } finally {
+            releaseSlow.countDown()
+            executor.shutdownNow()
+        }
+    }
+
+    @Test
+    @Config(application = TestConvApp::class)
     fun pushDynamicAndRemoveLongLivedWorkAcrossApiLevels() {
         val app = RuntimeEnvironment.getApplication() as TestConvApp
         val sm = app.getSystemService(ShortcutManager::class.java)
@@ -93,7 +151,7 @@ class ConversationShortcutsTest {
                     process = app.processHost,
                     context = app,
                     isRateLimiting = { false },
-                    rasterDispatcher = executor.asCoroutineDispatcher(),
+                    workDispatcher = executor.asCoroutineDispatcher(),
                 )
             val conv1 =
                 Shortcut(
@@ -147,7 +205,7 @@ class ConversationShortcutsTest {
                     process = app.processHost,
                     context = app,
                     isRateLimiting = { true },
-                    rasterDispatcher = executor.asCoroutineDispatcher(),
+                    workDispatcher = executor.asCoroutineDispatcher(),
                 )
             val conv3 = conv2.copy(id = "raven:c", shortLabel = "Gamma")
             val accepted = rateLimitedShortcuts.pushDynamic(conv3)

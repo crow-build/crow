@@ -143,7 +143,7 @@ class AndroidShortcutsStressTest {
                 AndroidShortcuts(
                     process = process,
                     context = app,
-                    rasterDispatcher = executor.asCoroutineDispatcher(),
+                    workDispatcher = executor.asCoroutineDispatcher(),
                     maxCacheEntries = maxCache,
                     iconRasterizer = { _, icon, _ ->
                         // Randomized delay creates aggressive out-of-order decode completions.
@@ -227,7 +227,7 @@ class AndroidShortcutsStressTest {
             AndroidShortcuts(
                 process = process,
                 context = app,
-                rasterDispatcher = executor.asCoroutineDispatcher(),
+                workDispatcher = executor.asCoroutineDispatcher(),
                 maxCacheEntries = 8,
                 iconRasterizer = { ctx, icon, sizePx ->
                     if (icon is ShortcutIcon.Monogram && icon.text.equals("bl", ignoreCase = true)) {
