@@ -247,16 +247,16 @@ public object TestResourcesBuilder {
                 compiledRes += it
             }
         }
-        if (
-            manifest.android.shortcuts.isNotEmpty() || manifest.android.shareTargets.isNotEmpty()
-        ) {
+        if (manifest.android.shortcuts.isNotEmpty()) {
             val shortcutsResDir = File(resRoot, "res-crow-shortcuts").apply { deleteRecursively() }
             val launcherClass =
                 requireNotNull(launcherActivityClass) { CrowShortcutsResources.NEEDS_CROW_APP }
+            require(!launcherClass.startsWith(".") && '.' in launcherClass) {
+                CrowShortcutsResources.NEEDS_QUALIFIED_LAUNCHER_CLASS
+            }
             for ((path, content) in
                 CrowShortcutsResources.files(
                     shortcuts = manifest.android.shortcuts,
-                    shareTargets = manifest.android.shareTargets,
                     applicationId = appId,
                     launcherActivityClass = launcherClass,
                 )) {
@@ -352,8 +352,7 @@ public object TestResourcesBuilder {
         appResDir: File?,
         userManifestXml: String?,
     ): GeneratedManifestResult {
-        val hasShortcuts =
-            manifest.android.shortcuts.isNotEmpty() || manifest.android.shareTargets.isNotEmpty()
+        val hasShortcuts = manifest.android.shortcuts.isNotEmpty()
         val systemConfig =
             CrowSystemManifestConfig(
                 exactAlarms = manifest.android.system.exactAlarms,
@@ -402,8 +401,16 @@ public object TestResourcesBuilder {
                     )
                 val launcherClass =
                     crowPlan.app?.let { entry ->
-                        if (targetPkg.isEmpty()) ".${entry.activityName}"
-                        else "$targetPkg.${entry.activityName}"
+                        if (targetPkg.isBlank()) {
+                            if (hasShortcuts) {
+                                throw CrowAppException(
+                                    listOf(CrowShortcutsResources.NEEDS_QUALIFIED_LAUNCHER_CLASS)
+                                )
+                            }
+                            null
+                        } else {
+                            "$targetPkg.${entry.activityName}"
+                        }
                     }
                 GeneratedManifestResult(xml = xml, launcherActivityClass = launcherClass)
             }

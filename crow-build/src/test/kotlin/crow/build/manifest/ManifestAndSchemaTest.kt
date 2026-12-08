@@ -4,7 +4,6 @@ import crow.build.android.AndroidSdkTools
 import crow.codegen.app.CrowThemeResources
 import crow.codegen.manifest.AndroidBackupConfig
 import crow.codegen.manifest.AndroidConfig
-import crow.codegen.manifest.AndroidShareTargetConfig
 import crow.codegen.manifest.AndroidShortcutConfig
 import crow.codegen.manifest.AndroidSigningConfig
 import crow.codegen.manifest.AndroidSplashConfig
@@ -623,7 +622,7 @@ class ManifestAndSchemaTest {
                     ),
                 ),
 
-                // android.shortcuts & android.shareTargets
+                // android.shortcuts
                 Case(
                     "shortcuts valid",
                     true,
@@ -648,13 +647,6 @@ class ManifestAndSchemaTest {
                                             enabled = false,
                                             route = "raven://agent/primary",
                                         ),
-                                    ),
-                                shareTargets =
-                                    listOf(
-                                        AndroidShareTargetConfig(
-                                            category = "crow.shortcut.category.TEXT_SHARE_TARGET",
-                                            mimeTypes = listOf("text/plain", "image/*"),
-                                        )
                                     ),
                             )
                     ),
@@ -708,6 +700,50 @@ class ManifestAndSchemaTest {
                                         ),
                                         AndroidShortcutConfig(
                                             id = "dup",
+                                            shortLabel = "Two",
+                                            route = "/two",
+                                        ),
+                                    )
+                            )
+                    ),
+                ),
+                Case(
+                    "shortcut sanitized id collision via hyphen invalid",
+                    false,
+                    base.copy(
+                        android =
+                            base.android.copy(
+                                shortcuts =
+                                    listOf(
+                                        AndroidShortcutConfig(
+                                            id = "new_chat",
+                                            shortLabel = "One",
+                                            route = "/one",
+                                        ),
+                                        AndroidShortcutConfig(
+                                            id = "new-chat",
+                                            shortLabel = "Two",
+                                            route = "/two",
+                                        ),
+                                    )
+                            )
+                    ),
+                ),
+                Case(
+                    "shortcut sanitized id collision via dot and case invalid",
+                    false,
+                    base.copy(
+                        android =
+                            base.android.copy(
+                                shortcuts =
+                                    listOf(
+                                        AndroidShortcutConfig(
+                                            id = "New.Chat",
+                                            shortLabel = "One",
+                                            route = "/one",
+                                        ),
+                                        AndroidShortcutConfig(
+                                            id = "new_chat",
                                             shortLabel = "Two",
                                             route = "/two",
                                         ),
@@ -852,62 +888,6 @@ class ManifestAndSchemaTest {
                                             route = "/s$i",
                                         )
                                     }
-                            )
-                    ),
-                ),
-                Case(
-                    "shareTarget blank category invalid",
-                    false,
-                    base.copy(
-                        android =
-                            base.android.copy(
-                                shareTargets = listOf(AndroidShareTargetConfig(category = ""))
-                            )
-                    ),
-                ),
-                Case(
-                    "shareTarget duplicate category invalid",
-                    false,
-                    base.copy(
-                        android =
-                            base.android.copy(
-                                shareTargets =
-                                    listOf(
-                                        AndroidShareTargetConfig(category = "cat.a"),
-                                        AndroidShareTargetConfig(category = "cat.a"),
-                                    )
-                            )
-                    ),
-                ),
-                Case(
-                    "shareTarget empty mimeTypes invalid",
-                    false,
-                    base.copy(
-                        android =
-                            base.android.copy(
-                                shareTargets =
-                                    listOf(
-                                        AndroidShareTargetConfig(
-                                            category = "cat.a",
-                                            mimeTypes = emptyList(),
-                                        )
-                                    )
-                            )
-                    ),
-                ),
-                Case(
-                    "shareTarget bad mimeType invalid",
-                    false,
-                    base.copy(
-                        android =
-                            base.android.copy(
-                                shareTargets =
-                                    listOf(
-                                        AndroidShareTargetConfig(
-                                            category = "cat.a",
-                                            mimeTypes = listOf("TEXT/PLAIN"),
-                                        )
-                                    )
                             )
                     ),
                 ),
@@ -1274,9 +1254,6 @@ class ManifestAndSchemaTest {
         val androidShortcutObj =
             (androidProps.entries["shortcuts"] as ConfigNode.ObjectNode).entries["items"]
                 as ConfigNode.ObjectNode
-        val androidShareTargetObj =
-            (androidProps.entries["shareTargets"] as ConfigNode.ObjectNode).entries["items"]
-                as ConfigNode.ObjectNode
         val androidSigningObj =
             ((androidProps.entries["signing"] as ConfigNode.ObjectNode).entries["anyOf"]
                     as ConfigNode.ArrayNode)
@@ -1339,7 +1316,6 @@ class ManifestAndSchemaTest {
         checkSingle("android.system.foreground", androidSystemForegroundObj)
         checkSingle("android.backup", androidBackupObj)
         checkSingle("android.shortcuts[]", androidShortcutObj)
-        checkSingle("android.shareTargets[]", androidShareTargetObj)
         checkSingle("android.signing", androidSigningObj)
         checkSingle("routes", routesObj)
         checkSingle("symbols", symbolsObj)

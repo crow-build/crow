@@ -9,7 +9,6 @@ import crow.codegen.app.CrowThemeResources
 import crow.codegen.manifest.AndroidBackupConfig
 import crow.codegen.manifest.AndroidConfig
 import crow.codegen.manifest.AndroidMediaConfig
-import crow.codegen.manifest.AndroidShareTargetConfig
 import crow.codegen.manifest.AndroidShortcutConfig
 import crow.codegen.manifest.AndroidSigningConfig
 import crow.codegen.manifest.AndroidSplashConfig
@@ -377,46 +376,15 @@ public object CrowManifestSchema {
             }
             .describe("Static Android app shortcut entry")
 
-    private val androidShareTargetSchema: Schema<AndroidShareTargetConfig> =
-        Schemas.objectOf<AndroidShareTargetConfig> {
-                field(
-                    "category",
-                    AndroidShareTargetConfig::category,
-                    Schemas.string()
-                        .nonBlank()
-                        .describe("Shortcut category matched by this Direct Share target"),
-                )
-                field(
-                    "mimeTypes",
-                    AndroidShareTargetConfig::mimeTypes,
-                    Schemas.list(
-                            Schemas.string()
-                                .matches(
-                                    CrowShortcutsResources.MIME_TYPE_PATTERN,
-                                    CrowShortcutsResources.MIME_TYPE_ERROR,
-                                )
-                        )
-                        .nonEmpty()
-                        .describe(
-                            "MIME types accepted by this Direct Share target (defaults to [\"text/plain\"])"
-                        ),
-                    required = false,
-                )
-            }
-            .describe("Direct Share target entry")
-
     private val androidShortcutsListSchema: Schema<List<AndroidShortcutConfig>> =
         Schemas.list(androidShortcutSchema)
             .max(CrowShortcutsResources.MAX_STATIC_SHORTCUTS)
-            .unique(CrowShortcutsResources.DUPLICATE_ID, AndroidShortcutConfig::id)
+            .unique(CrowShortcutsResources.DUPLICATE_ID) {
+                CrowShortcutsResources.sanitizeId(it.id)
+            }
             .describe(
                 "Static Android app shortcuts emitted to @xml/crow_shortcuts (up to 10; launchers show at most 4); needs @CrowApp"
             )
-
-    private val androidShareTargetsListSchema: Schema<List<AndroidShareTargetConfig>> =
-        Schemas.list(androidShareTargetSchema)
-            .unique(CrowShortcutsResources.DUPLICATE_CATEGORY, AndroidShareTargetConfig::category)
-            .describe("Direct Share targets emitted to @xml/crow_shortcuts; needs @CrowApp")
 
     private val androidSigningSchema: Schema<AndroidSigningConfig> =
         Schemas.objectOf<AndroidSigningConfig> {
@@ -575,12 +543,6 @@ public object CrowManifestSchema {
                     "shortcuts",
                     AndroidConfig::shortcuts,
                     androidShortcutsListSchema,
-                    required = false,
-                )
-                field(
-                    "shareTargets",
-                    AndroidConfig::shareTargets,
-                    androidShareTargetsListSchema,
                     required = false,
                 )
                 field(
@@ -757,12 +719,6 @@ public object CrowManifestSchema {
                     "shortcuts",
                     FlavorAndroidOverride::shortcuts,
                     androidShortcutsListSchema.nullable(),
-                    required = false,
-                )
-                field(
-                    "shareTargets",
-                    FlavorAndroidOverride::shareTargets,
-                    androidShareTargetsListSchema.nullable(),
                     required = false,
                 )
                 field(
@@ -1460,70 +1416,10 @@ public object CrowManifestSchema {
                                     (bObj.entries["type"] as? ConfigNode.StringNode)?.value ==
                                         "object"
                             ) {
-                                val faProps =
-                                    (bObj.entries["properties"] as? ConfigNode.ObjectNode)
-                                        ?.entries
-                                        ?.toMutableMap()
-                                if (faProps != null) {
-                                    for (arrayField in listOf("shortcuts", "shareTargets")) {
-                                        (faProps[arrayField] as? ConfigNode.ObjectNode)?.let {
-                                            nullableArr ->
-                                            val arrAnyOf =
-                                                (nullableArr.entries["anyOf"]
-                                                        as? ConfigNode.ArrayNode)
-                                                    ?.elements
-                                            if (arrAnyOf != null) {
-                                                val closedArrAnyOf = arrAnyOf.map { arrBranch ->
-                                                    val abObj = arrBranch as? ConfigNode.ObjectNode
-                                                    val items =
-                                                        abObj?.entries?.get("items")
-                                                            as? ConfigNode.ObjectNode
-                                                    if (
-                                                        abObj != null &&
-                                                            items != null &&
-                                                            (abObj.entries["type"]
-                                                                    as? ConfigNode.StringNode)
-                                                                ?.value == "array"
-                                                    ) {
-                                                        ConfigNode.ObjectNode(
-                                                            abObj.entries +
-                                                                ("items" to
-                                                                    ConfigNode.ObjectNode(
-                                                                        items.entries +
-                                                                            ("additionalProperties" to
-                                                                                ConfigNode.BoolNode(
-                                                                                    false
-                                                                                ))
-                                                                    ))
-                                                        )
-                                                    } else {
-                                                        arrBranch
-                                                    }
-                                                }
-                                                faProps[arrayField] =
-                                                    ConfigNode.ObjectNode(
-                                                        nullableArr.entries +
-                                                            ("anyOf" to
-                                                                ConfigNode.ArrayNode(
-                                                                    closedArrAnyOf
-                                                                ))
-                                                    )
-                                            }
-                                        }
-                                    }
-                                    ConfigNode.ObjectNode(
-                                        bObj.entries +
-                                            mapOf(
-                                                "properties" to ConfigNode.ObjectNode(faProps),
-                                                "additionalProperties" to ConfigNode.BoolNode(false),
-                                            )
-                                    )
-                                } else {
-                                    ConfigNode.ObjectNode(
-                                        bObj.entries +
-                                            ("additionalProperties" to ConfigNode.BoolNode(false))
-                                    )
-                                }
+                                ConfigNode.ObjectNode(
+                                    bObj.entries +
+                                        ("additionalProperties" to ConfigNode.BoolNode(false))
+                                )
                             } else {
                                 branch
                             }
@@ -1657,70 +1553,10 @@ public object CrowManifestSchema {
                                     (bObj.entries["type"] as? ConfigNode.StringNode)?.value ==
                                         "object"
                             ) {
-                                val faProps =
-                                    (bObj.entries["properties"] as? ConfigNode.ObjectNode)
-                                        ?.entries
-                                        ?.toMutableMap()
-                                if (faProps != null) {
-                                    for (arrayField in listOf("shortcuts", "shareTargets")) {
-                                        (faProps[arrayField] as? ConfigNode.ObjectNode)?.let {
-                                            nullableArr ->
-                                            val arrAnyOf =
-                                                (nullableArr.entries["anyOf"]
-                                                        as? ConfigNode.ArrayNode)
-                                                    ?.elements
-                                            if (arrAnyOf != null) {
-                                                val closedArrAnyOf = arrAnyOf.map { arrBranch ->
-                                                    val abObj = arrBranch as? ConfigNode.ObjectNode
-                                                    val items =
-                                                        abObj?.entries?.get("items")
-                                                            as? ConfigNode.ObjectNode
-                                                    if (
-                                                        abObj != null &&
-                                                            items != null &&
-                                                            (abObj.entries["type"]
-                                                                    as? ConfigNode.StringNode)
-                                                                ?.value == "array"
-                                                    ) {
-                                                        ConfigNode.ObjectNode(
-                                                            abObj.entries +
-                                                                ("items" to
-                                                                    ConfigNode.ObjectNode(
-                                                                        items.entries +
-                                                                            ("additionalProperties" to
-                                                                                ConfigNode.BoolNode(
-                                                                                    false
-                                                                                ))
-                                                                    ))
-                                                        )
-                                                    } else {
-                                                        arrBranch
-                                                    }
-                                                }
-                                                faProps[arrayField] =
-                                                    ConfigNode.ObjectNode(
-                                                        nullableArr.entries +
-                                                            ("anyOf" to
-                                                                ConfigNode.ArrayNode(
-                                                                    closedArrAnyOf
-                                                                ))
-                                                    )
-                                            }
-                                        }
-                                    }
-                                    ConfigNode.ObjectNode(
-                                        bObj.entries +
-                                            mapOf(
-                                                "properties" to ConfigNode.ObjectNode(faProps),
-                                                "additionalProperties" to ConfigNode.BoolNode(false),
-                                            )
-                                    )
-                                } else {
-                                    ConfigNode.ObjectNode(
-                                        bObj.entries +
-                                            ("additionalProperties" to ConfigNode.BoolNode(false))
-                                    )
-                                }
+                                ConfigNode.ObjectNode(
+                                    bObj.entries +
+                                        ("additionalProperties" to ConfigNode.BoolNode(false))
+                                )
                             } else {
                                 branch
                             }
@@ -1731,21 +1567,19 @@ public object CrowManifestSchema {
                             )
                     }
                 }
-                for (arrayField in listOf("shortcuts", "shareTargets")) {
-                    (androidProps[arrayField] as? ConfigNode.ObjectNode)?.let { arrObj ->
-                        val items = arrObj.entries["items"] as? ConfigNode.ObjectNode
-                        if (items != null) {
-                            androidProps[arrayField] =
-                                ConfigNode.ObjectNode(
-                                    arrObj.entries +
-                                        ("items" to
-                                            ConfigNode.ObjectNode(
-                                                items.entries +
-                                                    ("additionalProperties" to
-                                                        ConfigNode.BoolNode(false))
-                                            ))
-                                )
-                        }
+                (androidProps["shortcuts"] as? ConfigNode.ObjectNode)?.let { arrObj ->
+                    val items = arrObj.entries["items"] as? ConfigNode.ObjectNode
+                    if (items != null) {
+                        androidProps["shortcuts"] =
+                            ConfigNode.ObjectNode(
+                                arrObj.entries +
+                                    ("items" to
+                                        ConfigNode.ObjectNode(
+                                            items.entries +
+                                                ("additionalProperties" to
+                                                    ConfigNode.BoolNode(false))
+                                        ))
+                            )
                     }
                 }
                 val updatedAndroid = LinkedHashMap(androidObj.entries)
@@ -1850,50 +1684,45 @@ public object CrowManifestSchema {
                                         ?.entries
                                         ?.toMutableMap()
                                 if (faProps != null) {
-                                    for (arrayField in listOf("shortcuts", "shareTargets")) {
-                                        (faProps[arrayField] as? ConfigNode.ObjectNode)?.let {
-                                            nullableArr ->
-                                            val arrAnyOf =
-                                                (nullableArr.entries["anyOf"]
-                                                        as? ConfigNode.ArrayNode)
-                                                    ?.elements
-                                            if (arrAnyOf != null) {
-                                                val closedArrAnyOf = arrAnyOf.map { arrBranch ->
-                                                    val abObj = arrBranch as? ConfigNode.ObjectNode
-                                                    val items =
-                                                        abObj?.entries?.get("items")
-                                                            as? ConfigNode.ObjectNode
-                                                    if (
-                                                        abObj != null &&
-                                                            items != null &&
-                                                            (abObj.entries["type"]
-                                                                    as? ConfigNode.StringNode)
-                                                                ?.value == "array"
-                                                    ) {
-                                                        ConfigNode.ObjectNode(
-                                                            abObj.entries +
-                                                                ("items" to
-                                                                    ConfigNode.ObjectNode(
-                                                                        items.entries +
-                                                                            ("additionalProperties" to
-                                                                                ConfigNode.BoolNode(
-                                                                                    false
-                                                                                ))
-                                                                    ))
-                                                        )
-                                                    } else {
-                                                        arrBranch
-                                                    }
-                                                }
-                                                faProps[arrayField] =
+                                    (faProps["shortcuts"] as? ConfigNode.ObjectNode)?.let {
+                                        nullableArr ->
+                                        val arrAnyOf =
+                                            (nullableArr.entries["anyOf"] as? ConfigNode.ArrayNode)
+                                                ?.elements
+                                        if (arrAnyOf != null) {
+                                            val closedArrAnyOf = arrAnyOf.map { arrBranch ->
+                                                val abObj = arrBranch as? ConfigNode.ObjectNode
+                                                val items =
+                                                    abObj?.entries?.get("items")
+                                                        as? ConfigNode.ObjectNode
+                                                if (
+                                                    abObj != null &&
+                                                        items != null &&
+                                                        (abObj.entries["type"]
+                                                                as? ConfigNode.StringNode)
+                                                            ?.value == "array"
+                                                ) {
                                                     ConfigNode.ObjectNode(
-                                                        nullableArr.entries +
-                                                            ("anyOf" to
-                                                                ConfigNode.ArrayNode(
-                                                                    closedArrAnyOf
+                                                        abObj.entries +
+                                                            ("items" to
+                                                                ConfigNode.ObjectNode(
+                                                                    items.entries +
+                                                                        ("additionalProperties" to
+                                                                            ConfigNode.BoolNode(
+                                                                                false
+                                                                            ))
                                                                 ))
                                                     )
+                                                } else {
+                                                    arrBranch
+                                                }
                                             }
+                                            faProps["shortcuts"] =
+                                                ConfigNode.ObjectNode(
+                                                    nullableArr.entries +
+                                                        ("anyOf" to
+                                                            ConfigNode.ArrayNode(closedArrAnyOf))
+                                                )
                                         }
                                     }
                                     ConfigNode.ObjectNode(

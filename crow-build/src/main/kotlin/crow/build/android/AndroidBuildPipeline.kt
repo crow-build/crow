@@ -5,6 +5,7 @@ import crow.build.resolve.MavenResolver
 import crow.build.resolve.ResolutionQuery
 import crow.build.resolve.ResolvedGraphCache
 import crow.codegen.app.AppSource
+import crow.codegen.app.CrowAppException
 import crow.codegen.app.CrowAssistantResources
 import crow.codegen.app.CrowBackupResources
 import crow.codegen.app.CrowConfigGenerator
@@ -506,9 +507,7 @@ public class AndroidBuildPipeline(private val k2Compiler: K2BuildCompiler = K2Bu
             }
 
             // 3b. CrowAppGenerator (when @CrowApp or @CrowApplication is declared)
-            val hasShortcuts =
-                manifest.android.shortcuts.isNotEmpty() ||
-                    manifest.android.shareTargets.isNotEmpty()
+            val hasShortcuts = manifest.android.shortcuts.isNotEmpty()
             var generatedManifestXml: String? = null
             var launchActivity: String? = null
             if (crowPlan != null) {
@@ -535,6 +534,11 @@ public class AndroidBuildPipeline(private val k2Compiler: K2BuildCompiler = K2Bu
                     out.parentFile.mkdirs()
                     out.writeText(actKt)
                     generatedKt += out
+                    if (hasShortcuts && targetPkg.isBlank()) {
+                        throw CrowAppException(
+                            listOf(CrowShortcutsResources.NEEDS_QUALIFIED_LAUNCHER_CLASS)
+                        )
+                    }
                     launchActivity =
                         if (targetPkg.isEmpty()) ".${entry.activityName}"
                         else "$targetPkg.${entry.activityName}"
@@ -709,10 +713,12 @@ public class AndroidBuildPipeline(private val k2Compiler: K2BuildCompiler = K2Bu
                     File(buildRoot, "res-crow-shortcuts").apply { deleteRecursively() }
                 val launcherClass =
                     requireNotNull(launchActivity) { CrowShortcutsResources.NEEDS_CROW_APP }
+                require(!launcherClass.startsWith(".") && '.' in launcherClass) {
+                    CrowShortcutsResources.NEEDS_QUALIFIED_LAUNCHER_CLASS
+                }
                 for ((path, content) in
                     CrowShortcutsResources.files(
                         shortcuts = manifest.android.shortcuts,
-                        shareTargets = manifest.android.shareTargets,
                         applicationId = appId,
                         launcherActivityClass = launcherClass,
                     )) {

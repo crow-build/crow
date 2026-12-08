@@ -491,13 +491,6 @@ class BuildParityFixesTest {
                                 route = "raven://agent/primary",
                             ),
                         ),
-                    shareTargets =
-                        listOf(
-                            crow.codegen.manifest.AndroidShareTargetConfig(
-                                category = "crow.shortcut.category.TEXT_SHARE_TARGET",
-                                mimeTypes = listOf("text/plain"),
-                            )
-                        ),
                     applicationId = "com.example.sc",
                     launcherActivityClass = "com.example.sc.CrowMainActivity",
                 )
@@ -568,7 +561,6 @@ class BuildParityFixesTest {
                     .readBytes()
                     .decodeToString()
             assertTrue("E: shortcuts" in xmlTree, xmlTree)
-            assertTrue("E: share-target" in xmlTree, xmlTree)
             assertTrue("crow-shortcut://chat/new?draft=1&mode=fast" in xmlTree, xmlTree)
             assertTrue("crow.system.SHORTCUT_ID" in xmlTree, xmlTree)
         } finally {
@@ -618,6 +610,75 @@ class BuildParityFixesTest {
             assertTrue(
                 crow.codegen.app.CrowShortcutsResources.NEEDS_CROW_APP in res.errorMessage.orEmpty(),
                 res.errorMessage,
+            )
+        } finally {
+            tmp.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun testResourcesBuilderRejectsShortcutsWithEmptyPackageInsteadOfLeadingDotActivity() {
+        val sdk = runCatching { AndroidSdkLocator.locate() }.getOrNull() ?: return
+        val tmp = Files.createTempDirectory("crow-build-shortcuts-empty-pkg-").toFile()
+        try {
+            val appKt =
+                File(tmp, "src/main/kotlin/App.kt").apply {
+                    parentFile.mkdirs()
+                    writeText(
+                        """
+                        import crow.runtime.CrowApp
+                        import crow.runtime.Ui
+                        @CrowApp @Ui fun Root() {}
+                        """
+                            .trimIndent()
+                    )
+                }
+            val manifest =
+                crow.codegen.manifest.CrowManifest(
+                    app =
+                        crow.codegen.manifest.AppMetadata(
+                            name = "empty-pkg-sc",
+                            version = "1.0.0",
+                            packageName = "",
+                        ),
+                    android =
+                        crow.codegen.manifest.AndroidConfig(
+                            applicationId = "com.example.sc",
+                            shortcuts =
+                                listOf(
+                                    crow.codegen.manifest.AndroidShortcutConfig(
+                                        id = "home",
+                                        shortLabel = "Home",
+                                        route = "/",
+                                    )
+                                ),
+                        ),
+                )
+            val err =
+                kotlin.test.assertFailsWith<crow.codegen.app.CrowAppException> {
+                    crow.build.headless.TestResourcesBuilder.build(
+                        projectDir = tmp,
+                        manifest = manifest,
+                        resolved =
+                            crow.build.resolve.ResolvedGraph(
+                                lock =
+                                    crow.build.resolve.CrowLock(
+                                        manifestHash = "test",
+                                        repositories = emptyList(),
+                                        artifacts = emptyMap(),
+                                    ),
+                                artifacts = emptyList(),
+                                localProjects = emptyList(),
+                            ),
+                        mainSources = listOf(appKt),
+                        androidSdkDir = sdk.sdkDir,
+                        cacheDir = File(tmp, "cache"),
+                    )
+                }
+            assertTrue(
+                crow.codegen.app.CrowShortcutsResources.NEEDS_QUALIFIED_LAUNCHER_CLASS in
+                    err.errors,
+                err.errors.toString(),
             )
         } finally {
             tmp.deleteRecursively()
