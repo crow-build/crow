@@ -1,0 +1,32 @@
+APK: benchmarks/e2-compose/build/outputs/apk/measure/e2-compose-measure.apk
+  APK size:              1043105 B (1018.7 KB)
+  classes.dex (raw):     1664884 B (1625.9 KB)
+  classes.dex (zip):      758397 B ( 740.6 KB)
+
+Packages (top 15 by class-level bytes):
+  kotlin                                           295.6 KB    237 methods    15 classes
+  androidx.compose.ui.platform                      92.4 KB    535 methods    93 classes
+  androidx.compose.ui.node                          73.6 KB    552 methods    73 classes
+  androidx.compose.runtime                          69.2 KB    379 methods    85 classes
+  e2.app                                            67.1 KB    313 methods   141 classes
+  androidx.collection                               53.9 KB    365 methods    42 classes
+  androidx.compose.ui.text                          38.0 KB    149 methods    38 classes
+  kotlinx.coroutines                                28.5 KB    263 methods    59 classes
+  androidx.core.view                                26.6 KB    328 methods    52 classes
+  androidx.compose.runtime.snapshots                24.3 KB    176 methods    23 classes
+  androidx.compose.ui.unit                          17.7 KB    133 methods    12 classes
+  androidx.lifecycle                                16.8 KB    131 methods    47 classes
+  kotlin.collections                                16.2 KB    207 methods    23 classes
+  androidx.compose.ui.semantics                     14.7 KB     72 methods    20 classes
+  androidx.compose.ui.focus                         14.3 KB     68 methods    18 classes
+  TOTAL                                           1222.8 KB   6951 methods  1497 classes   5241 fields
+
+App-code method breakdown (by semantic role):
+  Component* bodies                                     153.62 KB   149 methods    1 cls
+  Screen* bodies                                        133.59 KB    30 methods    1 cls
+  Component restart lambdas (invoke(Composer, Int))      39.10 KB   245 methods  114 cls
+  onClick = { state.intValue++ } lambdas                  2.44 KB    50 methods   25 cls
+  ScreenAt                                                1.34 KB     1 methods    1 cls
+  R8 ExternalSyntheticOutline                             1.04 KB    16 methods    1 cls
+  MainActivity (excluded by app_code.py)                  0.16 KB     2 methods    1 cls
+  REPORTED APP CODE (matches app_code.py)               331.14 KB   491 methods
