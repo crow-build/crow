@@ -34,6 +34,7 @@ import java.io.File
 import java.nio.file.Files
 import kotlin.test.AfterTest
 import kotlin.test.Test
+import kotlinx.coroutines.Dispatchers
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
@@ -679,6 +680,69 @@ class RavenRepliesTest {
         assertTrue(s.reply().steps.peek().isEmpty(), "an image shows its own progress, not a step")
         assertEquals("Here it is.", s.reply().text.peek())
         assertTrue("The image is made" in s.requestText())
+    }
+
+    @Test
+    fun steeringWhileAnImageIsMadeContinuesInANewBubbleWithItsOwnImage() {
+        // The founder's phone (2026-12-08): "make a cat", then "make a dog" while the cat was being
+        // made. The dog message stayed unseen and no dog came, because steering kept the run in the
+        // cat's bubble and a reply has one image.
+        val pending = java.util.concurrent.CopyOnWriteArrayList<Pair<ImageRequest, (ImageEvent) -> Unit>>()
+        val holdFirst =
+            object : ImageBackend {
+                override fun generate(request: ImageRequest, onEvent: (ImageEvent) -> Unit): StreamHandle {
+                    if (pending.isEmpty()) {
+                        pending += request to onEvent
+                    } else {
+                        request.outputFile.parentFile?.mkdirs()
+                        request.outputFile.writeBytes(byteArrayOf(4, 5, 6))
+                        onEvent(ImageEvent.Completed(request.outputFile, 1024, 768))
+                    }
+                    return StreamHandle {}
+                }
+            }
+        val s =
+            setup(
+                handler = { req, idx ->
+                    val sawDog = req.messages.any { it.content == "Now a dog" }
+                    when {
+                        idx == 0 -> call("c1", "generate_image", """{"prompt":"a cat"}""")
+                        !sawDog -> ModelResponse(text = "Missed the dog.")
+                        idx == 1 -> call("c2", "generate_image", """{"prompt":"a dog"}""")
+                        else -> ModelResponse(text = "Here's the dog.")
+                    }
+                },
+                withImages = true,
+                imageBackend = holdFirst,
+                io = Dispatchers.IO,
+            )
+        assertTrue(s.chat.send("Make a cat"))
+        s.awaitCondition { pending.isNotEmpty() }
+        assertTrue(s.chat.state.canSteer.peek())
+        assertTrue(s.chat.send("Now a dog"))
+        val (catRequest, catEvents) = pending.single()
+        catRequest.outputFile.parentFile?.mkdirs()
+        catRequest.outputFile.writeBytes(byteArrayOf(1, 2, 3))
+        catEvents(ImageEvent.Completed(catRequest.outputFile, 1024, 768))
+        s.settle()
+
+        val messages = s.chat.state.messages.peek()
+        assertEquals(
+            listOf(MessageRole.User, MessageRole.Assistant, MessageRole.User, MessageRole.Assistant),
+            messages.map { it.role },
+            messages.joinToString { "${it.role}:${it.text.peek()}" },
+        )
+        val (cat, dog) = messages[1] to messages[3]
+        assertEquals("a cat", cat.image.peek()?.prompt)
+        assertEquals(MessageStatus.Complete, cat.status.peek())
+        assertEquals("a dog", dog.image.peek()?.prompt)
+        assertEquals("Here's the dog.", dog.text.peek())
+        assertEquals(MessageStatus.Complete, dog.status.peek())
+        assertEquals(cat.runId.peek(), dog.runId.peek(), "steering stays in the same run")
+        assertTrue(s.chat.state.isUserMessageSeen(messages[2].id), "the steering message shows as seen")
+        val saved = s.chat.repository.loadMessages(s.conversationId)
+        assertEquals(4, saved.size)
+        assertEquals("Here's the dog.", saved.last().text)
     }
 
     @Test

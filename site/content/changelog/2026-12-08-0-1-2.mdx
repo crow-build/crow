@@ -1,0 +1,63 @@
+---
+title: Crow 0.1.2
+description: An on-device agent runtime (crow-agent, crow-agent-android), notification listener, digital assistant and biometrics in crow-system, Screen graphs for every screen, zero-Gradle Robolectric tests and @Preview PNGs, one-command setup, faster cold builds, and the semantic Agent Bridge.
+date: 2026-12-08T00:00:00.000Z
+packages:
+  crow:
+    version: 0.1.2
+---
+
+Crow `0.1.2` brings headless Android UI testing and `@Preview` rendering to `crow test` / `crow preview`, adds one-command environment setup (`crow setup`, `crow doctor --fix`) and Gradle scaffolding (`crow new --gradle`), dramatically speeds up cold `crow build` / `crow dev` resolution, extends `crow-schema` and `crow-store` with untrusted JSON parsing and crash-safe WAL/archives, and introduces two new foundational modules: **`crow-agent-bridge`** (semantic UI automation over TalkBack semantics) and **`crow-agent`** (pure-JVM durable agent harness).
+
+Since the first 0.1.2 release candidates, the agent runtime grew into what Raven, Crow's flagship app, runs on: `crow-agent-android` hosts agents on Android with a foreground service and exact resume after a kill, `crow-agent` gained timers, notifications, intents, device data, an encrypted vault and a safety layer, and `crow-system` gained the Android services they need.
+
+### On-device agents (`crow-agent`, `crow-agent-android`)
+
+- **Hosting (`crow-agent-android`, new):** `AgentHost` runs each agent's work on one owner per run, keeps active runs alive in a `specialUse` foreground service, resumes exactly after `kill -9` (each step runs once), lets a person steer a running reply, and enqueues several inbox events as one batch so a run never sees half of them. `AgentNotifier` posts replies and approvals with daily budgets, quiet hours and Do Not Disturb.
+- **Tools (`crow-agent`):** timers that wake an agent (`AndroidTimerScheduler`), `sh` (a confined bash subset interpreted in process), notification tools (list, quarantined triage, read, inline reply), nine intent tools that open the app's own screen to confirm (alarm, countdown, calendar draft, email and share drafts, dialer, maps, open an app or a settings page), and read-only location, contacts and calendar tools.
+- **Safety:** capabilities with per-agent scopes (Allowed, Ask, Denied) and Simple/Strict defaults; taint from notifications, screen text, contacts and calendar makes later side effects ask; a sensitive-input filter hides 2FA codes, money amounts, card numbers and credentials in outside text before a model sees it; a quarantined reader answers questions about outside text with no tools; biometric always-ask approvals; a biometric-bound encrypted vault (`AndroidVaultStore`) with placeholders the model never sees; privacy receipts built from the bytes actually sent; a catalog test makes every tool that can send data off the phone declare it.
+- **UI (`crow-agent-ui`, `crow-lens-agent`):** approval cards with durations, a Grant permission button for Android permissions, and screen-lock setup for biometric approvals.
+
+### Android services (`crow-system`, `crow-store`)
+
+- **Notification listener:** `crow.jsonc` `android.system.notificationListener` declares `CrowNotificationListenerService`; `process.notificationListener` lists what is in the shade, reports posts and removals, and replies through a notification's inline reply. Secret notifications never appear.
+- **Digital assistant:** `crow.jsonc` `android.system.assistant` lets an app be chosen as the phone's assistant; `process.assistant` hands each invocation to the app with a single-use token. Screen text is off by default and, when on, drops password, card, PIN and OTP fields; Android is never asked for a screenshot.
+- **Biometrics, power and exits:** `process.biometrics` (with `FakeBiometrics`), `process.power`, `process.lastExit` (why the last process ended), `SpecialAccess` pages (notification access, assistant role) and `Permissions.openAppSettings()`. `crow-store` adds `BiometricSecretStore`.
+- **Build checks:** an `android.system` or `android.media` flag on an app that doesn't ship `crow-system` / `crow-media` now fails the build with the dependency line to add, in both build paths. New `crow.jsonc` keys: `android.deepLinks` and `android.queryLauncherApps` (one launcher `<queries>` entry, never `QUERY_ALL_PACKAGES`).
+
+### UI, navigation and design systems
+
+- **Screen graphs (`crow-inject`, `crow-runtime`):** under `InjectHost`, every `NavHost` screen and file-route page gets its own `Screen` graph (`LocalEntryScope`, `createScreenGraph`, `ScreenScope`), so `@Page` screens can hold `StateHolder`s.
+- **Markdown (`crow-markdown`):** remote images in Markdown load only on a tap by default (`RemoteImagePolicy.OnTap`), so model output can't send data to a host by itself; monospace text by style and color-only syntax spans for smoother streaming.
+- **Lens (`crow-lens`):** softer corners (`LensRadius` 8/11/16/22/28/34, new `xs`), `LensShape.capsule`, and the shape standard: text buttons take rounded corners, icon-only controls are circles.
+- **`crow-ui`:** `TextStyle.monospace`, and a layer is re-recorded when its node is resized.
+
+### Distribution
+
+- Every release now goes to `https://maven.crow.build`; Maven Central gets only milestones. `crow-build` asks that repository only for `build.crow` groups, and generated Gradle settings scope it the same way.
+
+### From the first 0.1.2 candidates
+
+#### Agent Bridge (`crow-agent-bridge` & `crow-ui` semantics)
+
+- **Core semantics (`crow-ui`, `crow-motion`, `crow-material3`, `crow-lens`):** overlay `PaneKind` (`Dialog`, `Sheet`, `Popup`, `Menu`), `expand`/`collapse`/`dismiss` semantics actions, early inertness release on hiding sheets, `Role.Pager` / `Role.RangeSlider` / `Role.TabList`, atomic `RangeSliderBase` semantics, continuous vs discrete slider snapping, synchronous Lens `Tabs` callbacks, `changeOrigin()` (`Person` / `Agent` / `App`), and the three safety marks (`agentConfirm`, `agentSecret`, `agentHidden`) invisible to TalkBack.
+- **In-process bridge (`crow-agent-bridge`):** `installAgentBridge(AgentPolicy(allow, onStep))`, `snapshot`, `query`, and `act` with Unicode/Arabic/Persian/CJK/Thai tiered target resolution, strict ambiguity errors, 500-entry departed-ref tombstones, `@CrowMotionSpi` animation settling, whole-subtree secret redaction with zero side-channel oracles, person-first touch/back gating, and redacted audit records.
+- **Headless testing (`crow-ui-test`):** `HeadlessApp.agent()` (blocking `act` and handle-based `start` for suspending approval UIs) and `HeadlessApp.assertAgentReady()`.
+
+#### Pure-JVM Durable Agent Harness (`crow-agent`)
+
+- **Event-sourced runtime:** CRC32-framed `FileAgentEventLog` and `FileAgentInbox` with torn-tail truncation recovery, deterministic zero-network `AgentReplay`, and exhaustive crash-chaos tests verifying exact idempotent resume with zero duplicate tool executions.
+- **Safety by construction:** `crow-schema` validated `AgentToolRegistry` with model-fixable error feedback, provenance/taint tracking (`Trusted` vs `Untrusted`) forcing approval on tainted side effects, turn-scoped deferred approvals surviving restarts, boundary-only `VaultPlaceholders` substitution with domain binding and secret scrubbing, `PrivacyReceipt` records, pure-JVM `OpenRouterProvider`, and SHA-256 verified `AgentArchive` export/import strictly excluding secrets.
+
+#### CLI, Setup, Gradle & Build Performance
+
+- **One-command setup:** `install.sh` auto-PATH configuration, `crow setup` (managed JDK 21 + Android CLI SDK/emulator bootstrap), and `crow doctor --fix`.
+- **Zero-Gradle Robolectric & previews:** `crow test` runs both pure-JVM and forked Robolectric `crow-ui-test` suites without Gradle; `crow preview --out` (and `crow_preview` MCP) renders `@Preview` / `@PreviewGraph` PNGs.
+- **Gradle scaffolding:** `crow new --gradle` generates `crow.jsonc`-driven Gradle files (`build.crow.app` / `build.crow.routes`), and `crow upgrade project` aligns Gradle plugin versions alongside `crow.jsonc`.
+- **Faster cold builds (`crow-build`):** warm `crow.lock` fast path before BOM lookup, negative 404 caching, wave-parallel fetches, SHA-256 memoization, POM-only aggregator flattening, shared daemon resolution cache, and background D8/R8 prefetch.
+
+#### Schema, Store & Showcase
+
+- **`crow-schema`:** RFC 8259 iterative `JsonParser` with depth/size bounds plus `Schema.safeParseJson`, `parseJson`, and `formatErrors()`.
+- **`crow-store`:** CRC32 binary-framed `FileAppendOnlyLog` / `InMemoryAppendOnlyLog` and SHA-256 verified `StoreArchive`.
+- **`apps/showcase`:** migrated to `APP-STRUCTURE.md` (`@CrowApplication`, `@AppGraph`, `@CrowApp`, feature packages) with full `checkBuildParity` coverage.
