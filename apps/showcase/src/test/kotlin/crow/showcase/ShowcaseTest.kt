@@ -9,8 +9,12 @@ import crow.showcase.data.parseOpenMeteoResponse
 import crow.showcase.data.parseStudioDeepLink
 import crow.signals.SignalInspection
 import crow.signals.subscriberCount
+import crow.system.FakeShares
 import crow.system.FakeShortcuts
+import crow.system.IncomingShare
+import crow.system.SharedStream
 import crow.system.ShortcutIcon
+import crow.system.shares
 import crow.system.shortcuts
 import crow.ui.test.headless
 import java.io.File
@@ -388,6 +392,66 @@ class ShowcaseTest {
                 assertEquals(0, subscriberCount(store.accentColor))
                 assertEquals(0, subscriberCount(store.darkTheme))
             } finally {
+                graph.queryClient.close()
+                graph.close()
+            }
+        }
+    }
+
+    @Test
+    fun incomingShareOpensSharedWithShowcasePageAndReleasesOnDismiss() {
+        TestProcessHost().use { process ->
+            val graph =
+                createGraph<ShowcaseGraph>(process) {
+                    replace<WeatherRepository>(MockWeatherRepository())
+                }
+            graph.store.dataSourceMode.value = DataSourceMode.LocalMock
+            val fakeShares = process.shares as FakeShares
+            val sampleFile =
+                File.createTempFile("showcase-share-", ".png").apply {
+                    writeBytes(
+                        byteArrayOf(0x89.toByte(), 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A)
+                    )
+                    deleteOnExit()
+                }
+            try {
+                headless(widthDp = 411, heightDp = 891, density = 1f, processHost = process) {
+                        ShowcaseRoot(graph = graph)
+                    }
+                    .use { app ->
+                        app.settle()
+                        fakeShares.send(
+                            IncomingShare(
+                                id = "share-ui-1",
+                                mimeType = "text/plain",
+                                subject = "Crow Release",
+                                text = "https://crow.build",
+                                url = "https://crow.build",
+                                streams =
+                                    listOf(
+                                        SharedStream(
+                                            file = sampleFile,
+                                            sniffedMimeType = "image/png",
+                                            declaredMimeType = "image/png",
+                                            displayName = "banner.png",
+                                            sizeBytes = sampleFile.length(),
+                                        )
+                                    ),
+                            )
+                        )
+                        app.settle()
+                        assertNotNull(app.findOrNull("Shared with Showcase"), app.dump())
+                        assertNotNull(app.findOrNull("Crow Release"), app.dump())
+                        assertNotNull(app.findOrNull("https://crow.build"), app.dump())
+                        assertNotNull(app.findOrNull("banner.png"), app.dump())
+
+                        app.tap("Done & Clear")
+                        app.settle()
+                        assertEquals(listOf("share-ui-1"), fakeShares.releasedIds)
+                        assertNotNull(app.findOrNull("Crow Showcase"), app.dump())
+                    }
+            } finally {
+                sampleFile.delete()
                 graph.queryClient.close()
                 graph.close()
             }

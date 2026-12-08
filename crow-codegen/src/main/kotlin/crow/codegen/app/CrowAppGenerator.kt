@@ -1,5 +1,6 @@
 package crow.codegen.app
 
+import crow.codegen.manifest.AndroidSharesConfig
 import java.io.File
 
 /** Source file input for `@CrowApp` / `@CrowApplication` scanning (relative path + UTF-8 text). */
@@ -493,6 +494,8 @@ public data class CrowManifestModel(
     public val fullBackupContent: String? = null,
     public val enableOnBackInvokedCallback: Boolean? = true,
     public val activities: List<ActivityManifestEntry> = emptyList(),
+    /** Additional raw `<activity>` XML blocks contributed by capabilities (e.g. `CrowShareActivity`). */
+    public val extraActivities: List<String> = emptyList(),
     public val services: List<String> = emptyList(),
     public val receivers: List<String> = emptyList(),
     public val permissions: List<String> = emptyList(),
@@ -524,6 +527,12 @@ public data class CrowManifestOptions(
      * ([CrowShortcutsResources]).
      */
     public val hasShortcuts: Boolean = false,
+    /**
+     * `android.shares` incoming share receiving configuration (`SHARE-TARGETS.md` §10 decision 2).
+     * Emits `crow.system.CrowShareActivity` and attaches `@xml/crow_shortcuts` when `directShare`
+     * is non-empty.
+     */
+    public val shares: AndroidSharesConfig? = null,
     /** `android.queryLauncherApps`: adds [LAUNCHER_APPS_QUERY] so the app can list launcher apps. */
     public val queryLauncherApps: Boolean = false,
 )
@@ -885,17 +894,27 @@ public fun checkSystemRequiresCrowApplication(
     system: CrowSystemManifestConfig,
     plan: CrowAppPlan?,
     sourceManifestXml: String?,
+    shares: AndroidSharesConfig? = null,
 ) {
-    if (!system.isEnabled) return
+    val needsApp = system.isEnabled || shares != null
+    if (!needsApp) return
     val hasGenerated = plan?.process != null
     val hasConfigured = parseSourceManifestApplicationName(sourceManifestXml) != null
     if (!hasGenerated && !hasConfigured) {
+        val reason =
+            when {
+                system.isEnabled && shares != null ->
+                    "android.system and android.shares require a CrowApplication so background wake-ups and incoming share handoffs run your process host."
+                shares != null ->
+                    "android.shares requires a CrowApplication so CrowShareActivity can stage incoming shares on ProcessHost.shares."
+                else ->
+                    "android.system requires a CrowApplication so background wake-ups run your process entry before delivering alarms or foreground work."
+            }
         throw CrowAppException(
             listOf(
-                "android.system requires a CrowApplication so background wake-ups run your process entry " +
-                    "before delivering alarms or foreground work. Add @CrowApplication on a top-level " +
-                    "startup function, pass @CrowApp(process = MyProcess::class), or declare a " +
-                    "CrowApplication subclass via <application android:name=\"...\"> in src/main/AndroidManifest.xml."
+                "$reason Add @CrowApplication on a top-level startup function, pass " +
+                    "@CrowApp(process = MyProcess::class), or declare a CrowApplication subclass " +
+                    "via <application android:name=\"...\"> in src/main/AndroidManifest.xml."
             )
         )
     }
@@ -915,12 +934,19 @@ public fun checkCapabilityLibraries(
     system: CrowSystemManifestConfig,
     media: CrowMediaManifestConfig,
     presentLibraries: Set<String>,
+    shares: AndroidSharesConfig? = null,
 ) {
     val names = presentLibraries.mapTo(HashSet()) { it.substringAfterLast(':') }
     val errors = buildList {
         if (system.isEnabled && CROW_SYSTEM_ARTIFACT !in names) {
             add(
                 "android.system declares crow-system's services and receivers, but crow-system isn't " +
+                    "a dependency. Add \"$CROW_SYSTEM_ARTIFACT\": \"bom\" to dependencies in crow.jsonc."
+            )
+        }
+        if (shares != null && CROW_SYSTEM_ARTIFACT !in names) {
+            add(
+                "android.shares declares crow-system's CrowShareActivity, but crow-system isn't " +
                     "a dependency. Add \"$CROW_SYSTEM_ARTIFACT\": \"bom\" to dependencies in crow.jsonc."
             )
         }
@@ -969,7 +995,12 @@ public fun buildCrowManifestModel(
     if (options.deepLinks.isNotEmpty() && plan.app == null) {
         throw CrowAppException(listOf(CrowDeepLinks.NEEDS_CROW_APP))
     }
-    if (options.hasShortcuts && plan.app == null) {
+    val hasShortcutsXml =
+        options.hasShortcuts || (options.shares?.directShare?.isNotEmpty() == true)
+    if (options.shares != null && plan.app == null) {
+        throw CrowAppException(listOf(CrowSharesManifest.NEEDS_CROW_APP))
+    }
+    if (hasShortcutsXml && plan.app == null) {
         throw CrowAppException(listOf(CrowShortcutsResources.NEEDS_CROW_APP))
     }
     val deepLinks =
@@ -985,7 +1016,7 @@ public fun buildCrowManifestModel(
                     label = entry.label,
                     deepLinks = deepLinks,
                     shortcutsResource =
-                        CrowShortcutsResources.RESOURCE_REF.takeIf { options.hasShortcuts },
+                        CrowShortcutsResources.RESOURCE_REF.takeIf { hasShortcutsXml },
                 )
             )
         } ?: emptyList()
@@ -1028,6 +1059,7 @@ public fun buildCrowManifestModel(
         if (options.system.hasAnyConfig) {
             add(CrowSystemManifestContributor(options.system))
         }
+        options.shares?.let { shares -> add(CrowSharesManifestContributor(shares)) }
         addAll(options.contributors)
     }
     return allContributors.fold(baseModel) { acc, contributor -> contributor.contribute(acc) }
@@ -1049,10 +1081,12 @@ public fun buildSourceManifestOverlayModel(
     deepLinks: List<String> = emptyList(),
     queryLauncherApps: Boolean = false,
     hasShortcuts: Boolean = false,
+    shares: AndroidSharesConfig? = null,
 ): CrowManifestModel {
-    // Such apps declare their own activities, so there is no generated one to give the links or
-    // shortcuts to.
+    // Such apps declare their own activities, so there is no generated one to give the links,
+    // shares, or shortcuts to.
     if (deepLinks.isNotEmpty()) throw CrowAppException(listOf(CrowDeepLinks.NEEDS_CROW_APP))
+    if (shares != null) throw CrowAppException(listOf(CrowSharesManifest.NEEDS_CROW_APP))
     if (hasShortcuts) throw CrowAppException(listOf(CrowShortcutsResources.NEEDS_CROW_APP))
     val base =
         CrowManifestModel(
@@ -1104,7 +1138,10 @@ public fun renderCrowManifest(model: CrowManifestModel): String = buildString {
         }
     }
     val hasChildren =
-        model.activities.isNotEmpty() || model.services.isNotEmpty() || model.receivers.isNotEmpty()
+        model.activities.isNotEmpty() ||
+            model.extraActivities.isNotEmpty() ||
+            model.services.isNotEmpty() ||
+            model.receivers.isNotEmpty()
     if (!hasChildren) {
         appendLine("""    <application$appAttrs />""")
     } else {
@@ -1168,6 +1205,9 @@ public fun renderCrowManifest(model: CrowManifestModel): String = buildString {
                 appendLine("""                android:resource="${escapeXml(resRef)}" />""")
             }
             appendLine("""        </activity>""")
+        }
+        for (extraAct in model.extraActivities) {
+            for (line in extraAct.lines()) appendLine("        $line")
         }
         for (svc in model.services) {
             for (line in svc.lines()) appendLine("        $line")

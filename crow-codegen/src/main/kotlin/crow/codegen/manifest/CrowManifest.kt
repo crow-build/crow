@@ -136,6 +136,22 @@ public data class AndroidShortcutConfig(
 )
 
 /**
+ * Incoming share receiving and Direct Share target configuration under `android.shares`
+ * (`docs/proposal/SHARE-TARGETS.md` §10 decisions 2 & 3).
+ *
+ * Emits `crow.system.CrowShareActivity` in the generated manifest with an `ACTION_SEND` filter for
+ * [mimeTypes] and an optional `ACTION_SEND_MULTIPLE` filter when [multipleMimeTypes] is non-empty.
+ * When [directShare] is non-empty, also emits one `<share-target>` in `res/xml/crow_shortcuts.xml`
+ * binding those categories to [mimeTypes]. Requires `@CrowApp`, a `CrowApplication`, and
+ * `crow-system` on the runtime classpath.
+ */
+public data class AndroidSharesConfig(
+    public val mimeTypes: List<String> = emptyList(),
+    public val multipleMimeTypes: List<String> = emptyList(),
+    public val directShare: List<String> = emptyList(),
+)
+
+/**
  * Optional signing configuration referencing secret environment variables (never plaintext
  * passwords).
  */
@@ -185,6 +201,12 @@ public data class AndroidConfig(
      * requires `@CrowApp`.
      */
     public val shortcuts: List<AndroidShortcutConfig> = emptyList(),
+    /**
+     * Incoming share receiving (`ACTION_SEND` / `ACTION_SEND_MULTIPLE`) and optional Direct Share
+     * `<share-target>` configuration (`SHARE-TARGETS.md` §10 decision 2); requires `@CrowApp`, a
+     * `CrowApplication`, and `crow-system`.
+     */
+    public val shares: AndroidSharesConfig? = null,
     /**
      * Lets the app see installed apps that have a launcher icon: a `<queries>` entry for
      * `MAIN`/`LAUNCHER` intents. Android 11+ hides other apps without it; this is the narrow,
@@ -293,6 +315,7 @@ public data class FlavorAndroidOverride(
     public val targetSdk: Int? = null,
     public val permissions: List<String> = emptyList(),
     public val shortcuts: List<AndroidShortcutConfig>? = null,
+    public val shares: AndroidSharesConfig? = null,
     public val proguardFiles: List<String> = emptyList(),
     public val signing: AndroidSigningConfig? = null,
     public val signingEnvPrefix: String? = null,
@@ -504,6 +527,7 @@ public data class CrowManifest(
                 roundIcon = expOpt(flavor?.roundIcon ?: android.roundIcon),
                 permissions = (android.permissions + fa?.permissions.orEmpty()).distinct(),
                 shortcuts = fa?.shortcuts ?: android.shortcuts,
+                shares = fa?.shares ?: android.shares,
                 proguardFiles = (android.proguardFiles + fa?.proguardFiles.orEmpty()).distinct(),
                 signing = mergedSigning,
             )
@@ -680,6 +704,9 @@ public data class CrowManifest(
         if (android.shortcuts.isNotEmpty()) {
             androidMap["shortcuts"] = encodeShortcutsNode(android.shortcuts)
         }
+        android.shares?.let { shares ->
+            androidMap["shares"] = encodeSharesNode(shares)
+        }
         root["android"] = ConfigNode.ObjectNode(androidMap)
 
         root["routes"] =
@@ -845,6 +872,7 @@ public data class CrowManifest(
                     ConfigNode.ArrayNode(fa.permissions.sorted().map(ConfigNode::StringNode))
             }
             fa.shortcuts?.let { am["shortcuts"] = encodeShortcutsNode(it) }
+            fa.shares?.let { am["shares"] = encodeSharesNode(it) }
             if (fa.proguardFiles.isNotEmpty()) {
                 am["proguardFiles"] =
                     ConfigNode.ArrayNode(fa.proguardFiles.map(ConfigNode::StringNode))
@@ -898,6 +926,17 @@ public data class CrowManifest(
                     )
                 )
             }
+        )
+
+    private fun encodeSharesNode(shares: AndroidSharesConfig): ConfigNode.ObjectNode =
+        ConfigNode.ObjectNode(
+            linkedMapOf(
+                "mimeTypes" to ConfigNode.ArrayNode(shares.mimeTypes.map(ConfigNode::StringNode)),
+                "multipleMimeTypes" to
+                    ConfigNode.ArrayNode(shares.multipleMimeTypes.map(ConfigNode::StringNode)),
+                "directShare" to
+                    ConfigNode.ArrayNode(shares.directShare.map(ConfigNode::StringNode)),
+            )
         )
 }
 
@@ -970,6 +1009,7 @@ public object ManifestLoader {
             "permissions",
             "deepLinks",
             "shortcuts",
+            "shares",
             "queryLauncherApps",
             "media",
             "system",
@@ -994,6 +1034,7 @@ public object ManifestLoader {
             "enabled",
             "categories",
         )
+    private val ANDROID_SHARES_KEYS = setOf("mimeTypes", "multipleMimeTypes", "directShare")
     private val ANDROID_SIGNING_KEYS =
         setOf("storeFile", "keyAlias", "storePasswordEnv", "passwordEnv", "keyPasswordEnv")
     private val ROUTES_KEYS = setOf("enabled", "dir", "package")
@@ -1022,6 +1063,7 @@ public object ManifestLoader {
             "targetSdk",
             "permissions",
             "shortcuts",
+            "shares",
             "proguardFiles",
             "signing",
             "signingEnvPrefix",
@@ -1044,6 +1086,7 @@ public object ManifestLoader {
             "android.system.foreground" to ANDROID_SYSTEM_FOREGROUND_KEYS,
             "android.backup" to ANDROID_BACKUP_KEYS,
             "android.shortcuts[]" to ANDROID_SHORTCUT_KEYS,
+            "android.shares" to ANDROID_SHARES_KEYS,
             "android.signing" to ANDROID_SIGNING_KEYS,
             "routes" to ROUTES_KEYS,
             "symbols" to SYMBOLS_KEYS,
@@ -1508,6 +1551,10 @@ public object ManifestLoader {
             androidObj
                 ?.let { optObj(it, "signing") }
                 ?.also { checkUnknownKeys(it, ANDROID_SIGNING_KEYS, "android.signing") }
+        val sharesObj =
+            androidObj
+                ?.let { optObj(it, "shares") }
+                ?.also { checkUnknownKeys(it, ANDROID_SHARES_KEYS, "android.shares") }
         val (compileSdkMajor, compileSdkMinor) =
             androidObj?.let { decodeCompileSdk(it) } ?: (36 to 0)
         val androidConfig =
@@ -1547,6 +1594,14 @@ public object ManifestLoader {
                 deepLinks = androidObj?.let { optStrList(it, "deepLinks") } ?: emptyList(),
                 shortcuts =
                     androidObj?.let { decodeShortcuts(it, listOf("android")) } ?: emptyList(),
+                shares =
+                    sharesObj?.let { s ->
+                        AndroidSharesConfig(
+                            mimeTypes = optStrList(s, "mimeTypes") ?: emptyList(),
+                            multipleMimeTypes = optStrList(s, "multipleMimeTypes") ?: emptyList(),
+                            directShare = optStrList(s, "directShare") ?: emptyList(),
+                        )
+                    },
                 queryLauncherApps = androidObj?.let { optBool(it, "queryLauncherApps") } ?: false,
                 media =
                     AndroidMediaConfig(
@@ -1735,6 +1790,16 @@ public object ManifestLoader {
                                 "flavors.$flavorName.android.signing",
                             )
                         }
+                val fSharesObj =
+                    fAndroidObj
+                        ?.let { optObj(it, "shares") }
+                        ?.also {
+                            checkUnknownKeys(
+                                it,
+                                ANDROID_SHARES_KEYS,
+                                "flavors.$flavorName.android.shares",
+                            )
+                        }
                 val flavorAndroid =
                     fAndroidObj?.let { fa ->
                         FlavorAndroidOverride(
@@ -1752,6 +1817,15 @@ public object ManifestLoader {
                             permissions = optStrList(fa, "permissions") ?: emptyList(),
                             shortcuts =
                                 decodeShortcuts(fa, listOf("flavors", flavorName, "android")),
+                            shares =
+                                fSharesObj?.let { s ->
+                                    AndroidSharesConfig(
+                                        mimeTypes = optStrList(s, "mimeTypes") ?: emptyList(),
+                                        multipleMimeTypes =
+                                            optStrList(s, "multipleMimeTypes") ?: emptyList(),
+                                        directShare = optStrList(s, "directShare") ?: emptyList(),
+                                    )
+                                },
                             proguardFiles = optStrList(fa, "proguardFiles") ?: emptyList(),
                             signing =
                                 fSigningObj?.let { s ->

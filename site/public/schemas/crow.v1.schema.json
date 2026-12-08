@@ -210,6 +210,51 @@
             }
           ]
         },
+        "shares": {
+          "anyOf": [
+            {
+              "additionalProperties": false,
+              "description": "Incoming Android share receiving (ACTION_SEND / ACTION_SEND_MULTIPLE) and Direct Share targets; needs @CrowApp, CrowApplication, and crow-system",
+              "properties": {
+                "directShare": {
+                  "description": "Optional Direct Share shortcut categories emitted into a <share-target> in @xml/crow_shortcuts",
+                  "items": {
+                    "pattern": "^[A-Za-z][A-Za-z0-9_.-]{0,127}$",
+                    "type": "string"
+                  },
+                  "type": "array",
+                  "uniqueItems": true
+                },
+                "mimeTypes": {
+                  "description": "MIME types accepted for single-item Android shares (ACTION_SEND)",
+                  "items": {
+                    "pattern": "^(\\*/\\*|[a-z0-9][a-z0-9!#$&^_.+-]*/(\\*|[a-z0-9][a-z0-9!#$&^_.+-]*))$",
+                    "type": "string"
+                  },
+                  "minItems": 1,
+                  "type": "array",
+                  "uniqueItems": true
+                },
+                "multipleMimeTypes": {
+                  "description": "Optional MIME types accepted for multi-item Android shares (ACTION_SEND_MULTIPLE)",
+                  "items": {
+                    "pattern": "^(\\*/\\*|[a-z0-9][a-z0-9!#$&^_.+-]*/(\\*|[a-z0-9][a-z0-9!#$&^_.+-]*))$",
+                    "type": "string"
+                  },
+                  "type": "array",
+                  "uniqueItems": true
+                }
+              },
+              "required": [
+                "mimeTypes"
+              ],
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "shortcuts": {
           "description": "Static Android app shortcuts emitted to @xml/crow_shortcuts (up to 10; launchers show at most 4); needs @CrowApp",
           "items": {
@@ -731,6 +776,51 @@
                       "type": "string"
                     },
                     "type": "array"
+                  },
+                  "shares": {
+                    "anyOf": [
+                      {
+                        "additionalProperties": false,
+                        "description": "Incoming Android share receiving (ACTION_SEND / ACTION_SEND_MULTIPLE) and Direct Share targets; needs @CrowApp, CrowApplication, and crow-system",
+                        "properties": {
+                          "directShare": {
+                            "description": "Optional Direct Share shortcut categories emitted into a <share-target> in @xml/crow_shortcuts",
+                            "items": {
+                              "pattern": "^[A-Za-z][A-Za-z0-9_.-]{0,127}$",
+                              "type": "string"
+                            },
+                            "type": "array",
+                            "uniqueItems": true
+                          },
+                          "mimeTypes": {
+                            "description": "MIME types accepted for single-item Android shares (ACTION_SEND)",
+                            "items": {
+                              "pattern": "^(\\*/\\*|[a-z0-9][a-z0-9!#$&^_.+-]*/(\\*|[a-z0-9][a-z0-9!#$&^_.+-]*))$",
+                              "type": "string"
+                            },
+                            "minItems": 1,
+                            "type": "array",
+                            "uniqueItems": true
+                          },
+                          "multipleMimeTypes": {
+                            "description": "Optional MIME types accepted for multi-item Android shares (ACTION_SEND_MULTIPLE)",
+                            "items": {
+                              "pattern": "^(\\*/\\*|[a-z0-9][a-z0-9!#$&^_.+-]*/(\\*|[a-z0-9][a-z0-9!#$&^_.+-]*))$",
+                              "type": "string"
+                            },
+                            "type": "array",
+                            "uniqueItems": true
+                          }
+                        },
+                        "required": [
+                          "mimeTypes"
+                        ],
+                        "type": "object"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
                   },
                   "shortcuts": {
                     "anyOf": [

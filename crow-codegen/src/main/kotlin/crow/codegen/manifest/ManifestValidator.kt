@@ -3,6 +3,7 @@ package crow.codegen.manifest
 import crow.codegen.app.CrowBackupResources
 import crow.codegen.app.CrowConfigGenerator
 import crow.codegen.app.CrowDeepLinks
+import crow.codegen.app.CrowSharesManifest
 import crow.codegen.app.CrowShortcutsResources
 import crow.codegen.app.CrowSystemManifestContributor
 import crow.codegen.app.CrowThemeResources
@@ -266,6 +267,84 @@ public object ManifestValidator {
             }
         }
 
+        // Same checks, order, and messages as CrowManifestSchema's android.shares.
+        fun validateShares(basePath: List<String>, shares: AndroidSharesConfig) {
+            val mimePath = basePath + "mimeTypes"
+            if (shares.mimeTypes.isEmpty()) {
+                add(mimePath, "too_small", "Must contain at least 1 item(s)")
+            }
+            val seenMime = HashSet<String>(shares.mimeTypes.size)
+            shares.mimeTypes.forEachIndexed { idx, mime ->
+                val elPath = mimePath + "[$idx]"
+                when {
+                    !CrowSharesManifest.MIME_TYPE_PATTERN.matches(mime) ->
+                        add(elPath, "invalid_regex", CrowSharesManifest.MIME_TYPE_ERROR)
+                    !seenMime.add(mime) ->
+                        add(elPath, "duplicate", CrowSharesManifest.DUPLICATE_MIME_TYPE)
+                    mime == "*/*" ->
+                        add(
+                            elPath,
+                            "broad_mime_type",
+                            CrowSharesManifest.BROAD_MIME_TYPE_WARNING,
+                            ManifestIssueSeverity.WARNING,
+                        )
+                }
+            }
+            val validBaseMimes =
+                shares.mimeTypes.filter { CrowSharesManifest.MIME_TYPE_PATTERN.matches(it) }
+            val multiPath = basePath + "multipleMimeTypes"
+            val seenMulti = HashSet<String>(shares.multipleMimeTypes.size)
+            shares.multipleMimeTypes.forEachIndexed { idx, mime ->
+                val elPath = multiPath + "[$idx]"
+                when {
+                    !CrowSharesManifest.MIME_TYPE_PATTERN.matches(mime) ->
+                        add(elPath, "invalid_regex", CrowSharesManifest.MIME_TYPE_ERROR)
+                    !seenMulti.add(mime) ->
+                        add(elPath, "duplicate", CrowSharesManifest.DUPLICATE_MIME_TYPE)
+                    else -> {
+                        if (mime == "*/*") {
+                            add(
+                                elPath,
+                                "broad_mime_type",
+                                CrowSharesManifest.BROAD_MIME_TYPE_WARNING,
+                                ManifestIssueSeverity.WARNING,
+                            )
+                        }
+                        if (
+                            validBaseMimes.isNotEmpty() &&
+                                validBaseMimes.none { CrowSharesManifest.mimeCovers(it, mime) }
+                        ) {
+                            add(
+                                elPath,
+                                "uncovered_multiple_mime",
+                                CrowSharesManifest.UNCOVERED_MULTIPLE_MIME_WARNING,
+                                ManifestIssueSeverity.WARNING,
+                            )
+                        }
+                    }
+                }
+            }
+            val directPath = basePath + "directShare"
+            val seenDirect = HashSet<String>(shares.directShare.size)
+            shares.directShare.forEachIndexed { idx, category ->
+                val elPath = directPath + "[$idx]"
+                when {
+                    !CrowSharesManifest.DIRECT_SHARE_CATEGORY_PATTERN.matches(category) ->
+                        add(
+                            elPath,
+                            "invalid_regex",
+                            CrowSharesManifest.DIRECT_SHARE_CATEGORY_ERROR,
+                        )
+                    !seenDirect.add(category) ->
+                        add(
+                            elPath,
+                            "duplicate",
+                            CrowSharesManifest.DUPLICATE_DIRECT_SHARE_CATEGORY,
+                        )
+                }
+            }
+        }
+
         // $schema (nullable)
         manifest.schemaRef?.let { checkNonBlank(listOf("\$schema"), it) }
 
@@ -392,6 +471,7 @@ public object ManifestValidator {
             }
         }
         validateShortcuts(listOf("android", "shortcuts"), android.shortcuts)
+        android.shares?.let { validateShares(listOf("android", "shares"), it) }
         // Same checks, order, and messages as CrowManifestSchema's android.system.
         android.system.foreground?.let { fg ->
             val typesPath = listOf("android", "system", "foreground", "types")
@@ -696,6 +776,7 @@ public object ManifestValidator {
                 }
                 checkNonBlankList(faPath + "permissions", fa.permissions)
                 fa.shortcuts?.let { validateShortcuts(faPath + "shortcuts", it) }
+                fa.shares?.let { validateShares(faPath + "shares", it) }
                 checkProjectPathList(faPath + "proguardFiles", fa.proguardFiles)
                 fa.signing?.let { s ->
                     checkNonBlank(faPath + "signing" + "storeFile", s.storeFile)
