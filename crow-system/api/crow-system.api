@@ -234,6 +234,9 @@ public final class crow/system/CrowVoiceInteractionService : android/service/voi
 
 public final class crow/system/CrowVoiceInteractionSession : android/service/voice/VoiceInteractionSession {
 	public fun <init> (Landroid/content/Context;)V
+	public fun onBackPressed ()V
+	public fun onCreateContentView ()Landroid/view/View;
+	public fun onDestroy ()V
 	public fun onHandleAssist (Landroid/os/Bundle;Landroid/app/assist/AssistStructure;Landroid/app/assist/AssistContent;)V
 	public fun onHandleAssist (Landroid/service/voice/VoiceInteractionSession$AssistState;)V
 	public fun onHandleScreenshot (Landroid/graphics/Bitmap;)V

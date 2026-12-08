@@ -270,6 +270,7 @@ class AssistantAndroidTest {
         session.onHandleAssist(Bundle(), null, AssistContent())
         assertEquals(1, invocations.size)
         assertEquals(1, launched.size)
+        session.onDestroy()
         assistant.screenTextEnabled = false
     }
 
@@ -323,10 +324,16 @@ class AssistantAndroidTest {
                 }
             }
 
-        // Case 1: onShow with SHOW_WITH_ASSIST while screenTextEnabled=false delivers null
-        // immediately, opens deep link, and a subsequent onHandleAssist never touches structure.
+        // Case 1: onShow with SHOW_WITH_ASSIST while screenTextEnabled=false does NOT launch
+        // synchronously inside onShow (avoiding the doShow()/BAL race), and an onHandleAssist
+        // arriving BEFORE window-ready STILL never touches structure (Decision 10C).
         session.onShow(Bundle(), VoiceInteractionSession.SHOW_WITH_ASSIST)
+        assertTrue(launchedIntents.isEmpty())
+        assertEquals(0, finishedCount)
         session.onHandleAssist(Bundle(), spyStructure, AssistContent())
+        assertEquals(0, structureReadCount)
+
+        idleWindowReady()
 
         assertEquals(0, structureReadCount)
         assertEquals(1, invocations.size)
@@ -336,10 +343,11 @@ class AssistantAndroidTest {
         assertEquals(Intent.ACTION_VIEW, launchedIntents.single().action)
         assertEquals(Uri.parse("raven://assistant?token=tok-off-1"), launchedIntents.single().data)
         assertEquals(app.packageName, launchedIntents.single().`package`)
-        assertEquals(1, finishedCount)
+        // Session stays alive while waiting for foreground confirmation.
+        assertEquals(0, finishedCount)
 
         // Case 2: direct onHandleAssist without prior onShow while screenTextEnabled=false STILL
-        // never touches structure.
+        // never touches structure and opens once the window-ready timeout elapses.
         val directSession =
             CrowVoiceInteractionSession(app).apply {
                 tokenGenerator = { "tok-off-2" }
@@ -347,6 +355,8 @@ class AssistantAndroidTest {
                 onSessionFinished = { finishedCount++ }
             }
         directSession.onHandleAssist(Bundle(), spyStructure, AssistContent())
+        shadowOf(android.os.Looper.getMainLooper())
+            .idleFor(java.time.Duration.ofMillis(CrowVoiceInteractionSession.WINDOW_READY_TIMEOUT_MILLIS))
         assertEquals(0, structureReadCount)
         assertEquals(2, invocations.size)
         assertEquals("tok-off-2", invocations[1].token)
@@ -356,6 +366,9 @@ class AssistantAndroidTest {
         val bmp = Bitmap.createBitmap(4, 4, Bitmap.Config.ARGB_8888)
         session.onHandleScreenshot(bmp)
         assertEquals(2, invocations.size)
+
+        session.onDestroy()
+        directSession.onDestroy()
     }
 
     @Test
@@ -379,7 +392,8 @@ class AssistantAndroidTest {
             }
 
         session.onShow(Bundle(), VoiceInteractionSession.SHOW_WITH_ASSIST)
-        // Waiting for onHandleAssist — not delivered yet.
+        idleWindowReady()
+        // Waiting for onHandleAssist — not delivered yet even after window is ready.
         assertTrue(invocations.isEmpty())
 
         // Android delivers null AssistStructure for FLAG_SECURE windows.
@@ -390,6 +404,461 @@ class AssistantAndroidTest {
         assertEquals("tok-secure", invocations.single().token)
         assertNull(invocations.single().snapshot)
         assertEquals(Uri.parse("raven://assistant?token=tok-secure"), launched.single().data)
+
+        session.onDestroy()
+        assistant.screenTextEnabled = false
+    }
+
+    @OptIn(SignalInspection::class)
+    @Test
+    fun sessionDefersLaunchUntilWindowShownAndFinishesOnForeground() {
+        val app = RuntimeEnvironment.getApplication() as CrowApplication
+        val process = app.processHost
+        val assistant = process.assistant
+        assistant.deepLinkScheme = "raven"
+        val baselineSubscribers = subscriberCount(process.isForeground)
+
+        val launched = ArrayList<Intent>()
+        var finishedCount = 0
+        val session =
+            CrowVoiceInteractionSession(app).apply {
+                tokenGenerator = { "tok-happy" }
+                activityLauncher = { launched += it }
+                onSessionFinished = { finishedCount++ }
+            }
+        session.onCreateContentView()
+
+        // 1. onShow does NOT launch or finish synchronously (prevents AOSP doShow/BAL race).
+        session.onShow(Bundle(), VoiceInteractionSession.SHOW_WITH_ASSIST)
+        assertTrue(launched.isEmpty())
+        assertEquals(0, finishedCount)
+        assertEquals(View.GONE, session.fallbackCardView?.visibility)
+
+        // 2. After window-ready window, launch fires once; session stays open awaiting
+        // foreground confirmation and fallback card stays hidden.
+        idleWindowReady()
+        assertEquals(1, launched.size)
+        assertEquals(Uri.parse("raven://assistant?token=tok-happy"), launched.single().data)
+        assertEquals(0, finishedCount)
+        assertEquals(View.GONE, session.fallbackCardView?.visibility)
+        assertEquals(baselineSubscribers + 1, subscriberCount(process.isForeground))
+
+        // 3. App foregrounding immediately finishes session and cleans up isForeground observer.
+        val ctrl = Robolectric.buildActivity(TestCrowActivity::class.java).setup()
+        try {
+            assertTrue(process.isForeground.peek())
+            assertEquals(1, finishedCount)
+            assertEquals(View.GONE, session.fallbackCardView?.visibility)
+            assertEquals(baselineSubscribers, subscriberCount(process.isForeground))
+        } finally {
+            ctrl.pause().stop().destroy()
+            session.onDestroy()
+        }
+    }
+
+    @OptIn(SignalInspection::class)
+    @Test
+    fun sessionAlreadyInForegroundLaunchesAndFinishesWithoutFallbackCard() {
+        val app = RuntimeEnvironment.getApplication() as CrowApplication
+        val process = app.processHost
+        val assistant = process.assistant
+        assistant.deepLinkScheme = "raven"
+        val baselineSubscribers = subscriberCount(process.isForeground)
+
+        val ctrl = Robolectric.buildActivity(TestCrowActivity::class.java).setup()
+        try {
+            assertTrue(process.isForeground.peek())
+            val launched = ArrayList<Intent>()
+            var finishedCount = 0
+            val session =
+                CrowVoiceInteractionSession(app).apply {
+                    tokenGenerator = { "tok-fg" }
+                    activityLauncher = { launched += it }
+                    onSessionFinished = { finishedCount++ }
+                }
+            session.onCreateContentView()
+
+            session.onShow(Bundle(), VoiceInteractionSession.SHOW_WITH_ASSIST)
+            assertTrue(launched.isEmpty())
+            assertEquals(0, finishedCount)
+
+            idleWindowReady()
+
+            assertEquals(1, launched.size)
+            assertEquals(Uri.parse("raven://assistant?token=tok-fg"), launched.single().data)
+            assertEquals(1, finishedCount)
+            assertEquals(View.GONE, session.fallbackCardView?.visibility)
+            assertEquals(baselineSubscribers, subscriberCount(process.isForeground))
+            session.onDestroy()
+        } finally {
+            ctrl.pause().stop().destroy()
+        }
+    }
+
+    @OptIn(SignalInspection::class)
+    @Test
+    fun sessionShowsFallbackPromptWhenBlockedAndOpensAppOnTap() {
+        val app = RuntimeEnvironment.getApplication() as CrowApplication
+        val process = app.processHost
+        val assistant = process.assistant
+        assistant.deepLinkScheme = "raven"
+        val baselineSubscribers = subscriberCount(process.isForeground)
+
+        val launched = ArrayList<Intent>()
+        var finishedCount = 0
+        val session =
+            CrowVoiceInteractionSession(app).apply {
+                tokenGenerator = { "tok-blocked" }
+                activityLauncher = { launched += it }
+                onSessionFinished = { finishedCount++ }
+            }
+        session.onCreateContentView()
+
+        session.onShow(Bundle(), VoiceInteractionSession.SHOW_WITH_ASSIST)
+        idleWindowReady()
+        assertEquals(1, launched.size)
+        assertEquals(View.GONE, session.fallbackCardView?.visibility)
+
+        // Stay backgrounded past LAUNCH_VERIFY_TIMEOUT_MILLIS -> FallbackPrompt appears.
+        shadowOf(android.os.Looper.getMainLooper())
+            .idleFor(java.time.Duration.ofMillis(CrowVoiceInteractionSession.LAUNCH_VERIFY_TIMEOUT_MILLIS))
+        assertEquals(CrowVoiceInteractionSession.SessionState.FallbackPrompt, session.currentState)
+        assertEquals(View.VISIBLE, session.fallbackCardView?.visibility)
+        assertTrue(session.fallbackPrimaryButton?.text?.toString()?.startsWith("Open ") == true)
+        assertEquals("Allow instant open", session.fallbackSecondaryButton?.text?.toString())
+        assertEquals(View.VISIBLE, session.fallbackSecondaryButton?.visibility)
+        assertEquals(0, finishedCount)
+
+        // Tapping "Open <App>" retries launch; foregrounding finishes session with zero leaks.
+        session.fallbackPrimaryButton?.performClick()
+        assertEquals(2, launched.size)
+        assertEquals(Uri.parse("raven://assistant?token=tok-blocked"), launched[1].data)
+
+        val ctrl = Robolectric.buildActivity(TestCrowActivity::class.java).setup()
+        try {
+            assertEquals(1, finishedCount)
+            assertEquals(View.GONE, session.fallbackCardView?.visibility)
+            assertEquals(baselineSubscribers, subscriberCount(process.isForeground))
+        } finally {
+            ctrl.pause().stop().destroy()
+            session.onDestroy()
+        }
+    }
+
+    @OptIn(SignalInspection::class)
+    @Test
+    fun sessionTransitionsToManualGuidanceWhenFallbackOpenIsAlsoBlocked() {
+        val app = RuntimeEnvironment.getApplication() as CrowApplication
+        val process = app.processHost
+        val assistant = process.assistant
+        assistant.deepLinkScheme = "raven"
+        val baselineSubscribers = subscriberCount(process.isForeground)
+
+        for (miui in listOf(true, false)) {
+            var finishedCount = 0
+            val session =
+                CrowVoiceInteractionSession(app).apply {
+                    tokenGenerator = { "tok-b2-$miui" }
+                    activityLauncher = {}
+                    onSessionFinished = { finishedCount++ }
+                    isMiuiDevice = { miui }
+                }
+            session.onCreateContentView()
+
+            session.onShow(Bundle(), VoiceInteractionSession.SHOW_WITH_ASSIST)
+            idleWindowReady()
+            shadowOf(android.os.Looper.getMainLooper())
+                .idleFor(java.time.Duration.ofMillis(CrowVoiceInteractionSession.LAUNCH_VERIFY_TIMEOUT_MILLIS))
+            assertEquals(CrowVoiceInteractionSession.SessionState.FallbackPrompt, session.currentState)
+
+            // Tap "Open" while OS still blocks background activity launch.
+            session.fallbackPrimaryButton?.performClick()
+            assertEquals(
+                CrowVoiceInteractionSession.SessionState.VerifyingFallbackOpenApp,
+                session.currentState,
+            )
+            shadowOf(android.os.Looper.getMainLooper())
+                .idleFor(java.time.Duration.ofMillis(CrowVoiceInteractionSession.FALLBACK_ACTION_VERIFY_MILLIS))
+
+            assertEquals(
+                CrowVoiceInteractionSession.SessionState.FallbackManualGuidance,
+                session.currentState,
+            )
+            assertEquals(View.VISIBLE, session.fallbackCardView?.visibility)
+            val body = session.fallbackBodyView?.text?.toString().orEmpty()
+            if (miui) {
+                assertTrue("Display pop-up windows while running in the background" in body, body)
+                assertTrue("MIUI" in body, body)
+            } else {
+                assertFalse("MIUI" in body, body)
+                assertTrue("App info" in body, body)
+            }
+            assertEquals("Got it", session.fallbackPrimaryButton?.text?.toString())
+            assertEquals(View.GONE, session.fallbackSecondaryButton?.visibility)
+
+            session.fallbackPrimaryButton?.performClick()
+            assertEquals(1, finishedCount)
+            assertEquals(baselineSubscribers, subscriberCount(process.isForeground))
+            session.onDestroy()
+        }
+    }
+
+    @Test
+    fun sessionAllowInstantOpenTriesMiuiThenAppDetailsAndHandlesFocusLossOrBlock() {
+        val app = RuntimeEnvironment.getApplication() as CrowApplication
+        app.processHost.assistant.deepLinkScheme = "raven"
+
+        // Case 1: MIUI perm editor fails -> falls back to ACTION_APPLICATION_DETAILS_SETTINGS,
+        // and focus loss confirms Settings opened and finishes session.
+        val attempted = ArrayList<Intent>()
+        var finishedCount = 0
+        val session =
+            CrowVoiceInteractionSession(app).apply {
+                tokenGenerator = { "tok-settings-1" }
+                activityLauncher = {}
+                isMiuiDevice = { true }
+                settingsLauncher = { intent ->
+                    attempted += intent
+                    intent.action == Settings.ACTION_APPLICATION_DETAILS_SETTINGS
+                }
+                onSessionFinished = { finishedCount++ }
+            }
+        session.onCreateContentView()
+        session.onShow(Bundle(), VoiceInteractionSession.SHOW_WITH_ASSIST)
+        idleWindowReady()
+        shadowOf(android.os.Looper.getMainLooper())
+            .idleFor(java.time.Duration.ofMillis(CrowVoiceInteractionSession.LAUNCH_VERIFY_TIMEOUT_MILLIS))
+
+        session.fallbackSecondaryButton?.performClick()
+        assertEquals(
+            listOf(
+                CrowVoiceInteractionSession.MIUI_PERM_EDITOR_ACTION,
+                Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+            ),
+            attempted.map { it.action },
+        )
+        assertEquals(
+            app.packageName,
+            attempted.first().getStringExtra(CrowVoiceInteractionSession.MIUI_EXTRA_PKGNAME),
+        )
+        assertEquals(
+            CrowVoiceInteractionSession.SessionState.VerifyingFallbackOpenSettings,
+            session.currentState,
+        )
+        assertEquals(0, finishedCount)
+
+        session.notifyWindowFocusChangedForTest(hasFocus = false)
+        assertEquals(1, finishedCount)
+        session.onDestroy()
+
+        // Case 2: Settings dispatch is silently blocked (focus stays on session past 400 ms) ->
+        // transitions to FallbackManualGuidance.
+        var finishedCount2 = 0
+        val blockedSession =
+            CrowVoiceInteractionSession(app).apply {
+                tokenGenerator = { "tok-settings-2" }
+                activityLauncher = {}
+                isMiuiDevice = { true }
+                settingsLauncher = { true }
+                onSessionFinished = { finishedCount2++ }
+            }
+        blockedSession.onCreateContentView()
+        blockedSession.onShow(Bundle(), VoiceInteractionSession.SHOW_WITH_ASSIST)
+        idleWindowReady()
+        shadowOf(android.os.Looper.getMainLooper())
+            .idleFor(java.time.Duration.ofMillis(CrowVoiceInteractionSession.LAUNCH_VERIFY_TIMEOUT_MILLIS))
+
+        blockedSession.fallbackSecondaryButton?.performClick()
+        shadowOf(android.os.Looper.getMainLooper())
+            .idleFor(java.time.Duration.ofMillis(CrowVoiceInteractionSession.FALLBACK_ACTION_VERIFY_MILLIS))
+        assertEquals(
+            CrowVoiceInteractionSession.SessionState.FallbackManualGuidance,
+            blockedSession.currentState,
+        )
+        assertEquals(0, finishedCount2)
+        blockedSession.onDestroy()
+    }
+
+    @OptIn(SignalInspection::class)
+    @Test
+    fun sessionFallbackDismissesOnBackdropTapBackPressAndAutoDismissTimeout() {
+        val app = RuntimeEnvironment.getApplication() as CrowApplication
+        val process = app.processHost
+        process.assistant.deepLinkScheme = "raven"
+        val baselineSubscribers = subscriberCount(process.isForeground)
+
+        fun openToFallback(onFinish: () -> Unit): CrowVoiceInteractionSession =
+            CrowVoiceInteractionSession(app).apply {
+                tokenGenerator = { "tok-dismiss" }
+                activityLauncher = {}
+                onSessionFinished = onFinish
+                onCreateContentView()
+                onShow(Bundle(), VoiceInteractionSession.SHOW_WITH_ASSIST)
+                idleWindowReady()
+                shadowOf(android.os.Looper.getMainLooper())
+                    .idleFor(
+                        java.time.Duration.ofMillis(
+                            CrowVoiceInteractionSession.LAUNCH_VERIFY_TIMEOUT_MILLIS
+                        )
+                    )
+                assertEquals(CrowVoiceInteractionSession.SessionState.FallbackPrompt, currentState)
+            }
+
+        // 1. Backdrop tap
+        var finish1 = 0
+        val s1 = openToFallback { finish1++ }
+        s1.fallbackBackdropView?.performClick()
+        assertEquals(1, finish1)
+        assertEquals(baselineSubscribers, subscriberCount(process.isForeground))
+        s1.onDestroy()
+
+        // 2. Back press
+        var finish2 = 0
+        val s2 = openToFallback { finish2++ }
+        s2.onBackPressed()
+        assertEquals(1, finish2)
+        assertEquals(baselineSubscribers, subscriberCount(process.isForeground))
+        s2.onDestroy()
+
+        // 3. Auto-dismiss after 30 s
+        var finish3 = 0
+        val s3 = openToFallback { finish3++ }
+        shadowOf(android.os.Looper.getMainLooper())
+            .idleFor(
+                java.time.Duration.ofMillis(
+                    CrowVoiceInteractionSession.FALLBACK_AUTO_DISMISS_MILLIS - 1
+                )
+            )
+        assertEquals(0, finish3)
+        shadowOf(android.os.Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(1))
+        assertEquals(1, finish3)
+        assertEquals(baselineSubscribers, subscriberCount(process.isForeground))
+        s3.onDestroy()
+    }
+
+    @Test
+    fun sessionReInvocationWhileFallbackVisibleResetsStateAndIgnoresStaleTimers() {
+        val app = RuntimeEnvironment.getApplication() as CrowApplication
+        app.processHost.assistant.deepLinkScheme = "raven"
+
+        var nextTok = 0
+        val launched = ArrayList<Intent>()
+        var finishedCount = 0
+        val session =
+            CrowVoiceInteractionSession(app).apply {
+                tokenGenerator = { "tok-re-${++nextTok}" }
+                activityLauncher = { launched += it }
+                onSessionFinished = { finishedCount++ }
+            }
+        session.onCreateContentView()
+
+        // First invocation reaches FallbackPrompt (with 30 s auto-dismiss timer armed).
+        session.onShow(Bundle(), VoiceInteractionSession.SHOW_WITH_ASSIST)
+        idleWindowReady()
+        shadowOf(android.os.Looper.getMainLooper())
+            .idleFor(java.time.Duration.ofMillis(CrowVoiceInteractionSession.LAUNCH_VERIFY_TIMEOUT_MILLIS))
+        assertEquals(CrowVoiceInteractionSession.SessionState.FallbackPrompt, session.currentState)
+        assertEquals(View.VISIBLE, session.fallbackCardView?.visibility)
+
+        // Second invocation resets card visibility and invalidates old timers.
+        session.onShow(Bundle(), VoiceInteractionSession.SHOW_WITH_ASSIST)
+        assertEquals(View.GONE, session.fallbackCardView?.visibility)
+        assertEquals(0, finishedCount)
+
+        idleWindowReady()
+        assertEquals(2, launched.size)
+        assertEquals(Uri.parse("raven://assistant?token=tok-re-2"), launched[1].data)
+        assertEquals(0, finishedCount)
+
+        session.onDestroy()
+    }
+
+    @OptIn(SignalInspection::class)
+    @Test
+    fun sessionZeroReactiveLeaksOnHideDestroyAndProcessOwnerDispose() {
+        val app = RuntimeEnvironment.getApplication() as CrowApplication
+        val process = app.processHost
+        process.assistant.deepLinkScheme = "raven"
+        val baselineSubscribers = subscriberCount(process.isForeground)
+
+        // 1. onHide during Launching drops isForeground subscriber back to baseline.
+        val s1 =
+            CrowVoiceInteractionSession(app).apply {
+                tokenGenerator = { "tok-leak-1" }
+                activityLauncher = {}
+                onSessionFinished = {}
+            }
+        s1.onShow(Bundle(), VoiceInteractionSession.SHOW_WITH_ASSIST)
+        idleWindowReady()
+        assertEquals(baselineSubscribers + 1, subscriberCount(process.isForeground))
+        s1.onHide()
+        assertEquals(baselineSubscribers, subscriberCount(process.isForeground))
+        s1.onDestroy()
+
+        // 2. onDestroy during FallbackPrompt drops isForeground subscriber back to baseline.
+        val s2 =
+            CrowVoiceInteractionSession(app).apply {
+                tokenGenerator = { "tok-leak-2" }
+                activityLauncher = {}
+                onSessionFinished = {}
+            }
+        s2.onShow(Bundle(), VoiceInteractionSession.SHOW_WITH_ASSIST)
+        idleWindowReady()
+        shadowOf(android.os.Looper.getMainLooper())
+            .idleFor(java.time.Duration.ofMillis(CrowVoiceInteractionSession.LAUNCH_VERIFY_TIMEOUT_MILLIS))
+        assertEquals(baselineSubscribers + 1, subscriberCount(process.isForeground))
+        s2.onDestroy()
+        assertEquals(baselineSubscribers, subscriberCount(process.isForeground))
+
+        // 3. process.owner.dispose() while active drops ALL isForeground subscribers to 0.
+        val s3 =
+            CrowVoiceInteractionSession(app).apply {
+                tokenGenerator = { "tok-leak-3" }
+                activityLauncher = {}
+                onSessionFinished = {}
+            }
+        s3.onShow(Bundle(), VoiceInteractionSession.SHOW_WITH_ASSIST)
+        idleWindowReady()
+        assertEquals(baselineSubscribers + 1, subscriberCount(process.isForeground))
+        process.owner.dispose()
+        assertEquals(0, subscriberCount(process.isForeground))
+        s3.onDestroy()
+    }
+
+    @Test
+    fun sessionWithAttachedUnfocusedDecorWaitsForWindowReadyBeforeLaunching() {
+        val app = RuntimeEnvironment.getApplication() as CrowApplication
+        app.processHost.assistant.deepLinkScheme = "raven"
+        val ctrl = Robolectric.buildActivity(TestCrowActivity::class.java).setup()
+        try {
+            val decor = ctrl.get().window.decorView
+            // Stop activity so process is backgrounded while reusing a real ViewTreeObserver.
+            ctrl.pause().stop()
+            val launched = ArrayList<Intent>()
+            val session =
+                CrowVoiceInteractionSession(app).apply {
+                    tokenGenerator = { "tok-decor" }
+                    decorViewProvider = { decor }
+                    activityLauncher = { launched += it }
+                    onSessionFinished = {}
+                }
+            session.onShow(Bundle(), VoiceInteractionSession.SHOW_WITH_ASSIST)
+            assertTrue(launched.isEmpty())
+            // Runs observeWindowReadyAfterShow -> awaits focus/draw or timeout.
+            shadowOf(android.os.Looper.getMainLooper()).idle()
+            idleWindowReady()
+            assertEquals(1, launched.size)
+            assertEquals(Uri.parse("raven://assistant?token=tok-decor"), launched.single().data)
+            session.onDestroy()
+        } finally {
+            ctrl.destroy()
+        }
+    }
+
+    private fun idleWindowReady() {
+        shadowOf(android.os.Looper.getMainLooper())
+            .idleFor(java.time.Duration.ofMillis(CrowVoiceInteractionSession.WINDOW_READY_TIMEOUT_MILLIS))
+        shadowOf(android.os.Looper.getMainLooper()).idle()
     }
 
     @Test
