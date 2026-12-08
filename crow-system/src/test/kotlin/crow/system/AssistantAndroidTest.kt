@@ -577,8 +577,19 @@ class AssistantAndroidTest {
                 CrowVoiceInteractionSession.SessionState.VerifyingFallbackOpenApp,
                 session.currentState,
             )
+            // Must NOT prematurely flip to manual guidance before LAUNCH_VERIFY_TIMEOUT_MILLIS
+            // (matches real cold Activity start timing).
             shadowOf(android.os.Looper.getMainLooper())
-                .idleFor(java.time.Duration.ofMillis(CrowVoiceInteractionSession.FALLBACK_ACTION_VERIFY_MILLIS))
+                .idleFor(
+                    java.time.Duration.ofMillis(
+                        CrowVoiceInteractionSession.LAUNCH_VERIFY_TIMEOUT_MILLIS - 1
+                    )
+                )
+            assertEquals(
+                CrowVoiceInteractionSession.SessionState.VerifyingFallbackOpenApp,
+                session.currentState,
+            )
+            shadowOf(android.os.Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(1))
 
             assertEquals(
                 CrowVoiceInteractionSession.SessionState.FallbackManualGuidance,
@@ -604,12 +615,12 @@ class AssistantAndroidTest {
     }
 
     @Test
-    fun sessionAllowInstantOpenTriesMiuiThenAppDetailsAndHandlesFocusLossOrBlock() {
+    fun sessionAllowInstantOpenTriesMiuiThenAppDetailsAndFinishesOrShowsGuidance() {
         val app = RuntimeEnvironment.getApplication() as CrowApplication
         app.processHost.assistant.deepLinkScheme = "raven"
 
         // Case 1: MIUI perm editor fails -> falls back to ACTION_APPLICATION_DETAILS_SETTINGS,
-        // and focus loss confirms Settings opened and finishes session.
+        // and finishes immediately once Settings dispatches so TYPE_VOICE_INTERACTION reveals it.
         val attempted = ArrayList<Intent>()
         var finishedCount = 0
         val session =
@@ -641,25 +652,18 @@ class AssistantAndroidTest {
             app.packageName,
             attempted.first().getStringExtra(CrowVoiceInteractionSession.MIUI_EXTRA_PKGNAME),
         )
-        assertEquals(
-            CrowVoiceInteractionSession.SessionState.VerifyingFallbackOpenSettings,
-            session.currentState,
-        )
-        assertEquals(0, finishedCount)
-
-        session.notifyWindowFocusChangedForTest(hasFocus = false)
         assertEquals(1, finishedCount)
         session.onDestroy()
 
-        // Case 2: Settings dispatch is silently blocked (focus stays on session past 400 ms) ->
-        // transitions to FallbackManualGuidance.
+        // Case 2: All settings intents fail to dispatch -> switches immediately to
+        // FallbackManualGuidance with MIUI copy.
         var finishedCount2 = 0
         val blockedSession =
             CrowVoiceInteractionSession(app).apply {
                 tokenGenerator = { "tok-settings-2" }
                 activityLauncher = {}
                 isMiuiDevice = { true }
-                settingsLauncher = { true }
+                settingsLauncher = { false }
                 onSessionFinished = { finishedCount2++ }
             }
         blockedSession.onCreateContentView()
@@ -669,8 +673,6 @@ class AssistantAndroidTest {
             .idleFor(java.time.Duration.ofMillis(CrowVoiceInteractionSession.LAUNCH_VERIFY_TIMEOUT_MILLIS))
 
         blockedSession.fallbackSecondaryButton?.performClick()
-        shadowOf(android.os.Looper.getMainLooper())
-            .idleFor(java.time.Duration.ofMillis(CrowVoiceInteractionSession.FALLBACK_ACTION_VERIFY_MILLIS))
         assertEquals(
             CrowVoiceInteractionSession.SessionState.FallbackManualGuidance,
             blockedSession.currentState,
@@ -826,30 +828,242 @@ class AssistantAndroidTest {
     }
 
     @Test
-    fun sessionWithAttachedUnfocusedDecorWaitsForWindowReadyBeforeLaunching() {
+    @Suppress("DEPRECATION")
+    fun lateOnHandleAssistAfterDismissalOrCompletionNeverResurrectsSession() {
+        val app = RuntimeEnvironment.getApplication() as CrowApplication
+        val process = app.processHost
+        val assistant = process.assistant
+        assistant.screenTextEnabled = true
+        assistant.deepLinkScheme = "raven"
+
+        val invocations = ArrayList<AssistInvocation>()
+        val unsub = assistant.onAssist { invocations += it }
+        var structureReadCount = 0
+        val spyStructure =
+            object : AssistStructure() {
+                override fun getWindowNodeCount(): Int {
+                    structureReadCount++
+                    return 0
+                }
+            }
+
+        try {
+            // 1. Dismissed via Back while CollectingAssist (simulating sync hide() -> onHide()
+            // before async onDestroy()).
+            val launched1 = ArrayList<Intent>()
+            val s1 =
+                CrowVoiceInteractionSession(app).apply {
+                    tokenGenerator = { "tok-late-1" }
+                    activityLauncher = { launched1 += it }
+                    onSessionFinished = {}
+                }
+            s1.onShow(Bundle(), VoiceInteractionSession.SHOW_WITH_ASSIST)
+            s1.onBackPressed()
+            s1.onHide()
+            s1.onHandleAssist(Bundle(), spyStructure, AssistContent())
+            idleWindowReady()
+            assertEquals(0, structureReadCount)
+            assertTrue(invocations.isEmpty())
+            assertTrue(launched1.isEmpty())
+            s1.onDestroy()
+
+            // 2. Hidden by system while CollectingAssist.
+            val launched2 = ArrayList<Intent>()
+            val s2 =
+                CrowVoiceInteractionSession(app).apply {
+                    tokenGenerator = { "tok-late-2" }
+                    activityLauncher = { launched2 += it }
+                    onSessionFinished = {}
+                }
+            s2.onShow(Bundle(), VoiceInteractionSession.SHOW_WITH_ASSIST)
+            s2.onHide()
+            s2.onHandleAssist(Bundle(), spyStructure, AssistContent())
+            idleWindowReady()
+            assertEquals(0, structureReadCount)
+            assertTrue(invocations.isEmpty())
+            assertTrue(launched2.isEmpty())
+            s2.onDestroy()
+
+            // 3. Normal completion (assist timeout -> foreground -> hideAndFinish -> onHide),
+            // followed by late onHandleAssist before onDestroy: must NOT emit a second invocation
+            // or launch a second time.
+            val launched3 = ArrayList<Intent>()
+            val s3 =
+                CrowVoiceInteractionSession(app).apply {
+                    tokenGenerator = { "tok-late-3" }
+                    activityLauncher = { launched3 += it }
+                    onSessionFinished = {}
+                }
+            s3.onShow(Bundle(), VoiceInteractionSession.SHOW_WITH_ASSIST)
+            shadowOf(android.os.Looper.getMainLooper())
+                .idleFor(java.time.Duration.ofMillis(CrowVoiceInteractionSession.ASSIST_TIMEOUT_MILLIS))
+            assertEquals(1, invocations.size)
+            assertEquals(1, launched3.size)
+            val ctrl = Robolectric.buildActivity(TestCrowActivity::class.java).setup()
+            try {
+                // Foregrounded -> hideAndFinish() ran; simulate synchronous onHide().
+                s3.onHide()
+                assertEquals(CrowVoiceInteractionSession.SessionState.Finishing, s3.currentState)
+                s3.onHandleAssist(Bundle(), spyStructure, AssistContent())
+                idleWindowReady()
+                assertEquals(0, structureReadCount)
+                assertEquals(1, invocations.size)
+                assertEquals(1, launched3.size)
+            } finally {
+                ctrl.pause().stop().destroy()
+            }
+            s3.onDestroy()
+
+            // 4. After onDestroy(), both onHandleAssist and onShow are ignored.
+            s3.onHandleAssist(Bundle(), spyStructure, AssistContent())
+            s3.onShow(Bundle(), VoiceInteractionSession.SHOW_WITH_ASSIST)
+            idleWindowReady()
+            assertEquals(0, structureReadCount)
+            assertEquals(1, invocations.size)
+            assertEquals(1, launched3.size)
+        } finally {
+            unsub()
+            assistant.screenTextEnabled = false
+        }
+    }
+
+    @Test
+    @Suppress("DEPRECATION")
+    fun midSessionScreenTextToggleRespectsDecision10C() {
+        val app = RuntimeEnvironment.getApplication() as CrowApplication
+        val assistant = app.processHost.assistant
+        assistant.deepLinkScheme = "raven"
+
+        var structureReadCount = 0
+        val spyStructure =
+            object : AssistStructure() {
+                override fun getWindowNodeCount(): Int {
+                    structureReadCount++
+                    return 0
+                }
+            }
+
+        try {
+            // Case A: Started with screenTextEnabled = false, toggled to true BEFORE onHandleAssist
+            // and BEFORE window-ready -> assistResolved was already locked false, never read.
+            assistant.screenTextEnabled = false
+            val launchedA = ArrayList<Intent>()
+            val sA =
+                CrowVoiceInteractionSession(app).apply {
+                    tokenGenerator = { "tok-toggle-a" }
+                    activityLauncher = { launchedA += it }
+                    onSessionFinished = {}
+                }
+            sA.onShow(Bundle(), VoiceInteractionSession.SHOW_WITH_ASSIST)
+            assistant.screenTextEnabled = true
+            sA.onHandleAssist(Bundle(), spyStructure, AssistContent())
+            idleWindowReady()
+            assertEquals(0, structureReadCount)
+            assertEquals(1, launchedA.size)
+            sA.onDestroy()
+
+            // Case B: Started with screenTextEnabled = true (CollectingAssist), toggled to false
+            // BEFORE onHandleAssist arrives -> never reads structure and still opens app.
+            assistant.screenTextEnabled = true
+            val launchedB = ArrayList<Intent>()
+            val sB =
+                CrowVoiceInteractionSession(app).apply {
+                    tokenGenerator = { "tok-toggle-b" }
+                    activityLauncher = { launchedB += it }
+                    onSessionFinished = {}
+                }
+            sB.onShow(Bundle(), VoiceInteractionSession.SHOW_WITH_ASSIST)
+            assistant.screenTextEnabled = false
+            sB.onHandleAssist(Bundle(), spyStructure, AssistContent())
+            idleWindowReady()
+            assertEquals(0, structureReadCount)
+            assertEquals(1, launchedB.size)
+            sB.onDestroy()
+        } finally {
+            assistant.screenTextEnabled = false
+        }
+    }
+
+    @Test
+    fun sessionWithAttachedFocusedDecorCompletesViaFocusAndDrawBeforeTimeoutAndSetsAccessibility() {
         val app = RuntimeEnvironment.getApplication() as CrowApplication
         app.processHost.assistant.deepLinkScheme = "raven"
         val ctrl = Robolectric.buildActivity(TestCrowActivity::class.java).setup()
         try {
             val decor = ctrl.get().window.decorView
-            // Stop activity so process is backgrounded while reusing a real ViewTreeObserver.
-            ctrl.pause().stop()
+            // Robolectric's resumed Activity decorView is attached and focused; stop the activity
+            // afterward only for the backgrounded fallback check.
             val launched = ArrayList<Intent>()
             val session =
                 CrowVoiceInteractionSession(app).apply {
-                    tokenGenerator = { "tok-decor" }
+                    tokenGenerator = { "tok-focused-decor" }
                     decorViewProvider = { decor }
                     activityLauncher = { launched += it }
                     onSessionFinished = {}
                 }
+            session.onCreateContentView()
+
+            // While hidden, backdrop and card container are not announced as clickable targets.
+            assertEquals(
+                View.IMPORTANT_FOR_ACCESSIBILITY_NO,
+                session.fallbackBackdropView?.importantForAccessibility,
+            )
+            assertNull(session.fallbackBackdropView?.contentDescription)
+            assertEquals(
+                View.IMPORTANT_FOR_ACCESSIBILITY_NO,
+                session.fallbackCardView?.importantForAccessibility,
+            )
+
             session.onShow(Bundle(), VoiceInteractionSession.SHOW_WITH_ASSIST)
             assertTrue(launched.isEmpty())
-            // Runs observeWindowReadyAfterShow -> awaits focus/draw or timeout.
+            // Run observeWindowReadyAfterShow -> attaches OnWindowFocusChangeListener on decor.
             shadowOf(android.os.Looper.getMainLooper()).idle()
-            idleWindowReady()
+            // Deliver real ViewTreeObserver window focus callback (matching ViewRootImpl) before
+            // WINDOW_READY_TIMEOUT_MILLIS (300 ms): must complete via
+            // OnWindowFocusChangeListener -> postOnAnimation -> post!
+            org.robolectric.util.ReflectionHelpers.callInstanceMethod<Unit>(
+                decor.viewTreeObserver,
+                "dispatchOnWindowFocusChange",
+                org.robolectric.util.ReflectionHelpers.ClassParameter.from(
+                    Boolean::class.javaPrimitiveType,
+                    true,
+                ),
+            )
+            shadowOf(android.os.Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(50))
+            shadowOf(android.os.Looper.getMainLooper()).idle()
             assertEquals(1, launched.size)
-            assertEquals(Uri.parse("raven://assistant?token=tok-decor"), launched.single().data)
+            assertEquals(
+                Uri.parse("raven://assistant?token=tok-focused-decor"),
+                launched.single().data,
+            )
             session.onDestroy()
+
+            // Verify backdrop becomes accessible only once the fallback scrim is shown.
+            ctrl.pause().stop()
+            val fallbackSession =
+                CrowVoiceInteractionSession(app).apply {
+                    tokenGenerator = { "tok-a11y-scrim" }
+                    activityLauncher = {}
+                    onSessionFinished = {}
+                }
+            fallbackSession.onCreateContentView()
+            fallbackSession.onShow(Bundle(), VoiceInteractionSession.SHOW_WITH_ASSIST)
+            idleWindowReady()
+            shadowOf(android.os.Looper.getMainLooper())
+                .idleFor(java.time.Duration.ofMillis(CrowVoiceInteractionSession.LAUNCH_VERIFY_TIMEOUT_MILLIS))
+            assertEquals(
+                View.IMPORTANT_FOR_ACCESSIBILITY_YES,
+                fallbackSession.fallbackBackdropView?.importantForAccessibility,
+            )
+            assertEquals(
+                "Dismiss assistant overlay",
+                fallbackSession.fallbackBackdropView?.contentDescription,
+            )
+            assertEquals(
+                View.IMPORTANT_FOR_ACCESSIBILITY_NO,
+                fallbackSession.fallbackCardView?.importantForAccessibility,
+            )
+            fallbackSession.onDestroy()
         } finally {
             ctrl.destroy()
         }

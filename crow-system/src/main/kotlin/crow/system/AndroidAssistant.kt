@@ -144,19 +144,19 @@ public class CrowVoiceInteractionSessionService : VoiceInteractionSessionService
  * via `<scheme>://assistant?token=<id>` (`RAVEN-R8.md` §4.2–4.3).
  *
  * - Waits for the session window to become visible and focused (bounded by
- *   [WINDOW_READY_TIMEOUT_MILLIS]) before launching the handoff `Intent`, and keeps the session
+ *   `WINDOW_READY_TIMEOUT_MILLIS`) before launching the handoff `Intent`, and keeps the session
  *   alive until `ProcessHost.isForeground` flips `true` so AOSP Background Activity Launch (BAL)
  *   recognizes the active visible session window and never races `finish()` against `doShow()`.
  * - When [Assistant.screenTextEnabled] is `false` (default, Decision 10C), `AssistStructure` is
  *   **never read**; [onShow] marks assist capture resolved with `snapshot = null` immediately so
  *   any subsequent [onHandleAssist] returns without inspecting `AssistStructure`.
  * - When [Assistant.screenTextEnabled] is `true`, waits for [onHandleAssist] (bounded by
- *   [ASSIST_TIMEOUT_MILLIS]), extracts bounded non-password screen text via
+ *   `ASSIST_TIMEOUT_MILLIS`), extracts bounded non-password screen text via
  *   [AssistStructureExtractor], reports the [AssistInvocation] synchronously right before launching
  *   `<scheme>://assistant?token=<id>`, and closes once the app foregrounds.
  * - If an OEM (such as Xiaomi MIUI/HyperOS with `MIUIOP(10021)` disabled by default) blocks the
  *   automatic background activity launch so the app does not foreground within
- *   [LAUNCH_VERIFY_TIMEOUT_MILLIS], displays a lightweight native fallback card inside the
+ *   `LAUNCH_VERIFY_TIMEOUT_MILLIS`, displays a lightweight native fallback card inside the
  *   session's own window offering **Open** and **Allow instant open** actions (and manual guidance
  *   if the OEM blocks those launches too).
  * - [onHandleScreenshot] is unconditionally ignored in R8.
@@ -169,10 +169,10 @@ public class CrowVoiceInteractionSession(context: Context) : VoiceInteractionSes
         Launching,
         FallbackPrompt,
         VerifyingFallbackOpenApp,
-        VerifyingFallbackOpenSettings,
         FallbackManualGuidance,
         PendingFinish,
         Finishing,
+        Destroyed,
     }
 
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -185,7 +185,6 @@ public class CrowVoiceInteractionSession(context: Context) : VoiceInteractionSes
     private var assistResolved: Boolean = false
     private var windowReady: Boolean = false
     private var launchDispatched: Boolean = false
-    private var wasAlreadyForeground: Boolean = false
     private var pendingSnapshot: ScreenSnapshot? = null
     private var pendingIntent: Intent? = null
 
@@ -234,6 +233,7 @@ public class CrowVoiceInteractionSession(context: Context) : VoiceInteractionSes
 
     override fun onShow(args: Bundle?, showFlags: Int) {
         super.onShow(args, showFlags)
+        if (currentState == SessionState.Destroyed) return
         val gen = ++showGeneration
         resetTransientState()
 
@@ -244,7 +244,6 @@ public class CrowVoiceInteractionSession(context: Context) : VoiceInteractionSes
             return
         }
 
-        wasAlreadyForeground = resolveProcessHost()?.isForeground?.peek() == true
         windowReady = false
         launchDispatched = false
 
@@ -280,7 +279,8 @@ public class CrowVoiceInteractionSession(context: Context) : VoiceInteractionSes
                 windowReady ||
                 currentState == SessionState.Idle ||
                 currentState == SessionState.PendingFinish ||
-                currentState == SessionState.Finishing
+                currentState == SessionState.Finishing ||
+                currentState == SessionState.Destroyed
         ) {
             return
         }
@@ -313,7 +313,7 @@ public class CrowVoiceInteractionSession(context: Context) : VoiceInteractionSes
         // Do not call super.onHandleAssist(state): on API 29+ the platform default forwards to the
         // deprecated 3-arg overload, which would duplicate delivery.
         if (assistResolved) return
-        val gen = ensureGenerationForDirectAssist()
+        val gen = ensureGenerationForAssist() ?: return
         val assistant = resolveAndroidAssistant()
         if (assistant == null || !assistant.screenTextEnabled) {
             // Decision 10C: never read state.assistStructure when screen text is disabled.
@@ -343,7 +343,7 @@ public class CrowVoiceInteractionSession(context: Context) : VoiceInteractionSes
         content: AssistContent?,
     ) {
         if (assistResolved) return
-        val gen = ensureGenerationForDirectAssist()
+        val gen = ensureGenerationForAssist() ?: return
         val assistant = resolveAndroidAssistant()
         if (assistant == null || !assistant.screenTextEnabled) {
             // Decision 10C: never read AssistStructure when screen text is disabled.
@@ -371,7 +371,11 @@ public class CrowVoiceInteractionSession(context: Context) : VoiceInteractionSes
     override fun onHide() {
         showGeneration++
         resetTransientState()
-        currentState = SessionState.Idle
+        // Preserve Finishing so a synchronous hide() -> onHide() callback cannot clear
+        // hideAndFinish()'s re-entrancy guard before finish() executes, and preserve Destroyed.
+        if (currentState != SessionState.Finishing && currentState != SessionState.Destroyed) {
+            currentState = SessionState.Idle
+        }
         super.onHide()
     }
 
@@ -379,24 +383,25 @@ public class CrowVoiceInteractionSession(context: Context) : VoiceInteractionSes
         showGeneration++
         resetTransientState()
         clearFallbackViews()
-        currentState = SessionState.Idle
+        currentState = SessionState.Destroyed
         super.onDestroy()
     }
 
-    internal fun notifyWindowFocusChangedForTest(hasFocus: Boolean) {
-        onSessionWindowFocusChanged(hasFocus, showGeneration)
-    }
-
-    private fun ensureGenerationForDirectAssist(): Int {
-        if (currentState != SessionState.Idle) return showGeneration
-        val gen = ++showGeneration
-        resetTransientState()
-        wasAlreadyForeground = resolveProcessHost()?.isForeground?.peek() == true
-        windowReady = false
-        launchDispatched = false
-        currentState = SessionState.CollectingAssist
-        postMainDelayed(gen, WINDOW_READY_TIMEOUT_MILLIS) { markWindowReady(gen) }
-        return gen
+    private fun ensureGenerationForAssist(): Int? {
+        if (currentState == SessionState.CollectingAssist) return showGeneration
+        // Allow direct onHandleAssist only on an untouched session (before any onShow/onHide/
+        // hideAndFinish/onDestroy). Late assist callbacks arriving after dismissal or completion
+        // are ignored so they can never resurrect a closed session.
+        if (currentState == SessionState.Idle && showGeneration == 0) {
+            val gen = ++showGeneration
+            resetTransientState()
+            windowReady = false
+            launchDispatched = false
+            currentState = SessionState.CollectingAssist
+            postMainDelayed(gen, WINDOW_READY_TIMEOUT_MILLIS) { markWindowReady(gen) }
+            return gen
+        }
+        return null
     }
 
     private fun awaitWindowFocusAndDraw(decor: View, gen: Int) {
@@ -446,7 +451,8 @@ public class CrowVoiceInteractionSession(context: Context) : VoiceInteractionSes
                 windowReady ||
                 currentState == SessionState.Idle ||
                 currentState == SessionState.PendingFinish ||
-                currentState == SessionState.Finishing
+                currentState == SessionState.Finishing ||
+                currentState == SessionState.Destroyed
         ) {
             return
         }
@@ -477,7 +483,7 @@ public class CrowVoiceInteractionSession(context: Context) : VoiceInteractionSes
             return
         }
 
-        val alreadyForeground = wasAlreadyForeground || process?.isForeground?.peek() == true
+        val alreadyForeground = process?.isForeground?.peek() == true
         if (alreadyForeground) {
             launchApp(intent)
             currentState = SessionState.PendingFinish
@@ -518,7 +524,6 @@ public class CrowVoiceInteractionSession(context: Context) : VoiceInteractionSes
             currentState == SessionState.Launching ||
                 currentState == SessionState.FallbackPrompt ||
                 currentState == SessionState.VerifyingFallbackOpenApp ||
-                currentState == SessionState.VerifyingFallbackOpenSettings ||
                 currentState == SessionState.FallbackManualGuidance
         ) {
             hideAndFinish()
@@ -534,8 +539,12 @@ public class CrowVoiceInteractionSession(context: Context) : VoiceInteractionSes
         val appLabel = resolveOwnAppLabel()
         applyFallbackTheme(showScrim = true)
 
-        rootContainer?.isClickable = true
-        rootContainer?.setOnClickListener { hideAndFinish() }
+        rootContainer?.apply {
+            isClickable = true
+            contentDescription = "Dismiss assistant overlay"
+            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_YES
+            setOnClickListener { hideAndFinish() }
+        }
         cardContainer?.visibility = View.VISIBLE
         titleView?.text = "Open $appLabel"
         bodyView?.text = "Your device blocked opening $appLabel automatically."
@@ -570,7 +579,7 @@ public class CrowVoiceInteractionSession(context: Context) : VoiceInteractionSes
         }
         launchFromFallbackButton(intent)
         if (currentState != SessionState.VerifyingFallbackOpenApp || gen != showGeneration) return
-        postMainDelayed(gen, FALLBACK_ACTION_VERIFY_MILLIS) {
+        postMainDelayed(gen, LAUNCH_VERIFY_TIMEOUT_MILLIS) {
             if (currentState == SessionState.VerifyingFallbackOpenApp) {
                 showFallbackManualGuidance(gen)
             }
@@ -580,50 +589,22 @@ public class CrowVoiceInteractionSession(context: Context) : VoiceInteractionSes
     private fun onFallbackOpenSettingsClicked(gen: Int) {
         if (gen != showGeneration || currentState != SessionState.FallbackPrompt) return
         cancelPendingRunnables()
-        currentState = SessionState.VerifyingFallbackOpenSettings
-        attachSettingsFocusLossListener(gen)
 
-        val dispatched = openPermissionSettings()
-        if (!dispatched) {
-            showFallbackManualGuidance(gen)
-            return
-        }
-        if (currentState != SessionState.VerifyingFallbackOpenSettings || gen != showGeneration) {
-            return
-        }
-        postMainDelayed(gen, FALLBACK_ACTION_VERIFY_MILLIS) {
-            if (currentState == SessionState.VerifyingFallbackOpenSettings) {
-                showFallbackManualGuidance(gen)
-            }
-        }
-    }
-
-    private fun attachSettingsFocusLossListener(gen: Int) {
-        detachWindowListeners()
-        val decor = decorViewProvider() ?: return
-        val vto = decor.viewTreeObserver
-        if (!vto.isAlive) return
-        val listener =
-            ViewTreeObserver.OnWindowFocusChangeListener { hasFocus ->
-                onSessionWindowFocusChanged(hasFocus, gen)
-            }
-        windowFocusView = decor
-        windowFocusListener = listener
-        vto.addOnWindowFocusChangeListener(listener)
-    }
-
-    private fun onSessionWindowFocusChanged(hasFocus: Boolean, gen: Int) {
-        if (hasFocus || gen != showGeneration) return
-        if (currentState == SessionState.VerifyingFallbackOpenSettings) {
+        // TYPE_VOICE_INTERACTION sits above TYPE_APPLICATION windows, so once a Settings Activity
+        // dispatches cleanly we finish immediately to reveal it rather than staying layered over
+        // Settings. Only show manual guidance when no settings intent could be dispatched.
+        if (openPermissionSettings()) {
             hideAndFinish()
+        } else {
+            showFallbackManualGuidance(gen)
         }
     }
 
     private fun showFallbackManualGuidance(gen: Int) {
         if (
             gen != showGeneration ||
-                (currentState != SessionState.VerifyingFallbackOpenApp &&
-                    currentState != SessionState.VerifyingFallbackOpenSettings)
+                (currentState != SessionState.FallbackPrompt &&
+                    currentState != SessionState.VerifyingFallbackOpenApp)
         ) {
             return
         }
@@ -635,8 +616,12 @@ public class CrowVoiceInteractionSession(context: Context) : VoiceInteractionSes
         val appLabel = resolveOwnAppLabel()
         applyFallbackTheme(showScrim = true)
 
-        rootContainer?.isClickable = true
-        rootContainer?.setOnClickListener { hideAndFinish() }
+        rootContainer?.apply {
+            isClickable = true
+            contentDescription = "Dismiss assistant overlay"
+            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_YES
+            setOnClickListener { hideAndFinish() }
+        }
         cardContainer?.visibility = View.VISIBLE
         titleView?.text = "Allow $appLabel to open"
         bodyView?.text =
@@ -726,7 +711,7 @@ public class CrowVoiceInteractionSession(context: Context) : VoiceInteractionSes
     }
 
     private fun hideAndFinish() {
-        if (currentState == SessionState.Finishing) return
+        if (currentState == SessionState.Finishing || currentState == SessionState.Destroyed) return
         currentState = SessionState.Finishing
         showGeneration++
         resetTransientState()
@@ -755,7 +740,6 @@ public class CrowVoiceInteractionSession(context: Context) : VoiceInteractionSes
         assistResolved = false
         windowReady = false
         launchDispatched = false
-        wasAlreadyForeground = false
         pendingSnapshot = null
         pendingIntent = null
         hideFallbackCard()
@@ -765,6 +749,8 @@ public class CrowVoiceInteractionSession(context: Context) : VoiceInteractionSes
         rootContainer?.apply {
             setBackgroundColor(Color.TRANSPARENT)
             isClickable = false
+            contentDescription = null
+            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
             setOnClickListener(null)
         }
         cardContainer?.visibility = View.GONE
@@ -855,13 +841,14 @@ public class CrowVoiceInteractionSession(context: Context) : VoiceInteractionSes
                 setBackgroundColor(Color.TRANSPARENT)
                 setPadding(horizontalPadding, 0, horizontalPadding, baseBottomPadding)
                 isClickable = false
-                contentDescription = "Dismiss assistant overlay"
+                contentDescription = null
+                importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
                 setOnApplyWindowInsetsListener { view, insets ->
-                    val bottomInset = extractBottomSystemInset(insets)
+                    val (leftInset, rightInset, bottomInset) = extractSystemInsets(insets)
                     view.setPadding(
-                        horizontalPadding,
+                        horizontalPadding + leftInset,
                         0,
-                        horizontalPadding,
+                        horizontalPadding + rightInset,
                         baseBottomPadding + bottomInset,
                     )
                     insets
@@ -880,7 +867,10 @@ public class CrowVoiceInteractionSession(context: Context) : VoiceInteractionSes
                 val pad = dp(20)
                 setPadding(pad, pad, pad, pad)
                 elevation = dp(12).toFloat()
+                // Absorbs backdrop touches without being announced as a clickable container by
+                // TalkBack (its child title, body, and action buttons stay accessible).
                 isClickable = true
+                importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
                 visibility = View.GONE
             }
 
@@ -888,6 +878,9 @@ public class CrowVoiceInteractionSession(context: Context) : VoiceInteractionSes
             TextView(context).apply {
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 18f)
                 setTypeface(Typeface.DEFAULT, Typeface.BOLD)
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                    isAccessibilityHeading = true
+                }
                 layoutParams =
                     LinearLayout.LayoutParams(
                         ViewGroup.LayoutParams.MATCH_PARENT,
@@ -1044,11 +1037,19 @@ public class CrowVoiceInteractionSession(context: Context) : VoiceInteractionSes
             .coerceAtLeast(1)
 
     @Suppress("DEPRECATION")
-    private fun extractBottomSystemInset(insets: WindowInsets): Int =
+    private fun extractSystemInsets(insets: WindowInsets): Triple<Int, Int, Int> =
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            insets.getInsets(WindowInsets.Type.systemBars()).bottom
+            val bars =
+                insets.getInsets(
+                    WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout()
+                )
+            Triple(bars.left, bars.right, bars.bottom)
         } else {
-            insets.systemWindowInsetBottom
+            Triple(
+                insets.systemWindowInsetLeft,
+                insets.systemWindowInsetRight,
+                insets.systemWindowInsetBottom,
+            )
         }
 
     private fun resolveProcessHost(): ProcessHost? =
@@ -1070,20 +1071,15 @@ public class CrowVoiceInteractionSession(context: Context) : VoiceInteractionSes
         internal const val WINDOW_READY_TIMEOUT_MILLIS: Long = 300L
 
         /**
-         * How long the session waits after dispatching the handoff `Intent` for
-         * `ProcessHost.isForeground` to become `true` before showing the native fallback card.
+         * How long the session waits after dispatching the handoff `Intent` (automatically or from
+         * the fallback card's **Open** button) for `ProcessHost.isForeground` to become `true`
+         * before escalating to the fallback card / manual OEM guidance.
          *
          * Sized above cold Activity startup latency on mid-range hardware (~430 ms measured on a
          * Snapdragon 695) so slow cold starts never flash the fallback card prematurely, while an
-         * OEM-blocked launch still surfaces the card in under a second.
+         * OEM-blocked launch still surfaces guidance in under a second.
          */
         internal const val LAUNCH_VERIFY_TIMEOUT_MILLIS: Long = 900L
-
-        /**
-         * How long a user tap on the fallback card waits for foregrounding / settings focus change
-         * before switching to manual OEM instructions.
-         */
-        internal const val FALLBACK_ACTION_VERIFY_MILLIS: Long = 400L
 
         /** Auto-dismiss timeout for the fallback card (< 60 s `AndroidAssistantRelay` TTL). */
         internal const val FALLBACK_AUTO_DISMISS_MILLIS: Long = 30_000L
