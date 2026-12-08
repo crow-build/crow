@@ -263,6 +263,32 @@ public fun RavenRoot(
                             )
                     }
             }
+            RavenDeepLink.NewMessage -> {
+                val primary = ravens.primary() ?: return@onDeepLink
+                untrack {
+                    while (stack.canPop) stack.pop()
+                    if (stack.top.route != ChatRoute.Home) {
+                        stack.replace(ChatRoute.Home)
+                    }
+                }
+                openRaven(graph, primary.id)
+                pager.scrollToPage(HomePage.CHAT)
+                composerFocus.value =
+                    ComposerFocusRequest(
+                        conversationId = Ravens.conversationId(primary.id),
+                        sequence = ++composerFocusSeq,
+                    )
+            }
+            RavenDeepLink.Ravens -> {
+                if (ravens.primary() == null) return@onDeepLink
+                untrack {
+                    while (stack.canPop) stack.pop()
+                    if (stack.top.route != ChatRoute.Home) {
+                        stack.replace(ChatRoute.Home)
+                    }
+                }
+                pager.scrollToPage(HomePage.RAVENS)
+            }
         }
     }
     // Turning screen text off immediately drops any pending chip and discards buffered relay text.

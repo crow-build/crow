@@ -33,6 +33,23 @@
     "queryLauncherApps": true,
     // Notification taps, assistant handoff, and links open a raven or its approval card.
     "deepLinks": ["raven://agent", "raven://assistant"],
+    // Static launcher shortcuts (2 statics + up to 2 dynamic conversations = 4-item menu budget).
+    "shortcuts": [
+      {
+        "id": "new_message",
+        "shortLabel": "New chat",
+        "longLabel": "New message",
+        "icon": "@drawable/ic_shortcut_new_message",
+        "route": "raven://new"
+      },
+      {
+        "id": "ravens",
+        "shortLabel": "Ravens",
+        "longLabel": "All ravens",
+        "icon": "@drawable/ic_shortcut_ravens",
+        "route": "raven://ravens"
+      }
+    ],
     // Chats and settings back up to the user's Google account and move to a new phone.
     // API keys and the encrypted vault never do: they live in noBackupFilesDir.
     "allowBackup": true,
