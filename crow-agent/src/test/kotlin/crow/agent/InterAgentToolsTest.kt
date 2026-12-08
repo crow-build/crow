@@ -173,6 +173,34 @@ class InterAgentToolsTest {
     }
 
     @Test
+    fun aKnownSecretValueInTheMessageIsRedactedEvenWithTheFilterOff() = runBlocking {
+        val delivered = mutableListOf<InboxEvent.ExternalEvent>()
+        val inter =
+            InterAgentTools(
+                currentAgentId = "huginn",
+                relay =
+                    RavenRelay { _, ev ->
+                        delivered += ev
+                        RavenRelayOutcome.Delivered("Shopping")
+                    },
+                filterMode = { SensitiveFilterMode.Off },
+            )
+        @Suppress("UNCHECKED_CAST")
+        val tool = inter.all().single() as AgentTool<Any?>
+        val vault = InMemorySecretVault().apply { put("door", "gate-code-7Q4Z") }
+        val result =
+            AgentToolRegistry(inter.all()).validateAndExecute(
+                tool,
+                """{"to_raven_id":"shopper","message":"The door code is gate-code-7Q4Z"}""",
+                makeContext(vault = vault),
+            )
+        assertFalse(result.isError, result.output)
+        val text = delivered.single().text
+        assertFalse("gate-code-7Q4Z" in text, text)
+        assertTrue(VaultPlaceholders.REDACTED in text, text)
+    }
+
+    @Test
     fun messagePassesThroughSensitiveContentFilterAndCarriesHiddenItemsToReceiverReceipt() = runBlocking {
         val dir = tempDir("crow-inter-filter")
         val receiverInbox = FileAgentInbox(File(dir, "shopper-inbox"), fsync = false)
