@@ -30,6 +30,7 @@ public enum class Provenance {
  *   - `"notification:<pkg>"` — an Android notification from package `<pkg>` ([notification]).
  *   - `"screen:<pkg>"` — captured screen text from package `<pkg>` ([screen]).
  *   - `"raven:<senderId>"` — a cross-raven message from another raven `<senderId>` ([raven]).
+ *   - `"share:<host>"` / `"share:text"` / `"share:image"` — content shared from another app ([share]).
  *   - `"contacts"` — contact search output ([CONTACTS]).
  *   - `"calendar"` — calendar event output ([CALENDAR]).
  * - Reserved for later slices:
@@ -65,6 +66,9 @@ public object TaintSources {
 
     /** Reserved R8 prefix for cross-raven messages (`"raven:<senderId>"`). */
     public const val PREFIX_RAVEN: String = "raven:"
+
+    /** Prefix for content shared from another app (`"share:<host>"`, `"share:text"`, `"share:image"`). */
+    public const val PREFIX_SHARE: String = "share:"
 
     /**
      * Label for untrusted text that names no source (a tool result without
@@ -141,6 +145,40 @@ public object TaintSources {
         } else {
             "${PREFIX_RAVEN}unknown"
         }
+    }
+
+    /**
+     * Builds a normalized `"share:<origin>"` label for content shared from another app
+     * (`SHARE-TARGETS.md` §7).
+     *
+     * When [url] parses as an `http://` or `https://` URL with a non-blank host, uses the lowercase
+     * host (`"share:<host>"`, stripping path, query, fragment, port, and credentials). Otherwise
+     * falls back to `"share:<kind>"` (default `"text"`; pass `"image"` for image-only shares).
+     */
+    public fun share(
+        url: String? = null,
+        kind: String = "text",
+        secretValues: Collection<String> = emptyList(),
+    ): String {
+        val host = extractWebHost(url)
+        val label = host ?: kind.trim().ifEmpty { "text" }
+        val normalized = normalize("$PREFIX_SHARE$label", secretValues)
+        return if (normalized != null && normalized.length > PREFIX_SHARE.length) {
+            normalized
+        } else {
+            "${PREFIX_SHARE}text"
+        }
+    }
+
+    private fun extractWebHost(rawUrl: String?): String? {
+        val trimmed = rawUrl?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+        if (trimmed.any { it.isWhitespace() }) return null
+        val uri = runCatching { java.net.URI(trimmed) }.getOrNull() ?: return null
+        val scheme = uri.scheme?.lowercase(java.util.Locale.ROOT) ?: return null
+        if (scheme != "http" && scheme != "https") return null
+        val host = uri.host?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+        if (host.any { it.isWhitespace() }) return null
+        return host.lowercase(java.util.Locale.ROOT)
     }
 
     /**

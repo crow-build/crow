@@ -538,4 +538,21 @@ class AgentTaintTest {
         assertTrue(read.isError, read.output)
         assertEquals(Provenance.Trusted, read.provenance)
     }
+
+    @Test
+    fun shareTaintSourcesAttributeUrlHostTextAndImageSafely() {
+        assertEquals("share:example.com", TaintSources.share("https://Example.COM:8443/secret/path?code=123#frag"))
+        assertEquals("share:news.ycombinator.com", TaintSources.share("  http://user:pass@news.ycombinator.com/item?id=1  "))
+        assertEquals("share:text", TaintSources.share(null))
+        assertEquals("share:text", TaintSources.share("not a url"))
+        assertEquals("share:text", TaintSources.share("javascript:alert(1)"))
+        assertEquals("share:text", TaintSources.share("file:///etc/passwd"))
+        assertEquals("share:image", TaintSources.share(null, kind = "image"))
+        assertEquals("share:image", TaintSources.share("content://media/external/images/1", kind = "image"))
+        assertEquals("share:text", TaintSources.share(null, kind = "   "))
+        assertEquals(
+            "share:[redacted].example",
+            TaintSources.share("https://topsecret.example/page", secretValues = listOf("topsecret")),
+        )
+    }
 }
