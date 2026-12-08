@@ -5,6 +5,7 @@ import java.nio.file.Files
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.locks.LockSupport
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.test.Test
@@ -79,6 +80,9 @@ class AgentDirectoryLockTest {
                                 error("Read paired USER.md bytes '${text.text}' with stale trust record")
                             }
                             reads++
+                            // The directory lock is an unfair monitor: a reader spinning on it can
+                            // starve the writer on a 2-core CI runner, so pause between reads.
+                            LockSupport.parkNanos(20_000)
                         }
                     } catch (t: Throwable) {
                         failure.compareAndSet(null, t)
