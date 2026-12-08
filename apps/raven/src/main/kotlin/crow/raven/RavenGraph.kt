@@ -3,7 +3,11 @@ package crow.raven
 import crow.agent.AgentDirectory
 import crow.agent.FileScopeStore
 import crow.agent.ScopeStore
+import crow.agent.android.AndroidCalendarBackend
+import crow.agent.android.AndroidContactsBackend
 import crow.agent.android.AndroidIntentExecutor
+import crow.agent.android.AndroidLocationBackend
+import crow.agent.android.AndroidPhonePool
 import crow.agent.android.AndroidVaultStore
 import crow.raven.ravens.RavenScopes
 import crow.inject.App
@@ -58,6 +62,7 @@ public interface RavenGraph {
     public val models: ModelCatalog
     public val scopes: ScopeStore
     public val reactiveScopes: ReactiveScopeStore
+    public val phonePool: AndroidPhonePool
     public val vault: AndroidVaultStore
     public val reactiveVault: ReactiveVaultStore
     public val sensitiveClipboard: SensitiveClipboard
@@ -189,12 +194,17 @@ public fun sensitiveClipboard(process: ProcessHost): SensitiveClipboard =
         owner = process.owner,
     )
 
+/** Live OS runtime-permission and special-access pool for this process (`RAVEN-R8.md` §6.2). */
+@Provides(App::class)
+public fun phonePool(process: ProcessHost): AndroidPhonePool = AndroidPhonePool(process)
+
 /** A raven's replies run on `crow-agent-android`'s `AgentHost` at process scope. */
 @Provides(App::class)
 public fun ravenReplies(
     process: ProcessHost,
     ravens: Ravens,
     reactiveScopes: ReactiveScopeStore,
+    phonePool: AndroidPhonePool,
     reactiveVault: ReactiveVaultStore,
     repository: ConversationRepository,
     store: ReactiveStore,
@@ -202,8 +212,9 @@ public fun ravenReplies(
     keys: ChatKeys,
     backends: ChatBackends,
     images: ImageStore,
-): RavenReplies =
-    RavenReplies(
+): RavenReplies {
+    val androidContext = runCatching { process.androidContext }.getOrNull()
+    return RavenReplies(
         process = process,
         ravens = ravens,
         repository = repository,
@@ -213,12 +224,21 @@ public fun ravenReplies(
         backends = backends,
         images = images,
         scopeStore = reactiveScopes,
+        phonePool = { phonePool.state.peek() },
         vaultStore = reactiveVault,
         intents =
-            runCatching { process.androidContext }.getOrNull()?.let { context ->
+            androidContext?.let { context ->
                 AndroidIntentExecutor(context, isForegroundNow = { process.isForeground.peek() })
             },
+        phonePoolState = phonePool.state,
+        location =
+            androidContext?.let { context ->
+                AndroidLocationBackend(context, isForegroundNow = { process.isForeground.peek() })
+            },
+        contacts = androidContext?.let { context -> AndroidContactsBackend(context) },
+        calendar = androidContext?.let { context -> AndroidCalendarBackend(context) },
     )
+}
 
 /** Process-scoped timer scheduler sharing [RavenReplies]'s `AgentHost` and `FileTimerStore`. */
 @Provides(App::class)

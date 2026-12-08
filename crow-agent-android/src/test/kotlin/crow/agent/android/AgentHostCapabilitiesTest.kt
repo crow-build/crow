@@ -157,7 +157,8 @@ class AgentHostCapabilitiesTest {
             assertEquals(ApprovalKind.PhonePoolMissing, pending.kind)
             assertEquals(setOf(Capability.Location), pending.missingCapabilities)
 
-            // Grant OS permission + approve Always: persists to FileScopeStore and finishes run.
+            // Grant OS permission and resolve PhonePoolMissing: clears only the phone-pool gate
+            // without writing ScopeStore, then pauses again with ScopeGrant because Location is Ask.
             inPool.set(true)
             host.enqueue(
                 id,
@@ -165,6 +166,29 @@ class AgentHostCapabilitiesTest {
                     approvalId = pending.approvalId,
                     approved = true,
                     createdAtMillis = 200L,
+                    grantDuration = GrantDuration.Once,
+                ),
+            )
+            awaitCondition {
+                val p = host.observe(id).peek()?.pendingApproval
+                p != null && p.approvalId != pending.approvalId
+            }
+            val scopePending = assertNotNull(host.observe(id).peek()?.pendingApproval)
+            assertEquals(ApprovalKind.ScopeGrant, scopePending.kind)
+            assertEquals(setOf(Capability.Location), scopePending.missingCapabilities)
+            assertEquals(0, runs.get())
+            assertEquals(
+                CapabilityGrantState.Ask,
+                FileScopeStore(scopeFile).grantState(id, Capability.Location),
+            )
+
+            // Approve ScopeGrant Always: persists to FileScopeStore and finishes run.
+            host.enqueue(
+                id,
+                InboxEvent.ApprovalDecision(
+                    approvalId = scopePending.approvalId,
+                    approved = true,
+                    createdAtMillis = 250L,
                     grantDuration = GrantDuration.Always,
                 ),
             )

@@ -9,11 +9,15 @@ import crow.agent.AgentTool
 import crow.agent.AgentToolRegistry
 import crow.agent.AlwaysAskCategory
 import crow.agent.ApprovalKind
+import crow.agent.CalendarBackend
 import crow.agent.Capability
+import crow.agent.ContactsBackend
+import crow.agent.DeviceDataTools
 import crow.agent.FileScopeStore
 import crow.agent.FileTimerStore
 import crow.agent.GrantDuration
 import crow.agent.InboxEvent
+import crow.agent.LocationBackend
 import crow.agent.ModelErrorKind
 import crow.agent.ModelProvider
 import crow.agent.ModelStreamEvent
@@ -88,6 +92,11 @@ import crow.system.Importance
 import crow.system.biometrics
 import crow.system.notifications
 import java.io.File
+import java.time.LocalDate
+import java.time.LocalDateTime
+import java.time.OffsetDateTime
+import java.time.format.DateTimeFormatter
+import java.util.Locale
 import java.util.UUID
 import kotlin.coroutines.ContinuationInterceptor
 import kotlin.coroutines.CoroutineContext
@@ -153,7 +162,23 @@ public class RavenReplies(
     private val vaultStore: VaultStore? = null,
     /** Opens other apps for the intent tools (`RAVEN-R8.md` §5); `null` offers ravens none. */
     private val intents: IntentBackend? = null,
+    /**
+     * Reactive device phone-pool state (`RAVEN-R8.md` §6.2). When provided, used as the live
+     * [AgentHost] phone-pool source and watched on [process]'s owner so pending
+     * [ApprovalKind.PhonePoolMissing] approvals resolve automatically once all missing
+     * capabilities enter the pool.
+     */
+    private val phonePoolState: Read<PhonePoolState>? = null,
+    /** Reads the device's location for `DeviceDataTools` (`RAVEN-R8.md` §6.1). */
+    private val location: LocationBackend? = null,
+    /** Searches device contacts for `DeviceDataTools` (`RAVEN-R8.md` §6.1). */
+    private val contacts: ContactsBackend? = null,
+    /** Lists device calendar events for `DeviceDataTools` (`RAVEN-R8.md` §6.1). */
+    private val calendar: CalendarBackend? = null,
 ) : AutoCloseable {
+
+    private val effectivePhonePool: () -> PhonePoolState =
+        if (phonePoolState != null) ({ phonePoolState.peek() }) else phonePool
 
     private val providerFor: (BackendMode) -> ModelProvider =
         providers
@@ -216,6 +241,7 @@ public class RavenReplies(
 
     private val unsubscribeEvents: () -> Unit
     private var ravensScopesDisposable: Disposable? = null
+    private var phonePoolDisposable: Disposable? = null
     @Volatile private var closed: Boolean = false
 
     init {
@@ -246,7 +272,7 @@ public class RavenReplies(
                     },
                 foreground = foregroundConfig,
                 scopeStore = scopeStore,
-                phonePool = phonePool,
+                phonePool = effectivePhonePool,
                 approvalProofs = biometricGate,
                 vaultStore = vaultStore,
                 sensitiveFilterMode = settings::sensitiveFilterMode,
@@ -261,6 +287,16 @@ public class RavenReplies(
                         }
                     }
                 }
+            if (phonePoolState != null) {
+                phonePoolDisposable =
+                    runWithOwner(process.owner) {
+                        effect({ phonePoolState.value }) { pool, _ ->
+                            if (!closed) {
+                                autoResolvePhonePoolApprovals(pool)
+                            }
+                        }
+                    }
+            }
         } else {
             seedScopesAsync(ravens.list.peek())
         }
@@ -463,7 +499,7 @@ public class RavenReplies(
         val ravenId = Ravens.ravenIdOf(conversationId) ?: return
         val bubble = bubbles[ravenId] ?: return
         val pending = bubble.pendingApproval ?: return
-        if (!approved || !pending.requiresBiometrics) {
+        if (!approved || !pending.requiresBiometrics || pending.kind == ApprovalKind.PhonePoolMissing) {
             bubble.confirmingJob?.cancel()
             bubble.confirmingJob = null
             bubble.pendingApproval = null
@@ -591,6 +627,8 @@ public class RavenReplies(
         closed = true
         ravensScopesDisposable?.dispose()
         ravensScopesDisposable = null
+        phonePoolDisposable?.dispose()
+        phonePoolDisposable = null
         unsubscribeEvents()
         detach()
         for (bubble in bubbles.values) bubble.confirmingJob?.cancel()
@@ -855,6 +893,17 @@ public class RavenReplies(
                 showApproval(bubble, pending)
                 persistMessage(reply, flush = true)
                 notifyAttached(reply)
+                // If the OS permission entered the pool while the runner was pausing, resolve the
+                // PhonePoolMissing gate immediately so the runner advances to the next gate or runs.
+                val livePool = phonePoolState?.peek()
+                if (
+                    livePool != null &&
+                        pending.kind == ApprovalKind.PhonePoolMissing &&
+                        pending.missingCapabilities.isNotEmpty() &&
+                        livePool.granted.containsAll(pending.missingCapabilities)
+                ) {
+                    answer(conversationId, approved = true, grantDuration = GrantDuration.Once)
+                }
             }
             AgentRunStatus.Completed -> {
                 finishThinking(bubble)
@@ -929,11 +978,18 @@ public class RavenReplies(
                 trust = home.trust,
                 userTrust = directory.userTrust,
             )
+        val deviceDataTools =
+            if (location != null && contacts != null && calendar != null) {
+                DeviceDataTools(location, contacts, calendar).all()
+            } else {
+                emptyList()
+            }
         val tools =
             workspace.all() +
                 listOfNotNull(if (images != null) ImageTool(profile.id) else null) +
                 TimerTools(profile.id, timerStore).all() +
                 (intents?.let { IntentTools(it).all() } ?: emptyList()) +
+                deviceDataTools +
                 listOfNotNull(
                     if (process.isDebug && debugBiometricEnabled && mode == BackendMode.Fake) {
                         DebugBiometricCheckTool
@@ -951,7 +1007,7 @@ public class RavenReplies(
             reasoningEffort = effort,
             maxTokens = ChatRequest.DEFAULT_MAX_TOKENS,
             scopeStore = EnsuringScopeStore(scopeStore, profile),
-            phonePool = phonePool,
+            phonePool = effectivePhonePool,
         )
     }
 
@@ -1274,6 +1330,27 @@ public class RavenReplies(
         bubble.message.approval.value = approvalFor(pending)
     }
 
+    /**
+     * Resolves any pending [ApprovalKind.PhonePoolMissing] approvals whose missing capabilities
+     * have all entered [pool]. Safe because `AgentRunner` keeps the phone-pool gate isolated from
+     * `Ask`, taint, and always-ask gates (`RAVEN-R8.md` §6.2).
+     */
+    private fun autoResolvePhonePoolApprovals(pool: PhonePoolState) {
+        val ready =
+            bubbles.entries
+                .filter { (_, bubble) ->
+                    val pending = bubble.pendingApproval
+                    pending != null &&
+                        pending.kind == ApprovalKind.PhonePoolMissing &&
+                        pending.missingCapabilities.isNotEmpty() &&
+                        pool.granted.containsAll(pending.missingCapabilities)
+                }
+                .map { it.key }
+        for (ravenId in ready) {
+            answer(Ravens.conversationId(ravenId), approved = true, grantDuration = GrantDuration.Once)
+        }
+    }
+
     private fun settleBubble(ravenId: String, bubble: RunBubble, clearRunning: Boolean) {
         if (clearRunning && bubbles[ravenId] === bubble) {
             bubbles.remove(ravenId)
@@ -1436,6 +1513,7 @@ public class RavenReplies(
                             clip(args.text("summary").ifBlank { "Biometric confirmation check." }, SUMMARY_LIMIT)
                     else ->
                         intentApproval(pending.toolName, args)
+                            ?: deviceDataApproval(pending.toolName, args)
                             ?: ("Let it use ${pending.toolName}?" to clip(pending.argumentsJson, SUMMARY_LIMIT))
                 }
             val missingLabels =
@@ -1482,6 +1560,7 @@ public class RavenReplies(
                 grantDurations = durations,
                 alwaysAskCategory = pending.alwaysAskCategory,
                 requiresBiometrics = pending.requiresBiometrics,
+                missingCapabilities = pending.missingCapabilities,
             )
         }
 
@@ -1546,6 +1625,8 @@ public class RavenReplies(
                     "It read a web page (${source.removePrefix(TaintSources.PREFIX_WEB)}) in this conversation"
                 source.startsWith(TaintSources.PREFIX_RAVEN) ->
                     "It received a message from another raven (${source.removePrefix(TaintSources.PREFIX_RAVEN)}) in this conversation"
+                source == TaintSources.CONTACTS -> "It read contacts in this conversation"
+                source == TaintSources.CALENDAR -> "It read your calendar in this conversation"
                 source == TaintSources.UNLABELED -> "It read something from outside in this conversation"
                 else -> "It read outside text ($source) in this conversation"
             }
@@ -1561,6 +1642,8 @@ public class RavenReplies(
                 source.startsWith(TaintSources.PREFIX_WEB) -> source.removePrefix(TaintSources.PREFIX_WEB)
                 source.startsWith(TaintSources.PREFIX_RAVEN) ->
                     "raven ${source.removePrefix(TaintSources.PREFIX_RAVEN)}"
+                source == TaintSources.CONTACTS -> "contacts"
+                source == TaintSources.CALENDAR -> "calendar"
                 source == TaintSources.UNLABELED -> "something from outside"
                 else -> source
             }
@@ -1600,6 +1683,15 @@ public class RavenReplies(
                     "open_maps" -> "Open maps"
                     "open_app" -> "Open ${args.text("name")}"
                     "open_settings" -> "Open ${args.text("page")} settings"
+                    "get_location" -> "Check location"
+                    "search_contacts" -> {
+                        val query = args.text("query")
+                        if (query.isNotBlank()) "Search contacts for “$query”" else "Search contacts"
+                    }
+                    "list_calendar_events" -> {
+                        val range = formatCalendarRange(args.text("from"), args.text("to"))
+                        if (range != null) "Check calendar ($range)" else "Check calendar"
+                    }
                     else -> "Use $tool"
                 }
             return title.replace('\n', ' ').take(TITLE_LIMIT)
@@ -1646,6 +1738,58 @@ public class RavenReplies(
                 "open_settings" -> "Open ${args.text("page")} settings?" to "Opens Android's settings."
                 else -> null
             }
+
+        /**
+         * Title and summary for a device-data read tool's approval (`RAVEN-R8.md` §6), or `null`
+         * for any other tool.
+         */
+        private fun deviceDataApproval(
+            tool: String,
+            args: Map<String, JsonValue>,
+        ): Pair<String, String>? =
+            when (tool) {
+                "get_location" -> {
+                    val precision = if (args.text("precision") == "precise") "precise" else "approximate"
+                    "Check your location?" to "Reads your $precision location while Raven is open."
+                }
+                "search_contacts" -> {
+                    val query = args.text("query")
+                    val title =
+                        if (query.isNotBlank()) "Search contacts for “${clip(query, SUMMARY_LIMIT / 2)}”?"
+                        else "Search your contacts?"
+                    title to "Reads matching names, phone numbers, and emails from your contacts."
+                }
+                "list_calendar_events" -> {
+                    val range = formatCalendarRange(args.text("from"), args.text("to"))
+                    val title =
+                        if (range != null) "Read your calendar for $range?"
+                        else "Read your calendar?"
+                    title to "Reads event titles, times, locations, and short descriptions in this range."
+                }
+                else -> null
+            }
+
+        private fun formatCalendarRange(fromRaw: String, toRaw: String): String? {
+            val from = parseCalendarDate(fromRaw) ?: return null
+            val to = parseCalendarDate(toRaw) ?: return null
+            val monthDay = DateTimeFormatter.ofPattern("MMM d", Locale.US)
+            val monthDayYear = DateTimeFormatter.ofPattern("MMM d, yyyy", Locale.US)
+            return when {
+                from == to -> monthDay.format(from)
+                from.year == to.year && from.month == to.month ->
+                    "${monthDay.format(from)}–${to.dayOfMonth}"
+                from.year == to.year -> "${monthDay.format(from)}–${monthDay.format(to)}"
+                else -> "${monthDayYear.format(from)}–${monthDayYear.format(to)}"
+            }
+        }
+
+        private fun parseCalendarDate(raw: String): LocalDate? {
+            val trimmed = raw.trim()
+            if (trimmed.isEmpty()) return null
+            return runCatching { OffsetDateTime.parse(trimmed).toLocalDate() }.getOrNull()
+                ?: runCatching { LocalDateTime.parse(trimmed).toLocalDate() }.getOrNull()
+                ?: runCatching { LocalDate.parse(trimmed) }.getOrNull()
+        }
 
         private fun clockTime(args: Map<String, JsonValue>): String {
             val hour = args.number("hour").toIntOrNull() ?: 0

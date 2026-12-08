@@ -130,6 +130,12 @@ internal constructor(
      * `onSetScreenLock` was given.
      */
     public val setScreenLock: (() -> Unit)? = null,
+    /**
+     * Requests the missing Android OS permission or opens system Settings while the card is
+     * pending with [ApprovalKind.PhonePoolMissing] (does nothing otherwise), or `null` when no
+     * `onGrantOsPermission` was given (`RAVEN-R8.md` §6.2).
+     */
+    public val grantOsPermission: (() -> Unit)? = null,
 )
 
 /**
@@ -181,6 +187,12 @@ internal constructor(
  *   [ApprovalConfirmation.NoScreenLock].
  * @param alwaysAskCategory Live [AlwaysAskCategory] naming why this request always asks, or `null`
  *   (`RAVEN-R7.md` §5). Shown in the default header and spoken in TalkBack `stateDescription`.
+ * @param onGrantOsPermission Requests missing OS permissions or opens App Settings (`@Once`) when
+ *   [kind] is [ApprovalKind.PhonePoolMissing] (`RAVEN-R8.md` §6.2). When non-null and [kind] is
+ *   [ApprovalKind.PhonePoolMissing], the primary action shows [grantOsPermissionLabel] instead of
+ *   Approve (and hides [grantDurations]); Deny stays.
+ * @param grantOsPermissionLabel Live label for the [ApprovalKind.PhonePoolMissing] primary action
+ *   (for example `"Grant permission"` or `"Open app settings"`).
  */
 @Ui
 public fun ApprovalCardBase(
@@ -215,8 +227,11 @@ public fun ApprovalCardBase(
     confirmation: ApprovalConfirmation = ApprovalConfirmation.Tap,
     @Once onSetScreenLock: (() -> Unit)? = null,
     alwaysAskCategory: AlwaysAskCategory? = null,
+    @Once onGrantOsPermission: (() -> Unit)? = null,
+    grantOsPermissionLabel: String = "Grant permission",
 ) {
     val actionsEnabled by { enabled && decision == ApprovalDecision.Pending }
+    val useOsGrant by { kind == ApprovalKind.PhonePoolMissing && onGrantOsPermission != null }
     val canApprove by { confirmation != ApprovalConfirmation.NoScreenLock }
     val effectiveDurations by {
         if (
@@ -271,6 +286,16 @@ public fun ApprovalCardBase(
         } else {
             null
         }
+    val safeGrantOsPermission: (() -> Unit)? =
+        if (onGrantOsPermission != null) {
+            {
+                if (untrack { actionsEnabled && kind == ApprovalKind.PhonePoolMissing }) {
+                    onGrantOsPermission()
+                }
+            }
+        } else {
+            null
+        }
     val safeEdit: (() -> Unit)? =
         if (onEdit != null) {
             {
@@ -310,12 +335,16 @@ public fun ApprovalCardBase(
                                     if (alwaysAskCategory != null) {
                                         append(", ").append(alwaysAskCategory.defaultLabel().lowercase())
                                     }
-                                    when (confirmation) {
-                                        ApprovalConfirmation.Tap -> Unit
-                                        ApprovalConfirmation.Biometrics,
-                                        ApprovalConfirmation.ScreenLock ->
-                                            append(", ").append(confirmation.defaultApproveLabel().lowercase())
-                                        ApprovalConfirmation.NoScreenLock -> append(", needs a screen lock")
+                                    if (useOsGrant) {
+                                        append(", device permission required")
+                                    } else {
+                                        when (confirmation) {
+                                            ApprovalConfirmation.Tap -> Unit
+                                            ApprovalConfirmation.Biometrics,
+                                            ApprovalConfirmation.ScreenLock ->
+                                                append(", ").append(confirmation.defaultApproveLabel().lowercase())
+                                            ApprovalConfirmation.NoScreenLock -> append(", needs a screen lock")
+                                        }
                                     }
                                 }
                             }
@@ -360,6 +389,7 @@ public fun ApprovalCardBase(
                     safeEdit,
                     safeApproveWithDuration,
                     setScreenLock = safeSetScreenLock,
+                    grantOsPermission = safeGrantOsPermission,
                 )
             if (actionsSlot != null) {
                 actionsSlot(actionsEnabled, decision, guardedActions)
@@ -369,7 +399,15 @@ public fun ApprovalCardBase(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    if (effectiveDurations.isNotEmpty()) {
+                    if (useOsGrant && safeGrantOsPermission != null) {
+                        ButtonBase(
+                            onClick = safeGrantOsPermission,
+                            enabled = actionsEnabled,
+                            modifier = Modifier.contentDescription(grantOsPermissionLabel),
+                        ) {
+                            Text(grantOsPermissionLabel)
+                        }
+                    } else if (effectiveDurations.isNotEmpty()) {
                         For(effectiveDurations, key = { it }) { duration ->
                             ButtonBase(
                                 onClick = { safeApproveWithDuration(duration) },

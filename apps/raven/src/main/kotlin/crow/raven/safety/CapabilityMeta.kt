@@ -67,6 +67,24 @@ internal object CapabilityMeta {
                 description = "Alarms, calendar and email drafts, maps, the dialer, apps and settings",
             ),
             CapabilityInfo(
+                capability = Capability.Location,
+                label = "Location",
+                shortLabel = "Location",
+                description = "Read the phone's location while Raven is open",
+            ),
+            CapabilityInfo(
+                capability = Capability.Contacts,
+                label = "Contacts",
+                shortLabel = "Contacts",
+                description = "Search the phone's contacts (read-only)",
+            ),
+            CapabilityInfo(
+                capability = Capability.Calendar,
+                label = "Calendar",
+                shortLabel = "Calendar",
+                description = "Read events from the phone's calendar",
+            ),
+            CapabilityInfo(
                 capability = Capability.ImageGeneration,
                 label = "Images",
                 shortLabel = "Images",
@@ -145,6 +163,9 @@ internal object CapabilityMeta {
         }
         if (states[Capability.Timers] == CapabilityGrantState.Allowed) parts += "Timers"
         if (states[Capability.Intents] == CapabilityGrantState.Allowed) parts += "Apps"
+        if (states[Capability.Location] == CapabilityGrantState.Allowed) parts += "Location"
+        if (states[Capability.Contacts] == CapabilityGrantState.Allowed) parts += "Contacts"
+        if (states[Capability.Calendar] == CapabilityGrantState.Allowed) parts += "Calendar"
         if (states[Capability.ImageGeneration] == CapabilityGrantState.Allowed) parts += "Images"
         if (states[Capability.Vault] == CapabilityGrantState.Allowed) parts += "Vault"
         val shellState = states[Capability.WorkspaceShell]
@@ -216,7 +237,8 @@ internal object ActivityFormatter {
     /** Wording for one intent tool: pending, done, failed, and as an action ("Asked to …"). */
     private class IntentWords(val pending: String, val done: String, val failed: String, val action: String)
 
-    // Fixed wording only: phone numbers, addresses and draft text never reach the log.
+    // Fixed wording only: phone numbers, addresses, drafts, contacts, event text, and coordinates
+    // never reach the log.
     private val INTENT_WORDS: Map<String, IntentWords> =
         mapOf(
             "set_alarm" to
@@ -235,6 +257,12 @@ internal object ActivityFormatter {
             "open_app" to IntentWords("Opening an app", "Opened an app", "Couldn't open the app", "open an app"),
             "open_settings" to
                 IntentWords("Opening settings", "Opened settings", "Couldn't open settings", "open a settings page"),
+            "get_location" to
+                IntentWords("Checking your location", "Checked your location", "Couldn't check your location", "check your location"),
+            "search_contacts" to
+                IntentWords("Searching contacts", "Searched contacts", "Couldn't search contacts", "search contacts"),
+            "list_calendar_events" to
+                IntentWords("Checking your calendar", "Checked your calendar", "Couldn't check your calendar", "check your calendar"),
         )
 
     fun format(

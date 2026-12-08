@@ -153,6 +153,14 @@ public data class AgentReplayState(
      * tool result was absorbed (`RAVEN-R8.md` §2.1). Aligned 1-to-1 with [messages].
      */
     val messageHiddenItems: List<List<HiddenItem>> = List(messages.size) { emptyList() },
+    /**
+     * Map of turn-scoped call key (`"<turnSeq>:<callId>"`) to a resolved
+     * [ApprovalKind.PhonePoolMissing] decision. Kept separate from [resolvedApprovals] so
+     * clearing the OS phone-pool gate never satisfies later scope, taint, or always-ask gates.
+     */
+    val resolvedPhonePoolApprovals: Map<String, AgentEvent.ApprovalResolved> = emptyMap(),
+    /** Set of approval IDs already resolved in this log (for idempotent inbox deduplication). */
+    val resolvedApprovalIds: Set<String> = emptySet(),
 ) {
     /** Returns the turn-scoped key identifying [callId] within [currentTurnSeq]. */
     public fun turnCallKey(callId: String): String = "$currentTurnSeq:$callId"
@@ -232,7 +240,9 @@ public object AgentReplay {
         val completedCallKeys = LinkedHashSet<String>()
         val pendingApprovals = LinkedHashMap<String, PendingApproval>()
         val approvalTurnSeq = LinkedHashMap<String, Long>()
+        val approvalKindById = LinkedHashMap<String, ApprovalKind>()
         val resolvedByCallKey = LinkedHashMap<String, AgentEvent.ApprovalResolved>()
+        val resolvedPhonePoolByCallKey = LinkedHashMap<String, AgentEvent.ApprovalResolved>()
         val resolvedApprovalIds = LinkedHashSet<String>()
         val taskGrantedCapabilities = LinkedHashSet<Capability>()
 
@@ -370,6 +380,7 @@ public object AgentReplay {
                 }
                 is AgentEvent.ApprovalRequested -> {
                     approvalTurnSeq[e.approvalId] = currentTurnSeq
+                    approvalKindById[e.approvalId] = e.kind
                     if (e.approvalId !in resolvedApprovalIds) {
                         pendingApprovals[e.approvalId] =
                             PendingApproval(
@@ -392,7 +403,16 @@ public object AgentReplay {
                     resolvedApprovalIds += e.approvalId
                     pendingApprovals.remove(e.approvalId)
                     val turnSeq = approvalTurnSeq[e.approvalId] ?: currentTurnSeq
-                    resolvedByCallKey["$turnSeq:${e.callId}"] = e
+                    val callKey = "$turnSeq:${e.callId}"
+                    if (approvalKindById[e.approvalId] == ApprovalKind.PhonePoolMissing) {
+                        resolvedPhonePoolByCallKey[callKey] = e
+                        if (!e.approved) {
+                            // Denying the phone-pool prompt denies the tool call itself.
+                            resolvedByCallKey[callKey] = e
+                        }
+                    } else {
+                        resolvedByCallKey[callKey] = e
+                    }
                     // Once the decision is recorded, the paused run is live again; if the process
                     // dies before the tool runs, replay must see Running rather than a headless pause.
                     if (activeRunId != null && status == AgentRunStatus.WaitingForApproval && pendingApprovals.isEmpty()) {
@@ -503,6 +523,8 @@ public object AgentReplay {
             taskGrantedCapabilities = taskGrantedCapabilities,
             messageTaintSources = messageTaintSources,
             messageHiddenItems = messageHiddenItems,
+            resolvedPhonePoolApprovals = resolvedPhonePoolByCallKey,
+            resolvedApprovalIds = resolvedApprovalIds,
         )
     }
 
@@ -1261,7 +1283,7 @@ public class AgentRunner(
                 emptyMap()
             }
         val seenIds = state.absorbedEventIds.toMutableSet()
-        val seenResolvedCallKeys = state.resolvedApprovals.keys.toMutableSet()
+        val seenResolvedApprovalIds = state.resolvedApprovalIds.toMutableSet()
         val secretValues = vault.knownSecretValues()
         var lastAckSeq = 0L
         var appendedAny = false
@@ -1374,8 +1396,7 @@ public class AgentRunner(
                 }
                 is InboxEvent.ApprovalDecision -> {
                     val target = activeApprovalsById[ev.approvalId]
-                    val targetKey = target?.let { state.turnCallKey(it.callId) }
-                    if (target != null && targetKey != null && seenResolvedCallKeys.add(targetKey)) {
+                    if (target != null && seenResolvedApprovalIds.add(ev.approvalId)) {
                         val tool = tools.find(target.toolName)
                         val isAlwaysAsk =
                             target.kind == ApprovalKind.AlwaysAsk ||
@@ -1388,6 +1409,7 @@ public class AgentRunner(
                         if (
                             ev.approved &&
                                 ev.grantDuration == GrantDuration.Once &&
+                                target.kind != ApprovalKind.PhonePoolMissing &&
                                 target.requiresBiometrics &&
                                 approvalProofs?.consumeBiometricProof(
                                     agentId,
@@ -1398,7 +1420,7 @@ public class AgentRunner(
                             // No proof the person confirmed it here (forged, replayed, or written by
                             // a process that died after the prompt): leave the approval open, so the
                             // call pauses again for a fresh confirmation (RAVEN-R7.md §5).
-                            seenResolvedCallKeys.remove(targetKey)
+                            seenResolvedApprovalIds.remove(ev.approvalId)
                         } else if (ev.approved && ev.grantDuration != GrantDuration.Once && escalationForbidden) {
                             // Harness-level refusal: a tainted run or an always-ask tool only ever
                             // gets Once or Deny; ForThisTask and Always are refused without
@@ -1415,21 +1437,22 @@ public class AgentRunner(
                             )
                             appendedAny = true
                         } else {
-                            if (ev.approved && ev.grantDuration != GrantDuration.Once) {
+                            // A PhonePoolMissing approval is about OS device permissions, never
+                            // per-raven scopes: it never writes ScopeStore or records
+                            // CapabilityGranted.
+                            if (
+                                ev.approved &&
+                                    ev.grantDuration != GrantDuration.Once &&
+                                    target.kind != ApprovalKind.PhonePoolMissing
+                            ) {
                                 val store = scopeStore
-                                val poolNow =
-                                    if (target.kind == ApprovalKind.PhonePoolMissing) phonePool?.invoke()
-                                    else null
                                 // Persist grants before ApprovalResolved so a crash before inbox
                                 // ack never drops a ForThisTask/Always grant while marking the
-                                // approval resolved. Never overwrite a capability revoked to Denied,
-                                // and never upgrade a PhonePoolMissing capability that is still
-                                // absent from the phone pool.
+                                // approval resolved. Never overwrite a capability revoked to Denied.
                                 val grantable =
                                     target.missingCapabilities.filter { cap ->
-                                        (poolNow == null || cap in poolNow.granted) &&
-                                            (store == null ||
-                                                store.grantState(agentId, cap) == CapabilityGrantState.Ask)
+                                        store == null ||
+                                            store.grantState(agentId, cap) == CapabilityGrantState.Ask
                                     }
                                 for (cap in grantable) {
                                     if (ev.grantDuration == GrantDuration.Always && store != null) {
@@ -1626,6 +1649,7 @@ public class AgentRunner(
                 }
 
             // Precedence 3: Missing from Phone Pool.
+            val poolResolution = state.resolvedPhonePoolApprovals[callKey]
             val livePool = phonePool?.invoke()
             val missingFromPool =
                 if (livePool != null && callCaps.isNotEmpty()) {
@@ -1634,7 +1658,7 @@ public class AgentRunner(
                     emptySet()
                 }
             if (missingFromPool.isNotEmpty()) {
-                if (resolution == null) {
+                if (poolResolution == null) {
                     return pauseForApproval(
                         runId = runId,
                         state = state,
@@ -1807,7 +1831,12 @@ public class AgentRunner(
         runReceipts: List<PrivacyReceipt>,
         turnsExecuted: Int,
     ): AgentRunResult {
-        val approvalId = "apr_${runId}_t${state.currentTurnSeq}_${call.callId}"
+        val approvalId =
+            if (kind == ApprovalKind.PhonePoolMissing) {
+                "apr_${runId}_t${state.currentTurnSeq}_${call.callId}_pool"
+            } else {
+                "apr_${runId}_t${state.currentTurnSeq}_${call.callId}"
+            }
         val effectiveSources = if (taintedNow) taintSources else emptyList()
         val capsLabel = missingCapabilities.joinToString(", ") { it.name }
         val reason =

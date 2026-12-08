@@ -18,8 +18,12 @@ import crow.raven.chrome.GlassIconButton
 import crow.raven.chrome.StatusBarGlass
 import crow.raven.ravens.RavenAvatar
 import crow.raven.ravens.Ravens
+import crow.runtime.AppHost
 import crow.runtime.For
+import crow.runtime.LocalAppHost
+import crow.runtime.LocalProcessHost
 import crow.runtime.Once
+import crow.runtime.PermissionStatus
 import crow.runtime.Ui
 import crow.signals.currentCoroutineScope
 import crow.signals.effect
@@ -27,6 +31,8 @@ import crow.signals.getValue
 import crow.signals.onCleanup
 import crow.signals.provideDelegate
 import crow.signals.signal
+import crow.system.Permissions
+import crow.system.permissions
 import crow.symbols.Symbols
 import crow.symbols.rounded.ArrowBack
 import crow.symbols.rounded.History
@@ -37,6 +43,7 @@ import crow.ui.Column
 import crow.ui.FlowRow
 import crow.ui.FontWeight
 import crow.ui.Modifier
+import crow.ui.Role
 import crow.ui.RoundedCornerShape
 import crow.ui.Row
 import crow.ui.ScrollState
@@ -89,6 +96,9 @@ internal fun PermissionsMatrixScreen(
     @Once onBack: () -> Unit,
 ) {
     val scope = currentCoroutineScope()
+    val processHost = LocalProcessHost.current
+    val appHost = LocalAppHost.current
+    val permissions = processHost?.permissions
     val scopesByAgent = signal<Map<String, Map<Capability, CapabilityGrantState>>>(emptyMap())
     val vaultDescriptors = signal<List<VaultItemDescriptor>>(emptyList())
     val filterTab = signal(0) // 0 = By raven, 1 = By capability
@@ -169,6 +179,14 @@ internal fun PermissionsMatrixScreen(
                 .padding(top = 68.dp, bottom = 28.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
+            // Phone-level OS runtime permissions (`RAVEN-R8.md` §6.2): Location, Contacts, Calendar.
+            if (permissions != null) {
+                PhonePermissionsCard(
+                    permissions = permissions,
+                    appHost = appHost,
+                )
+            }
+
             // Primary view toggle: By raven vs By capability
             Box(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
                 SegmentedControl(
@@ -523,6 +541,104 @@ private fun CapabilityPermissionCard(
                 }
             }
         }
+    }
+}
+
+/**
+ * "Phone permissions" card above the per-raven matrix (`RAVEN-R8.md` §6.2): shows OS runtime
+ * permission chips for Location, Contacts, and Calendar (Notifications and Assistant join with
+ * R8b3/R8c2).
+ */
+@Ui
+private fun PhonePermissionsCard(
+    @Once permissions: Permissions,
+    @Once appHost: AppHost?,
+) {
+    Column(
+        Modifier.fillMaxWidth()
+            .padding(horizontal = 16.dp)
+            .background(Lens.colors.card, MatrixCardShape)
+            .border(1.dp, Lens.colors.border, MatrixCardShape)
+            .padding(horizontal = 14.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(
+                text = "Phone permissions",
+                style = Lens.typography.headline,
+                color = Lens.colors.foreground,
+            )
+            Text(
+                text = "Allow on this phone before ravens can ask to use them.",
+                style = Lens.typography.footnote,
+                color = Lens.colors.mutedForeground,
+            )
+        }
+        FlowRow(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            for (cap in PhonePermissions.CHIP_CAPABILITIES) {
+                val info = CapabilityMeta.info(cap)
+                val status by { PhonePermissions.status(cap, permissions) }
+                PhonePermissionChip(
+                    label = info.shortLabel,
+                    status = status,
+                    onClick = { PhonePermissions.onChipClick(cap, permissions, appHost) },
+                )
+            }
+        }
+    }
+}
+
+/** Rounded-corner OS permission chip with 48 dp touch target and TalkBack state description. */
+@Ui
+private fun PhonePermissionChip(
+    @Once label: String,
+    status: PermissionStatus,
+    @Once onClick: () -> Unit,
+) {
+    val granted by { status == PermissionStatus.Granted }
+    val stateLabel by {
+        when (status) {
+            PermissionStatus.Granted -> "On, opens app settings"
+            PermissionStatus.PermanentlyDenied -> "Off, opens app settings"
+            PermissionStatus.Denied -> "Off, tap to grant"
+        }
+    }
+    Row(
+        Modifier.minimumTouchTarget()
+            .background(
+                if (granted) (Lens.colors.accent and 0x00FFFFFF) or 0x24000000
+                else Lens.colors.background,
+                FilterChipShape,
+            )
+            .border(
+                width = 1.dp,
+                color = if (granted) Lens.colors.accent else Lens.colors.border,
+                shape = FilterChipShape,
+            )
+            .clickable(onClick = onClick)
+            .semantics {
+                role = Role.Button
+                contentDescription = "$label phone permission"
+                stateDescription { stateLabel }
+            }
+            .padding(horizontal = 12.dp, vertical = 7.dp),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = label,
+            style = Lens.typography.footnote.copy(fontWeight = FontWeight.SemiBold),
+            color = Lens.colors.foreground,
+        )
+        Text(
+            text = if (granted) "On" else "Off",
+            style = Lens.typography.caption1.copy(fontWeight = FontWeight.SemiBold),
+            color = if (granted) Lens.colors.accent else Lens.colors.mutedForeground,
+        )
     }
 }
 
