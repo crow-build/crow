@@ -19,6 +19,8 @@ public final class crow/motion/Animatable : crow/signals/Read {
 public final class crow/motion/AnimatableKt {
 	public static final fun animateFloat (Lcrow/motion/Spring;FLkotlin/jvm/functions/Function0;)Lcrow/signals/Read;
 	public static synthetic fun animateFloat$default (Lcrow/motion/Spring;FLkotlin/jvm/functions/Function0;ILjava/lang/Object;)Lcrow/signals/Read;
+	public static final fun bindToOwner (Lcrow/motion/Animatable;Lcrow/signals/Owner;)Lcrow/motion/Animatable;
+	public static synthetic fun bindToOwner$default (Lcrow/motion/Animatable;Lcrow/signals/Owner;ILjava/lang/Object;)Lcrow/motion/Animatable;
 }
 
 public abstract interface annotation class crow/motion/CrowMotionSpi : java/lang/annotation/Annotation {

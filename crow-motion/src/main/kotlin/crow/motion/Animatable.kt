@@ -1,13 +1,17 @@
 package crow.motion
 
+import crow.signals.Disposable
 import crow.signals.Equality
 import crow.signals.Lane
+import crow.signals.Owner
 import crow.signals.Read
 import crow.signals.currentOwner
 import crow.signals.externalSignal
 import crow.signals.flush
 import crow.signals.onCleanup
 import crow.signals.renderEffect
+import crow.signals.root
+import crow.signals.runWithOwner
 import crow.signals.untrack
 import kotlin.math.abs
 
@@ -55,9 +59,9 @@ public object Motion {
  * properties update without re-recording drawing or re-measuring layout).
  *
  * **Threading & lifetime:** Call all methods on the UI/graph thread. Unlike [animateFloat], a raw
- * [Animatable] is not tied to a [crow.signals.Owner]—call [snapTo] in an [crow.signals.onCleanup]
- * callback if you create one directly inside a component and want in-flight frames to stop on
- * disposal.
+ * [Animatable] is not tied to a [crow.signals.Owner]—call [bindToOwner] (or [snapTo] in an
+ * [crow.signals.onCleanup] callback) if you create one directly inside a component and want
+ * in-flight frames to stop on dormancy and disposal.
  *
  * @param initial Starting value (at rest, with zero velocity).
  * @param threshold How close to its target (in value units, and `threshold * 10` in units/s for
@@ -87,6 +91,8 @@ public class Animatable(initial: Float, private val threshold: Float = 0.001f) :
     private var startVelocity = 0.0
     private var elapsed = 0.0
     private var onEnd: ((finished: Boolean) -> Unit)? = null
+    private var boundOwner: Owner? = null
+    private var ownerBinding: Disposable? = null
 
     /** The current animated value. Tracked on the immediate lane. */
     override val value: Float
@@ -127,6 +133,7 @@ public class Animatable(initial: Float, private val threshold: Float = 0.001f) :
         if (
             Motion.clock == null ||
                 Motion.timeScale <= 0f ||
+                boundOwner?.isActive == false ||
                 !target.isFinite() ||
                 settled(startValue - target, startVelocity)
         ) {
@@ -164,6 +171,10 @@ public class Animatable(initial: Float, private val threshold: Float = 0.001f) :
 
     /** Advances by [dt] seconds of animation time; returns whether it is still running. */
     internal fun step(dt: Double, scratch: DoubleArray): Boolean {
+        if (boundOwner?.isActive == false) {
+            snapTo(target)
+            return false
+        }
         elapsed += dt
         spring.solve(startValue - target, startVelocity, elapsed, scratch)
         val x = scratch[0]
@@ -190,11 +201,46 @@ public class Animatable(initial: Float, private val threshold: Float = 0.001f) :
         end?.invoke(true)
     }
 
+    internal fun bindOwner(owner: Owner?): Animatable {
+        if (owner == null || boundOwner === owner) return this
+        val previousBinding = ownerBinding
+        ownerBinding = null
+        boundOwner = owner
+        previousBinding?.dispose()
+        if (owner.isDisposed) {
+            if (running.peek()) snapTo(target)
+            return this
+        }
+        if (!owner.isActive && running.peek()) snapTo(target)
+        runWithOwner(owner) {
+            ownerBinding = root { dispose ->
+                renderEffect({ owner.active.value }) { active, _ ->
+                    if (!active && running.peek()) snapTo(target)
+                }
+                onCleanup {
+                    if (boundOwner === owner) snapTo(target)
+                }
+                Disposable { dispose() }
+            }
+        }
+        return this
+    }
+
     @OptIn(CrowMotionSpi::class)
     private fun reportMotion(running: Boolean) {
         if (MotionSpi.hasObservers) MotionSpi.report(this, running)
     }
 }
+
+/**
+ * Binds this [Animatable] to [owner]: snaps to [target] when [owner] becomes inactive or is
+ * disposed, and prevents starting new frames while inactive. Defaults to [currentOwner].
+ *
+ * Use when driving an [Animatable] directly inside a `@Ui` component or reactive scope so
+ * in-flight springs stop ticking while the screen is covered or backgrounded, and clean up on
+ * disposal. Passing `null` leaves the animatable unbound and returns `this`.
+ */
+public fun Animatable.bindToOwner(owner: Owner? = currentOwner()): Animatable = bindOwner(owner)
 
 /**
  * Creates a tracked [Read] float that follows [target] on [spring] (RFC §12): whenever the signals
@@ -220,7 +266,7 @@ public fun animateFloat(
     target: () -> Float,
 ): Read<Float> {
     val owner = currentOwner()
-    val anim = Animatable(untrack(target), threshold)
+    val anim = Animatable(untrack(target), threshold).bindToOwner(owner)
     renderEffect({ target() }) { value, previous ->
         if (previous != null) {
             // While the owning scope is dormant (covered screen / offscreen item), snap directly so
@@ -229,12 +275,6 @@ public fun animateFloat(
             else anim.animateTo(value, spring)
         }
     }
-    if (owner != null) {
-        renderEffect({ owner.active.value }) { active, previous ->
-            if (!active && previous == true && anim.isRunning) anim.snapTo(anim.target)
-        }
-    }
-    onCleanup { anim.snapTo(anim.target) }
     return anim
 }
 

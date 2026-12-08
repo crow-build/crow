@@ -35,7 +35,7 @@ public abstract class Owner internal constructor(parent: Owner?) : Disposable {
 
     init {
         if (parent != null) {
-            if (parent.flags and INACTIVE != 0) flags = INACTIVE
+            if (parent.flags and (INACTIVE or OWNER_DISPOSED) != 0) flags = INACTIVE
             parent.appendChild(this)
         }
         inspectOwnerCreated(this, parent)
@@ -46,19 +46,20 @@ public abstract class Owner internal constructor(parent: Owner?) : Disposable {
         get() = flags and OWNER_DISPOSED != 0
 
     /**
-     * Whether this owner is active (RFC §5.6): neither it nor any ancestor was made inactive.
-     * Inside an inactive owner, bindings and render effects keep running, but effect bodies and
-     * [onSettled] callbacks wait until it becomes active again. Hosts drive this (a screen that is
-     * not visible, or content under a [LoadingBoundary] that is not revealed yet).
+     * Whether this owner is active (RFC §5.6): not disposed, and neither it nor any ancestor was
+     * made inactive. Inside an inactive owner, bindings and render effects keep running, but effect
+     * bodies and [onSettled] callbacks wait until it becomes active again. Hosts drive this (a
+     * screen that is not visible, or content under a [LoadingBoundary] that is not revealed yet).
      *
      * Untracked; read on the graph thread. For reactive observation of activation changes, read
      * [active].
      */
     public val isActive: Boolean
-        get() = flags and INACTIVE == 0
+        get() = flags and (INACTIVE or OWNER_DISPOSED) == 0
 
     /**
-     * Reactive view of [isActive]: `true` while neither this owner nor any ancestor is inactive.
+     * Reactive view of [isActive]: `true` while this owner is live and neither it nor any ancestor
+     * is inactive; becomes `false` when deactivated or disposed.
      *
      * Lazily backed by an immediate-lane external signal on this owner's extension block, so owners
      * whose activation is never observed pay zero allocation or update cost. Use from effects, back
@@ -66,16 +67,17 @@ public abstract class Owner internal constructor(parent: Owner?) : Disposable {
      */
     public val active: Read<Boolean>
         get() {
+            ext?.activeSignal?.let { return it }
+            if (flags and OWNER_DISPOSED != 0) return DisposedActiveRead
             val e = ext()
-            return e.activeSignal
-                ?: SignalNode(
-                        initial = isActive,
-                        equality = Equality.Structural,
-                        ownedWrite = true,
-                        immediate = true,
-                        external = true,
-                    )
-                    .also { e.activeSignal = it }
+            return SignalNode(
+                    initial = isActive,
+                    equality = Equality.Structural,
+                    ownedWrite = true,
+                    immediate = true,
+                    external = true,
+                )
+                .also { e.activeSignal = it }
         }
 
     /**
@@ -100,10 +102,11 @@ public abstract class Owner internal constructor(parent: Owner?) : Disposable {
 
     /** Makes this owner (and everything under it) inactive or active again. See [isActive]. */
     public fun setActive(active: Boolean) {
+        if (flags and OWNER_DISPOSED != 0) return
         if (active) {
             if (flags and INACTIVE_SELF == 0) return
             flags = flags and INACTIVE_SELF.inv()
-            if (parent?.let { it.flags and INACTIVE != 0 } == true)
+            if (parent?.let { it.flags and (INACTIVE or OWNER_DISPOSED) != 0 } == true)
                 return // still inactive through an ancestor
             activateTree()
         } else {
@@ -138,7 +141,7 @@ public abstract class Owner internal constructor(parent: Owner?) : Disposable {
         }
         var child = ext?.firstChild
         while (child != null) {
-            if (child.flags and INACTIVE_SELF == 0) child.activateTree()
+            if (child.flags and (INACTIVE_SELF or OWNER_DISPOSED) == 0) child.activateTree()
             child = child.nextSibling
         }
     }
@@ -231,8 +234,10 @@ public abstract class Owner internal constructor(parent: Owner?) : Disposable {
     override fun dispose() {
         if (flags and OWNER_DISPOSED != 0) return
         flags = flags or OWNER_DISPOSED
+        ext?.activeSignal?.value = false
         disposeChildrenAndCleanups()
         onDispose()
+        ext?.deferred = null
         parent?.removeChild(this)
         parent = null
         inspectOwnerDisposed(this)
@@ -262,3 +267,11 @@ internal class OwnerExt {
 }
 
 internal class ScopeOwner(parent: Owner?) : Owner(parent)
+
+/** Constant false [Read] returned by [Owner.active] for disposed owners that were never observed. */
+private object DisposedActiveRead : Read<Boolean> {
+    override val value: Boolean
+        get() = false
+
+    override fun peek(): Boolean = false
+}

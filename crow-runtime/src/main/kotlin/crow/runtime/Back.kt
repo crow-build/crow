@@ -6,6 +6,7 @@ import crow.signals.Read
 import crow.signals.contextOf
 import crow.signals.currentOwner
 import crow.signals.onCleanup
+import crow.signals.runWithOwner
 import crow.signals.signal
 import crow.signals.untrack
 
@@ -126,7 +127,7 @@ public class BackDispatcher {
     /** Sends a back press to the innermost live handler. Returns false when none consumed it. */
     public fun dispatch(): Boolean {
         val handler = target() ?: return false
-        handler.handle()
+        handler.invokeWithOwner { handler.handle() }
         return true
     }
 
@@ -140,7 +141,7 @@ public class BackDispatcher {
         cancelGesture()
         val handler = target() ?: return false
         gestureHandler = handler
-        val preview = handler.preview?.invoke()
+        val preview = handler.preview?.let { factory -> handler.invokeWithOwner { factory() } }
         gesturePreview = preview
         if (event != null && preview != null) {
             preview.progress(clampEvent(event))
@@ -181,8 +182,13 @@ public class BackDispatcher {
         gestureHandler = null
         gesturePreview = null
         preview?.commit()
-        handler.handle()
+        handler.invokeWithOwner { handler.handle() }
         return true
+    }
+
+    private inline fun <T> Handler.invokeWithOwner(crossinline block: () -> T): T {
+        val o = owner
+        return if (o != null && !o.isDisposed) runWithOwner(o) { block() } else block()
     }
 
     private fun Handler.isLive(track: Boolean): Boolean {
