@@ -36,7 +36,7 @@ crowApp {
 ```
 
 - **Window and splash background:** apps get a generated `@style/Crow.Theme` painted with `android.background` from `crow.jsonc` (`"#RRGGBB"`/`"#AARRGGBB"`, default black), so the Android 12+ splash screen and the window before the first frame use the app's color instead of the wallpaper's Material You colors. Set it to your design system's background (e.g. Lens dark `"#09090B"`). An explicit `android.theme` replaces the generated theme.
-- **Static app shortcuts & Direct Share targets (`crow.jsonc`, needs `@CrowApp`):** declare `android.shortcuts` (`id`, `shortLabel`, `route`, optional `longLabel`, `disabledMessage`, `icon` as `@drawable/...`/`@mipmap/...`, `enabled`, `categories`) and `android.shareTargets` (`category`, `mimeTypes`). Both build paths generate `@xml/crow_shortcuts`, `values/crow_shortcuts_strings.xml` for literal labels, and `<meta-data android:name="android.app.shortcuts">` on the launcher activity. Relative routes (`"/chat/new"`) open via `crow-shortcut://...` and reuse `routeConfig { deepLink = true }` on `crow-router` pages.
+- **Static app shortcuts (`crow.jsonc`, needs `@CrowApp`):** declare `android.shortcuts` (`id`, `shortLabel`, `route`, optional `longLabel`, `disabledMessage`, `icon` as `@drawable/...`/`@mipmap/...`, `enabled`, `categories`). Both build paths generate `@xml/crow_shortcuts`, `values/crow_shortcuts_strings.xml` for literal labels, and `<meta-data android:name="android.app.shortcuts">` on the launcher activity. Relative routes (`"/chat/new"`) open via `crow-shortcut://...` and reuse `routeConfig { deepLink = true }` on `crow-router` pages.
 
 ## Release Builds & Signed App Bundles (AAB)
 

@@ -210,35 +210,6 @@
             }
           ]
         },
-        "shareTargets": {
-          "description": "Direct Share targets emitted to @xml/crow_shortcuts; needs @CrowApp",
-          "items": {
-            "additionalProperties": false,
-            "description": "Direct Share target entry",
-            "properties": {
-              "category": {
-                "description": "Shortcut category matched by this Direct Share target",
-                "minLength": 1,
-                "type": "string"
-              },
-              "mimeTypes": {
-                "description": "MIME types accepted by this Direct Share target (defaults to [\"text/plain\"])",
-                "items": {
-                  "pattern": "^[a-z0-9.+-]+/(\\*|[a-z0-9.+-]+)$",
-                  "type": "string"
-                },
-                "minItems": 1,
-                "type": "array"
-              }
-            },
-            "required": [
-              "category"
-            ],
-            "type": "object"
-          },
-          "type": "array",
-          "uniqueItems": true
-        },
         "shortcuts": {
           "description": "Static Android app shortcuts emitted to @xml/crow_shortcuts (up to 10; launchers show at most 4); needs @CrowApp",
           "items": {
@@ -760,42 +731,6 @@
                       "type": "string"
                     },
                     "type": "array"
-                  },
-                  "shareTargets": {
-                    "anyOf": [
-                      {
-                        "description": "Direct Share targets emitted to @xml/crow_shortcuts; needs @CrowApp",
-                        "items": {
-                          "additionalProperties": false,
-                          "description": "Direct Share target entry",
-                          "properties": {
-                            "category": {
-                              "description": "Shortcut category matched by this Direct Share target",
-                              "minLength": 1,
-                              "type": "string"
-                            },
-                            "mimeTypes": {
-                              "description": "MIME types accepted by this Direct Share target (defaults to [\"text/plain\"])",
-                              "items": {
-                                "pattern": "^[a-z0-9.+-]+/(\\*|[a-z0-9.+-]+)$",
-                                "type": "string"
-                              },
-                              "minItems": 1,
-                              "type": "array"
-                            }
-                          },
-                          "required": [
-                            "category"
-                          ],
-                          "type": "object"
-                        },
-                        "type": "array",
-                        "uniqueItems": true
-                      },
-                      {
-                        "type": "null"
-                      }
-                    ]
                   },
                   "shortcuts": {
                     "anyOf": [
