@@ -124,8 +124,10 @@ import org.jetbrains.kotlin.ir.util.isNullable
 import org.jetbrains.kotlin.ir.util.isSubclassOf
 import org.jetbrains.kotlin.ir.util.isSuspendFunction
 import org.jetbrains.kotlin.ir.util.kotlinFqName
+import org.jetbrains.kotlin.ir.util.parentClassOrNull
 import org.jetbrains.kotlin.ir.util.patchDeclarationParents
 import org.jetbrains.kotlin.ir.util.remapTypeParameters
+import org.jetbrains.kotlin.ir.util.resolveFakeOverride
 import org.jetbrains.kotlin.ir.visitors.IrElementTransformerVoid
 import org.jetbrains.kotlin.ir.visitors.IrVisitorVoid
 import org.jetbrains.kotlin.ir.visitors.acceptChildrenVoid
@@ -255,6 +257,13 @@ class UiScopeLowering(private val context: IrPluginContext, scopeClass: IrClassS
     private val floatSignalClass = prop("FloatSignal")
     private val doubleSignalClass = prop("DoubleSignal")
     private val booleanSignalClass = prop("BooleanSignal")
+
+    /** `crow.signals.propOf`: a bare `read.value` as a reference prop's getter (CC4). */
+    private val propOfFn: IrSimpleFunctionSymbol? by lazy {
+        finder
+            .findFunctions(CallableId(FqName("crow.signals"), Name.identifier("propOf")))
+            .singleOrNull()
+    }
 
     /** A thunk-table value kind: the table interface and its shared slot class (E2). */
     private class TableKind(
@@ -1172,6 +1181,7 @@ class UiScopeLowering(private val context: IrPluginContext, scopeClass: IrClassS
             getterClass: IrClassSymbol?,
         ): IrExpression? {
             if (getterClass == null) return null
+            if (getterClass == propClass) return directReadProp(arg)
             val (signalClass, primGetter) = primitiveSignalRule(getterClass) ?: return null
             val call = arg as? IrCall ?: return null
             if (call.arguments.size != 1) return null
@@ -1182,6 +1192,48 @@ class UiScopeLowering(private val context: IrPluginContext, scopeClass: IrClassS
             val cls = recv.type.classOrNull?.owner ?: return null
             if (cls.symbol != signalClass && !cls.isSubclassOf(signalClass.owner)) return null
             return if (isStableSignalRef(recv)) recv else null
+        }
+
+        /**
+         * If [arg] is a bare `read.value` or `read()` on a stable, non-null `crow.signals.Read`,
+         * returns `propOf(read)`: the signal or derived value is the reference prop's getter, with
+         * no thunk-table entry or slot. `invoke()` qualifies only where it is `Read.invoke` itself,
+         * whose contract is "same as value"; an override declared on the receiver's static type
+         * keeps the general path.
+         */
+        private fun directReadProp(arg: IrExpression): IrExpression? {
+            val read = readClass ?: return null
+            val prop = propClass ?: return null
+            val fn = propOfFn ?: return null
+            val call = arg as? IrCall ?: return null
+            if (call.arguments.size != 1) return null
+            val callee = call.symbol.owner
+            val readMember =
+                when (callee.name.asString()) {
+                    "<get-value>" -> true
+                    "invoke" -> callee.resolveFakeOverride()?.parentClassOrNull?.symbol == read
+                    else -> false
+                }
+            if (!readMember) return null
+            if (callee.dispatchReceiverParameter == null) return null
+            val recv = call.arguments[0] ?: return null
+            if (recv.type.isMarkedNullable()) return null
+            val cls = recv.type.classOrNull?.owner ?: return null
+            if (cls.symbol != read && !cls.isSubclassOf(read.owner)) return null
+            if (!isStableSignalRef(recv)) return null
+            return IrCallImpl(
+                    arg.startOffset,
+                    arg.endOffset,
+                    prop.typeWith(arg.type),
+                    fn,
+                    1,
+                    null,
+                    null,
+                )
+                .apply {
+                    typeArguments[0] = arg.type
+                    arguments[0] = recv
+                }
         }
 
         private fun planLocals(fn: IrSimpleFunction): LocalPlan? {

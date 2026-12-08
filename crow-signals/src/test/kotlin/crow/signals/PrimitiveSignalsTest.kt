@@ -192,4 +192,60 @@ class PrimitiveSignalsTest {
         assertEquals(1, (f as Source).version)
         assertEquals(0, (d as Source).version)
     }
+
+    @Test
+    fun primitiveSignalsKeepOneUnboxedGetter() {
+        // Read<T> must not extend Prop<T>: IntSignal would then inherit Prop<Int>.get() too, and
+        // Kotlin makes the boxed get() the real method, so every IntProp read would box.
+        assertFalse(Prop::class.java.isAssignableFrom(Read::class.java))
+        val signals =
+            listOf(
+                intSignal(1),
+                longSignal(1L),
+                floatSignal(1f),
+                doubleSignal(1.0),
+                booleanSignal(true),
+            )
+        val getters =
+            signals.map { signal ->
+                signal.javaClass.methods
+                    .filter { it.name == "get" && it.parameterCount == 0 }
+                    .map { it.returnType }
+            }
+        assertEquals(
+            listOf(
+                listOf(Int::class.javaPrimitiveType),
+                listOf(Long::class.javaPrimitiveType),
+                listOf(Float::class.javaPrimitiveType),
+                listOf(Double::class.javaPrimitiveType),
+                listOf(Boolean::class.javaPrimitiveType),
+            ),
+            getters,
+        )
+    }
+
+    @OptIn(GeneratedCodeApi::class)
+    @Test
+    fun propOfPassesSignalsAndDerivedAsIsAndWrapsOtherReads() = reactiveTest {
+        val title = signal("a")
+        val upper = derived { title.value.uppercase() }
+        val shout =
+            object : Read<String> {
+                override val value: String
+                    get() = title.value + "!"
+
+                override fun peek(): String = title.peek() + "!"
+            }
+        assertSame<Any>(title, propOf(title))
+        assertSame<Any>(upper, propOf(upper))
+        val wrapped = propOf(shout)
+        assertFalse((wrapped as Any) === shout)
+        val seen = ArrayList<String>()
+        renderEffect({ propOf(title).get() + propOf(upper).get() + wrapped.get() }) { v, _ ->
+            seen += v
+        }
+        title.value = "b"
+        flush()
+        assertEquals(listOf("aAa!", "bBb!"), seen)
+    }
 }

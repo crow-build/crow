@@ -1,0 +1,55 @@
+APK: benchmarks/e2-crow/build/outputs/apk/measure/e2-crow-measure.apk
+  APK size:               209031 B ( 204.1 KB)
+  classes.dex (raw):      458984 B ( 448.2 KB)
+  classes.dex (zip):      187988 B ( 183.6 KB)
+
+Packages (top 15 by class-level bytes):
+  e2.app                                           265.5 KB    569 methods   159 classes
+  crow.ui.node                                      46.7 KB    294 methods    38 classes
+  crow.ui                                           11.3 KB     86 methods    30 classes
+  crow.signals                                       8.9 KB    111 methods    31 classes
+  crow.runtime                                       5.8 KB     45 methods    17 classes
+  kotlin.collections                                 3.8 KB     74 methods    11 classes
+  kotlin.jvm.internal                                2.0 KB     16 methods     8 classes
+  kotlin.time                                        1.2 KB      9 methods     4 classes
+  crow.motion                                        1.0 KB      3 methods     1 classes
+  kotlin.ranges                                      1.0 KB     11 methods     2 classes
+  kotlin                                             0.9 KB     10 methods     4 classes
+  kotlin.jvm.functions                               0.9 KB      4 methods    23 classes
+  kotlin.text                                        0.6 KB      3 methods     8 classes
+  kotlin.internal                                    0.2 KB      1 methods     1 classes
+  kotlin.comparisons                                 0.2 KB      2 methods     1 classes
+  TOTAL                                            350.6 KB   1242 methods   342 classes   2597 fields
+
+App-code method breakdown (by semantic role):
+  Screen* bodies                                         92.46 KB    28 methods    1 cls
+  Component lone Prop.get() lambdas (get + <init>)       51.65 KB   265 methods  121 cls
+  Component*$default bodies                              35.88 KB   144 methods    1 cls
+  Thunk tables (boolean/long/float/int/ref)              26.65 KB    18 methods    5 cls
+  onClick = { state.value++ } lambdas                     9.91 KB    50 methods   25 cls
+  R8-merged framework methods in ScreensKt (!)            7.15 KB    43 methods    1 cls
+  Thunk class other (invoke)                              6.77 KB     1 methods    1 cls
+  MainActivity (excluded by app_code.py)                  2.43 KB     5 methods    2 cls
+  Component uiSwitch selectors                            2.20 KB     8 methods    4 cls
+  ScreenAt uiSwitch selector                              0.32 KB     2 methods    1 cls
+  Thunk tables (<init>)                                   0.23 KB     5 methods    5 cls
+  REPORTED APP CODE (matches app_code.py)               233.21 KB   564 methods
+  TRUE APP CODE (excl. R8-merged framework)             226.06 KB   521 methods
+
+Crow Screen* instruction breakdown:
+  Register moves (move/from16, move-object/from16, ...)         24.02 KB ( 26.2%)   6306 insns
+  Zero/null constants (const/4 or const/16 #0)                  15.29 KB ( 16.7%)   4978 insns
+  Non-zero int constants (slot ids, default masks, static)      13.65 KB ( 14.9%)   3854 insns
+  Other (invoke-direct)                                          9.15 KB ( 10.0%)   1562 insns
+  Lambda / table alloc (new-instance + invoke-direct)            7.96 KB (  8.7%)   1630 insns
+  Other (new-instance)                                           6.10 KB (  6.7%)   1562 insns
+  const-wide (static Long args)                                  5.02 KB (  5.5%)    514 insns
+  Component* calls (invoke-static / range)                       4.07 KB (  4.4%)    695 insns
+  const/high16 (static Float args)                               2.79 KB (  3.0%)    713 insns
+  const-string (static String args)                              2.73 KB (  3.0%)    698 insns
+  Other (invoke-virtual)                                         0.38 KB (  0.4%)     65 insns
+  Other (invoke-static)                                          0.32 KB (  0.3%)     54 insns
+  Other (iget-object)                                            0.12 KB (  0.1%)     32 insns
+  Other (return-void)                                            0.05 KB (  0.1%)     28 insns
+  Other (invoke-direct/range)                                    0.01 KB (  0.0%)      2 insns
+  TOTAL Screen* insn bytes                                      91.66 KB

@@ -1,0 +1,36 @@
+ratio=0.1 framework=crow
+  components+screens                       91.9 KB     171 methods
+  app synthetics (lambdas, outlines)       68.1 KB     350 methods
+  framework+stdlib                         82.7 KB     723 methods
+  app classes (e2.app)                      159
+  APP CODE TOTAL                          159.9 KB     521 methods
+ratio=0.1 framework=compose
+  components+screens                      252.0 KB     180 methods
+  app synthetics (lambdas, outlines)       41.0 KB     323 methods
+  framework+stdlib                        774.6 KB    6463 methods
+  app classes (e2.app)                      151
+  APP CODE TOTAL                          293.0 KB     503 methods
+ratio=0.35 framework=crow
+  components+screens                      128.3 KB     172 methods
+  app synthetics (lambdas, outlines)       97.7 KB     349 methods
+  framework+stdlib                         82.3 KB     721 methods
+  app classes (e2.app)                      157
+  APP CODE TOTAL                          226.1 KB     521 methods
+ratio=0.35 framework=compose
+  components+screens                      288.6 KB     180 methods
+  app synthetics (lambdas, outlines)       42.6 KB     311 methods
+  framework+stdlib                        774.2 KB    6460 methods
+  app classes (e2.app)                      140
+  APP CODE TOTAL                          331.1 KB     491 methods
+ratio=0.6 framework=crow
+  components+screens                      148.2 KB     172 methods
+  app synthetics (lambdas, outlines)      115.3 KB     352 methods
+  framework+stdlib                         81.9 KB     721 methods
+  app classes (e2.app)                      159
+  APP CODE TOTAL                          263.5 KB     524 methods
+ratio=0.6 framework=compose
+  components+screens                      307.9 KB     180 methods
+  app synthetics (lambdas, outlines)       40.5 KB     273 methods
+  framework+stdlib                        774.2 KB    6460 methods
+  app classes (e2.app)                      121
+  APP CODE TOTAL                          348.4 KB     453 methods

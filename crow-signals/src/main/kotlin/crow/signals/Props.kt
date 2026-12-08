@@ -48,6 +48,25 @@ public fun interface DoubleProp {
 public fun <T> readProp(getter: Prop<T>?, raw: Any?): T =
     if (getter != null) getter.get() else raw as T
 
+/**
+ * Turns a bare `read.value` / `read()` argument into the getter of a reference prop.
+ *
+ * The compiler passes a stable signal or derived value this way instead of a thunk-table entry and
+ * slot. The signals and derived values Crow creates are their own getter, so this allocates
+ * nothing for them; any other [Read] gets a small getter that reads [Read.value]. `Read` itself
+ * can't extend [Prop]: `IntSignal` would then implement both `Prop<Int>` and `IntProp`, and Kotlin
+ * makes the boxed `get()` the real one, boxing every unboxed prop read.
+ */
+@GeneratedCodeApi
+public fun <T> propOf(read: Read<T>): Prop<T> =
+    // Both node classes are Prop<T> for the same T as their Read<T>; the casts only restore T.
+    @Suppress("UNCHECKED_CAST")
+    when (read) {
+        is SignalNode<*> -> read as Prop<T>
+        is DerivedNode<*> -> read as Prop<T>
+        else -> Prop { read.value }
+    }
+
 /** Reads an `Int` prop without boxing: invokes [getter] if dynamic, otherwise returns [raw]. */
 @GeneratedCodeApi
 public fun readIntProp(getter: IntProp?, raw: Int): Int = if (getter != null) getter.get() else raw
