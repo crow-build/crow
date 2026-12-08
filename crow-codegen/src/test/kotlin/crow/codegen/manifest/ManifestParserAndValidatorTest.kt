@@ -546,6 +546,7 @@ class ManifestParserAndValidatorTest {
                 "system": {
                   "exactAlarms": true,
                   "notificationListener": true,
+                  "assistant": true,
                   "foreground": {
                     "types": ["dataSync", "specialUse", "mediaProcessing"],
                     "specialUseReason": "Runs user-configured local agent tasks"
@@ -563,6 +564,7 @@ class ManifestParserAndValidatorTest {
             [android.system]
             exactAlarms = true
             notificationListener = true
+            assistant = true
 
             [android.system.foreground]
             types = ["dataSync", "specialUse", "mediaProcessing"]
@@ -576,6 +578,7 @@ class ManifestParserAndValidatorTest {
         assertEquals(fromJsonc.manifestHash(), fromToml.manifestHash())
         assertTrue(fromJsonc.android.system.exactAlarms)
         assertTrue(fromJsonc.android.system.notificationListener)
+        assertTrue(fromJsonc.android.system.assistant)
         assertTrue(fromJsonc.android.system.isEnabled)
         assertEquals(
             listOf("dataSync", "specialUse", "mediaProcessing"),
@@ -596,7 +599,22 @@ class ManifestParserAndValidatorTest {
         val plainAndroid = plain.toCanonicalConfigNode().entries["android"] as ConfigNode.ObjectNode
         assertTrue("system" !in plainAndroid.entries)
         assertFalse(plain.android.system.notificationListener)
+        assertFalse(plain.android.system.assistant)
         assertFalse(plain.android.system.isEnabled)
+
+        // Enabling only assistant marks android.system as enabled and includes it in the canonical
+        // config node.
+        val assistantOnly =
+            ManifestLoader.parseString(
+                """{"name": "sys-demo", "package": "com.example.sysdemo", "android": {"system": {"assistant": true}}}""",
+                ManifestFormat.Jsonc,
+            )
+        assertTrue(assistantOnly.android.system.assistant)
+        assertTrue(assistantOnly.android.system.isEnabled)
+        val assistantAndroid =
+            assistantOnly.toCanonicalConfigNode().entries["android"] as ConfigNode.ObjectNode
+        val assistantSystem = assistantAndroid.entries["system"] as ConfigNode.ObjectNode
+        assertEquals(ConfigNode.BoolNode(true), assistantSystem.entries["assistant"])
 
         // Enabling only notificationListener marks android.system as enabled and includes it in
         // the canonical config node.

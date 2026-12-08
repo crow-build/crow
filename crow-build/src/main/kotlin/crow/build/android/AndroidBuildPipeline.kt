@@ -5,6 +5,7 @@ import crow.build.resolve.MavenResolver
 import crow.build.resolve.ResolutionQuery
 import crow.build.resolve.ResolvedGraphCache
 import crow.codegen.app.AppSource
+import crow.codegen.app.CrowAssistantResources
 import crow.codegen.app.CrowBackupResources
 import crow.codegen.app.CrowConfigGenerator
 import crow.codegen.app.CrowManifestOptions
@@ -343,6 +344,7 @@ public class AndroidBuildPipeline(private val k2Compiler: K2BuildCompiler = K2Bu
                     foregroundTypes = manifest.android.system.foreground?.types.orEmpty(),
                     specialUseReason = manifest.android.system.foreground?.specialUseReason,
                     notificationListener = manifest.android.system.notificationListener,
+                    assistant = manifest.android.system.assistant,
                 )
             checkSystemRequiresCrowApplication(
                 system = systemConfig,
@@ -671,6 +673,16 @@ public class AndroidBuildPipeline(private val k2Compiler: K2BuildCompiler = K2Bu
                 aapt2.compileResDir(backupResDir, File(buildRoot, "res-crow-backup.zip"))?.let {
                     compiledRes += it
                 }
+            }
+            if (manifest.android.system.assistant) {
+                val assistantResDir =
+                    File(buildRoot, "res-crow-assistant").apply { deleteRecursively() }
+                for ((path, content) in CrowAssistantResources.files(true)) {
+                    File(assistantResDir, path).apply { parentFile.mkdirs() }.writeText(content)
+                }
+                aapt2
+                    .compileResDir(assistantResDir, File(buildRoot, "res-crow-assistant.zip"))
+                    ?.let { compiledRes += it }
             }
             if (appResDir != null) {
                 aapt2.compileResDir(appResDir, File(buildRoot, "res-app.zip"))?.let {

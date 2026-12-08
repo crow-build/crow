@@ -80,12 +80,14 @@ public data class AndroidSystemConfig(
     public val exactAlarms: Boolean = false,
     public val foreground: AndroidSystemForegroundConfig? = null,
     public val notificationListener: Boolean = false,
+    public val assistant: Boolean = false,
 ) {
     /** `true` when any `android.system` capability is enabled and requires a `CrowApplication`. */
     public val isEnabled: Boolean
         get() =
             exactAlarms ||
                 notificationListener ||
+                assistant ||
                 (foreground != null && foreground.types.isNotEmpty())
 }
 
@@ -609,6 +611,7 @@ public data class CrowManifest(
         if (
             android.system.exactAlarms ||
                 android.system.notificationListener ||
+                android.system.assistant ||
                 android.system.foreground != null
         ) {
             val sysMap =
@@ -617,6 +620,9 @@ public data class CrowManifest(
                 )
             if (android.system.notificationListener) {
                 sysMap["notificationListener"] = ConfigNode.BoolNode(true)
+            }
+            if (android.system.assistant) {
+                sysMap["assistant"] = ConfigNode.BoolNode(true)
             }
             android.system.foreground?.let { fg ->
                 sysMap["foreground"] =
@@ -917,7 +923,8 @@ public object ManifestLoader {
         )
     private val ANDROID_MEDIA_KEYS = setOf("backgroundAudio", "pictureInPicture")
     private val ANDROID_SPLASH_KEYS = setOf("icon", "iconBackground")
-    private val ANDROID_SYSTEM_KEYS = setOf("exactAlarms", "foreground", "notificationListener")
+    private val ANDROID_SYSTEM_KEYS =
+        setOf("exactAlarms", "foreground", "notificationListener", "assistant")
     private val ANDROID_SYSTEM_FOREGROUND_KEYS = setOf("types", "specialUseReason")
     private val ANDROID_BACKUP_KEYS = setOf("exclude", "excludeFromCloud")
     private val ANDROID_SIGNING_KEYS =
@@ -1438,6 +1445,7 @@ public object ManifestLoader {
                             },
                         notificationListener =
                             systemObj?.let { optBool(it, "notificationListener") } ?: false,
+                        assistant = systemObj?.let { optBool(it, "assistant") } ?: false,
                     ),
                 proguardFiles = androidObj?.let { optStrList(it, "proguardFiles") } ?: emptyList(),
                 signing =

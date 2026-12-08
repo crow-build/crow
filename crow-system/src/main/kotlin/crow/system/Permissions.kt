@@ -68,6 +68,19 @@ public enum class SpecialAccess {
      * [Permissions.openSettings] opens `Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS`.
      */
     NotificationListener,
+
+    /**
+     * Digital assistant role (`RoleManager.isRoleHeld(RoleManager.ROLE_ASSISTANT)` on API 29+,
+     * `Settings.Secure` `"assistant"` / `"voice_interaction_service"` component match on API
+     * 26–28).
+     *
+     * Backed by the same reactive signal as [ProcessHost.assistant]'s
+     * [Assistant.isDefaultAssistant] so assistant and permission readers never drift. Requires
+     * opting into `android.system.assistant: true` in `crow.jsonc`. [Permissions.openSettings]
+     * opens `Settings.ACTION_VOICE_INPUT_SETTINGS` (falling back to
+     * `Settings.ACTION_MANAGE_DEFAULT_APPS_SETTINGS` if absent).
+     */
+    AssistantRole,
 }
 
 /**
@@ -160,6 +173,7 @@ public val ProcessHost.permissions: Permissions
                     notificationsSource = notificationsAllowedSource,
                     exactAlarmsSource = exactAlarmsAllowedSource,
                     notificationListenerSource = notificationListenerAllowedSource,
+                    assistantSource = assistantAllowedSource,
                 )
             } else {
                 FakePermissions(this)
@@ -177,6 +191,7 @@ internal class AndroidPermissions(
     private val notificationsSource: NotificationsAllowedSource,
     private val exactAlarmsSource: ExactAlarmsAllowedSource,
     private val notificationListenerSource: NotificationListenerAllowedSource,
+    private val assistantSource: AssistantAllowedSource,
     private val sdkInt: Int = Build.VERSION.SDK_INT,
 ) : Permissions, AutoCloseable {
     private val lock = Any()
@@ -268,6 +283,7 @@ internal class AndroidPermissions(
             SpecialAccess.ExactAlarms -> exactAlarmsSource.allowed
             SpecialAccess.IgnoreBatteryOptimizations -> batteryOptimizationsSignal
             SpecialAccess.NotificationListener -> notificationListenerSource.allowed
+            SpecialAccess.AssistantRole -> assistantSource.allowed
         }
 
     override fun openSettings(access: SpecialAccess): Boolean {
@@ -276,7 +292,14 @@ internal class AndroidPermissions(
         // No resolveActivity pre-check: on Android 11+ package visibility can hide the Settings
         // app from it even though the launch works. A missing screen throws and returns false.
         val intent = buildSettingsIntent(access, context.packageName, sdkInt) ?: return false
-        return launchSettingsIntent(intent, "settings for $access")
+        if (launchSettingsIntent(intent, "settings for $access")) return true
+        if (access == SpecialAccess.AssistantRole) {
+            return launchSettingsIntent(
+                Intent(Settings.ACTION_MANAGE_DEFAULT_APPS_SETTINGS),
+                "default apps settings for $access",
+            )
+        }
+        return false
     }
 
     override fun openAppSettings(): Boolean {
@@ -478,6 +501,8 @@ internal class AndroidPermissions(
                     Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
                 SpecialAccess.NotificationListener ->
                     Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)
+                SpecialAccess.AssistantRole ->
+                    Intent(Settings.ACTION_VOICE_INPUT_SETTINGS)
             }
     }
 }

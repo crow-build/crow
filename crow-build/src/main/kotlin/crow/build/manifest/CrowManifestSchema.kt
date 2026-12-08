@@ -221,8 +221,19 @@ public object CrowManifestSchema {
                         ),
                     required = false,
                 )
+                field(
+                    "assistant",
+                    AndroidSystemConfig::assistant,
+                    Schemas.boolean()
+                        .describe(
+                            "Declares CrowVoiceInteractionService, CrowVoiceInteractionSessionService, CrowRecognitionService, @xml/crow_voice_interaction, and ACTION_ASSIST so the app can be selected as the Android digital assistant"
+                        ),
+                    required = false,
+                )
             }
-            .describe("Android system capabilities (exact alarms, foreground work, and notification listener)")
+            .describe(
+                "Android system capabilities (exact alarms, foreground work, notification listener, and digital assistant)"
+            )
 
     private val backupRuleSchema: Schema<String> =
         Schemas.string()

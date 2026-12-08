@@ -219,6 +219,8 @@ class CrowManifestGradleConfigTest {
                         GradleBuildScriptSnapshot(crowSystemExactAlarmsSet = true),
                     "system.notificationListener" to
                         GradleBuildScriptSnapshot(crowSystemNotificationListenerSet = true),
+                    "system.assistant" to
+                        GradleBuildScriptSnapshot(crowSystemAssistantSet = true),
                     "system.foreground.types" to
                         GradleBuildScriptSnapshot(crowSystemForegroundTypesSet = true),
                     "system.foreground.specialUseReason" to
@@ -865,6 +867,7 @@ class CrowManifestGradleConfigTest {
                             "system": {
                               "exactAlarms": true,
                               "notificationListener": true,
+                              "assistant": true,
                               "foreground": {
                                 "types": ["dataSync", "specialUse"],
                                 "specialUseReason": "Syncs local agent inbox"
@@ -894,6 +897,7 @@ class CrowManifestGradleConfigTest {
                         as GenerateCrowAppManifest
                 assertTrue(manifestTask.systemExactAlarms.get())
                 assertTrue(manifestTask.systemNotificationListener.get())
+                assertTrue(manifestTask.systemAssistant.get())
                 assertEquals(
                     listOf("dataSync", "specialUse"),
                     manifestTask.systemForegroundTypes.get(),
@@ -928,6 +932,43 @@ class CrowManifestGradleConfigTest {
                     """android:name="android.service.notification.NotificationListenerService"""" in
                         xml,
                     xml,
+                )
+                assertTrue(
+                    """android:name="crow.system.CrowVoiceInteractionService"""" in xml,
+                    xml,
+                )
+                assertTrue(
+                    """android:name="crow.system.CrowVoiceInteractionSessionService"""" in xml,
+                    xml,
+                )
+                assertTrue(
+                    """android:name="crow.system.CrowRecognitionService"""" in xml,
+                    xml,
+                )
+                assertTrue(
+                    """android:resource="@xml/crow_voice_interaction"""" in xml,
+                    xml,
+                )
+                val assistantResTask =
+                    appProject.tasks.getByName("generateCrowAppDebugAssistantResources")
+                        as GenerateCrowAssistantResources
+                assertTrue(assistantResTask.assistantEnabled.get())
+                assistantResTask.generate()
+                val voiceXml =
+                    File(
+                            assistantResTask.outputDir.get().asFile,
+                            "xml/crow_voice_interaction.xml",
+                        )
+                        .readText()
+                assertTrue(
+                    """android:sessionService="crow.system.CrowVoiceInteractionSessionService"""" in
+                        voiceXml,
+                    voiceXml,
+                )
+                assertTrue(
+                    """android:recognitionService="crow.system.CrowRecognitionService"""" in
+                        voiceXml,
+                    voiceXml,
                 )
             } finally {
                 rootDir.deleteRecursively()
@@ -1075,6 +1116,50 @@ class CrowManifestGradleConfigTest {
                 assertTrue(
                     "android.system.notificationListener" in chain &&
                         "crowSystem.notificationListener" in chain,
+                    chain,
+                )
+            } finally {
+                rootDir.deleteRecursively()
+            }
+        }
+
+        // 5. Duplicate crowSystem.assistant alongside crow.jsonc fails with conflict.
+        run {
+            val rootDir = Files.createTempDirectory("crow-plugin-assistant-conflict-").toFile()
+            try {
+                val appDir = File(rootDir, "app").apply { mkdirs() }
+                File(appDir, "crow.jsonc")
+                    .writeText(
+                        """
+                        {
+                          "name": "sys-app",
+                          "package": "com.example.sys",
+                          "android": { "system": { "assistant": true } },
+                          "dependencies": { "crow-ui": "bom" }
+                        }
+                        """
+                            .trimIndent()
+                    )
+                val rootProject =
+                    ProjectBuilder.builder().withProjectDir(rootDir).withName("root").build()
+                ProjectBuilder.builder().withParent(rootProject).withName("crow-ui").build()
+                ProjectBuilder.builder().withParent(rootProject).withName("crow-compiler").build()
+                val appProject =
+                    ProjectBuilder.builder()
+                        .withParent(rootProject)
+                        .withProjectDir(appDir)
+                        .withName("app")
+                        .build()
+                appProject.plugins.apply(CrowAppPlugin::class.java)
+                appProject.extensions
+                    .getByType(CrowSystemManifestExtension::class.java)
+                    .assistant
+                    .set(true)
+                val err = assertFailsWith<Throwable> { (appProject as ProjectInternal).evaluate() }
+                val chain =
+                    generateSequence(err) { it.cause }.joinToString("\n") { it.message.orEmpty() }
+                assertTrue(
+                    "android.system.assistant" in chain && "crowSystem.assistant" in chain,
                     chain,
                 )
             } finally {

@@ -312,8 +312,12 @@
         },
         "system": {
           "additionalProperties": false,
-          "description": "Android system capabilities (exact alarms, foreground work, and notification listener)",
+          "description": "Android system capabilities (exact alarms, foreground work, notification listener, and digital assistant)",
           "properties": {
+            "assistant": {
+              "description": "Declares CrowVoiceInteractionService, CrowVoiceInteractionSessionService, CrowRecognitionService, @xml/crow_voice_interaction, and ACTION_ASSIST so the app can be selected as the Android digital assistant",
+              "type": "boolean"
+            },
             "exactAlarms": {
               "type": "boolean"
             },

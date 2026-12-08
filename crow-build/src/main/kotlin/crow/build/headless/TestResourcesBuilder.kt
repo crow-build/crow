@@ -10,6 +10,7 @@ import crow.build.android.resourcePriorityOrder
 import crow.build.resolve.CrowLock
 import crow.build.resolve.ResolvedGraph
 import crow.codegen.app.AppSource
+import crow.codegen.app.CrowAssistantResources
 import crow.codegen.app.CrowBackupResources
 import crow.codegen.app.CrowManifestOptions
 import crow.codegen.app.CrowMediaManifestConfig
@@ -233,6 +234,15 @@ public object TestResourcesBuilder {
                 compiledRes += it
             }
         }
+        if (manifest.android.system.assistant) {
+            val assistantResDir = File(resRoot, "res-crow-assistant").apply { deleteRecursively() }
+            for ((path, content) in CrowAssistantResources.files(true)) {
+                File(assistantResDir, path).apply { parentFile.mkdirs() }.writeText(content)
+            }
+            aapt2.compileResDir(assistantResDir, File(resRoot, "res-crow-assistant.zip"))?.let {
+                compiledRes += it
+            }
+        }
 
         if (appResDir != null) {
             aapt2.compileResDir(appResDir, File(resRoot, "res-app.zip"))?.let {
@@ -320,6 +330,7 @@ public object TestResourcesBuilder {
                 foregroundTypes = manifest.android.system.foreground?.types.orEmpty(),
                 specialUseReason = manifest.android.system.foreground?.specialUseReason,
                 notificationListener = manifest.android.system.notificationListener,
+                assistant = manifest.android.system.assistant,
             )
         val appSources =
             mainSources.mapNotNull { f ->

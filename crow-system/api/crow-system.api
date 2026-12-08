@@ -53,6 +53,40 @@ public final class crow/system/AlarmsKt {
 	public static final fun getAlarmsProcessKey ()Lcrow/runtime/ProcessKey;
 }
 
+public final class crow/system/AssistInvocation {
+	public fun <init> (Ljava/lang/String;Lcrow/system/ScreenSnapshot;)V
+	public synthetic fun <init> (Ljava/lang/String;Lcrow/system/ScreenSnapshot;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun component2 ()Lcrow/system/ScreenSnapshot;
+	public final fun copy (Ljava/lang/String;Lcrow/system/ScreenSnapshot;)Lcrow/system/AssistInvocation;
+	public static synthetic fun copy$default (Lcrow/system/AssistInvocation;Ljava/lang/String;Lcrow/system/ScreenSnapshot;ILjava/lang/Object;)Lcrow/system/AssistInvocation;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getSnapshot ()Lcrow/system/ScreenSnapshot;
+	public final fun getToken ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class crow/system/AssistStructureExtractor {
+	public static final field INSTANCE Lcrow/system/AssistStructureExtractor;
+	public final fun extract (Landroid/app/assist/AssistStructure;Landroid/app/assist/AssistContent;Landroid/content/Context;J)Lcrow/system/ScreenSnapshot;
+	public static synthetic fun extract$default (Lcrow/system/AssistStructureExtractor;Landroid/app/assist/AssistStructure;Landroid/app/assist/AssistContent;Landroid/content/Context;JILjava/lang/Object;)Lcrow/system/ScreenSnapshot;
+}
+
+public abstract interface class crow/system/Assistant {
+	public abstract fun getDeepLinkScheme ()Ljava/lang/String;
+	public abstract fun getScreenTextEnabled ()Z
+	public abstract fun isDefaultAssistant ()Lcrow/signals/Read;
+	public abstract fun onAssist (Lkotlin/jvm/functions/Function1;)Lkotlin/jvm/functions/Function0;
+	public abstract fun setDeepLinkScheme (Ljava/lang/String;)V
+	public abstract fun setScreenTextEnabled (Z)V
+}
+
+public final class crow/system/AssistantKt {
+	public static final fun getAssistant (Lcrow/runtime/ProcessHost;)Lcrow/system/Assistant;
+	public static final fun getAssistantProcessKey ()Lcrow/runtime/ProcessKey;
+}
+
 public final class crow/system/BiometricAvailability : java/lang/Enum {
 	public static final field DeviceCredentialOnly Lcrow/system/BiometricAvailability;
 	public static final field NoDeviceLock Lcrow/system/BiometricAvailability;
@@ -188,6 +222,30 @@ public final class crow/system/CrowNotificationReceiver : android/content/Broadc
 	public fun onReceive (Landroid/content/Context;Landroid/content/Intent;)V
 }
 
+public final class crow/system/CrowRecognitionService : android/speech/RecognitionService {
+	public fun <init> ()V
+}
+
+public final class crow/system/CrowVoiceInteractionService : android/service/voice/VoiceInteractionService {
+	public fun <init> ()V
+	public fun onReady ()V
+	public fun onShutdown ()V
+}
+
+public final class crow/system/CrowVoiceInteractionSession : android/service/voice/VoiceInteractionSession {
+	public fun <init> (Landroid/content/Context;)V
+	public fun onHandleAssist (Landroid/os/Bundle;Landroid/app/assist/AssistStructure;Landroid/app/assist/AssistContent;)V
+	public fun onHandleAssist (Landroid/service/voice/VoiceInteractionSession$AssistState;)V
+	public fun onHandleScreenshot (Landroid/graphics/Bitmap;)V
+	public fun onHide ()V
+	public fun onShow (Landroid/os/Bundle;I)V
+}
+
+public final class crow/system/CrowVoiceInteractionSessionService : android/service/voice/VoiceInteractionSessionService {
+	public fun <init> ()V
+	public fun onNewSession (Landroid/os/Bundle;)Landroid/service/voice/VoiceInteractionSession;
+}
+
 public final class crow/system/FakeAlarms : crow/system/Alarms, java/lang/AutoCloseable {
 	public fun <init> (Lcrow/runtime/ProcessHost;Z)V
 	public synthetic fun <init> (Lcrow/runtime/ProcessHost;ZILkotlin/jvm/internal/DefaultConstructorMarker;)V
@@ -203,6 +261,24 @@ public final class crow/system/FakeAlarms : crow/system/Alarms, java/lang/AutoCl
 	public static synthetic fun restart-dWUq8MI$default (Lcrow/system/FakeAlarms;Lcrow/runtime/ProcessHost;JZLkotlin/jvm/functions/Function1;ILjava/lang/Object;)Lcrow/system/FakeAlarms;
 	public fun set (Lcrow/system/Alarm;)V
 	public final fun setExactAllowed (Z)V
+}
+
+public final class crow/system/FakeAssistant : crow/system/Assistant, java/lang/AutoCloseable {
+	public fun <init> ()V
+	public fun <init> (Lcrow/runtime/ProcessHost;)V
+	public synthetic fun <init> (Lcrow/runtime/ProcessHost;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun clearOpenedDeepLinks ()V
+	public fun close ()V
+	public fun getDeepLinkScheme ()Ljava/lang/String;
+	public final fun getOpenedDeepLinks ()Ljava/util/List;
+	public fun getScreenTextEnabled ()Z
+	public final fun invoke (Lcrow/system/ScreenSnapshot;Ljava/lang/String;)Lcrow/system/AssistInvocation;
+	public static synthetic fun invoke$default (Lcrow/system/FakeAssistant;Lcrow/system/ScreenSnapshot;Ljava/lang/String;ILjava/lang/Object;)Lcrow/system/AssistInvocation;
+	public fun isDefaultAssistant ()Lcrow/signals/Read;
+	public fun onAssist (Lkotlin/jvm/functions/Function1;)Lkotlin/jvm/functions/Function0;
+	public fun setDeepLinkScheme (Ljava/lang/String;)V
+	public final fun setDefaultAssistant (Z)V
+	public fun setScreenTextEnabled (Z)V
 }
 
 public final class crow/system/FakeBiometrics : crow/system/Biometrics {
@@ -838,7 +914,35 @@ public final class crow/system/ScheduledAlarm {
 	public fun toString ()Ljava/lang/String;
 }
 
+public final class crow/system/ScreenSnapshot {
+	public static final field Companion Lcrow/system/ScreenSnapshot$Companion;
+	public static final field MAX_APP_LABEL_LENGTH I
+	public static final field MAX_NODES I
+	public static final field MAX_TEXT_BYTES I
+	public fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;J)V
+	public synthetic fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;JILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun component2 ()Ljava/lang/String;
+	public final fun component3 ()Ljava/lang/String;
+	public final fun component4 ()Ljava/lang/String;
+	public final fun component5 ()J
+	public final fun copy (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;J)Lcrow/system/ScreenSnapshot;
+	public static synthetic fun copy$default (Lcrow/system/ScreenSnapshot;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;JILjava/lang/Object;)Lcrow/system/ScreenSnapshot;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getAppLabel ()Ljava/lang/String;
+	public final fun getCapturedAtMillis ()J
+	public final fun getPackageName ()Ljava/lang/String;
+	public final fun getText ()Ljava/lang/String;
+	public final fun getWebUri ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class crow/system/ScreenSnapshot$Companion {
+}
+
 public final class crow/system/SpecialAccess : java/lang/Enum {
+	public static final field AssistantRole Lcrow/system/SpecialAccess;
 	public static final field ExactAlarms Lcrow/system/SpecialAccess;
 	public static final field IgnoreBatteryOptimizations Lcrow/system/SpecialAccess;
 	public static final field NotificationListener Lcrow/system/SpecialAccess;

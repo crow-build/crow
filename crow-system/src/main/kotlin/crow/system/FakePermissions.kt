@@ -40,6 +40,7 @@ public class FakePermissions(private val process: ProcessHost? = null) :
     private val exactAlarmsSource: ExactAlarmsAllowedSource? = process?.exactAlarmsAllowedSource
     private val notificationListenerSource: NotificationListenerAllowedSource? =
         process?.notificationListenerAllowedSource
+    private val assistantSource: AssistantAllowedSource? = process?.assistantAllowedSource
 
     private val lock = Any()
     private val statuses = LinkedHashMap<String, PermissionStatus>()
@@ -66,6 +67,12 @@ public class FakePermissions(private val process: ProcessHost? = null) :
             lane = Lane.Immediate,
         )
     private val fallbackNotificationListenerSignal =
+        externalSignal(
+            initial = false,
+            equality = Equality.Structural,
+            lane = Lane.Immediate,
+        )
+    private val fallbackAssistantSignal =
         externalSignal(
             initial = false,
             equality = Equality.Structural,
@@ -180,6 +187,14 @@ public class FakePermissions(private val process: ProcessHost? = null) :
                     fallbackNotificationListenerSignal.value = allowed
                 }
             }
+            SpecialAccess.AssistantRole -> {
+                val src = assistantSource
+                if (src != null) {
+                    src.set(allowed)
+                } else {
+                    fallbackAssistantSignal.value = allowed
+                }
+            }
         }
     }
 
@@ -213,6 +228,8 @@ public class FakePermissions(private val process: ProcessHost? = null) :
             SpecialAccess.IgnoreBatteryOptimizations -> batteryOptimizationsSignal
             SpecialAccess.NotificationListener ->
                 notificationListenerSource?.allowed ?: fallbackNotificationListenerSignal
+            SpecialAccess.AssistantRole ->
+                assistantSource?.allowed ?: fallbackAssistantSignal
         }
 
     override fun openSettings(access: SpecialAccess): Boolean {

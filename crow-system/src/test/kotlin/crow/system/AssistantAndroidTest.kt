@@ -1,0 +1,637 @@
+package crow.system
+
+import android.app.assist.AssistContent
+import android.app.assist.AssistStructure
+import android.app.role.RoleManager
+import android.content.ActivityNotFoundException
+import android.content.ComponentName
+import android.content.Context
+import android.content.Intent
+import android.content.pm.ApplicationInfo
+import android.content.pm.PackageInfo
+import android.graphics.Bitmap
+import android.net.Uri
+import android.os.Bundle
+import android.provider.Settings
+import android.service.voice.VoiceInteractionSession
+import android.speech.RecognitionService
+import android.speech.SpeechRecognizer
+import android.text.InputType
+import android.view.View
+import crow.signals.SignalInspection
+import crow.signals.effect
+import crow.signals.flush
+import crow.signals.runWithOwner
+import crow.signals.subscriberCount
+import crow.ui.node.CrowApplication
+import java.io.File
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertIs
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
+import kotlin.test.assertSame
+import kotlin.test.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.Robolectric
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.Config
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35], application = CrowApplication::class)
+class AssistantAndroidTest {
+
+    @Test
+    fun sdk35RoleDetectionUsesRoleManagerAndRefreshesOnForeground() {
+        val app = RuntimeEnvironment.getApplication() as CrowApplication
+        val process = app.processHost
+        val roleManager = app.getSystemService(RoleManager::class.java)
+        assertNotNull(roleManager)
+
+        val ctrl = Robolectric.buildActivity(TestCrowActivity::class.java).setup()
+        try {
+            val special = process.permissions.special(SpecialAccess.AssistantRole)
+            val isDefault = process.assistant.isDefaultAssistant
+            assertSame(special, isDefault)
+            assertFalse(special.peek())
+
+            val log = ArrayList<Boolean>()
+            runWithOwner(process.owner) {
+                effect({ special.value }) { v, _ -> log += v }
+            }
+            flush()
+            assertEquals(listOf(false), log)
+
+            // Grant ROLE_ASSISTANT while backgrounded -> updates on foreground return.
+            ctrl.pause().stop()
+            assertFalse(process.isForeground.peek())
+            shadowOf(roleManager).addHeldRole(RoleManager.ROLE_ASSISTANT)
+            ctrl.restart().resume()
+            assertTrue(process.isForeground.peek())
+            assertTrue(special.peek())
+            assertTrue(isDefault.peek())
+            assertEquals(listOf(false, true), log)
+
+            // Revoke ROLE_ASSISTANT while backgrounded -> updates on foreground return.
+            ctrl.pause().stop()
+            shadowOf(roleManager).removeHeldRole(RoleManager.ROLE_ASSISTANT)
+            ctrl.restart().resume()
+            assertFalse(special.peek())
+            assertFalse(isDefault.peek())
+            assertEquals(listOf(false, true, false), log)
+
+            // openSettings opens Settings.ACTION_VOICE_INPUT_SETTINGS.
+            assertTrue(process.permissions.openSettings(SpecialAccess.AssistantRole))
+            val started = shadowOf(ctrl.get()).nextStartedActivity
+            assertNotNull(started)
+            assertEquals(Settings.ACTION_VOICE_INPUT_SETTINGS, started.action)
+        } finally {
+            ctrl.pause().stop().destroy()
+        }
+    }
+
+    @Test
+    @Config(sdk = [29])
+    fun sdk29UsesRoleManager() {
+        val app = RuntimeEnvironment.getApplication() as CrowApplication
+        val roleManager = app.getSystemService(RoleManager::class.java)
+        assertNotNull(roleManager)
+        assertFalse(AssistantAllowedSource.queryAndroidAllowed(app, sdkInt = 29))
+
+        shadowOf(roleManager).addHeldRole(RoleManager.ROLE_ASSISTANT)
+        assertTrue(AssistantAllowedSource.queryAndroidAllowed(app, sdkInt = 29))
+    }
+
+    @Test
+    @Config(sdk = [28])
+    fun sdk28RoleDetectionReadsSecureSettingsAssistantAndVoiceInteractionService() {
+        val app = RuntimeEnvironment.getApplication() as CrowApplication
+        val process = app.processHost
+        val expected = AssistantAllowedSource.serviceComponent(app.packageName)
+
+        val ctrl = Robolectric.buildActivity(TestCrowActivity::class.java).setup()
+        try {
+            val special = process.permissions.special(SpecialAccess.AssistantRole)
+            val isDefault = process.assistant.isDefaultAssistant
+            assertSame(special, isDefault)
+            assertFalse(special.peek())
+
+            // Another app's assistant component must NOT match.
+            ctrl.pause().stop()
+            Settings.Secure.putString(
+                app.contentResolver,
+                AssistantAllowedSource.SECURE_ASSISTANT,
+                "com.other.app/com.other.app.OtherAssistant",
+            )
+            ctrl.restart().resume()
+            assertFalse(special.peek())
+
+            // Another service class in our own package must NOT match either.
+            ctrl.pause().stop()
+            Settings.Secure.putString(
+                app.contentResolver,
+                AssistantAllowedSource.SECURE_ASSISTANT,
+                "${app.packageName}/${app.packageName}.OtherService",
+            )
+            ctrl.restart().resume()
+            assertFalse(special.peek())
+
+            // Exact CrowVoiceInteractionService in Settings.Secure "assistant" matches.
+            ctrl.pause().stop()
+            Settings.Secure.putString(
+                app.contentResolver,
+                AssistantAllowedSource.SECURE_ASSISTANT,
+                expected.flattenToString(),
+            )
+            ctrl.restart().resume()
+            assertTrue(special.peek())
+            assertTrue(isDefault.peek())
+
+            // Clearing "assistant" and setting "voice_interaction_service" also matches.
+            ctrl.pause().stop()
+            Settings.Secure.putString(
+                app.contentResolver,
+                AssistantAllowedSource.SECURE_ASSISTANT,
+                "",
+            )
+            Settings.Secure.putString(
+                app.contentResolver,
+                AssistantAllowedSource.SECURE_VOICE_INTERACTION_SERVICE,
+                expected.flattenToShortString(),
+            )
+            ctrl.restart().resume()
+            assertTrue(special.peek())
+
+            // Clearing both transitions back to false.
+            ctrl.pause().stop()
+            Settings.Secure.putString(
+                app.contentResolver,
+                AssistantAllowedSource.SECURE_VOICE_INTERACTION_SERVICE,
+                "",
+            )
+            ctrl.restart().resume()
+            assertFalse(special.peek())
+        } finally {
+            ctrl.pause().stop().destroy()
+        }
+    }
+
+    @Test
+    fun openSettingsFallsBackToDefaultAppsAndReturnsFalseWhenBackgrounded() {
+        val app = RuntimeEnvironment.getApplication() as CrowApplication
+        val process = app.processHost
+
+        // Backgrounded -> returns false without launching.
+        assertFalse(process.isForeground.peek())
+        assertFalse(process.permissions.openSettings(SpecialAccess.AssistantRole))
+
+        // Foreground fallback when ACTION_VOICE_INPUT_SETTINGS throws ActivityNotFoundException.
+        val ctrl = Robolectric.buildActivity(TestCrowActivity::class.java).setup()
+        try {
+            val attemptedActions = ArrayList<String>()
+            ctrl.get().startActivityHook = java.util.function.Consumer { intent ->
+                val action = intent.action ?: ""
+                attemptedActions += action
+                if (action == Settings.ACTION_VOICE_INPUT_SETTINGS) {
+                    throw ActivityNotFoundException("Simulated missing VOICE_INPUT_SETTINGS")
+                }
+            }
+            assertTrue(process.permissions.openSettings(SpecialAccess.AssistantRole))
+            assertEquals(
+                listOf(
+                    Settings.ACTION_VOICE_INPUT_SETTINGS,
+                    Settings.ACTION_MANAGE_DEFAULT_APPS_SETTINGS,
+                ),
+                attemptedActions,
+            )
+        } finally {
+            ctrl.pause().stop().destroy()
+        }
+    }
+
+    @Test
+    fun voiceInteractionServiceReadyAndShutdownUpdateDefaultAssistantSignal() {
+        val app = RuntimeEnvironment.getApplication() as CrowApplication
+        val process = app.processHost
+        val isDefault = process.assistant.isDefaultAssistant
+        assertFalse(isDefault.peek())
+
+        val svc = Robolectric.buildService(CrowVoiceInteractionService::class.java).create().get()
+        svc.onReady()
+        assertTrue(isDefault.peek())
+
+        // Android is told never to collect a screenshot, and no assist data while screen text is
+        // off; turning screen text on lifts only the assist-data limit.
+        val noAssistNoScreenshot =
+            VoiceInteractionSession.SHOW_WITH_ASSIST or VoiceInteractionSession.SHOW_WITH_SCREENSHOT
+        assertEquals(noAssistNoScreenshot, svc.appliedDisabledShowContext)
+        process.assistant.screenTextEnabled = true
+        assertEquals(VoiceInteractionSession.SHOW_WITH_SCREENSHOT, svc.appliedDisabledShowContext)
+        process.assistant.screenTextEnabled = false
+        assertEquals(noAssistNoScreenshot, svc.appliedDisabledShowContext)
+
+        svc.onShutdown()
+        assertFalse(isDefault.peek())
+        // A shut-down service is no longer told anything.
+        process.assistant.screenTextEnabled = true
+        assertEquals(noAssistNoScreenshot, svc.appliedDisabledShowContext)
+        process.assistant.screenTextEnabled = false
+    }
+
+    @Test
+    @Suppress("DEPRECATION")
+    fun sessionOpensTheAppWithoutScreenTextWhenAssistDataNeverArrives() {
+        val app = RuntimeEnvironment.getApplication() as CrowApplication
+        val assistant = app.processHost.assistant
+        assistant.screenTextEnabled = true
+        assistant.deepLinkScheme = "raven"
+        val invocations = ArrayList<AssistInvocation>()
+        assistant.onAssist { invocations += it }
+        val launched = ArrayList<Intent>()
+        val session =
+            CrowVoiceInteractionSession(app).apply {
+                tokenGenerator = { "tok-timeout" }
+                activityLauncher = { launched += it }
+                onSessionFinished = {}
+            }
+
+        session.onShow(Bundle(), VoiceInteractionSession.SHOW_WITH_ASSIST)
+        shadowOf(android.os.Looper.getMainLooper())
+            .idleFor(java.time.Duration.ofMillis(CrowVoiceInteractionSession.ASSIST_TIMEOUT_MILLIS - 1))
+        assertTrue(invocations.isEmpty())
+        shadowOf(android.os.Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(1))
+        assertNull(invocations.single().snapshot)
+        assertEquals(Uri.parse("raven://assistant?token=tok-timeout"), launched.single().data)
+
+        // Late assist data is ignored: one invocation, one launch.
+        session.onHandleAssist(Bundle(), null, AssistContent())
+        assertEquals(1, invocations.size)
+        assertEquals(1, launched.size)
+        assistant.screenTextEnabled = false
+    }
+
+    @Test
+    fun sessionServiceCreatesCrowVoiceInteractionSessionAndRecognitionStubReportsErrorClient() {
+        val sessionSvc =
+            Robolectric.buildService(CrowVoiceInteractionSessionService::class.java).create().get()
+        val session = sessionSvc.onNewSession(null)
+        assertIs<CrowVoiceInteractionSession>(session)
+
+        // Verify RecognitionService stub reports ERROR_CLIENT.
+        val recogSvc = Robolectric.buildService(CrowRecognitionService::class.java).create().get()
+        val reportedErrors = ArrayList<Int>()
+        val callback = newCallbackProxy(recogSvc, reportedErrors)
+        recogSvc.dispatchStartListeningForTest(Intent(), callback)
+        recogSvc.dispatchStopListeningForTest(callback)
+        assertEquals(
+            listOf(SpeechRecognizer.ERROR_CLIENT, SpeechRecognizer.ERROR_CLIENT),
+            reportedErrors,
+        )
+    }
+
+    @Test
+    @Suppress("DEPRECATION")
+    fun sessionWithScreenTextOffNeverReadsAssistStructureAndOpensDeepLink() {
+        val app = RuntimeEnvironment.getApplication() as CrowApplication
+        val process = app.processHost
+        val assistant = process.assistant
+        assertFalse(assistant.screenTextEnabled)
+        assistant.deepLinkScheme = "raven"
+
+        val invocations = ArrayList<AssistInvocation>()
+        assistant.onAssist { invocations += it }
+
+        val launchedIntents = ArrayList<Intent>()
+        var finishedCount = 0
+        val session =
+            CrowVoiceInteractionSession(app).apply {
+                tokenGenerator = { "tok-off-1" }
+                activityLauncher = { launchedIntents += it }
+                onSessionFinished = { finishedCount++ }
+            }
+
+        // Spy structure proves AssistStructure is NEVER accessed when screenTextEnabled=false.
+        var structureReadCount = 0
+        val spyStructure =
+            object : AssistStructure() {
+                override fun getWindowNodeCount(): Int {
+                    structureReadCount++
+                    return 0
+                }
+            }
+
+        // Case 1: onShow with SHOW_WITH_ASSIST while screenTextEnabled=false delivers null
+        // immediately, opens deep link, and a subsequent onHandleAssist never touches structure.
+        session.onShow(Bundle(), VoiceInteractionSession.SHOW_WITH_ASSIST)
+        session.onHandleAssist(Bundle(), spyStructure, AssistContent())
+
+        assertEquals(0, structureReadCount)
+        assertEquals(1, invocations.size)
+        assertEquals("tok-off-1", invocations.single().token)
+        assertNull(invocations.single().snapshot)
+        assertEquals(1, launchedIntents.size)
+        assertEquals(Intent.ACTION_VIEW, launchedIntents.single().action)
+        assertEquals(Uri.parse("raven://assistant?token=tok-off-1"), launchedIntents.single().data)
+        assertEquals(app.packageName, launchedIntents.single().`package`)
+        assertEquals(1, finishedCount)
+
+        // Case 2: direct onHandleAssist without prior onShow while screenTextEnabled=false STILL
+        // never touches structure.
+        val directSession =
+            CrowVoiceInteractionSession(app).apply {
+                tokenGenerator = { "tok-off-2" }
+                activityLauncher = { launchedIntents += it }
+                onSessionFinished = { finishedCount++ }
+            }
+        directSession.onHandleAssist(Bundle(), spyStructure, AssistContent())
+        assertEquals(0, structureReadCount)
+        assertEquals(2, invocations.size)
+        assertEquals("tok-off-2", invocations[1].token)
+        assertNull(invocations[1].snapshot)
+
+        // Screenshot callback is unconditionally ignored.
+        val bmp = Bitmap.createBitmap(4, 4, Bitmap.Config.ARGB_8888)
+        session.onHandleScreenshot(bmp)
+        assertEquals(2, invocations.size)
+    }
+
+    @Test
+    @Suppress("DEPRECATION")
+    fun sessionWithScreenTextOnHandlesNullFlagSecureStructureCleanly() {
+        val app = RuntimeEnvironment.getApplication() as CrowApplication
+        val process = app.processHost
+        val assistant = process.assistant
+        assistant.screenTextEnabled = true
+        assistant.deepLinkScheme = "raven"
+
+        val invocations = ArrayList<AssistInvocation>()
+        assistant.onAssist { invocations += it }
+
+        val launched = ArrayList<Intent>()
+        val session =
+            CrowVoiceInteractionSession(app).apply {
+                tokenGenerator = { "tok-secure" }
+                activityLauncher = { launched += it }
+                onSessionFinished = {}
+            }
+
+        session.onShow(Bundle(), VoiceInteractionSession.SHOW_WITH_ASSIST)
+        // Waiting for onHandleAssist — not delivered yet.
+        assertTrue(invocations.isEmpty())
+
+        // Android delivers null AssistStructure for FLAG_SECURE windows.
+        val content = AssistContent().apply { webUri = Uri.parse("https://bank.example/vault?secret=1") }
+        session.onHandleAssist(Bundle(), null, content)
+
+        assertEquals(1, invocations.size)
+        assertEquals("tok-secure", invocations.single().token)
+        assertNull(invocations.single().snapshot)
+        assertEquals(Uri.parse("raven://assistant?token=tok-secure"), launched.single().data)
+    }
+
+    @Test
+    fun extractorDropsPasswordsAutofillHintsInvisibleNodesAndEnforcesNodeAndByteLimits() {
+        // 1. Password inputTypes, isPassword extra, HTML password/autocomplete, hints, autofillHints,
+        // and INVISIBLE/GONE subtrees are all stripped while visible prose is kept.
+        val root =
+            FakeNode(
+                text = "Order Summary",
+                children =
+                    listOf(
+                        // All 4 password inputTypes:
+                        FakeNode(
+                            text = "secret-text-pw",
+                            inputType =
+                                InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD,
+                        ),
+                        FakeNode(
+                            text = "secret-visible-pw",
+                            inputType =
+                                InputType.TYPE_CLASS_TEXT or
+                                    InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD,
+                        ),
+                        FakeNode(
+                            text = "secret-web-pw",
+                            inputType =
+                                InputType.TYPE_CLASS_TEXT or
+                                    InputType.TYPE_TEXT_VARIATION_WEB_PASSWORD,
+                        ),
+                        FakeNode(
+                            text = "1234",
+                            inputType =
+                                InputType.TYPE_CLASS_NUMBER or
+                                    InputType.TYPE_NUMBER_VARIATION_PASSWORD,
+                        ),
+                        // isPassword extra:
+                        FakeNode(text = "secret-extra-pw", isPasswordExtra = true),
+                        // Autofill hints: password, credit card, OTP:
+                        FakeNode(text = "secret-af-pw", autofillHints = arrayOf("password")),
+                        FakeNode(
+                            text = "4111-1111-1111-1111",
+                            autofillHints = arrayOf("creditCardNumber"),
+                        ),
+                        FakeNode(
+                            text = "999",
+                            autofillHints = arrayOf("creditCardSecurityCode"),
+                        ),
+                        FakeNode(text = "654321", autofillHints = arrayOf("smsOTPCode")),
+                        FakeNode(text = "777888", autofillHints = arrayOf("oneTimeCode")),
+                        // WebView HTML <input type="password"> & autocomplete:
+                        FakeNode(
+                            text = "secret-html-pw",
+                            htmlTag = "input",
+                            htmlAttributes = listOf("type" to "password"),
+                        ),
+                        FakeNode(
+                            text = "secret-html-otp",
+                            htmlTag = "input",
+                            htmlAttributes = listOf("autocomplete" to "one-time-code"),
+                        ),
+                        // Hint-based password field:
+                        FakeNode(text = "secret-hint-pw", hint = "Enter your password"),
+                        // Short tokens count only as whole words: a PIN or CSC field is dropped,
+                        // a shipping address or a spinner (both contain "pin") is kept.
+                        FakeNode(text = "secret-pin", hint = "Enter PIN"),
+                        FakeNode(text = "secret-csc", autofillHints = arrayOf("cc-csc")),
+                        FakeNode(text = "12 Main St", autofillHints = arrayOf("shippingAddress")),
+                        FakeNode(text = "Fast", hint = "Spinner speed"),
+                        // Invisible & GONE subtrees:
+                        FakeNode(
+                            visibility = View.GONE,
+                            text = "hidden-parent",
+                            children = listOf(FakeNode(text = "hidden-child-injection")),
+                        ),
+                        FakeNode(visibility = View.INVISIBLE, text = "invisible-node"),
+                        // Normal visible text & contentDescription fallback:
+                        FakeNode(text = "2 cups flour"),
+                        FakeNode(contentDescription = "Add to shopping list"),
+                    ),
+            )
+
+        val longLabel = "A".repeat(80)
+        val snap =
+            AssistStructureExtractor.extractFromTree(
+                packageName = "com.android.chrome",
+                appLabelResolver = { longLabel },
+                webUri =
+                    AssistStructureExtractor.sanitizeWebUri(
+                        Uri.parse("https://user:pass@example.com:8443/bread?token=xyz#top")
+                    ),
+                roots = listOf(root),
+                capturedAtMillis = 12345L,
+            )
+
+        assertNotNull(snap)
+        assertEquals("com.android.chrome", snap.packageName)
+        assertEquals("A".repeat(50), snap.appLabel)
+        assertEquals("https://example.com:8443/bread", snap.webUri)
+        assertEquals("Order Summary\n12 Main St\nFast\n2 cups flour\nAdd to shopping list", snap.text)
+        assertEquals(12345L, snap.capturedAtMillis)
+
+        // 2. 200-node cap stops BFS traversal cleanly.
+        val manyChildren = (1..250).map { i -> FakeNode(text = "item-$i") }
+        val cappedNodesSnap =
+            AssistStructureExtractor.extractFromTree(
+                packageName = "com.example.list",
+                appLabelResolver = { "List" },
+                webUri = null,
+                roots = listOf(FakeNode(text = "root", children = manyChildren)),
+                capturedAtMillis = 1L,
+            )
+        assertNotNull(cappedNodesSnap)
+        val lines = cappedNodesSnap.text.lines()
+        // Root is node #1, followed by nodes #2..#200 (199 children).
+        assertEquals(ScreenSnapshot.MAX_NODES, lines.size)
+        assertEquals("item-199", lines.last())
+        assertFalse("item-200" in cappedNodesSnap.text)
+
+        // 3. 16 KB UTF-8 byte cap truncates cleanly without splitting multi-byte chars.
+        val bigChunks = (1..20).map { FakeNode(text = "ش".repeat(1000)) } // 2 bytes/char * 1000 = 2000 bytes each
+        val cappedBytesSnap =
+            AssistStructureExtractor.extractFromTree(
+                packageName = "com.example.reader",
+                appLabelResolver = { "Reader" },
+                webUri = null,
+                roots = listOf(FakeNode(children = bigChunks)),
+                capturedAtMillis = 2L,
+            )
+        assertNotNull(cappedBytesSnap)
+        val utf8Bytes = cappedBytesSnap.text.toByteArray(Charsets.UTF_8)
+        assertTrue(utf8Bytes.size <= ScreenSnapshot.MAX_TEXT_BYTES)
+        assertTrue(utf8Bytes.size >= ScreenSnapshot.MAX_TEXT_BYTES - 4)
+        // Re-decoding round-trips cleanly (no broken UTF-8 sequences or lone surrogates).
+        assertEquals(cappedBytesSnap.text, String(utf8Bytes, Charsets.UTF_8))
+    }
+
+    @Test
+    fun resolveAppLabelUsesPackageManagerAndCapsAt50Chars() {
+        val app = RuntimeEnvironment.getApplication() as CrowApplication
+        val pkg = "com.example.verylongapp"
+        val longName = "Super".repeat(20) // 100 chars
+        val pkgInfo =
+            PackageInfo().apply {
+                packageName = pkg
+                applicationInfo =
+                    ApplicationInfo().apply {
+                        packageName = pkg
+                        nonLocalizedLabel = longName
+                    }
+            }
+        shadowOf(app.packageManager).installPackage(pkgInfo)
+
+        val resolved = AssistStructureExtractor.resolveAppLabel(app, pkg)
+        assertEquals(50, resolved.length)
+        assertEquals(longName.take(50), resolved)
+
+        // Unknown package falls back to packageName (also capped).
+        assertEquals("com.unknown.pkg", AssistStructureExtractor.resolveAppLabel(app, "com.unknown.pkg"))
+    }
+
+    @Test
+    fun libraryManifestDoesNotDeclareOptInAssistantServices() {
+        val manifest = File("src/main/AndroidManifest.xml").readText()
+        assertFalse("CrowVoiceInteractionService" in manifest, manifest)
+        assertFalse("CrowVoiceInteractionSessionService" in manifest, manifest)
+        assertFalse("CrowRecognitionService" in manifest, manifest)
+        assertFalse("BIND_VOICE_INTERACTION" in manifest, manifest)
+        assertFalse("crow_voice_interaction" in manifest, manifest)
+    }
+
+    @OptIn(SignalInspection::class)
+    @Test
+    fun disposingProcessOwnerLeavesZeroSubscribers() {
+        val app = RuntimeEnvironment.getApplication() as CrowApplication
+        val process = app.processHost
+        val isDefault = process.assistant.isDefaultAssistant
+        val special = process.permissions.special(SpecialAccess.AssistantRole)
+        assertSame(isDefault, special)
+
+        runWithOwner(process.owner) {
+            effect({ isDefault.value }) { _, _ -> }
+        }
+        flush()
+        assertTrue(subscriberCount(isDefault) > 0)
+
+        process.owner.dispose()
+
+        assertEquals(0, subscriberCount(isDefault))
+        assertEquals(0, subscriberCount(process.isForeground))
+    }
+
+    private class FakeNode(
+        override val visibility: Int = View.VISIBLE,
+        override val inputType: Int = 0,
+        override val text: CharSequence? = null,
+        override val contentDescription: CharSequence? = null,
+        override val hint: String? = null,
+        override val autofillHints: Array<String>? = null,
+        override val isPasswordExtra: Boolean = false,
+        override val htmlTag: String? = null,
+        override val htmlAttributes: List<Pair<String, String>>? = null,
+        private val children: List<FakeNode> = emptyList(),
+    ) : AssistStructureExtractor.AssistNodeView {
+        override val childCount: Int
+            get() = children.size
+
+        override fun childAt(index: Int): AssistStructureExtractor.AssistNodeView? =
+            children.getOrNull(index)
+    }
+
+    private fun newCallbackProxy(
+        service: RecognitionService,
+        errors: MutableList<Int>,
+    ): RecognitionService.Callback {
+        val ctor =
+            RecognitionService.Callback::class.java.declaredConstructors.first {
+                it.parameterCount in 2..4
+            }
+        ctor.isAccessible = true
+        val listenerClass = Class.forName("android.speech.IRecognitionListener")
+        val proxy =
+            java.lang.reflect.Proxy.newProxyInstance(
+                listenerClass.classLoader,
+                arrayOf(listenerClass),
+            ) { _, method, args ->
+                if (method.name == "onError" && args != null && args.isNotEmpty()) {
+                    errors += args[0] as Int
+                }
+                null
+            }
+        val params = ctor.parameterTypes
+        val callArgs =
+            Array<Any?>(params.size) { i ->
+                when {
+                    params[i].isAssignableFrom(RecognitionService::class.java) -> service
+                    params[i].isAssignableFrom(listenerClass) -> proxy
+                    params[i] == Int::class.javaPrimitiveType -> 0
+                    params[i].name == "android.content.AttributionSource" ->
+                        service.attributionSource
+                    else -> null
+                }
+            }
+        return ctor.newInstance(*callArgs) as RecognitionService.Callback
+    }
+}

@@ -2,6 +2,7 @@ package crow.app.gradle
 
 import com.android.build.api.dsl.ApplicationExtension
 import com.android.build.api.variant.ApplicationAndroidComponentsExtension
+import crow.codegen.app.CrowAssistantResources
 import crow.codegen.app.CrowBackupResources
 import crow.codegen.app.CrowConfigGenerator
 import crow.codegen.app.CrowThemeConfig
@@ -193,6 +194,7 @@ public class CrowAppPlugin : Plugin<Project> {
             mediaExtension.pictureInPicture.convention(false)
             systemExtension.exactAlarms.convention(false)
             systemExtension.notificationListener.convention(false)
+            systemExtension.assistant.convention(false)
             systemExtension.foregroundTypes.convention(emptyList())
             splashExtension.enabled.convention(false)
             extension.sourceDir.convention(project.layout.projectDirectory.dir("src/main/kotlin"))
@@ -518,6 +520,7 @@ public class CrowAppPlugin : Plugin<Project> {
                         mediaPictureInPicture.set(mediaExtension.pictureInPicture)
                         systemExactAlarms.set(systemExtension.exactAlarms)
                         systemNotificationListener.set(systemExtension.notificationListener)
+                        systemAssistant.set(systemExtension.assistant)
                         systemForegroundTypes.set(systemExtension.foregroundTypes)
                         systemSpecialUseReason.set(systemExtension.specialUseReason)
                         deepLinks.set(
@@ -611,6 +614,25 @@ public class CrowAppPlugin : Plugin<Project> {
                         GenerateCrowBackupResources::outputDir,
                     )
                 }
+                val genAssistant =
+                    project.tasks.register(
+                        "generateCrowApp${cap}AssistantResources",
+                        GenerateCrowAssistantResources::class.java,
+                    ) {
+                        group = "build"
+                        description =
+                            "Generates @xml/crow_voice_interaction when android.system.assistant is enabled ($cap)"
+                        assistantEnabled.set(systemExtension.assistant)
+                        outputDir.set(
+                            project.layout.buildDirectory.dir(
+                                "generated/crow/app/${variant.name}/assistant-res"
+                            )
+                        )
+                    }
+                variant.sources.res?.addGeneratedSourceDirectory(
+                    genAssistant,
+                    GenerateCrowAssistantResources::outputDir,
+                )
                 variant.sources.kotlin?.addGeneratedSourceDirectory(
                     genKotlin,
                     GenerateCrowAppKotlin::outputDir,
@@ -763,6 +785,7 @@ public class CrowAppPlugin : Plugin<Project> {
                 crowMediaPictureInPictureSet = mediaExtension.pictureInPicture.isPresent,
                 crowSystemExactAlarmsSet = systemExtension.exactAlarms.isPresent,
                 crowSystemNotificationListenerSet = systemExtension.notificationListener.isPresent,
+                crowSystemAssistantSet = systemExtension.assistant.isPresent,
                 crowSystemForegroundTypesSet = systemExtension.foregroundTypes.isPresent,
                 crowSystemSpecialUseReasonSet = systemExtension.specialUseReason.isPresent,
                 routesPluginAppliedInBuildScript = routesAppliedByBuildScript,
@@ -878,6 +901,7 @@ public class CrowAppPlugin : Plugin<Project> {
         mediaExtension.pictureInPicture.convention(plan.mediaPictureInPicture)
         systemExtension.exactAlarms.convention(plan.systemExactAlarms)
         systemExtension.notificationListener.convention(plan.systemNotificationListener)
+        systemExtension.assistant.convention(plan.systemAssistant)
         systemExtension.foregroundTypes.convention(plan.systemForegroundTypes)
         plan.systemForegroundSpecialUseReason?.let {
             systemExtension.specialUseReason.convention(it)
@@ -1228,6 +1252,13 @@ public abstract class CrowSystemManifestExtension {
     public abstract val notificationListener: Property<Boolean>
 
     /**
+     * Emits `crow.system.CrowVoiceInteractionService`, `crow.system.CrowVoiceInteractionSessionService`,
+     * `crow.system.CrowRecognitionService`, `res/xml/crow_voice_interaction.xml`, and an
+     * `ACTION_ASSIST` filter on generated launcher activities. Defaults to `false`.
+     */
+    public abstract val assistant: Property<Boolean>
+
+    /**
      * Foreground service types declared for `crow.system.CrowForegroundService` (`dataSync`,
      * `specialUse`, `mediaProcessing`). Empty by default.
      */
@@ -1530,6 +1561,24 @@ public abstract class GenerateCrowBackupResources : DefaultTask() {
     }
 }
 
+@CacheableTask
+/** Writes `@xml/crow_voice_interaction` from [CrowAssistantResources] when assistant is enabled. */
+public abstract class GenerateCrowAssistantResources : DefaultTask() {
+    @get:Input public abstract val assistantEnabled: Property<Boolean>
+
+    @get:OutputDirectory public abstract val outputDir: DirectoryProperty
+
+    @TaskAction
+    public fun generate() {
+        val root = outputDir.get().asFile
+        root.deleteRecursively()
+        root.mkdirs()
+        for ((path, content) in CrowAssistantResources.files(assistantEnabled.get())) {
+            File(root, path).apply { parentFile.mkdirs() }.writeText(content)
+        }
+    }
+}
+
 public abstract class GenerateCrowAppManifest : DefaultTask() {
     @get:InputDirectory
     @get:PathSensitive(PathSensitivity.RELATIVE)
@@ -1565,6 +1614,8 @@ public abstract class GenerateCrowAppManifest : DefaultTask() {
     @get:Input public abstract val systemExactAlarms: Property<Boolean>
 
     @get:Input public abstract val systemNotificationListener: Property<Boolean>
+
+    @get:Input public abstract val systemAssistant: Property<Boolean>
 
     @get:Input public abstract val systemForegroundTypes: ListProperty<String>
 
@@ -1621,6 +1672,7 @@ public abstract class GenerateCrowAppManifest : DefaultTask() {
                 foregroundTypes = systemForegroundTypes.getOrElse(emptyList()),
                 specialUseReason = systemSpecialUseReason.orNull,
                 notificationListener = systemNotificationListener.getOrElse(false),
+                assistant = systemAssistant.getOrElse(false),
             )
         try {
             if (systemConfig.hasAnyConfig) {
