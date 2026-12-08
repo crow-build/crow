@@ -1,8 +1,11 @@
 package crow.raven
 
+import crow.agent.CalendarBackend
+import crow.agent.ContactsBackend
 import crow.agent.IntentBackend
-
+import crow.agent.LocationBackend
 import crow.agent.ModelProvider
+import crow.agent.PhonePoolState
 import crow.raven.backend.ChatBackend
 import crow.raven.backend.ChatBackends
 import crow.raven.backend.FakeBackend
@@ -19,6 +22,7 @@ import crow.raven.data.InMemoryApiKeyStore
 import crow.raven.ravens.RavenReplies
 import crow.raven.ravens.Ravens
 import crow.runtime.TestProcessHost
+import crow.signals.Read
 import crow.signals.flush
 import crow.store.InMemoryStoreBackend
 import crow.store.ReactiveStore
@@ -51,6 +55,14 @@ internal class TestChat(
     recoverOnStart: Boolean = true,
     /** Opens other apps for the intent tools; `null` offers ravens none. */
     intents: IntentBackend? = null,
+    /** Live device phone-pool state (when provided, enables PhonePoolMissing auto-resume). */
+    phonePoolState: Read<PhonePoolState>? = null,
+    /** Reads the device's location for `DeviceDataTools`; `null` offers ravens none. */
+    location: LocationBackend? = null,
+    /** Searches device contacts for `DeviceDataTools`; `null` offers ravens none. */
+    contacts: ContactsBackend? = null,
+    /** Lists device calendar events for `DeviceDataTools`; `null` offers ravens none. */
+    calendar: CalendarBackend? = null,
 ) {
     // Atomic: with real IO threads, raven replies read these off the test's thread.
     private val now = java.util.concurrent.atomic.AtomicLong(1_000L)
@@ -91,6 +103,10 @@ internal class TestChat(
                 providers = provider?.let { model -> { _ -> model } },
                 recoverOnStart = recoverOnStart,
                 intents = intents,
+                phonePoolState = phonePoolState,
+                location = location,
+                contacts = contacts,
+                calendar = calendar,
             )
         }
     val state =

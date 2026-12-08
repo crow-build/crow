@@ -20,8 +20,9 @@ import java.io.File
  */
 internal object RavenScopes {
     /**
-     * The capabilities shown in Raven's safety UI (`RAVEN-R7.md` §§2–3, plus R8's intents).
-     * Reserved R8/R9 capabilities stay hidden until tools register for them.
+     * The capabilities shown in Raven's safety UI (`RAVEN-R7.md` §§2–3, plus R8's intents and
+     * runtime-permission device data). Reserved R8/R9 capabilities stay hidden until tools
+     * register for them.
      */
     val ACTIVE_CAPABILITIES: List<Capability> =
         listOf(
@@ -30,11 +31,14 @@ internal object RavenScopes {
             Capability.WorkspaceShell,
             Capability.Timers,
             Capability.Intents,
+            Capability.Location,
+            Capability.Contacts,
+            Capability.Calendar,
             Capability.ImageGeneration,
             Capability.Vault,
         )
 
-    /** Strict-mode scope map: every active R7 capability explicitly stored as [CapabilityGrantState.Ask]. */
+    /** Strict-mode scope map: every active capability explicitly stored as [CapabilityGrantState.Ask]. */
     val ALL_ASK: Map<Capability, CapabilityGrantState> =
         ACTIVE_CAPABILITIES.associateWithTo(LinkedHashMap()) { CapabilityGrantState.Ask }
 
@@ -48,6 +52,10 @@ internal object RavenScopes {
             // Each intent opens the other app's own screen to confirm; drafts in the person's
             // name and background launches ask anyway (RAVEN-R8.md §5).
             Capability.Intents to CapabilityGrantState.Allowed,
+            // Device-data capabilities default to Ask for every template, primary included (RAVEN-R8.md §6.1).
+            Capability.Location to CapabilityGrantState.Ask,
+            Capability.Contacts to CapabilityGrantState.Ask,
+            Capability.Calendar to CapabilityGrantState.Ask,
             Capability.ImageGeneration to CapabilityGrantState.Allowed,
             Capability.Vault to CapabilityGrantState.Ask,
         )
@@ -61,6 +69,9 @@ internal object RavenScopes {
             Capability.ImageGeneration to CapabilityGrantState.Allowed,
             Capability.WorkspaceShell to CapabilityGrantState.Ask,
             Capability.Intents to CapabilityGrantState.Ask,
+            Capability.Location to CapabilityGrantState.Ask,
+            Capability.Contacts to CapabilityGrantState.Ask,
+            Capability.Calendar to CapabilityGrantState.Ask,
             Capability.Vault to CapabilityGrantState.Ask,
         )
 

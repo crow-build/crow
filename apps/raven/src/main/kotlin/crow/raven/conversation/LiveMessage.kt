@@ -2,6 +2,7 @@ package crow.raven.conversation
 
 import crow.agent.AlwaysAskCategory
 import crow.agent.ApprovalKind
+import crow.agent.Capability
 import crow.agent.GrantDuration
 import crow.raven.data.ChatErrorKind
 import crow.raven.data.ChatMessage
@@ -148,4 +149,5 @@ public data class ReplyApproval(
     public val requiresBiometrics: Boolean = false,
     public val confirming: Boolean = false,
     public val feedback: String? = null,
+    public val missingCapabilities: Set<Capability> = emptySet(),
 )
