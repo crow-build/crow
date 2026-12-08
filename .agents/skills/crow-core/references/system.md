@@ -12,6 +12,7 @@ Every capability attaches lazily to `ProcessHost` (`process.notifications`, `pro
     "system": {
       "exactAlarms": true,
       "notificationListener": true, // only if the app reads other apps' notifications
+      "assistant": true,            // only if the app registers as an Android digital assistant
       "foreground": {
         "types": ["dataSync", "mediaProcessing", "specialUse"],
         "specialUseReason": "Required non-blank Play review explanation when specialUse is listed"
@@ -64,7 +65,7 @@ Every capability attaches lazily to `ProcessHost` (`process.notifications`, `pro
 ## 6. Permissions & Special Access (`process.permissions`)
 
 - `permissions.status("android.permission.CAMERA"): Read<PermissionStatus>` (`Granted`, `Denied`, `PermanentlyDenied` from `crow.runtime`) — updates live when `rememberPermissionState` / `AppHost.requestPermission` returns and on foreground return.
-- `permissions.special(SpecialAccess.Notifications | ExactAlarms | IgnoreBatteryOptimizations | NotificationListener): Read<Boolean>`.
+- `permissions.special(SpecialAccess.Notifications | ExactAlarms | IgnoreBatteryOptimizations | NotificationListener | AssistantRole): Read<Boolean>`.
 - `permissions.openSettings(access): Boolean` — Play-safe settings launch from a foreground screen (never throws). `permissions.openAppSettings()` opens the app's info page (for a permanently denied runtime permission).
 
 ## 6a. Other Apps' Notifications (`process.notificationListener`)
@@ -76,6 +77,10 @@ Needs `android.system.notificationListener: true` and the person turning on Noti
 - `power.thermalStatus: Read<ThermalStatus>` (`None` … `Shutdown`; always `None` below API 29), `power.isPowerSaveMode: Read<Boolean>`, `power.isCharging: Read<Boolean>` (plugged in, even when full). Back off background work when hot; keep what the person asked for running.
 - `process.lastExit: ProcessExit?` — why the previous process ended (`ProcessExitReason.UserRequested` is Force stop; `Crash`, `Signaled`, `LowMemory`, …), read once per process; `null` below API 30. A reboot leaves no record, so compare `timestampMillis` with your own last saved time before trusting it.
 - Fakes: `FakePower` (`setThermalStatus`, `setPowerSaveMode`, `setCharging`; install under `PowerProcessKey`) and `FakeProcessExit` (`set(exit)`; install under `LastExitProcessKey`).
+
+## 6c. Digital Assistant Role (`process.assistant`)
+
+Needs `android.system.assistant: true` (emits `CrowVoiceInteractionService`, `CrowVoiceInteractionSessionService`, stub `CrowRecognitionService`, `@xml/crow_voice_interaction` with `supportsLaunchVoiceAssistFromKeyguard="false"`, and `ACTION_ASSIST`) and the person choosing the app in Settings (`permissions.openSettings(SpecialAccess.AssistantRole)`). `assistant.isDefaultAssistant` shares the same signal as that special access. `assistant.screenTextEnabled` defaults to `false`: while off, `AssistStructure` is never read; when on, `AssistStructureExtractor` walks up to 200 visible nodes / 16 KB UTF-8, strips password/credit-card/OTP fields, caps app labels at 50 chars, and ignores screenshots (`onHandleScreenshot`). Set `assistant.deepLinkScheme` (e.g. `"raven"`) so the session hands off via `<scheme>://assistant?token=<id>` right after `onAssist { }` listeners run (pair with `AndroidAssistantRelay` in `crow-agent-android` for a single-use 60-second filtered in-memory buffer). Test with `FakeAssistant` (`setDefaultAssistant`, `invoke`, `openedDeepLinks`).
 
 ## 7. Deterministic Testing with Fakes & `TestSystemClock`
 

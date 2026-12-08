@@ -59,6 +59,10 @@ class PermissionsAndroidTest {
             process.notificationListenerAllowedSource.allowed,
             perms.special(SpecialAccess.NotificationListener),
         )
+        assertSame(
+            process.assistantAllowedSource.allowed,
+            perms.special(SpecialAccess.AssistantRole),
+        )
     }
 
     @Test
@@ -526,6 +530,7 @@ class PermissionsAndroidTest {
         val exact = process.permissions.special(SpecialAccess.ExactAlarms)
         val battery = process.permissions.special(SpecialAccess.IgnoreBatteryOptimizations)
         val listener = process.permissions.special(SpecialAccess.NotificationListener)
+        val assistant = process.permissions.special(SpecialAccess.AssistantRole)
 
         runWithOwner(process.owner) {
             effect({ cam.value }) { _, _ -> }
@@ -533,6 +538,7 @@ class PermissionsAndroidTest {
             effect({ exact.value }) { _, _ -> }
             effect({ battery.value }) { _, _ -> }
             effect({ listener.value }) { _, _ -> }
+            effect({ assistant.value }) { _, _ -> }
         }
         flush()
 
@@ -541,6 +547,7 @@ class PermissionsAndroidTest {
         assertTrue(subscriberCount(exact) > 0)
         assertTrue(subscriberCount(battery) > 0)
         assertTrue(subscriberCount(listener) > 0)
+        assertTrue(subscriberCount(assistant) > 0)
 
         process.owner.dispose()
 
@@ -549,6 +556,7 @@ class PermissionsAndroidTest {
         assertEquals(0, subscriberCount(exact))
         assertEquals(0, subscriberCount(battery))
         assertEquals(0, subscriberCount(listener))
+        assertEquals(0, subscriberCount(assistant))
         assertEquals(0, subscriberCount(process.isForeground))
     }
 

@@ -38,6 +38,10 @@ class PermissionsFakeTest {
                 process.notificationListener.connected,
                 process.permissions.special(SpecialAccess.NotificationListener),
             )
+            assertSame(
+                process.assistant.isDefaultAssistant,
+                process.permissions.special(SpecialAccess.AssistantRole),
+            )
 
             assertIs<FakeNotifications>(process.notifications).setEnabled(false)
             assertFalse(process.permissions.special(SpecialAccess.Notifications).peek())
@@ -45,17 +49,20 @@ class PermissionsFakeTest {
             assertFalse(process.permissions.special(SpecialAccess.ExactAlarms).peek())
             assertIs<FakeNotificationListener>(process.notificationListener).setConnected(true)
             assertTrue(process.permissions.special(SpecialAccess.NotificationListener).peek())
+            assertIs<FakeAssistant>(process.assistant).setDefaultAssistant(true)
+            assertTrue(process.permissions.special(SpecialAccess.AssistantRole).peek())
         }
     }
 
     @Test
-    fun specialAccessEnumIsClosedWithExactFourEntries() {
+    fun specialAccessEnumIsClosedWithExactFiveEntries() {
         assertEquals(
             listOf(
                 SpecialAccess.Notifications,
                 SpecialAccess.ExactAlarms,
                 SpecialAccess.IgnoreBatteryOptimizations,
                 SpecialAccess.NotificationListener,
+                SpecialAccess.AssistantRole,
             ),
             SpecialAccess.entries,
         )

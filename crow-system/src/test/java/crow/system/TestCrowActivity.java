@@ -11,6 +11,7 @@ import crow.ui.node.CrowActivity;
  */
 public class TestCrowActivity extends CrowActivity {
     public RuntimeException throwOnStartActivity;
+    public java.util.function.Consumer<Intent> startActivityHook;
 
     @Override
     protected void Content(UiScope scope) {
@@ -19,6 +20,10 @@ public class TestCrowActivity extends CrowActivity {
 
     @Override
     public void startActivity(Intent intent) {
+        if (startActivityHook != null) {
+            startActivityHook.accept(intent);
+            return;
+        }
         if (throwOnStartActivity != null) {
             throw throwOnStartActivity;
         }
