@@ -291,6 +291,11 @@ class StreamingTextLayoutOptimizationTest {
             node,
         )
         node.measure(maxWidth = LNode.INFINITE, maxHeight = LNode.INFINITE)
+        // Lines measured on the plain paint come out as wide as Layout's own measure.
+        val plain = TextNode("fun parse(x)\nval y", monoStyle).apply { softWrap = false }
+        plain.measure(maxWidth = LNode.INFINITE, maxHeight = LNode.INFINITE)
+        assertEquals(plain.measuredWidth, node.measuredWidth)
+        assertEquals(plain.measuredHeight, node.measuredHeight)
         val canvas = RecordingCanvas()
         node.drawContent(canvas, 0f, 0f)
 
