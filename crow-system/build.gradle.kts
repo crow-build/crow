@@ -38,6 +38,7 @@ kotlin {
 dependencies {
     api(project(":crow-signals"))
     api(project(":crow-runtime"))
+    api(project(":crow-router"))
     implementation(project(":crow-ui"))
     implementation(libs.kotlinx.coroutines.core)
 
