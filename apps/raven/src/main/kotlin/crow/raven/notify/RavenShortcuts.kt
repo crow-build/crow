@@ -9,6 +9,7 @@ import crow.signals.Disposable
 import crow.signals.effect
 import crow.signals.runWithOwner
 import crow.system.Shortcut
+import crow.system.ShortcutCategories
 import crow.system.ShortcutIcon
 import crow.system.ShortcutPerson
 import crow.system.ShortcutTarget
@@ -20,8 +21,9 @@ import crow.system.shortcuts
  * ravens and conversation recency (`SHORTCUTS.md` §6).
  *
  * - Publishes each active raven as a long-lived conversation shortcut (`id = "raven:<agentId>"`,
- *   `target = raven://agent/<agentId>`, a non-bot [ShortcutPerson] (see [conversationShortcut]), `locusId = "raven:<agentId>"`, and
- *   a color-matched [ShortcutIcon.Monogram]).
+ *   `target = raven://agent/<agentId>`, a non-bot [ShortcutPerson] (see [conversationShortcut]),
+ *   `categories = setOf(ShortcutCategories.TEXT_SHARE_TARGET)` for Direct Share, `locusId = "raven:<agentId>"`,
+ *   and a color-matched [ShortcutIcon.Monogram]).
  * - Orders ravens by most recent conversation activity first, then the primary raven, then
  *   [Ravens.list] order. Respects Android's 4-item launcher menu budget together with Raven's two
  *   static shortcuts in `crow.jsonc` (at most [MAX_DYNAMIC_CONVERSATIONS] dynamic items).
@@ -189,7 +191,7 @@ public class RavenShortcuts(
                             isBot = false,
                         )
                     ),
-                categories = emptySet(),
+                categories = setOf(ShortcutCategories.TEXT_SHARE_TARGET),
                 locusId = id,
             )
         }

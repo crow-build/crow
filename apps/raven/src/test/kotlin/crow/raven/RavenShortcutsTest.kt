@@ -43,6 +43,7 @@ import crow.system.FakeShortcuts
 import crow.system.NotificationStyle
 import crow.system.NotificationsProcessKey
 import crow.system.Shortcut
+import crow.system.ShortcutCategories
 import crow.system.ShortcutIcon
 import crow.system.ShortcutTarget
 import crow.system.ShortcutsProcessKey
@@ -189,7 +190,7 @@ class RavenShortcutsTest {
             assertTrue(published.longLived)
             assertEquals("raven:${huginn.id}", published.locusId)
             assertEquals(RavenShortcuts.DELETED_MESSAGE, published.disabledMessage)
-            assertTrue(published.categories.isEmpty())
+            assertEquals(setOf(ShortcutCategories.TEXT_SHARE_TARGET), published.categories)
             val icon = assertIs<ShortcutIcon.Monogram>(published.icon)
             assertEquals("H", icon.text)
             assertEquals(0xFF4F46E5.toInt(), icon.backgroundColor)

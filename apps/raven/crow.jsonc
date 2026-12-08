@@ -50,6 +50,12 @@
         "route": "raven://ravens"
       }
     ],
+    // Receive shared text, URLs, and images from Android's Share sheet and Direct Share targets.
+    "shares": {
+      "mimeTypes": ["text/plain", "image/*"],
+      "multipleMimeTypes": ["image/*"],
+      "directShare": ["crow.shortcut.category.TEXT_SHARE_TARGET"]
+    },
     // Chats and settings back up to the user's Google account and move to a new phone.
     // API keys and the encrypted vault never do: they live in noBackupFilesDir.
     "allowBackup": true,
