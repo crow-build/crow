@@ -62,7 +62,7 @@ public data class SharedStream(
  * @property truncated `true` when [text] or [subject] was truncated to its safety cap.
  * @property receivedAtMillis Epoch timestamp in milliseconds when the share was received.
  */
-public data class IncomingShare(
+public class IncomingShare(
     public val id: String,
     public val mimeType: String,
     public val text: String? = null,
@@ -77,6 +77,12 @@ public data class IncomingShare(
 ) {
     private val releaseRef = AtomicReference<(() -> Unit)?>(null)
     private val releasedFlag = AtomicBoolean(false)
+
+    // A plain class, not a data class: a copy would share the files but not the release action.
+
+    override fun toString(): String =
+        "IncomingShare(id=$id, mimeType=$mimeType, streams=${streams.size}, " +
+            "shortcutId=$shortcutId, isMultiple=$isMultiple, droppedStreamCount=$droppedStreamCount)"
 
     /** Whether [release] has already been called on this share instance. */
     public val isReleased: Boolean

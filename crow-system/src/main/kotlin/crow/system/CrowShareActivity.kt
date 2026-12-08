@@ -38,13 +38,15 @@ internal class CrowShareActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        if (savedInstanceState != null) {
-            finishQuietly()
-            return
-        }
+        // A recreated trampoline (a rotation or a process death while copying) processes the share
+        // again: the destroyed instance drops its copy, and the activity record keeps the sender's
+        // read grant. It is never relaunched from Recents (noHistory, excludeFromRecents), but a
+        // history launch carries no live grant, so skip one.
         val incoming = intent
         val action = incoming?.action
-        if (action != Intent.ACTION_SEND && action != Intent.ACTION_SEND_MULTIPLE) {
+        val fromHistory =
+            ((incoming?.flags ?: 0) and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) != 0
+        if (fromHistory || (action != Intent.ACTION_SEND && action != Intent.ACTION_SEND_MULTIPLE)) {
             finishQuietly()
             return
         }
@@ -235,7 +237,10 @@ internal class CrowShareActivity : Activity() {
         }
 
         internal fun isOwnAppAuthority(context: Context, uri: Uri): Boolean {
-            val authority = uri.authority?.takeIf { it.isNotBlank() } ?: return true
+            // `content://10@authority/...` addresses the provider in another user; the provider
+            // itself is the part after '@'.
+            val authority =
+                uri.authority?.substringAfterLast('@')?.takeIf { it.isNotBlank() } ?: return true
             val provider =
                 if (Build.VERSION.SDK_INT >= 33) {
                     try {

@@ -1,1497 +1,1497 @@
 {
-"$schema": "https://json-schema.org/draft/2020-12/schema",
-"additionalProperties": false,
-"allOf": [
-{
-"anyOf": [
-{
-"required": [
-"name"
-]
-},
-{
-"properties": {
-"app": {
-"required": [
-"name"
-]
-}
-},
-"required": [
-"app"
-]
-}
-]
-},
-{
-"anyOf": [
-{
-"required": [
-"package"
-]
-},
-{
-"properties": {
-"app": {
-"required": [
-"package"
-]
-}
-},
-"required": [
-"app"
-]
-}
-]
-}
-],
-"description": "Crow declarative project manifest (crow.jsonc / crow.toml)",
-"properties": {
-"$schema": {
-"anyOf": [
-{
-"minLength": 1,
-"type": "string"
-},
-{
-"type": "null"
-}
-],
-"description": "Optional JSON Schema URI for IDE autocomplete (excluded from crow.lock manifestHash)"
-},
-"android": {
-"additionalProperties": false,
-"description": "Android APK & manifest build settings",
-"properties": {
-"allowBackup": {
-"type": "boolean"
-},
-"applicationId": {
-"type": "string"
-},
-"background": {
-"pattern": "#([0-9a-fA-F]{6}|[0-9a-fA-F]{8})",
-"type": "string"
-},
-"backgroundDark": {
-"anyOf": [
-{
-"pattern": "#([0-9a-fA-F]{6}|[0-9a-fA-F]{8})",
-"type": "string"
-},
-{
-"type": "null"
-}
-]
-},
-"backup": {
-"anyOf": [
-{
-"additionalProperties": false,
-"description": "What stays out of Android backup",
-"properties": {
-"exclude": {
-"description": "Kept out of cloud backup and device-to-device transfer",
-"items": {
-"description": "\"<domain>:<path>\", such as \"file:media/\" (domains: root, file, database, sharedpref, external, device_root, device_file, device_database, device_sharedpref)",
-"type": "string"
-},
-"type": "array",
-"uniqueItems": true
-},
-"excludeFromCloud": {
-"description": "Kept out of cloud backup only; still moves to a new phone in a device transfer",
-"items": {
-"description": "\"<domain>:<path>\", such as \"file:media/\" (domains: root, file, database, sharedpref, external, device_root, device_file, device_database, device_sharedpref)",
-"type": "string"
-},
-"type": "array",
-"uniqueItems": true
-}
-},
-"type": "object"
-},
-{
-"type": "null"
-}
-]
-},
-"compileSdk": {
-"description": "Android compileSdk integer (e.g. 37) or '<major>.<minor>' string (e.g. '37.2')",
-"oneOf": [
-{
-"maximum": 40,
-"minimum": 26,
-"type": "integer"
-},
-{
-"pattern": "^\\d+(\\.\\d+)?$",
-"type": "string"
-}
-]
-},
-"deepLinks": {
-"description": "Links the launch activity opens, like raven://agent or https://example.com/app (scheme://host[/path]); needs @CrowApp",
-"items": {
-"pattern": "[a-z][a-z0-9+.-]*://[a-z0-9-]+(\\.[a-z0-9-]+)*(/[^\\s?#]*)?",
-"type": "string"
-},
-"type": "array"
-},
-"hotReload": {
-"type": "boolean"
-},
-"icon": {
-"anyOf": [
-{
-"minLength": 1,
-"type": "string"
-},
-{
-"type": "null"
-}
-]
-},
-"label": {
-"anyOf": [
-{
-"minLength": 1,
-"type": "string"
-},
-{
-"type": "null"
-}
-]
-},
-"media": {
-"additionalProperties": false,
-"description": "Android media playback capabilities",
-"properties": {
-"backgroundAudio": {
-"type": "boolean"
-},
-"pictureInPicture": {
-"type": "boolean"
-}
-},
-"type": "object"
-},
-"minSdk": {
-"maximum": 40,
-"minimum": 21,
-"type": "integer"
-},
-"permissions": {
-"items": {
-"minLength": 1,
-"type": "string"
-},
-"type": "array"
-},
-"proguardFiles": {
-"items": {
-"minLength": 1,
-"type": "string"
-},
-"type": "array"
-},
-"queryLauncherApps": {
-"description": "Lets the app list installed apps that have a launcher icon (a MAIN/LAUNCHER <queries> entry, never QUERY_ALL_PACKAGES)",
-"type": "boolean"
-},
-"roundIcon": {
-"anyOf": [
-{
-"minLength": 1,
-"type": "string"
-},
-{
-"type": "null"
-}
-]
-},
-"shares": {
-"anyOf": [
-{
-"additionalProperties": false,
-"description": "Incoming Android share receiving (ACTION_SEND / ACTION_SEND_MULTIPLE) and Direct Share targets; needs @CrowApp, CrowApplication, and crow-system",
-"properties": {
-"directShare": {
-"description": "Optional Direct Share shortcut categories emitted into a <share-target> in @xml/crow_shortcuts",
-"items": {
-"pattern": "^[A-Za-z][A-Za-z0-9_.-]{0,127}$",
-"type": "string"
-},
-"type": "array",
-"uniqueItems": true
-},
-"mimeTypes": {
-"description": "MIME types accepted for single-item Android shares (ACTION_SEND)",
-"items": {
-"pattern": "^(\\*/\\*|[a-z0-9][a-z0-9!#$&^_.+-]*/(\\*|[a-z0-9][a-z0-9!#$&^_.+-]*))$",
-"type": "string"
-},
-"minItems": 1,
-"type": "array",
-"uniqueItems": true
-},
-"multipleMimeTypes": {
-"description": "Optional MIME types accepted for multi-item Android shares (ACTION_SEND_MULTIPLE)",
-"items": {
-"pattern": "^(\\*/\\*|[a-z0-9][a-z0-9!#$&^_.+-]*/(\\*|[a-z0-9][a-z0-9!#$&^_.+-]*))$",
-"type": "string"
-},
-"type": "array",
-"uniqueItems": true
-}
-},
-"required": [
-"mimeTypes"
-],
-"type": "object"
-},
-{
-"type": "null"
-}
-]
-},
-"shortcuts": {
-"description": "Static Android app shortcuts emitted to @xml/crow_shortcuts (up to 10; launchers show at most 4); needs @CrowApp",
-"items": {
-"additionalProperties": false,
-"description": "Static Android app shortcut entry",
-"properties": {
-"categories": {
-"description": "Optional Android shortcut category names",
-"items": {
-"minLength": 1,
-"type": "string"
-},
-"type": "array"
-},
-"disabledMessage": {
-"anyOf": [
-{
-"minLength": 1,
-"type": "string"
-},
-{
-"type": "null"
-}
-],
-"description": "Optional message shown when tapping a disabled pinned shortcut (literal string or @string/...)"
-},
-"enabled": {
-"description": "Whether this static shortcut is enabled (defaults to true)",
-"type": "boolean"
-},
-"icon": {
-"anyOf": [
-{
-"pattern": "@(drawable|mipmap)/[A-Za-z_][A-Za-z0-9_]*",
-"type": "string"
-},
-{
-"type": "null"
-}
-],
-"description": "Optional @drawable/... or @mipmap/... icon reference"
-},
-"id": {
-"description": "Unique static shortcut identifier (safe for XML resource naming)",
-"minLength": 1,
-"pattern": "^[A-Za-z][A-Za-z0-9_.-]{0,63}$",
-"type": "string"
-},
-"longLabel": {
-"anyOf": [
-{
-"minLength": 1,
-"type": "string"
-},
-{
-"type": "null"
-}
-],
-"description": "Optional longer launcher label (literal string or @string/...; recommended <= 25 chars)"
-},
-"route": {
-"description": "Relative route path starting with '/' (opened via crow-shortcut://...) or full deep-link URI",
-"minLength": 1,
-"pattern": "^(/[^\\s#]*|[a-z][a-z0-9+.-]*://[a-z0-9-]+(\\.[a-z0-9-]+)*(/[^\\s?#]*)?)$",
-"type": "string"
-},
-"shortLabel": {
-"description": "Short launcher label (literal string or @string/... resource reference; recommended <= 10 chars)",
-"minLength": 1,
-"type": "string"
-}
-},
-"required": [
-"id",
-"shortLabel",
-"route"
-],
-"type": "object"
-},
-"maxItems": 10,
-"type": "array",
-"uniqueItems": true
-},
-"signing": {
-"anyOf": [
-{
-"additionalProperties": false,
-"description": "Android release keystore signing configuration (referencing environment variables)",
-"properties": {
-"keyAlias": {
-"minLength": 1,
-"type": "string"
-},
-"keyPasswordEnv": {
-"anyOf": [
-{
-"minLength": 1,
-"type": "string"
-},
-{
-"type": "null"
-}
-]
-},
-"passwordEnv": {
-"anyOf": [
-{
-"minLength": 1,
-"type": "string"
-},
-{
-"type": "null"
-}
-]
-},
-"storeFile": {
-"minLength": 1,
-"type": "string"
-},
-"storePasswordEnv": {
-"anyOf": [
-{
-"minLength": 1,
-"type": "string"
-},
-{
-"type": "null"
-}
-]
-}
-},
-"required": [
-"storeFile",
-"keyAlias"
-],
-"type": "object"
-},
-{
-"type": "null"
-}
-]
-},
-"splash": {
-"anyOf": [
-{
-"additionalProperties": false,
-"description": "Splash screen appearance (docs/proposal/SPLASH.md §1)",
-"properties": {
-"icon": {
-"anyOf": [
-{
-"pattern": "@(drawable|mipmap)/[A-Za-z_][A-Za-z0-9_]*",
-"type": "string"
-},
-{
-"type": "null"
-}
-],
-"description": "Splash screen icon resource (@drawable/... or @mipmap/...); defaults to android.icon"
-},
-"iconBackground": {
-"anyOf": [
-{
-"pattern": "#([0-9a-fA-F]{6}|[0-9a-fA-F]{8})",
-"type": "string"
-},
-{
-"type": "null"
-}
-],
-"description": "Optional circular backdrop color (#RRGGBB or #AARRGGBB) behind the splash icon"
-}
-},
-"type": "object"
-},
-{
-"type": "null"
-}
-]
-},
-"supportsRtl": {
-"type": "boolean"
-},
-"system": {
-"additionalProperties": false,
-"description": "Android system capabilities (exact alarms, foreground work, notification listener, and digital assistant)",
-"properties": {
-"assistant": {
-"description": "Declares CrowVoiceInteractionService, CrowVoiceInteractionSessionService, CrowRecognitionService, @xml/crow_voice_interaction, and ACTION_ASSIST so the app can be selected as the Android digital assistant",
-"type": "boolean"
-},
-"exactAlarms": {
-"type": "boolean"
-},
-"foreground": {
-"anyOf": [
-{
-"additionalProperties": false,
-"description": "Foreground service configuration for crow-system",
-"properties": {
-"specialUseReason": {
-"anyOf": [
-{
-"type": "string"
-},
-{
-"type": "null"
-}
-],
-"description": "Play-review subtype description for specialUse foreground services"
-},
-"types": {
-"description": "Foreground service types declared on crow.system.CrowForegroundService",
-"items": {
-"enum": [
-"dataSync",
-"specialUse",
-"mediaProcessing"
-],
-"type": "string"
-},
-"minItems": 1,
-"type": "array",
-"uniqueItems": true
-}
-},
-"required": [
-"types"
-],
-"type": "object"
-},
-{
-"type": "null"
-}
-]
-},
-"notificationListener": {
-"description": "Declares CrowNotificationListenerService (BIND_NOTIFICATION_LISTENER_SERVICE) so the app can observe and reply to notifications after the user grants Notification access",
-"type": "boolean"
-}
-},
-"type": "object"
-},
-"targetSdk": {
-"maximum": 40,
-"minimum": 26,
-"type": "integer"
-},
-"theme": {
-"minLength": 1,
-"type": "string"
-},
-"versionCode": {
-"minimum": 1,
-"type": "integer"
-},
-"versionName": {
-"type": "string"
-}
-},
-"type": "object"
-},
-"app": {
-"additionalProperties": false,
-"description": "Optional app identity table (alternative to top-level name/version/package)",
-"properties": {
-"name": {
-"description": "Project name",
-"minLength": 1,
-"pattern": "^[A-Za-z][A-Za-z0-9_.-]*$",
-"type": "string"
-},
-"package": {
-"description": "Root Kotlin/Android namespace",
-"minLength": 1,
-"pattern": "^[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)+$",
-"type": "string"
-},
-"version": {
-"description": "Project semantic version",
-"minLength": 1,
-"type": "string"
-}
-},
-"type": "object"
-},
-"config": {
-"additionalProperties": {
-"oneOf": [
-{
-"type": "string"
-},
-{
-"type": "boolean"
-},
-{
-"type": "integer"
-},
-{
-"type": "number"
-}
-]
-},
-"description": "Typed key-value config entries emitted onto <package>.CrowConfig",
-"propertyNames": {
-"not": {
-"enum": [
-"APPLICATION_ID",
-"FLAVOR",
-"IS_DEBUG",
-"VERSION_CODE",
-"VERSION_NAME",
-"_",
-"as",
-"break",
-"class",
-"continue",
-"do",
-"else",
-"false",
-"for",
-"fun",
-"if",
-"in",
-"interface",
-"is",
-"null",
-"object",
-"package",
-"return",
-"super",
-"this",
-"throw",
-"true",
-"try",
-"typealias",
-"typeof",
-"val",
-"var",
-"when",
-"while"
-]
-},
-"pattern": "^[A-Za-z_][A-Za-z0-9_]*$"
-},
-"type": "object"
-},
-"crow": {
-"description": "Crow BOM and compiler plugin version",
-"oneOf": [
-{
-"description": "Crow BOM and compiler plugin version",
-"minLength": 1,
-"type": "string"
-},
-{
-"additionalProperties": false,
-"properties": {
-"jvmTarget": {
-"maximum": 25,
-"minimum": 11,
-"type": "integer"
-},
-"kotlin": {
-"minLength": 1,
-"type": "string"
-},
-"routes": {
-"type": "boolean"
-},
-"version": {
-"minLength": 1,
-"type": "string"
-}
-},
-"type": "object"
-}
-]
-},
-"defaultFlavor": {
-"anyOf": [
-{
-"minLength": 1,
-"type": "string"
-},
-{
-"type": "null"
-}
-],
-"description": "Default product flavor selected when --flavor is omitted"
-},
-"dependencies": {
-"additionalProperties": {
-"oneOf": [
-{
-"description": "'bom' or explicit Maven version string",
-"minLength": 1,
-"type": "string"
-},
-{
-"additionalProperties": false,
-"description": "Version managed by the Crow BOM with optional exclusions",
-"properties": {
-"bom": {
-"const": true,
-"type": "boolean"
-},
-"excludes": {
-"items": {
-"minLength": 1,
-"type": "string"
-},
-"type": "array"
-}
-},
-"required": [
-"bom"
-],
-"type": "object"
-},
-{
-"additionalProperties": false,
-"description": "Explicit Maven version specification",
-"properties": {
-"excludes": {
-"items": {
-"minLength": 1,
-"type": "string"
-},
-"type": "array"
-},
-"version": {
-"minLength": 1,
-"type": "string"
-}
-},
-"required": [
-"version"
-],
-"type": "object"
-},
-{
-"additionalProperties": false,
-"description": "Local sibling project path dependency",
-"properties": {
-"path": {
-"minLength": 1,
-"type": "string"
-}
-},
-"required": [
-"path"
-],
-"type": "object"
-}
-]
-},
-"description": "Map of Maven coordinates ('group:artifact') or 'crow-*' shorthands to version, 'bom', or local path specs",
-"propertyNames": {
-"minLength": 1,
-"pattern": "^[A-Za-z0-9_.-]+(:[A-Za-z0-9_.-]+)?$",
-"type": "string"
-},
-"type": "object"
-},
-"flavors": {
-"additionalProperties": {
-"additionalProperties": false,
-"description": "Product flavor definition",
-"properties": {
-"android": {
-"anyOf": [
-{
-"additionalProperties": false,
-"description": "Per-flavor Android build and manifest overrides",
-"properties": {
-"background": {
-"anyOf": [
-{
-"type": "string"
-},
-{
-"type": "null"
-}
-]
-},
-"backgroundDark": {
-"anyOf": [
-{
-"type": "string"
-},
-{
-"type": "null"
-}
-]
-},
-"minSdk": {
-"anyOf": [
-{
-"maximum": 40,
-"minimum": 21,
-"type": "integer"
-},
-{
-"type": "null"
-}
-]
-},
-"permissions": {
-"items": {
-"minLength": 1,
-"type": "string"
-},
-"type": "array"
-},
-"proguardFiles": {
-"items": {
-"minLength": 1,
-"type": "string"
-},
-"type": "array"
-},
-"shares": {
-"anyOf": [
-{
-"additionalProperties": false,
-"description": "Incoming Android share receiving (ACTION_SEND / ACTION_SEND_MULTIPLE) and Direct Share targets; needs @CrowApp, CrowApplication, and crow-system",
-"properties": {
-"directShare": {
-"description": "Optional Direct Share shortcut categories emitted into a <share-target> in @xml/crow_shortcuts",
-"items": {
-"pattern": "^[A-Za-z][A-Za-z0-9_.-]{0,127}$",
-"type": "string"
-},
-"type": "array",
-"uniqueItems": true
-},
-"mimeTypes": {
-"description": "MIME types accepted for single-item Android shares (ACTION_SEND)",
-"items": {
-"pattern": "^(\\*/\\*|[a-z0-9][a-z0-9!#$&^_.+-]*/(\\*|[a-z0-9][a-z0-9!#$&^_.+-]*))$",
-"type": "string"
-},
-"minItems": 1,
-"type": "array",
-"uniqueItems": true
-},
-"multipleMimeTypes": {
-"description": "Optional MIME types accepted for multi-item Android shares (ACTION_SEND_MULTIPLE)",
-"items": {
-"pattern": "^(\\*/\\*|[a-z0-9][a-z0-9!#$&^_.+-]*/(\\*|[a-z0-9][a-z0-9!#$&^_.+-]*))$",
-"type": "string"
-},
-"type": "array",
-"uniqueItems": true
-}
-},
-"required": [
-"mimeTypes"
-],
-"type": "object"
-},
-{
-"type": "null"
-}
-]
-},
-"shortcuts": {
-"anyOf": [
-{
-"description": "Static Android app shortcuts emitted to @xml/crow_shortcuts (up to 10; launchers show at most 4); needs @CrowApp",
-"items": {
-"additionalProperties": false,
-"description": "Static Android app shortcut entry",
-"properties": {
-"categories": {
-"description": "Optional Android shortcut category names",
-"items": {
-"minLength": 1,
-"type": "string"
-},
-"type": "array"
-},
-"disabledMessage": {
-"anyOf": [
-{
-"minLength": 1,
-"type": "string"
-},
-{
-"type": "null"
-}
-],
-"description": "Optional message shown when tapping a disabled pinned shortcut (literal string or @string/...)"
-},
-"enabled": {
-"description": "Whether this static shortcut is enabled (defaults to true)",
-"type": "boolean"
-},
-"icon": {
-"anyOf": [
-{
-"pattern": "@(drawable|mipmap)/[A-Za-z_][A-Za-z0-9_]*",
-"type": "string"
-},
-{
-"type": "null"
-}
-],
-"description": "Optional @drawable/... or @mipmap/... icon reference"
-},
-"id": {
-"description": "Unique static shortcut identifier (safe for XML resource naming)",
-"minLength": 1,
-"pattern": "^[A-Za-z][A-Za-z0-9_.-]{0,63}$",
-"type": "string"
-},
-"longLabel": {
-"anyOf": [
-{
-"minLength": 1,
-"type": "string"
-},
-{
-"type": "null"
-}
-],
-"description": "Optional longer launcher label (literal string or @string/...; recommended <= 25 chars)"
-},
-"route": {
-"description": "Relative route path starting with '/' (opened via crow-shortcut://...) or full deep-link URI",
-"minLength": 1,
-"pattern": "^(/[^\\s#]*|[a-z][a-z0-9+.-]*://[a-z0-9-]+(\\.[a-z0-9-]+)*(/[^\\s?#]*)?)$",
-"type": "string"
-},
-"shortLabel": {
-"description": "Short launcher label (literal string or @string/... resource reference; recommended <= 10 chars)",
-"minLength": 1,
-"type": "string"
-}
-},
-"required": [
-"id",
-"shortLabel",
-"route"
-],
-"type": "object"
-},
-"maxItems": 10,
-"type": "array",
-"uniqueItems": true
-},
-{
-"type": "null"
-}
-]
-},
-"signing": {
-"anyOf": [
-{
-"description": "Android release keystore signing configuration (referencing environment variables)",
-"properties": {
-"keyAlias": {
-"minLength": 1,
-"type": "string"
-},
-"keyPasswordEnv": {
-"anyOf": [
-{
-"minLength": 1,
-"type": "string"
-},
-{
-"type": "null"
-}
-]
-},
-"storeFile": {
-"minLength": 1,
-"type": "string"
-},
-"storePasswordEnv": {
-"anyOf": [
-{
-"minLength": 1,
-"type": "string"
-},
-{
-"type": "null"
-}
-]
-}
-},
-"required": [
-"storeFile",
-"keyAlias"
-],
-"type": "object"
-},
-{
-"type": "null"
-}
-]
-},
-"signingEnvPrefix": {
-"anyOf": [
-{
-"minLength": 1,
-"type": "string"
-},
-{
-"type": "null"
-}
-]
-},
-"splash": {
-"anyOf": [
-{
-"description": "Splash screen appearance (docs/proposal/SPLASH.md §1)",
-"properties": {
-"icon": {
-"anyOf": [
-{
-"pattern": "@(drawable|mipmap)/[A-Za-z_][A-Za-z0-9_]*",
-"type": "string"
-},
-{
-"type": "null"
-}
-],
-"description": "Splash screen icon resource (@drawable/... or @mipmap/...); defaults to android.icon"
-},
-"iconBackground": {
-"anyOf": [
-{
-"pattern": "#([0-9a-fA-F]{6}|[0-9a-fA-F]{8})",
-"type": "string"
-},
-{
-"type": "null"
-}
-],
-"description": "Optional circular backdrop color (#RRGGBB or #AARRGGBB) behind the splash icon"
-}
-},
-"type": "object"
-},
-{
-"type": "null"
-}
-]
-},
-"targetSdk": {
-"anyOf": [
-{
-"maximum": 40,
-"minimum": 26,
-"type": "integer"
-},
-{
-"type": "null"
-}
-]
-}
-},
-"type": "object"
-},
-{
-"type": "null"
-}
-]
-},
-"applicationId": {
-"anyOf": [
-{
-"minLength": 1,
-"type": "string"
-},
-{
-"type": "null"
-}
-]
-},
-"applicationIdSuffix": {
-"anyOf": [
-{
-"minLength": 1,
-"type": "string"
-},
-{
-"type": "null"
-}
-]
-},
-"config": {
-"additionalProperties": {
-"oneOf": [
-{
-"type": "string"
-},
-{
-"type": "boolean"
-},
-{
-"type": "integer"
-},
-{
-"type": "number"
-}
-]
-},
-"description": "Typed key-value config entries emitted onto <package>.CrowConfig",
-"propertyNames": {
-"not": {
-"enum": [
-"APPLICATION_ID",
-"FLAVOR",
-"IS_DEBUG",
-"VERSION_CODE",
-"VERSION_NAME",
-"_",
-"as",
-"break",
-"class",
-"continue",
-"do",
-"else",
-"false",
-"for",
-"fun",
-"if",
-"in",
-"interface",
-"is",
-"null",
-"object",
-"package",
-"return",
-"super",
-"this",
-"throw",
-"true",
-"try",
-"typealias",
-"typeof",
-"val",
-"var",
-"when",
-"while"
-]
-},
-"pattern": "^[A-Za-z_][A-Za-z0-9_]*$"
-},
-"type": "object"
-},
-"dependencies": {
-"additionalProperties": {
-"oneOf": [
-{
-"description": "'bom' or explicit Maven version string",
-"minLength": 1,
-"type": "string"
-},
-{
-"additionalProperties": false,
-"description": "Version managed by the Crow BOM with optional exclusions",
-"properties": {
-"bom": {
-"const": true,
-"type": "boolean"
-},
-"excludes": {
-"items": {
-"minLength": 1,
-"type": "string"
-},
-"type": "array"
-}
-},
-"required": [
-"bom"
-],
-"type": "object"
-},
-{
-"additionalProperties": false,
-"description": "Explicit Maven version specification",
-"properties": {
-"excludes": {
-"items": {
-"minLength": 1,
-"type": "string"
-},
-"type": "array"
-},
-"version": {
-"minLength": 1,
-"type": "string"
-}
-},
-"required": [
-"version"
-],
-"type": "object"
-},
-{
-"additionalProperties": false,
-"description": "Local sibling project path dependency",
-"properties": {
-"path": {
-"minLength": 1,
-"type": "string"
-}
-},
-"required": [
-"path"
-],
-"type": "object"
-}
-]
-},
-"description": "Map of Maven coordinates ('group:artifact') or 'crow-*' shorthands to version, 'bom', or local path specs",
-"propertyNames": {
-"minLength": 1,
-"pattern": "^[A-Za-z0-9_.-]+(:[A-Za-z0-9_.-]+)?$",
-"type": "string"
-},
-"type": "object"
-},
-"icon": {
-"anyOf": [
-{
-"minLength": 1,
-"type": "string"
-},
-{
-"type": "null"
-}
-]
-},
-"label": {
-"anyOf": [
-{
-"minLength": 1,
-"type": "string"
-},
-{
-"type": "null"
-}
-]
-},
-"roundIcon": {
-"anyOf": [
-{
-"minLength": 1,
-"type": "string"
-},
-{
-"type": "null"
-}
-]
-},
-"versionNameSuffix": {
-"anyOf": [
-{
-"minLength": 1,
-"type": "string"
-},
-{
-"type": "null"
-}
-]
-}
-},
-"type": "object"
-},
-"description": "Single-dimension product flavors (free, pro, staging, prod)",
-"propertyNames": {
-"pattern": "^[a-z][a-zA-Z0-9]*$",
-"type": "string"
-},
-"type": "object"
-},
-"jvmTarget": {
-"description": "JVM bytecode target version",
-"maximum": 25,
-"minimum": 11,
-"type": "integer"
-},
-"kotlin": {
-"description": "Kotlin K2 compiler version",
-"minLength": 1,
-"type": "string"
-},
-"name": {
-"description": "Project name",
-"minLength": 1,
-"pattern": "^[A-Za-z][A-Za-z0-9_.-]*$",
-"type": "string"
-},
-"overrides": {
-"additionalProperties": {
-"minLength": 1,
-"type": "string"
-},
-"description": "Forced dependency version overrides",
-"type": "object"
-},
-"package": {
-"description": "Root Kotlin/Android namespace",
-"minLength": 1,
-"pattern": "^[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)+$",
-"type": "string"
-},
-"repositories": {
-"description": "Ordered Maven repositories ('mavenLocal', 'mavenCentral', 'google', URL strings, or { name, url } objects)",
-"oneOf": [
-{
-"items": {
-"oneOf": [
-{
-"minLength": 1,
-"type": "string"
-},
-{
-"additionalProperties": false,
-"properties": {
-"name": {
-"minLength": 1,
-"type": "string"
-},
-"url": {
-"minLength": 1,
-"type": "string"
-}
-},
-"required": [
-"url"
-],
-"type": "object"
-}
-]
-},
-"minItems": 1,
-"type": "array"
-},
-{
-"additionalProperties": {
-"oneOf": [
-{
-"type": "boolean"
-},
-{
-"minLength": 1,
-"type": "string"
-}
-]
-},
-"type": "object"
-}
-]
-},
-"routes": {
-"description": "File-based routing codegen configuration",
-"oneOf": [
-{
-"type": "boolean"
-},
-{
-"additionalProperties": false,
-"description": "File-based routing codegen configuration",
-"properties": {
-"dir": {
-"anyOf": [
-{
-"minLength": 1,
-"type": "string"
-},
-{
-"type": "null"
-}
-]
-},
-"enabled": {
-"type": "boolean"
-},
-"package": {
-"anyOf": [
-{
-"pattern": "^[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)+$",
-"type": "string"
-},
-{
-"type": "null"
-}
-]
-}
-},
-"type": "object"
-}
-]
-},
-"schemaVersion": {
-"description": "Crow manifest schema version (must be 1)",
-"maximum": 1,
-"minimum": 1,
-"type": "integer"
-},
-"sourceRoots": {
-"additionalProperties": false,
-"description": "Explicit Kotlin source root directories overriding Crow's default layout",
-"properties": {
-"main": {
-"items": {
-"minLength": 1,
-"type": "string"
-},
-"type": "array"
-},
-"test": {
-"items": {
-"minLength": 1,
-"type": "string"
-},
-"type": "array"
-}
-},
-"type": "object"
-},
-"symbols": {
-"additionalProperties": false,
-"description": "Material Symbols font subsetting configuration",
-"properties": {
-"keep": {
-"items": {
-"minLength": 1,
-"type": "string"
-},
-"type": "array"
-},
-"subsetFonts": {
-"type": "boolean"
-}
-},
-"type": "object"
-},
-"targets": {
-"description": "Enabled build targets",
-"items": {
-"enum": [
-"android"
-],
-"type": "string"
-},
-"minItems": 1,
-"type": "array",
-"uniqueItems": true
-},
-"testDependencies": {
-"additionalProperties": {
-"oneOf": [
-{
-"description": "'bom' or explicit Maven version string",
-"minLength": 1,
-"type": "string"
-},
-{
-"additionalProperties": false,
-"description": "Version managed by the Crow BOM with optional exclusions",
-"properties": {
-"bom": {
-"const": true,
-"type": "boolean"
-},
-"excludes": {
-"items": {
-"minLength": 1,
-"type": "string"
-},
-"type": "array"
-}
-},
-"required": [
-"bom"
-],
-"type": "object"
-},
-{
-"additionalProperties": false,
-"description": "Explicit Maven version specification",
-"properties": {
-"excludes": {
-"items": {
-"minLength": 1,
-"type": "string"
-},
-"type": "array"
-},
-"version": {
-"minLength": 1,
-"type": "string"
-}
-},
-"required": [
-"version"
-],
-"type": "object"
-},
-{
-"additionalProperties": false,
-"description": "Local sibling project path dependency",
-"properties": {
-"path": {
-"minLength": 1,
-"type": "string"
-}
-},
-"required": [
-"path"
-],
-"type": "object"
-}
-]
-},
-"description": "Map of Maven coordinates ('group:artifact') or 'crow-*' shorthands to version, 'bom', or local path specs",
-"propertyNames": {
-"minLength": 1,
-"pattern": "^[A-Za-z0-9_.-]+(:[A-Za-z0-9_.-]+)?$",
-"type": "string"
-},
-"type": "object"
-},
-"version": {
-"description": "Project semantic version",
-"minLength": 1,
-"type": "string"
-}
-},
-"type": "object"
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "allOf": [
+    {
+      "anyOf": [
+        {
+          "required": [
+            "name"
+          ]
+        },
+        {
+          "properties": {
+            "app": {
+              "required": [
+                "name"
+              ]
+            }
+          },
+          "required": [
+            "app"
+          ]
+        }
+      ]
+    },
+    {
+      "anyOf": [
+        {
+          "required": [
+            "package"
+          ]
+        },
+        {
+          "properties": {
+            "app": {
+              "required": [
+                "package"
+              ]
+            }
+          },
+          "required": [
+            "app"
+          ]
+        }
+      ]
+    }
+  ],
+  "description": "Crow declarative project manifest (crow.jsonc / crow.toml)",
+  "properties": {
+    "$schema": {
+      "anyOf": [
+        {
+          "minLength": 1,
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "Optional JSON Schema URI for IDE autocomplete (excluded from crow.lock manifestHash)"
+    },
+    "android": {
+      "additionalProperties": false,
+      "description": "Android APK & manifest build settings",
+      "properties": {
+        "allowBackup": {
+          "type": "boolean"
+        },
+        "applicationId": {
+          "type": "string"
+        },
+        "background": {
+          "pattern": "#([0-9a-fA-F]{6}|[0-9a-fA-F]{8})",
+          "type": "string"
+        },
+        "backgroundDark": {
+          "anyOf": [
+            {
+              "pattern": "#([0-9a-fA-F]{6}|[0-9a-fA-F]{8})",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "backup": {
+          "anyOf": [
+            {
+              "additionalProperties": false,
+              "description": "What stays out of Android backup",
+              "properties": {
+                "exclude": {
+                  "description": "Kept out of cloud backup and device-to-device transfer",
+                  "items": {
+                    "description": "\"<domain>:<path>\", such as \"file:media/\" (domains: root, file, database, sharedpref, external, device_root, device_file, device_database, device_sharedpref)",
+                    "type": "string"
+                  },
+                  "type": "array",
+                  "uniqueItems": true
+                },
+                "excludeFromCloud": {
+                  "description": "Kept out of cloud backup only; still moves to a new phone in a device transfer",
+                  "items": {
+                    "description": "\"<domain>:<path>\", such as \"file:media/\" (domains: root, file, database, sharedpref, external, device_root, device_file, device_database, device_sharedpref)",
+                    "type": "string"
+                  },
+                  "type": "array",
+                  "uniqueItems": true
+                }
+              },
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "compileSdk": {
+          "description": "Android compileSdk integer (e.g. 37) or '<major>.<minor>' string (e.g. '37.2')",
+          "oneOf": [
+            {
+              "maximum": 40,
+              "minimum": 26,
+              "type": "integer"
+            },
+            {
+              "pattern": "^\\d+(\\.\\d+)?$",
+              "type": "string"
+            }
+          ]
+        },
+        "deepLinks": {
+          "description": "Links the launch activity opens, like raven://agent or https://example.com/app (scheme://host[/path]); needs @CrowApp",
+          "items": {
+            "pattern": "[a-z][a-z0-9+.-]*://[a-z0-9-]+(\\.[a-z0-9-]+)*(/[^\\s?#]*)?",
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "hotReload": {
+          "type": "boolean"
+        },
+        "icon": {
+          "anyOf": [
+            {
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "label": {
+          "anyOf": [
+            {
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "media": {
+          "additionalProperties": false,
+          "description": "Android media playback capabilities",
+          "properties": {
+            "backgroundAudio": {
+              "type": "boolean"
+            },
+            "pictureInPicture": {
+              "type": "boolean"
+            }
+          },
+          "type": "object"
+        },
+        "minSdk": {
+          "maximum": 40,
+          "minimum": 21,
+          "type": "integer"
+        },
+        "permissions": {
+          "items": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "proguardFiles": {
+          "items": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "queryLauncherApps": {
+          "description": "Lets the app list installed apps that have a launcher icon (a MAIN/LAUNCHER <queries> entry, never QUERY_ALL_PACKAGES)",
+          "type": "boolean"
+        },
+        "roundIcon": {
+          "anyOf": [
+            {
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "shares": {
+          "anyOf": [
+            {
+              "additionalProperties": false,
+              "description": "Incoming Android share receiving (ACTION_SEND / ACTION_SEND_MULTIPLE) and Direct Share targets; needs @CrowApp, CrowApplication, and crow-system",
+              "properties": {
+                "directShare": {
+                  "description": "Optional Direct Share shortcut categories emitted into a <share-target> in @xml/crow_shortcuts",
+                  "items": {
+                    "pattern": "^[A-Za-z][A-Za-z0-9_.-]{0,127}$",
+                    "type": "string"
+                  },
+                  "type": "array",
+                  "uniqueItems": true
+                },
+                "mimeTypes": {
+                  "description": "MIME types accepted for single-item Android shares (ACTION_SEND)",
+                  "items": {
+                    "pattern": "^(\\*/\\*|[a-z0-9][a-z0-9!#$&^_.+-]*/(\\*|[a-z0-9][a-z0-9!#$&^_.+-]*))$",
+                    "type": "string"
+                  },
+                  "minItems": 1,
+                  "type": "array",
+                  "uniqueItems": true
+                },
+                "multipleMimeTypes": {
+                  "description": "Optional MIME types accepted for multi-item Android shares (ACTION_SEND_MULTIPLE)",
+                  "items": {
+                    "pattern": "^(\\*/\\*|[a-z0-9][a-z0-9!#$&^_.+-]*/(\\*|[a-z0-9][a-z0-9!#$&^_.+-]*))$",
+                    "type": "string"
+                  },
+                  "type": "array",
+                  "uniqueItems": true
+                }
+              },
+              "required": [
+                "mimeTypes"
+              ],
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "shortcuts": {
+          "description": "Static Android app shortcuts emitted to @xml/crow_shortcuts (up to 10; launchers show at most 4); needs @CrowApp",
+          "items": {
+            "additionalProperties": false,
+            "description": "Static Android app shortcut entry",
+            "properties": {
+              "categories": {
+                "description": "Optional Android shortcut category names",
+                "items": {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "disabledMessage": {
+                "anyOf": [
+                  {
+                    "minLength": 1,
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "Optional message shown when tapping a disabled pinned shortcut (literal string or @string/...)"
+              },
+              "enabled": {
+                "description": "Whether this static shortcut is enabled (defaults to true)",
+                "type": "boolean"
+              },
+              "icon": {
+                "anyOf": [
+                  {
+                    "pattern": "@(drawable|mipmap)/[A-Za-z_][A-Za-z0-9_]*",
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "Optional @drawable/... or @mipmap/... icon reference"
+              },
+              "id": {
+                "description": "Unique static shortcut identifier (safe for XML resource naming)",
+                "minLength": 1,
+                "pattern": "^[A-Za-z][A-Za-z0-9_.-]{0,63}$",
+                "type": "string"
+              },
+              "longLabel": {
+                "anyOf": [
+                  {
+                    "minLength": 1,
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "Optional longer launcher label (literal string or @string/...; recommended <= 25 chars)"
+              },
+              "route": {
+                "description": "Relative route path starting with '/' (opened via crow-shortcut://...) or full deep-link URI",
+                "minLength": 1,
+                "pattern": "^(/[^\\s#]*|[a-z][a-z0-9+.-]*://[a-z0-9-]+(\\.[a-z0-9-]+)*(/[^\\s?#]*)?)$",
+                "type": "string"
+              },
+              "shortLabel": {
+                "description": "Short launcher label (literal string or @string/... resource reference; recommended <= 10 chars)",
+                "minLength": 1,
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "shortLabel",
+              "route"
+            ],
+            "type": "object"
+          },
+          "maxItems": 10,
+          "type": "array",
+          "uniqueItems": true
+        },
+        "signing": {
+          "anyOf": [
+            {
+              "additionalProperties": false,
+              "description": "Android release keystore signing configuration (referencing environment variables)",
+              "properties": {
+                "keyAlias": {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "keyPasswordEnv": {
+                  "anyOf": [
+                    {
+                      "minLength": 1,
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "passwordEnv": {
+                  "anyOf": [
+                    {
+                      "minLength": 1,
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "storeFile": {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "storePasswordEnv": {
+                  "anyOf": [
+                    {
+                      "minLength": 1,
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              },
+              "required": [
+                "storeFile",
+                "keyAlias"
+              ],
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "splash": {
+          "anyOf": [
+            {
+              "additionalProperties": false,
+              "description": "Splash screen appearance (docs/proposal/SPLASH.md \u00a71)",
+              "properties": {
+                "icon": {
+                  "anyOf": [
+                    {
+                      "pattern": "@(drawable|mipmap)/[A-Za-z_][A-Za-z0-9_]*",
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "description": "Splash screen icon resource (@drawable/... or @mipmap/...); defaults to android.icon"
+                },
+                "iconBackground": {
+                  "anyOf": [
+                    {
+                      "pattern": "#([0-9a-fA-F]{6}|[0-9a-fA-F]{8})",
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "description": "Optional circular backdrop color (#RRGGBB or #AARRGGBB) behind the splash icon"
+                }
+              },
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "supportsRtl": {
+          "type": "boolean"
+        },
+        "system": {
+          "additionalProperties": false,
+          "description": "Android system capabilities (exact alarms, foreground work, notification listener, and digital assistant)",
+          "properties": {
+            "assistant": {
+              "description": "Declares CrowVoiceInteractionService, CrowVoiceInteractionSessionService, CrowRecognitionService, @xml/crow_voice_interaction, and ACTION_ASSIST so the app can be selected as the Android digital assistant",
+              "type": "boolean"
+            },
+            "exactAlarms": {
+              "type": "boolean"
+            },
+            "foreground": {
+              "anyOf": [
+                {
+                  "additionalProperties": false,
+                  "description": "Foreground service configuration for crow-system",
+                  "properties": {
+                    "specialUseReason": {
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "description": "Play-review subtype description for specialUse foreground services"
+                    },
+                    "types": {
+                      "description": "Foreground service types declared on crow.system.CrowForegroundService",
+                      "items": {
+                        "enum": [
+                          "dataSync",
+                          "specialUse",
+                          "mediaProcessing"
+                        ],
+                        "type": "string"
+                      },
+                      "minItems": 1,
+                      "type": "array",
+                      "uniqueItems": true
+                    }
+                  },
+                  "required": [
+                    "types"
+                  ],
+                  "type": "object"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "notificationListener": {
+              "description": "Declares CrowNotificationListenerService (BIND_NOTIFICATION_LISTENER_SERVICE) so the app can observe and reply to notifications after the user grants Notification access",
+              "type": "boolean"
+            }
+          },
+          "type": "object"
+        },
+        "targetSdk": {
+          "maximum": 40,
+          "minimum": 26,
+          "type": "integer"
+        },
+        "theme": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "versionCode": {
+          "minimum": 1,
+          "type": "integer"
+        },
+        "versionName": {
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "app": {
+      "additionalProperties": false,
+      "description": "Optional app identity table (alternative to top-level name/version/package)",
+      "properties": {
+        "name": {
+          "description": "Project name",
+          "minLength": 1,
+          "pattern": "^[A-Za-z][A-Za-z0-9_.-]*$",
+          "type": "string"
+        },
+        "package": {
+          "description": "Root Kotlin/Android namespace",
+          "minLength": 1,
+          "pattern": "^[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)+$",
+          "type": "string"
+        },
+        "version": {
+          "description": "Project semantic version",
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "config": {
+      "additionalProperties": {
+        "oneOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "boolean"
+          },
+          {
+            "type": "integer"
+          },
+          {
+            "type": "number"
+          }
+        ]
+      },
+      "description": "Typed key-value config entries emitted onto <package>.CrowConfig",
+      "propertyNames": {
+        "not": {
+          "enum": [
+            "APPLICATION_ID",
+            "FLAVOR",
+            "IS_DEBUG",
+            "VERSION_CODE",
+            "VERSION_NAME",
+            "_",
+            "as",
+            "break",
+            "class",
+            "continue",
+            "do",
+            "else",
+            "false",
+            "for",
+            "fun",
+            "if",
+            "in",
+            "interface",
+            "is",
+            "null",
+            "object",
+            "package",
+            "return",
+            "super",
+            "this",
+            "throw",
+            "true",
+            "try",
+            "typealias",
+            "typeof",
+            "val",
+            "var",
+            "when",
+            "while"
+          ]
+        },
+        "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"
+      },
+      "type": "object"
+    },
+    "crow": {
+      "description": "Crow BOM and compiler plugin version",
+      "oneOf": [
+        {
+          "description": "Crow BOM and compiler plugin version",
+          "minLength": 1,
+          "type": "string"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "jvmTarget": {
+              "maximum": 25,
+              "minimum": 11,
+              "type": "integer"
+            },
+            "kotlin": {
+              "minLength": 1,
+              "type": "string"
+            },
+            "routes": {
+              "type": "boolean"
+            },
+            "version": {
+              "minLength": 1,
+              "type": "string"
+            }
+          },
+          "type": "object"
+        }
+      ]
+    },
+    "defaultFlavor": {
+      "anyOf": [
+        {
+          "minLength": 1,
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "Default product flavor selected when --flavor is omitted"
+    },
+    "dependencies": {
+      "additionalProperties": {
+        "oneOf": [
+          {
+            "description": "'bom' or explicit Maven version string",
+            "minLength": 1,
+            "type": "string"
+          },
+          {
+            "additionalProperties": false,
+            "description": "Version managed by the Crow BOM with optional exclusions",
+            "properties": {
+              "bom": {
+                "const": true,
+                "type": "boolean"
+              },
+              "excludes": {
+                "items": {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "type": "array"
+              }
+            },
+            "required": [
+              "bom"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "Explicit Maven version specification",
+            "properties": {
+              "excludes": {
+                "items": {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "version": {
+                "minLength": 1,
+                "type": "string"
+              }
+            },
+            "required": [
+              "version"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "Local sibling project path dependency",
+            "properties": {
+              "path": {
+                "minLength": 1,
+                "type": "string"
+              }
+            },
+            "required": [
+              "path"
+            ],
+            "type": "object"
+          }
+        ]
+      },
+      "description": "Map of Maven coordinates ('group:artifact') or 'crow-*' shorthands to version, 'bom', or local path specs",
+      "propertyNames": {
+        "minLength": 1,
+        "pattern": "^[A-Za-z0-9_.-]+(:[A-Za-z0-9_.-]+)?$",
+        "type": "string"
+      },
+      "type": "object"
+    },
+    "flavors": {
+      "additionalProperties": {
+        "additionalProperties": false,
+        "description": "Product flavor definition",
+        "properties": {
+          "android": {
+            "anyOf": [
+              {
+                "additionalProperties": false,
+                "description": "Per-flavor Android build and manifest overrides",
+                "properties": {
+                  "background": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "backgroundDark": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "minSdk": {
+                    "anyOf": [
+                      {
+                        "maximum": 40,
+                        "minimum": 21,
+                        "type": "integer"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "permissions": {
+                    "items": {
+                      "minLength": 1,
+                      "type": "string"
+                    },
+                    "type": "array"
+                  },
+                  "proguardFiles": {
+                    "items": {
+                      "minLength": 1,
+                      "type": "string"
+                    },
+                    "type": "array"
+                  },
+                  "shares": {
+                    "anyOf": [
+                      {
+                        "additionalProperties": false,
+                        "description": "Incoming Android share receiving (ACTION_SEND / ACTION_SEND_MULTIPLE) and Direct Share targets; needs @CrowApp, CrowApplication, and crow-system",
+                        "properties": {
+                          "directShare": {
+                            "description": "Optional Direct Share shortcut categories emitted into a <share-target> in @xml/crow_shortcuts",
+                            "items": {
+                              "pattern": "^[A-Za-z][A-Za-z0-9_.-]{0,127}$",
+                              "type": "string"
+                            },
+                            "type": "array",
+                            "uniqueItems": true
+                          },
+                          "mimeTypes": {
+                            "description": "MIME types accepted for single-item Android shares (ACTION_SEND)",
+                            "items": {
+                              "pattern": "^(\\*/\\*|[a-z0-9][a-z0-9!#$&^_.+-]*/(\\*|[a-z0-9][a-z0-9!#$&^_.+-]*))$",
+                              "type": "string"
+                            },
+                            "minItems": 1,
+                            "type": "array",
+                            "uniqueItems": true
+                          },
+                          "multipleMimeTypes": {
+                            "description": "Optional MIME types accepted for multi-item Android shares (ACTION_SEND_MULTIPLE)",
+                            "items": {
+                              "pattern": "^(\\*/\\*|[a-z0-9][a-z0-9!#$&^_.+-]*/(\\*|[a-z0-9][a-z0-9!#$&^_.+-]*))$",
+                              "type": "string"
+                            },
+                            "type": "array",
+                            "uniqueItems": true
+                          }
+                        },
+                        "required": [
+                          "mimeTypes"
+                        ],
+                        "type": "object"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "shortcuts": {
+                    "anyOf": [
+                      {
+                        "description": "Static Android app shortcuts emitted to @xml/crow_shortcuts (up to 10; launchers show at most 4); needs @CrowApp",
+                        "items": {
+                          "additionalProperties": false,
+                          "description": "Static Android app shortcut entry",
+                          "properties": {
+                            "categories": {
+                              "description": "Optional Android shortcut category names",
+                              "items": {
+                                "minLength": 1,
+                                "type": "string"
+                              },
+                              "type": "array"
+                            },
+                            "disabledMessage": {
+                              "anyOf": [
+                                {
+                                  "minLength": 1,
+                                  "type": "string"
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ],
+                              "description": "Optional message shown when tapping a disabled pinned shortcut (literal string or @string/...)"
+                            },
+                            "enabled": {
+                              "description": "Whether this static shortcut is enabled (defaults to true)",
+                              "type": "boolean"
+                            },
+                            "icon": {
+                              "anyOf": [
+                                {
+                                  "pattern": "@(drawable|mipmap)/[A-Za-z_][A-Za-z0-9_]*",
+                                  "type": "string"
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ],
+                              "description": "Optional @drawable/... or @mipmap/... icon reference"
+                            },
+                            "id": {
+                              "description": "Unique static shortcut identifier (safe for XML resource naming)",
+                              "minLength": 1,
+                              "pattern": "^[A-Za-z][A-Za-z0-9_.-]{0,63}$",
+                              "type": "string"
+                            },
+                            "longLabel": {
+                              "anyOf": [
+                                {
+                                  "minLength": 1,
+                                  "type": "string"
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ],
+                              "description": "Optional longer launcher label (literal string or @string/...; recommended <= 25 chars)"
+                            },
+                            "route": {
+                              "description": "Relative route path starting with '/' (opened via crow-shortcut://...) or full deep-link URI",
+                              "minLength": 1,
+                              "pattern": "^(/[^\\s#]*|[a-z][a-z0-9+.-]*://[a-z0-9-]+(\\.[a-z0-9-]+)*(/[^\\s?#]*)?)$",
+                              "type": "string"
+                            },
+                            "shortLabel": {
+                              "description": "Short launcher label (literal string or @string/... resource reference; recommended <= 10 chars)",
+                              "minLength": 1,
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "id",
+                            "shortLabel",
+                            "route"
+                          ],
+                          "type": "object"
+                        },
+                        "maxItems": 10,
+                        "type": "array",
+                        "uniqueItems": true
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "signing": {
+                    "anyOf": [
+                      {
+                        "description": "Android release keystore signing configuration (referencing environment variables)",
+                        "properties": {
+                          "keyAlias": {
+                            "minLength": 1,
+                            "type": "string"
+                          },
+                          "keyPasswordEnv": {
+                            "anyOf": [
+                              {
+                                "minLength": 1,
+                                "type": "string"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          },
+                          "storeFile": {
+                            "minLength": 1,
+                            "type": "string"
+                          },
+                          "storePasswordEnv": {
+                            "anyOf": [
+                              {
+                                "minLength": 1,
+                                "type": "string"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          }
+                        },
+                        "required": [
+                          "storeFile",
+                          "keyAlias"
+                        ],
+                        "type": "object"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "signingEnvPrefix": {
+                    "anyOf": [
+                      {
+                        "minLength": 1,
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "splash": {
+                    "anyOf": [
+                      {
+                        "description": "Splash screen appearance (docs/proposal/SPLASH.md \u00a71)",
+                        "properties": {
+                          "icon": {
+                            "anyOf": [
+                              {
+                                "pattern": "@(drawable|mipmap)/[A-Za-z_][A-Za-z0-9_]*",
+                                "type": "string"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ],
+                            "description": "Splash screen icon resource (@drawable/... or @mipmap/...); defaults to android.icon"
+                          },
+                          "iconBackground": {
+                            "anyOf": [
+                              {
+                                "pattern": "#([0-9a-fA-F]{6}|[0-9a-fA-F]{8})",
+                                "type": "string"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ],
+                            "description": "Optional circular backdrop color (#RRGGBB or #AARRGGBB) behind the splash icon"
+                          }
+                        },
+                        "type": "object"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "targetSdk": {
+                    "anyOf": [
+                      {
+                        "maximum": 40,
+                        "minimum": 26,
+                        "type": "integer"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  }
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "applicationId": {
+            "anyOf": [
+              {
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "applicationIdSuffix": {
+            "anyOf": [
+              {
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "config": {
+            "additionalProperties": {
+              "oneOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "number"
+                }
+              ]
+            },
+            "description": "Typed key-value config entries emitted onto <package>.CrowConfig",
+            "propertyNames": {
+              "not": {
+                "enum": [
+                  "APPLICATION_ID",
+                  "FLAVOR",
+                  "IS_DEBUG",
+                  "VERSION_CODE",
+                  "VERSION_NAME",
+                  "_",
+                  "as",
+                  "break",
+                  "class",
+                  "continue",
+                  "do",
+                  "else",
+                  "false",
+                  "for",
+                  "fun",
+                  "if",
+                  "in",
+                  "interface",
+                  "is",
+                  "null",
+                  "object",
+                  "package",
+                  "return",
+                  "super",
+                  "this",
+                  "throw",
+                  "true",
+                  "try",
+                  "typealias",
+                  "typeof",
+                  "val",
+                  "var",
+                  "when",
+                  "while"
+                ]
+              },
+              "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"
+            },
+            "type": "object"
+          },
+          "dependencies": {
+            "additionalProperties": {
+              "oneOf": [
+                {
+                  "description": "'bom' or explicit Maven version string",
+                  "minLength": 1,
+                  "type": "string"
+                },
+                {
+                  "additionalProperties": false,
+                  "description": "Version managed by the Crow BOM with optional exclusions",
+                  "properties": {
+                    "bom": {
+                      "const": true,
+                      "type": "boolean"
+                    },
+                    "excludes": {
+                      "items": {
+                        "minLength": 1,
+                        "type": "string"
+                      },
+                      "type": "array"
+                    }
+                  },
+                  "required": [
+                    "bom"
+                  ],
+                  "type": "object"
+                },
+                {
+                  "additionalProperties": false,
+                  "description": "Explicit Maven version specification",
+                  "properties": {
+                    "excludes": {
+                      "items": {
+                        "minLength": 1,
+                        "type": "string"
+                      },
+                      "type": "array"
+                    },
+                    "version": {
+                      "minLength": 1,
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "version"
+                  ],
+                  "type": "object"
+                },
+                {
+                  "additionalProperties": false,
+                  "description": "Local sibling project path dependency",
+                  "properties": {
+                    "path": {
+                      "minLength": 1,
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "path"
+                  ],
+                  "type": "object"
+                }
+              ]
+            },
+            "description": "Map of Maven coordinates ('group:artifact') or 'crow-*' shorthands to version, 'bom', or local path specs",
+            "propertyNames": {
+              "minLength": 1,
+              "pattern": "^[A-Za-z0-9_.-]+(:[A-Za-z0-9_.-]+)?$",
+              "type": "string"
+            },
+            "type": "object"
+          },
+          "icon": {
+            "anyOf": [
+              {
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "label": {
+            "anyOf": [
+              {
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "roundIcon": {
+            "anyOf": [
+              {
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "versionNameSuffix": {
+            "anyOf": [
+              {
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "type": "object"
+      },
+      "description": "Single-dimension product flavors (free, pro, staging, prod)",
+      "propertyNames": {
+        "pattern": "^[a-z][a-zA-Z0-9]*$",
+        "type": "string"
+      },
+      "type": "object"
+    },
+    "jvmTarget": {
+      "description": "JVM bytecode target version",
+      "maximum": 25,
+      "minimum": 11,
+      "type": "integer"
+    },
+    "kotlin": {
+      "description": "Kotlin K2 compiler version",
+      "minLength": 1,
+      "type": "string"
+    },
+    "name": {
+      "description": "Project name",
+      "minLength": 1,
+      "pattern": "^[A-Za-z][A-Za-z0-9_.-]*$",
+      "type": "string"
+    },
+    "overrides": {
+      "additionalProperties": {
+        "minLength": 1,
+        "type": "string"
+      },
+      "description": "Forced dependency version overrides",
+      "type": "object"
+    },
+    "package": {
+      "description": "Root Kotlin/Android namespace",
+      "minLength": 1,
+      "pattern": "^[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)+$",
+      "type": "string"
+    },
+    "repositories": {
+      "description": "Ordered Maven repositories ('mavenLocal', 'mavenCentral', 'google', URL strings, or { name, url } objects)",
+      "oneOf": [
+        {
+          "items": {
+            "oneOf": [
+              {
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "name": {
+                    "minLength": 1,
+                    "type": "string"
+                  },
+                  "url": {
+                    "minLength": 1,
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "url"
+                ],
+                "type": "object"
+              }
+            ]
+          },
+          "minItems": 1,
+          "type": "array"
+        },
+        {
+          "additionalProperties": {
+            "oneOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "minLength": 1,
+                "type": "string"
+              }
+            ]
+          },
+          "type": "object"
+        }
+      ]
+    },
+    "routes": {
+      "description": "File-based routing codegen configuration",
+      "oneOf": [
+        {
+          "type": "boolean"
+        },
+        {
+          "additionalProperties": false,
+          "description": "File-based routing codegen configuration",
+          "properties": {
+            "dir": {
+              "anyOf": [
+                {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "enabled": {
+              "type": "boolean"
+            },
+            "package": {
+              "anyOf": [
+                {
+                  "pattern": "^[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)+$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "type": "object"
+        }
+      ]
+    },
+    "schemaVersion": {
+      "description": "Crow manifest schema version (must be 1)",
+      "maximum": 1,
+      "minimum": 1,
+      "type": "integer"
+    },
+    "sourceRoots": {
+      "additionalProperties": false,
+      "description": "Explicit Kotlin source root directories overriding Crow's default layout",
+      "properties": {
+        "main": {
+          "items": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "test": {
+          "items": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "type": "object"
+    },
+    "symbols": {
+      "additionalProperties": false,
+      "description": "Material Symbols font subsetting configuration",
+      "properties": {
+        "keep": {
+          "items": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "subsetFonts": {
+          "type": "boolean"
+        }
+      },
+      "type": "object"
+    },
+    "targets": {
+      "description": "Enabled build targets",
+      "items": {
+        "enum": [
+          "android"
+        ],
+        "type": "string"
+      },
+      "minItems": 1,
+      "type": "array",
+      "uniqueItems": true
+    },
+    "testDependencies": {
+      "additionalProperties": {
+        "oneOf": [
+          {
+            "description": "'bom' or explicit Maven version string",
+            "minLength": 1,
+            "type": "string"
+          },
+          {
+            "additionalProperties": false,
+            "description": "Version managed by the Crow BOM with optional exclusions",
+            "properties": {
+              "bom": {
+                "const": true,
+                "type": "boolean"
+              },
+              "excludes": {
+                "items": {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "type": "array"
+              }
+            },
+            "required": [
+              "bom"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "Explicit Maven version specification",
+            "properties": {
+              "excludes": {
+                "items": {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "version": {
+                "minLength": 1,
+                "type": "string"
+              }
+            },
+            "required": [
+              "version"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "Local sibling project path dependency",
+            "properties": {
+              "path": {
+                "minLength": 1,
+                "type": "string"
+              }
+            },
+            "required": [
+              "path"
+            ],
+            "type": "object"
+          }
+        ]
+      },
+      "description": "Map of Maven coordinates ('group:artifact') or 'crow-*' shorthands to version, 'bom', or local path specs",
+      "propertyNames": {
+        "minLength": 1,
+        "pattern": "^[A-Za-z0-9_.-]+(:[A-Za-z0-9_.-]+)?$",
+        "type": "string"
+      },
+      "type": "object"
+    },
+    "version": {
+      "description": "Project semantic version",
+      "minLength": 1,
+      "type": "string"
+    }
+  },
+  "type": "object"
 }

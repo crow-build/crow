@@ -281,6 +281,52 @@ class AndroidSharesAndActivityTest {
     }
 
     @Test
+    fun recreatedTrampolineStillDeliversTheShareButAHistoryLaunchDoesNot() {
+        val uri = registerExternalFile("photo2", byteArrayOf(0xFF.toByte(), 0xD8.toByte(), 0xFF.toByte(), 1), "image/jpeg")
+        val shareIntent =
+            Intent(Intent.ACTION_SEND).apply {
+                type = "image/*"
+                putExtra(Intent.EXTRA_STREAM, uri)
+            }
+        // Recreated after a rotation or a process death mid-copy: saved state is non-null.
+        val ctrl =
+            Robolectric.buildActivity(CrowShareActivity::class.java, shareIntent)
+                .create(android.os.Bundle())
+        Shadows.shadowOf(Looper.getMainLooper()).idle()
+        val forwarded = Shadows.shadowOf(app).nextStartedActivity
+        assertNotNull(forwarded, "a recreated trampoline must still hand the share over")
+        val received = ArrayList<IncomingShare>()
+        val unsub = app.processHost.shares.onShare { received += it }
+        assertTrue(app.processHost.deliverShareToken(forwarded.getStringExtra(EXTRA_SHARE_TOKEN)!!))
+        assertEquals(1, received.single().streams.size)
+        received.single().release()
+        unsub()
+        ctrl.destroy()
+
+        val fromHistory =
+            Intent(shareIntent).addFlags(Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY)
+        val historyCtrl =
+            Robolectric.buildActivity(CrowShareActivity::class.java, fromHistory).create()
+        Shadows.shadowOf(Looper.getMainLooper()).idle()
+        assertTrue(historyCtrl.get().isFinishing)
+        assertNull(Shadows.shadowOf(app).nextStartedActivity)
+        historyCtrl.destroy()
+    }
+
+    @Test
+    fun ownProviderAddressedThroughAnotherUserIsStillOwn() {
+        val own = "${app.packageName}.fileprovider"
+        assertTrue(CrowShareActivity.isOwnAppAuthority(app, Uri.parse("content://$own/x")))
+        assertTrue(CrowShareActivity.isOwnAppAuthority(app, Uri.parse("content://10@$own/x")))
+        assertFalse(
+            CrowShareActivity.isOwnAppAuthority(
+                app,
+                Uri.parse("content://10@${ExternalTestProvider.AUTHORITY}/x"),
+            )
+        )
+    }
+
+    @Test
     fun filtersNonContentOwnAuthorityOwnUidOverSizeAndOverCountStreams() {
         val pngHeader = byteArrayOf(0x89.toByte(), 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A)
         val validUris =
