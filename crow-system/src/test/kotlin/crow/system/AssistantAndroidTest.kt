@@ -478,7 +478,7 @@ class AssistantAndroidTest {
                 appLabelResolver = { longLabel },
                 webUri =
                     AssistStructureExtractor.sanitizeWebUri(
-                        Uri.parse("https://user:pass@recipes.example.com:8443/bread?token=xyz#top")
+                        Uri.parse("https://user:pass@example.com:8443/bread?token=xyz#top")
                     ),
                 roots = listOf(root),
                 capturedAtMillis = 12345L,
@@ -487,7 +487,7 @@ class AssistantAndroidTest {
         assertNotNull(snap)
         assertEquals("com.android.chrome", snap.packageName)
         assertEquals("A".repeat(50), snap.appLabel)
-        assertEquals("https://recipes.example.com:8443/bread", snap.webUri)
+        assertEquals("https://example.com:8443/bread", snap.webUri)
         assertEquals("Order Summary\n12 Main St\nFast\n2 cups flour\nAdd to shopping list", snap.text)
         assertEquals(12345L, snap.capturedAtMillis)
 
