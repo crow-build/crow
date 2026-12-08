@@ -75,6 +75,8 @@ class ToolSinkCatalogTest {
             "triage_notifications" to ToolSinkClass.LocalOnly,
             "read_notification" to ToolSinkClass.LocalOnly,
             "reply_notification" to ToolSinkClass.OffDeviceSink,
+            // InterAgentTools (cross-raven inbox relay, RAVEN-R8.md §7 & decision 2).
+            "send_to_raven" to ToolSinkClass.OffDeviceSink,
         )
 
     private fun buildShippedTools(): List<AgentTool<*>> {
@@ -139,7 +141,12 @@ class ToolSinkCatalogTest {
                             NotificationReplyOutcome.NotActive
                     }
             ).all()
-        return workspaceTools + timerTools + intentTools + deviceDataTools + notificationTools
+        val interAgentTools =
+            InterAgentTools(
+                currentAgentId = "catalog-agent",
+                relay = RavenRelay { _, _ -> RavenRelayOutcome.Delivered("Other") },
+            ).all()
+        return workspaceTools + timerTools + intentTools + deviceDataTools + notificationTools + interAgentTools
     }
 
     @Test

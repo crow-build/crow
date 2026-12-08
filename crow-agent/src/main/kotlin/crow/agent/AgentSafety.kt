@@ -29,11 +29,11 @@ public enum class Provenance {
  * - Active in R8:
  *   - `"notification:<pkg>"` — an Android notification from package `<pkg>` ([notification]).
  *   - `"screen:<pkg>"` — captured screen text from package `<pkg>` ([screen]).
+ *   - `"raven:<senderId>"` — a cross-raven message from another raven `<senderId>` ([raven]).
  *   - `"contacts"` — contact search output ([CONTACTS]).
  *   - `"calendar"` — calendar event output ([CALENDAR]).
  * - Reserved for later slices:
  *   - `"web:<host>"` — web page or search content fetched from `<host>`.
- *   - `"raven:<senderId>"` — a cross-raven message from another raven `<senderId>`.
  *
  * Collections keep at most [MAX_SOURCES] distinct labels in **oldest-first** order so the root
  * cause that originally tainted the window — and especially system-prompt sources such as
@@ -129,6 +129,17 @@ public object TaintSources {
             normalized
         } else {
             "${PREFIX_SCREEN}unknown"
+        }
+    }
+
+    /** Builds a normalized `"raven:<senderId>"` label for a cross-raven message (`RAVEN-R8.md` §7). */
+    public fun raven(senderId: String, secretValues: Collection<String> = emptyList()): String {
+        val clean = senderId.trim()
+        val normalized = normalize("$PREFIX_RAVEN$clean", secretValues)
+        return if (normalized != null && normalized.length > PREFIX_RAVEN.length) {
+            normalized
+        } else {
+            "${PREFIX_RAVEN}unknown"
         }
     }
 

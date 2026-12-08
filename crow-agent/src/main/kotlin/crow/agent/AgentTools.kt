@@ -112,6 +112,17 @@ public data class ToolCallContext(
      * suitable for keyed idempotency and artifact recovery (`RAVEN-R6.md` §2).
      */
     val idempotencyKey: String,
+    /**
+     * Maximum cross-raven relay hop count absorbed by the enclosing run (`RAVEN-R8.md` §7). `0`
+     * for runs started directly by the person or non-raven events.
+     */
+    val hopCount: Int = 0,
+    /**
+     * Number of times this tool already completed without error earlier in [runId] (replayed
+     * durably from the event log plus earlier calls in the same turn), enabling per-run caps such
+     * as [InterAgentTools.MAX_SENDS_PER_RUN] to hold across approval pauses and crash recovery.
+     */
+    val priorSuccessfulCallsInRun: Int = 0,
 )
 
 /**

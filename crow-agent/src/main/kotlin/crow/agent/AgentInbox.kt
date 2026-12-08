@@ -3,6 +3,7 @@ package crow.agent
 import crow.agent.AgentJsonCodec.bool
 import crow.agent.AgentJsonCodec.num
 import crow.agent.AgentJsonCodec.obj
+import crow.agent.AgentJsonCodec.optLong
 import crow.agent.AgentJsonCodec.optString
 import crow.agent.AgentJsonCodec.parseObject
 import crow.agent.AgentJsonCodec.reqBool
@@ -70,12 +71,23 @@ public sealed interface InboxEvent {
         override val createdAtMillis: Long,
         /**
          * Counts of sensitive tokens already redacted at the capture boundary (for example
-         * `AndroidAssistantRelay`) before this event entered the inbox (`RAVEN-R8.md` §§2.1, 4.3).
-         * Merged with any additional matches caught during [AgentRunner] ingestion so
-         * [PrivacyReceipt.hiddenItems] stays accurate even when [text] is pre-filtered.
+         * `AndroidAssistantRelay` or [InterAgentTools]) before this event entered the inbox
+         * (`RAVEN-R8.md` §§2.1, 4.3, 7). Merged with any additional matches caught during
+         * [AgentRunner] ingestion so [PrivacyReceipt.hiddenItems] stays accurate even when [text]
+         * is pre-filtered.
          */
         val hiddenItems: List<HiddenItem> = emptyList(),
-    ) : InboxEvent
+        /**
+         * Cross-raven relay hop count (`RAVEN-R8.md` §7). `0` for non-raven external events;
+         * incremented by 1 on each `send_to_raven` hop so relay chains stop at
+         * [InterAgentTools.MAX_HOPS].
+         */
+        val hopCount: Int = 0,
+    ) : InboxEvent {
+        init {
+            require(hopCount >= 0) { "hopCount must be non-negative: $hopCount" }
+        }
+    }
 }
 
 /** One queued [InboxEvent] paired with its monotonically increasing inbox sequence number [seq]. */
@@ -340,6 +352,10 @@ public class FileAgentInbox(
                                 event.hiddenItems
                                     .takeIf { it.isNotEmpty() }
                                     ?.let { "hiddenItems" to AgentJsonCodec.encodeHiddenItems(it) },
+                                // Omitted when zero so pre-R8f readers and WAL files stay identical.
+                                event.hopCount
+                                    .takeIf { it > 0 }
+                                    ?.let { "hopCount" to num(it.toLong()) },
                             )
                             .toTypedArray()
                     )
@@ -385,6 +401,10 @@ public class FileAgentInbox(
                         provenance = Provenance.valueOf(o.reqString("provenance")),
                         createdAtMillis = ts,
                         hiddenItems = AgentJsonCodec.decodeHiddenItems(o),
+                        hopCount =
+                            o.optLong("hopCount")?.toInt()?.also {
+                                check(it >= 0) { "Negative hopCount: $it" }
+                            } ?: 0,
                     )
                 else -> throw IllegalStateException("Unknown InboxEvent type: '$type'")
             }

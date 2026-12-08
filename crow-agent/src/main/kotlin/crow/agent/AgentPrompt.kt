@@ -21,9 +21,9 @@ public object AgentPrompt {
     /**
      * The system prompt for [profile]. [user] is `USER.md` and [memoryIndex] the agent's
      * `memory/INDEX.md` (both already cut to size); [others] lists the other agents (name and id),
-     * so the primary agent can point the person to them. Without [workspaceTools] (a host that
-     * doesn't run the file tools yet) the prompt doesn't mention them, so the model never calls a
-     * tool it doesn't have.
+     * so every agent knows who else exists and can point the person to them or message them.
+     * Without [workspaceTools] (a host that doesn't run the file tools yet) the prompt doesn't
+     * mention them, so the model never calls a tool it doesn't have.
      */
     public fun compose(
         profile: AgentProfile,
@@ -47,16 +47,15 @@ public object AgentPrompt {
             else ", one of the person's ravens."
         )
         if (profile.soul.isNotBlank()) appendLine(profile.soul.trim())
-        if (profile.primary) {
-            if (workspaceTools)
-                appendLine(
-                    "You keep USER.md: when you learn a lasting fact or preference about the person, " +
-                        "add it there (edit or write USER.md)."
-                )
-            if (others.isNotEmpty()) {
-                appendLine("The person's other ravens (suggest one when the request is its job):")
-                for (o in others) appendLine("- ${o.identity.name} (${o.id})${o.rules.firstLine()}")
-            }
+        if (profile.primary && workspaceTools) {
+            appendLine(
+                "You keep USER.md: when you learn a lasting fact or preference about the person, " +
+                    "add it there (edit or write USER.md)."
+            )
+        }
+        if (others.isNotEmpty()) {
+            appendLine("The person's other ravens (suggest one when the request is its job):")
+            for (o in others) appendLine("- ${o.identity.name} (${o.id})${o.rules.firstLine()}")
         }
 
         appendLine()

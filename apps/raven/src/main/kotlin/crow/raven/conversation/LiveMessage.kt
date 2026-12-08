@@ -33,6 +33,7 @@ public class LiveMessage(
     initialResuming: Boolean = false,
     initialFreshAfter: Boolean = false,
     initialTimerLabel: String? = null,
+    initialSenderLabel: String? = null,
 ) {
     public val text: Signal<String> = signal(initialText)
     public val thinking: Signal<String> = signal(initialThinking)
@@ -63,6 +64,9 @@ public class LiveMessage(
 
     /** Label of the timer that woke this reply, or `null` for normal replies (`RAVEN-R6.md` §4). */
     public val timerLabel: Signal<String?> = signal(initialTimerLabel)
+
+    /** Display name of the raven that woke this reply, or `null` for normal replies (`RAVEN-R8.md` §7). */
+    public val senderLabel: Signal<String?> = signal(initialSenderLabel)
 
     /**
      * `true` while a recovered run is resuming after a process kill before new stream deltas arrive
@@ -103,6 +107,7 @@ public class LiveMessage(
             runId = runId.peek(),
             freshAfter = freshAfter.peek(),
             timerLabel = timerLabel.peek(),
+            senderLabel = senderLabel.peek(),
         )
 
     public companion object {
@@ -122,6 +127,7 @@ public class LiveMessage(
                 initialRunId = msg.runId,
                 initialFreshAfter = msg.freshAfter,
                 initialTimerLabel = msg.timerLabel,
+                initialSenderLabel = msg.senderLabel,
             )
     }
 }
