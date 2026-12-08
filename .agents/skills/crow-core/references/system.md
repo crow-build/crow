@@ -80,7 +80,7 @@ Needs `android.system.notificationListener: true` and the person turning on Noti
 
 ## 6c. Digital Assistant Role (`process.assistant`)
 
-Needs `android.system.assistant: true` (emits `CrowVoiceInteractionService`, `CrowVoiceInteractionSessionService`, stub `CrowRecognitionService`, `@xml/crow_voice_interaction` with `supportsLaunchVoiceAssistFromKeyguard="false"`, and `ACTION_ASSIST`) and the person choosing the app in Settings (`permissions.openSettings(SpecialAccess.AssistantRole)`). `assistant.isDefaultAssistant` shares the same signal as that special access. `assistant.screenTextEnabled` defaults to `false`: while off, `AssistStructure` is never read; when on, `AssistStructureExtractor` walks up to 200 visible nodes / 16 KB UTF-8, strips password/credit-card/OTP fields, caps app labels at 50 chars, and ignores screenshots (`onHandleScreenshot`). Set `assistant.deepLinkScheme` (e.g. `"raven"`) so the session hands off via `<scheme>://assistant?token=<id>` right after `onAssist { }` listeners run (pair with `AndroidAssistantRelay` in `crow-agent-android` for a single-use 60-second filtered in-memory buffer). Test with `FakeAssistant` (`setDefaultAssistant`, `invoke`, `openedDeepLinks`).
+Needs `android.system.assistant: true` (emits `CrowVoiceInteractionService`, `CrowVoiceInteractionSessionService`, stub `CrowRecognitionService`, `@xml/crow_voice_interaction` with `supportsLaunchVoiceAssistFromKeyguard="false"`, and `ACTION_ASSIST`) and the person choosing the app in Settings (`permissions.openSettings(SpecialAccess.AssistantRole)`). `assistant.isDefaultAssistant` shares the same signal as that special access. `assistant.screenTextEnabled` defaults to `false`: while off, Android isn't asked for `AssistStructure` and the session never reads it; when on, `AssistStructureExtractor` walks up to 200 visible nodes / 16 KB UTF-8 and strips password, card, PIN and OTP fields, and caps app labels at 50 chars. Android is never asked for a screenshot. If assist data hasn't arrived 3 s after the session shows, the app opens without it. Set `assistant.deepLinkScheme` (e.g. `"raven"`) so the session hands off via `<scheme>://assistant?token=<id>` right after `onAssist { }` listeners run (pair with `AndroidAssistantRelay` in `crow-agent-android` for a single-use 60-second filtered in-memory buffer). Test with `FakeAssistant` (`setDefaultAssistant`, `invoke`, `openedDeepLinks`).
 
 ## 7. Deterministic Testing with Fakes & `TestSystemClock`
 
@@ -104,6 +104,7 @@ interface Alarms
     fun register(name: String, handler: suspend AlarmScope.(payload: String) -> Unit)
     fun set(alarm: Alarm)
     fun cancel(name: String)
+val ProcessHost.assistant: Assistant
 val ProcessHost.biometrics: Biometrics
 class FakeAlarms
     constructor(process: ProcessHost, initialExactAllowed: Boolean = true)
