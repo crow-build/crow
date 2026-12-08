@@ -29,6 +29,7 @@ import crow.raven.models.ModelCatalog
 import crow.raven.models.ModelPicker
 import crow.raven.notify.NotificationSettingsSection
 import crow.raven.ravens.Ravens
+import crow.raven.safety.AssistantSettingsSection
 import crow.raven.safety.ReactiveScopeStore
 import crow.raven.safety.SafetySettingsSection
 import crow.raven.timers.ExactAlarmsSettingsGroup
@@ -198,7 +199,7 @@ internal fun SettingsScreen(
                 }
             }
 
-            // 4. Appearance: light/dark, theme color, glass
+            // 5. Appearance: light/dark, theme color, glass
             ListGroup(header = "APPEARANCE") {
                 Column(
                     Modifier.fillMaxWidth().padding(16.dp),
@@ -241,10 +242,10 @@ internal fun SettingsScreen(
                 }
             }
 
-            // 5. Notifications: default daily budget, quiet hours, and permission banner
+            // 6. Notifications: default daily budget, quiet hours, and permission banner
             NotificationSettingsSection(settings = settings)
 
-            // 6. Safety & permissions: "Who can do what", Vault, Simple/Strict default, reset specialists
+            // 7. Safety & permissions: "Who can do what", Vault, Simple/Strict default, reset specialists
             SafetySettingsSection(
                 settings = settings,
                 ravens = ravens,
@@ -254,10 +255,13 @@ internal fun SettingsScreen(
                 onOpenNotificationAccess = onOpenNotificationAccess,
             )
 
-            // 7. Timers: shown only when the OS requires user permission for exact alarms
+            // 8. Assistant: Digital assistant role and default-off screen-text toggle
+            AssistantSettingsSection(settings = settings)
+
+            // 9. Timers: shown only when the OS requires user permission for exact alarms
             ExactAlarmsSettingsGroup()
 
-            // 7. Debug backend switcher (selects FakeBackend for offline testing / emulator checks)
+            // 10. Debug backend switcher (selects FakeBackend for offline testing / emulator checks)
             ListGroup(
                 header = "DEBUG",
                 footer =

@@ -61,13 +61,20 @@ public sealed interface InboxEvent {
         val provenance: Provenance = Provenance.Trusted,
     ) : InboxEvent
 
-    /** External event (notification, webhook, other raven message), untrusted by default. */
+    /** External event (notification, screen snapshot, webhook, other raven message), untrusted by default. */
     public data class ExternalEvent(
         val id: String,
         val source: String,
         val text: String,
         val provenance: Provenance = Provenance.Untrusted,
         override val createdAtMillis: Long,
+        /**
+         * Counts of sensitive tokens already redacted at the capture boundary (for example
+         * `AndroidAssistantRelay`) before this event entered the inbox (`RAVEN-R8.md` §§2.1, 4.3).
+         * Merged with any additional matches caught during [AgentRunner] ingestion so
+         * [PrivacyReceipt.hiddenItems] stays accurate even when [text] is pre-filtered.
+         */
+        val hiddenItems: List<HiddenItem> = emptyList(),
     ) : InboxEvent
 }
 
@@ -322,12 +329,19 @@ public class FileAgentInbox(
                     )
                 is InboxEvent.ExternalEvent ->
                     obj(
-                        "type" to str("external_event"),
-                        "id" to str(event.id),
-                        "source" to str(event.source),
-                        "text" to str(event.text),
-                        "provenance" to str(event.provenance.name),
-                        "ts" to num(event.createdAtMillis),
+                        *listOfNotNull(
+                                "type" to str("external_event"),
+                                "id" to str(event.id),
+                                "source" to str(event.source),
+                                "text" to str(event.text),
+                                "provenance" to str(event.provenance.name),
+                                "ts" to num(event.createdAtMillis),
+                                // Omitted when empty so pre-R8c2 readers and WAL files stay identical.
+                                event.hiddenItems
+                                    .takeIf { it.isNotEmpty() }
+                                    ?.let { "hiddenItems" to AgentJsonCodec.encodeHiddenItems(it) },
+                            )
+                            .toTypedArray()
                     )
             }.toJsonString()
 
@@ -370,6 +384,7 @@ public class FileAgentInbox(
                         text = o.reqString("text"),
                         provenance = Provenance.valueOf(o.reqString("provenance")),
                         createdAtMillis = ts,
+                        hiddenItems = AgentJsonCodec.decodeHiddenItems(o),
                     )
                 else -> throw IllegalStateException("Unknown InboxEvent type: '$type'")
             }

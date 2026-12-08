@@ -122,6 +122,16 @@ public class ChatSettings(
     public val hideSensitive: Signal<Boolean> =
         store.state(StoreKeys.boolean("settings.hideSensitive", true))
 
+    /**
+     * Whether invoking Raven as Android's digital assistant attaches visible screen text from the
+     * foreground app as a dismissible composer chip (`RAVEN-R8.md` §4.3, decision 10C).
+     *
+     * Ships **off by default**: while `false`, `ProcessHost.assistant.screenTextEnabled` stays
+     * `false`, Android is told not to collect `AssistStructure`, and no screen chip is ever shown.
+     */
+    public val includeScreenText: Signal<Boolean> =
+        store.state(StoreKeys.boolean("settings.includeScreenText", false))
+
     /** The runner's filter mode for [hideSensitive]. Untracked, so runners may call it from IO. */
     public fun sensitiveFilterMode(): SensitiveFilterMode =
         if (hideSensitive.peek()) SensitiveFilterMode.ExternalOnly else SensitiveFilterMode.Off

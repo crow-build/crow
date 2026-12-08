@@ -453,7 +453,7 @@ class RavenR7eVaultUiTest {
             // 1. PermissionsMatrixScreen shows Visa Main under both ravens; rapid back-to-back
             //    revokes + immediate screen unmount still persist BOTH revocations on process scope!
             val matrixMounted = signal(true)
-            headless(widthDp = 411, heightDp = 1800, density = 1f, processHost = process) {
+            headless(widthDp = 411, heightDp = 2100, density = 1f, processHost = process) {
                 if (matrixMounted.value) {
                     LensTheme(dark = true) {
                         PermissionsMatrixScreen(

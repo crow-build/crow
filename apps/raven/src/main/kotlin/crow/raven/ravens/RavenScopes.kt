@@ -32,6 +32,7 @@ internal object RavenScopes {
             Capability.Timers,
             Capability.Intents,
             Capability.NotificationListener,
+            Capability.ScreenContext,
             Capability.Location,
             Capability.Contacts,
             Capability.Calendar,
@@ -56,6 +57,9 @@ internal object RavenScopes {
             // Notifications and device-data capabilities default to Ask for every template,
             // primary included (`RAVEN-R8.md` §3.2 gate 3, §6.1).
             Capability.NotificationListener to CapabilityGrantState.Ask,
+            // Attaching the screen-text chip is the person's own act on the primary raven;
+            // still gated by the default-off Settings switch and AssistantRole (`RAVEN-R8.md` §4.3).
+            Capability.ScreenContext to CapabilityGrantState.Allowed,
             Capability.Location to CapabilityGrantState.Ask,
             Capability.Contacts to CapabilityGrantState.Ask,
             Capability.Calendar to CapabilityGrantState.Ask,
@@ -73,6 +77,7 @@ internal object RavenScopes {
             Capability.WorkspaceShell to CapabilityGrantState.Ask,
             Capability.Intents to CapabilityGrantState.Ask,
             Capability.NotificationListener to CapabilityGrantState.Ask,
+            Capability.ScreenContext to CapabilityGrantState.Ask,
             Capability.Location to CapabilityGrantState.Ask,
             Capability.Contacts to CapabilityGrantState.Ask,
             Capability.Calendar to CapabilityGrantState.Ask,

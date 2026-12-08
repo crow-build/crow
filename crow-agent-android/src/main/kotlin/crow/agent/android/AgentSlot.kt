@@ -3,9 +3,12 @@ package crow.agent.android
 import crow.agent.AgentEvent
 import crow.agent.AgentEventEntry
 import crow.agent.AgentEventLog
+import crow.agent.AgentInbox
 import crow.agent.AgentRunner
 import crow.agent.FileAgentEventLog
 import crow.agent.FileAgentInbox
+import crow.agent.InboxEntry
+import crow.agent.InboxEvent
 import java.io.File
 import kotlinx.coroutines.Job
 
@@ -70,7 +73,7 @@ internal class AgentSlot(
     var closingJob: Job? = null
 
     private var events: FileAgentEventLog? = null
-    private var inbox: FileAgentInbox? = null
+    private var inbox: BatchingInbox? = null
 
     /** Chains a log/runner turn after [tail] under [queueLock]. Performs zero disk I/O. */
     fun <J : Job> enqueueTurn(start: (before: Job?) -> J): J =
@@ -125,10 +128,13 @@ internal class AgentSlot(
         }
 
     /** Lazily opens `inbox/`; call only on the `io` context inside a queued turn. */
-    fun inbox(): FileAgentInbox =
+    fun inbox(): BatchingInbox =
         synchronized(filesLock) {
             check(!closed) { "Agent slot '$agentId' is closed" }
-            inbox ?: FileAgentInbox(File(root, "inbox"), fsync = fsync).also { inbox = it }
+            inbox
+                ?: BatchingInbox(FileAgentInbox(File(root, "inbox"), fsync = fsync)).also {
+                    inbox = it
+                }
         }
 
     /** Marks [closed] and closes any opened `events.wal` and `inbox/`; call only on `io`. */
@@ -146,6 +152,44 @@ internal class AgentSlot(
                 }
             }
         }
+    }
+}
+
+/**
+ * Synchronizes multi-event batch writes against [AgentInbox.pending] reads so an active
+ * [AgentRunner]'s mid-run safe-point drain never observes a half-written batch (`RAVEN-R8.md` §4.3).
+ */
+internal class BatchingInbox(
+    private val delegate: FileAgentInbox,
+) : AgentInbox {
+    private val batchLock: Any = Any()
+
+    override fun enqueue(event: InboxEvent): Long =
+        synchronized(batchLock) { delegate.enqueue(event) }
+
+    /** Appends every event in [events] atomically with respect to [pending]. */
+    fun enqueueAll(
+        events: List<InboxEvent>,
+        afterEach: ((InboxEvent) -> Unit)? = null,
+    ) {
+        synchronized(batchLock) {
+            for (event in events) {
+                delegate.enqueue(event)
+                afterEach?.invoke(event)
+            }
+        }
+    }
+
+    override fun pending(): List<InboxEntry> = synchronized(batchLock) { delegate.pending() }
+
+    override fun acknowledgeUpTo(seq: Long) {
+        synchronized(batchLock) { delegate.acknowledgeUpTo(seq) }
+    }
+
+    override fun lastAckedSeq(): Long = synchronized(batchLock) { delegate.lastAckedSeq() }
+
+    override fun close() {
+        synchronized(batchLock) { delegate.close() }
     }
 }
 

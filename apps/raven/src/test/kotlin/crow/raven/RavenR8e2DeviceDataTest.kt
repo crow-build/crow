@@ -559,12 +559,12 @@ class RavenR8e2DeviceDataTest {
                 .use { app ->
                     app.settle()
                     assertNotNull(onScreen(app, "Phone permissions"))
-                    // Notifications, Location, Contacts, Calendar chips exist; Assistant waits for R8c2.
+                    // All five OS-backed R8 capabilities show phone-permission chips.
                     assertNotNull(findNodeByContentDescription(app, "Notifications phone permission"))
+                    assertNotNull(findNodeByContentDescription(app, "Assistant phone permission"))
                     assertNotNull(findNodeByContentDescription(app, "Location phone permission"))
                     assertNotNull(findNodeByContentDescription(app, "Contacts phone permission"))
                     assertNotNull(findNodeByContentDescription(app, "Calendar phone permission"))
-                    assertNull(findNodeByContentDescription(app, "Assistant phone permission"))
 
                     // Verify 48 dp min touch targets and initial TalkBack state descriptions.
                     for (label in listOf("Location", "Contacts", "Calendar")) {

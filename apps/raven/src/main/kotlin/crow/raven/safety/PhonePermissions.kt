@@ -21,20 +21,29 @@ internal object PhonePermissions {
 
     /**
      * OS-backed capabilities shown as chips in the "Phone permissions" card on
-     * `PermissionsMatrixScreen` (`RAVEN-R8.md` §6.2). Assistant joins with R8c2.
+     * `PermissionsMatrixScreen` (`RAVEN-R8.md` §6.2).
      */
     val CHIP_CAPABILITIES: List<Capability> =
         listOf(
             Capability.NotificationListener,
+            Capability.ScreenContext,
             Capability.Location,
             Capability.Contacts,
             Capability.Calendar,
         )
 
+    /** Display label for one Phone permissions chip on `PermissionsMatrixScreen`. */
+    fun chipLabel(capability: Capability): String =
+        when (capability) {
+            Capability.ScreenContext -> "Assistant"
+            else -> CapabilityMeta.info(capability).shortLabel
+        }
+
     /** Android [SpecialAccess] page backing [capability], or `null` if not a special-access gate. */
     fun specialAccessFor(capability: Capability): SpecialAccess? =
         when (capability) {
             Capability.NotificationListener -> SpecialAccess.NotificationListener
+            Capability.ScreenContext -> SpecialAccess.AssistantRole
             else -> null
         }
 

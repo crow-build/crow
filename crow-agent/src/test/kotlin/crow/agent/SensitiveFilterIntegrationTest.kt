@@ -381,4 +381,138 @@ class SensitiveFilterIntegrationTest {
         assertEquals("contacts", TaintSources.CONTACTS)
         assertEquals("calendar", TaintSources.CALENDAR)
     }
+
+    @Test
+    fun preFilteredExternalEventPreservesAndMergesHiddenItemsOnPrivacyReceipt() = runBlocking {
+        val preFiltered =
+            SensitiveContentFilter.filter(
+                text = "Your Chase verification code is 849201.",
+                source = TaintSources.screen("com.bank.app"),
+            )
+        assertEquals(listOf(HiddenItem(HiddenItemKind.OtpCode, 1)), preFiltered.hiddenItems)
+
+        val clock = TestAgentClock(initialMillis = 5_000L)
+        val log = InMemoryAgentEventLog()
+        val inbox = InMemoryAgentInbox()
+        val provider =
+            FakeModelProvider(
+                listOf(
+                    ModelResponse("Summarized."),
+                    ModelResponse("Merged."),
+                )
+            )
+        val runner =
+            AgentRunner(
+                agentId = "primary",
+                model = "test/m",
+                systemPrompt = "Help.",
+                provider = provider,
+                eventLog = log,
+                inbox = inbox,
+                clock = clock,
+            )
+
+        // 1. Pre-filtered screen snapshot (no raw OTP remains in text) still reports OtpCode(1) on receipt.
+        inbox.enqueue(
+            InboxEvent.ExternalEvent(
+                id = "screen:tok_1",
+                source = TaintSources.screen("com.bank.app"),
+                text = preFiltered.text,
+                provenance = Provenance.Untrusted,
+                createdAtMillis = clock.nowMillis(),
+                hiddenItems = preFiltered.hiddenItems,
+            )
+        )
+        inbox.enqueue(
+            InboxEvent.UserMessage(
+                id = "u_1",
+                text = "Summarize this",
+                provenance = Provenance.Trusted,
+                createdAtMillis = clock.nowMillis() + 1L,
+            )
+        )
+        val run1 = runner.runPending()
+        assertEquals(AgentRunStatus.Completed, run1.status)
+        val absorbed1 =
+            log.readFrom(0L)
+                .map { it.event }
+                .filterIsInstance<AgentEvent.UserMessage>()
+                .single { it.id == "screen:tok_1" }
+        assertEquals(listOf(HiddenItem(HiddenItemKind.OtpCode, 1)), absorbed1.hiddenItems)
+        assertEquals(listOf(HiddenItem(HiddenItemKind.OtpCode, 1)), run1.receipts.single().hiddenItems)
+
+        // 2. When pre-filtered hiddenItems combine with newly caught tokens during ingestion, counts merge.
+        runner.startFresh()
+        inbox.enqueue(
+            InboxEvent.ExternalEvent(
+                id = "screen:tok_2",
+                source = TaintSources.screen("com.bank.app"),
+                text = "${preFiltered.text} Backup token sk-proj-abcdefghijklmnopqrstuvwxyz1234",
+                provenance = Provenance.Untrusted,
+                createdAtMillis = clock.nowMillis() + 10L,
+                hiddenItems = preFiltered.hiddenItems,
+            )
+        )
+        val run2 = runner.runPending()
+        assertEquals(AgentRunStatus.Completed, run2.status)
+        val expectedMerged =
+            listOf(
+                HiddenItem(HiddenItemKind.OtpCode, 1),
+                HiddenItem(HiddenItemKind.RawCredential, 1),
+            )
+        assertEquals(expectedMerged, run2.receipts.single().hiddenItems)
+    }
+
+    @Test
+    fun fileAgentInboxRoundTripsExternalEventHiddenItemsAndDecodesLegacyFormat() {
+        val dir = Files.createTempDirectory("crow-inbox-hidden").toFile().apply { deleteOnExit() }
+        val hidden =
+            listOf(
+                HiddenItem(HiddenItemKind.OtpCode, 1),
+                HiddenItem(HiddenItemKind.MoneyAmount, 2),
+            )
+        val withHidden =
+            InboxEvent.ExternalEvent(
+                id = "screen:tok_a",
+                source = TaintSources.screen("com.android.chrome"),
+                text = "Code [hidden:2fa-code] balance [hidden:amount] [hidden:account]",
+                provenance = Provenance.Untrusted,
+                createdAtMillis = 100L,
+                hiddenItems = hidden,
+            )
+        val withoutHidden =
+            InboxEvent.ExternalEvent(
+                id = "screen:tok_b",
+                source = TaintSources.screen("com.android.chrome"),
+                text = "Plain recipe text",
+                provenance = Provenance.Untrusted,
+                createdAtMillis = 200L,
+            )
+
+        // Encoded JSON omits "hiddenItems" when empty and includes it when non-empty.
+        val encodedEmpty = FileAgentInbox.encodeInboxEvent(withoutHidden)
+        assertFalse("hiddenItems" in encodedEmpty, "Empty hiddenItems should be omitted: $encodedEmpty")
+        val encodedNonEmpty = FileAgentInbox.encodeInboxEvent(withHidden)
+        assertTrue("hiddenItems" in encodedNonEmpty, "Non-empty hiddenItems should be persisted: $encodedNonEmpty")
+
+        FileAgentInbox(dir, fsync = false).use { inbox ->
+            inbox.enqueue(withHidden)
+            inbox.enqueue(withoutHidden)
+        }
+        FileAgentInbox(dir, fsync = false).use { inbox ->
+            val pending = inbox.pending().map { it.event }
+            assertEquals(listOf(withHidden, withoutHidden), pending)
+        }
+
+        // Legacy external_event WAL payload written before hiddenItems existed decodes with emptyList().
+        val legacyRaw =
+            """{"type":"external_event","id":"old_ext","source":"notification:com.chat","text":"hello","provenance":"Untrusted","ts":42}"""
+        val decoded = FileAgentInbox.decodeInboxEvent(legacyRaw) as InboxEvent.ExternalEvent
+        assertEquals("old_ext", decoded.id)
+        assertEquals("notification:com.chat", decoded.source)
+        assertEquals("hello", decoded.text)
+        assertEquals(Provenance.Untrusted, decoded.provenance)
+        assertEquals(42L, decoded.createdAtMillis)
+        assertTrue(decoded.hiddenItems.isEmpty())
+    }
 }

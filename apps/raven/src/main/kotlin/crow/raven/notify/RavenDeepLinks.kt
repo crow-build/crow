@@ -5,23 +5,29 @@ import java.net.URLDecoder
 import java.net.URLEncoder
 
 /**
- * Parsed notification / external deep link targeting a raven or one of its pending approvals
- * (`RAVEN-R6.md` §5).
+ * Parsed notification, assistant, or external deep link targeting a raven or one of its pending
+ * approvals (`RAVEN-R6.md` §5, `RAVEN-R8.md` §4.2).
  */
 public sealed interface RavenDeepLink {
-    /** Target raven identifier (`AgentProfile.id`). */
-    public val ravenId: String
-
     /** Opens [ravenId]'s conversation (`raven://agent/<id>`). */
-    public data class Agent(override val ravenId: String) : RavenDeepLink
+    public data class Agent(public val ravenId: String) : RavenDeepLink
 
     /**
      * Opens [ravenId]'s conversation scrolled to pending approval [approvalId]
      * (`raven://agent/<id>/approval/<aprId>`).
      */
     public data class Approval(
-        override val ravenId: String,
+        public val ravenId: String,
         public val approvalId: String,
+    ) : RavenDeepLink
+
+    /**
+     * Opens the primary raven's conversation and focuses the composer
+     * (`raven://assistant[?token=<id>]`). When [token] matches a single-use snapshot buffered in
+     * `AndroidAssistantRelay`, attaches a dismissible screen-context chip above the composer.
+     */
+    public data class Assistant(
+        public val token: String? = null,
     ) : RavenDeepLink
 }
 
@@ -44,8 +50,15 @@ public fun agentDeepLink(ravenId: String): String =
 public fun approvalDeepLink(ravenId: String, approvalId: String): String =
     "raven://agent/${encodeSegment(ravenId)}/approval/${encodeSegment(approvalId)}"
 
+/** Builds the canonical assistant handoff deep link carrying single-use [token]. */
+public fun assistantDeepLink(token: String? = null): String {
+    val clean = token?.trim()?.takeIf { it.isNotEmpty() }
+    return if (clean != null) "raven://assistant?token=${encodeSegment(clean)}" else "raven://assistant"
+}
+
 /**
- * Parses `raven://agent/<id>` and `raven://agent/<id>/approval/<aprId>` deep links.
+ * Parses `raven://agent/<id>`, `raven://agent/<id>/approval/<aprId>`, and
+ * `raven://assistant[?token=<id>]` deep links.
  *
  * Returns `null` for any other scheme, host, or malformed path so unknown links are ignored safely.
  */
@@ -54,6 +67,12 @@ public fun parseRavenDeepLink(uri: String): RavenDeepLink? {
     if (!trimmed.startsWith("raven://", ignoreCase = true)) return null
     val parsed = runCatching { URI(trimmed) }.getOrNull() ?: return null
     if (!parsed.scheme.equals("raven", ignoreCase = true)) return null
+    if (parsed.host.equals("assistant", ignoreCase = true)) {
+        val rawPath = parsed.rawPath.orEmpty()
+        if (rawPath.isNotEmpty() && rawPath != "/") return null
+        val token = extractQueryParam(parsed.rawQuery, "token")?.trim()?.takeIf { it.isNotEmpty() }
+        return RavenDeepLink.Assistant(token = token)
+    }
     if (!parsed.host.equals("agent", ignoreCase = true)) return null
     val rawPath = parsed.rawPath.orEmpty()
     val segments = rawPath.split('/').filter { it.isNotEmpty() }.mapNotNull(::decodeSegment)
@@ -67,6 +86,19 @@ public fun parseRavenDeepLink(uri: String): RavenDeepLink? {
             RavenDeepLink.Approval(segments[0], segments[2])
         else -> null
     }
+}
+
+private fun extractQueryParam(rawQuery: String?, key: String): String? {
+    if (rawQuery.isNullOrEmpty()) return null
+    for (pair in rawQuery.split('&')) {
+        if (pair.isEmpty()) continue
+        val eq = pair.indexOf('=')
+        val rawKey = if (eq >= 0) pair.substring(0, eq) else pair
+        if (decodeSegment(rawKey) != key) continue
+        val rawVal = if (eq >= 0) pair.substring(eq + 1) else ""
+        return decodeSegment(rawVal)
+    }
+    return null
 }
 
 private fun encodeSegment(segment: String): String =

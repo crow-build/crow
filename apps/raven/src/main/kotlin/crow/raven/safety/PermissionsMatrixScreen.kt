@@ -579,11 +579,10 @@ private fun PhonePermissionsCard(
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             for (cap in PhonePermissions.CHIP_CAPABILITIES) {
-                val info = CapabilityMeta.info(cap)
                 val isSpecial = PhonePermissions.specialAccessFor(cap) != null
                 val status by { PhonePermissions.status(cap, permissions) }
                 PhonePermissionChip(
-                    label = info.shortLabel,
+                    label = PhonePermissions.chipLabel(cap),
                     status = status,
                     opensSettingsDirect = isSpecial,
                     onClick = { PhonePermissions.onChipClick(cap, permissions, appHost) },

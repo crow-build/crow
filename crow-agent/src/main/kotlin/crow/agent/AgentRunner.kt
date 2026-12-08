@@ -1317,6 +1317,9 @@ public class AgentRunner(
                             } else {
                                 SensitiveFilterResult(text = ev.text)
                             }
+                        // Capture-boundary counts (ev.hiddenItems) plus anything caught here.
+                        val mergedHidden =
+                            SensitiveContentFilter.mergeHiddenItems(ev.hiddenItems + filterResult.hiddenItems)
                         val safeText =
                             VaultPlaceholders.redactSecrets(
                                 "[${ev.source}] ${filterResult.text}",
@@ -1335,7 +1338,7 @@ public class AgentRunner(
                                 provenance = ev.provenance,
                                 timestampMillis = ev.createdAtMillis,
                                 source = source,
-                                hiddenItems = filterResult.hiddenItems,
+                                hiddenItems = mergedHidden,
                             )
                         )
                         appendedAny = true

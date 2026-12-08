@@ -4,6 +4,7 @@ import crow.agent.AgentDirectory
 import crow.agent.Capability
 import crow.agent.FileScopeStore
 import crow.agent.ScopeStore
+import crow.agent.android.AndroidAssistantRelay
 import crow.agent.android.AndroidCalendarBackend
 import crow.agent.android.AndroidContactsBackend
 import crow.agent.android.AndroidIntentExecutor
@@ -50,6 +51,7 @@ import crow.signals.runWithOwner
 import crow.store.InMemoryBiometricSecretStore
 import crow.store.ReactiveStore
 import crow.system.SpecialAccess
+import crow.system.assistant
 import crow.system.permissions
 import crow.ui.node.androidContext
 import crow.ui.secrets
@@ -71,6 +73,7 @@ public interface RavenGraph {
     public val reactiveScopes: ReactiveScopeStore
     public val phonePool: AndroidPhonePool
     public val notificationAccess: RavenNotificationAccess
+    public val assistantRelay: AndroidAssistantRelay
     public val vault: AndroidVaultStore
     public val reactiveVault: ReactiveVaultStore
     public val sensitiveClipboard: SensitiveClipboard
@@ -95,6 +98,7 @@ public fun createRavenGraph(process: ProcessHost): RavenGraph {
     graph.ravenReplies
     graph.timers
     graph.notifications
+    graph.assistantRelay
     runWithOwner(process.owner) {
         effect({ process.isForeground.value }) { foreground, previous ->
             if (!foreground && previous == true) graph.store.flushDisk()
@@ -211,8 +215,37 @@ public fun phonePool(process: ProcessHost): AndroidPhonePool =
             mapOf(
                 Capability.NotificationListener to
                     process.permissions.special(SpecialAccess.NotificationListener),
+                Capability.ScreenContext to
+                    process.permissions.special(SpecialAccess.AssistantRole),
             ),
     )
+
+/**
+ * Single-use in-memory screen-context relay (`RAVEN-R8.md` §4.2–4.3): configures the
+ * `raven://assistant?token=<id>` handoff scheme, keeps [crow.system.Assistant.screenTextEnabled]
+ * synced to [ChatSettings.includeScreenText] at startup and on every change, and applies the
+ * active sensitive-content filter before buffering any snapshot.
+ */
+@Provides(App::class)
+public fun assistantRelay(
+    process: ProcessHost,
+    settings: ChatSettings,
+): AndroidAssistantRelay {
+    val assistant = process.assistant
+    assistant.deepLinkScheme = "raven"
+    assistant.screenTextEnabled = settings.includeScreenText.peek()
+    if (!process.owner.isDisposed) {
+        runWithOwner(process.owner) {
+            effect({ settings.includeScreenText.value }) { enabled, _ ->
+                assistant.screenTextEnabled = enabled
+            }
+        }
+    }
+    return AndroidAssistantRelay(
+        process = process,
+        filterMode = settings::sensitiveFilterMode,
+    )
+}
 
 /**
  * Process-scoped notification ring buffer (`noBackupFilesDir/crow-notifications/recent.json`) and

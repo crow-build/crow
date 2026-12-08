@@ -189,6 +189,9 @@ public class AgentHost(
     @Volatile private var closed: Boolean = false
     private var recoverWorkScheduled: Boolean = false
 
+    /** Test hook invoked on `io` immediately after each event in a batch is written to `inbox.wal`. */
+    @Volatile internal var onInboxWriteForTest: ((agentId: String, event: InboxEvent) -> Unit)? = null
+
     /** Dispatcher component of [scope] used to invoke [factory] on [scope]'s thread. */
     private val scopeDispatcher: CoroutineContext =
         scope.coroutineContext[ContinuationInterceptor] ?: EmptyCoroutineContext
@@ -284,14 +287,59 @@ public class AgentHost(
         canStartForeground: Boolean = false,
         interactive: Boolean = event.isInteractiveByDefault(),
     ) {
+        enqueue(
+            agentId = agentId,
+            events = listOf(event),
+            wake = wake,
+            canStartForeground = canStartForeground,
+            interactive = interactive,
+        )
+    }
+
+    /**
+     * Durably enqueues every event in [events] into [agentId]'s inbox in order inside a single
+     * serialized inbox write on [io] (zero caller-thread disk I/O) and, when [wake] is `true`,
+     * schedules one wake-up run after the entire batch is persisted (`RAVEN-R8.md` §4.3).
+     *
+     * Because all events in [events] are appended inside one inbox write job under one queue-lock
+     * acquisition and synchronized against `inbox.pending()`, neither a concurrent [wake] nor an
+     * active run's mid-run safe-point drain can observe a prefix of [events] and split paired
+     * events (for example, an untrusted screen-context [InboxEvent.ExternalEvent] paired with the
+     * person's [InboxEvent.UserMessage]). Place any [InboxEvent.ExternalEvent] before its paired
+     * [InboxEvent.UserMessage] so mid-run draining holds both together for the next run.
+     *
+     * When [events] is empty, verifies that this host and [agentId]'s slot are open and returns
+     * without writing to disk or scheduling a wake.
+     *
+     * @param agentId Target agent identifier.
+     * @param events Ordered durable [InboxEvent]s to append atomically to the agent's inbox.
+     * @param wake Whether to wake the agent once after persisting all of [events].
+     * @param canStartForeground Whether the caller holds an OS foreground-service start exemption.
+     * @param interactive Whether this wake is user-initiated (defaults to `true` when any event in
+     *   [events] is interactive by default).
+     * @throws IllegalStateException if this host is closed or [agentId]'s slot is currently closing
+     *   via [forget].
+     */
+    public fun enqueue(
+        agentId: String,
+        events: List<InboxEvent>,
+        wake: Boolean = true,
+        canStartForeground: Boolean = false,
+        interactive: Boolean = events.any { it.isInteractiveByDefault() },
+    ) {
         val slot = requireOpenSlot(agentId)
+        val batch = events.toList()
+        if (batch.isEmpty()) return
         val inboxJob =
             slot.enqueueInbox { before ->
                 scope.launch(NonCancellable + io, start = CoroutineStart.ATOMIC) {
                     before?.join()
                     if (slot.closed) return@launch
                     try {
-                        slot.inbox().enqueue(event)
+                        val hook = onInboxWriteForTest
+                        slot.inbox().enqueueAll(batch) { written ->
+                            hook?.invoke(agentId, written)
+                        }
                     } catch (ce: CancellationException) {
                         throw ce
                     } catch (e: Exception) {

@@ -17,6 +17,7 @@ import crow.ui.ButtonBase
 import crow.ui.Capitalization
 import crow.ui.CircleShape
 import crow.ui.Column
+import crow.ui.FocusRequester
 import crow.ui.Icon
 import crow.ui.KeyboardOptions
 import crow.ui.Modifier
@@ -29,9 +30,11 @@ import crow.ui.background
 import crow.ui.contentDescription
 import crow.ui.dp
 import crow.ui.fillMaxWidth
+import crow.ui.focusRequester
 import crow.ui.glass
 import crow.ui.heightIn
 import crow.ui.minimumTouchTarget
+import crow.ui.onPlaced
 import crow.ui.padding
 import crow.ui.size
 import crow.ui.weight
@@ -46,6 +49,11 @@ internal fun ChatComposerBar(
      * show Stop for the whole reply.
      */
     canSteer: Boolean = false,
+    /** Dismissible `Screen · <AppName>` label shown above the composer, or `null` when none. */
+    screenAttachmentLabel: String? = null,
+    @Once onDismissScreenAttachment: () -> Unit = {},
+    @Once composerFocusRequester: FocusRequester? = null,
+    @Once onComposerPlaced: () -> Unit = {},
     @Once onSend: () -> Unit,
     @Once onStop: () -> Unit,
 ) {
@@ -57,6 +65,14 @@ internal fun ChatComposerBar(
         Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
+        if (screenAttachmentLabel != null) {
+            Row(Modifier.fillMaxWidth()) {
+                ScreenAttachmentChip(
+                    label = screenAttachmentLabel,
+                    onDismiss = onDismissScreenAttachment,
+                )
+            }
+        }
         Row(
             Modifier.fillMaxWidth()
                 .glass(
@@ -70,9 +86,17 @@ internal fun ChatComposerBar(
             VerticalScroll(
                 Modifier.weight(1f).heightIn(min = 36.dp, max = 120.dp).padding(vertical = 6.dp)
             ) {
+                val fieldModifier =
+                    if (composerFocusRequester != null) {
+                        Modifier.fillMaxWidth()
+                            .focusRequester(composerFocusRequester)
+                            .onPlaced { _, _, _, _ -> onComposerPlaced() }
+                    } else {
+                        Modifier.fillMaxWidth()
+                    }
                 TextField(
                     state = composer,
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = fieldModifier,
                     style = Lens.typography.body,
                     keyboardOptions = KeyboardOptions(capitalization = Capitalization.Sentences),
                     singleLine = false,

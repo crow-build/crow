@@ -57,6 +57,7 @@ import crow.raven.backend.ChatRequest
 import crow.raven.backend.FalImageBackend
 import crow.raven.backend.ImageEvent
 import crow.raven.backend.ImageRequest
+import crow.raven.conversation.AttachedScreenContext
 import crow.raven.conversation.LiveMessage
 import crow.raven.conversation.ReplyApproval
 import crow.raven.conversation.Turns
@@ -381,21 +382,27 @@ public class RavenReplies(
         conversationId: String,
         user: LiveMessage,
         history: List<LiveMessage>,
+        attachedScreen: AttachedScreenContext? = null,
     ) {
         val ravenId = Ravens.ravenIdOf(conversationId) ?: return
         val existingBubble = bubbles[ravenId]
+        val screenEvent = attachedScreen?.toExternalEvent(createdAtMillis = user.createdAtMs)
         if (existingBubble != null) {
             // Mid-run steering (RAVEN-R6.md §2): keep the active bubble and enqueue into inbox.wal.
+            // When screen context is attached, enqueue [screenEvent, userMessage] atomically so
+            // mid-run draining holds both together for the next run (RAVEN-R8.md §4.3).
             clearedAfterLastUser.remove(ravenId)
+            val userEvent =
+                InboxEvent.UserMessage(
+                    id = user.id,
+                    text = user.text.peek(),
+                    provenance = Provenance.Trusted,
+                    createdAtMillis = user.createdAtMs,
+                )
+            val batch = if (screenEvent != null) listOf(screenEvent, userEvent) else listOf(userEvent)
             host.enqueue(
                 agentId = ravenId,
-                event =
-                    InboxEvent.UserMessage(
-                        id = user.id,
-                        text = user.text.peek(),
-                        provenance = Provenance.Trusted,
-                        createdAtMillis = user.createdAtMs,
-                    ),
+                events = batch,
                 wake = true,
                 canStartForeground = process.isForeground.peek(),
             )
@@ -406,7 +413,12 @@ public class RavenReplies(
 
         val reply = openPendingBubble(ravenId, conversationId, afterMs = user.createdAtMs)
         clearedAfterLastUser.remove(ravenId)
-        enqueueUnsentUserMessages(ravenId, history = history, latest = user)
+        enqueueUnsentUserMessages(
+            ravenId = ravenId,
+            history = history,
+            latest = user,
+            screenEvent = screenEvent,
+        )
         notifyAttached(reply)
     }
 
@@ -1339,6 +1351,7 @@ public class RavenReplies(
         ravenId: String,
         history: List<LiveMessage>,
         latest: LiveMessage,
+        screenEvent: InboxEvent.ExternalEvent? = null,
     ) {
         val lastSentIdx =
             history.indexOfLast { it.role == MessageRole.Assistant && it.runId.peek() != null }
@@ -1348,21 +1361,24 @@ public class RavenReplies(
                 .filter { it.role == MessageRole.User }
                 .let { list -> if (list.any { it.id == latest.id }) list else list + latest }
         val canFg = process.isForeground.peek()
+        val batch = ArrayList<InboxEvent>(pendingUsers.size + 1)
         for ((idx, msg) in pendingUsers.withIndex()) {
-            val isLast = idx == pendingUsers.lastIndex
-            host.enqueue(
-                agentId = ravenId,
-                event =
-                    InboxEvent.UserMessage(
-                        id = msg.id,
-                        text = msg.text.peek(),
-                        provenance = Provenance.Trusted,
-                        createdAtMillis = msg.createdAtMs,
-                    ),
-                wake = isLast,
-                canStartForeground = if (isLast) canFg else false,
-            )
+            // The screen event goes right before the message it was attached to (RAVEN-R8.md §4.3).
+            if (idx == pendingUsers.lastIndex && screenEvent != null) batch += screenEvent
+            batch +=
+                InboxEvent.UserMessage(
+                    id = msg.id,
+                    text = msg.text.peek(),
+                    provenance = Provenance.Trusted,
+                    createdAtMillis = msg.createdAtMs,
+                )
         }
+        host.enqueue(
+            agentId = ravenId,
+            events = batch,
+            wake = true,
+            canStartForeground = canFg,
+        )
     }
 
     private fun findStoredMessageByRunId(conversationId: String, runId: String): ChatMessage? =

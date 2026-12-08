@@ -73,6 +73,12 @@ internal object CapabilityMeta {
                 description = "Read and reply to notifications from apps you allow",
             ),
             CapabilityInfo(
+                capability = Capability.ScreenContext,
+                label = "Screen text",
+                shortLabel = "Screen text",
+                description = "Attach visible screen text when invoked as your digital assistant",
+            ),
+            CapabilityInfo(
                 capability = Capability.Location,
                 label = "Location",
                 shortLabel = "Location",
@@ -170,6 +176,7 @@ internal object CapabilityMeta {
         if (states[Capability.Timers] == CapabilityGrantState.Allowed) parts += "Timers"
         if (states[Capability.Intents] == CapabilityGrantState.Allowed) parts += "Apps"
         if (states[Capability.NotificationListener] == CapabilityGrantState.Allowed) parts += "Notifications"
+        if (states[Capability.ScreenContext] == CapabilityGrantState.Allowed) parts += "Screen text"
         if (states[Capability.Location] == CapabilityGrantState.Allowed) parts += "Location"
         if (states[Capability.Contacts] == CapabilityGrantState.Allowed) parts += "Contacts"
         if (states[Capability.Calendar] == CapabilityGrantState.Allowed) parts += "Calendar"

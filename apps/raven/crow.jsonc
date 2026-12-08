@@ -31,8 +31,8 @@
     ],
     // open_app finds installed apps by name (launcher apps only, never QUERY_ALL_PACKAGES).
     "queryLauncherApps": true,
-    // Notification taps and links open a raven or its approval card (raven://agent/<id>[/approval/<id>]).
-    "deepLinks": ["raven://agent"],
+    // Notification taps, assistant handoff, and links open a raven or its approval card.
+    "deepLinks": ["raven://agent", "raven://assistant"],
     // Chats and settings back up to the user's Google account and move to a new phone.
     // API keys and the encrypted vault never do: they live in noBackupFilesDir.
     "allowBackup": true,
@@ -43,9 +43,11 @@
       "excludeFromCloud": ["file:raven/media/"]
     },
     // One specialUse foreground service keeps active raven runs alive while Raven is backgrounded;
-    // notificationListener lets the person opt in to reading/replying to allow-listed apps' notifications.
+    // notificationListener lets the person opt in to reading/replying to allow-listed apps' notifications;
+    // assistant lets the person set Raven as Android's digital assistant (screen text ships default off).
     "system": {
       "notificationListener": true,
+      "assistant": true,
       "foreground": {
         "types": ["specialUse"],
         "specialUseReason": "Keeps active user-initiated and scheduled AI assistant runs working while Raven is in the background."

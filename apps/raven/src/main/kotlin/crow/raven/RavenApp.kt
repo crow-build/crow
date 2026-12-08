@@ -1,10 +1,14 @@
 package crow.raven
 
 import crow.agent.AgentIdentity
+import crow.agent.Capability
+import crow.agent.CapabilityGrantState
 import crow.lens.LensTheme
 import crow.motion.Spring
 import crow.raven.chrome.lens
 import crow.raven.chrome.resolveAccent
+import crow.raven.conversation.AttachedScreenContext
+import crow.raven.conversation.ComposerFocusRequest
 import crow.raven.conversation.ConversationScreen
 import crow.raven.data.BackendMode
 import crow.raven.data.MediaItem
@@ -42,6 +46,7 @@ import crow.runtime.onBack
 import crow.signals.Read
 import crow.signals.currentCoroutineScope
 import crow.signals.effect
+import crow.signals.onCleanup
 import crow.signals.renderEffect
 import crow.signals.signal
 import crow.signals.untrack
@@ -62,6 +67,7 @@ import crow.ui.interactiveNavGesture
 import crow.ui.spatialTransition
 import crow.ui.wallpaperColor
 import kotlin.time.Duration.Companion.milliseconds
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -157,32 +163,134 @@ public fun RavenRoot(
     val settings = graph.settings
     val conversation = graph.conversation
     val ravens = graph.ravens
+    val assistantRelay = graph.assistantRelay
     val processHost = LocalProcessHost.current
     val appHost = LocalAppHost.current
     val approvalFocus = signal<ApprovalFocusRequest?>(null)
     var approvalFocusSeq = 0L
+    val composerFocus = signal<ComposerFocusRequest?>(null)
+    var composerFocusSeq = 0L
+    val attachedScreen = signal<AttachedScreenContext?>(null)
+    var assistSeq = 0L
+    var assistScopeJob: Job? = null
+    var scopeGuardJob: Job? = null
+    onCleanup {
+        assistScopeJob?.cancel()
+        scopeGuardJob?.cancel()
+    }
 
-    // Notification and external deep links (`raven://agent/<id>` and
-    // `raven://agent/<id>/approval/<aprId>`), ignoring unknown ids safely (`RAVEN-R6.md` §5).
+    // Notification, assistant, and external deep links (`raven://agent/<id>`,
+    // `raven://agent/<id>/approval/<aprId>`, `raven://assistant?token=<id>`), ignoring unknown
+    // ids or tokens safely (`RAVEN-R6.md` §5, `RAVEN-R8.md` §§4.2–4.3).
     appHost?.onDeepLink { uri ->
-        val link = parseRavenDeepLink(uri) ?: return@onDeepLink
-        if (ravens.list.peek().none { it.id == link.ravenId }) return@onDeepLink
-        untrack {
-            while (stack.canPop) stack.pop()
-            if (stack.top.route != ChatRoute.Home) {
-                stack.replace(ChatRoute.Home)
+        when (val link = parseRavenDeepLink(uri)) {
+            null -> return@onDeepLink
+            is RavenDeepLink.Agent,
+            is RavenDeepLink.Approval -> {
+                val ravenId =
+                    when (link) {
+                        is RavenDeepLink.Agent -> link.ravenId
+                        is RavenDeepLink.Approval -> link.ravenId
+                    }
+                if (ravens.list.peek().none { it.id == ravenId }) return@onDeepLink
+                untrack {
+                    while (stack.canPop) stack.pop()
+                    if (stack.top.route != ChatRoute.Home) {
+                        stack.replace(ChatRoute.Home)
+                    }
+                }
+                openRaven(graph, ravenId)
+                pager.scrollToPage(HomePage.CHAT)
+                if (link is RavenDeepLink.Approval) {
+                    approvalFocus.value =
+                        ApprovalFocusRequest(
+                            conversationId = Ravens.conversationId(ravenId),
+                            approvalId = link.approvalId,
+                            sequence = ++approvalFocusSeq,
+                        )
+                }
+            }
+            is RavenDeepLink.Assistant -> {
+                val primary = ravens.primary()
+                if (primary == null) {
+                    assistantRelay.discard()
+                    return@onDeepLink
+                }
+                val primaryConvId = Ravens.conversationId(primary.id)
+                untrack {
+                    while (stack.canPop) stack.pop()
+                    if (stack.top.route != ChatRoute.Home) {
+                        stack.replace(ChatRoute.Home)
+                    }
+                }
+                openRaven(graph, primary.id)
+                pager.scrollToPage(HomePage.CHAT)
+                composerFocus.value =
+                    ComposerFocusRequest(
+                        conversationId = primaryConvId,
+                        sequence = ++composerFocusSeq,
+                    )
+
+                val seq = ++assistSeq
+                assistScopeJob?.cancel()
+                assistScopeJob = null
+                attachedScreen.value = null
+
+                val token = link.token
+                if (!settings.includeScreenText.peek() || token == null) {
+                    assistantRelay.discard()
+                    return@onDeepLink
+                }
+                // Consume synchronously so single-use tokens can never be replayed.
+                val snapshot = assistantRelay.consume(token) ?: return@onDeepLink
+                assistScopeJob =
+                    scope.launch {
+                        val scopes = graph.reactiveScopes.loadAgent(primary.id)
+                        if (seq != assistSeq) return@launch
+                        if (
+                            !settings.includeScreenText.peek() ||
+                                scopes[Capability.ScreenContext] == CapabilityGrantState.Denied
+                        ) {
+                            assistantRelay.discard()
+                            attachedScreen.value = null
+                            return@launch
+                        }
+                        attachedScreen.value =
+                            AttachedScreenContext(
+                                token = token,
+                                conversationId = primaryConvId,
+                                snapshot = snapshot,
+                            )
+                    }
             }
         }
-        openRaven(graph, link.ravenId)
-        pager.scrollToPage(HomePage.CHAT)
-        if (link is RavenDeepLink.Approval) {
-            approvalFocus.value =
-                ApprovalFocusRequest(
-                    conversationId = Ravens.conversationId(link.ravenId),
-                    approvalId = link.approvalId,
-                    sequence = ++approvalFocusSeq,
-                )
+    }
+    // Turning screen text off immediately drops any pending chip and discards buffered relay text.
+    effect({ settings.includeScreenText.value }) { enabled, _ ->
+        if (!enabled) {
+            assistSeq++
+            assistScopeJob?.cancel()
+            assistScopeJob = null
+            assistantRelay.discard()
+            attachedScreen.value = null
         }
+    }
+    // Revoking Primary's ScreenContext scope drops any pending chip and discards buffered text.
+    effect({ graph.reactiveScopes.version.value }) { _, _ ->
+        val current = attachedScreen.peek() ?: return@effect
+        val primary = ravens.primary() ?: return@effect
+        if (current.conversationId != Ravens.conversationId(primary.id)) return@effect
+        scopeGuardJob?.cancel()
+        scopeGuardJob =
+            scope.launch {
+                val scopes = graph.reactiveScopes.loadAgent(primary.id)
+                if (scopes[Capability.ScreenContext] == CapabilityGrantState.Denied) {
+                    assistantRelay.discard()
+                    if (attachedScreen.peek()?.token == current.token) {
+                        attachedScreen.value = null
+                    }
+                }
+            }
     }
     // Request POST_NOTIFICATIONS once on a raven's first foreground run so background replies
     // and approval alerts can reach the shade later (`RAVEN-R6.md` §5).
@@ -246,6 +354,9 @@ public fun RavenRoot(
                                 graph = graph,
                                 pager = pager,
                                 approvalFocus = approvalFocus,
+                                composerFocus = composerFocus,
+                                screenAttachment = attachedScreen,
+                                onClearScreenAttachment = { attachedScreen.value = null },
                                 onOpenSettings = { stack.push(ChatRoute.Settings) },
                                 onOpenImage = { item -> stack.push(ChatRoute.Viewer(item.id)) },
                                 onEditRaven = { id -> stack.push(ChatRoute.EditRaven(id)) },
@@ -441,6 +552,9 @@ internal fun HomePager(
     @Once graph: RavenGraph,
     @Once pager: PagerState,
     @Once approvalFocus: Read<ApprovalFocusRequest?>? = null,
+    @Once composerFocus: Read<ComposerFocusRequest?>? = null,
+    @Once screenAttachment: Read<AttachedScreenContext?>? = null,
+    @Once onClearScreenAttachment: () -> Unit = {},
     @Once onOpenSettings: () -> Unit,
     @Once onOpenImage: (MediaItem) -> Unit,
     @Once onEditRaven: (String?) -> Unit,
@@ -484,6 +598,9 @@ internal fun HomePager(
                 settings = graph.settings,
                 keys = graph.keys,
                 approvalFocus = approvalFocus,
+                composerFocus = composerFocus,
+                screenAttachment = screenAttachment,
+                onClearScreenAttachment = onClearScreenAttachment,
                 onOpenRavens = { pager.animateScrollToPage(HomePage.RAVENS) },
                 onOpenMedia = { pager.animateScrollToPage(HomePage.MEDIA) },
                 onOpenSettings = onOpenSettings,
