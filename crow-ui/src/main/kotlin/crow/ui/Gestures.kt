@@ -22,10 +22,12 @@ internal class CombinedClickableModifier(
     private val onDoubleClick: (() -> Unit)?,
     private val hapticFeedbackEnabled: Boolean,
     private val onClick: () -> Unit,
+    private val owner: crow.signals.Owner? = crow.signals.currentOwner(),
 ) : Modifier(outer) {
     override fun applySelf(node: LNode, env: UiEnv) {
+        val resolvedOwner = owner ?: crow.signals.currentOwner()
         val stage = node.anchorSurface()
-        node.clickable(onClick = onClick)
+        node.setClickable(onClick = onClick, owner = resolvedOwner)
         node.setClickStage(stage)
         node.setCombinedClickOptions(
             enabled = enabled,
@@ -35,6 +37,7 @@ internal class CombinedClickableModifier(
             onDoubleClick = onDoubleClick,
             doubleClickLabel = onDoubleClickLabel,
             hapticOnLongClick = hapticFeedbackEnabled,
+            owner = resolvedOwner,
         )
     }
 }
@@ -84,17 +87,36 @@ internal class OnLongPressModifier(
     private val label: String?,
     private val haptic: Boolean,
     private val onLongPress: () -> Unit,
+    private val owner: crow.signals.Owner? = crow.signals.currentOwner(),
 ) : Modifier(outer) {
     override fun applySelf(node: LNode, env: UiEnv) {
+        val resolvedOwner = owner ?: crow.signals.currentOwner()
+        val existingClickOwner = node.clickOwner
+        val boundLongPress: () -> Unit =
+            if (
+                resolvedOwner != null &&
+                    existingClickOwner != null &&
+                    resolvedOwner !== existingClickOwner
+            ) {
+                {
+                    if (!resolvedOwner.isDisposed) {
+                        crow.signals.runWithOwner(resolvedOwner) { onLongPress() }
+                    } else {
+                        onLongPress()
+                    }
+                }
+            } else {
+                onLongPress
+            }
         val previous = node.onLongClick
         val chained: () -> Unit =
             if (previous != null) {
                 {
                     previous()
-                    onLongPress()
+                    boundLongPress()
                 }
             } else {
-                onLongPress
+                boundLongPress
             }
         node.setCombinedClickOptions(
             enabled = !node.isDisabled,
@@ -104,6 +126,7 @@ internal class OnLongPressModifier(
             onDoubleClick = node.onDoubleClick,
             doubleClickLabel = node.doubleClickLabel,
             hapticOnLongClick = if (previous != null) node.hapticOnLongClick || haptic else haptic,
+            owner = resolvedOwner,
         )
     }
 }
@@ -128,9 +151,10 @@ public fun Modifier.onLongPress(
 internal class HoverChangedModifier(
     outer: Modifier,
     private val onHoverChanged: (Boolean) -> Unit,
+    private val owner: crow.signals.Owner? = crow.signals.currentOwner(),
 ) : Modifier(outer) {
     override fun applySelf(node: LNode, env: UiEnv) {
-        node.addOnHoveredChanged(onHoverChanged)
+        node.addOnHoveredChangedWithOwner(onHoverChanged, owner ?: crow.signals.currentOwner())
     }
 }
 

@@ -487,7 +487,7 @@ internal class NodeAccessibilityProvider(private val host: CrowView) : Accessibi
             return true
         }
         val onClick = node.onClick ?: return false
-        withChangeOrigin(ChangeOrigin.Person) { node.invokeHandler(onClick) }
+        withChangeOrigin(ChangeOrigin.Person) { node.invokeClickHandler(onClick) }
         flush()
         snapshotDirty = true
         sendEvent(virtualViewId, AccessibilityEvent.TYPE_VIEW_CLICKED, classNameFor(node))
@@ -499,7 +499,7 @@ internal class NodeAccessibilityProvider(private val host: CrowView) : Accessibi
         if (!node.isEnabled) return false
         val onLongClick = node.onLongClick
         if (onLongClick != null) {
-            withChangeOrigin(ChangeOrigin.Person) { node.invokeHandler(onLongClick) }
+            withChangeOrigin(ChangeOrigin.Person) { node.invokeClickHandler(onLongClick) }
             flush()
             snapshotDirty = true
             sendEvent(virtualViewId, AccessibilityEvent.TYPE_VIEW_LONG_CLICKED, classNameFor(node))
@@ -519,7 +519,7 @@ internal class NodeAccessibilityProvider(private val host: CrowView) : Accessibi
     private fun performDoubleClick(virtualViewId: Int, node: LNode): Boolean {
         if (!node.isEnabled) return false
         val onDoubleClick = node.onDoubleClick ?: return false
-        withChangeOrigin(ChangeOrigin.Person) { node.invokeHandler(onDoubleClick) }
+        withChangeOrigin(ChangeOrigin.Person) { node.invokeClickHandler(onDoubleClick) }
         flush()
         snapshotDirty = true
         sendEvent(virtualViewId, AccessibilityEvent.TYPE_VIEW_CLICKED, classNameFor(node))

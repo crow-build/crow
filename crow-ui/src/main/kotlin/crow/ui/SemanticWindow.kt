@@ -575,7 +575,7 @@ public class SemanticWindow internal constructor(internal val host: CrowView) {
             return true
         }
         val onClick = node.onClick ?: return false
-        withChangeOrigin(ChangeOrigin.Agent) { node.invokeHandler(onClick) }
+        withChangeOrigin(ChangeOrigin.Agent) { node.invokeClickHandler(onClick) }
         flush()
         return true
     }
@@ -583,7 +583,7 @@ public class SemanticWindow internal constructor(internal val host: CrowView) {
     private fun performLongClick(node: LNode): Boolean {
         if (!node.isEnabled) return false
         val onLongClick = node.onLongClick ?: return false
-        withChangeOrigin(ChangeOrigin.Agent) { node.invokeHandler(onLongClick) }
+        withChangeOrigin(ChangeOrigin.Agent) { node.invokeClickHandler(onLongClick) }
         flush()
         return true
     }
@@ -591,7 +591,7 @@ public class SemanticWindow internal constructor(internal val host: CrowView) {
     private fun performDoubleClick(node: LNode): Boolean {
         if (!node.isEnabled) return false
         val onDoubleClick = node.onDoubleClick ?: return false
-        withChangeOrigin(ChangeOrigin.Agent) { node.invokeHandler(onDoubleClick) }
+        withChangeOrigin(ChangeOrigin.Agent) { node.invokeClickHandler(onDoubleClick) }
         flush()
         return true
     }

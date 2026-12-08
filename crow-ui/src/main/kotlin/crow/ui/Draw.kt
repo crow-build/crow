@@ -367,11 +367,20 @@ internal class DrawModifier(
     outer: Modifier,
     private val behind: (DrawScope.() -> Unit)?,
     private val withContent: (ContentDrawScope.() -> Unit)?,
+    private val owner: crow.signals.Owner? = crow.signals.currentOwner(),
 ) : Modifier(outer) {
     override fun applySelf(node: LNode, env: UiEnv) {
         // A drawing is a surface at its place in the chain, like a background.
         val stage = node.anchorSurface()
-        node.setDraw(behind, withContent, stage, env.density) { reaction { node.invalidateDraw() } }
+        node.setDraw(
+            behind,
+            withContent,
+            stage,
+            env.density,
+            owner ?: crow.signals.currentOwner(),
+        ) {
+            reaction { node.invalidateDraw() }
+        }
     }
 }
 

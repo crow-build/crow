@@ -2453,11 +2453,13 @@ public open class LNode(@JvmField public val kind: Int) : IntBindable {
         withContent: (crow.ui.ContentDrawScope.() -> Unit)?,
         stage: Int,
         density: Float,
+        owner: crow.signals.Owner? = crow.signals.currentOwner(),
         makeReaction: () -> crow.signals.Reaction,
     ) {
         val e = ext()
-        val drawOwner = crow.signals.currentOwner()
-        if (e.nodeOwner == null && drawOwner != null) e.nodeOwner = drawOwner
+        val mountOwner = crow.signals.currentOwner()
+        val drawOwner = owner ?: mountOwner
+        if (e.nodeOwner == null) e.nodeOwner = mountOwner ?: drawOwner
         if (behind != null) {
             val belowBackground =
                 !has(F_HAS_BG) && background == 0 && !e.hasGradient && e.brushBackground == null
@@ -2598,15 +2600,32 @@ public open class LNode(@JvmField public val kind: Int) : IntBindable {
      * measure that changed it (dispatched after placement, never during measure itself).
      */
     public fun onSizeChanged(callback: (width: Int, height: Int) -> Unit) {
+        addOnSizeChanged(callback, crow.signals.currentOwner())
+    }
+
+    internal fun addOnSizeChanged(
+        callback: (width: Int, height: Int) -> Unit,
+        owner: crow.signals.Owner?,
+    ) {
         val e = ext()
-        if (e.handlerOwner == null) e.handlerOwner = crow.signals.currentOwner()
+        val resolved = owner ?: crow.signals.currentOwner()
+        if (e.handlerOwner == null) e.handlerOwner = resolved
+        val bound: (Int, Int) -> Unit =
+            if (resolved != null && resolved !== e.handlerOwner) {
+                { w, h ->
+                    if (!resolved.isDisposed) crow.signals.runWithOwner(resolved) { callback(w, h) }
+                    else callback(w, h)
+                }
+            } else {
+                callback
+            }
         val prev = e.onSizeChanged
         e.onSizeChanged =
-            if (prev == null) callback
+            if (prev == null) bound
             else
                 { w, h ->
                     prev(w, h)
-                    callback(w, h)
+                    bound(w, h)
                 }
     }
 
@@ -2620,15 +2639,35 @@ public open class LNode(@JvmField public val kind: Int) : IntBindable {
      * placement).
      */
     public fun onPlaced(callback: (x: Int, y: Int, width: Int, height: Int) -> Unit) {
+        addOnPlaced(callback, crow.signals.currentOwner())
+    }
+
+    internal fun addOnPlaced(
+        callback: (x: Int, y: Int, width: Int, height: Int) -> Unit,
+        owner: crow.signals.Owner?,
+    ) {
         val e = ext()
-        if (e.handlerOwner == null) e.handlerOwner = crow.signals.currentOwner()
+        val resolved = owner ?: crow.signals.currentOwner()
+        if (e.handlerOwner == null) e.handlerOwner = resolved
+        val bound: (Int, Int, Int, Int) -> Unit =
+            if (resolved != null && resolved !== e.handlerOwner) {
+                { px, py, w, h ->
+                    if (!resolved.isDisposed) {
+                        crow.signals.runWithOwner(resolved) { callback(px, py, w, h) }
+                    } else {
+                        callback(px, py, w, h)
+                    }
+                }
+            } else {
+                callback
+            }
         val prev = e.onPlaced
         e.onPlaced =
-            if (prev == null) callback
+            if (prev == null) bound
             else
                 { px, py, w, h ->
                     prev(px, py, w, h)
-                    callback(px, py, w, h)
+                    bound(px, py, w, h)
                 }
     }
 
@@ -2646,15 +2685,35 @@ public open class LNode(@JvmField public val kind: Int) : IntBindable {
     public fun onGloballyPositioned(
         callback: (rootX: Int, rootY: Int, width: Int, height: Int) -> Unit
     ) {
+        addOnGloballyPositioned(callback, crow.signals.currentOwner())
+    }
+
+    internal fun addOnGloballyPositioned(
+        callback: (rootX: Int, rootY: Int, width: Int, height: Int) -> Unit,
+        owner: crow.signals.Owner?,
+    ) {
         val e = ext()
-        if (e.handlerOwner == null) e.handlerOwner = crow.signals.currentOwner()
+        val resolved = owner ?: crow.signals.currentOwner()
+        if (e.handlerOwner == null) e.handlerOwner = resolved
+        val bound: (Int, Int, Int, Int) -> Unit =
+            if (resolved != null && resolved !== e.handlerOwner) {
+                { rx, ry, w, h ->
+                    if (!resolved.isDisposed) {
+                        crow.signals.runWithOwner(resolved) { callback(rx, ry, w, h) }
+                    } else {
+                        callback(rx, ry, w, h)
+                    }
+                }
+            } else {
+                callback
+            }
         val prev = e.onGloballyPositioned
         e.onGloballyPositioned =
-            if (prev == null) callback
+            if (prev == null) bound
             else
                 { rx, ry, w, h ->
                     prev(rx, ry, w, h)
-                    callback(rx, ry, w, h)
+                    bound(rx, ry, w, h)
                 }
         if (prev == null) markSubtreeHasGlobalPos()
     }
@@ -2963,18 +3022,29 @@ public open class LNode(@JvmField public val kind: Int) : IntBindable {
             notifyAccessibilityChange()
         }
 
+    internal val clickOwner: crow.signals.Owner?
+        get() = ext?.clickOwner
+
     /** Sets only the click handler: not focusable, no role (an overlay's outside-tap catcher). */
     internal fun setClickHandler(onClick: (() -> Unit)?) {
         val e = ext()
         e.onClick = onClick
-        if (onClick != null) e.handlerOwner = crow.signals.currentOwner()
+        if (onClick != null) e.clickOwner = crow.signals.currentOwner()
     }
 
     /** Makes this node clickable: click handler, focusable, semantics role (unless already set). */
     public fun clickable(role: Int = ROLE_BUTTON, onClick: () -> Unit) {
+        setClickable(role = role, onClick = onClick, owner = crow.signals.currentOwner())
+    }
+
+    internal fun setClickable(
+        role: Int = ROLE_BUTTON,
+        onClick: () -> Unit,
+        owner: crow.signals.Owner? = crow.signals.currentOwner(),
+    ) {
         val e = ext()
         e.onClick = onClick
-        e.handlerOwner = crow.signals.currentOwner()
+        e.clickOwner = owner ?: crow.signals.currentOwner()
         if (e.role == ROLE_NONE) e.role = role
         set(F_FOCUSABLE, true)
     }
@@ -2988,9 +3058,12 @@ public open class LNode(@JvmField public val kind: Int) : IntBindable {
         onDoubleClick: (() -> Unit)?,
         doubleClickLabel: String?,
         hapticOnLongClick: Boolean,
+        owner: crow.signals.Owner? = crow.signals.currentOwner(),
     ) {
         val e = ext()
-        if (e.handlerOwner == null) e.handlerOwner = crow.signals.currentOwner()
+        if (e.clickOwner == null && (onLongClick != null || onDoubleClick != null)) {
+            e.clickOwner = owner ?: crow.signals.currentOwner()
+        }
         isDisabled = !enabled
         e.clickLabel = clickLabel
         if (onLongClick != null) {
@@ -3012,13 +3085,27 @@ public open class LNode(@JvmField public val kind: Int) : IntBindable {
     }
 
     /**
-     * Runs an input or accessibility callback for this node in the committed
+     * Runs a click, long-click, or double-click callback for this node in the committed
+     * [crow.signals.handlerView] under the [crow.signals.Owner] captured by its click modifier (if
+     * still live), falling back to [NodeExt.handlerOwner] when only general handlers were set.
+     */
+    internal inline fun <R> invokeClickHandler(crossinline block: () -> R): R {
+        val owner = ext?.let { it.clickOwner ?: it.handlerOwner }
+        return if (owner != null && !owner.isDisposed) {
+            crow.signals.runWithOwner(owner) { crow.signals.handlerView { block() } }
+        } else {
+            crow.signals.handlerView { block() }
+        }
+    }
+
+    /**
+     * Runs an input, layout, or accessibility callback for this node in the committed
      * [crow.signals.handlerView] under the [crow.signals.Owner] that attached its handlers (if
      * still live), so context lookups such as `router()` or `LocalQueryClient.current` work inside
      * event handlers without capturing.
      */
     internal inline fun <R> invokeHandler(crossinline block: () -> R): R {
-        val owner = ext?.handlerOwner
+        val owner = ext?.let { it.handlerOwner ?: it.clickOwner }
         return if (owner != null && !owner.isDisposed) {
             crow.signals.runWithOwner(owner) { crow.signals.handlerView { block() } }
         } else {
@@ -3573,13 +3660,32 @@ public open class LNode(@JvmField public val kind: Int) : IntBindable {
      * while the pointer is over its child. Several modifiers can listen on one node (a control's
      * interaction state and a tooltip trigger): call the returned function to stop.
      */
-    internal fun addOnHoveredChanged(listener: (hovered: Boolean) -> Unit): () -> Unit {
+    internal fun addOnHoveredChanged(listener: (hovered: Boolean) -> Unit): () -> Unit =
+        addOnHoveredChangedWithOwner(listener, crow.signals.currentOwner())
+
+    internal fun addOnHoveredChangedWithOwner(
+        listener: (hovered: Boolean) -> Unit,
+        owner: crow.signals.Owner?,
+    ): () -> Unit {
         val e = ext()
-        if (e.handlerOwner == null) e.handlerOwner = crow.signals.currentOwner()
+        val resolved = owner ?: crow.signals.currentOwner()
+        if (e.handlerOwner == null) e.handlerOwner = resolved
+        val bound: (Boolean) -> Unit =
+            if (resolved != null && resolved !== e.handlerOwner) {
+                { hovered ->
+                    if (!resolved.isDisposed) {
+                        crow.signals.runWithOwner(resolved) { listener(hovered) }
+                    } else {
+                        listener(hovered)
+                    }
+                }
+            } else {
+                listener
+            }
         val list =
             e.onHoveredChanged ?: ArrayList<(Boolean) -> Unit>(2).also { e.onHoveredChanged = it }
-        list += listener
-        return { ext?.onHoveredChanged?.remove(listener) }
+        list += bound
+        return { ext?.onHoveredChanged?.remove(bound) }
     }
 
     /** Whether something listens for hover on this node ([addOnHoveredChanged]). */
@@ -3602,14 +3708,32 @@ public open class LNode(@JvmField public val kind: Int) : IntBindable {
      */
     public fun addOnFocusChanged(
         listener: (focused: Boolean, visible: Boolean) -> Unit
+    ): () -> Unit = addOnFocusChangedWithOwner(listener, crow.signals.currentOwner())
+
+    internal fun addOnFocusChangedWithOwner(
+        listener: (focused: Boolean, visible: Boolean) -> Unit,
+        owner: crow.signals.Owner?,
     ): () -> Unit {
         val e = ext()
-        if (e.handlerOwner == null) e.handlerOwner = crow.signals.currentOwner()
+        val resolved = owner ?: crow.signals.currentOwner()
+        if (e.handlerOwner == null) e.handlerOwner = resolved
+        val bound: (Boolean, Boolean) -> Unit =
+            if (resolved != null && resolved !== e.handlerOwner) {
+                { focused, visible ->
+                    if (!resolved.isDisposed) {
+                        crow.signals.runWithOwner(resolved) { listener(focused, visible) }
+                    } else {
+                        listener(focused, visible)
+                    }
+                }
+            } else {
+                listener
+            }
         val list =
             e.onFocusChanged
                 ?: ArrayList<(Boolean, Boolean) -> Unit>(2).also { e.onFocusChanged = it }
-        list += listener
-        return { ext?.onFocusChanged?.remove(listener) }
+        list += bound
+        return { ext?.onFocusChanged?.remove(bound) }
     }
 
     internal fun notifyFocused(focused: Boolean, visible: Boolean) {
@@ -3625,14 +3749,30 @@ public open class LNode(@JvmField public val kind: Int) : IntBindable {
      * focus, the focused node first, then outwards to its ancestors until one returns true. A
      * focused text field edits first and passes on only keys it doesn't use.
      */
-    internal fun addOnKeyEvent(handler: (crow.ui.PlatformKeyEvent) -> Boolean): () -> Unit {
+    internal fun addOnKeyEvent(handler: (crow.ui.PlatformKeyEvent) -> Boolean): () -> Unit =
+        addOnKeyEventWithOwner(handler, crow.signals.currentOwner())
+
+    internal fun addOnKeyEventWithOwner(
+        handler: (crow.ui.PlatformKeyEvent) -> Boolean,
+        owner: crow.signals.Owner?,
+    ): () -> Unit {
         val e = ext()
-        if (e.handlerOwner == null) e.handlerOwner = crow.signals.currentOwner()
+        val resolved = owner ?: crow.signals.currentOwner()
+        if (e.handlerOwner == null) e.handlerOwner = resolved
+        val bound: (crow.ui.PlatformKeyEvent) -> Boolean =
+            if (resolved != null && resolved !== e.handlerOwner) {
+                { event ->
+                    if (!resolved.isDisposed) crow.signals.runWithOwner(resolved) { handler(event) }
+                    else handler(event)
+                }
+            } else {
+                handler
+            }
         val list =
             e.onKeyEvent
                 ?: ArrayList<(crow.ui.PlatformKeyEvent) -> Boolean>(1).also { e.onKeyEvent = it }
-        list += handler
-        return { ext?.onKeyEvent?.remove(handler) }
+        list += bound
+        return { ext?.onKeyEvent?.remove(bound) }
     }
 
     /** Offers [event] to this node's key handlers, then its ancestors'; true when one took it. */
@@ -3842,7 +3982,7 @@ public open class LNode(@JvmField public val kind: Int) : IntBindable {
 
     /** Direct owner stored on this node (reusing handler/indication owner when present). */
     internal fun directOwner(): crow.signals.Owner? =
-        ext?.let { it.nodeOwner ?: it.handlerOwner ?: it.indicationOwner }
+        ext?.let { it.nodeOwner ?: it.handlerOwner ?: it.clickOwner ?: it.indicationOwner }
 
     /** Nearest owner captured on this node or an ancestor. */
     internal fun resolvedOwner(): crow.signals.Owner? {
@@ -5984,6 +6124,7 @@ internal class NodeExt {
     var explicitRtl: Boolean = false
     var nodeOwner: crow.signals.Owner? = null
     var handlerOwner: crow.signals.Owner? = null
+    var clickOwner: crow.signals.Owner? = null
     var onClick: (() -> Unit)? = null
     var clickLabel: String? = null
     var onLongClick: (() -> Unit)? = null
