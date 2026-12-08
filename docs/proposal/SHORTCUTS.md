@@ -205,7 +205,7 @@ Android's adaptive icon geometry (`AdaptiveIconDrawable`, API 26+) is a **108 dp
 
 ### 3.1 Schema (`crow.jsonc`)
 
-Static shortcuts live under `android.shortcuts` (mirroring `android.deepLinks` and `android.backup` in `CrowManifest.kt:156-163`), plus optional `android.shareTargets` for Direct Share:
+Static shortcuts live under `android.shortcuts` (mirroring `android.deepLinks` and `android.backup` in `CrowManifest.kt:156-163`):
 
 ```jsonc
 {
@@ -225,18 +225,12 @@ Static shortcuts live under `android.shortcuts` (mirroring `android.deepLinks` a
         "icon": "@drawable/ic_search",
         "route": "/search"
       }
-    ],
-    "shareTargets": [
-      {
-        "category": "crow.shortcut.category.TEXT_SHARE_TARGET",
-        "mimeTypes": ["text/plain"]
-      }
     ]
   }
 }
 ```
 
-Data classes in `crow-codegen/src/main/kotlin/crow/codegen/manifest/CrowManifest.kt`:
+Data class in `crow-codegen/src/main/kotlin/crow/codegen/manifest/CrowManifest.kt`:
 ```kotlin
 public data class AndroidShortcutConfig(
     public val id: String,
@@ -248,13 +242,8 @@ public data class AndroidShortcutConfig(
     public val enabled: Boolean = true,
     public val categories: List<String> = emptyList(),
 )
-
-public data class AndroidShareTargetConfig(
-    public val category: String,
-    public val mimeTypes: List<String> = listOf("text/plain"),
-)
 ```
-Added to `AndroidConfig` (`shortcuts: List<AndroidShortcutConfig> = emptyList()`, `shareTargets: List<AndroidShareTargetConfig> = emptyList()`). Flavors (`FlavorAndroidOverride`) inherit base shortcuts unless explicitly overridden.
+Added to `AndroidConfig` (`shortcuts: List<AndroidShortcutConfig> = emptyList()`). Flavors (`FlavorAndroidOverride`) inherit base shortcuts unless explicitly overridden.
 
 ### 3.2 `ManifestValidator` & `CrowManifestSchema` rules
 
@@ -263,7 +252,7 @@ Matching the exact error codes and path format in `crow-codegen/src/main/kotlin/
 | Path | Code | Severity | Rule |
 |---|---|---|---|
 | `android.shortcuts[i].id` | `required` / `invalid_regex` | ERROR | Non-blank, matches `^[A-Za-z][A-Za-z0-9_.-]{0,63}$` (safe for XML resource name derivation) |
-| `android.shortcuts[i].id` | `duplicate` | ERROR | Every static shortcut `id` must be unique |
+| `android.shortcuts[i]` | `duplicate` | ERROR | Every static shortcut `id` must be unique and stay distinct after lowercasing and replacing `.` and `-` with `_` |
 | `android.shortcuts[i].shortLabel` | `required` / `invalid_regex` | ERROR | Non-blank; if starting with `@`, must match `^@string/[A-Za-z_][A-Za-z0-9_]*$` |
 | `android.shortcuts[i].shortLabel` | `too_long` | WARNING | Literal label > 10 chars (Android's recommended short-label limit before truncation) |
 | `android.shortcuts[i].longLabel` | `required` / `invalid_regex` / `too_long` | ERROR / WARNING | When present, non-blank (or valid `@string/...`); literal > 25 chars warns |
@@ -271,9 +260,7 @@ Matching the exact error codes and path format in `crow-codegen/src/main/kotlin/
 | `android.shortcuts[i].icon` | `invalid_regex` | ERROR | When present, must satisfy `CrowThemeResources.isIconRef` (`CrowThemeResources.kt:87, 118`) |
 | `android.shortcuts[i].route` | `required` / `invalid_regex` | ERROR | Non-blank; must either start with `/` (no whitespace or `#`) or match `CrowDeepLinks.PATTERN` (`CrowDeepLinks.kt:35-36`) |
 | `android.shortcuts` | `too_big` | ERROR / WARNING | Error if > 10 (exceeds typical platform activity cap); warning if > 4 (launchers display at most 4) |
-| `android.shareTargets[i].category` | `required` / `duplicate` | ERROR | Non-blank, unique category name |
-| `android.shareTargets[i].mimeTypes` | `too_small` / `invalid_regex` | ERROR | At least 1 entry matching `^[a-z0-9.+-]+/(\*|[a-z0-9.+-]+)$` |
-| Build-time (`CrowAppGenerator.kt`) | `CrowAppException` | ERROR | `android.shortcuts` or `android.shareTargets` requires `@CrowApp` (same rule as `CrowDeepLinks.NEEDS_CROW_APP`, `CrowDeepLinks.kt:43-44`) |
+| Build-time (`CrowAppGenerator.kt`) | `CrowAppException` | ERROR | `android.shortcuts` requires `@CrowApp` (same rule as `CrowDeepLinks.NEEDS_CROW_APP`, `CrowDeepLinks.kt:43-44`) |
 
 ### 3.3 Generated XML & Manifest (identical across both build paths)
 
@@ -297,8 +284,7 @@ New `CrowShortcutsResources` object in `crow-codegen/src/main/kotlin/crow/codege
        </intent>
    </shortcut>
    ```
-   And for each `shareTargets` entry, emits `<share-target android:targetClass="<qualifiedLauncherActivity>"><data android:mimeType="..." /><category android:name="..." /></share-target>`.
-3. **Manifest entry (`CrowAppGenerator.kt:1092-1146`):** When `shortcuts.isNotEmpty() || shareTargets.isNotEmpty()`, emit inside the generated launcher `<activity>`:
+3. **Manifest entry (`CrowAppGenerator.kt:1092-1146`):** When `shortcuts.isNotEmpty()`, emit inside the generated launcher `<activity>`:
    ```xml
    <meta-data
        android:name="android.app.shortcuts"
@@ -369,11 +355,12 @@ Raven (`apps/raven`, `crow-agent-android/src/main/kotlin/crow/agent/android/Agen
 
 | Slice | Scope & Modules | Verification |
 |---|---|---|
-| **SH1** | `crow.jsonc` `android.shortcuts` + `android.shareTargets`, `ManifestValidator`, `CrowManifestSchema`, `CrowShortcutsResources`, `CrowAppGenerator` `<meta-data>`, Gradle `GenerateCrowShortcutsResources`, `crow-build` + `TestResourcesBuilder`, `apps/showcase` parity | `crow-codegen:test`, `build-logic:test`, `crow-build:test`, `gradle checkBuildParity` |
+| **SH1** | `crow.jsonc` `android.shortcuts`, `ManifestValidator`, `CrowManifestSchema`, `CrowShortcutsResources`, `CrowAppGenerator` `<meta-data>`, Gradle `GenerateCrowShortcutsResources`, `crow-build` + `TestResourcesBuilder`, `apps/showcase` parity | `crow-codegen:test`, `build-logic:test`, `crow-build:test`, `gradle checkBuildParity` |
 | **SH2** | `crow-system` `Shortcuts`, `ShortcutTarget`, `ShortcutIcon` (`Resource`, `AdaptiveImage`, `AdaptiveFile`, `Monogram`), `AndroidShortcuts` (API 26–36 dynamic + pinned + usage + rate-limit deferral), `AppShortcuts` / `sync`, `FakeShortcuts`, `CrowActivity` `EXTRA_SHORTCUT_ID` + `FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY` handling | `crow-system:testReleaseUnitTest`, `crow-ui:testReleaseUnitTest`, property tests for sync/truncation/leaks, `checkApi`, `checkCoreIndependence`, emulator check |
 | **SH3** | Adaptive icon rasterizer for `crow.ui.VectorSymbol` (`crow-symbols`) and `crow-image` sources, with off-thread LRU caching | Robolectric bitmap pixel tests checking 108 dp bleed + 72 dp safe-zone centering for `VectorSymbol` (glyph + vector fallback), photo crop, and monogram |
 | **SH4** | Conversation shortcuts (`longLived`, `ShortcutPerson`, `locusId`, `pushDynamic`, API 30+ `removeLongLivedShortcuts`) + `Notification.shortcutId` in `crow-system` | Robolectric API 26, 29, 30, 34 tests + `FakeNotifications`/`FakeShortcuts` integration tests |
 | **SH5** | Raven wiring (`apps/raven/crow.jsonc`, raven conversation shortcuts, `AgentNotifier.shortcutId`, `deleteAgent` cleanup) + real launcher verification matrix | Raven headless tests + Pixel / Samsung / Xiaomi launcher checklist |
+| **SH6** | Receive shares: `ACTION_SEND` filter + `AppHost` incoming-share API + `android.shareTargets`; design reviewed first | Design review + unit/parity/launcher tests |
 
 ---
 
@@ -392,3 +379,4 @@ Raven (`apps/raven`, `crow-agent-android/src/main/kotlin/crow/agent/android/Agen
 2. **Reuse `routeConfig { deepLink = true }`.** The launcher activity is exported, so a shortcut route is the same boundary as a deep link; no new concept.
 3. **v1 static icons are `@drawable/...` / `@mipmap/...` only.**
 4. **Bubbles deferred.** SH4 ships `Notification.shortcutId` only; `BubbleConfig` waits until Raven asks for floating bubbles.
+5. **Receiving shares moves out of SH1 into its own slice (SH6, design first).** A `<share-target>` only appears when the target activity has an `ACTION_SEND` filter for those MIME types, and the app needs a way to receive the shared content (text, streams); neither existed, so `android.shareTargets` would have produced a target that never shows or drops what was shared. SH6 designs both (the filter plus an `AppHost` API for incoming shares) before `android.shareTargets` returns.

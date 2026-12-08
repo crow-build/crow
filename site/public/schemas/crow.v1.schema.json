@@ -210,6 +210,89 @@
             }
           ]
         },
+        "shortcuts": {
+          "description": "Static Android app shortcuts emitted to @xml/crow_shortcuts (up to 10; launchers show at most 4); needs @CrowApp",
+          "items": {
+            "additionalProperties": false,
+            "description": "Static Android app shortcut entry",
+            "properties": {
+              "categories": {
+                "description": "Optional Android shortcut category names",
+                "items": {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "disabledMessage": {
+                "anyOf": [
+                  {
+                    "minLength": 1,
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "Optional message shown when tapping a disabled pinned shortcut (literal string or @string/...)"
+              },
+              "enabled": {
+                "description": "Whether this static shortcut is enabled (defaults to true)",
+                "type": "boolean"
+              },
+              "icon": {
+                "anyOf": [
+                  {
+                    "pattern": "@(drawable|mipmap)/[A-Za-z_][A-Za-z0-9_]*",
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "Optional @drawable/... or @mipmap/... icon reference"
+              },
+              "id": {
+                "description": "Unique static shortcut identifier (safe for XML resource naming)",
+                "minLength": 1,
+                "pattern": "^[A-Za-z][A-Za-z0-9_.-]{0,63}$",
+                "type": "string"
+              },
+              "longLabel": {
+                "anyOf": [
+                  {
+                    "minLength": 1,
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "Optional longer launcher label (literal string or @string/...; recommended <= 25 chars)"
+              },
+              "route": {
+                "description": "Relative route path starting with '/' (opened via crow-shortcut://...) or full deep-link URI",
+                "minLength": 1,
+                "pattern": "^(/[^\\s#]*|[a-z][a-z0-9+.-]*://[a-z0-9-]+(\\.[a-z0-9-]+)*(/[^\\s?#]*)?)$",
+                "type": "string"
+              },
+              "shortLabel": {
+                "description": "Short launcher label (literal string or @string/... resource reference; recommended <= 10 chars)",
+                "minLength": 1,
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "shortLabel",
+              "route"
+            ],
+            "type": "object"
+          },
+          "maxItems": 10,
+          "type": "array",
+          "uniqueItems": true
+        },
         "signing": {
           "anyOf": [
             {
@@ -648,6 +731,96 @@
                       "type": "string"
                     },
                     "type": "array"
+                  },
+                  "shortcuts": {
+                    "anyOf": [
+                      {
+                        "description": "Static Android app shortcuts emitted to @xml/crow_shortcuts (up to 10; launchers show at most 4); needs @CrowApp",
+                        "items": {
+                          "additionalProperties": false,
+                          "description": "Static Android app shortcut entry",
+                          "properties": {
+                            "categories": {
+                              "description": "Optional Android shortcut category names",
+                              "items": {
+                                "minLength": 1,
+                                "type": "string"
+                              },
+                              "type": "array"
+                            },
+                            "disabledMessage": {
+                              "anyOf": [
+                                {
+                                  "minLength": 1,
+                                  "type": "string"
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ],
+                              "description": "Optional message shown when tapping a disabled pinned shortcut (literal string or @string/...)"
+                            },
+                            "enabled": {
+                              "description": "Whether this static shortcut is enabled (defaults to true)",
+                              "type": "boolean"
+                            },
+                            "icon": {
+                              "anyOf": [
+                                {
+                                  "pattern": "@(drawable|mipmap)/[A-Za-z_][A-Za-z0-9_]*",
+                                  "type": "string"
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ],
+                              "description": "Optional @drawable/... or @mipmap/... icon reference"
+                            },
+                            "id": {
+                              "description": "Unique static shortcut identifier (safe for XML resource naming)",
+                              "minLength": 1,
+                              "pattern": "^[A-Za-z][A-Za-z0-9_.-]{0,63}$",
+                              "type": "string"
+                            },
+                            "longLabel": {
+                              "anyOf": [
+                                {
+                                  "minLength": 1,
+                                  "type": "string"
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ],
+                              "description": "Optional longer launcher label (literal string or @string/...; recommended <= 25 chars)"
+                            },
+                            "route": {
+                              "description": "Relative route path starting with '/' (opened via crow-shortcut://...) or full deep-link URI",
+                              "minLength": 1,
+                              "pattern": "^(/[^\\s#]*|[a-z][a-z0-9+.-]*://[a-z0-9-]+(\\.[a-z0-9-]+)*(/[^\\s?#]*)?)$",
+                              "type": "string"
+                            },
+                            "shortLabel": {
+                              "description": "Short launcher label (literal string or @string/... resource reference; recommended <= 10 chars)",
+                              "minLength": 1,
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "id",
+                            "shortLabel",
+                            "route"
+                          ],
+                          "type": "object"
+                        },
+                        "maxItems": 10,
+                        "type": "array",
+                        "uniqueItems": true
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
                   },
                   "signing": {
                     "anyOf": [

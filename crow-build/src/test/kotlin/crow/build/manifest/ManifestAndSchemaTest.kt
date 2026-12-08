@@ -4,6 +4,7 @@ import crow.build.android.AndroidSdkTools
 import crow.codegen.app.CrowThemeResources
 import crow.codegen.manifest.AndroidBackupConfig
 import crow.codegen.manifest.AndroidConfig
+import crow.codegen.manifest.AndroidShortcutConfig
 import crow.codegen.manifest.AndroidSigningConfig
 import crow.codegen.manifest.AndroidSplashConfig
 import crow.codegen.manifest.AndroidSystemConfig
@@ -621,6 +622,276 @@ class ManifestAndSchemaTest {
                     ),
                 ),
 
+                // android.shortcuts
+                Case(
+                    "shortcuts valid",
+                    true,
+                    base.copy(
+                        android =
+                            base.android.copy(
+                                shortcuts =
+                                    listOf(
+                                        AndroidShortcutConfig(
+                                            id = "new_chat",
+                                            shortLabel = "New chat",
+                                            longLabel = "Start a new chat",
+                                            disabledMessage = "Unavailable",
+                                            icon = "@drawable/ic_new_chat",
+                                            route = "/chat/new?draft=1",
+                                            categories = listOf("android.shortcut.conversation"),
+                                        ),
+                                        AndroidShortcutConfig(
+                                            id = "search",
+                                            shortLabel = "@string/shortcut_search",
+                                            icon = "@mipmap/ic_search",
+                                            enabled = false,
+                                            route = "raven://agent/primary",
+                                        ),
+                                    ),
+                            )
+                    ),
+                ),
+                Case(
+                    "shortcut id blank invalid",
+                    false,
+                    base.copy(
+                        android =
+                            base.android.copy(
+                                shortcuts =
+                                    listOf(
+                                        AndroidShortcutConfig(
+                                            id = "",
+                                            shortLabel = "Hi",
+                                            route = "/hi",
+                                        )
+                                    )
+                            )
+                    ),
+                ),
+                Case(
+                    "shortcut id bad regex invalid",
+                    false,
+                    base.copy(
+                        android =
+                            base.android.copy(
+                                shortcuts =
+                                    listOf(
+                                        AndroidShortcutConfig(
+                                            id = "1bad",
+                                            shortLabel = "Hi",
+                                            route = "/hi",
+                                        )
+                                    )
+                            )
+                    ),
+                ),
+                Case(
+                    "shortcut duplicate id invalid",
+                    false,
+                    base.copy(
+                        android =
+                            base.android.copy(
+                                shortcuts =
+                                    listOf(
+                                        AndroidShortcutConfig(
+                                            id = "dup",
+                                            shortLabel = "One",
+                                            route = "/one",
+                                        ),
+                                        AndroidShortcutConfig(
+                                            id = "dup",
+                                            shortLabel = "Two",
+                                            route = "/two",
+                                        ),
+                                    )
+                            )
+                    ),
+                ),
+                Case(
+                    "shortcut sanitized id collision via hyphen invalid",
+                    false,
+                    base.copy(
+                        android =
+                            base.android.copy(
+                                shortcuts =
+                                    listOf(
+                                        AndroidShortcutConfig(
+                                            id = "new_chat",
+                                            shortLabel = "One",
+                                            route = "/one",
+                                        ),
+                                        AndroidShortcutConfig(
+                                            id = "new-chat",
+                                            shortLabel = "Two",
+                                            route = "/two",
+                                        ),
+                                    )
+                            )
+                    ),
+                ),
+                Case(
+                    "shortcut sanitized id collision via dot and case invalid",
+                    false,
+                    base.copy(
+                        android =
+                            base.android.copy(
+                                shortcuts =
+                                    listOf(
+                                        AndroidShortcutConfig(
+                                            id = "New.Chat",
+                                            shortLabel = "One",
+                                            route = "/one",
+                                        ),
+                                        AndroidShortcutConfig(
+                                            id = "new_chat",
+                                            shortLabel = "Two",
+                                            route = "/two",
+                                        ),
+                                    )
+                            )
+                    ),
+                ),
+                Case(
+                    "shortcut shortLabel blank invalid",
+                    false,
+                    base.copy(
+                        android =
+                            base.android.copy(
+                                shortcuts =
+                                    listOf(
+                                        AndroidShortcutConfig(
+                                            id = "a",
+                                            shortLabel = "  ",
+                                            route = "/a",
+                                        )
+                                    )
+                            )
+                    ),
+                ),
+                Case(
+                    "shortcut shortLabel bad @ref invalid",
+                    false,
+                    base.copy(
+                        android =
+                            base.android.copy(
+                                shortcuts =
+                                    listOf(
+                                        AndroidShortcutConfig(
+                                            id = "a",
+                                            shortLabel = "@drawable/not_a_string",
+                                            route = "/a",
+                                        )
+                                    )
+                            )
+                    ),
+                ),
+                Case(
+                    "shortcut longLabel bad @ref invalid",
+                    false,
+                    base.copy(
+                        android =
+                            base.android.copy(
+                                shortcuts =
+                                    listOf(
+                                        AndroidShortcutConfig(
+                                            id = "a",
+                                            shortLabel = "A",
+                                            longLabel = "@bad",
+                                            route = "/a",
+                                        )
+                                    )
+                            )
+                    ),
+                ),
+                Case(
+                    "shortcut disabledMessage blank invalid",
+                    false,
+                    base.copy(
+                        android =
+                            base.android.copy(
+                                shortcuts =
+                                    listOf(
+                                        AndroidShortcutConfig(
+                                            id = "a",
+                                            shortLabel = "A",
+                                            disabledMessage = " ",
+                                            route = "/a",
+                                        )
+                                    )
+                            )
+                    ),
+                ),
+                Case(
+                    "shortcut icon bad ref invalid",
+                    false,
+                    base.copy(
+                        android =
+                            base.android.copy(
+                                shortcuts =
+                                    listOf(
+                                        AndroidShortcutConfig(
+                                            id = "a",
+                                            shortLabel = "A",
+                                            icon = "res/a.png",
+                                            route = "/a",
+                                        )
+                                    )
+                            )
+                    ),
+                ),
+                Case(
+                    "shortcut route invalid",
+                    false,
+                    base.copy(
+                        android =
+                            base.android.copy(
+                                shortcuts =
+                                    listOf(
+                                        AndroidShortcutConfig(
+                                            id = "a",
+                                            shortLabel = "A",
+                                            route = "no/leading/slash",
+                                        )
+                                    )
+                            )
+                    ),
+                ),
+                Case(
+                    "shortcut category blank invalid",
+                    false,
+                    base.copy(
+                        android =
+                            base.android.copy(
+                                shortcuts =
+                                    listOf(
+                                        AndroidShortcutConfig(
+                                            id = "a",
+                                            shortLabel = "A",
+                                            route = "/a",
+                                            categories = listOf(""),
+                                        )
+                                    )
+                            )
+                    ),
+                ),
+                Case(
+                    "shortcuts more than 10 invalid",
+                    false,
+                    base.copy(
+                        android =
+                            base.android.copy(
+                                shortcuts =
+                                    (1..11).map { i ->
+                                        AndroidShortcutConfig(
+                                            id = "s$i",
+                                            shortLabel = "S$i",
+                                            route = "/s$i",
+                                        )
+                                    }
+                            )
+                    ),
+                ),
+
                 // android.system: exactAlarms + foreground types + specialUseReason iff specialUse
                 Case(
                     "system default valid",
@@ -980,6 +1251,9 @@ class ManifestAndSchemaTest {
                 .elements
                 .map { it as ConfigNode.ObjectNode }
                 .first { (it.entries["type"] as? ConfigNode.StringNode)?.value == "object" }
+        val androidShortcutObj =
+            (androidProps.entries["shortcuts"] as ConfigNode.ObjectNode).entries["items"]
+                as ConfigNode.ObjectNode
         val androidSigningObj =
             ((androidProps.entries["signing"] as ConfigNode.ObjectNode).entries["anyOf"]
                     as ConfigNode.ArrayNode)
@@ -1041,6 +1315,7 @@ class ManifestAndSchemaTest {
         checkSingle("android.system", androidSystemObj)
         checkSingle("android.system.foreground", androidSystemForegroundObj)
         checkSingle("android.backup", androidBackupObj)
+        checkSingle("android.shortcuts[]", androidShortcutObj)
         checkSingle("android.signing", androidSigningObj)
         checkSingle("routes", routesObj)
         checkSingle("symbols", symbolsObj)

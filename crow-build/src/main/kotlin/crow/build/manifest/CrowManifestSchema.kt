@@ -3,11 +3,13 @@ package crow.build.manifest
 import crow.codegen.app.CrowBackupResources
 import crow.codegen.app.CrowConfigGenerator
 import crow.codegen.app.CrowDeepLinks
+import crow.codegen.app.CrowShortcutsResources
 import crow.codegen.app.CrowSystemManifestContributor
 import crow.codegen.app.CrowThemeResources
 import crow.codegen.manifest.AndroidBackupConfig
 import crow.codegen.manifest.AndroidConfig
 import crow.codegen.manifest.AndroidMediaConfig
+import crow.codegen.manifest.AndroidShortcutConfig
 import crow.codegen.manifest.AndroidSigningConfig
 import crow.codegen.manifest.AndroidSplashConfig
 import crow.codegen.manifest.AndroidSystemConfig
@@ -288,6 +290,102 @@ public object CrowManifestSchema {
             it.isBlank() || ManifestValidator.isLexicallyInsideProject(it)
         }
 
+    private val shortcutLabelSchema: Schema<String> =
+        Schemas.string()
+            .nonBlank()
+            .refine("invalid_regex", CrowShortcutsResources.LABEL_REF_ERROR) {
+                CrowShortcutsResources.isValidLabel(it)
+            }
+
+    private val androidShortcutSchema: Schema<AndroidShortcutConfig> =
+        Schemas.objectOf<AndroidShortcutConfig> {
+                field(
+                    "id",
+                    AndroidShortcutConfig::id,
+                    Schemas.string()
+                        .nonBlank()
+                        .matches(CrowShortcutsResources.ID_PATTERN, CrowShortcutsResources.ID_ERROR)
+                        .describe("Unique static shortcut identifier (safe for XML resource naming)"),
+                )
+                field(
+                    "shortLabel",
+                    AndroidShortcutConfig::shortLabel,
+                    shortcutLabelSchema.describe(
+                        "Short launcher label (literal string or @string/... resource reference; recommended <= 10 chars)"
+                    ),
+                )
+                field(
+                    "route",
+                    AndroidShortcutConfig::route,
+                    Schemas.string()
+                        .nonBlank()
+                        .matches(
+                            CrowShortcutsResources.ROUTE_PATTERN,
+                            CrowShortcutsResources.ROUTE_ERROR,
+                        )
+                        .describe(
+                            "Relative route path starting with '/' (opened via crow-shortcut://...) or full deep-link URI"
+                        ),
+                )
+                field(
+                    "longLabel",
+                    AndroidShortcutConfig::longLabel,
+                    shortcutLabelSchema
+                        .nullable()
+                        .describe(
+                            "Optional longer launcher label (literal string or @string/...; recommended <= 25 chars)"
+                        ),
+                    required = false,
+                )
+                field(
+                    "disabledMessage",
+                    AndroidShortcutConfig::disabledMessage,
+                    shortcutLabelSchema
+                        .nullable()
+                        .describe(
+                            "Optional message shown when tapping a disabled pinned shortcut (literal string or @string/...)"
+                        ),
+                    required = false,
+                )
+                field(
+                    "icon",
+                    AndroidShortcutConfig::icon,
+                    Schemas.string()
+                        .matches(
+                            CrowThemeResources.ICON_REF_PATTERN,
+                            CrowThemeResources.ICON_REF_ERROR,
+                        )
+                        .nullable()
+                        .describe("Optional @drawable/... or @mipmap/... icon reference"),
+                    required = false,
+                )
+                field(
+                    "enabled",
+                    AndroidShortcutConfig::enabled,
+                    Schemas.boolean()
+                        .describe("Whether this static shortcut is enabled (defaults to true)"),
+                    required = false,
+                )
+                field(
+                    "categories",
+                    AndroidShortcutConfig::categories,
+                    Schemas.list(Schemas.string().nonBlank())
+                        .describe("Optional Android shortcut category names"),
+                    required = false,
+                )
+            }
+            .describe("Static Android app shortcut entry")
+
+    private val androidShortcutsListSchema: Schema<List<AndroidShortcutConfig>> =
+        Schemas.list(androidShortcutSchema)
+            .max(CrowShortcutsResources.MAX_STATIC_SHORTCUTS)
+            .unique(CrowShortcutsResources.DUPLICATE_ID) {
+                CrowShortcutsResources.sanitizeId(it.id)
+            }
+            .describe(
+                "Static Android app shortcuts emitted to @xml/crow_shortcuts (up to 10; launchers show at most 4); needs @CrowApp"
+            )
+
     private val androidSigningSchema: Schema<AndroidSigningConfig> =
         Schemas.objectOf<AndroidSigningConfig> {
                 field("storeFile", AndroidSigningConfig::storeFile, Schemas.string().nonBlank())
@@ -439,6 +537,12 @@ public object CrowManifestSchema {
                         .describe(
                             "Links the launch activity opens, like raven://agent or https://example.com/app (scheme://host[/path]); needs @CrowApp"
                         ),
+                    required = false,
+                )
+                field(
+                    "shortcuts",
+                    AndroidConfig::shortcuts,
+                    androidShortcutsListSchema,
                     required = false,
                 )
                 field(
@@ -609,6 +713,12 @@ public object CrowManifestSchema {
                     "permissions",
                     FlavorAndroidOverride::permissions,
                     Schemas.list(Schemas.string().nonBlank()),
+                    required = false,
+                )
+                field(
+                    "shortcuts",
+                    FlavorAndroidOverride::shortcuts,
+                    androidShortcutsListSchema.nullable(),
                     required = false,
                 )
                 field(
@@ -1457,6 +1567,21 @@ public object CrowManifestSchema {
                             )
                     }
                 }
+                (androidProps["shortcuts"] as? ConfigNode.ObjectNode)?.let { arrObj ->
+                    val items = arrObj.entries["items"] as? ConfigNode.ObjectNode
+                    if (items != null) {
+                        androidProps["shortcuts"] =
+                            ConfigNode.ObjectNode(
+                                arrObj.entries +
+                                    ("items" to
+                                        ConfigNode.ObjectNode(
+                                            items.entries +
+                                                ("additionalProperties" to
+                                                    ConfigNode.BoolNode(false))
+                                        ))
+                            )
+                    }
+                }
                 val updatedAndroid = LinkedHashMap(androidObj.entries)
                 updatedAndroid["properties"] = ConfigNode.ObjectNode(androidProps)
                 updatedAndroid["additionalProperties"] = ConfigNode.BoolNode(false)
@@ -1554,10 +1679,65 @@ public object CrowManifestSchema {
                                     (bObj.entries["type"] as? ConfigNode.StringNode)?.value ==
                                         "object"
                             ) {
-                                ConfigNode.ObjectNode(
-                                    bObj.entries +
-                                        ("additionalProperties" to ConfigNode.BoolNode(false))
-                                )
+                                val faProps =
+                                    (bObj.entries["properties"] as? ConfigNode.ObjectNode)
+                                        ?.entries
+                                        ?.toMutableMap()
+                                if (faProps != null) {
+                                    (faProps["shortcuts"] as? ConfigNode.ObjectNode)?.let {
+                                        nullableArr ->
+                                        val arrAnyOf =
+                                            (nullableArr.entries["anyOf"] as? ConfigNode.ArrayNode)
+                                                ?.elements
+                                        if (arrAnyOf != null) {
+                                            val closedArrAnyOf = arrAnyOf.map { arrBranch ->
+                                                val abObj = arrBranch as? ConfigNode.ObjectNode
+                                                val items =
+                                                    abObj?.entries?.get("items")
+                                                        as? ConfigNode.ObjectNode
+                                                if (
+                                                    abObj != null &&
+                                                        items != null &&
+                                                        (abObj.entries["type"]
+                                                                as? ConfigNode.StringNode)
+                                                            ?.value == "array"
+                                                ) {
+                                                    ConfigNode.ObjectNode(
+                                                        abObj.entries +
+                                                            ("items" to
+                                                                ConfigNode.ObjectNode(
+                                                                    items.entries +
+                                                                        ("additionalProperties" to
+                                                                            ConfigNode.BoolNode(
+                                                                                false
+                                                                            ))
+                                                                ))
+                                                    )
+                                                } else {
+                                                    arrBranch
+                                                }
+                                            }
+                                            faProps["shortcuts"] =
+                                                ConfigNode.ObjectNode(
+                                                    nullableArr.entries +
+                                                        ("anyOf" to
+                                                            ConfigNode.ArrayNode(closedArrAnyOf))
+                                                )
+                                        }
+                                    }
+                                    ConfigNode.ObjectNode(
+                                        bObj.entries +
+                                            mapOf(
+                                                "properties" to ConfigNode.ObjectNode(faProps),
+                                                "additionalProperties" to ConfigNode.BoolNode(false),
+                                            )
+                                    )
+                                } else {
+                                    ConfigNode.ObjectNode(
+                                        bObj.entries +
+                                            ("additionalProperties" to ConfigNode.BoolNode(false))
+                                    )
+                                }
                             } else {
                                 branch
                             }

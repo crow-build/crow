@@ -116,6 +116,26 @@ public data class AndroidSplashConfig(
 )
 
 /**
+ * Static Android app shortcut declared under `android.shortcuts` (`docs/proposal/SHORTCUTS.md`
+ * §3.1).
+ *
+ * Emitted into `res/xml/crow_shortcuts.xml` (and `res/values/crow_shortcuts_strings.xml` for
+ * literal labels). Relative [route] paths are opened via `crow-shortcut://<path>` and reuse
+ * `routeConfig { deepLink = true }` on `crow-router` pages; full URIs (such as
+ * `raven://agent/primary`) are delivered verbatim.
+ */
+public data class AndroidShortcutConfig(
+    public val id: String,
+    public val shortLabel: String,
+    public val route: String,
+    public val longLabel: String? = null,
+    public val disabledMessage: String? = null,
+    public val icon: String? = null,
+    public val enabled: Boolean = true,
+    public val categories: List<String> = emptyList(),
+)
+
+/**
  * Optional signing configuration referencing secret environment variables (never plaintext
  * passwords).
  */
@@ -160,6 +180,11 @@ public data class AndroidConfig(
      * [crow.codegen.app.CrowDeepLinks]), so an app needs no hand-written `AndroidManifest.xml`.
      */
     public val deepLinks: List<String> = emptyList(),
+    /**
+     * Static Android app shortcuts emitted into `res/xml/crow_shortcuts.xml` (`SHORTCUTS.md` §3.1);
+     * requires `@CrowApp`.
+     */
+    public val shortcuts: List<AndroidShortcutConfig> = emptyList(),
     /**
      * Lets the app see installed apps that have a launcher icon: a `<queries>` entry for
      * `MAIN`/`LAUNCHER` intents. Android 11+ hides other apps without it; this is the narrow,
@@ -267,6 +292,7 @@ public data class FlavorAndroidOverride(
     public val minSdk: Int? = null,
     public val targetSdk: Int? = null,
     public val permissions: List<String> = emptyList(),
+    public val shortcuts: List<AndroidShortcutConfig>? = null,
     public val proguardFiles: List<String> = emptyList(),
     public val signing: AndroidSigningConfig? = null,
     public val signingEnvPrefix: String? = null,
@@ -477,6 +503,7 @@ public data class CrowManifest(
                 icon = expOpt(flavor?.icon ?: android.icon),
                 roundIcon = expOpt(flavor?.roundIcon ?: android.roundIcon),
                 permissions = (android.permissions + fa?.permissions.orEmpty()).distinct(),
+                shortcuts = fa?.shortcuts ?: android.shortcuts,
                 proguardFiles = (android.proguardFiles + fa?.proguardFiles.orEmpty()).distinct(),
                 signing = mergedSigning,
             )
@@ -650,6 +677,9 @@ public data class CrowManifest(
                     )
                 )
         }
+        if (android.shortcuts.isNotEmpty()) {
+            androidMap["shortcuts"] = encodeShortcutsNode(android.shortcuts)
+        }
         root["android"] = ConfigNode.ObjectNode(androidMap)
 
         root["routes"] =
@@ -814,6 +844,7 @@ public data class CrowManifest(
                 am["permissions"] =
                     ConfigNode.ArrayNode(fa.permissions.sorted().map(ConfigNode::StringNode))
             }
+            fa.shortcuts?.let { am["shortcuts"] = encodeShortcutsNode(it) }
             if (fa.proguardFiles.isNotEmpty()) {
                 am["proguardFiles"] =
                     ConfigNode.ArrayNode(fa.proguardFiles.map(ConfigNode::StringNode))
@@ -844,6 +875,30 @@ public data class CrowManifest(
         }
         return ConfigNode.ObjectNode(m)
     }
+
+    private fun encodeShortcutsNode(
+        shortcuts: List<AndroidShortcutConfig>
+    ): ConfigNode.ArrayNode =
+        ConfigNode.ArrayNode(
+            shortcuts.map { s ->
+                ConfigNode.ObjectNode(
+                    linkedMapOf(
+                        "id" to ConfigNode.StringNode(s.id),
+                        "shortLabel" to ConfigNode.StringNode(s.shortLabel),
+                        "route" to ConfigNode.StringNode(s.route),
+                        "longLabel" to
+                            (s.longLabel?.let(ConfigNode::StringNode) ?: ConfigNode.NullNode()),
+                        "disabledMessage" to
+                            (s.disabledMessage?.let(ConfigNode::StringNode)
+                                ?: ConfigNode.NullNode()),
+                        "icon" to (s.icon?.let(ConfigNode::StringNode) ?: ConfigNode.NullNode()),
+                        "enabled" to ConfigNode.BoolNode(s.enabled),
+                        "categories" to
+                            ConfigNode.ArrayNode(s.categories.map(ConfigNode::StringNode)),
+                    )
+                )
+            }
+        )
 }
 
 /** Manifest file format detected in a project directory. */
@@ -914,6 +969,7 @@ public object ManifestLoader {
             "backup",
             "permissions",
             "deepLinks",
+            "shortcuts",
             "queryLauncherApps",
             "media",
             "system",
@@ -927,6 +983,17 @@ public object ManifestLoader {
         setOf("exactAlarms", "foreground", "notificationListener", "assistant")
     private val ANDROID_SYSTEM_FOREGROUND_KEYS = setOf("types", "specialUseReason")
     private val ANDROID_BACKUP_KEYS = setOf("exclude", "excludeFromCloud")
+    private val ANDROID_SHORTCUT_KEYS =
+        setOf(
+            "id",
+            "shortLabel",
+            "route",
+            "longLabel",
+            "disabledMessage",
+            "icon",
+            "enabled",
+            "categories",
+        )
     private val ANDROID_SIGNING_KEYS =
         setOf("storeFile", "keyAlias", "storePasswordEnv", "passwordEnv", "keyPasswordEnv")
     private val ROUTES_KEYS = setOf("enabled", "dir", "package")
@@ -954,6 +1021,7 @@ public object ManifestLoader {
             "minSdk",
             "targetSdk",
             "permissions",
+            "shortcuts",
             "proguardFiles",
             "signing",
             "signingEnvPrefix",
@@ -975,6 +1043,7 @@ public object ManifestLoader {
             "android.system" to ANDROID_SYSTEM_KEYS,
             "android.system.foreground" to ANDROID_SYSTEM_FOREGROUND_KEYS,
             "android.backup" to ANDROID_BACKUP_KEYS,
+            "android.shortcuts[]" to ANDROID_SHORTCUT_KEYS,
             "android.signing" to ANDROID_SIGNING_KEYS,
             "routes" to ROUTES_KEYS,
             "symbols" to SYMBOLS_KEYS,
@@ -1295,6 +1364,56 @@ public object ManifestLoader {
             return out
         }
 
+        fun decodeShortcuts(
+            parent: ConfigNode.ObjectNode,
+            pathPrefix: List<String>,
+        ): List<AndroidShortcutConfig>? {
+            val node = parent.entries["shortcuts"] ?: return null
+            if (node is ConfigNode.NullNode) return null
+            val arr =
+                node as? ConfigNode.ArrayNode
+                    ?: run {
+                        val msg = "'shortcuts' must be an array of shortcut objects"
+                        recordError(
+                            "${node.span ?: "shortcuts"}: $msg",
+                            pathPrefix + "shortcuts",
+                            "invalid_type",
+                            msg,
+                            node.span,
+                        )
+                        return null
+                    }
+            val prefixDot = (pathPrefix + "shortcuts").joinToString(".")
+            val out = ArrayList<AndroidShortcutConfig>(arr.elements.size)
+            arr.elements.forEachIndexed { idx, el ->
+                val obj = el as? ConfigNode.ObjectNode
+                if (obj == null) {
+                    val msg = "shortcut entry must be an object"
+                    recordError(
+                        "${el.span ?: "$prefixDot[$idx]"}: $msg",
+                        pathPrefix + listOf("shortcuts", "[$idx]"),
+                        "invalid_type",
+                        msg,
+                        el.span,
+                    )
+                    return@forEachIndexed
+                }
+                checkUnknownKeys(obj, ANDROID_SHORTCUT_KEYS, "$prefixDot[$idx]")
+                out +=
+                    AndroidShortcutConfig(
+                        id = optStr(obj, "id") ?: "",
+                        shortLabel = optStr(obj, "shortLabel") ?: "",
+                        route = optStr(obj, "route") ?: "",
+                        longLabel = optStr(obj, "longLabel"),
+                        disabledMessage = optStr(obj, "disabledMessage"),
+                        icon = optStr(obj, "icon"),
+                        enabled = optBool(obj, "enabled") ?: true,
+                        categories = optStrList(obj, "categories") ?: emptyList(),
+                    )
+            }
+            return out
+        }
+
         checkUnknownKeys(root, ROOT_KEYS, "")
 
         val appTable = optObj(root, "app")?.also { checkUnknownKeys(it, APP_KEYS, "app") }
@@ -1426,6 +1545,8 @@ public object ManifestLoader {
                     },
                 permissions = androidObj?.let { optStrList(it, "permissions") } ?: emptyList(),
                 deepLinks = androidObj?.let { optStrList(it, "deepLinks") } ?: emptyList(),
+                shortcuts =
+                    androidObj?.let { decodeShortcuts(it, listOf("android")) } ?: emptyList(),
                 queryLauncherApps = androidObj?.let { optBool(it, "queryLauncherApps") } ?: false,
                 media =
                     AndroidMediaConfig(
@@ -1629,6 +1750,8 @@ public object ManifestLoader {
                             minSdk = optInt(fa, "minSdk"),
                             targetSdk = optInt(fa, "targetSdk"),
                             permissions = optStrList(fa, "permissions") ?: emptyList(),
+                            shortcuts =
+                                decodeShortcuts(fa, listOf("flavors", flavorName, "android")),
                             proguardFiles = optStrList(fa, "proguardFiles") ?: emptyList(),
                             signing =
                                 fSigningObj?.let { s ->
