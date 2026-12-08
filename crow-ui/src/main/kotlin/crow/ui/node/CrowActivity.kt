@@ -11,6 +11,7 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.ActivityInfo
 import android.content.pm.PackageManager
+import android.content.pm.ShortcutManager
 import android.content.res.Configuration
 import android.graphics.Rect
 import android.graphics.drawable.Animatable as AndroidAnimatable
@@ -33,6 +34,7 @@ import android.widget.ImageView
 import android.window.SplashScreenView
 import crow.motion.Motion
 import crow.runtime.AppHost
+import crow.runtime.EXTRA_SHORTCUT_ID
 import crow.runtime.HostLifecycle
 import crow.runtime.LayoutDirection
 import crow.runtime.LocalAppHost
@@ -48,6 +50,7 @@ import crow.runtime.Ui
 import crow.runtime.WindowController
 import crow.runtime.WindowStateModel
 import crow.runtime.reportPermissionResult
+import crow.runtime.reportShortcutUsed
 import crow.signals.Owner
 import crow.signals.Read
 import crow.signals.currentOwner
@@ -228,14 +231,25 @@ public abstract class CrowActivity : Activity() {
         }
         // Cold launch deep link only on fresh start (APP-HOST.md decision #4: process-death restore
         // keeps the restored back stack instead of replaying the original launch URI), except for
-        // notification taps carrying an unconsumed one-time token (SYSTEM.md §1).
+        // notification taps carrying an unconsumed one-time token (SYSTEM.md §1). A shortcut launch
+        // is live only on a fresh start that isn't a Recents replay (SHORTCUTS.md §4.2): a restore
+        // hands back the intent this activity already handled, so neither its route nor its usage
+        // is replayed.
         val initialUri = intent?.dataString
         val tapToken =
             intent?.getStringExtra(EXTRA_NOTIFICATION_TAP_TOKEN)?.takeIf { it.isNotBlank() }
+        val shortcutId = intent?.getStringExtra(EXTRA_SHORTCUT_ID)?.takeIf { it.isNotBlank() }
+        val fromHistory =
+            ((intent?.flags ?: 0) and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) != 0
+        val liveShortcut = shortcutId != null && !fromHistory && savedInstanceState == null
+        if (liveShortcut && shortcutId != null) {
+            reportShortcutUsage(processHost, shortcutId)
+        }
         if (initialUri != null) {
             val shouldDeliver =
                 when {
                     tapToken != null -> markNotificationTapTokenConsumed(tapToken)
+                    shortcutId != null -> liveShortcut
                     savedInstanceState == null -> true
                     else -> false
                 }
@@ -327,7 +341,14 @@ public abstract class CrowActivity : Activity() {
     override fun onNewIntent(intent: Intent?) {
         super.onNewIntent(intent)
         if (intent != null) setIntent(intent)
-        val uri = intent?.dataString ?: return
+        if (intent == null) return
+        val shortcutId = intent.getStringExtra(EXTRA_SHORTCUT_ID)?.takeIf { it.isNotBlank() }
+        val fromHistory = (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) != 0
+        if (shortcutId != null && fromHistory) return
+        if (shortcutId != null) {
+            reportShortcutUsage((application as? CrowApplication)?.processHost, shortcutId)
+        }
+        val uri = intent.dataString ?: return
         val tapToken =
             intent.getStringExtra(EXTRA_NOTIFICATION_TAP_TOKEN)?.takeIf { it.isNotBlank() }
         if (tapToken != null && !markNotificationTapTokenConsumed(tapToken)) return
@@ -948,6 +969,17 @@ public abstract class CrowActivity : Activity() {
                     PipActionKey(it.id, it.title, it.contentDescription, it.iconName, it.enabled)
                 },
         )
+    }
+
+    private fun reportShortcutUsage(processHost: ProcessHost?, shortcutId: String) {
+        val handled = processHost?.reportShortcutUsed(shortcutId) == true
+        if (!handled) {
+            try {
+                getSystemService(ShortcutManager::class.java)?.reportShortcutUsed(shortcutId)
+            } catch (_: Throwable) {
+                // Best-effort reporting; shortcut launch delivery must never fail.
+            }
+        }
     }
 
     private fun markNotificationTapTokenConsumed(token: String): Boolean {

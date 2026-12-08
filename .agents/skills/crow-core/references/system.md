@@ -83,6 +83,12 @@ Needs `android.system.notificationListener: true` and the person turning on Noti
 
 Needs `android.system.assistant: true` (emits `CrowVoiceInteractionService`, `CrowVoiceInteractionSessionService`, stub `CrowRecognitionService`, `@xml/crow_voice_interaction` with `supportsLaunchVoiceAssistFromKeyguard="false"`, and `ACTION_ASSIST`) and the person choosing the app in Settings (`permissions.openSettings(SpecialAccess.AssistantRole)`). `assistant.isDefaultAssistant` shares the same signal as that special access. `assistant.screenTextEnabled` defaults to `false`: while off, Android isn't asked for `AssistStructure` and the session never reads it; when on, `AssistStructureExtractor` walks up to 200 visible nodes / 16 KB UTF-8 and strips password, card, PIN and OTP fields, and caps app labels at 50 chars. Android is never asked for a screenshot. If assist data hasn't arrived 3 s after the session shows, the app opens without it. Set `assistant.deepLinkScheme` (e.g. `"raven"`) so the session hands off via `<scheme>://assistant?token=<id>` right after `onAssist { }` listeners run (pair with `AndroidAssistantRelay` in `crow-agent-android` for a single-use 60-second filtered in-memory buffer). Test with `FakeAssistant` (`setDefaultAssistant`, `invoke`, `openedDeepLinks`).
 
+## 6d. App Shortcuts (`process.shortcuts`, `AppShortcuts`)
+
+- **Reactive dynamic sync:** Call `AppShortcuts { shortcut(id, shortLabel, route = ... | uri = ..., longLabel, icon) }` in `@Ui` or `process.shortcuts.sync(process.owner) { ... }` in `@CrowApplication`. Tracks signals read in the block, sorts stably by `rank`, truncates to `shortcuts.maxDynamicCount` (`getMaxShortcutCountPerActivity() - staticCount`), skips redundant pushes when normalized output is unchanged, and defers background updates while `ShortcutManager.isRateLimitingActive` is `true` until `process.isForeground` returns to `true`.
+- **Targets & icons:** `ShortcutTarget.Route(route)` encodes relative `crow-router` paths with `crow-shortcut://` (respecting `routeConfig { deepLink = true }`); `ShortcutTarget.Uri(uri)` delivers an explicit deep link to `AppHost.onDeepLink`. `ShortcutIcon` supports `Resource(resId)`, `AdaptiveImage(bytes)`, `AdaptiveFile(path)` (downsampled & center-cropped across the 108 dp adaptive canvas), and `Monogram(text, backgroundColor, textColor)`.
+- **Pinned shortcuts & usage:** `shortcuts.requestPin(shortcut)` returns `ShortcutPinResult.Requested | Unsupported | AlreadyPinned` and updates `shortcuts.pinnedIds: Read<Set<String>>` reactively via a non-exported confirmation broadcast and foreground refresh. `disable(ids, message)`, `remove(ids)`, `removeAll()`, and `reportUsed(id)` (also called automatically by `CrowActivity` on live `EXTRA_SHORTCUT_ID` launches; restores and `FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY` Recents replays never replay a shortcut).
+
 ## 7. Deterministic Testing with Fakes & `TestSystemClock`
 
 On a non-Android `ProcessHost` (e.g., `TestProcessHost`), `process.notifications`, `process.work`, `process.alarms`, `process.foreground`, and `process.permissions` auto-create fakes sharing one `TestSystemClock` (or pre-install them via `NotificationsProcessKey`, `WorkProcessKey`, `AlarmsProcessKey`, `ForegroundProcessKey`, `PermissionsProcessKey`):
@@ -92,6 +98,7 @@ On a non-Android `ProcessHost` (e.g., `TestProcessHost`), `process.notifications
 - **`FakeAlarms(process, initialExactAllowed = true)`:** inspect `pending: List<ScheduledAlarm>`; drive with `advanceBy(duration)`, `setExactAllowed(bool)`, `restart(newProcess, ...)`, `reboot(newProcess, ...)`.
 - **`FakeForeground(process, initialStartAllowed = true, declaredTypes = ...)`:** inspect `activeTasks`, `primaryNotification`, `notificationFor(id)`, `lastNotificationFor(id)`; drive with `setStartAllowed(bool)`, `setDeclaredTypes(set)`, `stopByUser(id)`, `timeOut(id)` / `timeOut(type)` / `timeOutAll()`.
 - **`FakePermissions(process = null)`:** inspect `openedSettings`, `lastOpenedSettings`, `canOpenSettings`; drive with `setStatus(perm, status)`, `deliverPermissionResult(perm, status)`, `setSpecialAccess(access, allowed)`, `clearOpenedSettings()`.
+- **`FakeShortcuts(process, maxShortcutCountPerActivity, staticShortcuts, initialPinSupported)`:** auto-installed on non-Android `ProcessHost` (or pre-install under `ShortcutsProcessKey`); inspect `dynamicShortcuts`, `pinnedShortcuts`, `pendingPins`, `disabledShortcuts`, `usedIds`, `openedDeepLinks`, `setDynamicCallCount`, `rateLimited`; drive with `tap(id)`, `confirmPin(id)`, `rejectPin(id)`, `unpin(id)`, `setPinSupported(bool)`, `setRateLimited(bool)`, `onDeepLink { ... }`.
 
 ## Exact Entry-Point Signatures (`crow.system`)
 
@@ -174,6 +181,8 @@ interface Permissions
     fun openAppSettings(): Boolean
 val ProcessHost.power: PowerState
 val ProcessHost.lastExit: ProcessExit?
+fun AppShortcuts(process: ProcessHost? = untrack { LocalProcessHost.current }, build: ShortcutScope.() -> Unit)
+val ProcessHost.shortcuts: Shortcuts
 class TestSystemClock(initialTimeMillis: Long = DEFAULT_INITIAL_TIME_MILLIS)
     fun advanceBy(duration: Duration)
     fun advanceTo(epochMillis: Long)

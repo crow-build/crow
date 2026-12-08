@@ -790,6 +790,13 @@ public final class crow/runtime/ScreenChange : java/lang/Enum {
 	public static fun values ()[Lcrow/runtime/ScreenChange;
 }
 
+public final class crow/runtime/ShortcutUsageKt {
+	public static final field EXTRA_SHORTCUT_ID Ljava/lang/String;
+	public static final field SHORTCUT_URI_SCHEME Ljava/lang/String;
+	public static final fun onShortcutUsed (Lcrow/runtime/ProcessHost;Lkotlin/jvm/functions/Function1;)Lkotlin/jvm/functions/Function0;
+	public static final fun reportShortcutUsed (Lcrow/runtime/ProcessHost;Ljava/lang/String;)Z
+}
+
 public final class crow/runtime/SystemBarStyle {
 	public fun <init> ()V
 	public fun <init> (Ljava/lang/Boolean;Z)V
