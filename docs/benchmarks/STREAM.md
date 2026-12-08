@@ -86,6 +86,8 @@ At 120 Hz the UI thread and the RenderThread each take about the whole 8.3 ms bu
 
 UI thread time dropped **21–23% at p50** and **32–33% at p99** on both markdown speeds while the `plain 400` control stayed flat (`markdown 400` p99 fell from 27.9 to 18.9 ms; `markdown 1500` p99 from 22.9 to 15.2 ms). Because `StreamActivity` has no glass chrome and RenderThread still takes **8.7 ms p50 / 12.2 ms p90** on `markdown 400` (vs 5.2 / 7.5 ms on `plain 400`, with 29% in `SkCanvas::drawTextBlob` and 27% in `SkSurface::flushAndSubmit`), RenderThread is now the primary 120 Hz bottleneck.
 
+**After review (Claude, same phone and build, 3 runs, [`stream-alloc-review`](stream-md-phone-sd695-2026-12-08-120hz-stream-alloc-review.jsonl)):** the color runs are now computed once per layout and wide wrapped text no longer clips; medians match round 2: markdown 400 UI 6.3 / 12.7 / 18.6 ms, markdown 1500 UI 5.3 / 9.7 / 15.0 ms, plain 400 UI 14.8 / 24.5 / 29.5 ms. Plain text is now the slowest case on the UI thread: one growing paragraph is laid out again on every chunk.
+
 ## What to try next
 
 1. **RenderThread:** isolate why `markdown 400` RenderThread is 8.9 ms vs `plain 400`'s 5.3 ms (no glass chrome is present in `StreamActivity`), e.g. layer/RenderNode caching for committed markdown blocks or rounded-clip/border cost on Snapdragon 695.
