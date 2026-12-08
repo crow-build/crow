@@ -231,23 +231,25 @@ public abstract class CrowActivity : Activity() {
         }
         // Cold launch deep link only on fresh start (APP-HOST.md decision #4: process-death restore
         // keeps the restored back stack instead of replaying the original launch URI), except for
-        // notification taps carrying an unconsumed one-time token (SYSTEM.md §1) and live shortcut
-        // launches (SHORTCUTS.md §4.2, ignoring Recents replays via
-        // FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY).
+        // notification taps carrying an unconsumed one-time token (SYSTEM.md §1). A shortcut launch
+        // is live only on a fresh start that isn't a Recents replay (SHORTCUTS.md §4.2): a restore
+        // hands back the intent this activity already handled, so neither its route nor its usage
+        // is replayed.
         val initialUri = intent?.dataString
         val tapToken =
             intent?.getStringExtra(EXTRA_NOTIFICATION_TAP_TOKEN)?.takeIf { it.isNotBlank() }
         val shortcutId = intent?.getStringExtra(EXTRA_SHORTCUT_ID)?.takeIf { it.isNotBlank() }
         val fromHistory =
             ((intent?.flags ?: 0) and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) != 0
-        if (shortcutId != null && !fromHistory) {
+        val liveShortcut = shortcutId != null && !fromHistory && savedInstanceState == null
+        if (liveShortcut && shortcutId != null) {
             reportShortcutUsage(processHost, shortcutId)
         }
         if (initialUri != null) {
             val shouldDeliver =
                 when {
                     tapToken != null -> markNotificationTapTokenConsumed(tapToken)
-                    shortcutId != null -> !fromHistory
+                    shortcutId != null -> liveShortcut
                     savedInstanceState == null -> true
                     else -> false
                 }

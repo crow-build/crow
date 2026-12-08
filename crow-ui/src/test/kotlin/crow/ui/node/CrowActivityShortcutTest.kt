@@ -215,22 +215,27 @@ class CrowActivityShortcutTest {
 
     @Test
     @Config(application = TestShortcutApp::class)
-    fun savedStateRestoreStillDeliversLiveShortcutButNotPlainDeepLink() {
+    fun savedStateRestoreNeverReplaysAShortcutOrAPlainDeepLink() {
         val app = RuntimeEnvironment.getApplication() as TestShortcutApp
         val used = ArrayList<String>()
         val unsub = app.processHost.onShortcutUsed { used += it }
         try {
             val savedState = Bundle().apply { putString("marker", "restored") }
 
-            // Live shortcut tap with savedInstanceState != null still delivers and reports usage.
+            // After process death Android restores the activity with the intent that first created
+            // it (no Recents flag when the person taps the app icon): that shortcut was already
+            // handled, so its route and usage must not replay.
             val shortcutLaunch = shortcutIntent("crow://showcase/3d-stack", "spatial")
             val shortcutCtrl =
                 Robolectric.buildActivity(DeepLinkCaptureActivity::class.java, shortcutLaunch)
                     .create(savedState)
                     .start()
                     .resume()
-            assertEquals(listOf("crow://showcase/3d-stack"), shortcutCtrl.get().delivered)
-            assertEquals(listOf("spatial"), used)
+            assertTrue(
+                shortcutCtrl.get().delivered.isEmpty(),
+                "A restored shortcut intent must not replay its route",
+            )
+            assertTrue(used.isEmpty(), "A restored shortcut intent must not report usage again")
             shortcutCtrl.pause().stop().destroy()
 
             // Plain deep link without EXTRA_SHORTCUT_ID is still NOT replayed on saved-state
