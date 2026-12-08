@@ -23,6 +23,8 @@ import crow.showcase.share.SharedWithShowcasePage
 import crow.signals.onCleanup
 import crow.signals.signal
 import crow.signals.untrack
+import crow.symbols.Symbols
+import crow.symbols.rounded.Palette
 import crow.system.AppShortcuts
 import crow.system.IncomingShare
 import crow.system.ShortcutIcon
@@ -168,7 +170,8 @@ public fun ShowcaseRoot(
         receivedShare.value = null
     }
 
-    // Publish reactive dynamic shortcuts tinted with the active accent (2 static + 2 dynamic = 4).
+    // Publish reactive dynamic shortcuts tinted with the active accent (2 static + 2 dynamic = 4):
+    // Design draws a crow-symbols symbol; Data a monogram. Both are drawn off the main thread.
     AppShortcuts {
         val accent = store.accentColor.value
         shortcut(
@@ -176,7 +179,12 @@ public fun ShowcaseRoot(
             shortLabel = "Design",
             uri = "crow://showcase/design",
             longLabel = "OKLCH Design Studio",
-            icon = ShortcutIcon.Monogram("DS", backgroundColor = accent),
+            icon =
+                ShortcutIcon.Symbol(
+                    Symbols.Rounded.Palette,
+                    tint = 0xFFFFFFFF.toInt(),
+                    background = accent,
+                ),
         )
         shortcut(
             id = "data",

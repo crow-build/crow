@@ -178,6 +178,9 @@ public sealed interface NotificationStyle {
  *   (`ic_notification` drawable if present, otherwise the app's launcher icon). Must not be `0`
  *   when specified.
  * @param actions Interactive buttons or inline-reply actions shown on the notification.
+ * @param shortcutId Optional id of a published long-lived conversation shortcut (`SHORTCUTS.md`
+ *   §2.2). On Android 11+ (API 30+), linking a [NotificationStyle.Messaging] notification to a
+ *   long-lived shortcut places it in the system Conversations shade section.
  */
 public data class Notification(
     val id: String,
@@ -189,12 +192,16 @@ public data class Notification(
     val onlyAlertOnce: Boolean = false,
     val smallIcon: Int? = null,
     val actions: List<NotificationAction> = emptyList(),
+    val shortcutId: String? = null,
 ) {
     init {
         require(id.isNotBlank()) { "Notification id must not be blank" }
         require(channel.isNotBlank()) { "Notification channel must not be blank" }
         require(smallIcon == null || smallIcon != 0) {
             "Notification smallIcon resource id must not be 0"
+        }
+        require(shortcutId == null || shortcutId.isNotBlank()) {
+            "Notification shortcutId must not be blank when provided"
         }
     }
 }

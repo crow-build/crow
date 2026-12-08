@@ -292,8 +292,12 @@ public class IncrementalMarkdownParser(
 
         // Respect `safeEnd` so a trailing half-surrogate is never passed to the tail parser (P1-3).
         val tailSlice =
-            if (safeCommittedOffset < safeEnd) normalizedBuffer.substring(safeCommittedOffset, safeEnd)
-            else ""
+            when {
+                commitDelta == 0 -> activeText
+                safeCommittedOffset < safeEnd ->
+                    normalizedBuffer.substring(safeCommittedOffset, safeEnd)
+                else -> ""
+            }
 
         if (tailSlice.isEmpty()) {
             _tailEntries = emptyList()

@@ -249,6 +249,11 @@ public final class crow/ui/ActivityContracts$StartIntent : crow/ui/ActivityContr
 	public fun parseResult (ILandroid/content/Intent;)Lkotlin/Pair;
 }
 
+public final class crow/ui/AdaptiveIconsKt {
+	public static final fun toAdaptiveIconBitmap (Lcrow/ui/VectorSymbol;IIILcrow/ui/SymbolStyle;Landroid/content/Context;)Landroid/graphics/Bitmap;
+	public static synthetic fun toAdaptiveIconBitmap$default (Lcrow/ui/VectorSymbol;IIILcrow/ui/SymbolStyle;Landroid/content/Context;ILjava/lang/Object;)Landroid/graphics/Bitmap;
+}
+
 public final class crow/ui/Alignment {
 	public static final field Companion Lcrow/ui/Alignment$Companion;
 	public final fun alignX (IIZ)I
