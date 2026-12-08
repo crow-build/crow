@@ -1,12 +1,15 @@
 package crow.raven
 
 import crow.agent.AgentDirectory
+import crow.agent.Capability
 import crow.agent.FileScopeStore
 import crow.agent.ScopeStore
 import crow.agent.android.AndroidCalendarBackend
 import crow.agent.android.AndroidContactsBackend
 import crow.agent.android.AndroidIntentExecutor
 import crow.agent.android.AndroidLocationBackend
+import crow.agent.android.AndroidNotificationBackend
+import crow.agent.android.AndroidNotificationStore
 import crow.agent.android.AndroidPhonePool
 import crow.agent.android.AndroidVaultStore
 import crow.raven.ravens.RavenScopes
@@ -33,9 +36,11 @@ import crow.raven.models.OpenRouterModelSource
 import crow.raven.notify.RavenNotifications
 import crow.raven.ravens.RavenReplies
 import crow.raven.ravens.Ravens
+import crow.raven.safety.RavenNotificationAccess
 import crow.raven.safety.ReactiveScopeStore
 import crow.raven.safety.ReactiveVaultStore
 import crow.raven.safety.SensitiveClipboard
+import crow.raven.safety.queryLauncherApps
 import crow.raven.timers.RavenTimers
 import crow.runtime.CrowApplication
 import crow.runtime.ProcessHost
@@ -44,6 +49,8 @@ import crow.signals.onCleanup
 import crow.signals.runWithOwner
 import crow.store.InMemoryBiometricSecretStore
 import crow.store.ReactiveStore
+import crow.system.SpecialAccess
+import crow.system.permissions
 import crow.ui.node.androidContext
 import crow.ui.secrets
 import java.io.File
@@ -63,6 +70,7 @@ public interface RavenGraph {
     public val scopes: ScopeStore
     public val reactiveScopes: ReactiveScopeStore
     public val phonePool: AndroidPhonePool
+    public val notificationAccess: RavenNotificationAccess
     public val vault: AndroidVaultStore
     public val reactiveVault: ReactiveVaultStore
     public val sensitiveClipboard: SensitiveClipboard
@@ -196,7 +204,43 @@ public fun sensitiveClipboard(process: ProcessHost): SensitiveClipboard =
 
 /** Live OS runtime-permission and special-access pool for this process (`RAVEN-R8.md` §6.2). */
 @Provides(App::class)
-public fun phonePool(process: ProcessHost): AndroidPhonePool = AndroidPhonePool(process)
+public fun phonePool(process: ProcessHost): AndroidPhonePool =
+    AndroidPhonePool(
+        process = process,
+        extraGrants =
+            mapOf(
+                Capability.NotificationListener to
+                    process.permissions.special(SpecialAccess.NotificationListener),
+            ),
+    )
+
+/**
+ * Process-scoped notification ring buffer (`noBackupFilesDir/crow-notifications/recent.json`) and
+ * per-app allow-list (`files/raven/notification_apps.json`) (`RAVEN-R8.md` §3).
+ */
+@Provides(App::class)
+public fun notificationAccess(
+    process: ProcessHost,
+    ravens: Ravens,
+    settings: ChatSettings,
+): RavenNotificationAccess {
+    val context = runCatching { process.androidContext }.getOrNull()
+    val dir = process.dataDir?.let { File(it, "raven") } ?: ravens.directory.root
+    val store =
+        context?.let { ctx ->
+            AndroidNotificationStore(
+                context = ctx,
+                process = process,
+                allowListFile = File(dir, "notification_apps.json"),
+                filterMode = settings::sensitiveFilterMode,
+            )
+        }
+    return RavenNotificationAccess(
+        store = store,
+        backend = store?.let(::AndroidNotificationBackend),
+        installedAppsLoader = context?.let { ctx -> { queryLauncherApps(ctx) } } ?: { emptyList() },
+    )
+}
 
 /** A raven's replies run on `crow-agent-android`'s `AgentHost` at process scope. */
 @Provides(App::class)
@@ -205,6 +249,7 @@ public fun ravenReplies(
     ravens: Ravens,
     reactiveScopes: ReactiveScopeStore,
     phonePool: AndroidPhonePool,
+    notificationAccess: RavenNotificationAccess,
     reactiveVault: ReactiveVaultStore,
     repository: ConversationRepository,
     store: ReactiveStore,
@@ -237,6 +282,7 @@ public fun ravenReplies(
             },
         contacts = androidContext?.let { context -> AndroidContactsBackend(context) },
         calendar = androidContext?.let { context -> AndroidCalendarBackend(context) },
+        notificationBackend = notificationAccess.backend,
     )
 }
 
