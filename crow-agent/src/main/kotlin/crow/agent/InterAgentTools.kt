@@ -2,7 +2,6 @@ package crow.agent
 
 import crow.schema.Schema
 import crow.schema.Schemas
-import java.util.concurrent.ConcurrentHashMap
 
 /**
  * Outcome of delivering a cross-raven message via [RavenRelay] (`RAVEN-R8.md` §7).
@@ -65,18 +64,11 @@ public class InterAgentTools(
     public val currentAgentId: String,
     private val relay: RavenRelay,
     /**
-     * Optional hop-count supplier when invoked outside [AgentRunner]; combined with
-     * [ToolCallContext.hopCount] via `maxOf(...)`.
-     */
-    private val currentHopCount: () -> Int = { 0 },
-    /**
      * Controls whether [SensitiveContentFilter] redacts 2FA codes, money amounts, card numbers,
      * and raw credentials before cross-raven delivery (`RAVEN-R8.md` §§2.1, 7).
      */
     private val filterMode: () -> SensitiveFilterMode = { SensitiveFilterMode.ExternalOnly },
 ) {
-    private val sendsByRun = ConcurrentHashMap<String, Int>()
-
     /** The inter-agent tools, in the order models see them. */
     public fun all(): List<AgentTool<*>> = listOf(SendToRavenTool())
 
@@ -127,7 +119,7 @@ public class InterAgentTools(
                 "Cannot send a message to yourself ('$currentAgentId')."
             }
 
-            val hop = maxOf(context.hopCount, currentHopCount()).coerceAtLeast(0)
+            val hop = context.hopCount
             if (hop >= MAX_HOPS) {
                 return ToolExecutionResult(
                     output = HOP_LIMIT_MESSAGE,
@@ -136,9 +128,9 @@ public class InterAgentTools(
                 )
             }
 
-            val runKey = context.runId
-            val used = maxOf(sendsByRun[runKey] ?: 0, context.priorSuccessfulCallsInRun)
-            if (used >= MAX_SENDS_PER_RUN) {
+            // The runner counts this run's earlier successes from the log plus earlier calls in the
+            // same batch, so the cap holds across approval pauses and process death.
+            if (context.priorSuccessfulCallsInRun >= MAX_SENDS_PER_RUN) {
                 return ToolExecutionResult(
                     output = SEND_LIMIT_MESSAGE,
                     isError = true,
@@ -168,10 +160,6 @@ public class InterAgentTools(
 
             return when (val outcome = relay.deliver(args.toRavenId, event)) {
                 is RavenRelayOutcome.Delivered -> {
-                    if (sendsByRun.size > 64) {
-                        sendsByRun.keys.retainAll(setOf(runKey))
-                    }
-                    sendsByRun[runKey] = used + 1
                     val targetLabel =
                         outcome.targetName?.trim()?.takeIf { it.isNotEmpty() } ?: args.toRavenId
                     ToolExecutionResult(
