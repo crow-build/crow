@@ -89,6 +89,12 @@ Needs `android.system.assistant: true` (emits `CrowVoiceInteractionService`, `Cr
 - **Targets & icons:** `ShortcutTarget.Route(route)` encodes relative `crow-router` paths with `crow-shortcut://` (respecting `routeConfig { deepLink = true }`); `ShortcutTarget.Uri(uri)` delivers an explicit deep link to `AppHost.onDeepLink`. `ShortcutIcon` supports `Resource(resId)`, `AdaptiveImage(bytes)`, `AdaptiveFile(path)` (downsampled & center-cropped across the 108 dp adaptive canvas), and `Monogram(text, backgroundColor, textColor)`.
 - **Pinned shortcuts & usage:** `shortcuts.requestPin(shortcut)` returns `ShortcutPinResult.Requested | Unsupported | AlreadyPinned` and updates `shortcuts.pinnedIds: Read<Set<String>>` reactively via a non-exported confirmation broadcast and foreground refresh. `disable(ids, message)`, `remove(ids)`, `removeAll()`, and `reportUsed(id)` (also called automatically by `CrowActivity` on live `EXTRA_SHORTCUT_ID` launches; restores and `FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY` Recents replays never replay a shortcut).
 
+## 6e. Incoming Shares & Direct Share (`process.shares`)
+
+- **Manifest (`crow.jsonc`):** Declare `android.shares { mimeTypes, multipleMimeTypes, directShare }` (requires `@CrowApp`, a `CrowApplication`, and `crow-system`). Generates the translucent `CrowShareActivity` trampoline (`ACTION_SEND`, optional `ACTION_SEND_MULTIPLE` when `multipleMimeTypes` is non-empty) and, when `directShare` is non-empty, a `<share-target>` in `xml/crow_shortcuts.xml` using singular `<category>` plus the launcher `<meta-data>`.
+- **Copy-before-finish & security:** `CrowShareActivity` accepts only external `content://` URIs (blocking non-`content://` schemes, own-app authorities, and own-UID descriptors via `Os.fstat`), copies up to 8 streams (25 MB cap each) on `Dispatchers.IO` into `cacheDir/crow-shares/<id>/` with header magic-byte MIME sniffing before finishing, and forwards only a single-use `EXTRA_SHARE_TOKEN` to `CrowActivity` (never replayed on Recents or saved-state restore).
+- **Push-only API (`process.shares`):** `shares.onShare { share -> ... }` delivers cold and warm `IncomingShare` payloads (text capped at 64 KiB, subject at 512 chars, single `http(s)` `url` extraction, app-owned `streams: List<SharedStream>`, `droppedStreamCount`, `truncated`, Direct Share `shortcutId` with automatic `reportShortcutUsed`). Holds at most one undelivered share until a handler attaches, then delivers once. Call `share.release()` when done to delete cached files immediately (unreleased files are swept after 24 h). Test with `FakeShares` (`send`, `deliveredShares`, `releasedIds`, `heldUndeliveredShare`).
+
 ## 7. Deterministic Testing with Fakes & `TestSystemClock`
 
 On a non-Android `ProcessHost` (e.g., `TestProcessHost`), `process.notifications`, `process.work`, `process.alarms`, `process.foreground`, and `process.permissions` auto-create fakes sharing one `TestSystemClock` (or pre-install them via `NotificationsProcessKey`, `WorkProcessKey`, `AlarmsProcessKey`, `ForegroundProcessKey`, `PermissionsProcessKey`):
@@ -99,6 +105,7 @@ On a non-Android `ProcessHost` (e.g., `TestProcessHost`), `process.notifications
 - **`FakeForeground(process, initialStartAllowed = true, declaredTypes = ...)`:** inspect `activeTasks`, `primaryNotification`, `notificationFor(id)`, `lastNotificationFor(id)`; drive with `setStartAllowed(bool)`, `setDeclaredTypes(set)`, `stopByUser(id)`, `timeOut(id)` / `timeOut(type)` / `timeOutAll()`.
 - **`FakePermissions(process = null)`:** inspect `openedSettings`, `lastOpenedSettings`, `canOpenSettings`; drive with `setStatus(perm, status)`, `deliverPermissionResult(perm, status)`, `setSpecialAccess(access, allowed)`, `clearOpenedSettings()`.
 - **`FakeShortcuts(process, maxShortcutCountPerActivity, staticShortcuts, initialPinSupported)`:** auto-installed on non-Android `ProcessHost` (or pre-install under `ShortcutsProcessKey`); inspect `dynamicShortcuts`, `pinnedShortcuts`, `pendingPins`, `disabledShortcuts`, `usedIds`, `openedDeepLinks`, `setDynamicCallCount`, `rateLimited`; drive with `tap(id)`, `confirmPin(id)`, `rejectPin(id)`, `unpin(id)`, `setPinSupported(bool)`, `setRateLimited(bool)`, `onDeepLink { ... }`.
+- **`FakeShares(process)`:** auto-installed on non-Android `ProcessHost` (or pre-install under `SharesProcessKey`); inspect `deliveredShares`, `releasedIds`, `heldUndeliveredShare`; drive with `send(share)` (reports `share.shortcutId` via `ProcessHost.reportShortcutUsed` and records `share.release()` ids).
 
 ## Exact Entry-Point Signatures (`crow.system`)
 
@@ -181,6 +188,7 @@ interface Permissions
     fun openAppSettings(): Boolean
 val ProcessHost.power: PowerState
 val ProcessHost.lastExit: ProcessExit?
+val ProcessHost.shares: Shares
 fun AppShortcuts(process: ProcessHost? = untrack { LocalProcessHost.current }, build: ShortcutScope.() -> Unit)
 val ProcessHost.shortcuts: Shortcuts
 class TestSystemClock(initialTimeMillis: Long = DEFAULT_INITIAL_TIME_MILLIS)
