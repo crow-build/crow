@@ -545,9 +545,8 @@ private fun CapabilityPermissionCard(
 }
 
 /**
- * "Phone permissions" card above the per-raven matrix (`RAVEN-R8.md` §6.2): shows OS runtime
- * permission chips for Location, Contacts, and Calendar (Notifications and Assistant join with
- * R8b3/R8c2).
+ * "Phone permissions" card above the per-raven matrix (`RAVEN-R8.md` §6.2): shows OS permission
+ * chips for Notifications, Location, Contacts, and Calendar (Assistant joins with R8c2).
  */
 @Ui
 private fun PhonePermissionsCard(
@@ -581,10 +580,12 @@ private fun PhonePermissionsCard(
         ) {
             for (cap in PhonePermissions.CHIP_CAPABILITIES) {
                 val info = CapabilityMeta.info(cap)
+                val isSpecial = PhonePermissions.specialAccessFor(cap) != null
                 val status by { PhonePermissions.status(cap, permissions) }
                 PhonePermissionChip(
                     label = info.shortLabel,
                     status = status,
+                    opensSettingsDirect = isSpecial,
                     onClick = { PhonePermissions.onChipClick(cap, permissions, appHost) },
                 )
             }
@@ -597,14 +598,19 @@ private fun PhonePermissionsCard(
 private fun PhonePermissionChip(
     @Once label: String,
     status: PermissionStatus,
+    @Once opensSettingsDirect: Boolean,
     @Once onClick: () -> Unit,
 ) {
     val granted by { status == PermissionStatus.Granted }
     val stateLabel by {
-        when (status) {
-            PermissionStatus.Granted -> "On, opens app settings"
-            PermissionStatus.PermanentlyDenied -> "Off, opens app settings"
-            PermissionStatus.Denied -> "Off, tap to grant"
+        if (opensSettingsDirect) {
+            if (granted) "On, opens settings" else "Off, opens settings"
+        } else {
+            when (status) {
+                PermissionStatus.Granted -> "On, opens app settings"
+                PermissionStatus.PermanentlyDenied -> "Off, opens app settings"
+                PermissionStatus.Denied -> "Off, tap to grant"
+            }
         }
     }
     Row(

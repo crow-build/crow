@@ -31,7 +31,6 @@ import crow.raven.safety.PhonePermissions
 import crow.runtime.LocalAppHost
 import crow.runtime.LocalProcessHost
 import crow.runtime.Once
-import crow.runtime.PermissionStatus
 import crow.runtime.Ui
 import crow.signals.Read
 import crow.signals.getValue
@@ -287,15 +286,11 @@ private fun ApprovalPrompt(
     val grantOsLabel by {
         val req = message.approval.value
         val perms = permissions
-        val permanentlyDenied =
-            if (perms != null && req?.kind == ApprovalKind.PhonePoolMissing) {
-                req.missingCapabilities
-                    .filter { PhonePermissions.runtimePermissionsFor(it).isNotEmpty() }
-                    .any { PhonePermissions.status(it, perms) == PermissionStatus.PermanentlyDenied }
-            } else {
-                false
-            }
-        if (permanentlyDenied) "Open app settings" else "Grant permission"
+        if (perms != null && req?.kind == ApprovalKind.PhonePoolMissing) {
+            PhonePermissions.grantLabel(req.missingCapabilities, perms)
+        } else {
+            "Grant permission"
+        }
     }
     val onGrantOsPermission: (() -> Unit)? =
         if (permissions != null) {

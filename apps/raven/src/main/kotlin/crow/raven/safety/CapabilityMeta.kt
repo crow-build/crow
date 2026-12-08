@@ -67,6 +67,12 @@ internal object CapabilityMeta {
                 description = "Alarms, calendar and email drafts, maps, the dialer, apps and settings",
             ),
             CapabilityInfo(
+                capability = Capability.NotificationListener,
+                label = "Notifications",
+                shortLabel = "Notifications",
+                description = "Read and reply to notifications from apps you allow",
+            ),
+            CapabilityInfo(
                 capability = Capability.Location,
                 label = "Location",
                 shortLabel = "Location",
@@ -163,6 +169,7 @@ internal object CapabilityMeta {
         }
         if (states[Capability.Timers] == CapabilityGrantState.Allowed) parts += "Timers"
         if (states[Capability.Intents] == CapabilityGrantState.Allowed) parts += "Apps"
+        if (states[Capability.NotificationListener] == CapabilityGrantState.Allowed) parts += "Notifications"
         if (states[Capability.Location] == CapabilityGrantState.Allowed) parts += "Location"
         if (states[Capability.Contacts] == CapabilityGrantState.Allowed) parts += "Contacts"
         if (states[Capability.Calendar] == CapabilityGrantState.Allowed) parts += "Calendar"
@@ -263,6 +270,19 @@ internal object ActivityFormatter {
                 IntentWords("Searching contacts", "Searched contacts", "Couldn't search contacts", "search contacts"),
             "list_calendar_events" to
                 IntentWords("Checking your calendar", "Checked your calendar", "Couldn't check your calendar", "check your calendar"),
+            "list_notifications" to
+                IntentWords("Checking notifications", "Checked notifications", "Couldn't check notifications", "check notifications"),
+            "triage_notifications" to
+                IntentWords("Sorting notifications", "Sorted notifications", "Couldn't sort notifications", "sort notifications"),
+            "read_notification" to
+                IntentWords("Reading notifications", "Read notifications", "Couldn't read notifications", "read notifications"),
+            "reply_notification" to
+                IntentWords(
+                    "Replying to a notification",
+                    "Replied to a notification",
+                    "Couldn't reply to the notification",
+                    "reply to a notification",
+                ),
         )
 
     fun format(

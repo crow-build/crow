@@ -42,8 +42,10 @@
       // Generated images would fill the user's Drive quota; they still move in a device transfer.
       "excludeFromCloud": ["file:raven/media/"]
     },
-    // One specialUse foreground service keeps active raven runs alive while Raven is backgrounded.
+    // One specialUse foreground service keeps active raven runs alive while Raven is backgrounded;
+    // notificationListener lets the person opt in to reading/replying to allow-listed apps' notifications.
     "system": {
+      "notificationListener": true,
       "foreground": {
         "types": ["specialUse"],
         "specialUseReason": "Keeps active user-initiated and scheduled AI assistant runs working while Raven is in the background."

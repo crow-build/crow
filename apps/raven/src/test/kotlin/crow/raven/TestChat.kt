@@ -5,6 +5,7 @@ import crow.agent.ContactsBackend
 import crow.agent.IntentBackend
 import crow.agent.LocationBackend
 import crow.agent.ModelProvider
+import crow.agent.NotificationBackend
 import crow.agent.PhonePoolState
 import crow.raven.backend.ChatBackend
 import crow.raven.backend.ChatBackends
@@ -63,6 +64,8 @@ internal class TestChat(
     contacts: ContactsBackend? = null,
     /** Lists device calendar events for `DeviceDataTools`; `null` offers ravens none. */
     calendar: CalendarBackend? = null,
+    /** Reads and replies to allow-listed notifications for `NotificationTools`; `null` offers none. */
+    notificationBackend: NotificationBackend? = null,
 ) {
     // Atomic: with real IO threads, raven replies read these off the test's thread.
     private val now = java.util.concurrent.atomic.AtomicLong(1_000L)
@@ -107,6 +110,7 @@ internal class TestChat(
                 location = location,
                 contacts = contacts,
                 calendar = calendar,
+                notificationBackend = notificationBackend,
             )
         }
     val state =

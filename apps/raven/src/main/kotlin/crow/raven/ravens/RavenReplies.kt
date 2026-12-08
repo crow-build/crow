@@ -21,11 +21,15 @@ import crow.agent.LocationBackend
 import crow.agent.ModelErrorKind
 import crow.agent.ModelProvider
 import crow.agent.ModelStreamEvent
+import crow.agent.NotificationBackend
+import crow.agent.NotificationReadOutcome
+import crow.agent.NotificationTools
 import crow.agent.OpenRouterProvider
 import crow.agent.PendingApproval
 import crow.agent.PhonePoolState
 import crow.agent.PrivacyReceipt
 import crow.agent.Provenance
+import crow.agent.QuarantinedReader
 import crow.agent.ScopeStore
 import crow.agent.TaintSources
 import crow.agent.TimerBudget
@@ -175,6 +179,8 @@ public class RavenReplies(
     private val contacts: ContactsBackend? = null,
     /** Lists device calendar events for `DeviceDataTools` (`RAVEN-R8.md` §6.1). */
     private val calendar: CalendarBackend? = null,
+    /** Reads and replies to allow-listed phone notifications (`RAVEN-R8.md` §3); `null` offers none. */
+    private val notificationBackend: NotificationBackend? = null,
 ) : AutoCloseable {
 
     private val effectivePhonePool: () -> PhonePoolState =
@@ -502,6 +508,8 @@ public class RavenReplies(
         if (!approved || !pending.requiresBiometrics || pending.kind == ApprovalKind.PhonePoolMissing) {
             bubble.confirmingJob?.cancel()
             bubble.confirmingJob = null
+            bubble.approvalLookupJob?.cancel()
+            bubble.approvalLookupJob = null
             bubble.pendingApproval = null
             bubble.message.approval.value = null
             host.enqueue(
@@ -547,6 +555,8 @@ public class RavenReplies(
                 }
                 when (result) {
                     BiometricResult.Authenticated -> {
+                        bubble.approvalLookupJob?.cancel()
+                        bubble.approvalLookupJob = null
                         bubble.pendingApproval = null
                         bubble.message.approval.value = null
                         host.enqueue(
@@ -612,7 +622,10 @@ public class RavenReplies(
             then()
             return
         }
-        bubbles.remove(ravenId)?.confirmingJob?.cancel()
+        bubbles.remove(ravenId)?.let { removed ->
+            removed.confirmingJob?.cancel()
+            removed.approvalLookupJob?.cancel()
+        }
         clearedAfterLastUser.remove(ravenId)
         activeLoggedRunId.remove(ravenId)
         runningSignal(ravenId).value = false
@@ -631,7 +644,10 @@ public class RavenReplies(
         phonePoolDisposable = null
         unsubscribeEvents()
         detach()
-        for (bubble in bubbles.values) bubble.confirmingJob?.cancel()
+        for (bubble in bubbles.values) {
+            bubble.confirmingJob?.cancel()
+            bubble.approvalLookupJob?.cancel()
+        }
         bubbles.clear()
         activeLoggedRunId.clear()
         host.close()
@@ -670,6 +686,8 @@ public class RavenReplies(
             bubble.message.steps.value = rebuildSteps(live.toolCalls)
             bubble.confirmingJob?.cancel()
             bubble.confirmingJob = null
+            bubble.approvalLookupJob?.cancel()
+            bubble.approvalLookupJob = null
             bubble.message.approval.value = null
             bubble.pendingApproval = null
             bubble.message.errorKind.value = null
@@ -682,6 +700,8 @@ public class RavenReplies(
             bubble.message.resuming.value = false
             bubble.confirmingJob?.cancel()
             bubble.confirmingJob = null
+            bubble.approvalLookupJob?.cancel()
+            bubble.approvalLookupJob = null
             bubble.message.approval.value = null
             bubble.pendingApproval = null
             if (live != null && live.toolCalls.isNotEmpty()) {
@@ -883,11 +903,16 @@ public class RavenReplies(
                         bubble.newTurn = true
                     }
                 }
-                bubbles.put(ravenId, bubble)?.takeIf { it !== bubble }?.confirmingJob?.cancel()
+                bubbles.put(ravenId, bubble)?.takeIf { it !== bubble }?.let { prev ->
+                    prev.confirmingJob?.cancel()
+                    prev.approvalLookupJob?.cancel()
+                }
                 runningSignal(ravenId).value = true
                 if (bubble.pendingApproval?.approvalId != pending.approvalId) {
                     bubble.confirmingJob?.cancel()
                     bubble.confirmingJob = null
+                    bubble.approvalLookupJob?.cancel()
+                    bubble.approvalLookupJob = null
                 }
                 bubble.pendingApproval = pending
                 showApproval(bubble, pending)
@@ -910,6 +935,8 @@ public class RavenReplies(
                 reply.resuming.value = false
                 bubble.confirmingJob?.cancel()
                 bubble.confirmingJob = null
+                bubble.approvalLookupJob?.cancel()
+                bubble.approvalLookupJob = null
                 reply.approval.value = null
                 bubble.pendingApproval = null
                 if (reply.text.peek().isEmpty()) reply.text.value = result.finalText.orEmpty()
@@ -978,18 +1005,40 @@ public class RavenReplies(
                 trust = home.trust,
                 userTrust = directory.userTrust,
             )
+        val provider = providerFor(mode)
+        val agentClock =
+            object : AgentClock {
+                override fun nowMillis(): Long = clock()
+            }
         val deviceDataTools =
             if (location != null && contacts != null && calendar != null) {
                 DeviceDataTools(location, contacts, calendar).all()
             } else {
                 emptyList()
             }
+        val notificationTools =
+            notificationBackend?.let { backend ->
+                NotificationTools(
+                    backend = backend,
+                    triageReader = {
+                        QuarantinedReader(
+                            provider = provider,
+                            model = model,
+                            clock = agentClock,
+                            filterMode = settings::sensitiveFilterMode,
+                        )
+                    },
+                    onReceipt = { receipt -> host.recordReceipt(profile.id, receipt) },
+                    filterMode = settings::sensitiveFilterMode,
+                ).all()
+            } ?: emptyList()
         val tools =
             workspace.all() +
                 listOfNotNull(if (images != null) ImageTool(profile.id) else null) +
                 TimerTools(profile.id, timerStore).all() +
                 (intents?.let { IntentTools(it).all() } ?: emptyList()) +
                 deviceDataTools +
+                notificationTools +
                 listOfNotNull(
                     if (process.isDebug && debugBiometricEnabled && mode == BackendMode.Fake) {
                         DebugBiometricCheckTool
@@ -1000,7 +1049,7 @@ public class RavenReplies(
                 extraTools
         return AgentRuntimeConfig(
             model = model,
-            provider = providerFor(mode),
+            provider = provider,
             tools = AgentToolRegistry(tools),
             systemPrompt = "",
             systemPromptSource = { directory.prompt(profile.id) },
@@ -1185,6 +1234,7 @@ public class RavenReplies(
         var newTurn: Boolean = false
         var pendingApproval: PendingApproval? = null
         var confirmingJob: Job? = null
+        var approvalLookupJob: Job? = null
         var firstInboxSeen: Boolean = false
     }
 
@@ -1278,7 +1328,10 @@ public class RavenReplies(
                 )
             }
         return RunBubble(ravenId, live).also { next ->
-            bubbles.put(ravenId, next)?.takeIf { it !== next }?.confirmingJob?.cancel()
+            bubbles.put(ravenId, next)?.takeIf { it !== next }?.let { prev ->
+                prev.confirmingJob?.cancel()
+                prev.approvalLookupJob?.cancel()
+            }
         }
     }
 
@@ -1327,7 +1380,50 @@ public class RavenReplies(
         }
 
     private fun showApproval(bubble: RunBubble, pending: PendingApproval) {
+        bubble.approvalLookupJob?.cancel()
+        bubble.approvalLookupJob = null
         bubble.message.approval.value = approvalFor(pending)
+        if (pending.toolName == "reply_notification" && notificationBackend != null) {
+            val id = jsonFields(pending.argumentsJson).text("id").trim()
+            if (id.isNotEmpty()) {
+                val approvalId = pending.approvalId
+                bubble.approvalLookupJob =
+                    scope.launch {
+                        val label =
+                            try {
+                                withContext(io) {
+                                    when (val outcome = notificationBackend.read(listOf(id))) {
+                                        is NotificationReadOutcome.Found ->
+                                            outcome.notifications
+                                                .firstOrNull { it.metadata.id == id }
+                                                ?.metadata
+                                                ?.appLabel
+                                                ?.trim()
+                                                ?.takeIf { it.isNotEmpty() }
+                                        else -> null
+                                    }
+                                }
+                            } catch (ce: CancellationException) {
+                                throw ce
+                            } catch (_: Exception) {
+                                null
+                            }
+                        if (
+                            label != null &&
+                                !closed &&
+                                bubbles[bubble.ravenId] === bubble &&
+                                bubble.pendingApproval?.approvalId == approvalId
+                        ) {
+                            val current = bubble.message.approval.peek()
+                            val updated = approvalFor(pending, notificationAppLabel = label)
+                            if (current != null) {
+                                bubble.message.approval.value =
+                                    current.copy(title = updated.title, summary = updated.summary)
+                            }
+                        }
+                    }
+            }
+        }
     }
 
     /**
@@ -1397,6 +1493,8 @@ public class RavenReplies(
         val reply = bubble.message
         bubble.confirmingJob?.cancel()
         bubble.confirmingJob = null
+        bubble.approvalLookupJob?.cancel()
+        bubble.approvalLookupJob = null
         bubble.pendingApproval = null
         reply.approval.value = null
         reply.resuming.value = false
@@ -1491,7 +1589,10 @@ public class RavenReplies(
                 }
 
         /** What the approval card shows for [pending], and why it asks (`RAVEN-R5C.md` §3.4, `RAVEN-R7.md` §4). */
-        fun approvalFor(pending: PendingApproval): ReplyApproval {
+        fun approvalFor(
+            pending: PendingApproval,
+            notificationAppLabel: String? = null,
+        ): ReplyApproval {
             val args = jsonFields(pending.argumentsJson)
             val path = args.text("path")
             val (title, summary) =
@@ -1514,6 +1615,7 @@ public class RavenReplies(
                     else ->
                         intentApproval(pending.toolName, args)
                             ?: deviceDataApproval(pending.toolName, args)
+                            ?: notificationApproval(pending.toolName, args, notificationAppLabel)
                             ?: ("Let it use ${pending.toolName}?" to clip(pending.argumentsJson, SUMMARY_LIMIT))
                 }
             val missingLabels =
@@ -1692,6 +1794,13 @@ public class RavenReplies(
                         val range = formatCalendarRange(args.text("from"), args.text("to"))
                         if (range != null) "Check calendar ($range)" else "Check calendar"
                     }
+                    "list_notifications" -> {
+                        val app = args.text("app").trim()
+                        if (app.isNotEmpty()) "Check $app notifications" else "Check notifications"
+                    }
+                    "triage_notifications" -> "Sort notifications"
+                    "read_notification" -> "Read notifications"
+                    "reply_notification" -> "Reply to notification"
                     else -> "Use $tool"
                 }
             return title.replace('\n', ' ').take(TITLE_LIMIT)
@@ -1765,6 +1874,55 @@ public class RavenReplies(
                         if (range != null) "Read your calendar for $range?"
                         else "Read your calendar?"
                     title to "Reads event titles, times, locations, and short descriptions in this range."
+                }
+                else -> null
+            }
+
+        /**
+         * Title and summary for a notification tool's approval (`RAVEN-R8.md` §3.4), or `null` for
+         * any other tool. `reply_notification` always shows the exact reply text (clipped like
+         * other summaries) so the person sees what will be sent before confirming.
+         */
+        private fun notificationApproval(
+            tool: String,
+            args: Map<String, JsonValue>,
+            notificationAppLabel: String?,
+        ): Pair<String, String>? =
+            when (tool) {
+                "list_notifications" -> {
+                    val app = args.text("app").trim()
+                    val title =
+                        if (app.isNotEmpty()) "Check ${clip(app, SUMMARY_LIMIT / 2)} notifications?"
+                        else "Check your notifications?"
+                    title to "Lists recent notifications from apps you allowed (app name and time only, not message text)."
+                }
+                "triage_notifications" ->
+                    "Sort your notifications?" to
+                        "Checks recent notifications from allowed apps to find what's urgent."
+                "read_notification" -> {
+                    val count = (args["ids"] as? JsonValue.Arr)?.elements?.size ?: 0
+                    val title =
+                        when {
+                            count == 1 -> "Read a notification?"
+                            count > 1 -> "Read $count notifications?"
+                            else -> "Read your notifications?"
+                        }
+                    title to "Reads titles and message text of recent notifications from allowed apps."
+                }
+                "reply_notification" -> {
+                    val target =
+                        notificationAppLabel
+                            ?.let(NotificationTools::capAppLabel)
+                            ?.takeIf { it.isNotEmpty() }
+                    val title = if (target != null) "Reply to $target?" else "Reply to notification?"
+                    // The whole reply, never clipped: the person confirms with biometrics in their
+                    // own name, so a harmless opening must not hide the rest of a long message.
+                    // The tool's schema caps replies at NotificationTools.MAX_REPLY_LENGTH.
+                    val replyText = args.text("text")
+                    val summary =
+                        if (replyText.isNotBlank()) clip(replyText, NotificationTools.MAX_REPLY_LENGTH)
+                        else "Sends an inline reply to this notification."
+                    title to summary
                 }
                 else -> null
             }
