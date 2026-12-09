@@ -24,6 +24,10 @@ public object AgentPrompt {
      * so every agent knows who else exists and can point the person to them or message them.
      * Without [workspaceTools] (a host that doesn't run the file tools yet) the prompt doesn't
      * mention them, so the model never calls a tool it doesn't have.
+     *
+     * [extraSections] come last, in order, a blank line apart; blank ones are skipped. A host adds
+     * what its UI can do here (Raven passes the generated-UI catalog's prompt, `RAVEN-R10.md`), so
+     * an agent that doesn't get a section pays nothing for it.
      */
     public fun compose(
         profile: AgentProfile,
@@ -32,6 +36,7 @@ public object AgentPrompt {
         others: List<AgentProfile> = emptyList(),
         safety: String = DEFAULT_SAFETY,
         workspaceTools: Boolean = true,
+        extraSections: List<String> = emptyList(),
     ): String = buildString {
         appendLine(safety.trim())
 
@@ -66,15 +71,23 @@ public object AgentPrompt {
         appendLine("# Your memory (memory/INDEX.md)")
         appendLine(memoryIndex.ifBlank { "(empty)" }.trim())
 
-        if (!workspaceTools) return@buildString
-        appendLine()
-        appendLine("# Your workspace")
-        append(
-            "Your files tools (read, write, edit, glob, grep) work in your own workspace. " +
-                "Keep memories as notes in memory/ and give each a one-line entry in memory/INDEX.md, " +
-                "which you see above every run; read a note when you need its details. " +
-                "Keep the index short."
-        )
+        if (workspaceTools) {
+            appendLine()
+            appendLine("# Your workspace")
+            append(
+                "Your files tools (read, write, edit, glob, grep) work in your own workspace. " +
+                    "Keep memories as notes in memory/ and give each a one-line entry in memory/INDEX.md, " +
+                    "which you see above every run; read a note when you need its details. " +
+                    "Keep the index short."
+            )
+        }
+        for (section in extraSections) {
+            val text = section.trim()
+            if (text.isEmpty()) continue
+            if (isNotEmpty() && !endsWith("\n")) appendLine()
+            appendLine()
+            append(text)
+        }
     }
 
     private fun String.firstLine(): String {

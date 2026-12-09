@@ -171,6 +171,11 @@ public data class AgentReplayState(
      * active run, keyed by tool name. Reset whenever a run starts, finishes, stops, or fails.
      */
     val activeRunToolSuccessCounts: Map<String, Int> = emptyMap(),
+    /**
+     * Card taps absorbed into the active run ([AgentEvent.UiToolRequested]) and not yet placed as
+     * a tool call, oldest first. Dropped when the run ends.
+     */
+    val queuedUiToolRequests: List<AgentEvent.UiToolRequested> = emptyList(),
 ) {
     /** Returns the turn-scoped key identifying [callId] within [currentTurnSeq]. */
     public fun turnCallKey(callId: String): String = "$currentTurnSeq:$callId"
@@ -256,6 +261,7 @@ public object AgentReplay {
         val resolvedApprovalIds = LinkedHashSet<String>()
         val taskGrantedCapabilities = LinkedHashSet<Capability>()
         val activeRunToolSuccessCounts = LinkedHashMap<String, Int>()
+        val queuedUiTaps = LinkedHashMap<String, AgentEvent.UiToolRequested>()
 
         var activeRunId: String? = null
         var currentTurnSeq = 0L
@@ -355,8 +361,13 @@ public object AgentReplay {
                         add(msg, tainted, sources, e.hiddenItems)
                     }
                 }
+                is AgentEvent.UiToolRequested -> {
+                    absorbedIds += e.id
+                    queuedUiTaps[AgentRunner.uiCallId(e.id)] = e
+                }
                 is AgentEvent.AssistantMessage -> {
                     flushDeferredIfReady()
+                    if (e.fromUi) for (tc in e.toolCalls) queuedUiTaps.remove(tc.id)
                     currentTurnSeq = entry.seq
                     add(
                         ModelMessage(
@@ -382,6 +393,7 @@ public object AgentReplay {
                                     // Its request's taint, not the log's.
                                     tainted = e.tainted,
                                     timestampMillis = e.timestampMillis,
+                                    fromUi = e.fromUi,
                                 )
                         }
                     }
@@ -482,6 +494,7 @@ public object AgentReplay {
                     activeRunToolSuccessCounts.clear()
                     requestedCalls.clear()
                     pendingApprovals.clear()
+                    queuedUiTaps.clear()
                     flushDeferredIfReady()
                 }
                 is AgentEvent.RunStopped -> {
@@ -492,6 +505,7 @@ public object AgentReplay {
                     activeRunHopCount = 0
                     activeRunToolSuccessCounts.clear()
                     answerCutOffCalls(STOPPED_TOOL_RESULT)
+                    queuedUiTaps.clear()
                     if (e.partialText.isNotBlank()) {
                         add(
                             ModelMessage(role = ModelRole.Assistant, content = e.partialText),
@@ -511,6 +525,7 @@ public object AgentReplay {
                     activeRunToolSuccessCounts.clear()
                     // A dead run's unfinished calls never run, and later runs never resurrect them.
                     answerCutOffCalls(FAILED_TOOL_RESULT)
+                    queuedUiTaps.clear()
                 }
                 is AgentEvent.ContextCleared -> {
                     flushDeferredIfReady()
@@ -554,6 +569,7 @@ public object AgentReplay {
             resolvedApprovalIds = resolvedApprovalIds,
             activeRunHopCount = activeRunHopCount,
             activeRunToolSuccessCounts = activeRunToolSuccessCounts.toMap(),
+            queuedUiToolRequests = queuedUiTaps.values.toList(),
         )
     }
 
@@ -987,6 +1003,7 @@ public class AgentRunner(
                     }
                     if (
                         absorbInboxEntries(
+                            runId = runId,
                             entries = pendingInbox,
                             state = state,
                             matchApprovals = wakingFromApproval,
@@ -1018,6 +1035,7 @@ public class AgentRunner(
                     if (currentCoroutineContext().isActive && midRunInbox.isNotEmpty()) {
                         if (
                             absorbInboxEntries(
+                                runId = runId,
                                 entries = midRunInbox,
                                 state = state,
                                 matchApprovals = false,
@@ -1026,6 +1044,17 @@ public class AgentRunner(
                         ) {
                             state = AgentReplay.replay(eventLog)
                         }
+                    }
+
+                    // 2b'. With no call open, place the oldest queued card tap as a tool call, recorded
+                    //      as the model's are, so 2a settles it through the same approval ladder
+                    //      (RAVEN-R10.md, founder answer 2) and the model then sees its result.
+                    //      Never after a Stop: the run ends and drops what's queued.
+                    val tap = state.queuedUiToolRequests.firstOrNull()
+                    if (tap != null && currentCoroutineContext().isActive) {
+                        placeUiToolCall(tap)
+                        state = AgentReplay.replay(eventLog)
+                        continue
                     }
 
                     // 2c. Once the last message is a terminal assistant reply and the safe-point
@@ -1232,6 +1261,9 @@ public class AgentRunner(
     public companion object {
         private val STOPPED = CancellationException("Stopped by the person")
 
+        /** The call id a card tap ([InboxEvent.UiToolRequest] [id]) gets in the model's history. */
+        internal fun uiCallId(id: String): String = "ui_$id"
+
         private fun resumeCapError(maxResumes: Int): String =
             "This run was interrupted $maxResumes times in a row and was stopped."
 
@@ -1298,6 +1330,7 @@ public class AgentRunner(
      * [InboxEvent.ExternalEvent] so it is never acknowledged without being absorbed.
      */
     private fun absorbInboxEntries(
+        runId: String,
         entries: List<InboxEntry>,
         state: AgentReplayState,
         matchApprovals: Boolean,
@@ -1427,6 +1460,32 @@ public class AgentRunner(
                     }
                     lastAckSeq = entry.seq
                 }
+                is InboxEvent.UiToolRequest -> {
+                    if (seenIds.add(ev.id)) {
+                        // Queued, not placed: the runner turns it into a tool call once no other
+                        // call is open (placeUiToolCall), so the history stays call-then-result.
+                        val sources =
+                            if (ev.uiTainted) {
+                                TaintSources.collect(ev.taintSources, secretValues = secretValues)
+                                    .ifEmpty { listOf(TaintSources.GENUI_CARD) }
+                            } else {
+                                emptyList()
+                            }
+                        eventLog.append(
+                            AgentEvent.UiToolRequested(
+                                runId = runId,
+                                id = ev.id,
+                                toolName = ev.toolName,
+                                argumentsJson = VaultPlaceholders.redactSecrets(ev.argumentsJson, secretValues),
+                                tainted = ev.uiTainted,
+                                taintSources = sources,
+                                timestampMillis = ev.createdAtMillis,
+                            )
+                        )
+                        appendedAny = true
+                    }
+                    lastAckSeq = entry.seq
+                }
                 is InboxEvent.ApprovalDecision -> {
                     val target = activeApprovalsById[ev.approvalId]
                     if (target != null && seenResolvedApprovalIds.add(ev.approvalId)) {
@@ -1524,6 +1583,33 @@ public class AgentRunner(
             inbox.acknowledgeUpTo(lastAckSeq)
         }
         return appendedAny
+    }
+
+    private fun placeUiToolCall(tap: AgentEvent.UiToolRequested) {
+        val call = ModelToolCall(id = uiCallId(tap.id), name = tap.toolName, argumentsJson = tap.argumentsJson)
+        val now = clock.nowMillis()
+        eventLog.append(
+            AgentEvent.AssistantMessage(
+                runId = tap.runId,
+                text = "",
+                toolCalls = listOf(call),
+                tainted = tap.tainted,
+                taintSources = tap.taintSources,
+                timestampMillis = now,
+                fromUi = true,
+            )
+        )
+        eventLog.append(
+            AgentEvent.ToolCallRequested(
+                runId = tap.runId,
+                callId = call.id,
+                toolName = call.name,
+                argumentsJson = call.argumentsJson,
+                tainted = tap.tainted,
+                timestampMillis = now,
+                fromUi = true,
+            )
+        )
     }
 
     private suspend fun processPendingToolCalls(
@@ -1749,9 +1835,14 @@ public class AgentRunner(
                         turnsExecuted = turnsExecuted,
                     )
                 }
-            } else if (scope.requireApprovalWhenTainted && taintedNow && tool.risk != ToolRisk.ReadOnly) {
+            } else if (
+                (scope.requireApprovalWhenTainted && taintedNow && tool.risk != ToolRisk.ReadOnly) ||
+                    (call.fromUi && call.tainted)
+            ) {
                 // Precedence 5: Tainted SideEffect/Destructive always pauses (Once only), overriding
-                // both GrantDuration.Always and GrantDuration.ForThisTask.
+                // both GrantDuration.Always and GrantDuration.ForThisTask. A button on a card built
+                // from outside content always asks, even for a ReadOnly tool (RAVEN-R10.md, founder
+                // answer 2): its label was written by whoever wrote that content.
                 if (resolution == null) {
                     return pauseForApproval(
                         runId = runId,

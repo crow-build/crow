@@ -70,6 +70,29 @@ public sealed interface AgentEvent {
          * (`RAVEN-R7.md` §4).
          */
         val taintSources: List<String> = emptyList(),
+        /**
+         * `true` when this "reply" is the person's tap on a card's `call_tool` button
+         * ([InboxEvent.UiToolRequest]), recorded as a tool call so the model's history stays a valid
+         * call-then-result pair and the call goes through the same approvals as the model's own.
+         */
+        val fromUi: Boolean = false,
+    ) : AgentEvent
+
+    /**
+     * The person tapped a card button that runs a tool ([InboxEvent.UiToolRequest]), absorbed into
+     * run [runId] and waiting for its turn. The runner places it as an [AssistantMessage] with
+     * [AssistantMessage.fromUi] once no other call is open, so a tap that arrives while a call
+     * waits for approval never splits that call from its result. [argumentsJson] has known secrets
+     * redacted; [taintSources] are normalized.
+     */
+    public data class UiToolRequested(
+        val runId: String,
+        val id: String,
+        val toolName: String,
+        val argumentsJson: String,
+        val tainted: Boolean,
+        val taintSources: List<String>,
+        override val timestampMillis: Long,
     ) : AgentEvent
 
     /** Recorded request to execute a specific tool call (written before execution starts). */
@@ -80,6 +103,8 @@ public sealed interface AgentEvent {
         val argumentsJson: String,
         val tainted: Boolean,
         override val timestampMillis: Long,
+        /** `true` for a card button's call ([InboxEvent.UiToolRequest]); see [AssistantMessage.fromUi]. */
+        val fromUi: Boolean = false,
     ) : AgentEvent
 
     /**
@@ -562,6 +587,19 @@ internal object AgentJsonCodec {
                         "tainted" to bool(event.tainted),
                         "taintSources" to arr(event.taintSources.map(::str)),
                         "ts" to num(event.timestampMillis),
+                        // Omitted when false so logs without card taps stay byte-identical.
+                        *listOfNotNull(event.fromUi.takeIf { it }?.let { "fromUi" to bool(true) }).toTypedArray(),
+                    )
+                is AgentEvent.UiToolRequested ->
+                    obj(
+                        "type" to str("ui_tool_requested"),
+                        "runId" to str(event.runId),
+                        "id" to str(event.id),
+                        "toolName" to str(event.toolName),
+                        "argumentsJson" to str(event.argumentsJson),
+                        "tainted" to bool(event.tainted),
+                        "taintSources" to arr(event.taintSources.map(::str)),
+                        "ts" to num(event.timestampMillis),
                     )
                 is AgentEvent.ToolCallRequested ->
                     obj(
@@ -572,6 +610,7 @@ internal object AgentJsonCodec {
                         "argumentsJson" to str(event.argumentsJson),
                         "tainted" to bool(event.tainted),
                         "ts" to num(event.timestampMillis),
+                        *listOfNotNull(event.fromUi.takeIf { it }?.let { "fromUi" to bool(true) }).toTypedArray(),
                     )
                 is AgentEvent.ToolCallStarted ->
                     obj(
@@ -729,6 +768,17 @@ internal object AgentJsonCodec {
                     // Written before taint was recorded per reply: assume the worst.
                     tainted = o.optBool("tainted") ?: true,
                     taintSources = o.optStringList("taintSources"),
+                    fromUi = o.optBool("fromUi") ?: false,
+                )
+            "ui_tool_requested" ->
+                AgentEvent.UiToolRequested(
+                    runId = o.reqString("runId"),
+                    id = o.reqString("id"),
+                    toolName = o.reqString("toolName"),
+                    argumentsJson = o.reqString("argumentsJson"),
+                    tainted = o.reqBool("tainted"),
+                    taintSources = o.optStringList("taintSources"),
+                    timestampMillis = ts,
                 )
             "tool_call_requested" ->
                 AgentEvent.ToolCallRequested(
@@ -738,6 +788,7 @@ internal object AgentJsonCodec {
                     argumentsJson = o.reqString("argumentsJson"),
                     tainted = o.reqBool("tainted"),
                     timestampMillis = ts,
+                    fromUi = o.optBool("fromUi") ?: false,
                 )
             "tool_call_started" ->
                 AgentEvent.ToolCallStarted(

@@ -2015,7 +2015,8 @@ public class AgentHost(
         private fun InboxEvent.isInteractiveByDefault(): Boolean =
             when (this) {
                 is InboxEvent.UserMessage,
-                is InboxEvent.ApprovalDecision -> true
+                is InboxEvent.ApprovalDecision,
+                is InboxEvent.UiToolRequest -> true
                 is InboxEvent.TimerFired,
                 is InboxEvent.ExternalEvent -> false
             }
