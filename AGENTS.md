@@ -51,7 +51,7 @@ cd ../Crow-<task>
      :crow-agent:test :crow-live:test :crow-build:test \
      :crow-ui:testReleaseUnitTest :crow-agent-android:testReleaseUnitTest :crow-agent-bridge:testReleaseUnitTest :crow-agent-ui:testReleaseUnitTest \
      :crow-ui-test:testReleaseUnitTest :crow-live-android:testReleaseUnitTest :crow-guide:testReleaseUnitTest \
-     :crow-markdown:testReleaseUnitTest :crow-media:testReleaseUnitTest :crow-material3:testReleaseUnitTest \
+     :crow-markdown:testReleaseUnitTest :crow-genui:testReleaseUnitTest :crow-media:testReleaseUnitTest :crow-material3:testReleaseUnitTest \
      :crow-lens:testReleaseUnitTest :crow-lens-agent:testReleaseUnitTest :crow-symbols:testReleaseUnitTest \
      :crow-system:testReleaseUnitTest \
      :benchmarks:e1:testGapDebugUnitTest \
