@@ -1,5 +1,6 @@
 package crow.build.android
 
+import crow.build.resolve.DownloadProgressTracker
 import crow.build.resolve.MavenResolver
 import java.io.File
 import java.util.concurrent.atomic.AtomicLong
@@ -22,7 +23,7 @@ public object R8Toolchain {
     internal const val URL: String =
         "https://dl.google.com/dl/android/maven2/com/android/tools/r8/$VERSION/r8-$VERSION.jar"
 
-    private const val PROGRESS_INTERVAL_MS: Long = 350L
+    private const val PROGRESS_INTERVAL_MS: Long = 100L
 
     /**
      * Returns `true` when the verified R8 jar is already present locally in [cacheDir] or
@@ -58,15 +59,17 @@ public object R8Toolchain {
         sha256: String = SHA256,
         sharedCacheDir: File = MavenResolver.defaultCacheDir(),
         onProgress: (String) -> Unit = {},
+        onProgressEvent: (BuildProgressEvent) -> Unit = {},
     ): File =
         try {
             sharedCopy(sharedCacheDir, cacheDir, sha256)
                 ?: run {
                     val lastEmitMs = AtomicLong(0L)
+                    val jarName = "r8-$VERSION.jar"
                     MavenResolver(cacheDir = cacheDir)
                         .fetchVerified(
                             url = url,
-                            fileName = "r8-$VERSION.jar",
+                            fileName = jarName,
                             sha256 = sha256,
                             onDownloadProgress = { downloaded, total ->
                                 val now = System.currentTimeMillis()
@@ -75,15 +78,28 @@ public object R8Toolchain {
                                     (prev == 0L || now - prev >= PROGRESS_INTERVAL_MS) &&
                                         lastEmitMs.compareAndSet(prev, now)
                                 ) {
-                                    val dlMb = downloaded / (1024L * 1024L)
-                                    if (total > 0L) {
-                                        val totalMb = maxOf(1L, total / (1024L * 1024L))
-                                        onProgress(
-                                            "Downloading D8/R8 $VERSION ($dlMb / $totalMb MB)…"
+                                    val knownTotal =
+                                        if (total > 0L && downloaded <= total) total else null
+                                    val msg =
+                                        if (knownTotal != null) {
+                                            "Downloading D8/R8 $VERSION (${DownloadProgressTracker.formatDecimalBytes(downloaded)} / ${DownloadProgressTracker.formatDecimalBytes(knownTotal)})"
+                                        } else if (downloaded > 0L) {
+                                            "Downloading D8/R8 $VERSION (${DownloadProgressTracker.formatDecimalBytes(downloaded)})"
+                                        } else {
+                                            "Downloading D8/R8 $VERSION"
+                                        }
+                                    onProgress(msg)
+                                    onProgressEvent(
+                                        BuildProgressEvent(
+                                            phase = "dex-toolchain",
+                                            message = msg,
+                                            percent = 81,
+                                            status = BuildProgressEvent.STATUS_RUNNING,
+                                            bytesDone = downloaded.takeIf { it > 0L || knownTotal != null },
+                                            bytesTotal = knownTotal,
+                                            label = "Downloading D8/R8 $VERSION",
                                         )
-                                    } else {
-                                        onProgress("Downloading D8/R8 $VERSION ($dlMb MB)…")
-                                    }
+                                    )
                                 }
                             },
                         )

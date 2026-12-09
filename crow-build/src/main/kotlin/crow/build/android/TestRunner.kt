@@ -228,15 +228,8 @@ public class TestRunner(private val k2Compiler: K2BuildCompiler = K2BuildCompile
                                 extraDependencies = manifest.testDependencies,
                                 existingLock = existingLock,
                                 locked = options.locked,
-                                onProgress = { msg ->
-                                    onProgress(
-                                        BuildProgressEvent(
-                                            phase = "resolve",
-                                            message = msg,
-                                            percent = 20,
-                                            status = BuildProgressEvent.STATUS_RUNNING,
-                                        )
-                                    )
+                                onResolveProgress = { prog ->
+                                    onProgress(prog.toBuildProgressEvent("resolve", 20))
                                 },
                             )
                         if (!options.locked && fresh.lock != existingLock) {
