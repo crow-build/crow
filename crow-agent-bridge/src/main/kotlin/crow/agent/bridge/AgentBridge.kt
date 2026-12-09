@@ -2084,12 +2084,13 @@ public class AgentBridge internal constructor(
                 while (frames < MAX_SETTLE_FRAMES && System.nanoTime() < deadlineNanos) {
                     currentCoroutineContext().ensureActive()
                     startedSinceCheck = false
-                    awaitFrame(window)
+                    val layoutPending = awaitFrameEnd(window)
+                    val started = startedAtFrameEnd
                     frames++
-                    if (captureOpen && !window.isLayoutPending && !startedSinceCheck) {
+                    if (captureOpen && !layoutPending && !started) {
                         captureOpen = false
                     }
-                    if (!captureOpen && active.isEmpty() && !window.isLayoutPending) {
+                    if (!captureOpen && active.isEmpty() && !layoutPending) {
                         return false
                     }
                 }
@@ -2106,6 +2107,45 @@ public class AgentBridge internal constructor(
                 }
             }
         }
+
+        /** [startedSinceCheck] as sampled by the last [awaitFrameEnd]. */
+        private var startedAtFrameEnd = false
+
+        /**
+         * Waits for the next frame and returns whether a layout was still pending once that frame
+         * had laid out and drawn, sampling [startedSinceCheck] at the same moment.
+         *
+         * The sample is taken inside the frame, not when this coroutine resumes. On a device the
+         * resume is dispatched after the frame, behind the reactive flush of app writes made during
+         * it (a timed fade moving a slider). That flush requests the next frame's layout, so a
+         * sample at resume would see a layout pending on every frame for as long as the app work
+         * runs, and the step would wait for it.
+         */
+        private suspend fun awaitFrameEnd(window: SemanticWindow): Boolean =
+            suspendCancellableCoroutine { cont ->
+                var watch: Disposable? = null
+                fun finish(layoutPending: Boolean) {
+                    watch?.dispose()
+                    watch = null
+                    startedAtFrameEnd = startedSinceCheck
+                    if (cont.isActive) cont.resume(layoutPending)
+                }
+                cont.invokeOnCancellation {
+                    watch?.dispose()
+                    watch = null
+                }
+                window.requestFrame {
+                    if (!cont.isActive) return@requestFrame
+                    if (!window.isLayoutPending) {
+                        finish(layoutPending = false)
+                        return@requestFrame
+                    }
+                    // This frame lays out next: judge it once it has drawn.
+                    watch = window.watch { frame -> if (frame.isPostDraw) finish(window.isLayoutPending) }
+                    // A frame that never draws (window hidden) falls back to the next frame.
+                    window.requestFrame { if (watch != null) finish(window.isLayoutPending) }
+                }
+            }
     }
 
     private fun actionVerb(action: AgentAction): String =
