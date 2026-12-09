@@ -244,6 +244,9 @@ public class AndroidBuildPipeline(private val k2Compiler: K2BuildCompiler = K2Bu
             percent: Int,
             count: Int? = null,
             subStep: Boolean = false,
+            // Reported instead of a plain event when the step opens with inner progress already
+            // known (the D8/R8 download it waits on).
+            event: BuildProgressEvent? = null,
         ) {
             BuildCancellation.checkCancelled()
             currentPhase = phase
@@ -253,14 +256,15 @@ public class AndroidBuildPipeline(private val k2Compiler: K2BuildCompiler = K2Bu
             currentPhaseStartNs = System.nanoTime()
             currentPhaseOpen = true
             onProgress(
-                BuildProgressEvent(
-                    phase = phase,
-                    message = message,
-                    percent = percent,
-                    status = BuildProgressEvent.STATUS_RUNNING,
-                    count = count,
-                    subStep = subStep,
-                )
+                event
+                    ?: BuildProgressEvent(
+                        phase = phase,
+                        message = message,
+                        percent = percent,
+                        status = BuildProgressEvent.STATUS_RUNNING,
+                        count = count,
+                        subStep = subStep,
+                    )
             )
         }
 
@@ -878,22 +882,12 @@ public class AndroidBuildPipeline(private val k2Compiler: K2BuildCompiler = K2Bu
                         awaitR8Prefetch(future)
                     } else {
                         val initial = r8DownloadProgress.get()
-                        if (initial != null) {
-                            BuildCancellation.checkCancelled()
-                            currentPhase = "dex-toolchain"
-                            currentPhaseLabel = initial.message
-                            currentPhasePercent = 80
-                            currentPhaseSubStep = false
-                            currentPhaseStartNs = System.nanoTime()
-                            currentPhaseOpen = true
-                            onProgress(initial)
-                        } else {
-                            beginStep(
-                                "dex-toolchain",
-                                "Downloading D8/R8 ${R8Toolchain.VERSION}",
-                                80,
-                            )
-                        }
+                        beginStep(
+                            "dex-toolchain",
+                            initial?.message ?: "Downloading D8/R8 ${R8Toolchain.VERSION}",
+                            80,
+                            event = initial,
+                        )
                         var lastShown = initial
                         var resolvedJar: File? = null
                         while (resolvedJar == null) {
