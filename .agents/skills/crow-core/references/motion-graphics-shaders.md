@@ -87,7 +87,7 @@ val grad = Brush.verticalGradient(listOf(0xFF1A103D.toInt(), 0xFF0A0A12.toInt())
 private val AuroraAgsl = """
     uniform float2 uResolution;
     uniform float uTime;
-    uniform half4 uTint;
+    layout(color) uniform half4 uTint;
     half4 main(float2 fragCoord) {
         float2 uv = fragCoord / max(uResolution, float2(1.0));
         float wave = 0.5 + 0.5 * sin(uv.x * 6.0 + uTime);
@@ -107,5 +107,6 @@ val auroraBrush = ShaderBrush(
 Box(Modifier.fillMaxWidth().height(180.dp).background(auroraBrush, RoundedCornerShape(20.dp))) { ... }
 ```
 - **`uTime` auto-clock:** Declaring `uniform float uTime` or `uniform half uTime` in AGSL automatically feeds elapsed seconds from `Motion.clock` and **pauses automatically** while the node's owner is dormant or off-screen.
-- **`ShaderUniforms` methods:** `width`, `height`, `float(name, v)`, `float2(name, x, y)`, `color(name, argb)`.
-- **Headless testing note:** In Robolectric tests with active `uTime` shaders, `HeadlessApp.settle()` will time out because the shader requests every frame — use `app.frames(n)` instead (or gate `uTime` / set `Motion.timeScale = 0f`).
+- **`ShaderUniforms` methods:** `width`, `height`, `float(name, v)`, `float2(name, x, y)`, `float3(name, x, y, z)`, `float4(name, x, y, z, w)`, `floatArray(name, values)`, `int(name, v)`, `int2(name, x, y)`, `int3(name, x, y, z)`, `int4(name, x, y, z, w)`, `intArray(name, values)`, `color(name, argb)`.
+- **Build-time AGSL validation (`CR4001`–`CR4005`):** For compile-time constant `agsl` sources in `ShaderBrush(...)` and `Modifier.contentShader(...)`, `crow-compiler` validates AGSL syntax, `main(float2)` entry point, and `contentUniform` (`CR4001` error), unknown uniform names (`CR4002` error), setter/type mismatches (`CR4003` error), `color(...)` missing `layout(color)` (`CR4004` warning), and unset declared uniforms (`CR4005` warning, excluding `uTime` on `ShaderBrush` and `<contentUniform>` on `contentShader`). Non-constant sources skip silently.
+- **Headless testing note:** In Robolectric tests with active `uTime` shaders, `HeadlessApp.settle()` will time out because the shader requests every frame — use `app.frames(n)` instead (or gate `uTime` / set `Motion.timeScale = 0f`). Robolectric's native SkSL rejects `layout(color)`, so tests exercising `color(...)` on hardware `RenderNode`s can use plain `uniform half4` with `@Suppress("CR4004")`.
