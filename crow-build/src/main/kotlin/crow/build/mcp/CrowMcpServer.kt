@@ -10,6 +10,7 @@ import crow.build.live.DevAgentClient
 import crow.build.live.LoopbackHostValidator
 import crow.build.live.Tier2HotReloadOptions
 import crow.build.live.Tier2HotReloadService
+import crow.build.resolve.MavenResolver
 import crow.codegen.CrowVersion
 import crow.codegen.lint.CrowLinter
 import crow.codegen.lint.LintOptions
@@ -66,10 +67,35 @@ public class CrowMcpServer(
     private val testRunner: TestRunner = TestRunner(sharedCompiler),
     private val hotReloadService: Tier2HotReloadService = Tier2HotReloadService(),
 ) : AutoCloseable {
-    private val previewRunner: PreviewRunner = PreviewRunner(sharedCompiler)
+    private val defaultPreviewRunner: PreviewRunner = PreviewRunner(sharedCompiler)
+
+    /** Optional shared [PreviewRunner] injected when hosted inside `crow-daemon` (`DS-35`). */
+    internal var previewRunnerOverride: PreviewRunner? = null
+
+    /** Cache directory passed to build/test/preview/hot-reload options (`DS-35`). */
+    internal var cacheDir: File = MavenResolver.defaultCacheDir()
+
+    /**
+     * Set to `false` when [hotReloadService] is borrowed from `crow-daemon` so closing one MCP
+     * session never tears down other sessions' warm hot-reload state (`DS-35`).
+     */
+    internal var ownsHotReloadService: Boolean = true
+
+    /**
+     * Optional per-project lock wrapper injected by `crow-daemon` so project-mutating MCP tools
+     * serialize cleanly with concurrent `crow build` / `crow dev` / `crow test` RPCs (`DS-35`).
+     */
+    internal var projectLockRunner: ((File, () -> ConfigNode.ObjectNode) -> ConfigNode.ObjectNode)? =
+        null
+
+    private val activePreviewRunner: PreviewRunner
+        get() = previewRunnerOverride ?: defaultPreviewRunner
+
     /** Closes any cached Tier-2 hot-reload sessions and keep-alive sockets owned by this server. */
     override fun close() {
-        runCatching { hotReloadService.close() }
+        if (ownsHotReloadService) {
+            runCatching { hotReloadService.close() }
+        }
     }
 
     /** Runs the blocking stdio JSON-RPC loop until EOF on [input]. */
@@ -475,6 +501,19 @@ public class CrowMcpServer(
             }
         val projectDir = confinedProjectDir(str(args, "projectDir"))
         if (name in PROJECT_TOOLS) requirePathDependenciesInside(projectDir)
+        val lockRunner = if (name in PROJECT_TOOLS) projectLockRunner else null
+        return if (lockRunner != null) {
+            lockRunner(projectDir) { executeToolCall(name, args, projectDir) }
+        } else {
+            executeToolCall(name, args, projectDir)
+        }
+    }
+
+    private fun executeToolCall(
+        name: String,
+        args: ConfigNode.ObjectNode,
+        projectDir: File,
+    ): ConfigNode.ObjectNode {
         // Only the tools that talk to the running app read `port`: a stray one on crow_build is
         // not an error.
         val port: Int by lazy { requirePort(args, defaultPort) }
@@ -489,6 +528,7 @@ public class CrowMcpServer(
                                 release = bool(args, "release") ?: false,
                                 minify = bool(args, "minify") ?: false,
                                 locked = bool(args, "locked") ?: false,
+                                cacheDir = cacheDir,
                             ),
                     )
                 val payload =
@@ -518,6 +558,7 @@ public class CrowMcpServer(
                             TestRunner.Options(
                                 filter = str(args, "filter"),
                                 locked = bool(args, "locked") ?: false,
+                                cacheDir = cacheDir,
                             ),
                     )
                 val payload =
@@ -555,7 +596,7 @@ public class CrowMcpServer(
                     number(args, "density")?.toFloat() ?: PreviewRunner.DEFAULT_DENSITY
                 val dumpTree = bool(args, "dump") ?: false
                 val res =
-                    previewRunner.run(
+                    activePreviewRunner.run(
                         projectDir = projectDir,
                         options =
                             PreviewRunner.Options(
@@ -563,6 +604,7 @@ public class CrowMcpServer(
                                 filter = str(args, "filter"),
                                 density = density,
                                 dumpTree = dumpTree,
+                                cacheDir = cacheDir,
                             ),
                     )
                 val entries =
@@ -577,7 +619,11 @@ public class CrowMcpServer(
                 toolResultText(ConfigNode.ObjectNode(entries).toCanonicalJson(), isError = !res.ok)
             }
             "crow_diagnostics" -> {
-                val res = buildPipeline.checkDiagnostics(projectDir = projectDir)
+                val res =
+                    buildPipeline.checkDiagnostics(
+                        projectDir = projectDir,
+                        options = AndroidBuildOptions(cacheDir = cacheDir),
+                    )
                 val lintFindings =
                     try {
                         val manifest = ManifestLoader.load(projectDir).manifest
@@ -664,6 +710,7 @@ public class CrowMcpServer(
                                 host = host,
                                 port = port,
                                 minSdk = int(args, "minSdk"),
+                                cacheDir = cacheDir,
                             ),
                     )
                 val payload =

@@ -105,6 +105,9 @@ public class Tier2HotReloadService : AutoCloseable {
     private val sessions = ConcurrentHashMap<SessionKey, ProjectSession>()
     private val sessionCreationLocks = ConcurrentHashMap<SessionKey, Any>()
 
+    /** Number of currently cached hot-reload sessions (exposed for DS-35 session-ownership tests). */
+    internal fun activeSessionCount(): Int = sessions.size
+
     /**
      * Executes a Tier-2 incremental hot reload for [projectDir] and pushes the minimal delta
      * `classes.dex` to `CrowDevAgent` at `[options.host]:[options.port]`.
