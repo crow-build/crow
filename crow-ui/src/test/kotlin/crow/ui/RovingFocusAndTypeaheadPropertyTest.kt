@@ -106,7 +106,11 @@ class RovingFocusAndTypeaheadPropertyTest {
                 pos = next
             }
             assertEquals(start, pos, "Stepping forward k times must return to start")
-            assertEquals(enabledIndices.size, visited.size, "Full loop must visit every enabled item")
+            assertEquals(
+                enabledIndices.size,
+                visited.size,
+                "Full loop must visit every enabled item",
+            )
 
             // Recovery invariants
             val lost = rng.nextInt(0, n + 1)
@@ -121,29 +125,97 @@ class RovingFocusAndTypeaheadPropertyTest {
     @Test
     fun rovingDirectionDeltaMirrorsHorizontalInRtlAndNeverMirrorsVertical() {
         // LTR normal
-        assertEquals(+1, rovingDirectionDelta(KeyCodes.DPAD_RIGHT, RovingOrientation.Horizontal, rtl = false))
-        assertEquals(-1, rovingDirectionDelta(KeyCodes.DPAD_LEFT, RovingOrientation.Horizontal, rtl = false))
-        assertEquals(0, rovingDirectionDelta(KeyCodes.DPAD_DOWN, RovingOrientation.Horizontal, rtl = false))
-        assertEquals(0, rovingDirectionDelta(KeyCodes.DPAD_UP, RovingOrientation.Horizontal, rtl = false))
+        assertEquals(
+            +1,
+            rovingDirectionDelta(KeyCodes.DPAD_RIGHT, RovingOrientation.Horizontal, rtl = false),
+        )
+        assertEquals(
+            -1,
+            rovingDirectionDelta(KeyCodes.DPAD_LEFT, RovingOrientation.Horizontal, rtl = false),
+        )
+        assertEquals(
+            0,
+            rovingDirectionDelta(KeyCodes.DPAD_DOWN, RovingOrientation.Horizontal, rtl = false),
+        )
+        assertEquals(
+            0,
+            rovingDirectionDelta(KeyCodes.DPAD_UP, RovingOrientation.Horizontal, rtl = false),
+        )
 
         // RTL mirrors Horizontal only
-        assertEquals(-1, rovingDirectionDelta(KeyCodes.DPAD_RIGHT, RovingOrientation.Horizontal, rtl = true))
-        assertEquals(+1, rovingDirectionDelta(KeyCodes.DPAD_LEFT, RovingOrientation.Horizontal, rtl = true))
-        assertEquals(+1, rovingDirectionDelta(KeyCodes.DPAD_DOWN, RovingOrientation.Vertical, rtl = true))
-        assertEquals(-1, rovingDirectionDelta(KeyCodes.DPAD_UP, RovingOrientation.Vertical, rtl = true))
-        assertEquals(0, rovingDirectionDelta(KeyCodes.DPAD_LEFT, RovingOrientation.Vertical, rtl = true))
+        assertEquals(
+            -1,
+            rovingDirectionDelta(KeyCodes.DPAD_RIGHT, RovingOrientation.Horizontal, rtl = true),
+        )
+        assertEquals(
+            +1,
+            rovingDirectionDelta(KeyCodes.DPAD_LEFT, RovingOrientation.Horizontal, rtl = true),
+        )
+        assertEquals(
+            +1,
+            rovingDirectionDelta(KeyCodes.DPAD_DOWN, RovingOrientation.Vertical, rtl = true),
+        )
+        assertEquals(
+            -1,
+            rovingDirectionDelta(KeyCodes.DPAD_UP, RovingOrientation.Vertical, rtl = true),
+        )
+        assertEquals(
+            0,
+            rovingDirectionDelta(KeyCodes.DPAD_LEFT, RovingOrientation.Vertical, rtl = true),
+        )
 
         // Both: Left/Up = prev, Right/Down = next, with horizontal mirrored in RTL
-        assertEquals(-1, rovingDirectionDelta(KeyCodes.DPAD_RIGHT, RovingOrientation.Both, rtl = true))
-        assertEquals(+1, rovingDirectionDelta(KeyCodes.DPAD_LEFT, RovingOrientation.Both, rtl = true))
-        assertEquals(+1, rovingDirectionDelta(KeyCodes.DPAD_DOWN, RovingOrientation.Both, rtl = true))
+        assertEquals(
+            -1,
+            rovingDirectionDelta(KeyCodes.DPAD_RIGHT, RovingOrientation.Both, rtl = true),
+        )
+        assertEquals(
+            +1,
+            rovingDirectionDelta(KeyCodes.DPAD_LEFT, RovingOrientation.Both, rtl = true),
+        )
+        assertEquals(
+            +1,
+            rovingDirectionDelta(KeyCodes.DPAD_DOWN, RovingOrientation.Both, rtl = true),
+        )
         assertEquals(-1, rovingDirectionDelta(KeyCodes.DPAD_UP, RovingOrientation.Both, rtl = true))
 
         // Reverse layout composes with RTL via XOR for horizontal and flips vertical
-        assertEquals(-1, rovingDirectionDelta(KeyCodes.DPAD_DOWN, RovingOrientation.Vertical, rtl = false, reverseVertical = true))
-        assertEquals(+1, rovingDirectionDelta(KeyCodes.DPAD_UP, RovingOrientation.Vertical, rtl = false, reverseVertical = true))
-        assertEquals(-1, rovingDirectionDelta(KeyCodes.DPAD_RIGHT, RovingOrientation.Horizontal, rtl = false, reverseHorizontal = true))
-        assertEquals(+1, rovingDirectionDelta(KeyCodes.DPAD_RIGHT, RovingOrientation.Horizontal, rtl = true, reverseHorizontal = true))
+        assertEquals(
+            -1,
+            rovingDirectionDelta(
+                KeyCodes.DPAD_DOWN,
+                RovingOrientation.Vertical,
+                rtl = false,
+                reverseVertical = true,
+            ),
+        )
+        assertEquals(
+            +1,
+            rovingDirectionDelta(
+                KeyCodes.DPAD_UP,
+                RovingOrientation.Vertical,
+                rtl = false,
+                reverseVertical = true,
+            ),
+        )
+        assertEquals(
+            -1,
+            rovingDirectionDelta(
+                KeyCodes.DPAD_RIGHT,
+                RovingOrientation.Horizontal,
+                rtl = false,
+                reverseHorizontal = true,
+            ),
+        )
+        assertEquals(
+            +1,
+            rovingDirectionDelta(
+                KeyCodes.DPAD_RIGHT,
+                RovingOrientation.Horizontal,
+                rtl = true,
+                reverseHorizontal = true,
+            ),
+        )
     }
 
     // --- Typeahead property & boundary tests ------------------------------------------------
@@ -257,7 +329,8 @@ class RovingFocusAndTypeaheadPropertyTest {
     @Test
     fun typeaheadNeverReturnsDisabledItemAcross500RandomTrials() {
         val rng = Random(0x5459_5045)
-        val pool = listOf("Alpha", "Apricot", "Beta", "Berry", "Gamma", "Delta", "Éclair", "تنظیمات")
+        val pool =
+            listOf("Alpha", "Apricot", "Beta", "Berry", "Gamma", "Delta", "Éclair", "تنظیمات")
         repeat(500) {
             var now = 0L
             val ta = TypeaheadState(timeoutMillis = 500L, clock = { now })

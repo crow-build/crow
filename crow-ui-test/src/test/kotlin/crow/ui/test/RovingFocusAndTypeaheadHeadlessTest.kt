@@ -11,7 +11,6 @@ import crow.signals.setValue
 import crow.signals.signal
 import crow.signals.subscriberCount
 import crow.style.Interaction
-import crow.ui.Box
 import crow.ui.ButtonBase
 import crow.ui.Column
 import crow.ui.LazyColumn
@@ -154,8 +153,7 @@ class RovingFocusAndTypeaheadHeadlessTest {
                     }
                     ButtonBase(
                         onClick = {},
-                        modifier =
-                            Modifier.size(80.dp, 40.dp).onFocusChanged { afterFocused = it },
+                        modifier = Modifier.size(80.dp, 40.dp).onFocusChanged { afterFocused = it },
                     ) {
                         Text("After")
                     }
@@ -803,12 +801,21 @@ class RovingFocusAndTypeaheadHeadlessTest {
                 assertNotNull(
                     provider.createAccessibilityNodeInfo(AccessibilityNodeProvider.HOST_VIEW_ID)
                 )
+                // Virtual ids come from a process-wide counter, so walk the tree from the host.
                 val virtualIdsByText = LinkedHashMap<String, Int>()
-                for (id in 1..64) {
-                    val info = provider.createAccessibilityNodeInfo(id) ?: continue
-                    val label = info.text?.toString()
-                    if (label != null) virtualIdsByText[label] = id
+                val getChildId =
+                    AccessibilityNodeInfo::class
+                        .java
+                        .getMethod("getChildId", Int::class.javaPrimitiveType)
+                fun walk(id: Int) {
+                    val info = provider.createAccessibilityNodeInfo(id) ?: return
+                    info.text?.toString()?.let { virtualIdsByText[it] = id }
+                    for (i in 0 until info.childCount) {
+                        val child = ((getChildId.invoke(info, i) as Long) shr 32).toInt()
+                        if (child != AccessibilityNodeProvider.HOST_VIEW_ID) walk(child)
+                    }
                 }
+                walk(AccessibilityNodeProvider.HOST_VIEW_ID)
 
                 val firstId = checkNotNull(virtualIdsByText["First"])
                 val secondId = checkNotNull(virtualIdsByText["Second"])

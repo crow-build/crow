@@ -14,9 +14,7 @@ import crow.ui.node.SemanticsTree
 import crow.ui.node.hostFocus
 import java.util.IdentityHashMap
 
-/**
- * Directional axis for arrow and D-pad navigation inside a [RovingFocusState] composite group.
- */
+/** Directional axis for arrow and D-pad navigation inside a [RovingFocusState] composite group. */
 public enum class RovingOrientation {
     /** Left/Right arrows (mirrored in RTL); vertical arrows pass through unhandled. */
     Horizontal,
@@ -61,25 +59,33 @@ internal fun rovingDirectionDelta(
 ): Int =
     when (keyCode) {
         KeyCodes.DPAD_RIGHT ->
-            if (orientation == RovingOrientation.Horizontal || orientation == RovingOrientation.Both) {
+            if (
+                orientation == RovingOrientation.Horizontal || orientation == RovingOrientation.Both
+            ) {
                 if (rtl != reverseHorizontal) -1 else 1
             } else {
                 0
             }
         KeyCodes.DPAD_LEFT ->
-            if (orientation == RovingOrientation.Horizontal || orientation == RovingOrientation.Both) {
+            if (
+                orientation == RovingOrientation.Horizontal || orientation == RovingOrientation.Both
+            ) {
                 if (rtl != reverseHorizontal) 1 else -1
             } else {
                 0
             }
         KeyCodes.DPAD_DOWN ->
-            if (orientation == RovingOrientation.Vertical || orientation == RovingOrientation.Both) {
+            if (
+                orientation == RovingOrientation.Vertical || orientation == RovingOrientation.Both
+            ) {
                 if (reverseVertical) -1 else 1
             } else {
                 0
             }
         KeyCodes.DPAD_UP ->
-            if (orientation == RovingOrientation.Vertical || orientation == RovingOrientation.Both) {
+            if (
+                orientation == RovingOrientation.Vertical || orientation == RovingOrientation.Both
+            ) {
                 if (reverseVertical) 1 else -1
             } else {
                 0
@@ -195,8 +201,8 @@ internal class LazyRovingCatalog<K : Any>(
  *   auto-activates. When `false` (manual activation), `Enter`/`Space`/`DPAD_CENTER` activate.
  * @param typeahead Optional [TypeaheadState] enabling printable-character jump matching.
  * @param initialActiveKey Optional initial [activeKey] before any item receives focus.
- * @param preferredKey Optional live provider returning the preferred Tab-entry key (for example
- *   the selected tab or radio option).
+ * @param preferredKey Optional live provider returning the preferred Tab-entry key (for example the
+ *   selected tab or radio option).
  * @param onMove Optional callback invoked after focus moves inside the group with the target key
  *   and [RovingMoveReason].
  */
@@ -235,7 +241,9 @@ public class RovingFocusState<K : Any>(
     public val activeKey: K?
         get() = activeKeySignal.value
 
-    /** Key of the item that currently holds input focus, or `null` when focus is outside. Tracked. */
+    /**
+     * Key of the item that currently holds input focus, or `null` when focus is outside. Tracked.
+     */
     public val focusedKey: K?
         get() = focusedKeySignal.value
 
@@ -281,8 +289,8 @@ public class RovingFocusState<K : Any>(
     }
 
     /**
-     * Moves input focus to the first enabled item in the group. Returns `true` if one exists.
-     * Must be called on the UI thread.
+     * Moves input focus to the first enabled item in the group. Returns `true` if one exists. Must
+     * be called on the UI thread.
      */
     public fun focusFirst(fromKeyboard: Boolean = false): Boolean =
         moveToEdge(
@@ -292,8 +300,8 @@ public class RovingFocusState<K : Any>(
         )
 
     /**
-     * Moves input focus to the last enabled item in the group. Returns `true` if one exists.
-     * Must be called on the UI thread.
+     * Moves input focus to the last enabled item in the group. Returns `true` if one exists. Must
+     * be called on the UI thread.
      */
     public fun focusLast(fromKeyboard: Boolean = false): Boolean =
         moveToEdge(
@@ -312,8 +320,7 @@ public class RovingFocusState<K : Any>(
 
     internal val delegate: RovingGroupDelegate =
         object : RovingGroupDelegate {
-            override fun tabStopForEntry(forward: Boolean): LNode? =
-                resolveTabStopForEntry(forward)
+            override fun tabStopForEntry(forward: Boolean): LNode? = resolveTabStopForEntry(forward)
 
             override fun recoverFocusFrom(node: LNode, focusVisible: Boolean): Boolean =
                 recoverFocusFromNode(node, focusVisible)
@@ -396,8 +403,7 @@ public class RovingFocusState<K : Any>(
         val wasVisible = hostFocus?.focusedVisible == true
 
         val catalog = lazyCatalog
-        val isLazyRecycle =
-            catalog != null && findLazyIndexOfKey(catalog, item.key) >= 0
+        val isLazyRecycle = catalog != null && findLazyIndexOfKey(catalog, item.key) >= 0
 
         // Capture ordered index before removing the item so recovery lands on its next sibling.
         val eagerSnapshot =
@@ -440,7 +446,8 @@ public class RovingFocusState<K : Any>(
 
         if (eagerSnapshot != null && lostEagerIndex >= 0) {
             val remaining = eagerSnapshot.filter { it.node !== item.node }
-            val nextIdx = rovingRecoveryIndex(remaining.size, lostEagerIndex) { remaining[it].isEnabledNow() }
+            val nextIdx =
+                rovingRecoveryIndex(remaining.size, lostEagerIndex) { remaining[it].isEnabledNow() }
             if (nextIdx >= 0) {
                 focusMountedItem(
                     remaining[nextIdx],
@@ -480,7 +487,8 @@ public class RovingFocusState<K : Any>(
                 KeyCodes.DPAD_UP,
                 KeyCodes.DPAD_DOWN -> {
                     val lazyNode = lazyCatalog?.lazyListState?.node
-                    val reverseV = lazyNode != null && !lazyNode.horizontal && lazyNode.reverseLayout
+                    val reverseV =
+                        lazyNode != null && !lazyNode.horizontal && lazyNode.reverseLayout
                     val reverseH = lazyNode != null && lazyNode.horizontal && lazyNode.reverseLayout
                     val delta =
                         rovingDirectionDelta(
@@ -564,7 +572,12 @@ public class RovingFocusState<K : Any>(
             val n = catalog.count()
             val idx = rovingEdgeIndex(n, first = first) { isLazyIndexEnabled(catalog, it) }
             if (idx < 0) return false
-            return focusLazyIndex(catalog, index = idx, fromKeyboard = fromKeyboard, reason = reason)
+            return focusLazyIndex(
+                catalog,
+                index = idx,
+                fromKeyboard = fromKeyboard,
+                reason = reason,
+            )
         }
         val items = orderedMountedItems()
         val idx = rovingEdgeIndex(items.size, first = first) { items[it].isEnabledNow() }
@@ -647,22 +660,28 @@ public class RovingFocusState<K : Any>(
         if (remember) {
             val remembered = activeKeySignal.peek()
             if (remembered != null) {
-                items.firstOrNull { it.key == remembered && it.isEnabledNow() }?.let {
-                    return it.node
-                }
+                items
+                    .firstOrNull { it.key == remembered && it.isEnabledNow() }
+                    ?.let {
+                        return it.node
+                    }
             }
         }
 
         val prefKey = preferredKey?.invoke()
         if (prefKey != null) {
-            items.firstOrNull { it.key == prefKey && it.isEnabledNow() }?.let {
-                return it.node
-            }
+            items
+                .firstOrNull { it.key == prefKey && it.isEnabledNow() }
+                ?.let {
+                    return it.node
+                }
         }
 
-        items.firstOrNull { it.preferred?.invoke() == true && it.isEnabledNow() }?.let {
-            return it.node
-        }
+        items
+            .firstOrNull { it.preferred?.invoke() == true && it.isEnabledNow() }
+            ?.let {
+                return it.node
+            }
 
         val fallbackIdx = rovingEdgeIndex(items.size, first = forward) { items[it].isEnabledNow() }
         return if (fallbackIdx >= 0) items[fallbackIdx].node else null
@@ -904,7 +923,10 @@ private class RovingFocusModifier<K : Any>(
         val resolvedOwner = owner ?: currentOwner()
         state.attachContainer(node, resolvedOwner, catalog)
         val removeKeyListener =
-            node.addOnKeyEventWithOwner({ event -> state.handleKeyEvent(event, node) }, resolvedOwner)
+            node.addOnKeyEventWithOwner(
+                { event -> state.handleKeyEvent(event, node) },
+                resolvedOwner,
+            )
         if (resolvedOwner != null) {
             onCleanup {
                 removeKeyListener()

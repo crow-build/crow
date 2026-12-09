@@ -67,8 +67,10 @@ public class FocusManager internal constructor(private val host: PlatformHost) {
     internal fun requestFocus(node: LNode, fromKeyboard: Boolean) {
         val sentinel = node.rovingContainer
         if (sentinel != null && !node.focusable) {
-            clearFocus()
-            sentinel.onSentinelFocused(fromKeyboard)
+            val before = focused
+            // The group may focus its item now or once it is placed. While it waits, nothing keeps
+            // focus; if it declines, the focus that was there stays.
+            if (sentinel.onSentinelFocused(fromKeyboard) && focused === before) clearFocus()
             return
         }
         val old = focused

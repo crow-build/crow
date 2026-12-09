@@ -139,8 +139,8 @@ public class TypeaheadState(
     /**
      * `true` while a non-empty query is within [timeoutMillis] of the last character on [clock].
      *
-     * Used by roving focus to decide whether `Space` continues the active query (for example
-     * `"save a"` matching `"Save as"`) or falls through to activate the focused item.
+     * Used by roving focus to decide whether `Space` continues the active query (for example `"save
+     * a"` matching `"Save as"`) or falls through to activate the focused item.
      *
      * This is a plain (non-signal) property because expiration is checked lazily against [clock];
      * reactive bindings will not automatically re-run when the timeout elapses.
@@ -274,8 +274,7 @@ internal fun extractTypeaheadText(event: PlatformKeyEvent, allowSpace: Boolean):
         }
         KeyEvent.ACTION_MULTIPLE -> {
             if (event.keyCode != KeyEvent.KEYCODE_UNKNOWN) return null
-            @Suppress("DEPRECATION")
-            val chars = event.characters
+            @Suppress("DEPRECATION") val chars = event.characters
             if (chars.isNullOrEmpty()) return null
             var hasPrintable = false
             var i = 0

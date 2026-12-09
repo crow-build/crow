@@ -2949,10 +2949,6 @@ public open class LNode(@JvmField public val kind: Int) : IntBindable {
         if (!focusable) hostOf(this)?.hostFocus?.release(this)
     }
 
-    /**
-     * Whether this node can take focus now: focusable, enabled, attached, and not hidden, dormant
-     * or inert.
-     */
     /** Roving focus group this item belongs to, if any (used by [FocusManager] for Tab order). */
     internal var rovingGroup: RovingGroupDelegate?
         get() = ext?.rovingGroup
@@ -2977,6 +2973,10 @@ public open class LNode(@JvmField public val kind: Int) : IntBindable {
         if (!f.canTakeFocus) focus.release(f)
     }
 
+    /**
+     * Whether this node can take focus now: focusable, enabled, attached, and not hidden, dormant
+     * or inert.
+     */
     internal val canTakeFocus: Boolean
         get() {
             if (!focusable) return false
