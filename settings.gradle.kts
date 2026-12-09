@@ -99,3 +99,4 @@ include(":benchmarks:e2-compose")
 
 include(":benchmarks:glass-lab")
 include(":benchmarks:stream-md")
+include(":benchmarks:text-rtl")
