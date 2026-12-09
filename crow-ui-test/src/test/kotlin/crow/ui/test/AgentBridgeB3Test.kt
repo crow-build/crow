@@ -489,7 +489,7 @@ class AgentBridgeB3Test {
             app.frame()
 
             // Release Hold -> FIFO runs Hold, then Normal, then Waited!
-            blockGate!!.complete(true)
+            assertNotNull(blockGate).complete(true)
             assertTrue(holdAct.result().ok)
             assertTrue(secondNormal.result().ok)
             val waitedRes = queuedWait.result()
@@ -521,7 +521,7 @@ class AgentBridgeB3Test {
             app.frame(dtMillis = 200L)
             gain = 0.2f
             app.frame(dtMillis = 0L)
-            blockGate!!.complete(true)
+            assertNotNull(blockGate).complete(true)
             assertTrue(hold2.result().ok)
             app.frame(dtMillis = 0L)
 
@@ -556,7 +556,7 @@ class AgentBridgeB3Test {
             val qRes = queuedTimeout.result()
             assertFalse(qRes.ok)
             assertTrue(qRes.error?.message?.contains("Timed out after 1000ms") == true, qRes.error?.message)
-            blockGate!!.complete(true)
+            assertNotNull(blockGate).complete(true)
             assertTrue(longHold.result().ok)
         }
     }
@@ -734,7 +734,7 @@ class AgentBridgeB3Test {
             assertEquals(listOf(waitStep), requests[0].waitedFor)
             assertFalse(handle.isDone)
 
-            approvalGate!!.complete(true)
+            assertNotNull(approvalGate).complete(true)
             val res = handle.result()
             assertTrue(res.ok, res.error?.message)
             assertEquals(1, dangerCount)
@@ -786,7 +786,6 @@ class AgentBridgeB3Test {
     fun secretTargetsNeverLeakOraclesBeforeOrDuringWaitAndAuditRedactsValues() {
         val secretState = TextState("s3cr3t-token")
         val dynamicState = TextState("public-text")
-        var maskDynamic by signal(false)
         val audit = ArrayList<AgentStepRecord>()
 
         headless {
@@ -803,7 +802,6 @@ class AgentBridgeB3Test {
                 )
                 TextField(
                     state = dynamicState,
-                    outputTransformation = if (maskDynamic) PasswordTransformation else null,
                     modifier = Modifier.fillMaxWidth().height(44.dp).semantics { label = "Note" },
                 )
                 Box(Modifier.semantics { agentHidden() }) {
@@ -862,7 +860,14 @@ class AgentBridgeB3Test {
                         ),
                     )
                 )
-            maskDynamic = true
+            var noteFieldNode: crow.ui.node.TextFieldNode? = null
+            app.findAll { node ->
+                if (node is crow.ui.node.TextFieldNode && node.state === dynamicState) {
+                    noteFieldNode = node
+                }
+                false
+            }
+            assertNotNull(noteFieldNode).outputTransformation = PasswordTransformation
             app.frames(2)
             assertTrue(dynHandle.isDone)
             val dynRes = dynHandle.result()
@@ -925,8 +930,10 @@ class AgentBridgeB3Test {
                     )
                 )
             assertFalse(MotionSpi.hasObservers)
+            assertFalse(app.hasPendingWork(), "Idle wait must not poll frames")
             cancelHandle.cancel()
-            assertFalse(cancelHandle.isDone.not())
+            assertTrue(cancelHandle.isDone)
+            assertFalse(app.hasPendingWork())
 
             // App changes while waiting must NOT be misattributed to AgentActResult.changes
             val attrHandle =
