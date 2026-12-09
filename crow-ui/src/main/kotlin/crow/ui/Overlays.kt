@@ -663,7 +663,13 @@ internal class OverlayEntry(
     val backProgress = Animatable(0f, threshold = 0.002f)
     val phase = signal(OverlayPhase.Entering)
     val resolved = externalSignal<ResolvedPlacement?>(null)
+    /** What [OverlayScope.openedFromKeyboard] reads: true while open after a keyboard open. */
     val openedFromKeyboardSignal = externalSignal(false)
+
+    /**
+     * How the last open happened, kept through the exit (unlike the signal) so closing can give
+     * focus back to the trigger with its ring when the open came from the keyboard.
+     */
     var openedFromKeyboard: Boolean = false
     val backLayer = BackLayer(0)
     private val scope = OverlayScope(this)
