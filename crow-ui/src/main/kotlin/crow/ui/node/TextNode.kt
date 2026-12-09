@@ -4,6 +4,7 @@ import android.annotation.TargetApi
 import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.text.MeasuredText
+import android.icu.text.Bidi
 import android.os.Build
 import android.text.BoringLayout
 import android.text.Layout
@@ -164,9 +165,9 @@ private class CustomLineHeightSpan(private val targetHeight: Int) : LineHeightSp
  *
  * Non-editable single-line text without newlines on API 29+ that fits within the measured width is
  * shaped once into a [MeasuredText] (optionally batched off-main via [ParallelShaper]) and drawn
- * with `drawTextRun`; after recording into a hardware display list, the native `MeasuredText` is
- * released to save memory and re-shaped only if re-recorded. Multi-line text, editable text, and
- * API 26–28 use `BoringLayout` or `StaticLayout`.
+ * with `drawTextRun`, one run per direction for bidirectional text; after recording into a hardware
+ * display list, the native `MeasuredText` is released to save memory and re-shaped only if
+ * re-recorded. Multi-line text, editable text, and API 26–28 use `BoringLayout` or `StaticLayout`.
  *
  * Color changes ([setColor], [setContentColor], or a color-only [setStyle]) invalidate the draw
  * phase only; text or metric changes invalidate layout. Main-thread only.
@@ -236,6 +237,14 @@ public class TextNode constructor(text: CharSequence, style: TextNodeStyle) :
     private var chars: CharArray? = null
     private var measured: Any? = null // MeasuredText on API 29+
     private var measuredTextWidth = 0f
+    // Bidirectional single-line text (see shapeWith): the directional runs in visual (left to
+    // right) order as (start, end, isRtl) triples and their advances, or null for one LTR run.
+    private var bidiRuns: IntArray? = null
+    private var bidiRunWidths: FloatArray? = null
+    // The paragraph direction the text was shaped with, and the layout direction that chose it
+    // (it only decides text with no strong character).
+    private var paragraphRtl = false
+    private var shapedInRtlLayout = false
     private var singleLine = false
     private var clipToBox = false
     private var textOwnedSpannable = false
@@ -243,6 +252,9 @@ public class TextNode constructor(text: CharSequence, style: TextNodeStyle) :
     private var layout: Layout? = null
     private var layoutMaxWidth = -1
     private var layoutRtl = false
+    // Every visible line of `layout` sits at its right edge, which a wrap-content box narrower than
+    // the layout doesn't reach: drawContent shifts the layout into the box.
+    private var linesAlignRight = false
 
     private var cachedMaxWidthPx: Float = -1f
     private var cachedMinWidthPx: Int = -1
@@ -558,13 +570,14 @@ public class TextNode constructor(text: CharSequence, style: TextNodeStyle) :
             return
         }
         val rtl = effectiveRtl()
+        // The layout direction decides the paragraph direction of text with no strong character.
+        if (measured != null && shapedInRtlLayout != rtl) measured = null
         if (
             Build.VERSION.SDK_INT >= 29 &&
                 !editable &&
                 !keepLayout &&
                 text !is Spanned &&
                 text.indexOf('\n') < 0 &&
-                !containsRtlChars(text) &&
                 (maxWidth == INFINITE ||
                     measured != null ||
                     text.length * style.paint.textSize * SINGLE_LINE_MIN_EM_PER_CHAR <= maxWidth)
@@ -573,7 +586,7 @@ public class TextNode constructor(text: CharSequence, style: TextNodeStyle) :
             if (measuredTextWidth <= maxWidth) {
                 singleLine = true
                 clipToBox = false
-                    layoutRtl = rtl
+                layoutRtl = rtl
                 contentWidth = min(ceil(measuredTextWidth).toInt(), maxWidth)
                 contentHeight = minL * style.lineHeight
                 return
@@ -614,6 +627,7 @@ public class TextNode constructor(text: CharSequence, style: TextNodeStyle) :
                 maxWidth >=
                     style.paint.textSize *
                         (FIXED_BOX_MIN_EMS + maxOf(0f, style.paint.letterSpacing))
+        linesAlignRight = false
         if (fixedBoxWidth) {
             contentWidth = maxWidth
             clipToBox =
@@ -647,7 +661,15 @@ public class TextNode constructor(text: CharSequence, style: TextNodeStyle) :
                             val start = current.getLineStart(line)
                             val end = current.getLineEnd(line)
                             if (end > start) {
-                                paint.getRunAdvance(plainForMeasure, start, end, start, end, false, end)
+                                paint.getRunAdvance(
+                                    plainForMeasure,
+                                    start,
+                                    end,
+                                    start,
+                                    end,
+                                    false,
+                                    end,
+                                )
                             } else {
                                 0f
                             }
@@ -663,6 +685,20 @@ public class TextNode constructor(text: CharSequence, style: TextNodeStyle) :
             contentWidth =
                 if (style.align != TextNodeStyle.ALIGN_START && maxWidth != INFINITE) maxWidth
                 else min(w, maxWidth)
+            // StaticLayout puts a right-to-left paragraph's lines (and, after buildLayout's flip,
+            // every line in an RTL layout) at the right of its width, past this narrower box.
+            // When all lines do, drawing shifts the layout; when paragraphs differ, lay out again
+            // at the box's width (same breaks: no line is wider than it).
+            if (current.width > contentWidth && style.align == TextNodeStyle.ALIGN_START) {
+                var right = 0
+                for (line in 0 until visibleLines) if (alignsRight(current, line)) right++
+                if (right == visibleLines) {
+                    linesAlignRight = right > 0
+                } else if (right > 0) {
+                    current = buildLayout(contentWidth, rtl)
+                    layout = current
+                }
+            }
             clipToBox =
                 overflow == OVERFLOW_CLIP &&
                     (visibleLines < current.lineCount ||
@@ -677,6 +713,20 @@ public class TextNode constructor(text: CharSequence, style: TextNodeStyle) :
      */
     internal val lineCount: Int
         get() = if (singleLine) 1 else min(layout?.lineCount ?: 0, maxLines)
+
+    /** True when the text draws from its shaped runs, not a platform [Layout] (for tests). */
+    internal val drawsShapedRuns: Boolean
+        get() =
+            singleLine &&
+                !editable &&
+                !keepLayout &&
+                text !is Spanned &&
+                text.isNotEmpty() &&
+                Build.VERSION.SDK_INT >= 29
+
+    /** Directional runs the shaped line draws (1 unless it is bidirectional; for tests). */
+    internal val shapedRunCount: Int
+        get() = bidiRunWidths?.size ?: 1
 
     /** Number of ellipsized characters on [line] (0 when not ellipsized or on the fast path). */
     internal fun ellipsisCount(line: Int): Int =
@@ -697,10 +747,7 @@ public class TextNode constructor(text: CharSequence, style: TextNodeStyle) :
                 max
             }
 
-    /**
-     * True when the next measure would shape this text (single line, API 29+, pure LTR, not shaped
-     * yet).
-     */
+    /** True when the next measure would shape this text (single line, API 29+, not shaped yet). */
     internal val needsShaping: Boolean
         get() =
             Build.VERSION.SDK_INT >= 29 &&
@@ -709,8 +756,7 @@ public class TextNode constructor(text: CharSequence, style: TextNodeStyle) :
                 text !is Spanned &&
                 measured == null &&
                 text.isNotEmpty() &&
-                text.indexOf('\n') < 0 &&
-                !containsRtlChars(text)
+                text.indexOf('\n') < 0
 
     /**
      * Keeps a platform [Layout] even for single-line non-editable text so [offsetAt], [caretX],
@@ -895,14 +941,62 @@ public class TextNode constructor(text: CharSequence, style: TextNodeStyle) :
         val array =
             CharArray(text.length).also { text.toString().toCharArray(it, 0, 0, text.length) }
         chars = array
-        val mt =
-            MeasuredText.Builder(array)
-                .appendStyleRun(paint, array.size, false)
-                .setComputeLayout(true)
-                .build()
+        val inRtlLayout = effectiveRtl()
+        shapedInRtlLayout = inRtlLayout
+        val runs = if (array.isEmpty()) null else visualBidiRuns(array, inRtlLayout)
+        val builder = MeasuredText.Builder(array)
+        if (runs == null) {
+            builder.appendStyleRun(paint, array.size, false)
+        } else {
+            // MeasuredText takes style runs in logical order; each is shaped in its own direction,
+            // as StaticLayout shapes a bidi run.
+            var next = 0
+            while (next < array.size) {
+                var i = 0
+                while (runs[i] != next) i += 3
+                builder.appendStyleRun(paint, runs[i + 1] - next, runs[i + 2] != 0)
+                next = runs[i + 1]
+            }
+        }
+        val mt = builder.setComputeLayout(true).build()
         measured = mt
         measuredTextWidth = if (array.isEmpty()) 0f else mt.getWidth(0, array.size)
+        bidiRuns = runs
+        bidiRunWidths =
+            if (runs == null) null
+            else FloatArray(runs.size / 3) { mt.getWidth(runs[it * 3], runs[it * 3 + 1]) }
         cachedMaxWidthPx = measuredTextWidth
+    }
+
+    /**
+     * Splits [array] into directional runs the way [StaticLayout] would for one line: the paragraph
+     * takes its direction from its first strong character, falling back to the layout's
+     * ([buildLayout]'s heuristic), then ICU's Unicode bidi algorithm resolves the runs. Returns
+     * them in visual order as (start, end, isRtl) triples, or null when the whole text is one LTR
+     * run (the common case, decided without running the algorithm). Sets [paragraphRtl].
+     */
+    private fun visualBidiRuns(array: CharArray, layoutRtl: Boolean): IntArray? {
+        val heuristic =
+            if (layoutRtl) TextDirectionHeuristics.FIRSTSTRONG_RTL
+            else TextDirectionHeuristics.FIRSTSTRONG_LTR
+        if (!containsRtlChars(array) && !(layoutRtl && heuristic.isRtl(array, 0, array.size))) {
+            paragraphRtl = false
+            return null
+        }
+        val rtl = heuristic.isRtl(array, 0, array.size)
+        paragraphRtl = rtl
+        val bidi = Bidi(array.size, 0)
+        bidi.setPara(array, if (rtl) Bidi.RTL else Bidi.LTR, null)
+        val count = bidi.countRuns()
+        if (count == 1 && !bidi.getVisualRun(0).isOddRun) return null
+        return IntArray(count * 3).also { out ->
+            for (i in 0 until count) {
+                val run = bidi.getVisualRun(i)
+                out[i * 3] = run.start
+                out[i * 3 + 1] = run.limit
+                out[i * 3 + 2] = if (run.isOddRun) 1 else 0
+            }
+        }
     }
 
     private fun truncateAt(): TextUtils.TruncateAt? =
@@ -914,16 +1008,41 @@ public class TextNode constructor(text: CharSequence, style: TextNodeStyle) :
         }
 
     private fun containsRtlChars(cs: CharSequence): Boolean {
-        for (i in 0 until cs.length) {
-            val ch = cs[i]
-            if (
-                ch >= '\u0590' &&
-                    (ch <= '\u08FF' || ch in '\uFB1D'..'\uFDFF' || ch in '\uFE70'..'\uFEFF')
-            ) {
-                return true
-            }
-        }
+        for (i in 0 until cs.length) if (isRtlTrigger(cs[i])) return true
         return false
+    }
+
+    private fun containsRtlChars(chars: CharArray): Boolean {
+        for (ch in chars) if (isRtlTrigger(ch)) return true
+        return false
+    }
+
+    /**
+     * True for a UTF-16 unit that can make a line bidirectional: Hebrew through Arabic Extended
+     * (U+0590–U+08FF), the Hebrew and Arabic presentation forms, the right-to-left marks and
+     * embeddings (RLM, RLE, RLO, RLI), and the high surrogates of the supplementary right-to-left
+     * blocks (U+10800–U+10FFF, U+1E800–U+1EFFF). A cheap superset: the bidi algorithm decides.
+     */
+    private fun isRtlTrigger(ch: Char): Boolean =
+        ch >= '\u0590' &&
+            (ch <= '\u08FF' ||
+                ch in '\uFB1D'..'\uFDFF' ||
+                ch in '\uFE70'..'\uFEFF' ||
+                ch == '\u200F' ||
+                ch == '\u202B' ||
+                ch == '\u202E' ||
+                ch == '\u2067' ||
+                ch in '\uD802'..'\uD803' ||
+                ch in '\uD83A'..'\uD83B')
+
+    /** True when [layout] places [line] against its right edge (its paragraph's start or end). */
+    private fun alignsRight(layout: Layout, line: Int): Boolean {
+        val rtlParagraph = layout.getParagraphDirection(line) == Layout.DIR_RIGHT_TO_LEFT
+        return when (layout.getParagraphAlignment(line)) {
+            Layout.Alignment.ALIGN_NORMAL -> rtlParagraph
+            Layout.Alignment.ALIGN_OPPOSITE -> !rtlParagraph
+            else -> false
+        }
     }
 
     private fun hasAlignmentSpan(cs: CharSequence): Boolean {
@@ -935,10 +1054,10 @@ public class TextNode constructor(text: CharSequence, style: TextNodeStyle) :
         spanned.getSpans(0, spanned.length, MetricAffectingSpan::class.java).isNotEmpty()
 
     /**
-     * The non-overlapping [ForegroundColorSpan] runs of a color-only [Spanned], sorted by start, with
-     * the text as a plain [String]: what [drawColorRuns] needs, computed once per [Layout] instead
-     * of on every frame (a streaming code block redraws each chunk; per-draw copies and span
-     * queries would bring back the garbage this path exists to avoid).
+     * The non-overlapping [ForegroundColorSpan] runs of a color-only [Spanned], sorted by start,
+     * with the text as a plain [String]: what [drawColorRuns] needs, computed once per [Layout]
+     * instead of on every frame (a streaming code block redraws each chunk; per-draw copies and
+     * span queries would bring back the garbage this path exists to avoid).
      */
     private class ColorRuns(
         val plain: String,
@@ -952,9 +1071,9 @@ public class TextNode constructor(text: CharSequence, style: TextNodeStyle) :
     private var colorRuns: ColorRuns? = null
 
     /**
-     * Returns [ColorRuns] for [layout] when its text qualifies for [drawColorRuns] (an LTR, tab-free
-     * [Spanned] whose only spans are [ForegroundColorSpan]s and [LineHeightSpan]s, colors not
-     * overlapping, no ellipsized line), or null. Cached per layout: every text or span change
+     * Returns [ColorRuns] for [layout] when its text qualifies for [drawColorRuns] (an LTR,
+     * tab-free [Spanned] whose only spans are [ForegroundColorSpan]s and [LineHeightSpan]s, colors
+     * not overlapping, no ellipsized line), or null. Cached per layout: every text or span change
      * builds a new layout.
      */
     private fun colorRunsFor(layout: Layout): ColorRuns? {
@@ -974,8 +1093,7 @@ public class TextNode constructor(text: CharSequence, style: TextNodeStyle) :
         if (all.isEmpty()) return null
         var count = 0
         for (span in all) {
-            if (span is ForegroundColorSpan) count++
-            else if (span !is LineHeightSpan) return null
+            if (span is ForegroundColorSpan) count++ else if (span !is LineHeightSpan) return null
         }
         val starts = IntArray(count)
         val ends = IntArray(count)
@@ -1202,14 +1320,16 @@ public class TextNode constructor(text: CharSequence, style: TextNodeStyle) :
         val boxW = (measuredWidth - contentInsetLeft - contentInsetRight).coerceAtLeast(0)
         val boxH = (measuredHeight - contentInsetTop - contentInsetBottom).coerceAtLeast(0)
         if (singleLine && !editable) {
-            // One line in a wider box: place it per the logical alignment (Start/End mirror in
-            // RTL).
+            // One line in a wider box: place it per the logical alignment, as buildLayout's
+            // StaticLayout would. Start is the right edge in an RTL layout, and in an LTR layout
+            // for a right-to-left paragraph.
+            val startRight = rtl || paragraphRtl
             val free = boxW - contentWidth
             if (free > 0) {
                 when (style.align) {
                     TextNodeStyle.ALIGN_CENTER -> x += free / 2f
-                    TextNodeStyle.ALIGN_END -> if (!rtl) x += free.toFloat()
-                    else -> if (rtl) x += free.toFloat()
+                    TextNodeStyle.ALIGN_END -> if (!startRight) x += free.toFloat()
+                    else -> if (startRight) x += free.toFloat()
                 }
             }
         }
@@ -1224,15 +1344,9 @@ public class TextNode constructor(text: CharSequence, style: TextNodeStyle) :
             return
         }
         val l = layout ?: return
-        // Wrapped RTL ALIGN_START text whose measured box is narrower than StaticLayout's width
-        // aligns to the StaticLayout's right edge: shift left so it sits flush inside this node's
-        // box.
-        val drawX =
-            if (layoutRtl && style.align == TextNodeStyle.ALIGN_START && boxW < l.width) {
-                x + (boxW - l.width).toFloat()
-            } else {
-                x
-            }
+        // Lines StaticLayout put at its right edge (measureContent's linesAlignRight) in a box
+        // narrower than the layout: shift left so they sit flush inside this node's box.
+        val drawX = if (linesAlignRight && boxW < l.width) x + (boxW - l.width).toFloat() else x
         val contentOffsetX = bx - drawX
         // A layout draws with the paint it was built with, which may be an earlier style's (a
         // color-only style change keeps the layout): configure this node's fill on that paint.
@@ -1298,17 +1412,7 @@ public class TextNode constructor(text: CharSequence, style: TextNodeStyle) :
                 canvas.translate(bx + tx, by)
                 try {
                     if (n > 0)
-                        canvas.drawTextRun(
-                            mt,
-                            0,
-                            n,
-                            0,
-                            n,
-                            x - bx - tx,
-                            style.baseline.toFloat(),
-                            false,
-                            paint,
-                        )
+                        drawShapedRuns(canvas, mt, n, x - bx - tx, style.baseline.toFloat(), paint)
                 } finally {
                     paint.shader = null
                     canvas.restoreToCount(saved)
@@ -1322,24 +1426,13 @@ public class TextNode constructor(text: CharSequence, style: TextNodeStyle) :
             val saved = canvas.save()
             canvas.translate(bx, by)
             try {
-                if (n > 0)
-                    canvas.drawTextRun(
-                        mt,
-                        0,
-                        n,
-                        0,
-                        n,
-                        x - bx,
-                        style.baseline.toFloat(),
-                        false,
-                        paint,
-                    )
+                if (n > 0) drawShapedRuns(canvas, mt, n, x - bx, style.baseline.toFloat(), paint)
             } finally {
                 paint.shader = null
                 canvas.restoreToCount(saved)
             }
         } else {
-            if (n > 0) canvas.drawTextRun(mt, 0, n, 0, n, x, by + style.baseline, false, paint)
+            if (n > 0) drawShapedRuns(canvas, mt, n, x, by + style.baseline, paint)
         }
         // Once static glyphs are in a display list, drop native shaping data to save memory.
         // Keep shaped text alive when a brush, shimmer, or tracked draw reaction may re-record.
@@ -1350,6 +1443,34 @@ public class TextNode constructor(text: CharSequence, style: TextNodeStyle) :
                 extOrNull?.drawReaction == null
         ) {
             measured = null
+        }
+    }
+
+    /**
+     * Draws the shaped line with its left edge at [x]: one LTR run, or each bidi run left to right
+     * in visual order (a run's `drawTextRun` x is its left edge in either direction).
+     */
+    @TargetApi(29)
+    private fun drawShapedRuns(
+        canvas: Canvas,
+        mt: MeasuredText,
+        n: Int,
+        x: Float,
+        y: Float,
+        paint: Paint,
+    ) {
+        val runs = bidiRuns
+        val widths = bidiRunWidths
+        if (runs == null || widths == null) {
+            canvas.drawTextRun(mt, 0, n, 0, n, x, y, false, paint)
+            return
+        }
+        var left = x
+        for (i in widths.indices) {
+            val start = runs[i * 3]
+            val end = runs[i * 3 + 1]
+            canvas.drawTextRun(mt, start, end, start, end, left, y, runs[i * 3 + 2] != 0, paint)
+            left += widths[i]
         }
     }
 
