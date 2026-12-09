@@ -6142,6 +6142,10 @@ internal class NodeExt {
     var nestedScrollConnections: ArrayList<crow.ui.NestedScrollConnection>? = null
     var contentChanges: Int = 0
     var layer: PlatformRenderLayer? = null
+    /** This subtree as a glass backdrop replays it (glass inside drawn as frost); see drawReplayed. */
+    var replayLayer: PlatformRenderLayer? = null
+    /** The content generation [replayLayer] was recorded at. */
+    var replayGeneration: Long = -1L
     var chunks: Array<PlatformRenderLayer?>? = null
     var chunkDirty: BooleanArray? = null
     var chunkWidth: Int = -1
