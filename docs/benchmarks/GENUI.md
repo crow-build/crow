@@ -1,0 +1,36 @@
+# Generative Native UI (`crow-genui`) on a Real Phone at 120 Hz
+
+**Status:** measured 2026-12-09 on a Snapdragon 695 phone at 120 Hz (8.33 ms frame budget). · **Harness:** [benchmarks/stream-md](../../benchmarks/stream-md/) ([`measure-genui.sh`](../../benchmarks/stream-md/measure-genui.sh)) · **Raw:** [`genui-phone-sd695-2026-12-09-120hz.jsonl`](genui-phone-sd695-2026-12-09-120hz.jsonl)
+
+## What it measures
+
+Real-device performance of Raven R10's inline ```` ```crow-ui ```` generative UI ([`RAVEN-R10.md` §7.2](../proposal/RAVEN-R10.md#72-120-hz-performance-budget-and-real-phone-measurement-plan)) inside the same Lens dark `LazyColumn` (`stickToBottom`) chat harness as [STREAM.md](STREAM.md).
+
+Device: Xiaomi `2201116SG` (Snapdragon 695, Android 13 / API 33), display at **120 Hz** (8.33 ms budget), plugged in, 100% battery. Release R8 APK (`stream-md-release.apk`, **482 KB** / 481,823 bytes), compiled ahead of time with `cmd package compile -m speed -f`. Each recorded stream runs in a **warm process** (after one throwaway stream in the same process), **5 runs**, with `genui` and the `markdown` control alternating order each run to cancel thermal drift:
+
+- **`genui` (400 chars/s, 32 ms ticks):** mixed Markdown intro + a **30-node** `crow-ui` card exercising all 18 v1 standard Lens components (`Card`, `Flow`, `Badge`, `Row`, `Metric`, `Divider`, `Text` with `{{/path}}` bindings, `Canvas` bar `Chart`, `Tabs` with `StepList` and `KeyValueList`, `Column`, `Slider`, `Toggle`, `ChoiceGroup`, `TextInput`, `Accordion`, `Button`) + closing Markdown (4,925 chars, **30 nodes, 0 diagnostics**).
+- **`markdown` (400 chars/s, 32 ms ticks, control):** [STREAM.md](STREAM.md)'s 3,851-character Markdown reply in the same build and warm runs.
+- **`genui_interact` (60 updates @ 16 ms):** live local state mutations inside the rendered 30-node card (`Slider` `/budget` sweep every tick, `Toggle` `/remind` every 4th tick, `Tabs` `/day` subtree swap every 6th tick, while Lens spring animations run at 120 Hz).
+- **`genui_parse` (80-node spec, 5 × 200 iterations):** per-line `GenUiStreamParser.append` latency on an 80-node (89-line) spec at `GenUiSpec.MAX_NODES` (**80 nodes, 0 diagnostics**).
+
+## Results (median of 5 warm runs at 120 Hz)
+
+| Mode | Frames | Missed 8.33 ms | >16 ms | Total p50 / p90 / p99 (ms) | UI thread p50 / p90 / p99 (ms) | RenderThread p50 / p90 (ms) | Target (`RAVEN-R10.md` §7.2) |
+|---|---:|---:|---:|---:|---:|---:|---|
+| **`genui` 400 chars/s (30 nodes)** | 300 | **13.6%** (41) | **15.3%** (46) | 9.00 / 19.45 / 32.22 | **1.24 / 3.76 / 8.08** | 4.88 / 8.56 | UI p50 < 5.0, p99 < 14.0 (**met**) |
+| `markdown` 400 chars/s (control) | 322 | 77.0% (248) | 41.9% (135) | 15.52 / 24.39 / 30.47 | 5.70 / 13.36 / 18.77 | 6.43 / 7.97 | Reference control |
+| **`genui_interact` (30 nodes, 16 ms)** | 162 | 24.7% (40) | 60.7% (98) | 18.19 / 23.59 / 28.39 | **1.74** / 4.91 / **9.22** | 5.97 / 10.23 | UI p50 < 2.0 (**met**), p99 < 6.0 (see note) |
+
+### On-device JSONL parse cost (80-node / 89-line spec, 5 × 200 iterations)
+
+| Metric | Median of 5 runs | Min–Max | Target |
+|---|---:|---:|---|
+| Per-line p50 | **0.0155 ms** (15.5 µs) | 0.0154–0.0157 ms | — |
+| Per-line p90 | **0.0341 ms** | 0.0337–0.0348 ms | — |
+| Per-line p99 | **0.0754 ms** | 0.0641–0.0767 ms | < 0.20 ms (**met, 2.65× headroom**) |
+
+## What it says
+
+1. **Streaming a 30-node native GenUI card is substantially lighter on the UI thread than streaming plain Markdown.** Median UI thread time is **1.24 ms** (range 1.22–1.26 ms) and p99 is **8.08 ms** (range 6.76–8.80 ms), compared to **5.70 ms / 18.77 ms** for the `markdown 400` control in the same interleaved runs — well inside the `< 5.0 / < 14.0 ms` target. Only 13.6% of frames miss the 8.33 ms 120 Hz deadline (vs 77.0% for Markdown) because each JSONL line mounts one keyed node without re-laying out sibling nodes or re-shaping long paragraphs.
+2. **Parser overhead is negligible on-device.** Even at the 80-node cap (`GenUiSpec.MAX_NODES`), per-line `GenUiStreamParser.append` + `crow-schema` validation takes **0.0155 ms** at p50 and **0.0754 ms** at p99.
+3. **Local interaction hits the UI p50 budget (1.74 ms vs < 2.0 ms) but misses the p99 budget (9.22 ms vs < 6.0 ms) during simultaneous `Tabs` subtree swaps.** Run 1 landed at 1.55 / 5.72 ms UI (total p50 11.35 ms, 2.0% missed), while runs 2–5 climbed to 1.68–1.92 / 8.59–10.91 ms UI and 5.62–7.83 ms RenderThread under sustained 16 ms ticks that simultaneously sweep `Slider` (`/budget`), animate the `Switch` spring, and swap the `Tabs` body (`StepList` ↔ `KeyValueList`) every 6th tick. Keeping inactive tab subtrees or profiling the RenderThread / tab-swap spikes with Perfetto is the clear follow-up if sub-6 ms p99 on tab switches is needed on mid-range hardware.
