@@ -4,6 +4,8 @@ import crow.motion.animateFloat
 import crow.runtime.LayoutDirection
 import crow.runtime.Once
 import crow.runtime.Ui
+import crow.signals.Context
+import crow.signals.contextOf
 import crow.signals.derived
 import crow.signals.getValue
 import crow.signals.renderEffect
@@ -27,11 +29,14 @@ import crow.ui.Modifier
 import crow.ui.Offset
 import crow.ui.Orientation
 import crow.ui.Row
+import crow.ui.RovingFocusState
+import crow.ui.RovingOrientation
 import crow.ui.Symbol
 import crow.ui.SymbolEffect
 import crow.ui.SymbolStyle
 import crow.ui.Text
 import crow.ui.ToggleBase
+import crow.ui.TypeaheadState
 import crow.ui.background
 import crow.ui.displayDensity
 import crow.ui.dp
@@ -47,6 +52,8 @@ import crow.ui.node.LNode
 import crow.ui.offset
 import crow.ui.onSizeChanged
 import crow.ui.padding
+import crow.ui.rovingFocus
+import crow.ui.rovingItem
 import crow.ui.size
 import crow.ui.weight
 import crow.ui.width
@@ -54,6 +61,7 @@ import kotlin.math.roundToInt
 import kotlin.math.tanh
 
 private val SelectedTab = SymbolStyle(weight = 600f, fill = 1f)
+private val LocalLensToolbarRoving: Context<RovingFocusState<Any>?> = contextOf(null)
 
 /** One destination in a [TabBar]: a symbol and a label. */
 public class TabItem(public val label: String, public val icon: Symbol)
@@ -106,6 +114,15 @@ public fun TabBar(
     }
     val tone = chromeTone()
     val actionTone = chromeTone()
+    val roving =
+        RovingFocusState<Int>(
+            orientation = RovingOrientation.Horizontal,
+            loop = true,
+            remember = false,
+            selectionFollowsFocus = false,
+            preferredKey = { untrack { selected } },
+            typeahead = TypeaheadState(),
+        )
     Box(
         modifier
             .fillMaxWidth()
@@ -164,7 +181,7 @@ public fun TabBar(
                             .background(Lens.colors.tertiaryFill, LensShape.Capsule)
                     )
                     Row(
-                        Modifier.fillMaxWidth().height(54.dp),
+                        Modifier.fillMaxWidth().height(54.dp).rovingFocus(roving),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         for ((i, item) in items.withIndex()) {
@@ -175,7 +192,14 @@ public fun TabBar(
                             ToggleBase(
                                 checked = activeTab.value == i,
                                 onCheckedChange = { onSelect(i) },
-                                modifier = Modifier.weight(1f).height(54.dp),
+                                modifier =
+                                    Modifier.weight(1f)
+                                        .height(54.dp)
+                                        .rovingItem(
+                                            state = roving,
+                                            key = i,
+                                            label = { item.label },
+                                        ),
                                 role = LNode.ROLE_TAB,
                             ) {
                                 Column(Modifier.fillMaxWidth().height(54.dp)) {
@@ -258,12 +282,23 @@ public fun TabBar(
  */
 @Ui
 public fun Toolbar(@Once modifier: Modifier = Modifier, content: @Ui () -> Unit) {
+    val roving =
+        RovingFocusState<Any>(
+            orientation = RovingOrientation.Horizontal,
+            loop = true,
+            remember = true,
+            selectionFollowsFocus = false,
+            typeahead = null,
+        )
     GlassGroup(style = { Lens.glass.chrome }, modifier = modifier, spacing = 5.dp) {
-        Row(
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            content()
+        LocalLensToolbarRoving(roving) {
+            Row(
+                modifier = Modifier.rovingFocus(roving),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                content()
+            }
         }
     }
 }
@@ -281,16 +316,23 @@ public fun ToolbarButton(
     content: @Ui () -> Unit,
 ) {
     val tone = chromeTone()
+    val toolbarRoving = LocalLensToolbarRoving.current
     val buttonStyle = style {
         shape(CircleShape)
         contentColor { onGlass(tone) }
         focusVisible { border(2.dp) { Lens.colors.ring } }
         disabled { alpha(0.38f) }
     }
+    val rovingModifier =
+        if (toolbarRoving != null) {
+            modifier.rovingItem(state = toolbarRoving, key = Any())
+        } else {
+            modifier
+        }
     ButtonBase(
         onClick = onClick,
         modifier =
-            modifier
+            rovingModifier
                 .size(44.dp)
                 .minimumTouchTarget()
                 .glass(
