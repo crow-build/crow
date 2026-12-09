@@ -58,6 +58,18 @@ import org.w3c.dom.Element
  * @property durationMs Elapsed milliseconds when [status] is `"done"` or `"failed"`, else `null`.
  * @property count Optional item count for the step (dependencies, source files, tests, etc.).
  * @property subStep When `true`, marks a fine-grained sub-step shown only in `--verbose` mode.
+ * @property done Completed work units within an active step (e.g. artifacts downloaded, jars
+ *   dexed); `null` when the step does not report inner counts.
+ * @property total Known total work units within an active step; `null` when the total is unknown
+ *   (CLI renders an honest indeterminate line rather than a fake percent).
+ * @property bytesDone Cumulative bytes transferred so far inside a download step; `null` outside
+ *   downloads or before any bytes are reported.
+ * @property bytesTotal Known total bytes for the download batch or file; `null` unless every
+ *   in-batch artifact has a reliable `Content-Length`.
+ * @property item Short name of the current artifact or batch being processed (e.g. `crow-ui`).
+ * @property unit Optional unit label for [done]/[total] (e.g. `"jars"`, `"resolved"`).
+ * @property label Optional short action prefix (e.g. `"Downloading"`, `"Dexing"`) paired with
+ *   structured fields while [message] stays a full fallback string for older CLIs.
  */
 public data class BuildProgressEvent(
     public val phase: String,
@@ -67,6 +79,13 @@ public data class BuildProgressEvent(
     public val durationMs: Long? = null,
     public val count: Int? = null,
     public val subStep: Boolean = false,
+    public val done: Long? = null,
+    public val total: Long? = null,
+    public val bytesDone: Long? = null,
+    public val bytesTotal: Long? = null,
+    public val item: String? = null,
+    public val unit: String? = null,
+    public val label: String? = null,
 ) {
     public companion object {
         public const val STATUS_RUNNING: String = "running"
@@ -217,7 +236,7 @@ public class AndroidBuildPipeline(private val k2Compiler: K2BuildCompiler = K2Bu
         var currentPhaseOpen = false
         var r8PrefetchFuture: Future<File>? = null
         val r8FallbackMessage = AtomicReference<String?>(null)
-        val r8DownloadProgress = AtomicReference<String?>(null)
+        val r8DownloadProgress = AtomicReference<BuildProgressEvent?>(null)
 
         fun beginStep(
             phase: String,
@@ -225,6 +244,9 @@ public class AndroidBuildPipeline(private val k2Compiler: K2BuildCompiler = K2Bu
             percent: Int,
             count: Int? = null,
             subStep: Boolean = false,
+            // Reported instead of a plain event when the step opens with inner progress already
+            // known (the D8/R8 download it waits on).
+            event: BuildProgressEvent? = null,
         ) {
             BuildCancellation.checkCancelled()
             currentPhase = phase
@@ -234,14 +256,15 @@ public class AndroidBuildPipeline(private val k2Compiler: K2BuildCompiler = K2Bu
             currentPhaseStartNs = System.nanoTime()
             currentPhaseOpen = true
             onProgress(
-                BuildProgressEvent(
-                    phase = phase,
-                    message = message,
-                    percent = percent,
-                    status = BuildProgressEvent.STATUS_RUNNING,
-                    count = count,
-                    subStep = subStep,
-                )
+                event
+                    ?: BuildProgressEvent(
+                        phase = phase,
+                        message = message,
+                        percent = percent,
+                        status = BuildProgressEvent.STATUS_RUNNING,
+                        count = count,
+                        subStep = subStep,
+                    )
             )
         }
 
@@ -393,15 +416,8 @@ public class AndroidBuildPipeline(private val k2Compiler: K2BuildCompiler = K2Bu
                                 extraDependencies = extraDeps,
                                 existingLock = existingLock,
                                 locked = options.locked,
-                                onProgress = { msg ->
-                                    onProgress(
-                                        BuildProgressEvent(
-                                            phase = "resolve",
-                                            message = msg,
-                                            percent = 24,
-                                            status = BuildProgressEvent.STATUS_RUNNING,
-                                        )
-                                    )
+                                onResolveProgress = { prog ->
+                                    onProgress(prog.toBuildProgressEvent("resolve", 24))
                                 },
                             )
                         if (
@@ -457,7 +473,7 @@ public class AndroidBuildPipeline(private val k2Compiler: K2BuildCompiler = K2Bu
                                     cacheDir = options.cacheDir,
                                     fallback = sdkTools.d8Jar,
                                     onFallback = { r8FallbackMessage.set(it) },
-                                    onProgress = { r8DownloadProgress.set(it) },
+                                    onProgressEvent = { r8DownloadProgress.set(it) },
                                 )
                             }
                         }
@@ -865,29 +881,24 @@ public class AndroidBuildPipeline(private val k2Compiler: K2BuildCompiler = K2Bu
                     if (future.isDone) {
                         awaitR8Prefetch(future)
                     } else {
+                        val initial = r8DownloadProgress.get()
                         beginStep(
                             "dex-toolchain",
-                            r8DownloadProgress.get() ?: "Downloading D8/R8 ${R8Toolchain.VERSION}…",
+                            initial?.message ?: "Downloading D8/R8 ${R8Toolchain.VERSION}",
                             80,
+                            event = initial,
                         )
-                        var lastShown = r8DownloadProgress.get()
+                        var lastShown = initial
                         var resolvedJar: File? = null
                         while (resolvedJar == null) {
                             BuildCancellation.checkCancelled()
                             try {
-                                resolvedJar = future.get(250L, TimeUnit.MILLISECONDS)
+                                resolvedJar = future.get(100L, TimeUnit.MILLISECONDS)
                             } catch (_: TimeoutException) {
-                                val msg = r8DownloadProgress.get()
-                                if (msg != null && msg != lastShown) {
-                                    lastShown = msg
-                                    onProgress(
-                                        BuildProgressEvent(
-                                            phase = "dex-toolchain",
-                                            message = msg,
-                                            percent = 81,
-                                            status = BuildProgressEvent.STATUS_RUNNING,
-                                        )
-                                    )
+                                val ev = r8DownloadProgress.get()
+                                if (ev != null && ev != lastShown) {
+                                    lastShown = ev
+                                    onProgress(ev)
                                 }
                             } catch (e: ExecutionException) {
                                 throw (e.cause ?: e)
@@ -924,16 +935,7 @@ public class AndroidBuildPipeline(private val k2Compiler: K2BuildCompiler = K2Bu
                                 )
                             )
                         },
-                        onProgress = { msg ->
-                            onProgress(
-                                BuildProgressEvent(
-                                    phase = "dex-toolchain",
-                                    message = msg,
-                                    percent = 81,
-                                    status = BuildProgressEvent.STATUS_RUNNING,
-                                )
-                            )
-                        },
+                        onProgressEvent = { ev -> onProgress(ev) },
                     )
             val dexFiles: List<File> =
                 if (useR8) {
@@ -968,6 +970,21 @@ public class AndroidBuildPipeline(private val k2Compiler: K2BuildCompiler = K2Bu
                     r8Outcome.dexFiles
                 } else {
                     beginStep("dex", "Dexing", 84)
+                    val libraryLabels = buildMap<String, String> {
+                        for (art in resolved.artifacts) {
+                            val aar = art.unpackedAar
+                            if (aar != null) {
+                                for (jar in aar.jars) {
+                                    val lbl =
+                                        if (jar.name == "classes.jar") art.artifact
+                                        else "${art.artifact}/${jar.nameWithoutExtension}"
+                                    put(jar.canonicalPath, lbl)
+                                }
+                            } else if (art.localFile.extension.equals("jar", ignoreCase = true)) {
+                                put(art.localFile.canonicalPath, art.artifact)
+                            }
+                        }
+                    }
                     val d8 = InProcessD8(r8Jar, options.cacheDir)
                     val d8Outcome =
                         d8.dexAndMerge(
@@ -977,16 +994,8 @@ public class AndroidBuildPipeline(private val k2Compiler: K2BuildCompiler = K2Bu
                             outputDir = dexDir,
                             minSdk = manifest.android.minSdk,
                             release = options.release,
-                            onProgress = { msg ->
-                                onProgress(
-                                    BuildProgressEvent(
-                                        phase = "dex",
-                                        message = msg,
-                                        percent = 86,
-                                        status = BuildProgressEvent.STATUS_RUNNING,
-                                    )
-                                )
-                            },
+                            libraryLabels = libraryLabels,
+                            onProgressEvent = { ev -> onProgress(ev) },
                         )
                     finishStep(
                         "Dexed ${d8Outcome.dexFiles.size} dex ${plural(d8Outcome.dexFiles.size, "file", "files")}",

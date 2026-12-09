@@ -2,6 +2,7 @@ package crow.build.resolve
 
 import crow.build.android.BuildCancellation
 import crow.build.android.BuildCancelledException
+import crow.build.android.BuildProgressEvent
 import crow.build.daemon.DaemonDiscovery
 import crow.codegen.CrowVersion
 import crow.codegen.manifest.ConfigNode
@@ -136,6 +137,177 @@ public data class ResolvedGraph(
         get() = artifacts.mapNotNull { it.unpackedAar }
 }
 
+/**
+ * Structured incremental progress snapshot emitted by [MavenResolver] during cold metadata
+ * discovery or binary artifact downloads. Never emitted for cache hits.
+ */
+internal data class ResolveProgress(
+    val message: String,
+    val label: String? = null,
+    val done: Long? = null,
+    val total: Long? = null,
+    val bytesDone: Long? = null,
+    val bytesTotal: Long? = null,
+    val item: String? = null,
+    val unit: String? = null,
+) {
+    fun toBuildProgressEvent(phase: String, percent: Int): BuildProgressEvent =
+        BuildProgressEvent(
+            phase = phase,
+            message = message,
+            percent = percent,
+            status = BuildProgressEvent.STATUS_RUNNING,
+            done = done,
+            total = total,
+            bytesDone = bytesDone,
+            bytesTotal = bytesTotal,
+            item = item,
+            unit = unit,
+            label = label,
+        )
+}
+
+/**
+ * Aggregates per-artifact download bytes and completion counts across parallel HTTP transfers,
+ * throttling emitted [ResolveProgress] snapshots and only reporting `bytesTotal` once every
+ * artifact in the batch has a reliable, non-exceeded `Content-Length`.
+ */
+internal class DownloadProgressTracker(
+    private val total: Int,
+    firstItem: String,
+    private val minIntervalNs: Long = DEFAULT_INTERVAL_NS,
+    private val clockNs: () -> Long = System::nanoTime,
+    private val onEmit: (ResolveProgress) -> Unit,
+) {
+    private val lock = Any()
+    private val bytesDoneByIndex = LongArray(total)
+    private val bytesTotalByIndex = LongArray(total) { -1L }
+    private val completedByIndex = BooleanArray(total)
+    private val activeItemByIndex = arrayOfNulls<String>(total)
+    private var completedCount: Int = 0
+    private var currentItem: String = firstItem
+    private var lastEmitNs: Long = 0L
+    private var emittedAny: Boolean = false
+
+    fun emitStart() {
+        if (total <= 0) return
+        val snap =
+            synchronized(lock) {
+                lastEmitNs = clockNs()
+                emittedAny = true
+                snapshotLocked()
+            }
+        onEmit(snap)
+    }
+
+    fun onChunk(index: Int, item: String, downloadedBytes: Long, contentLength: Long) {
+        if (index !in 0 until total) return
+        val snap =
+            synchronized(lock) {
+                bytesDoneByIndex[index] = downloadedBytes.coerceAtLeast(0L)
+                bytesTotalByIndex[index] = if (contentLength >= 0L) contentLength else -1L
+                activeItemByIndex[index] = item
+                currentItem = item
+                val now = clockNs()
+                if (!emittedAny || now - lastEmitNs >= minIntervalNs) {
+                    lastEmitNs = now
+                    emittedAny = true
+                    snapshotLocked()
+                } else {
+                    null
+                }
+            }
+        if (snap != null) onEmit(snap)
+    }
+
+    fun onComplete(index: Int, item: String, finalSize: Long) {
+        if (index !in 0 until total) return
+        val snap =
+            synchronized(lock) {
+                val safeSize = finalSize.coerceAtLeast(0L)
+                if (safeSize > bytesDoneByIndex[index]) {
+                    bytesDoneByIndex[index] = safeSize
+                }
+                if (bytesTotalByIndex[index] < 0L) {
+                    bytesTotalByIndex[index] = safeSize
+                }
+                activeItemByIndex[index] = null
+                if (!completedByIndex[index]) {
+                    completedByIndex[index] = true
+                    completedCount++
+                }
+                currentItem = activeItemByIndex.firstOrNull { it != null } ?: item
+                val now = clockNs()
+                if (!emittedAny || completedCount == total || now - lastEmitNs >= minIntervalNs) {
+                    lastEmitNs = now
+                    emittedAny = true
+                    snapshotLocked()
+                } else {
+                    null
+                }
+            }
+        if (snap != null) onEmit(snap)
+    }
+
+    private fun snapshotLocked(): ResolveProgress {
+        var sumDone = 0L
+        var sumTotal = 0L
+        var allKnown = total > 0
+        for (i in 0 until total) {
+            sumDone += bytesDoneByIndex[i]
+            val t = bytesTotalByIndex[i]
+            if (t < 0L) {
+                allKnown = false
+            } else {
+                sumTotal += t
+            }
+        }
+        val knownTotal: Long? =
+            if (allKnown && sumTotal > 0L && sumDone <= sumTotal) sumTotal else null
+        val reportedDoneBytes: Long? = if (sumDone > 0L || knownTotal != null) sumDone else null
+        val sizePart =
+            when {
+                knownTotal != null ->
+                    "${formatDecimalBytes(sumDone)} / ${formatDecimalBytes(knownTotal)}"
+                sumDone > 0L -> formatDecimalBytes(sumDone)
+                else -> null
+            }
+        val msg =
+            if (sizePart != null) {
+                "Downloading $completedCount/$total ($sizePart): $currentItem"
+            } else {
+                "Downloading $completedCount/$total: $currentItem"
+            }
+        return ResolveProgress(
+            message = msg,
+            label = "Downloading",
+            done = completedCount.toLong(),
+            total = total.toLong(),
+            bytesDone = reportedDoneBytes,
+            bytesTotal = knownTotal,
+            item = currentItem,
+        )
+    }
+
+    companion object {
+        const val DEFAULT_INTERVAL_NS: Long = 100_000_000L
+
+        /** Decimal byte formatting matching `crow-cli/src/human.rs` (`512 B`, `1.4 KB`, `3.1 MB`). */
+        fun formatDecimalBytes(bytes: Long): String {
+            val safe = bytes.coerceAtLeast(0L)
+            return when {
+                safe < 1_000L -> "$safe B"
+                safe < 1_000_000L ->
+                    String.format(java.util.Locale.US, "%.1f KB", safe / 1_000.0)
+                safe < 1_000_000_000L ->
+                    String.format(java.util.Locale.US, "%.1f MB", safe / 1_000_000.0)
+                else ->
+                    String.format(java.util.Locale.US, "%.1f GB", safe / 1_000_000_000.0)
+            }
+        }
+    }
+}
+
 /** Thrown when dependency resolution or `--locked` verification fails. */
 public class DependencyResolutionException(message: String, cause: Throwable? = null) :
     RuntimeException(message, cause)
@@ -243,12 +415,12 @@ public class MavenResolver(
             extraDependencies = extraDependencies,
             existingLock = existingLock,
             locked = locked,
-            onProgress = {},
+            onResolveProgress = {},
         )
 
     /**
-     * Internal entry point supporting incremental [onProgress] status lines during long metadata or
-     * artifact downloads.
+     * Internal entry point emitting structured [ResolveProgress] updates during cold metadata
+     * discovery and remote binary downloads (never for cache hits).
      */
     internal fun resolve(
         projectDir: File,
@@ -257,7 +429,7 @@ public class MavenResolver(
         extraDependencies: Map<String, DependencySpec> = emptyMap(),
         existingLock: CrowLock? = null,
         locked: Boolean = false,
-        onProgress: (String) -> Unit,
+        onResolveProgress: (ResolveProgress) -> Unit,
     ): ResolvedGraph {
         if (locked) {
             val lock =
@@ -324,7 +496,7 @@ public class MavenResolver(
                 rootRequests = fastPathRequests,
                 allowDownload = true,
                 strictVerify = true,
-                onProgress = onProgress,
+                onResolveProgress = onResolveProgress,
             )
                 ?: throw DependencyResolutionException(
                     "crow.lock is missing one or more required artifacts for variant '${query.variantKey}' (--locked mode). " +
@@ -349,7 +521,7 @@ public class MavenResolver(
                     rootRequests = fastPathRequests,
                     allowDownload = false,
                     strictVerify = false,
-                    onProgress = onProgress,
+                    onResolveProgress = onResolveProgress,
                 )
             if (fast != null) return fast
         }
@@ -357,7 +529,7 @@ public class MavenResolver(
         val resolveStartNs = System.nanoTime()
         val progressLock = Any()
         var lastProgressNs = 0L
-        fun maybeEmitProgress(message: String) {
+        fun maybeEmitMetaProgress(resolvedCount: Int, artifact: String) {
             val emit =
                 synchronized(progressLock) {
                     val now = System.nanoTime()
@@ -370,7 +542,24 @@ public class MavenResolver(
                     lastProgressNs = now
                     true
                 }
-            if (emit) onProgress(message)
+            if (emit) {
+                val msg =
+                    if (resolvedCount > 0) {
+                        "Resolving dependencies ($resolvedCount resolved): $artifact"
+                    } else {
+                        "Resolving dependencies: $artifact"
+                    }
+                onResolveProgress(
+                    ResolveProgress(
+                        message = msg,
+                        label = "Resolving dependencies",
+                        done = resolvedCount.toLong().takeIf { it > 0L },
+                        total = null,
+                        item = artifact,
+                        unit = if (resolvedCount > 0) "resolved" else null,
+                    )
+                )
+            }
         }
 
         val rootRequests = ArrayList<ModuleDep>()
@@ -488,9 +677,7 @@ public class MavenResolver(
             if (toFetch.size == 1) {
                 val (cur, _, gav) = toFetch[0]
                 val activeVersion = gav.substringAfterLast(':')
-                maybeEmitProgress(
-                    "Resolving dependencies ($resolvedMetaCount resolved, ${queue.size + 1} remaining: ${cur.artifact})"
-                )
+                maybeEmitMetaProgress(resolvedMetaCount, cur.artifact)
                 metadataByGav[gav] =
                     resolveMetadata(
                         group = cur.group,
@@ -503,10 +690,7 @@ public class MavenResolver(
             } else if (toFetch.size > 1) {
                 val waveDone = AtomicInteger(0)
                 val baseResolved = resolvedMetaCount
-                val totalRemaining = queue.size + wave.size
-                maybeEmitProgress(
-                    "Resolving dependencies ($baseResolved resolved, $totalRemaining remaining: ${toFetch.first().first.artifact})"
-                )
+                maybeEmitMetaProgress(baseResolved, toFetch.first().first.artifact)
                 val fetched =
                     fetchInParallel(toFetch) { (cur, _, gav) ->
                         val activeVersion = gav.substringAfterLast(':')
@@ -520,9 +704,7 @@ public class MavenResolver(
                                 projectDir = projectDir,
                             )
                         val doneInWave = waveDone.incrementAndGet()
-                        maybeEmitProgress(
-                            "Resolving dependencies (${baseResolved + doneInWave} resolved, ${(totalRemaining - doneInWave).coerceAtLeast(0)} remaining: ${cur.artifact})"
-                        )
+                        maybeEmitMetaProgress(baseResolved + doneInWave, cur.artifact)
                         gav to meta
                     }
                 for ((gav, meta) in fetched) {
@@ -711,47 +893,67 @@ public class MavenResolver(
         }
 
         if (needsNetworkOrLocalFetch.isNotEmpty()) {
-            val totalToFetch = needsNetworkOrLocalFetch.size
-            val completedCount = AtomicInteger(0)
-            fun materialize(plan: ArtifactDownloadPlan): Pair<String, Triple<File, String, UnpackedAar?>> {
+            val (localPlans, remotePlans) =
+                needsNetworkOrLocalFetch.partition { it.url.startsWith("file:") }
+
+            fun unpackIfAar(
+                plan: ArtifactDownloadPlan,
+                localFile: File,
+                sha256: String,
+            ): UnpackedAar? =
+                if (
+                    plan.meta.packaging.equals("aar", ignoreCase = true) ||
+                        localFile.extension.equals("aar", ignoreCase = true)
+                ) {
+                    AarUnpacker.unpack(plan.gav, localFile, sha256, cacheDir)
+                } else {
+                    null
+                }
+
+            for (p in localPlans) {
                 val (localFile, sha256) =
                     fetchArtifactFile(
-                        url = plan.url,
-                        fileName = plan.fileName,
+                        url = p.url,
+                        fileName = p.fileName,
                         expectedSha256 = null,
-                        onDownloadProgress = { downloaded, total ->
-                            val dlMb = downloaded / (1024L * 1024L)
-                            if (total >= 2L * 1024L * 1024L) {
-                                val totalMb = maxOf(1L, total / (1024L * 1024L))
-                                maybeEmitProgress("Downloading ${plan.artifact} ($dlMb / $totalMb MB)…")
-                            }
-                        },
                     )
-                val unpacked =
-                    if (
-                        plan.meta.packaging.equals("aar", ignoreCase = true) ||
-                            localFile.extension.equals("aar", ignoreCase = true)
-                    ) {
-                        AarUnpacker.unpack(plan.gav, localFile, sha256, cacheDir)
-                    } else {
-                        null
-                    }
-                val done = completedCount.incrementAndGet()
-                maybeEmitProgress("Fetching dependencies ($done/$totalToFetch: ${plan.artifact})")
-                return plan.ga to Triple(localFile, sha256, unpacked)
+                cachedMaterialized[p.ga] = Triple(localFile, sha256, unpackIfAar(p, localFile, sha256))
             }
 
-            if (needsNetworkOrLocalFetch.size == 1) {
-                val p = needsNetworkOrLocalFetch[0]
-                maybeEmitProgress("Fetching dependencies (1/1: ${p.artifact})")
-                val (ga, res) = materialize(p)
-                cachedMaterialized[ga] = res
-            } else {
-                maybeEmitProgress(
-                    "Fetching dependencies (0/$totalToFetch: ${needsNetworkOrLocalFetch.first().artifact})"
-                )
-                for ((ga, res) in fetchInParallel(needsNetworkOrLocalFetch, ::materialize)) {
+            if (remotePlans.isNotEmpty()) {
+                val indexedRemote = remotePlans.mapIndexed { idx, plan -> idx to plan }
+                val tracker =
+                    DownloadProgressTracker(
+                        total = remotePlans.size,
+                        firstItem = remotePlans.first().artifact,
+                        onEmit = onResolveProgress,
+                    )
+                tracker.emitStart()
+                fun materializeRemote(
+                    entry: Pair<Int, ArtifactDownloadPlan>
+                ): Pair<String, Triple<File, String, UnpackedAar?>> {
+                    val (idx, plan) = entry
+                    val (localFile, sha256) =
+                        fetchArtifactFile(
+                            url = plan.url,
+                            fileName = plan.fileName,
+                            expectedSha256 = null,
+                            onDownloadProgress = { downloaded, total ->
+                                tracker.onChunk(idx, plan.artifact, downloaded, total)
+                            },
+                        )
+                    val unpacked = unpackIfAar(plan, localFile, sha256)
+                    tracker.onComplete(idx, plan.artifact, localFile.length())
+                    return plan.ga to Triple(localFile, sha256, unpacked)
+                }
+
+                if (indexedRemote.size == 1) {
+                    val (ga, res) = materializeRemote(indexedRemote[0])
                     cachedMaterialized[ga] = res
+                } else {
+                    for ((ga, res) in fetchInParallel(indexedRemote, ::materializeRemote)) {
+                        cachedMaterialized[ga] = res
+                    }
                 }
             }
         }
@@ -837,7 +1039,7 @@ public class MavenResolver(
         rootRequests: List<ModuleDep>,
         allowDownload: Boolean,
         strictVerify: Boolean = false,
-        onProgress: (String) -> Unit = {},
+        onResolveProgress: (ResolveProgress) -> Unit = {},
     ): ResolvedGraph? {
         if (rootRequests.isEmpty()) {
             return ResolvedGraph(
@@ -964,9 +1166,9 @@ public class MavenResolver(
         }
 
         if (toDownload.isNotEmpty()) {
-            val total = toDownload.size
-            val doneCount = AtomicInteger(0)
-            fun fetchOne(p: LockedMaterializePlan): Pair<String, File> {
+            val (localToCopy, remoteToDownload) =
+                toDownload.partition { it.variant.url.startsWith("file:") }
+            for (p in localToCopy) {
                 val file =
                     fetchArtifactFile(
                             url = p.variant.url,
@@ -974,18 +1176,39 @@ public class MavenResolver(
                             expectedSha256 = p.safeSha,
                         )
                         .first
-                val done = doneCount.incrementAndGet()
-                if (total > 1) {
-                    onProgress("Fetching locked dependencies ($done/$total: ${p.artifact})")
-                }
-                return p.gav to file
+                cachedFiles[p.gav] = file
             }
-            if (toDownload.size == 1) {
-                val (gav, file) = fetchOne(toDownload[0])
-                cachedFiles[gav] = file
-            } else {
-                for ((gav, file) in fetchInParallel(toDownload, ::fetchOne)) {
+            if (remoteToDownload.isNotEmpty()) {
+                val indexedRemote = remoteToDownload.mapIndexed { idx, p -> idx to p }
+                val tracker =
+                    DownloadProgressTracker(
+                        total = remoteToDownload.size,
+                        firstItem = remoteToDownload.first().artifact,
+                        onEmit = onResolveProgress,
+                    )
+                tracker.emitStart()
+                fun fetchOne(entry: Pair<Int, LockedMaterializePlan>): Pair<String, File> {
+                    val (idx, p) = entry
+                    val file =
+                        fetchArtifactFile(
+                                url = p.variant.url,
+                                fileName = p.fileName,
+                                expectedSha256 = p.safeSha,
+                                onDownloadProgress = { downloaded, total ->
+                                    tracker.onChunk(idx, p.artifact, downloaded, total)
+                                },
+                            )
+                            .first
+                    tracker.onComplete(idx, p.artifact, file.length())
+                    return p.gav to file
+                }
+                if (indexedRemote.size == 1) {
+                    val (gav, file) = fetchOne(indexedRemote[0])
                     cachedFiles[gav] = file
+                } else {
+                    for ((gav, file) in fetchInParallel(indexedRemote, ::fetchOne)) {
+                        cachedFiles[gav] = file
+                    }
                 }
             }
         }
@@ -2173,6 +2396,7 @@ public class MavenResolver(
 
         override fun onSubscribe(subscription: Flow.Subscription) {
             this.subscription = subscription
+            onDownloadProgress?.invoke(0L, totalBytes)
             inner.onSubscribe(subscription)
         }
 
@@ -2363,10 +2587,10 @@ public class MavenResolver(
         private val CROW_MAVEN_URL: String = RepositorySpec.CROW_MAVEN.url
 
         /** Wait briefly before streaming intermediate resolution lines so warm runs stay quiet. */
-        private const val PROGRESS_INITIAL_DELAY_MS: Long = 100L
+        private const val PROGRESS_INITIAL_DELAY_MS: Long = 150L
 
-        /** Minimum gap between intermediate resolution progress lines. */
-        private const val PROGRESS_INTERVAL_MS: Long = 350L
+        /** Minimum gap between intermediate metadata resolution progress lines. */
+        private const val PROGRESS_INTERVAL_MS: Long = 120L
 
         private fun readFileMeta(file: File): FileMeta? =
             runCatching {

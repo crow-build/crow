@@ -21,9 +21,159 @@ use crate::style::{visible_width, Style};
 use crate::term::{self, CursorGuard, TermCaps, TermProfile};
 
 const BAR_WIDTH: usize = 20;
+const INLINE_BAR_WIDTH: usize = 12;
 const TICK: Duration = Duration::from_millis(80);
 /// Default column to right-align step durations to on standard (>= 46 col) terminals.
 const STEP_TIME_COL: usize = 46;
+/// Steady column to right-align elapsed time on detailed live progress lines.
+const LIVE_DETAIL_TIME_COL: usize = 72;
+
+/// Minimum interval between live TTY redraws (~12.5 Hz, matching the spinner tick).
+pub const LIVE_REDRAW_INTERVAL: Duration = Duration::from_millis(80);
+/// Initial quiet window before emitting intermediate plain progress lines in piped / non-TTY mode.
+pub const PIPED_PROGRESS_INITIAL_DELAY: Duration = Duration::from_secs(2);
+/// Minimum interval between intermediate plain progress lines in piped / non-TTY / NDJSON mode.
+pub const PIPED_PROGRESS_INTERVAL: Duration = Duration::from_secs(3);
+
+/// Optional structured inner-step progress attached to a running `build/progress` event.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct ProgressDetail {
+    pub label: Option<String>,
+    pub done: Option<u64>,
+    pub total: Option<u64>,
+    pub bytes_done: Option<u64>,
+    pub bytes_total: Option<u64>,
+    pub item: Option<String>,
+    pub unit: Option<String>,
+}
+
+impl ProgressDetail {
+    /// Extracts structured progress fields from [ev], returning `None` when none are populated
+    /// (older daemons or plain steps).
+    pub fn from_event(ev: &ProgressEvent) -> Option<Self> {
+        if ev.done.is_none()
+            && ev.total.is_none()
+            && ev.bytes_done.is_none()
+            && ev.bytes_total.is_none()
+            && ev.item.is_none()
+            && ev.unit.is_none()
+            && ev.label.is_none()
+        {
+            return None;
+        }
+        Some(Self {
+            label: ev.label.clone(),
+            done: ev.done,
+            total: ev.total,
+            bytes_done: ev.bytes_done,
+            bytes_total: ev.bytes_total,
+            item: ev.item.clone(),
+            unit: ev.unit.clone(),
+        })
+    }
+}
+
+/// Pure rate limiter for live terminal redraws (tested deterministically with synthetic clocks).
+#[derive(Debug, Clone)]
+pub struct RedrawThrottle {
+    min_interval: Duration,
+    last_draw: Option<Instant>,
+}
+
+impl RedrawThrottle {
+    pub fn new(min_interval: Duration) -> Self {
+        Self {
+            min_interval,
+            last_draw: None,
+        }
+    }
+
+    /// Returns `true` and stamps `now` when a redraw is allowed. Passing `force = true` (when a
+    /// new step begins) always permits the draw and resets the throttle window.
+    pub fn should_draw(&mut self, now: Instant, force: bool) -> bool {
+        if force {
+            self.last_draw = Some(now);
+            return true;
+        }
+        match self.last_draw {
+            None => {
+                self.last_draw = Some(now);
+                true
+            }
+            Some(prev) if now.saturating_duration_since(prev) >= self.min_interval => {
+                self.last_draw = Some(now);
+                true
+            }
+            Some(_) => false,
+        }
+    }
+
+    pub fn reset(&mut self) {
+        self.last_draw = None;
+    }
+}
+
+/// Returns `(numerator, denominator, show_percent)` ONLY when an honest total is known.
+///
+/// - When `bytes_total > 0` and `bytes_done <= bytes_total`, progress is byte-exact and shows `%`.
+/// - Otherwise when `total > 1` and `done <= total`, progress reflects completed items without a
+///   fake byte percent.
+/// - Otherwise returns `None` so callers render an honest indeterminate line (no bar, no `%`).
+fn determinate_progress(detail: &ProgressDetail) -> Option<(u64, u64, bool)> {
+    if let (Some(b_done), Some(b_total)) = (detail.bytes_done, detail.bytes_total) {
+        if b_total > 0 && b_done <= b_total {
+            return Some((b_done, b_total, true));
+        }
+    }
+    if let (Some(done), Some(total)) = (detail.done, detail.total) {
+        if total > 1 && done <= total {
+            return Some((done, total, false));
+        }
+    }
+    None
+}
+
+fn bar_filled_count(num: u64, den: u64, width: usize) -> usize {
+    if den == 0 {
+        return 0;
+    }
+    let clamped = num.min(den);
+    ((clamped as u128 * width as u128) / den as u128) as usize
+}
+
+fn percent_of(num: u64, den: u64) -> u8 {
+    if den == 0 {
+        return 0;
+    }
+    let clamped = num.min(den);
+    ((clamped as u128 * 100u128) / den as u128).min(100) as u8
+}
+
+fn format_count_part(detail: &ProgressDetail) -> Option<String> {
+    match (detail.done, detail.total) {
+        (Some(done), Some(total)) if total > 0 => match detail.unit.as_deref() {
+            Some(u) => Some(format!("{done}/{total} {u}")),
+            None => Some(format!("{done}/{total}")),
+        },
+        (Some(done), None) => match detail.unit.as_deref() {
+            Some(u) => Some(format!("{done} {u}")),
+            None => Some(format!("{done}")),
+        },
+        _ => None,
+    }
+}
+
+fn format_bytes_part(detail: &ProgressDetail) -> Option<String> {
+    match (detail.bytes_done, detail.bytes_total) {
+        (Some(b_done), Some(b_total)) if b_total > 0 && b_done <= b_total => Some(format!(
+            "{} / {}",
+            human::format_size(b_done),
+            human::format_size(b_total)
+        )),
+        (Some(b_done), _) => Some(human::format_size(b_done)),
+        _ => None,
+    }
+}
 
 // ---------------------------------------------------------------------------
 // Pure rendering functions (tested over fake TermProfile)
@@ -49,6 +199,194 @@ pub fn render_live_step(
     let glyph = st.accent(spinner);
     let time_styled = st.dim(&time);
     format_step_columns("  ", &glyph, &label, Some((&time, &time_styled)), &st, false)
+}
+
+/// Renders one live animating step line with optional structured inner-step progress
+/// (counts, bytes, current item, and a compact bar ONLY when the total is honestly known),
+/// never wider than `profile.width`.
+pub fn render_live_progress(
+    message: &str,
+    detail: Option<&ProgressDetail>,
+    elapsed: Duration,
+    frame_idx: usize,
+    profile: TermProfile,
+) -> String {
+    let Some(detail) = detail else {
+        return render_live_step(message, elapsed, frame_idx, profile);
+    };
+
+    let st = Style::new(profile);
+    let width = st.width().max(1);
+    let max_cols = width.saturating_sub(1).max(1);
+    let spinner = st.glyphs.spinner[frame_idx % st.glyphs.spinner.len()];
+    let glyph = st.accent(spinner);
+    let time_plain = human::format_duration(elapsed);
+    let time_styled = st.dim(&time_plain);
+    let time_w = time_plain.chars().count();
+    let indent = "  ";
+    let prefix_w = indent.len() + visible_width(&glyph) + 1;
+    let min_gap = 2usize;
+
+    let action = detail
+        .label
+        .as_deref()
+        .filter(|s| !s.is_empty())
+        .unwrap_or(message);
+    let det = determinate_progress(detail);
+    let count_part = format_count_part(detail);
+    let bytes_part = format_bytes_part(detail);
+    let pct_part = det.and_then(|(num, den, show_pct)| show_pct.then(|| format!("{}%", percent_of(num, den))));
+    let item_raw = detail
+        .item
+        .as_deref()
+        .filter(|s| !s.is_empty())
+        .filter(|it| !action.contains(it));
+
+    // Extremely narrow terminal: fall back to truncating the plain summary safely.
+    if prefix_w + min_gap + time_w >= max_cols {
+        let plain = format!("{indent}{glyph} {message}  {time_styled}");
+        return st.truncate(&plain, max_cols);
+    }
+
+    let body_budget = max_cols - prefix_w - min_gap - time_w;
+
+    let bar_styled = det.map(|(num, den, _)| {
+        let filled_count = bar_filled_count(num, den, INLINE_BAR_WIDTH);
+        let empty_count = INLINE_BAR_WIDTH - filled_count;
+        let filled = st.glyphs.bar_filled.repeat(filled_count);
+        let empty = st.glyphs.bar_empty.repeat(empty_count);
+        if profile.color {
+            format!("{}{}", st.accent(&filled), st.dim(&empty))
+        } else {
+            format!("{filled}{empty}")
+        }
+    });
+
+    // Assemble numeric metrics (counts, bytes, percent).
+    let mut metric_parts: Vec<String> = Vec::new();
+    if let Some(c) = &count_part {
+        metric_parts.push(c.clone());
+    }
+    if let Some(b) = &bytes_part {
+        metric_parts.push(b.clone());
+    }
+    if let Some(p) = &pct_part {
+        metric_parts.push(p.clone());
+    }
+    let metrics_plain = metric_parts.join("  ");
+    let metrics_w = visible_width(&metrics_plain);
+
+    // Indeterminate suffix (" …" or " ...") when no bar is drawn.
+    let indet_suffix = if det.is_none() {
+        format!(" {}", st.glyphs.ellipsis)
+    } else {
+        String::new()
+    };
+    let indet_w = visible_width(&indet_suffix);
+
+    let action_w = visible_width(action);
+    let include_bar = bar_styled.is_some()
+        && action_w
+            + 2
+            + INLINE_BAR_WIDTH
+            + if metrics_w > 0 { 2 + metrics_w } else { 0 }
+            <= body_budget;
+
+    let mut body = String::new();
+    let mut used_body_w = 0usize;
+
+    // Fit action + optional bar + metrics + optional truncated item inside body_budget.
+    let core_w = action_w
+        + if include_bar { 2 + INLINE_BAR_WIDTH } else { 0 }
+        + if metrics_w > 0 { 2 + metrics_w } else { 0 };
+
+    if core_w + indet_w <= body_budget {
+        body.push_str(action);
+        used_body_w += action_w;
+        if include_bar {
+            if let Some(bar) = &bar_styled {
+                body.push_str("  ");
+                body.push_str(bar);
+                used_body_w += 2 + INLINE_BAR_WIDTH;
+            }
+        }
+        if metrics_w > 0 {
+            body.push_str("  ");
+            body.push_str(&metrics_plain);
+            used_body_w += 2 + metrics_w;
+        }
+        if let Some(item) = item_raw {
+            let remaining = body_budget.saturating_sub(used_body_w + indet_w);
+            if remaining >= 6 {
+                let item_budget = remaining - 2;
+                let trimmed_item = st.truncate(item, item_budget);
+                let item_w = visible_width(&trimmed_item);
+                body.push_str("  ");
+                body.push_str(&st.dim(&trimmed_item));
+                used_body_w += 2 + item_w;
+            }
+        }
+        if !indet_suffix.is_empty() {
+            body.push_str(&indet_suffix);
+            used_body_w += indet_w;
+        }
+    } else {
+        // Tight terminal: drop bar and item, truncate action + metrics cleanly.
+        let compact = if metrics_w > 0 {
+            format!("{action}  {metrics_plain}{indet_suffix}")
+        } else {
+            format!("{action}{indet_suffix}")
+        };
+        let trimmed = st.truncate(&compact, body_budget);
+        used_body_w = visible_width(&trimmed);
+        body.push_str(&trimmed);
+    }
+
+    let target_col = LIVE_DETAIL_TIME_COL.min(max_cols);
+    let total_used = prefix_w + used_body_w + time_w;
+    let gap = if total_used + min_gap <= target_col {
+        target_col - total_used
+    } else {
+        min_gap
+    };
+    format!("{indent}{glyph} {body}{}{time_styled}", " ".repeat(gap))
+}
+
+/// Renders one calm, spinner-free intermediate progress line for piped / non-TTY output.
+pub fn render_piped_progress(ev: &ProgressEvent, profile: TermProfile) -> String {
+    let prefix = if profile.utf8 { "  · " } else { "  - " };
+    let sep = if profile.utf8 { " · " } else { " - " };
+    let Some(detail) = ProgressDetail::from_event(ev) else {
+        return format!("{prefix}{}", ev.message);
+    };
+
+    let action = detail
+        .label
+        .as_deref()
+        .filter(|s| !s.is_empty())
+        .unwrap_or(&ev.message);
+    let mut line = format!("{prefix}{action}");
+    if let Some(c) = format_count_part(&detail) {
+        line.push(' ');
+        line.push_str(&c);
+    }
+    if let Some(b) = format_bytes_part(&detail) {
+        line.push_str(sep);
+        line.push_str(&b);
+        if let Some((num, den, true)) = determinate_progress(&detail) {
+            line.push_str(&format!(" ({}%)", percent_of(num, den)));
+        }
+    }
+    if let Some(item) = detail
+        .item
+        .as_deref()
+        .filter(|s| !s.is_empty())
+        .filter(|it| !action.contains(it))
+    {
+        line.push_str(sep);
+        line.push_str(item);
+    }
+    line
 }
 
 /// Renders one settled step line (`  ✓ Compiled 18 Kotlin files             0.9s`) as a pure
@@ -213,12 +551,14 @@ pub fn render_frame(
 
 struct LiveState {
     message: String,
+    detail: Option<ProgressDetail>,
     started: Instant,
     frame: usize,
     shown: bool,
     done: bool,
     color: bool,
     utf8: bool,
+    throttle: RedrawThrottle,
 }
 
 /// A live step spinner on stderr animated by a background ticker thread, hiding the cursor while
@@ -244,12 +584,14 @@ impl StepSpinner {
         let cursor = term::hide_cursor();
         let state = Arc::new(Mutex::new(LiveState {
             message: String::new(),
+            detail: None,
             started: Instant::now(),
             frame: 0,
             shown: false,
             done: false,
             color,
             utf8,
+            throttle: RedrawThrottle::new(LIVE_REDRAW_INTERVAL),
         }));
         let ticking = Arc::clone(&state);
         let ticker = thread::spawn(move || loop {
@@ -262,16 +604,19 @@ impl StepSpinner {
                 return;
             }
             if st.shown {
-                let frame_count = Style::new(TermProfile {
-                    width: 80,
-                    color: st.color,
-                    utf8: st.utf8,
-                })
-                .glyphs
-                .spinner
-                .len();
-                st.frame = (st.frame + 1) % frame_count;
-                draw_live(&st);
+                let now = Instant::now();
+                if st.throttle.should_draw(now, false) {
+                    let frame_count = Style::new(TermProfile {
+                        width: 80,
+                        color: st.color,
+                        utf8: st.utf8,
+                    })
+                    .glyphs
+                    .spinner
+                    .len();
+                    st.frame = (st.frame + 1) % frame_count;
+                    draw_live(&st);
+                }
             }
         });
         Self {
@@ -283,20 +628,41 @@ impl StepSpinner {
 
     /// Starts or updates the active animated step line immediately.
     pub fn set_step(&self, message: &str) {
+        self.set_step_with_detail(message, None);
+    }
+
+    /// Starts an active animated step line with optional structured progress detail.
+    pub fn set_step_with_detail(&self, message: &str, detail: Option<ProgressDetail>) {
         if let Ok(mut st) = self.state.lock() {
+            let now = Instant::now();
             st.message = message.to_string();
-            st.started = Instant::now();
+            st.detail = detail;
+            st.started = now;
             st.shown = true;
-            draw_live(&st);
+            if st.throttle.should_draw(now, true) {
+                draw_live(&st);
+            }
         }
     }
 
-    /// Updates the message without resetting the step's elapsed clock.
+    /// Updates the message without resetting the step's elapsed clock (throttled to
+    /// [`LIVE_REDRAW_INTERVAL`]).
     pub fn update_message(&self, message: &str) {
+        self.update_progress(message, None);
+    }
+
+    /// Updates the message and structured detail without resetting the step's elapsed clock.
+    /// Redraws are rate-limited by [`LIVE_REDRAW_INTERVAL`] so rapid progress bursts never slow
+    /// the build.
+    pub fn update_progress(&self, message: &str, detail: Option<ProgressDetail>) {
         if let Ok(mut st) = self.state.lock() {
+            let now = Instant::now();
             st.message = message.to_string();
+            st.detail = detail;
             st.shown = true;
-            draw_live(&st);
+            if st.throttle.should_draw(now, false) {
+                draw_live(&st);
+            }
         }
     }
 
@@ -311,6 +677,8 @@ impl StepSpinner {
             } else {
                 let _ = writeln!(err, "{rendered_line}");
             }
+            st.detail = None;
+            st.throttle.reset();
             let _ = err.flush();
         }
     }
@@ -322,6 +690,7 @@ impl StepSpinner {
                 erase_stderr();
                 st.shown = false;
             }
+            st.throttle.reset();
         }
     }
 
@@ -364,7 +733,13 @@ fn draw_live(st: &LiveState) {
         color: st.color,
         utf8: st.utf8,
     };
-    let line = render_live_step(&st.message, st.started.elapsed(), st.frame, profile);
+    let line = render_live_progress(
+        &st.message,
+        st.detail.as_ref(),
+        st.started.elapsed(),
+        st.frame,
+        profile,
+    );
     let mut err = io::stderr().lock();
     let _ = write!(err, "\r\x1b[2K{line}");
     let _ = err.flush();
@@ -373,8 +748,11 @@ fn draw_live(st: &LiveState) {
 struct ActiveStep {
     phase: String,
     message: String,
+    detail: Option<ProgressDetail>,
     started: Instant,
     sub_step: bool,
+    last_piped_emit: Option<Instant>,
+    last_piped_line: Option<String>,
 }
 
 /// Coordinates live step animation (on interactive TTYs) and settled step lines (on both TTYs and
@@ -401,26 +779,35 @@ impl<'a, W: Write> StepReporter<'a, W> {
 
     /// Handles a structured `build/progress` event from `crow-daemon`.
     pub fn on_progress(&mut self, ev: &ProgressEvent) {
+        self.on_progress_at(ev, Instant::now());
+    }
+
+    /// Handles a structured `build/progress` event at an explicit clock instant (used directly by
+    /// deterministic throttling tests).
+    pub fn on_progress_at(&mut self, ev: &ProgressEvent, now: Instant) {
         if self.caps.json || self.caps.quiet {
             return;
         }
         if ev.sub_step && !self.caps.verbose {
             return;
         }
+        let detail = ProgressDetail::from_event(ev);
         match ev.status {
             StepStatus::Running => {
                 if ev.sub_step {
                     if let Some(prev) = self.active_sub.take() {
                         if prev.phase == ev.phase {
-                            let started = prev.started;
                             self.active_sub = Some(ActiveStep {
                                 phase: ev.phase.clone(),
                                 message: ev.message.clone(),
-                                started,
+                                detail: detail.clone(),
+                                started: prev.started,
                                 sub_step: true,
+                                last_piped_emit: prev.last_piped_emit,
+                                last_piped_line: prev.last_piped_line,
                             });
                             if let Some(live) = &self.live {
-                                live.update_message(&ev.message);
+                                live.update_progress(&ev.message, detail);
                             }
                             return;
                         }
@@ -428,11 +815,14 @@ impl<'a, W: Write> StepReporter<'a, W> {
                     self.active_sub = Some(ActiveStep {
                         phase: ev.phase.clone(),
                         message: ev.message.clone(),
-                        started: Instant::now(),
+                        detail: detail.clone(),
+                        started: now,
                         sub_step: true,
+                        last_piped_emit: None,
+                        last_piped_line: None,
                     });
                     if let Some(live) = &self.live {
-                        live.set_step(&ev.message);
+                        live.set_step_with_detail(&ev.message, detail);
                     }
                     return;
                 }
@@ -440,7 +830,7 @@ impl<'a, W: Write> StepReporter<'a, W> {
                 // when a new top-level phase starts, settle the previous phase with our local elapsed time.
                 if let Some(prev) = self.active.take() {
                     if prev.phase != ev.phase && !prev.phase.is_empty() {
-                        let elapsed_ms = prev.started.elapsed().as_millis() as u64;
+                        let elapsed_ms = now.saturating_duration_since(prev.started).as_millis() as u64;
                         self.emit_settled_line(
                             StepStatus::Done,
                             &prev.message,
@@ -448,46 +838,62 @@ impl<'a, W: Write> StepReporter<'a, W> {
                             prev.sub_step,
                         );
                     } else if prev.phase == ev.phase {
-                        // Same phase updating its message (e.g. progress text update).
+                        // Same phase updating its inner progress (e.g. download bytes, D8 jar count).
                         let started = prev.started;
-                        let changed = prev.message != ev.message;
+                        let mut last_piped_emit = prev.last_piped_emit;
+                        let mut last_piped_line = prev.last_piped_line;
+                        if let Some(live) = &self.live {
+                            live.update_progress(&ev.message, detail.clone());
+                        } else {
+                            let due = match last_piped_emit {
+                                None => {
+                                    now.saturating_duration_since(started)
+                                        >= PIPED_PROGRESS_INITIAL_DELAY
+                                }
+                                Some(last) => {
+                                    now.saturating_duration_since(last) >= PIPED_PROGRESS_INTERVAL
+                                }
+                            };
+                            if due {
+                                let line = render_piped_progress(ev, self.caps.stderr_profile());
+                                if last_piped_line.as_deref() != Some(line.as_str()) {
+                                    let _ = writeln!(self.err, "{line}");
+                                    let _ = self.err.flush();
+                                    last_piped_emit = Some(now);
+                                    last_piped_line = Some(line);
+                                }
+                            }
+                        }
                         self.active = Some(ActiveStep {
                             phase: ev.phase.clone(),
                             message: ev.message.clone(),
+                            detail,
                             started,
                             sub_step: false,
+                            last_piped_emit,
+                            last_piped_line,
                         });
-                        if let Some(live) = &self.live {
-                            live.update_message(&ev.message);
-                        } else if changed {
-                            let line = render_settled_step(
-                                StepStatus::Running,
-                                &ev.message,
-                                None,
-                                false,
-                                self.caps.stderr_profile(),
-                            );
-                            let _ = writeln!(self.err, "{line}");
-                            let _ = self.err.flush();
-                        }
                         return;
                     }
                 }
                 self.active = Some(ActiveStep {
                     phase: ev.phase.clone(),
                     message: ev.message.clone(),
-                    started: Instant::now(),
+                    detail: detail.clone(),
+                    started: now,
                     sub_step: false,
+                    last_piped_emit: None,
+                    last_piped_line: None,
                 });
                 if let Some(live) = &self.live {
-                    live.set_step(&ev.message);
+                    live.set_step_with_detail(&ev.message, detail);
                 }
             }
             StepStatus::Done | StepStatus::Failed => {
                 let fallback_ms = if ev.sub_step {
                     match &self.active_sub {
                         Some(cur) if cur.phase == ev.phase || ev.phase.is_empty() => {
-                            let ms = cur.started.elapsed().as_millis() as u64;
+                            let ms = now.saturating_duration_since(cur.started).as_millis() as u64;
                             self.active_sub = None;
                             Some(ms)
                         }
@@ -497,7 +903,7 @@ impl<'a, W: Write> StepReporter<'a, W> {
                     self.active_sub = None;
                     match &self.active {
                         Some(cur) if cur.phase == ev.phase || ev.phase.is_empty() => {
-                            let ms = cur.started.elapsed().as_millis() as u64;
+                            let ms = now.saturating_duration_since(cur.started).as_millis() as u64;
                             self.active = None;
                             Some(ms)
                         }
@@ -508,7 +914,7 @@ impl<'a, W: Write> StepReporter<'a, W> {
                 self.emit_settled_line(ev.status, &ev.message, duration_ms, ev.sub_step);
                 // If a sub-step settled while a parent step is still running, resume the parent spinner.
                 if let (Some(live), Some(parent)) = (&self.live, &self.active) {
-                    live.update_message(&parent.message);
+                    live.update_progress(&parent.message, parent.detail.clone());
                 }
             }
         }
@@ -539,7 +945,7 @@ impl<'a, W: Write> StepReporter<'a, W> {
         let rendered = render_daemon_log(line, self.stderr_profile());
         self.emit_stderr_line(&rendered);
         if let (Some(live), Some(cur)) = (&self.live, &self.active) {
-            live.update_message(&cur.message);
+            live.update_progress(&cur.message, cur.detail.clone());
         }
     }
 

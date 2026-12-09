@@ -577,6 +577,13 @@ public class CrowDaemonServer(private val config: CrowDaemonConfig = CrowDaemonC
             if (ev.subStep) {
                 paramsMap["subStep"] = ConfigNode.BoolNode(true)
             }
+            ev.done?.let { paramsMap["done"] = ConfigNode.IntNode(it) }
+            ev.total?.let { paramsMap["total"] = ConfigNode.IntNode(it) }
+            ev.bytesDone?.let { paramsMap["bytesDone"] = ConfigNode.IntNode(it) }
+            ev.bytesTotal?.let { paramsMap["bytesTotal"] = ConfigNode.IntNode(it) }
+            ev.item?.let { paramsMap["item"] = ConfigNode.StringNode(it) }
+            ev.unit?.let { paramsMap["unit"] = ConfigNode.StringNode(it) }
+            ev.label?.let { paramsMap["label"] = ConfigNode.StringNode(it) }
             sendNotification(sendFrame, streamId, "build/progress", paramsMap)
         }
 
@@ -1271,6 +1278,14 @@ public class CrowDaemonServer(private val config: CrowDaemonConfig = CrowDaemonC
                                                         query = ResolutionQuery.AndroidRuntime,
                                                         extraDependencies =
                                                             mapOf(added to addedSpec),
+                                                        onResolveProgress = { prog ->
+                                                            emitProgress(
+                                                                prog.toBuildProgressEvent(
+                                                                    "resolve",
+                                                                    75,
+                                                                )
+                                                            )
+                                                        },
                                                     )
                                                 val n = alone.artifacts.size
                                                 emitProgress(

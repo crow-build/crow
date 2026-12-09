@@ -65,7 +65,9 @@ public class InProcessD8(
         outputDir: File,
         minSdk: Int = 26,
         release: Boolean = false,
-        onProgress: (String) -> Unit,
+        libraryLabels: Map<String, String> = emptyMap(),
+        onProgress: (String) -> Unit = {},
+        onProgressEvent: (BuildProgressEvent) -> Unit = {},
     ): D8Outcome {
         val startNs = System.nanoTime()
         if (outputDir.exists()) outputDir.deleteRecursively()
@@ -82,7 +84,13 @@ public class InProcessD8(
             "No .class or .jar inputs provided to InProcessD8"
         }
 
-        // 1. Pre-dex each library JAR once into the global SHA-256 DEX cache (intermediate mode).
+        fun emit(ev: BuildProgressEvent) {
+            onProgress(ev.message)
+            onProgressEvent(ev)
+        }
+
+        // 1. Pre-dex each uncached library JAR once into the global SHA-256 DEX cache
+        // (intermediate mode). Cached JARs emit zero progress events so cache hits never flash.
         val libCacheDir = libraryDexCacheDir(cacheDir, d8Jar, minSdk, release)
         val libWithCache =
             validLibs.map { lib ->
@@ -91,6 +99,7 @@ public class InProcessD8(
                 Triple(lib, sha, File(libCacheDir, "$sha.dex.zip"))
             }
         val toPreDexTotal = libWithCache.count { (_, _, zip) -> !zip.isFile || zip.length() <= 0L }
+        val unitLabel = if (toPreDexTotal == 1) "jar" else "jars"
         var cachedLibs = 0
         var freshLibs = 0
         val preDexedArchives = ArrayList<File>(validLibs.size)
@@ -101,10 +110,21 @@ public class InProcessD8(
                 cachedLibs++
                 preDexedArchives += cachedDexZip
             } else {
-                freshLibs++
-                if (toPreDexTotal > 1) {
-                    onProgress("Pre-dexing dependencies ($freshLibs/$toPreDexTotal: ${lib.name})")
-                }
+                val displayName = libraryLabels[lib.canonicalPath] ?: lib.name
+                val doneBefore = freshLibs
+                emit(
+                    BuildProgressEvent(
+                        phase = "dex",
+                        message = "Dexing $doneBefore/$toPreDexTotal $unitLabel: $displayName",
+                        percent = 84 + ((doneBefore * 5) / toPreDexTotal.coerceAtLeast(1)).coerceIn(0, 5),
+                        status = BuildProgressEvent.STATUS_RUNNING,
+                        done = doneBefore.toLong(),
+                        total = toPreDexTotal.toLong(),
+                        item = displayName,
+                        unit = unitLabel,
+                        label = "Dexing",
+                    )
+                )
                 val tmpZip =
                     File(
                         libCacheDir,
@@ -135,16 +155,41 @@ public class InProcessD8(
                 } finally {
                     if (tmpZip.exists()) runCatching { tmpZip.delete() }
                 }
+                freshLibs++
                 preDexedArchives += cachedDexZip
             }
         }
+        if (toPreDexTotal > 0) {
+            emit(
+                BuildProgressEvent(
+                    phase = "dex",
+                    message = "Dexing $freshLibs/$toPreDexTotal $unitLabel",
+                    percent = 89,
+                    status = BuildProgressEvent.STATUS_RUNNING,
+                    done = freshLibs.toLong(),
+                    total = toPreDexTotal.toLong(),
+                    unit = unitLabel,
+                    label = "Dexing",
+                )
+            )
+        }
 
         // 2. Dex app classes into an intermediate archive (so desugaring has full classpath), then
-        // merge.
+        // merge. Only report these sub-stages when cold pre-dexing ran so warm builds stay calm.
         val finalInputs = ArrayList<File>()
         val tmpAppDexDir = Files.createTempDirectory("crow-app-dex-").toFile()
         try {
             if (appInputs.isNotEmpty()) {
+                if (toPreDexTotal > 0) {
+                    emit(
+                        BuildProgressEvent(
+                            phase = "dex",
+                            message = "Dexing app classes",
+                            percent = 89,
+                            status = BuildProgressEvent.STATUS_RUNNING,
+                        )
+                    )
+                }
                 val appDexZip = File(tmpAppDexDir, "app.dex.zip")
                 val appArgs =
                     ArrayList<String>().apply {
@@ -173,6 +218,16 @@ public class InProcessD8(
 
             if (preDexedArchives.isNotEmpty()) {
                 finalInputs.addAll(preDexedArchives)
+                if (toPreDexTotal > 0) {
+                    emit(
+                        BuildProgressEvent(
+                            phase = "dex",
+                            message = "Merging ${finalInputs.size} dex archives",
+                            percent = 89,
+                            status = BuildProgressEvent.STATUS_RUNNING,
+                        )
+                    )
+                }
                 val mergeArgs =
                     ArrayList<String>().apply {
                         add(if (release) "--release" else "--debug")

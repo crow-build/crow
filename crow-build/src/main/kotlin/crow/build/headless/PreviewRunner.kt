@@ -252,15 +252,8 @@ public class PreviewRunner(private val k2Compiler: K2BuildCompiler = K2BuildComp
                                 extraDependencies = extraDeps,
                                 existingLock = existingLock,
                                 locked = options.locked,
-                                onProgress = { msg ->
-                                    onProgress(
-                                        BuildProgressEvent(
-                                            phase = "resolve",
-                                            message = msg,
-                                            percent = 22,
-                                            status = BuildProgressEvent.STATUS_RUNNING,
-                                        )
-                                    )
+                                onResolveProgress = { prog ->
+                                    onProgress(prog.toBuildProgressEvent("resolve", 22))
                                 },
                             )
                         graphCache.put(

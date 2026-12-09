@@ -1537,11 +1537,32 @@ where
         ));
     }
 
+    let mut ndjson_last_phase: Option<String> = None;
+    let mut ndjson_last_progress_at: Option<Instant> = None;
     let outcome = protocol::call_rpc_events(&mut stream, 1, 1, method, params, |ev| {
         if json_mode {
             if stream_ndjson {
                 let evt = match ev {
                     RpcEvent::Progress(p) => {
+                        if p.status == StepStatus::Running {
+                            let same_phase = ndjson_last_phase.as_deref() == Some(p.phase.as_str());
+                            let now = Instant::now();
+                            if same_phase {
+                                if let Some(prev) = ndjson_last_progress_at {
+                                    if now.saturating_duration_since(prev)
+                                        < progress::PIPED_PROGRESS_INTERVAL
+                                    {
+                                        return;
+                                    }
+                                }
+                            } else {
+                                ndjson_last_phase = Some(p.phase.clone());
+                            }
+                            ndjson_last_progress_at = Some(now);
+                        } else {
+                            ndjson_last_phase = None;
+                            ndjson_last_progress_at = None;
+                        }
                         let status_str = match p.status {
                             StepStatus::Running => "running",
                             StepStatus::Done => "done",
@@ -1561,6 +1582,27 @@ where
                         }
                         if p.sub_step {
                             b = b.bool_field("subStep", true);
+                        }
+                        if let Some(d) = p.done {
+                            b = b.int_field("done", d as i64);
+                        }
+                        if let Some(t) = p.total {
+                            b = b.int_field("total", t as i64);
+                        }
+                        if let Some(bd) = p.bytes_done {
+                            b = b.int_field("bytesDone", bd as i64);
+                        }
+                        if let Some(bt) = p.bytes_total {
+                            b = b.int_field("bytesTotal", bt as i64);
+                        }
+                        if let Some(item) = &p.item {
+                            b = b.str_field("item", item);
+                        }
+                        if let Some(unit) = &p.unit {
+                            b = b.str_field("unit", unit);
+                        }
+                        if let Some(label) = &p.label {
+                            b = b.str_field("label", label);
                         }
                         b.build()
                     }
