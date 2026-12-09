@@ -27,7 +27,7 @@ Crow supports two build paths from one [`crow.jsonc`](/docs/start/project-layout
     | Variable | Purpose | Default |
     |---|---|---|
     | `CROW_HOME` | Install directory | `$HOME/.crow` |
-    | `CROW_VERSION` | Pin a specific version (for example `0.1.2`) | Latest GitHub release |
+    | `CROW_VERSION` | Pin a specific version (for example `0.1.3`) | Latest GitHub release |
     | `CROW_RELEASE_BASE_URL` | Mirror or offline archive URL (requires `CROW_VERSION`) | GitHub releases |
     | `CROW_NO_MODIFY_PATH` | Set to `1` to skip editing your shell profile | `0` |
     | `CROW_CHANNEL` | `stable`, or `preview` for the newest release including release candidates | `stable` |
@@ -55,7 +55,7 @@ Crow supports two build paths from one [`crow.jsonc`](/docs/start/project-layout
     Example output:
 
     ```text
-    crow 0.1.2
+    crow 0.1.3
     Crow Doctor
     -----------
     [OK]   java         Java 21.0.2 (major=21) at /path/to/jdk
@@ -71,7 +71,7 @@ Crow supports two build paths from one [`crow.jsonc`](/docs/start/project-layout
   </Tab>
 
   <Tab value="Gradle">
-    Crow publishes all libraries and Gradle plugins to Crow's Maven repository (`https://maven.crow.build`, with milestone releases also mirrored to Maven Central) under group `build.crow`, version `0.1.2`. The Gradle plugin bundles Kotlin `2.5.0` (which matches `crow-compiler`) and targets Android Gradle Plugin `9.5.3`.
+    Crow publishes all libraries and Gradle plugins to Crow's Maven repository (`https://maven.crow.build`, with milestone releases also mirrored to Maven Central) under group `build.crow`, version `0.1.3`. The Gradle plugin bundles Kotlin `2.5.0` (which matches `crow-compiler`) and targets Android Gradle Plugin `9.5.3`.
 
     ### 1. Configure plugin repositories
 
@@ -111,7 +111,7 @@ Crow supports two build paths from one [`crow.jsonc`](/docs/start/project-layout
     ```kts title="build.gradle.kts"
     plugins {
         id("com.android.application") version "9.5.3" apply false
-        id("build.crow.app") version "0.1.2" apply false
+        id("build.crow.app") version "0.1.3" apply false
     }
     ```
 
@@ -127,19 +127,19 @@ Crow supports two build paths from one [`crow.jsonc`](/docs/start/project-layout
 
     - Applies `com.android.application` automatically.
     - Reads `applicationId`, `namespace`, SDK levels, version info, permissions, and ProGuard files from `crow.jsonc`.
-    - Resolves `"bom"` dependencies through `build.crow:crow-bom:0.1.2` and wires `build.crow:crow-compiler:0.1.2`.
+    - Resolves `"bom"` dependencies through `build.crow:crow-bom:0.1.3` and wires `build.crow:crow-compiler:0.1.3`.
     - Applies `build.crow.routes` if `routes.enabled` is `true` in `crow.jsonc`.
     - Enables `android.testOptions.unitTests.isIncludeAndroidResources = true` for Robolectric UI tests and R8 minification/resource shrinking on `release`.
     - Fails the build if a setting owned by `crow.jsonc` is also set in `build.gradle.kts`.
 
     #### Without `crow.jsonc` (pure Gradle)
 
-    If you prefer to manage all Android settings in Gradle, declare the Android settings yourself and add `build.crow:crow-bom:0.1.2` and your Crow modules. `build.crow.app` still wires Crow's compiler plugin (`build.crow:crow-compiler` at its own version) and enables Android resources for `crow-ui-test` unit tests:
+    If you prefer to manage all Android settings in Gradle, declare the Android settings yourself and add `build.crow:crow-bom:0.1.3` and your Crow modules. `build.crow.app` still wires Crow's compiler plugin (`build.crow:crow-compiler` at its own version) and enables Android resources for `crow-ui-test` unit tests:
 
     ```kts title="app/build.gradle.kts"
     plugins {
         id("com.android.application") version "9.5.3"
-        id("build.crow.app") version "0.1.2"
+        id("build.crow.app") version "0.1.3"
     }
 
     android {
@@ -161,7 +161,7 @@ Crow supports two build paths from one [`crow.jsonc`](/docs/start/project-layout
     }
 
     dependencies {
-        implementation(platform("build.crow:crow-bom:0.1.2"))
+        implementation(platform("build.crow:crow-bom:0.1.3"))
         implementation("build.crow:crow-ui")
         implementation("build.crow:crow-material3") // or build.crow:crow-lens
 
@@ -172,9 +172,9 @@ Crow supports two build paths from one [`crow.jsonc`](/docs/start/project-layout
   </Tab>
 </Tabs>
 
-## Available Maven coordinates (`0.1.2`)
+## Available Maven coordinates (`0.1.3`)
 
-All libraries share version `0.1.2` and are aligned by `build.crow:crow-bom:0.1.2`:
+All libraries share version `0.1.3` and are aligned by `build.crow:crow-bom:0.1.3`:
 
 | Coordinate | Role |
 |---|---|
