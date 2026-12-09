@@ -33,12 +33,22 @@ androidComponents {
 kotlin {
     explicitApi()
     jvmToolchain(17)
+    compilerOptions {
+        optIn.add("crow.signals.GeneratedCodeApi")
+    }
 }
 
 dependencies {
     api(project(":crow-ui"))
+    api(project(":crow-agent-bridge"))
 
     testImplementation("org.robolectric:robolectric:4.18.1")
     testImplementation("androidx.test:core:1.7.0")
     testImplementation(kotlin("test-junit"))
 }
+
+configurations
+    .matching { it.name.startsWith("kotlinCompilerPluginClasspath") }
+    .configureEach {
+        dependencies.add(project.dependencies.project(":crow-compiler"))
+    }

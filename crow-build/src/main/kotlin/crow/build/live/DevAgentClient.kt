@@ -18,6 +18,7 @@ import java.net.Socket
 internal object DevAgentClient {
     internal const val CONNECT_TIMEOUT_MS: Int = 3_000
     internal const val READ_TIMEOUT_MS: Int = 15_000
+    internal const val SEMANTIC_ACT_TIMEOUT_MS: Int = 5 * 60_000 + 10_000
     internal const val MAX_FRAME_BYTES: Int = 32 * 1024 * 1024
 
     fun inspectTree(host: String, port: Int, filter: String? = null): String =
@@ -71,9 +72,45 @@ internal object DevAgentClient {
             readExpectedBytes(inp, LiveProtocol.EVT_ACT_RESULT).decodeToString()
         }
 
+    fun semanticSnapshot(host: String, port: Int, argsJson: String = "{}"): String =
+        exchange(host, port) { out, inp ->
+            out.writeInt(LiveProtocol.CMD_SEMANTIC_SNAPSHOT)
+            val bytes = argsJson.encodeToByteArray()
+            out.writeInt(bytes.size)
+            out.write(bytes)
+            out.flush()
+            readExpectedBytes(inp, LiveProtocol.EVT_SEMANTIC_SNAPSHOT).decodeToString()
+        }
+
+    fun semanticQuery(host: String, port: Int, argsJson: String = "{}"): String =
+        exchange(host, port) { out, inp ->
+            out.writeInt(LiveProtocol.CMD_SEMANTIC_QUERY)
+            val bytes = argsJson.encodeToByteArray()
+            out.writeInt(bytes.size)
+            out.write(bytes)
+            out.flush()
+            readExpectedBytes(inp, LiveProtocol.EVT_SEMANTIC_QUERY).decodeToString()
+        }
+
+    fun semanticAct(
+        host: String,
+        port: Int,
+        argsJson: String,
+        readTimeoutMs: Int = SEMANTIC_ACT_TIMEOUT_MS,
+    ): String =
+        exchange(host, port, readTimeoutMs = readTimeoutMs) { out, inp ->
+            out.writeInt(LiveProtocol.CMD_SEMANTIC_ACT)
+            val bytes = argsJson.encodeToByteArray()
+            out.writeInt(bytes.size)
+            out.write(bytes)
+            out.flush()
+            readExpectedBytes(inp, LiveProtocol.EVT_SEMANTIC_ACT_RESULT).decodeToString()
+        }
+
     private fun <T> exchange(
         host: String,
         port: Int,
+        readTimeoutMs: Int = READ_TIMEOUT_MS,
         block: (DataOutputStream, DataInputStream) -> T,
     ): T {
         Socket().use { sock ->
@@ -83,7 +120,7 @@ internal object DevAgentClient {
                 throw ConnectException("Can't reach the app at $host:$port").apply { initCause(e) }
             }
             sock.tcpNoDelay = true
-            sock.soTimeout = READ_TIMEOUT_MS
+            sock.soTimeout = readTimeoutMs
             val out = DataOutputStream(BufferedOutputStream(sock.getOutputStream()))
             val inp = DataInputStream(BufferedInputStream(sock.getInputStream()))
             return try {

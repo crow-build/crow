@@ -28,6 +28,10 @@ class WarmK2CompilerAndProtocolTest {
                 LiveProtocol.CMD_HIT_TEST,
                 LiveProtocol.CMD_INSPECT_GRAPH,
                 LiveProtocol.CMD_TRACE_CAPTURE,
+                LiveProtocol.CMD_ACT,
+                LiveProtocol.CMD_SEMANTIC_SNAPSHOT,
+                LiveProtocol.CMD_SEMANTIC_QUERY,
+                LiveProtocol.CMD_SEMANTIC_ACT,
             )
         val events =
             listOf(
@@ -37,6 +41,10 @@ class WarmK2CompilerAndProtocolTest {
                 LiveProtocol.EVT_HIT_TEST,
                 LiveProtocol.EVT_INSPECT_GRAPH,
                 LiveProtocol.EVT_TRACE_DATA,
+                LiveProtocol.EVT_ACT_RESULT,
+                LiveProtocol.EVT_SEMANTIC_SNAPSHOT,
+                LiveProtocol.EVT_SEMANTIC_QUERY,
+                LiveProtocol.EVT_SEMANTIC_ACT_RESULT,
             )
         assertEquals(commands.size, commands.toSet().size)
         assertEquals(events.size, events.toSet().size)

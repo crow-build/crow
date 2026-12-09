@@ -6,6 +6,12 @@ import android.net.LocalSocketAddress
 import android.os.Handler
 import android.os.Looper
 import android.os.Process
+import android.system.ErrnoException
+import android.system.OsConstants
+import crow.agent.bridge.AgentBridge
+import crow.agent.bridge.AgentTool
+import crow.agent.bridge.agentBridge
+import crow.agent.bridge.createPrivateAgentBridge
 import crow.runtime.HotBody
 import crow.runtime.HotComponent
 import crow.runtime.HotRegistry
@@ -14,19 +20,25 @@ import crow.runtime.ProcessHost
 import crow.runtime.ProcessKey
 import crow.runtime.UiScope
 import crow.signals.flush
+import crow.ui.CrowSemanticsSpi
+import crow.ui.SemanticWindow
 import crow.ui.node.CrowView
 import crow.ui.node.LNode
+import crow.ui.semanticWindowOf
 import dalvik.system.InMemoryDexClassLoader
 import java.io.BufferedInputStream
 import java.io.BufferedOutputStream
 import java.io.DataInputStream
 import java.io.DataOutputStream
+import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
+import java.lang.ref.WeakReference
 import java.lang.reflect.InvocationTargetException
 import java.lang.reflect.Modifier
 import java.net.InetAddress
 import java.net.ServerSocket
+import java.net.SocketTimeoutException
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.util.concurrent.ConcurrentHashMap
@@ -35,6 +47,16 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
+import kotlin.coroutines.CoroutineContext
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.Runnable
+import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 
 /**
  * [ProcessKey] under which [CrowDevAgent] attaches to a debug [ProcessHost] (`TOOLING.md §3.2`).
@@ -58,6 +80,9 @@ public object DevAgentProtocol {
     public const val CMD_INSPECT_GRAPH: Int = 12
     public const val CMD_TRACE_CAPTURE: Int = 13
     public const val CMD_ACT: Int = 14
+    public const val CMD_SEMANTIC_SNAPSHOT: Int = 15
+    public const val CMD_SEMANTIC_QUERY: Int = 16
+    public const val CMD_SEMANTIC_ACT: Int = 17
 
     public const val EVT_TREE_DUMP: Int = 103
     public const val EVT_SNAPSHOT_OK: Int = 104
@@ -66,6 +91,9 @@ public object DevAgentProtocol {
     public const val EVT_INSPECT_GRAPH: Int = 107
     public const val EVT_TRACE_DATA: Int = 108
     public const val EVT_ACT_RESULT: Int = 109
+    public const val EVT_SEMANTIC_SNAPSHOT: Int = 110
+    public const val EVT_SEMANTIC_QUERY: Int = 111
+    public const val EVT_SEMANTIC_ACT_RESULT: Int = 112
 }
 
 /** Where a [CrowDevAgent] listens. */
@@ -107,8 +135,11 @@ internal fun isTrustedDevAgentPeer(peerUid: Int, ownUid: Int): Boolean =
 private class AgentConnection(
     val input: InputStream,
     val output: OutputStream,
+    private val setSoTimeoutFn: (Int) -> Unit,
     private val closeable: AutoCloseable,
 ) : AutoCloseable {
+    fun setSoTimeout(timeoutMs: Int) = setSoTimeoutFn(timeoutMs)
+
     override fun close() = closeable.close()
 }
 
@@ -133,7 +164,12 @@ private class LocalAgentListener(private val name: String) : AgentListener {
                 s.close() // another app on the device: refuse before reading a byte
                 continue
             }
-            return AgentConnection(s.inputStream, s.outputStream, s)
+            return AgentConnection(
+                input = s.inputStream,
+                output = s.outputStream,
+                setSoTimeoutFn = { ms -> s.soTimeout = ms },
+                closeable = s,
+            )
         }
     }
 
@@ -154,7 +190,12 @@ private class TcpAgentListener(port: Int) : AgentListener {
     override fun accept(): AgentConnection {
         val s = server.accept()
         s.tcpNoDelay = true
-        return AgentConnection(s.getInputStream(), s.getOutputStream(), s)
+        return AgentConnection(
+            input = s.getInputStream(),
+            output = s.getOutputStream(),
+            setSoTimeoutFn = { ms -> s.soTimeout = ms },
+            closeable = s,
+        )
     }
 
     override fun close() = server.close()
@@ -202,6 +243,15 @@ public class CrowDevAgent(
     private val applyLock = Any()
     private var listener: AgentListener? = null
     private var acceptThread: Thread? = null
+    private var privateBridgeWindow: WeakReference<SemanticWindow>? = null
+    private var privateBridge: AgentBridge? = null
+
+    private val mainCoroutineDispatcher: CoroutineDispatcher =
+        object : CoroutineDispatcher() {
+            override fun dispatch(context: CoroutineContext, block: Runnable) {
+                mainThreadRunner { block.run() }
+            }
+        }
 
     /** The bound loopback TCP port of a test agent ([DevAgentEndpoint.LoopbackTcp]), else -1. */
     @Volatile
@@ -266,7 +316,8 @@ public class CrowDevAgent(
     private fun handleClient(connection: AgentConnection) {
         try {
             connection.use { conn ->
-                val input = DataInputStream(BufferedInputStream(conn.input))
+                val bufferedIn = BufferedInputStream(conn.input)
+                val input = DataInputStream(bufferedIn)
                 val output = DataOutputStream(BufferedOutputStream(conn.output))
 
                 while (running.get()) {
@@ -278,7 +329,7 @@ public class CrowDevAgent(
                         }
 
                     if (word in 1..99) {
-                        handleInspectionLoop(word, input, output)
+                        handleInspectionLoop(word, conn, bufferedIn, input, output)
                         return
                     } else if (word in MIN_DEX_BYTES..MAX_DEX_BYTES) {
                         val dexBytes = ByteArray(word)
@@ -306,6 +357,8 @@ public class CrowDevAgent(
 
     private fun handleInspectionLoop(
         firstCmd: Int,
+        conn: AgentConnection,
+        bufferedIn: BufferedInputStream,
         input: DataInputStream,
         output: DataOutputStream,
     ) {
@@ -367,6 +420,36 @@ public class CrowDevAgent(
                         res
                     }
                     writeFrame(output, DevAgentProtocol.EVT_ACT_RESULT, json.encodeToByteArray())
+                }
+                DevAgentProtocol.CMD_SEMANTIC_SNAPSHOT -> {
+                    val reqBytes = readLengthPrefixedBytes(input, MAX_CMD_BYTES)
+                    val reqJson = if (reqBytes.isNotEmpty()) reqBytes.decodeToString() else "{}"
+                    val json = runOnMainSync { runSemanticRead(AgentTool.SNAPSHOT, reqJson) }
+                    writeFrame(
+                        output,
+                        DevAgentProtocol.EVT_SEMANTIC_SNAPSHOT,
+                        json.encodeToByteArray(),
+                    )
+                }
+                DevAgentProtocol.CMD_SEMANTIC_QUERY -> {
+                    val reqBytes = readLengthPrefixedBytes(input, MAX_CMD_BYTES)
+                    val reqJson = if (reqBytes.isNotEmpty()) reqBytes.decodeToString() else "{}"
+                    val json = runOnMainSync { runSemanticRead(AgentTool.QUERY, reqJson) }
+                    writeFrame(
+                        output,
+                        DevAgentProtocol.EVT_SEMANTIC_QUERY,
+                        json.encodeToByteArray(),
+                    )
+                }
+                DevAgentProtocol.CMD_SEMANTIC_ACT -> {
+                    val reqBytes = readLengthPrefixedBytes(input, MAX_CMD_BYTES)
+                    val reqJson = if (reqBytes.isNotEmpty()) reqBytes.decodeToString() else "{}"
+                    val json = runSemanticActOffMain(reqJson, conn, bufferedIn) ?: return
+                    writeFrame(
+                        output,
+                        DevAgentProtocol.EVT_SEMANTIC_ACT_RESULT,
+                        json.encodeToByteArray(),
+                    )
                 }
                 DevAgentProtocol.CMD_QUIT -> return
                 else -> return
@@ -436,6 +519,124 @@ public class CrowDevAgent(
                 """{"ok":false,"reloadedKeys":[],"remountedSlots":0,"preservedStates":0,"retainedInstances":0,"rolledBackKeys":[],"elapsedMs":$elapsedMs,"error":${quoteJson(msg)},"needsRestart":$restart}"""
             }
         }
+
+    @OptIn(CrowSemanticsSpi::class)
+    private fun resolveSemanticBridgeOnMain(): AgentBridge? {
+        val host = hostProvider() ?: return null
+        val window = semanticWindowOf(host)
+        window.agentBridge?.let { return it }
+        val existing = privateBridge
+        if (existing != null && privateBridgeWindow?.get() === window) {
+            return existing
+        }
+        val created = createPrivateAgentBridge(window)
+        privateBridgeWindow = WeakReference(window)
+        privateBridge = created
+        return created
+    }
+
+    private fun runSemanticRead(tool: String, argsJson: String): String {
+        val bridge =
+            resolveSemanticBridgeOnMain()
+                ?: return """{"ok":false,"error":{"message":"No active CrowView window attached"}}"""
+        return runBlocking { bridge.call(tool, argsJson) }
+    }
+
+    /**
+     * Runs `agent_act` from the socket thread by launching a main-thread coroutine (never inside
+     * [runOnMainSync]), keeping the main looper free to draw frames and serve approval sheets
+     * (AGENT-BRIDGE.md §10). Waits up to the bridge's configured timeout and cancels the coroutine
+     * promptly if the client closes the socket. Returns `null` when cancelled by client disconnect.
+     */
+    private fun runSemanticActOffMain(
+        argsJson: String,
+        conn: AgentConnection,
+        bufferedIn: BufferedInputStream,
+    ): String? {
+        val bridge =
+            runOnMainSync { resolveSemanticBridgeOnMain() }
+                ?: return """{"ok":false,"error":{"message":"No active CrowView window attached"}}"""
+        val timeoutMs = bridge.timeoutMillis.coerceAtLeast(1_000L)
+        val job = Job()
+        val resultRef = AtomicReference<String?>(null)
+        val errorRef = AtomicReference<Throwable?>(null)
+        val doneLatch = CountDownLatch(1)
+
+        CoroutineScope(job + mainCoroutineDispatcher).launch {
+            try {
+                val reply = withTimeout(timeoutMs) { bridge.call(AgentTool.ACT, argsJson) }
+                resultRef.set(reply)
+            } catch (ce: CancellationException) {
+                errorRef.set(ce)
+            } catch (t: Throwable) {
+                errorRef.set(t)
+            } finally {
+                doneLatch.countDown()
+            }
+        }
+
+        val deadlineNanos = System.nanoTime() + (timeoutMs + 1_000L) * 1_000_000L
+        while (doneLatch.count > 0L) {
+            if (!running.get()) {
+                job.cancel()
+                doneLatch.await(2_000L, TimeUnit.MILLISECONDS)
+                return null
+            }
+            val remainingMs = (deadlineNanos - System.nanoTime()) / 1_000_000L
+            if (remainingMs <= 0L) {
+                job.cancel()
+                doneLatch.await(2_000L, TimeUnit.MILLISECONDS)
+                return """{"ok":false,"error":{"message":"Timed out after ${timeoutMs}ms waiting for semantic act"}}"""
+            }
+            if (doneLatch.await(minOf(100L, remainingMs), TimeUnit.MILLISECONDS)) {
+                break
+            }
+            if (isClientDisconnected(conn, bufferedIn)) {
+                job.cancel()
+                doneLatch.await(2_000L, TimeUnit.MILLISECONDS)
+                return null
+            }
+        }
+
+        val err = errorRef.get()
+        if (err is TimeoutCancellationException) {
+            return """{"ok":false,"error":{"message":"Timed out after ${timeoutMs}ms waiting for semantic act"}}"""
+        }
+        if (err is CancellationException) {
+            return """{"ok":false,"error":{"message":"Semantic act was cancelled"}}"""
+        }
+        if (err != null) {
+            val msg = "${err::class.simpleName}: ${err.message ?: "semantic act failed"}"
+            return """{"ok":false,"error":{"message":${quoteJson(msg)}}}"""
+        }
+        return resultRef.get()
+            ?: """{"ok":false,"error":{"message":"Semantic act returned no result"}}"""
+    }
+
+    private fun isClientDisconnected(conn: AgentConnection, input: BufferedInputStream): Boolean {
+        return try {
+            conn.setSoTimeout(50)
+            input.mark(1)
+            val b = input.read()
+            if (b == -1) {
+                true
+            } else {
+                input.reset()
+                false
+            }
+        } catch (_: SocketTimeoutException) {
+            false
+        } catch (e: IOException) {
+            // Android LocalSocket surfaces SO_RCVTIMEO expiry as IOException("Try again") / EAGAIN.
+            val cause = e.cause
+            val isTimeout =
+                (cause is ErrnoException && cause.errno == OsConstants.EAGAIN) ||
+                    e.message?.contains("Try again", ignoreCase = true) == true
+            !isTimeout
+        } finally {
+            runCatching { conn.setSoTimeout(0) }
+        }
+    }
 
     private fun <T> runOnMainSync(block: () -> T): T {
         val resultRef = AtomicReference<T>()

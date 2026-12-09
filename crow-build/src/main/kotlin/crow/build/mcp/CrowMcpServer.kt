@@ -365,57 +365,95 @@ public class CrowMcpServer(
                 toolDef(
                     name = "crow_snapshot",
                     description =
-                        "Capture the live Crow UI LNode tree from a running Android app via CrowDevAgent.",
+                        "Capture the live semantic AgentBridge snapshot/query (mode='semantic', default) or raw LNode layout tree (mode='raw') from a running Android app via CrowDevAgent.",
                     properties =
                         linkedMapOf(
-                            "host" to prop("string", LOOPBACK_HOST_DESCRIPTION),
-                            "port" to prop("integer", "CrowDevAgent TCP port (default: 19876)."),
+                            "mode" to
+                                prop(
+                                    "string",
+                                    "Snapshot mode: 'semantic' (default, redacted AgentBridge snapshot/query) or 'raw' (low-level LNode layout tree).",
+                                ),
+                            "text" to
+                                prop(
+                                    "string",
+                                    "Optional text query in semantic mode (switches snapshot to semantic query).",
+                                ),
+                            "within" to
+                                prop(
+                                    "string",
+                                    "Optional enclosing container ref, kind, section heading, or row in semantic mode.",
+                                ),
+                            "kind" to
+                                prop(
+                                    "string",
+                                    "Optional AgentKind filter in semantic mode (e.g. 'button', 'slider', 'textField').",
+                                ),
+                            "from" to
+                                prop(
+                                    "integer",
+                                    "Optional zero-based pagination offset in semantic mode (default: 0).",
+                                ),
                             "filter" to
                                 prop(
                                     "string",
-                                    "Optional case-insensitive node kind/text/description filter.",
+                                    "Optional case-insensitive node kind/text/description filter when mode is 'raw'.",
                                 ),
+                            "host" to prop("string", LOOPBACK_HOST_DESCRIPTION),
+                            "port" to prop("integer", "CrowDevAgent TCP port (default: 19876)."),
                         ),
                 ),
                 toolDef(
                     name = "crow_act",
                     description =
-                        "Drive a running Android Crow app by tapping (nodeId, text, or x/y), typing into a TextField, scrolling, or pressing back.",
+                        "Drive a running Android Crow app semantically via AgentBridge steps (mode='semantic', default) or low-level pointer actions ('tap', 'type', 'scroll', 'back' with mode='pointer').",
                     properties =
                         linkedMapOf(
+                            "mode" to
+                                prop(
+                                    "string",
+                                    "Execution mode: 'semantic' (default, AgentBridge steps) or 'pointer' (raw pointer/nodeId layout debugging).",
+                                ),
+                            "steps" to
+                                obj(
+                                    "description" to
+                                        ConfigNode.StringNode(
+                                            "Ordered list of semantic AgentBridge steps ({action, target, ...}) when mode is 'semantic'."
+                                        ),
+                                    "items" to obj("type" to ConfigNode.StringNode("object")),
+                                    "type" to ConfigNode.StringNode("array"),
+                                ),
                             "action" to
                                 prop(
                                     "string",
-                                    "Action to perform: 'tap', 'type', 'scroll', or 'back'.",
+                                    "Pointer-mode action: 'tap', 'type', 'scroll', or 'back' (when mode is 'pointer').",
                                 ),
                             "nodeId" to
                                 prop(
                                     "string",
-                                    "Optional nodeId path from crow_snapshot (e.g. '0/1/2').",
+                                    "Optional nodeId path from raw crow_snapshot (e.g. '0/1/2') for pointer mode.",
                                 ),
                             "text" to
                                 prop(
                                     "string",
-                                    "Optional case-insensitive text/contentDescription query to locate target node.",
+                                    "Optional case-insensitive text/contentDescription query for pointer mode.",
                                 ),
-                            "value" to prop("string", "Text value to type when action is 'type'."),
+                            "value" to prop("string", "Text value to type when pointer action is 'type'."),
                             "append" to
                                 prop(
                                     "boolean",
-                                    "Append instead of replacing text when action is 'type'.",
+                                    "Append instead of replacing text when pointer action is 'type'.",
                                 ),
-                            "x" to prop("number", "Explicit X coordinate in px for 'tap'."),
-                            "y" to prop("number", "Explicit Y coordinate in px for 'tap'."),
-                            "dx" to prop("number", "Horizontal drag delta in px for 'scroll'."),
+                            "x" to prop("number", "Explicit X coordinate in px for pointer 'tap'."),
+                            "y" to prop("number", "Explicit Y coordinate in px for pointer 'tap'."),
+                            "dx" to prop("number", "Horizontal drag delta in px for pointer 'scroll'."),
                             "dy" to
                                 prop(
                                     "number",
-                                    "Vertical drag delta in px for 'scroll' (negative scrolls down).",
+                                    "Vertical drag delta in px for pointer 'scroll' (negative scrolls down).",
                                 ),
                             "host" to prop("string", LOOPBACK_HOST_DESCRIPTION),
                             "port" to prop("integer", "CrowDevAgent TCP port (default: 19876)."),
                         ),
-                    required = listOf("action"),
                 ),
                 toolDef(
                     name = "crow_inspect_signals",
@@ -688,34 +726,90 @@ public class CrowMcpServer(
                 toolResultText(payload.toCanonicalJson(), isError = !res.ok)
             }
             "crow_snapshot" -> {
+                val mode = (str(args, "mode")?.trim()?.takeIf { it.isNotEmpty() }) ?: "semantic"
+                if (mode != "semantic" && mode != "raw") {
+                    throw InvalidParamsException(
+                        "Invalid 'mode' argument for crow_snapshot (expected 'semantic' or 'raw')"
+                    )
+                }
                 val host = requireLoopbackHost(args, defaultHost)
-                runDevAgentTool(host, port) {
+                if (mode == "raw") {
                     val filter = str(args, "filter")
-                    val json = DevAgentClient.inspectTree(host, port, filter)
-                    toolResultText(json, isError = !parseTopLevelOkOrDefault(json, default = true))
+                    runDevAgentTool(host, port) {
+                        val json = DevAgentClient.inspectTree(host, port, filter)
+                        toolResultText(json, isError = !parseTopLevelOkOrDefault(json, default = true))
+                    }
+                } else {
+                    val text = str(args, "text")
+                    val within = str(args, "within")
+                    val kind = str(args, "kind")
+                    val from = int(args, "from")
+                    if (from != null && from < 0) {
+                        throw InvalidParamsException("Invalid 'from' argument (must be >= 0)")
+                    }
+                    val payloadEntries = linkedMapOf<String, ConfigNode>()
+                    if (text != null) payloadEntries["text"] = ConfigNode.StringNode(text)
+                    if (within != null) payloadEntries["within"] = ConfigNode.StringNode(within)
+                    if (kind != null) payloadEntries["kind"] = ConfigNode.StringNode(kind)
+                    if (from != null) payloadEntries["from"] = ConfigNode.IntNode(from.toLong())
+                    val payloadJson = ConfigNode.ObjectNode(payloadEntries).toCanonicalJson()
+                    val isQuery = text != null || within != null || kind != null
+                    runDevAgentTool(host, port) {
+                        val json =
+                            if (isQuery) DevAgentClient.semanticQuery(host, port, payloadJson)
+                            else DevAgentClient.semanticSnapshot(host, port, payloadJson)
+                        toolResultText(json, isError = !parseTopLevelOkOrDefault(json, default = true))
+                    }
                 }
             }
             "crow_act" -> {
-                val action = str(args, "action")?.trim()
-                if (action.isNullOrEmpty()) {
-                    throw InvalidParamsException("Missing required 'action' argument for crow_act")
+                val modeArg = str(args, "mode")?.trim()?.takeIf { it.isNotEmpty() }
+                if (modeArg != null && modeArg != "semantic" && modeArg != "pointer") {
+                    throw InvalidParamsException(
+                        "Invalid 'mode' argument for crow_act (expected 'semantic' or 'pointer')"
+                    )
                 }
-                // The app reads these leniently (a wrong type falls back to a default), so a
-                // mistyped argument is caught here rather than acted on.
-                for (key in listOf("nodeId", "text", "value")) str(args, key)
-                bool(args, "append")
-                for (key in listOf("x", "y", "dx", "dy")) number(args, key)
-                val host = requireLoopbackHost(args, defaultHost)
-                runDevAgentTool(host, port) {
-                    // Strip transport routing keys before sending action payload to CrowDevAgent.
-                    val filteredEntries =
-                        args.entries.filterKeys {
-                            it != "host" && it != "port" && it != "projectDir"
-                        }
-                    val actionJson = ConfigNode.ObjectNode(filteredEntries).toCanonicalJson()
-                    val json = DevAgentClient.act(host, port, actionJson)
-                    val ok = parseTopLevelOkOrDefault(json, default = false)
-                    toolResultText(json, isError = !ok)
+                val usePointer =
+                    modeArg == "pointer" ||
+                        (modeArg == null && "action" in args.entries && "steps" !in args.entries)
+                if (usePointer) {
+                    val action = str(args, "action")?.trim()
+                    if (action.isNullOrEmpty()) {
+                        throw InvalidParamsException(
+                            "Missing required 'action' argument for crow_act in pointer mode"
+                        )
+                    }
+                    // The app reads these leniently (a wrong type falls back to a default), so a
+                    // mistyped argument is caught here rather than acted on.
+                    for (key in listOf("nodeId", "text", "value")) str(args, key)
+                    bool(args, "append")
+                    for (key in listOf("x", "y", "dx", "dy")) number(args, key)
+                    val host = requireLoopbackHost(args, defaultHost)
+                    runDevAgentTool(host, port) {
+                        // Strip transport routing keys before sending action payload to CrowDevAgent.
+                        val filteredEntries =
+                            args.entries.filterKeys {
+                                it != "host" && it != "port" && it != "projectDir" && it != "mode"
+                            }
+                        val actionJson = ConfigNode.ObjectNode(filteredEntries).toCanonicalJson()
+                        val json = DevAgentClient.act(host, port, actionJson)
+                        val ok = parseTopLevelOkOrDefault(json, default = false)
+                        toolResultText(json, isError = !ok)
+                    }
+                } else {
+                    val stepsNode =
+                        typed<ConfigNode.ArrayNode>(args, "steps", "an array of step objects")
+                            ?: throw InvalidParamsException(
+                                "Missing required 'steps' argument for crow_act (pass 'steps' array, or set mode='pointer' with 'action')"
+                            )
+                    val host = requireLoopbackHost(args, defaultHost)
+                    val payloadJson =
+                        ConfigNode.ObjectNode(linkedMapOf("steps" to stepsNode)).toCanonicalJson()
+                    runDevAgentTool(host, port) {
+                        val json = DevAgentClient.semanticAct(host, port, payloadJson)
+                        val ok = parseTopLevelOkOrDefault(json, default = false)
+                        toolResultText(json, isError = !ok)
+                    }
                 }
             }
             "crow_inspect_signals" -> {
