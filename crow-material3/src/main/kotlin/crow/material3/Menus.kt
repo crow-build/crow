@@ -3,7 +3,9 @@ package crow.material3
 import crow.color.withAlpha
 import crow.runtime.Once
 import crow.runtime.Ui
+import crow.signals.Context
 import crow.signals.Read
+import crow.signals.contextOf
 import crow.signals.derived
 import crow.signals.getValue
 import crow.signals.renderEffect
@@ -30,7 +32,10 @@ import crow.ui.PopupAlignment
 import crow.ui.PopupBase
 import crow.ui.PopupSide
 import crow.ui.Row
+import crow.ui.RovingFocusState
+import crow.ui.RovingOrientation
 import crow.ui.Shape
+import crow.ui.TypeaheadState
 import crow.ui.Unspecified
 import crow.ui.clickable
 import crow.ui.defaultMinSize
@@ -42,6 +47,8 @@ import crow.ui.indication
 import crow.ui.interaction
 import crow.ui.onSizeChanged
 import crow.ui.padding
+import crow.ui.rovingFocus
+import crow.ui.rovingItem
 import crow.ui.semantics
 import crow.ui.weight
 import crow.ui.width
@@ -166,6 +173,8 @@ public object MenuDefaults {
         )
 }
 
+private val LocalDropdownMenuRoving: Context<RovingFocusState<Any>?> = contextOf(null)
+
 /**
  * A Material 3 dropdown menu built on core's [PopupBase] (rendered in the host view's overlay
  * layer), anchored beside [anchor].
@@ -252,6 +261,19 @@ public fun DropdownMenu(
         val overlay = LocalOverlay.current
         var menuWidth by signal(0)
         var menuHeight by signal(0)
+        val roving =
+            RovingFocusState<Any>(
+                orientation = RovingOrientation.Vertical,
+                loop = true,
+                remember = false,
+                selectionFollowsFocus = false,
+                typeahead = TypeaheadState(),
+            )
+        if (overlay != null) {
+            renderEffect({ overlay.openedFromKeyboard.value }) { fromKb, _ ->
+                if (fromKb) roving.focusFirst(fromKeyboard = true)
+            }
+        }
 
         Surface(
             modifier =
@@ -281,12 +303,15 @@ public fun DropdownMenu(
             tonalElevation = tonalElevation,
             shadowElevation = shadowElevation,
         ) {
-            Column(
-                Modifier.widthIn(min = MenuDefaults.MinWidth, max = MenuDefaults.MaxWidth)
-                    .width(IntrinsicSize.Max)
-                    .padding(vertical = MenuDefaults.VerticalPadding)
-            ) {
-                content()
+            LocalDropdownMenuRoving(roving) {
+                Column(
+                    Modifier.widthIn(min = MenuDefaults.MinWidth, max = MenuDefaults.MaxWidth)
+                        .width(IntrinsicSize.Max)
+                        .rovingFocus(roving)
+                        .padding(vertical = MenuDefaults.VerticalPadding)
+                ) {
+                    content()
+                }
             }
         }
     }
@@ -368,6 +393,7 @@ public fun DropdownMenuItem(
         }
     }
 
+    val menuRoving = LocalDropdownMenuRoving.current
     // Provide the resolved text color around the clickable Row so LocalIndication (Material ripple)
     // tints its press, hover, and focus state layers with the item's live foreground color.
     LocalContentColor(resolvedTextColor) {
@@ -375,6 +401,10 @@ public fun DropdownMenuItem(
             modifier =
                 modifier
                     .fillMaxWidth()
+                    .let {
+                        if (menuRoving != null) it.rovingItem(state = menuRoving, key = Any())
+                        else it
+                    }
                     .semantics(mergeDescendants = true) {}
                     .interaction(interaction)
                     .clickable { if (!interaction.has(Interaction.DISABLED)) onClick() }

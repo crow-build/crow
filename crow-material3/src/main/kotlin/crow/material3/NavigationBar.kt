@@ -3,6 +3,9 @@ package crow.material3
 import crow.color.withAlpha
 import crow.runtime.Once
 import crow.runtime.Ui
+import crow.signals.Context
+import crow.signals.contextOf
+import crow.signals.untrack
 import crow.style.Interaction
 import crow.style.Style
 import crow.style.contentColor
@@ -19,8 +22,11 @@ import crow.ui.Modifier
 import crow.ui.RectangleShape
 import crow.ui.RoundedCornerShape
 import crow.ui.Row
+import crow.ui.RovingFocusState
+import crow.ui.RovingOrientation
 import crow.ui.ScrollBehavior
 import crow.ui.ToggleBase
+import crow.ui.TypeaheadState
 import crow.ui.clip
 import crow.ui.collapsible
 import crow.ui.dp
@@ -29,6 +35,8 @@ import crow.ui.height
 import crow.ui.navigationBarsPadding
 import crow.ui.node.LNode
 import crow.ui.padding
+import crow.ui.rovingFocus
+import crow.ui.rovingItem
 import crow.ui.size
 import crow.ui.weight
 
@@ -97,6 +105,8 @@ public object NavigationBarDefaults {
     }
 }
 
+private val LocalNavigationBarRoving: Context<RovingFocusState<Any>?> = contextOf(null)
+
 /**
  * A Material 3 bottom navigation bar (Compose's `NavigationBar`), holding 3–5 [NavigationBarItem]
  * destinations in an equal-width 80 dp row.
@@ -135,16 +145,27 @@ public fun NavigationBar(
     val outer =
         if (scrollBehavior == null) padded
         else padded.collapsible(scrollBehavior, edge = Edge.Bottom)
+    val roving =
+        RovingFocusState<Any>(
+            orientation = RovingOrientation.Horizontal,
+            loop = true,
+            remember = false,
+            selectionFollowsFocus = false,
+            typeahead = TypeaheadState(),
+        )
     Box(outer) {
         LocalContentColor(contentColor) {
-            Row(
-                Modifier.fillMaxWidth()
-                    .height(NavigationBarDefaults.Height)
-                    .padding(horizontal = 8.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                content()
+            LocalNavigationBarRoving(roving) {
+                Row(
+                    Modifier.fillMaxWidth()
+                        .height(NavigationBarDefaults.Height)
+                        .rovingFocus(roving)
+                        .padding(horizontal = 8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    content()
+                }
             }
         }
     }
@@ -185,10 +206,24 @@ public fun NavigationBarItem(
     @Once indicatorStyle: Style = NavigationBarDefaults.Indicator,
     @Once labelStyle: Style = NavigationBarDefaults.Label,
 ) {
+    val navRoving = LocalNavigationBarRoving.current
+    val itemModifier =
+        if (navRoving != null) {
+            modifier
+                .weight(1f)
+                .height(NavigationBarDefaults.Height)
+                .rovingItem(
+                    state = navRoving,
+                    key = Any(),
+                    preferred = { untrack { selected } },
+                )
+        } else {
+            modifier.weight(1f).height(NavigationBarDefaults.Height)
+        }
     ToggleBase(
         checked = selected,
         onCheckedChange = { onClick() },
-        modifier = modifier.weight(1f).height(NavigationBarDefaults.Height),
+        modifier = itemModifier,
         style = itemStyle,
         enabled = enabled,
         interaction = interaction,

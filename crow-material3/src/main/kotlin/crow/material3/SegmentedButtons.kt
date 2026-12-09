@@ -7,6 +7,7 @@ import crow.runtime.Ui
 import crow.signals.contextOf
 import crow.signals.onCleanup
 import crow.signals.renderEffect
+import crow.signals.untrack
 import crow.style.Interaction
 import crow.style.LocalMotionScheme
 import crow.style.Style
@@ -22,11 +23,14 @@ import crow.ui.RadioButtonBase
 import crow.ui.RectangleShape
 import crow.ui.RoundedCornerShape
 import crow.ui.Row
+import crow.ui.RovingFocusState
+import crow.ui.RovingOrientation
 import crow.ui.Shape
 import crow.ui.Stroke
 import crow.ui.StrokeCap
 import crow.ui.StrokeJoin
 import crow.ui.TextStyle
+import crow.ui.TypeaheadState
 import crow.ui.dp
 import crow.ui.drawBehind
 import crow.ui.drawWithContent
@@ -35,6 +39,8 @@ import crow.ui.height
 import crow.ui.minimumTouchTarget
 import crow.ui.node.LNode
 import crow.ui.padding
+import crow.ui.rovingFocus
+import crow.ui.rovingItem
 import crow.ui.semanticsRole
 import crow.ui.size
 import crow.ui.weight
@@ -273,7 +279,9 @@ private fun buildSegmentBorderPath(
     }
 }
 
-private class SegmentedRowState {
+private class SegmentedRowState(
+    val roving: RovingFocusState<Int>,
+) {
     private var next = 0
 
     fun nextIndex(): Int = next++
@@ -295,8 +303,16 @@ public fun SingleChoiceSegmentedButtonRow(
     @Once modifier: Modifier = Modifier,
     content: @Ui () -> Unit,
 ) {
-    val state = SegmentedRowState()
-    Row(modifier.fillMaxWidth().semanticsRole(LNode.ROLE_RADIO_GROUP)) {
+    val roving =
+        RovingFocusState<Int>(
+            orientation = RovingOrientation.Horizontal,
+            loop = true,
+            remember = false,
+            selectionFollowsFocus = true,
+            typeahead = TypeaheadState(),
+        )
+    val state = SegmentedRowState(roving)
+    Row(modifier.fillMaxWidth().semanticsRole(LNode.ROLE_RADIO_GROUP).rovingFocus(roving)) {
         LocalSegmentedRowState(state) {
             content()
         }
@@ -316,8 +332,16 @@ public fun MultiChoiceSegmentedButtonRow(
     @Once modifier: Modifier = Modifier,
     content: @Ui () -> Unit,
 ) {
-    val state = SegmentedRowState()
-    Row(modifier.fillMaxWidth()) {
+    val roving =
+        RovingFocusState<Int>(
+            orientation = RovingOrientation.Horizontal,
+            loop = true,
+            remember = true,
+            selectionFollowsFocus = false,
+            typeahead = TypeaheadState(),
+        )
+    val state = SegmentedRowState(roving)
+    Row(modifier.fillMaxWidth().rovingFocus(roving)) {
         LocalSegmentedRowState(state) {
             content()
         }
@@ -358,12 +382,23 @@ public fun SegmentedButton(
     val indexInRow = rowState?.nextIndex() ?: 0
     val omitStartEdge = rowState != null && indexInRow > 0
     val resolvedStyle = style + style { shape(shape) }
-    val segmentModifier = segmentModifier(modifier, rowState != null, shape, omitStartEdge)
+    val baseSegmentModifier = segmentModifier(modifier, rowState != null, shape, omitStartEdge)
+    val resolvedModifier =
+        if (rowState != null) {
+            baseSegmentModifier.rovingItem(
+                state = rowState.roving,
+                key = indexInRow,
+                preferred = { untrack { selected } },
+                onActivate = { if (!untrack { selected }) onClick() },
+            )
+        } else {
+            baseSegmentModifier
+        }
 
     RadioButtonBase(
         selected = selected,
         onClick = onClick,
-        modifier = segmentModifier,
+        modifier = resolvedModifier,
         style = resolvedStyle,
         enabled = enabled,
         interaction = interaction,
@@ -409,12 +444,18 @@ public fun SegmentedButton(
     val indexInRow = rowState?.nextIndex() ?: 0
     val omitStartEdge = rowState != null && indexInRow > 0
     val resolvedStyle = style + style { shape(shape) }
-    val segmentModifier = segmentModifier(modifier, rowState != null, shape, omitStartEdge)
+    val baseSegmentModifier = segmentModifier(modifier, rowState != null, shape, omitStartEdge)
+    val resolvedModifier =
+        if (rowState != null) {
+            baseSegmentModifier.rovingItem(state = rowState.roving, key = indexInRow)
+        } else {
+            baseSegmentModifier
+        }
 
     CheckboxBase(
         checked = checked,
         onCheckedChange = onCheckedChange,
-        modifier = segmentModifier,
+        modifier = resolvedModifier,
         style = resolvedStyle,
         enabled = enabled,
         interaction = interaction,
