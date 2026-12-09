@@ -295,7 +295,16 @@ public sealed interface AgentAction {
     /** Verifies that [key] equals [value] without mutating state (rejects secret keys). */
     public data class Expect(val key: AgentKey, val value: AgentValue) : AgentAction
 
-    /** Leading wait trigger (implemented in slice B3). */
+    /**
+     * Leading wait trigger that suspends outside the bridge's FIFO act queue until [key] on the
+     * target satisfies [op] against [value] (AGENT-BRIDGE.md §8).
+     *
+     * `WaitUntil` steps may only appear first in an [AgentBridge.act] list (several leading waits
+     * must all hold simultaneously). Fails immediately on redacted keys of secret targets,
+     * unresolved targets, mid-act placement, or node detachment; holds off while a watched node is
+     * inert under a modal; and is bounded by [AgentPolicy.timeoutMillis] with a fixed deadline that
+     * never resets.
+     */
     public data class WaitUntil(val key: AgentKey, val op: AgentOp, val value: AgentValue) :
         AgentAction
 }

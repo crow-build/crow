@@ -22,7 +22,11 @@ class MotionSpiTest {
         Motion.timeScale = 1f
 
         val events = ArrayList<Pair<Any, Boolean>>()
-        val stop = MotionSpi.observe { token, running -> events += token to running }
+        val retargets = ArrayList<Boolean>()
+        val stop = MotionSpi.observe { token, running, retarget ->
+            events += token to running
+            retargets += retarget
+        }
         try {
             assertTrue(MotionSpi.hasObservers)
             val anim = Animatable(0f)
@@ -35,6 +39,8 @@ class MotionSpiTest {
             anim.animateTo(200f)
             // Retarget while running MUST still report a start event.
             assertEquals(listOf<Pair<Any, Boolean>>(anim to true, anim to true), events)
+            // Only the second event is flagged as a retarget of a running spring.
+            assertEquals(listOf(false, true), retargets)
 
             // Snap stops it and reports running = false.
             anim.snapTo(200f)
@@ -55,7 +61,7 @@ class MotionSpiTest {
         Motion.timeScale = 1f
 
         val events = ArrayList<Pair<Any, Boolean>>()
-        val stop = MotionSpi.observe { token, running -> events += token to running }
+        val stop = MotionSpi.observe { token, running, _ -> events += token to running }
         try {
             val anim = Animatable(0f)
             anim.animateTo(1f, Spring.Snappy)

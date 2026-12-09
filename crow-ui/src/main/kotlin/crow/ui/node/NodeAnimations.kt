@@ -32,8 +32,7 @@ internal class NodeAnimator(private val node: LNode) {
             elevation.snap(node.elevationPx)
             elevationStarted = true
         }
-        elevation.start(target, spring, threshold = 0.25f)
-        NodeAnimations.add(this)
+        if (elevation.headTo(target, spring, threshold = 0.25f)) NodeAnimations.add(this)
     }
 
     private var layerAnimated = false
@@ -63,13 +62,11 @@ internal class NodeAnimator(private val node: LNode) {
     }
 
     fun animateBackground(target: Int, spring: Spring) {
-        background.start(node.background, target, spring)
-        NodeAnimations.add(this)
+        if (background.start(node.background, target, spring)) NodeAnimations.add(this)
     }
 
     fun animateOverlay(target: Int, spring: Spring) {
-        overlay.start(node.overlayColor, target, spring)
-        NodeAnimations.add(this)
+        if (overlay.start(node.overlayColor, target, spring)) NodeAnimations.add(this)
     }
 
     fun animateLayer(
@@ -88,11 +85,23 @@ internal class NodeAnimator(private val node: LNode) {
             scale.snap(now[3])
             layerAnimated = true
         }
-        alpha.start(targetAlpha, alphaSpring, threshold = 1f / 512)
-        scale.start(targetScale, spatialSpring, threshold = 1f / 2048)
-        tx.start(x, spatialSpring, threshold = 0.25f) // px: a quarter pixel is invisible
-        ty.start(y, spatialSpring, threshold = 0.25f)
-        NodeAnimations.add(this)
+        var started = alpha.headTo(targetAlpha, alphaSpring, threshold = 1f / 512)
+        started = scale.headTo(targetScale, spatialSpring, threshold = 1f / 2048) or started
+        started = tx.headTo(x, spatialSpring, threshold = 0.25f) or started // px: a quarter pixel is invisible
+        started = ty.headTo(y, spatialSpring, threshold = 0.25f) or started
+        if (started) NodeAnimations.add(this)
+    }
+
+    /**
+     * Starts this motion toward [target] unless it is already heading there, and returns whether it
+     * now runs from this call. A style binding can re-fire with unchanged targets on every layout;
+     * restarting would report a fresh animation to `MotionSpi` each time, and an agent step's
+     * settle would wait on animations nobody started.
+     */
+    private fun SpringMotion.headTo(target: Float, spring: Spring, threshold: Float): Boolean {
+        if (isRunning && this.target == target) return false
+        start(target, spring, threshold)
+        return isRunning
     }
 
     /**
@@ -167,17 +176,19 @@ private class ColorMotion {
     private val fromLab = FloatArray(3)
     private val toLab = FloatArray(3)
 
-    fun start(current: Int, target: Int, spring: Spring) {
-        if (target == to && progress.isRunning) return
+    /** Heads to [target]; returns whether this call started or retargeted the motion. */
+    fun start(current: Int, target: Int, spring: Spring): Boolean {
+        if (target == to && progress.isRunning) return false
         val start = if (progress.isRunning) color else current
         if (!progress.isRunning && start == target)
-            return // nothing changes: no animation, no frames
+            return false // nothing changes: no animation, no frames
         from = start
         to = target
         Oklab.endpoints(from, to, fromLab, toLab) // once per animation, not per frame
         progress.snap(0f)
         progress.start(1f, spring, threshold = 1f / 512)
         color = from
+        return progress.isRunning
     }
 
     fun sample(frameNanos: Long, timeScale: Float = Motion.timeScale): Boolean {
@@ -201,18 +212,18 @@ internal object NodeAnimations {
     private val onFrame: (Long) -> Unit = ::tick
 
     @OptIn(CrowMotionSpi::class)
-    private fun reportMotion(animator: NodeAnimator, running: Boolean) {
-        if (MotionSpi.hasObservers) MotionSpi.report(animator, running)
+    private fun reportMotion(animator: NodeAnimator, running: Boolean, retarget: Boolean = false) {
+        if (MotionSpi.hasObservers) MotionSpi.report(animator, running, retarget)
     }
 
     fun add(animator: NodeAnimator) {
-        active += animator
+        val retarget = !active.add(animator)
         val clock = Motion.clock
         if (clock == null || Motion.timeScale <= 0f) {
             finishAll()
             return
         }
-        reportMotion(animator, running = true)
+        reportMotion(animator, running = true, retarget = retarget)
         request()
     }
 

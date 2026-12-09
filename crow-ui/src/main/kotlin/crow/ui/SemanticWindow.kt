@@ -322,6 +322,7 @@ internal object SemanticWindowWatchers {
  */
 public class SemanticWindow internal constructor(internal val host: CrowView) {
     private val walkSnapshot = SemanticsTree.WalkSnapshot()
+    private val singleNodeSnapshot = SemanticsTree.WalkSnapshot()
     private val scratchBox = IntArray(4)
     @OptIn(CrowSemanticsSpi::class)
     private val watchers = ArrayList<(SemanticFrame) -> Unit>(0)
@@ -387,6 +388,14 @@ public class SemanticWindow internal constructor(internal val host: CrowView) {
         get() = SemanticWindowWatchers.lastNonAppOrigin
 
     /**
+     * Current monotonic semantics/layout version counter matching [SemanticFrame.semanticsVersion].
+     * Advances only while at least one [watch] listener is active.
+     */
+    @CrowSemanticsSpi
+    public val currentSemanticsVersion: Long
+        get() = semanticsVersion
+
+    /**
      * Returns `true` if an active pointer is currently interacting with the node identified by
      * [id] (pressed, scrolling, focused field under finger, or under the last touch point).
      */
@@ -430,7 +439,7 @@ public class SemanticWindow internal constructor(internal val host: CrowView) {
         )
         val topChildren = ArrayList<SemanticNode>(walkSnapshot.rootChildren.size)
         for (childId in walkSnapshot.rootChildren) {
-            buildSemanticNode(childId)?.let { topChildren += it }
+            buildSemanticNode(childId, walkSnapshot)?.let { topChildren += it }
         }
         val vw = if (host.width > 0) host.width else rootNode.measuredWidth
         val vh = if (host.height > 0) host.height else rootNode.measuredHeight
@@ -498,6 +507,36 @@ public class SemanticWindow internal constructor(internal val host: CrowView) {
             canSelectPage = false,
             actions = emptyList(),
         )
+    }
+
+    /**
+     * Returns the node with accessibility [id] as [root] would show it, walking only that node's
+     * ancestor chain and its own subtree.
+     *
+     * `waitUntil` re-checks its watched nodes with this on every frame whose semantics changed, so
+     * it must not cost a full-tree walk. The node is found in the last walk's cache; only a miss
+     * (a node that appeared or went away since) falls back to one full walk.
+     *
+     * Returns `null` when the node is detached, hidden, unplaced, merged into or pruned by an
+     * ancestor, or behind a splash screen. A node under a modal comes back with `isInert == true`,
+     * so a watcher can tell inert from detached. Bounds are in host coordinates as in [root];
+     * lazy-grid row and column indices are not reported.
+     */
+    @CrowSemanticsSpi
+    public fun nodeById(id: Int): SemanticNode? {
+        val rootNode = host.root ?: return null
+        if (inputBlocked) return null
+        val node = findNodeById(id) ?: return null
+        val found =
+            SemanticsTree.walkSingle(
+                host = host,
+                root = rootNode,
+                node = node,
+                out = singleNodeSnapshot,
+                includeInert = true,
+                scratchBox = scratchBox,
+            )
+        return if (found) buildSemanticNode(id, singleNodeSnapshot) else null
     }
 
     /**
@@ -743,12 +782,15 @@ public class SemanticWindow internal constructor(internal val host: CrowView) {
     }
 
     @OptIn(CrowSemanticsSpi::class)
-    private fun buildSemanticNode(id: Int): SemanticNode? {
-        val entry = walkSnapshot.entries[id] ?: return null
+    private fun buildSemanticNode(
+        id: Int,
+        snapshot: SemanticsTree.WalkSnapshot = walkSnapshot,
+    ): SemanticNode? {
+        val entry = snapshot.entries[id] ?: return null
         val node = entry.node
         val childNodes = ArrayList<SemanticNode>(entry.children.size)
         for (childId in entry.children) {
-            buildSemanticNode(childId)?.let { childNodes += it }
+            buildSemanticNode(childId, snapshot)?.let { childNodes += it }
         }
         val nodeKind =
             when (node) {

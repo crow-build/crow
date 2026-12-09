@@ -4,7 +4,10 @@ import android.content.Context
 import android.graphics.Paint
 import android.view.MotionEvent
 import androidx.test.core.app.ApplicationProvider
+import crow.motion.CrowMotionSpi
+import crow.motion.FrameClock
 import crow.motion.Motion
+import crow.motion.MotionSpi
 import crow.motion.Spring
 import crow.runtime.For
 import crow.runtime.TextState
@@ -90,6 +93,52 @@ class ReviewRegressionTest {
             "Without a FrameClock, NodeAnimations must snap straight to target",
         )
         assertEquals(0xFF00FF00.toInt(), Oklab.mix(0xFFFF0000.toInt(), 0xFF00FF00.toInt(), 1.5f))
+    }
+
+    @OptIn(CrowMotionSpi::class)
+    @Test
+    fun nodeAnimationsReportOnlyMotionsThatChangeTarget() {
+        val frames = ArrayList<(Long) -> Unit>()
+        Motion.clock = FrameClock { frames += it }
+        val node = LNode(LNode.BOX)
+        node.width = 40
+        node.height = 40
+        node.measure(100, 100)
+        node.place()
+        val bitmap =
+            android.graphics.Bitmap.createBitmap(40, 40, android.graphics.Bitmap.Config.ARGB_8888)
+        node.draw(android.graphics.Canvas(bitmap), 0f, 0f)
+        bitmap.recycle()
+
+        val events = ArrayList<String>()
+        val stop = MotionSpi.observe { _, running, retarget ->
+            events += if (!running) "stop" else if (retarget) "retarget" else "start"
+        }
+        try {
+            node.animateLayer(1f, 1f, 30f, 0f, Spring.Default, Spring.Default)
+            assertEquals(listOf("start"), events)
+            // A style binding re-firing with the same targets (every layout) is not a new motion.
+            node.animateLayer(1f, 1f, 30f, 0f, Spring.Default, Spring.Default)
+            assertEquals(listOf("start"), events)
+            // A new target retargets the running spring.
+            node.animateLayer(1f, 1f, 10f, 0f, Spring.Default, Spring.Default)
+            assertEquals(listOf("start", "retarget"), events)
+
+            var t = 0L
+            while (frames.isNotEmpty() && t < 5_000_000_000L) {
+                val pending = frames.toList()
+                frames.clear()
+                t += 16_666_667L
+                pending.forEach { it(t) }
+            }
+            assertEquals(listOf("start", "retarget", "stop"), events)
+            // At rest on its target, the same targets start nothing and request no frame.
+            node.animateLayer(1f, 1f, 10f, 0f, Spring.Default, Spring.Default)
+            assertEquals(listOf("start", "retarget", "stop"), events)
+            assertTrue(frames.isEmpty())
+        } finally {
+            stop()
+        }
     }
 
     @Test

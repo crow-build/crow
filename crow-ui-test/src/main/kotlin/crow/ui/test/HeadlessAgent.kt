@@ -167,8 +167,8 @@ public class HeadlessCallHandle internal constructor(
                     job.cancel()
                     throw IllegalStateException(
                         "AgentBridge.call() suspended with no pending UI frames " +
-                            "(likely waiting on a suspending AgentPolicy.allow). " +
-                            "Use agent.startCall(tool, args) to interact with the UI while approval is pending."
+                            "(likely waiting on a suspending AgentPolicy.allow or waitUntil). " +
+                            "Use agent.startCall(tool, args) to interact with the UI or advance time while waiting."
                     )
                 }
             }
@@ -228,8 +228,8 @@ public class HeadlessActHandle internal constructor(
                     job.cancel()
                     throw IllegalStateException(
                         "AgentBridge.act() suspended with no pending UI frames " +
-                            "(likely waiting on a suspending AgentPolicy.allow). " +
-                            "Use agent.start(steps) to interact with the UI while approval is pending."
+                            "(likely waiting on a suspending AgentPolicy.allow or waitUntil). " +
+                            "Use agent.start(steps) to interact with the UI or advance time while waiting."
                     )
                 }
             }

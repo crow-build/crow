@@ -19,8 +19,15 @@ public annotation class CrowMotionSpi
  */
 @CrowMotionSpi
 public fun interface MotionObserver {
-    /** Called when finite animation instance [token] starts/retargets (`running = true`) or stops (`running = false`). */
-    public fun onMotionEvent(token: Any, running: Boolean)
+    /**
+     * Called when finite animation instance [token] starts or retargets (`running = true`) or
+     * stops (`running = false`).
+     *
+     * [retarget] is `true` when [token] was already running before this event. An observer that
+     * attributes animations to a cause (the agent bridge's settle window) needs it to tell an
+     * animation it saw start from one that was in flight before it began watching.
+     */
+    public fun onMotionEvent(token: Any, running: Boolean, retarget: Boolean)
 }
 
 /**
@@ -56,13 +63,14 @@ public object MotionSpi {
 
     /**
      * Reports that finite animation [token] started or retargeted (`running = true`) or stopped /
-     * snapped (`running = false`). Must be called on the UI/graph thread.
+     * snapped (`running = false`); [retarget] says it was already running before a `running = true`
+     * event. Must be called on the UI/graph thread.
      */
-    public fun report(token: Any, running: Boolean) {
+    public fun report(token: Any, running: Boolean, retarget: Boolean = false) {
         if (observers.isEmpty()) return
         val snapshot = observers.toTypedArray()
         for (i in snapshot.indices) {
-            snapshot[i].onMotionEvent(token, running)
+            snapshot[i].onMotionEvent(token, running, retarget)
         }
     }
 }

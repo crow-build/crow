@@ -291,4 +291,250 @@ class AgentMixerDemoTest {
             graph.close()
         }
     }
+
+    @Test
+    fun timedCrossfadeWithScriptedWaitUntilTriggersMidFadeAndSurfacesWaitedForInApprovalSheet() {
+        val graph = testGraph()
+        val store = graph.store
+        try {
+            headless(widthDp = 411, heightDp = 891, density = 1f) {
+                    ShowcaseRoot(graph = graph, initialTarget = "mixer")
+                }
+                .use { app ->
+                    app.settle()
+                    app.assertAgentReady()
+                    val agent = app.agent()
+
+                    // 1. Start at Deck A (0.0) with Deck B Cue off, then launch timed crossfade to Deck B.
+                    val prepReply =
+                        agent.call(
+                            AgentTool.ACT,
+                            """
+                            {
+                              "steps": [
+                                {"action": "setNumber", "target": "Crossfader", "value": 0.0},
+                                {"action": "setChecked", "target": "Deck B Cue", "checked": false}
+                              ]
+                            }
+                            """
+                                .trimIndent(),
+                        )
+                    assertEquals(
+                        JsonValue.Bool(true),
+                        assertIs<JsonValue.Obj>(JsonParser.parse(prepReply).getOrThrow())["ok"],
+                        prepReply,
+                    )
+                    assertNotNull(app.findOrNull("Fade Idle"), app.dump())
+
+                    val startFadeReply =
+                        agent.call(
+                            AgentTool.ACT,
+                            """{"steps":[{"action":"press","target":"Fade to Deck B"}]}""",
+                        )
+                    assertEquals(
+                        JsonValue.Bool(true),
+                        assertIs<JsonValue.Obj>(JsonParser.parse(startFadeReply).getOrThrow())["ok"],
+                        startFadeReply,
+                    )
+                    assertNotNull(app.findOrNull("Fading to Deck B"), app.dump())
+
+                    // Press must settle immediately while crossfader is still near 0.0 (mid-ramp!).
+                    val startSnap =
+                        assertIs<JsonValue.Obj>(
+                            JsonParser.parse(agent.call(AgentTool.QUERY, """{"text":"Crossfader"}"""))
+                                .getOrThrow()
+                        )
+                    val startCf =
+                        assertNotNull(
+                            assertIs<JsonValue.Number>(
+                                    assertIs<JsonValue.Obj>(
+                                        assertIs<JsonValue.Arr>(startSnap["components"]).elements.single()
+                                    )["value"]
+                                )
+                                .asDoubleOrNull()
+                        )
+                    assertTrue(
+                        startCf < 0.15,
+                        "Expected press('Fade to Deck B') to return before fade finished; got $startCf",
+                    )
+
+                    // 2. waitUntil Crossfader >= 0.5, then turn on Deck B Cue mid-fade.
+                    val midFadeReply =
+                        agent.call(
+                            AgentTool.ACT,
+                            """
+                            {
+                              "steps": [
+                                {"action": "waitUntil", "target": "Crossfader", "key": "value", "op": ">=", "value": 0.5},
+                                {"action": "setChecked", "target": "Deck B Cue", "checked": true}
+                              ]
+                            }
+                            """
+                                .trimIndent(),
+                        )
+                    val midFadeObj =
+                        assertIs<JsonValue.Obj>(JsonParser.parse(midFadeReply).getOrThrow())
+                    assertEquals(JsonValue.Bool(true), midFadeObj["ok"], midFadeReply)
+
+                    // The act returns while the fade is still running: the step waited for its own
+                    // switch animation, not for the fade.
+                    val midSnap =
+                        assertIs<JsonValue.Obj>(
+                            JsonParser.parse(agent.call(AgentTool.QUERY, """{"text":"Crossfader"}"""))
+                                .getOrThrow()
+                        )
+                    val midCf =
+                        assertNotNull(
+                            assertIs<JsonValue.Number>(
+                                    assertIs<JsonValue.Obj>(
+                                        assertIs<JsonValue.Arr>(midSnap["components"]).elements.single()
+                                    )["value"]
+                                )
+                                .asDoubleOrNull()
+                        )
+                    assertTrue(
+                        midCf >= 0.5 && midCf < 0.99,
+                        "Expected the act to return mid-fade, got $midCf",
+                    )
+                    val changesArr = assertIs<JsonValue.Arr>(midFadeObj["changes"])
+                    assertTrue(
+                        changesArr.elements.any {
+                            assertIs<JsonValue.Obj>(it)["label"] == JsonValue.Str("Deck B Cue")
+                        },
+                        "Expected Deck B Cue in changes: $midFadeReply",
+                    )
+                    // The fade's progress while waiting isn't in changes (they start at the act's
+                    // turn). Its progress while the step ran still is: telling concurrent app
+                    // work apart needs per-node write origins (AGENT-BRIDGE.md, B3 limits).
+                    val crossfaderChange =
+                        changesArr.elements
+                            .map { assertIs<JsonValue.Obj>(it) }
+                            .singleOrNull { it["label"] == JsonValue.Str("Crossfader") }
+                    if (crossfaderChange != null) {
+                        val before =
+                            assertNotNull(assertIs<JsonValue.Number>(crossfaderChange["before"]).asDoubleOrNull())
+                        assertTrue(before >= 0.5, "Changes must start at the act's turn: $midFadeReply")
+                    }
+
+                    // 3. Conjunctive wait-only act for crossfade completion (Crossfader >= 0.99 AND Stop Fade disabled)
+                    val finishReply =
+                        agent.call(
+                            AgentTool.ACT,
+                            """
+                            {
+                              "steps": [
+                                {"action": "waitUntil", "target": "Crossfader", "key": "value", "op": ">=", "value": 0.99},
+                                {"action": "waitUntil", "target": "Stop Fade", "key": "disabled", "op": "==", "value": true}
+                              ]
+                            }
+                            """
+                                .trimIndent(),
+                        )
+                    assertEquals(
+                        JsonValue.Bool(true),
+                        assertIs<JsonValue.Obj>(JsonParser.parse(finishReply).getOrThrow())["ok"],
+                        finishReply,
+                    )
+                    assertNotNull(app.findOrNull("Fade Idle"), app.dump())
+
+                    // 4. Stop Fade freezes crossfader mid-way
+                    assertEquals(
+                        JsonValue.Bool(true),
+                        assertIs<JsonValue.Obj>(
+                            JsonParser.parse(
+                                    agent.call(
+                                        AgentTool.ACT,
+                                        """{"steps":[{"action":"press","target":"Fade to Deck A"}]}""",
+                                    )
+                                )
+                                .getOrThrow()
+                        )["ok"],
+                    )
+                    val stopMidReply =
+                        agent.call(
+                            AgentTool.ACT,
+                            """
+                            {
+                              "steps": [
+                                {"action": "waitUntil", "target": "Crossfader", "key": "value", "op": "<=", "value": 0.6},
+                                {"action": "press", "target": "Stop Fade"}
+                              ]
+                            }
+                            """
+                                .trimIndent(),
+                        )
+                    assertEquals(
+                        JsonValue.Bool(true),
+                        assertIs<JsonValue.Obj>(JsonParser.parse(stopMidReply).getOrThrow())["ok"],
+                        stopMidReply,
+                    )
+                    app.frames(10)
+                    assertNotNull(app.findOrNull("Fade Idle"), app.dump())
+
+                    // 5. Fade to Deck A + waitUntil <= 0.4 + confirmed Reset -> approval sheet shows waitedFor at run time!
+                    assertEquals(
+                        JsonValue.Bool(true),
+                        assertIs<JsonValue.Obj>(
+                            JsonParser.parse(
+                                    agent.call(
+                                        AgentTool.ACT,
+                                        """{"steps":[{"action":"press","target":"Fade to Deck A"}]}""",
+                                    )
+                                )
+                                .getOrThrow()
+                        )["ok"],
+                    )
+                    val waitResetHandle =
+                        agent.startCall(
+                            AgentTool.ACT,
+                            """
+                            {
+                              "steps": [
+                                {"action": "waitUntil", "target": "Crossfader", "key": "value", "op": "<=", "value": 0.4},
+                                {"action": "press", "target": "Reset"}
+                              ]
+                            }
+                            """
+                                .trimIndent(),
+                        )
+                    // Immediately after starting, approval sheet MUST NOT be open yet!
+                    assertNull(app.findOrNull("Confirm agent action"), app.dump())
+
+                    // Advance frames deterministically until crossfade crosses 0.4 and opens the approval sheet
+                    var opened = false
+                    for (i in 0 until 150) {
+                        app.frame()
+                        if (app.findOrNull("Confirm agent action") != null) {
+                            opened = true
+                            break
+                        }
+                    }
+                    assertTrue(opened, "Expected Lens approval sheet to open once Crossfader <= 0.4")
+                    assertNotNull(
+                        app.findOrNull("Triggered after: Crossfader value <= 0.4"),
+                        app.dump(),
+                    )
+                    app.settle()
+                    app.tap("Approve")
+                    val resetReply = waitResetHandle.result()
+                    assertEquals(
+                        JsonValue.Bool(true),
+                        assertIs<JsonValue.Obj>(JsonParser.parse(resetReply).getOrThrow())["ok"],
+                        resetReply,
+                    )
+                    assertNotNull(app.findOrNull("Center"), app.dump())
+                    assertNotNull(app.findOrNull("Fade Idle"), app.dump())
+
+                    assertTrue(app.back())
+                    app.settle()
+                }
+
+            assertFalse(MotionSpi.hasObservers, "Closing mixer must leave zero MotionSpi observers")
+            assertEquals(0, subscriberCount(store.darkTheme))
+            assertEquals(0, subscriberCount(store.accentColor))
+        } finally {
+            graph.queryClient.close()
+            graph.close()
+        }
+    }
 }
