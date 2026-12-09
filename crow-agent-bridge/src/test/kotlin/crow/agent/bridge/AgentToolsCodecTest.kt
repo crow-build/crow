@@ -36,7 +36,7 @@ class AgentToolsCodecTest {
             )
         }
 
-        // agent_act includes every B2 action discriminator and every AgentKey in expect
+        // agent_act includes every action discriminator (including waitUntil), every AgentKey, and every AgentOp
         val expectedActions =
             listOf(
                 "press",
@@ -54,6 +54,7 @@ class AgentToolsCodecTest {
                 "perform",
                 "back",
                 "expect",
+                "waitUntil",
             )
         for (act in expectedActions) {
             assertTrue(
@@ -61,14 +62,16 @@ class AgentToolsCodecTest {
                 "Missing action $act in act schema",
             )
         }
-        assertFalse(
-            "\"const\":\"waitUntil\"" in AgentToolsCodec.actJsonSchema,
-            "waitUntil must stay omitted from B2 tool schema until B3",
-        )
         for (key in AgentKey.entries) {
             assertTrue(
                 "\"${key.serialName}\"" in AgentToolsCodec.actJsonSchema,
                 "Missing key ${key.serialName} in act schema",
+            )
+        }
+        for (op in AgentOp.entries) {
+            assertTrue(
+                "\"${op.symbol}\"" in AgentToolsCodec.actJsonSchema,
+                "Missing op ${op.symbol} in act schema",
             )
         }
     }
@@ -138,6 +141,50 @@ class AgentToolsCodecTest {
             AgentStep("Error", AgentAction.Expect(AgentKey.Error, AgentValue.Null)),
             actArgs.steps[18],
         )
+
+        // Leading waitUntil steps (all 7 operators, wait-then-act and wait-only)
+        val waitThenAct =
+            AgentToolsCodec.parseActArgs(
+                    """
+                    {
+                      "steps": [
+                        {"action": "waitUntil", "target": "Crossfader", "key": "value", "op": ">=", "value": 0.75},
+                        {"action": "waitUntil", "target": "Status", "key": "value", "op": "contains", "value": "Ready"},
+                        {"action": "waitUntil", "target": "Mute", "key": "checked", "op": "==", "value": false},
+                        {"action": "waitUntil", "target": "Error", "key": "error", "op": "!=", "value": null},
+                        {"action": "waitUntil", "target": "Gain", "key": "value", "op": "<", "value": 90},
+                        {"action": "waitUntil", "target": "Gain", "key": "value", "op": "<=", "value": 90},
+                        {"action": "waitUntil", "target": "Gain", "key": "value", "op": ">", "value": 10},
+                        {"action": "press", "target": "Start"}
+                      ]
+                    }
+                    """
+                        .trimIndent()
+                )
+                .getOrThrow()
+        assertEquals(8, waitThenAct.steps.size)
+        assertEquals(
+            AgentStep(
+                "Crossfader",
+                AgentAction.WaitUntil(AgentKey.Value, AgentOp.Ge, AgentValue.Number(0.75)),
+            ),
+            waitThenAct.steps[0],
+        )
+        assertEquals(
+            AgentStep(
+                "Status",
+                AgentAction.WaitUntil(AgentKey.Value, AgentOp.Contains, AgentValue.Text("Ready")),
+            ),
+            waitThenAct.steps[1],
+        )
+        assertEquals(AgentStep("Start", AgentAction.Press(null)), waitThenAct.steps[7])
+
+        val waitOnly =
+            AgentToolsCodec.parseActArgs(
+                    """{"steps":[{"action":"waitUntil","target":"Crossfader","key":"value","op":">=","value":1.0}]}"""
+                )
+                .getOrThrow()
+        assertEquals(1, waitOnly.steps.size)
     }
 
     @Test
@@ -213,6 +260,48 @@ class AgentToolsCodecTest {
                 )
             )
         assertEquals("$.steps[0].value", badExpectVal.issues.first().jsonPath)
+
+        // waitUntil validation: unknown op, bad value type for numeric/contains, extra field, mid-act position
+        val badWaitOp =
+            assertIs<ParseResult.Failure>(
+                AgentToolsCodec.parseActArgs(
+                    """{"steps":[{"action":"waitUntil","target":"Gain","key":"value","op":"~=","value":1}]}"""
+                )
+            )
+        assertEquals("$.steps[0].op", badWaitOp.issues.first().jsonPath)
+
+        val badWaitNumeric =
+            assertIs<ParseResult.Failure>(
+                AgentToolsCodec.parseActArgs(
+                    """{"steps":[{"action":"waitUntil","target":"Gain","key":"value","op":">=","value":"high"}]}"""
+                )
+            )
+        assertEquals("$.steps[0].value", badWaitNumeric.issues.first().jsonPath)
+
+        val badWaitContains =
+            assertIs<ParseResult.Failure>(
+                AgentToolsCodec.parseActArgs(
+                    """{"steps":[{"action":"waitUntil","target":"Status","key":"value","op":"contains","value":42}]}"""
+                )
+            )
+        assertEquals("$.steps[0].value", badWaitContains.issues.first().jsonPath)
+
+        val extraWaitField =
+            assertIs<ParseResult.Failure>(
+                AgentToolsCodec.parseActArgs(
+                    """{"steps":[{"action":"waitUntil","target":"Gain","key":"value","op":">=","value":1,"timeout":500}]}"""
+                )
+            )
+        assertEquals("$.steps[0].timeout", extraWaitField.issues.first().jsonPath)
+
+        val midActWait =
+            assertIs<ParseResult.Failure>(
+                AgentToolsCodec.parseActArgs(
+                    """{"steps":[{"action":"press","target":"Go"},{"action":"waitUntil","target":"Gain","key":"value","op":">=","value":0.5}]}"""
+                )
+            )
+        assertEquals("$.steps[1].action", midActWait.issues.first().jsonPath)
+        assertEquals("invalid_wait_position", midActWait.issues.first().code)
 
         // Validation error JSON envelope has ok=false, no source:"screen", and structured issues
         val encodedErr = AgentToolsCodec.encodeValidationFailure(badType)

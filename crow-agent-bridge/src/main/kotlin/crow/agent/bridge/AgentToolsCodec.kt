@@ -5,6 +5,7 @@ import crow.schema.JsonValue
 import crow.schema.ParseResult
 import crow.schema.Schema
 import crow.schema.Schemas
+import crow.schema.ValidationIssue
 import crow.ui.ChangeOrigin
 
 internal data class SnapshotToolArgs(val from: Int)
@@ -32,9 +33,12 @@ internal object AgentToolsCodec {
 
     private val KIND_NAMES: Array<String> = AgentKind.entries.map { it.serialName }.toTypedArray()
     private val KEY_NAMES: Array<String> = AgentKey.entries.map { it.serialName }.toTypedArray()
+    private val OP_SYMBOLS: Array<String> = AgentOp.entries.map { it.symbol }.toTypedArray()
 
     private val KEY_BY_SERIAL: Map<String, AgentKey> =
         AgentKey.entries.associateBy { it.serialName }
+    private val OP_BY_SYMBOL: Map<String, AgentOp> =
+        AgentOp.entries.associateBy { it.symbol }
 
     private val TARGET_SCHEMA: Schema<String> =
         Schemas.string()
@@ -304,6 +308,61 @@ internal object AgentToolsCodec {
             }
             .describe("Assert that a non-secret component state key equals an expected scalar value.")
 
+    private val waitUntilStepSchema: Schema<AgentStep> =
+        Schemas.objectOf<AgentStep> {
+                field("action", { "waitUntil" }, Schemas.literal("waitUntil"))
+                field("target", AgentStep::target, TARGET_SCHEMA)
+                field(
+                    "key",
+                    { (it.action as AgentAction.WaitUntil).key.serialName },
+                    Schemas.string()
+                        .oneOf(*KEY_NAMES)
+                        .describe("State key to watch on the target component."),
+                )
+                field(
+                    "op",
+                    { (it.action as AgentAction.WaitUntil).op.symbol },
+                    Schemas.string()
+                        .oneOf(*OP_SYMBOLS)
+                        .describe(
+                            "Comparison operator ('==', '!=', '<', '<=', '>', '>=', or 'contains')."
+                        ),
+                )
+                field(
+                    "value",
+                    { agentValueToJson((it.action as AgentAction.WaitUntil).value) },
+                    SCALAR_VALUE_SCHEMA,
+                )
+                refine(
+                    field = "value",
+                    code = "invalid_wait_value",
+                    message =
+                        "Numeric operators ('<', '<=', '>', '>=') require a finite number; 'contains' requires a string",
+                ) { step ->
+                    val w = step.action as AgentAction.WaitUntil
+                    isValidWaitValue(w.op, w.value)
+                }
+                construct { map ->
+                    val keyName = map["key"] as String
+                    val key = requireNotNull(KEY_BY_SERIAL[keyName]) { "Unknown key '$keyName'" }
+                    val opSymbol = map["op"] as String
+                    val op = requireNotNull(OP_BY_SYMBOL[opSymbol]) { "Unknown operator '$opSymbol'" }
+                    val rawValue = map["value"] as JsonValue
+                    AgentStep(
+                        target = map["target"] as String,
+                        action =
+                            AgentAction.WaitUntil(
+                                key = key,
+                                op = op,
+                                value = jsonToAgentValue(rawValue),
+                            ),
+                    )
+                }
+            }
+            .describe(
+                "Leading trigger that waits until a non-secret component state key satisfies a condition before subsequent steps run."
+            )
+
     private val stepSchema: Schema<AgentStep> =
         Schemas.discriminatedUnion(
             discriminatorName = "action",
@@ -350,6 +409,7 @@ internal object AgentToolsCodec {
                     "perform" to performStepSchema,
                     "back" to backStepSchema,
                     "expect" to expectStepSchema,
+                    "waitUntil" to waitUntilStepSchema,
                 ),
         )
 
@@ -445,8 +505,38 @@ internal object AgentToolsCodec {
     fun parseQueryArgs(json: String): ParseResult<QueryToolArgs> =
         queryArgsSchema.safeParseJson(json, STRICT_OPTIONS)
 
-    fun parseActArgs(json: String): ParseResult<ActToolArgs> =
-        actArgsSchema.safeParseJson(json, STRICT_OPTIONS)
+    fun parseActArgs(json: String): ParseResult<ActToolArgs> {
+        val parsed = actArgsSchema.safeParseJson(json, STRICT_OPTIONS)
+        if (parsed !is ParseResult.Success) return parsed
+        val steps = parsed.value.steps
+        var seenNonWait = false
+        val positionIssues = ArrayList<ValidationIssue>()
+        for (i in steps.indices) {
+            if (steps[i].action is AgentAction.WaitUntil) {
+                if (seenNonWait) {
+                    positionIssues +=
+                        ValidationIssue(
+                            path = listOf("steps", "[$i]", "action"),
+                            code = "invalid_wait_position",
+                            message = "waitUntil steps may only come first in an act",
+                        )
+                }
+            } else {
+                seenNonWait = true
+            }
+        }
+        return if (positionIssues.isEmpty()) parsed else ParseResult.Failure(positionIssues)
+    }
+
+    internal fun isValidWaitValue(op: AgentOp, value: AgentValue): Boolean =
+        when (op) {
+            AgentOp.Eq, AgentOp.Ne ->
+                value !is AgentValue.Number || value.value.isFinite()
+            AgentOp.Lt, AgentOp.Le, AgentOp.Gt, AgentOp.Ge ->
+                value is AgentValue.Number && value.value.isFinite()
+            AgentOp.Contains ->
+                value is AgentValue.Text
+        }
 
     fun encodeSnapshot(snapshot: AgentSnapshot): String {
         val fields = LinkedHashMap<String, JsonValue>(6)

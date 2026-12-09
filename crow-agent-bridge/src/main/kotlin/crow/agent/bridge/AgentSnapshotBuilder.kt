@@ -81,6 +81,17 @@ internal object AgentSnapshotBuilder {
         )
     }
 
+    /**
+     * Builds a single redacted [AgentComponent] from a node returned by
+     * [crow.ui.SemanticWindow.nodeById] without walking the full window tree (used by `waitUntil`
+     * condition evaluation).
+     */
+    fun buildSingle(node: SemanticNode): AgentComponent? {
+        if (node.isAgentHidden || node.id < 0) return null
+        val kind = classifyKind(node) ?: return null
+        return buildComponent(node, kind, row = null, section = null)
+    }
+
     fun paginate(components: List<AgentComponent>, from: Int): AgentSnapshot {
         val start = from.coerceAtLeast(0)
         if (start >= components.size) {
