@@ -957,6 +957,14 @@ class AgentBridgeB3Test {
                 "Follow-up Mute change must be reported in changes: ${attrRes.changes}",
             )
 
+            // A finished wait detaches its watcher: with no subscribers, semantics versions stop
+            // advancing (they only count while someone watches).
+            val window = crow.ui.semanticWindowOf(app.host)
+            val idleVersion = window.currentSemanticsVersion
+            gain = 0.3f
+            app.frame()
+            assertEquals(idleVersion, window.currentSemanticsVersion, "Finished wait left a watcher attached")
+
             // Unmounting bridge owner cancels active wait cleanly
             gain = 0.1f
             app.frame()
