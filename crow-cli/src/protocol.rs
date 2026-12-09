@@ -294,6 +294,13 @@ pub struct ProgressEvent {
     pub duration_ms: Option<u64>,
     pub count: Option<u64>,
     pub sub_step: bool,
+    pub done: Option<u64>,
+    pub total: Option<u64>,
+    pub bytes_done: Option<u64>,
+    pub bytes_total: Option<u64>,
+    pub item: Option<String>,
+    pub unit: Option<String>,
+    pub label: Option<String>,
 }
 
 /// Streaming notification emitted by `crow-daemon` during a JSON-RPC request.
@@ -526,6 +533,25 @@ pub fn parse_notification_event(method: &str, params: Option<&JsonValue>) -> Opt
                 .get("subStep")
                 .and_then(JsonValue::as_bool)
                 .unwrap_or(false);
+            let done = params.get("done").and_then(JsonValue::as_u64);
+            let total = params.get("total").and_then(JsonValue::as_u64);
+            let bytes_done = params.get("bytesDone").and_then(JsonValue::as_u64);
+            let bytes_total = params.get("bytesTotal").and_then(JsonValue::as_u64);
+            let item = params
+                .get("item")
+                .and_then(JsonValue::as_str)
+                .filter(|s| !s.is_empty())
+                .map(ToOwned::to_owned);
+            let unit = params
+                .get("unit")
+                .and_then(JsonValue::as_str)
+                .filter(|s| !s.is_empty())
+                .map(ToOwned::to_owned);
+            let label = params
+                .get("label")
+                .and_then(JsonValue::as_str)
+                .filter(|s| !s.is_empty())
+                .map(ToOwned::to_owned);
             Some(RpcEvent::Progress(ProgressEvent {
                 phase,
                 message: msg.to_string(),
@@ -534,6 +560,13 @@ pub fn parse_notification_event(method: &str, params: Option<&JsonValue>) -> Opt
                 duration_ms,
                 count,
                 sub_step,
+                done,
+                total,
+                bytes_done,
+                bytes_total,
+                item,
+                unit,
+                label,
             }))
         }
         "live/event" => Some(RpcEvent::LiveEvent(params.clone())),
