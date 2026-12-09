@@ -421,5 +421,37 @@ public class AgentPolicy(
     public val onStep: ((AgentStepRecord) -> Unit)? = null,
 )
 
+/**
+ * Model-facing tool descriptor exposed by [AgentBridge.tools] (AGENT-BRIDGE.md §§1–2).
+ *
+ * Carries a canonical [name], human- and model-readable [description], Draft 2020-12 JSON Schema
+ * [parametersJsonSchema] exported via `crow-schema`, and a suspend [execute] entrypoint taking raw
+ * JSON arguments and returning a JSON result string (errors are encoded in JSON, never thrown).
+ * Designed so harnesses such as `crow-agent` can register bridge tools with zero module coupling.
+ */
+public class AgentTool(
+    /** Canonical tool name (`agent_snapshot`, `agent_query`, or `agent_act`). */
+    public val name: String,
+    /** Description shown to models explaining when and how to call this tool. */
+    public val description: String,
+    /** JSON Schema (Draft 2020-12) string describing the JSON object accepted by [execute]. */
+    public val parametersJsonSchema: String,
+    /** Runs the tool with raw JSON arguments and returns a JSON result string. */
+    public val execute: suspend (argumentsJson: String) -> String,
+) {
+    override fun toString(): String = "AgentTool(name=$name)"
+
+    public companion object {
+        /** Tool name for paginated semantic screen snapshots. */
+        public const val SNAPSHOT: String = "agent_snapshot"
+
+        /** Tool name for filtered semantic component queries. */
+        public const val QUERY: String = "agent_query"
+
+        /** Tool name for executing an ordered sequence of semantic steps. */
+        public const val ACT: String = "agent_act"
+    }
+}
+
 /** Redaction sentinel substituted everywhere a secret value or secret subtree would appear. */
 public const val REDACTED_TEXT: String = "[redacted]"

@@ -250,16 +250,29 @@ class DevSurfaceRound2Test {
                                 val out =
                                     DataOutputStream(BufferedOutputStream(s.getOutputStream()))
                                 val cmd = runCatching { inp.readInt() }.getOrNull() ?: return@use
-                                if (cmd == LiveProtocol.CMD_INSPECT_TREE) {
-                                    val len = inp.readInt()
-                                    if (len > 0) inp.readFully(ByteArray(len))
-                                    val body =
-                                        """{"root":{"nodeId":"0"},"nodeCount":1}"""
-                                            .encodeToByteArray()
-                                    out.writeInt(LiveProtocol.EVT_INSPECT_TREE)
-                                    out.writeInt(body.size)
-                                    out.write(body)
-                                    out.flush()
+                                when (cmd) {
+                                    LiveProtocol.CMD_INSPECT_TREE -> {
+                                        val len = inp.readInt()
+                                        if (len > 0) inp.readFully(ByteArray(len))
+                                        val body =
+                                            """{"root":{"nodeId":"0"},"nodeCount":1}"""
+                                                .encodeToByteArray()
+                                        out.writeInt(LiveProtocol.EVT_INSPECT_TREE)
+                                        out.writeInt(body.size)
+                                        out.write(body)
+                                        out.flush()
+                                    }
+                                    LiveProtocol.CMD_SEMANTIC_SNAPSHOT -> {
+                                        val len = inp.readInt()
+                                        if (len > 0) inp.readFully(ByteArray(len))
+                                        val body =
+                                            """{"ok":true,"source":"screen","components":[],"total":0}"""
+                                                .encodeToByteArray()
+                                        out.writeInt(LiveProtocol.EVT_SEMANTIC_SNAPSHOT)
+                                        out.writeInt(body.size)
+                                        out.write(body)
+                                        out.flush()
+                                    }
                                 }
                             }
                         }

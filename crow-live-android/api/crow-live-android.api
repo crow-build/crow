@@ -76,12 +76,18 @@ public final class crow/live/android/DevAgentProtocol {
 	public static final field CMD_INSPECT_GRAPH I
 	public static final field CMD_INSPECT_TREE I
 	public static final field CMD_QUIT I
+	public static final field CMD_SEMANTIC_ACT I
+	public static final field CMD_SEMANTIC_QUERY I
+	public static final field CMD_SEMANTIC_SNAPSHOT I
 	public static final field CMD_SNAPSHOT_PNG I
 	public static final field CMD_TRACE_CAPTURE I
 	public static final field EVT_ACT_RESULT I
 	public static final field EVT_HIT_TEST I
 	public static final field EVT_INSPECT_GRAPH I
 	public static final field EVT_INSPECT_TREE I
+	public static final field EVT_SEMANTIC_ACT_RESULT I
+	public static final field EVT_SEMANTIC_QUERY I
+	public static final field EVT_SEMANTIC_SNAPSHOT I
 	public static final field EVT_SNAPSHOT_OK I
 	public static final field EVT_TRACE_DATA I
 	public static final field EVT_TREE_DUMP I
