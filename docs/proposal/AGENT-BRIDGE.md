@@ -411,6 +411,50 @@ Where round 1 was answered differently (round 2 verdicts above):
 - **One install, not AND-composed hooks.** A second install throws, which is simpler to reason about than composing hooks, and no code can loosen the policy.
 - **The kind shortcut is prefixed** (`kind:slider`) instead of tiered or ambiguous.
 
+## B2 build notes
+
+Decisions locking down details left open by §§1–11 before implementing slice B2:
+
+1. **Tool API (`AgentTool`, `bridge.tools`, `bridge.call`).**
+   - `AgentTool` carries `name: String`, `description: String`, `parametersJsonSchema: String` (Draft 2020-12 JSON Schema exported directly by `crow-schema`'s `Schema.toJsonSchema()`), and `execute: suspend (argumentsJson: String) -> String`.
+   - `bridge.tools` exposes three tools in fixed order: `agent_snapshot`, `agent_query`, and `agent_act`. Each tool's `execute` delegates to `bridge.call(name, argumentsJson)`.
+   - `bridge.call(tool, argumentsJson)` never throws on bad tool names, malformed JSON, unknown fields, duplicate keys, or runtime step failures (only `CancellationException` propagates). It dispatches onto the Android main thread via `crow.ui.UiThread.dispatcher` when called from a background dispatcher (and runs inline when already on the main looper).
+2. **Schema shapes and JSON envelopes (`crow-schema`).**
+   - All argument JSON is parsed with `Schema.safeParseJson(argumentsJson)` using strict defaults (`allowUnknownFields = false`, `allowDuplicateKeys = false`, `maxDepth = 64`). Validation failures return `{"ok":false,"error":{"message":"...","issues":[{"path":"$.steps[0].value","code":"...","message":"..."}]}}` with no `"source":"screen"` tag (no screen data is included).
+   - `agent_snapshot`: `{ "from"?: integer >= 0 (default 0) }`.
+   - `agent_query`: `{ "text"?: string | null, "within"?: string | null, "kind"?: AgentKind serialName | null, "from"?: integer >= 0 (default 0) }`.
+   - `agent_act`: `{ "steps": [ Step, ... ] }` (`minItems = 1`). Each `Step` is a `Schemas.discriminatedUnion("action", ...)` with explicit named fields per action so models receive strict per-action JSON Schema (`oneOf` with `"const"` discriminators) and located field errors:
+     - `press`: `{ "action": "press", "target": string, "item"?: string | null }`
+     - `longPress`, `doublePress`, `expand`, `collapse`, `dismiss`: `{ "action": "<name>", "target": string }`
+     - `setChecked`: `{ "action": "setChecked", "target": string, "checked": boolean }`
+     - `setText`: `{ "action": "setText", "target": string, "text": string, "submit"?: boolean (default false) }`
+     - `setNumber`: `{ "action": "setNumber", "target": string, "value": number }`
+     - `setRange`: `{ "action": "setRange", "target": string, "start": number, "end": number }` (cross-field refinement rejects `start > end` at `$.steps[i].start`)
+     - `select`, `scrollTo`: `{ "action": "<name>", "target": string, "item": string }`
+     - `perform`: `{ "action": "perform", "target": string, "name": string }`
+     - `back`: `{ "action": "back", "target"?: string (default "") }`
+     - `expect`: `{ "action": "expect", "target": string, "key": AgentKey serialName, "value": string | number | boolean | null }`
+     - `waitUntil` is omitted from the `agent_act` tool schema until slice B3 implements §8.
+   - Success envelopes carry `"ok": true` and `"source": "screen"`:
+     - `agent_snapshot` / `agent_query`: `{"ok":true,"source":"screen","components":[...],"total":N}` (plus `"more":M` when non-null; component optional fields omitted when null/default to stay compact).
+     - `agent_act`: `{"ok":<bool>,"source":"screen","results":[...],"changes":[...],"error":<null or {"step":i,"message":"...","notRun":k}>}`.
+3. **`subscribe` lifetime, settling, origin, and threading.**
+   - `subscribe(listener: (AgentChange) -> Unit): Disposable` must be called on the UI thread; listeners are invoked synchronously on the UI thread on a snapshotted list so disposing or subscribing inside a callback is safe.
+   - **Zero idle cost:** `AgentBridge` attaches its `SemanticWindow.watch` and `@CrowMotionSpi` observers only while at least one subscriber is registered, and disposes both immediately when the last `Disposable` is disposed or when `installAgentBridge`'s `Owner` cleans up.
+   - **Settled delivery:** Changes are buffered while `layoutPending`, `activePointers > 0`, or any finite spring reported via `@CrowMotionSpi` is running. Once settled (post-draw frame or scheduled `requestFrame` for semantics-only mutations), the bridge diffs the redacted screen against the last settled baseline and emits one `AgentChange` (`source = "screen"`) per changed `AgentKey`. Secret value changes and `agentHidden` subtrees produce zero entries.
+   - **Origin attribution:** `crow-ui` maintains a lightweight monotonic `originSeq` + `lastNonAppOrigin` on `SemanticWindowWatchers` updated inside `withChangeOrigin` only when watchers are active (zero cost when idle). `subscribe` latches the latest non-App origin observed before settling (`Person` or `Agent`), emits changes with it, and resets to `App` once a settled frame completes so subsequent app-driven mutations report `ChangeOrigin.App`.
+4. **`activeStep` and `activeComponent`.**
+   - `AgentBridge` updates `activeStep: Read<AgentStep?>` (redacted for secret targets) and a companion `activeComponent: Read<AgentComponent?>` (the resolved redacted `AgentComponent`) as each step runs, calling `flush()` so UI highlight rings track even when a step targets a ref (`c12`) or `kind:slider`, and resets both to `null` in `finally`.
+5. **`crow mcp` semantic mode (`LiveProtocol`, `CrowDevAgent`, `CrowMcpServer`).**
+   - `LiveProtocol` / `DevAgentProtocol` add three opcodes (`CMD_SEMANTIC_SNAPSHOT = 15`, `CMD_SEMANTIC_QUERY = 16`, `CMD_SEMANTIC_ACT = 17`) and matching events (`EVT_SEMANTIC_SNAPSHOT = 110`, `EVT_SEMANTIC_QUERY = 111`, `EVT_SEMANTIC_ACT_RESULT = 112`), leaving existing pointer/tree opcodes (`CMD_INSPECT_TREE`, `CMD_ACT`) intact for layout debugging and `crow inspect`.
+   - `crow-ui` exposes `@CrowSemanticsSpi fun CrowView.semanticWindow(): SemanticWindow` so `crow-live-android` (debug-only, depending on `crow-agent-bridge`) uses the app's installed bridge if present or caches one private bridge weakly per `SemanticWindow` (preserving ref tombstones without occupying the single-install slot).
+   - `CrowDevAgent` runs `CMD_SEMANTIC_ACT` on a main-thread coroutine (`CoroutineDispatcher` backed by `mainThreadRunner`), never inside `runOnMainSync`, so the main looper keeps drawing frames and serving approval sheets. The socket thread waits up to `bridge.timeoutMillis` (not the 15 s latch) and probes the connection once an act runs past 100 ms (treating both `SocketTimeoutException` and Android `LocalSocket` `EAGAIN`/"Try again" as still-connected), cancelling the coroutine on EOF / broken pipe.
+   - In `CrowMcpServer`, `crow_snapshot` defaults to `mode = "semantic"` (routing to `CMD_SEMANTIC_QUERY` when `text`/`within`/`kind` is set, else `CMD_SEMANTIC_SNAPSHOT`) and keeps `mode = "raw"` (`CMD_INSPECT_TREE`). `crow_act` defaults to `mode = "semantic"` (`steps` -> `CMD_SEMANTIC_ACT`, with socket read timeout sized to the bridge timeout) and keeps `mode = "pointer"` (`action` -> `CMD_ACT`; omitting `mode` while passing legacy `action` without `steps` continues to route to pointer mode for compatibility).
+6. **Mixer demo in `apps/showcase`.**
+   - Lives in `apps/showcase/src/main/kotlin/crow/showcase/mixer/AgentMixerStudio.kt` as `ShowcaseRoute.AgentMixer` (deep link `crow://showcase/mixer`, Explore tile `"Agent Mixer Console"`).
+   - Installs a bridge scoped to the studio with `AgentPolicy.allow` opening a Lens `Sheet` when `req.confirm != null`, suspending until Approve/Cancel/dismiss and closing the sheet cleanly before returning `true`.
+   - Includes continuous (`Crossfader`, `Master Gain`) and stepped (`Deck A Tempo`, `EQ Low`, `EQ High`) Lens sliders, Lens `Switch` toggles (`Deck A Cue`, `Deck B Cue`, `Sync Lock`, `Master Mute`), Lens `Tabs` (`Mixer`, `Presets`, `Settings`), a 24-item scrolling preset `LazyColumn`, an in-memory `agentSecret()` `OpenRouter API Key` password `Input` in Settings (never persisted or logged), an `agentConfirm` `"Reset"` button, a live accent ring following `activeStep`/`activeComponent`, and a settled change feed via `subscribe`.
+
 ## Credits
 
 ui-sdk's agent bridge (https://ui-sdk.dev/docs/agents): `snapshot`, `query`, `act`, `subscribe`, the step shape, label resolution with ambiguity errors, the three marks, `allow`, `source` on changes. Credit goes in ACKNOWLEDGMENTS.md with B1.
