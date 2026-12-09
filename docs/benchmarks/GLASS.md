@@ -65,7 +65,24 @@ Same phone, now at 120 Hz (an 8.3 ms budget; MIUI drops to 60 Hz when idle, so s
 
 **Where the GPU time went** (Perfetto plus one-change-at-a-time A/B on the phone): Crow's drop shadow was a runtime shader drawn every frame (~1.25 ms of GPU); it now draws from a cached layer (`setUseCompositingLayer`), re-run only when the glass changes. The lens's RenderEffect layer was the size of the blur's padding, so every frame filled a texture about 1.6× (bar) to 2.2× (round button) the glass; it is now the shape plus the room the lens's swell and reach need. The lens shader itself (~0.8 ms) is unchanged. Together: GPU p50 from 6.9 to 5.0 ms, level with HooshOne and 0.4 ms above Kyant, which draws no shadow.
 
-**What is still open:** Crow's frame tail. It has 2–10× more frames over 16 ms than the other two in every run, including the cool ones, so heat alone does not explain it. Crow's UI thread records 1.7 ms a frame against HooshOne's 0.5 ms (Perfetto, `Record View#draw()`), because each glass re-records its backdrop every frame; that is the next change to try. The counts swing widely run to run for all three (HooshOne had 587 janky frames in one traced run), so judge a fix on several interleaved runs.
+**What was still open:** Crow's frame tail. It has 2–10× more frames over 16 ms than the other two in every run, including the cool ones, so heat alone does not explain it. Crow's UI thread records 1.7 ms a frame against HooshOne's 0.5 ms (Perfetto, `Record View#draw()`), because each glass re-records its backdrop every frame; that is the next change to try (done below: it fixed the UI thread, not the tail). The counts swing widely run to run for all three (HooshOne had 587 janky frames in one traced run), so judge a fix on several interleaved runs.
+
+## Real Phone at 120 Hz: backdrops on the UI thread (2026-12-09)
+
+Same phone and harness. A Perfetto trace of Crow scrolling (with `Trace` sections added for the run, not committed) showed the glass frame hook taking 1.16 ms of a 1.54 ms UI recording, and most of that replaying glass beneath glass: each of the six surfaces replayed every glass-containing sibling below it, labels included, as drawing ops. Two changes (`agent/glass-backdrop`): a subtree with glass inside is replayed once per content change into its own `RenderNode` that every backdrop above draws by reference, and glass-free nodes met during a replay get their own layer. In the trace, the hook went from 1.16 to 0.60 ms and the recording from 1.54 to 1.06 ms per frame, in the same phone state.
+
+Then 4 interleaved rounds of `crow` before and after, `hooshone` and `kyant` (`release`, `compile -m speed`, 12 swipes each; the two Crow builds share a package, so each is reinstalled before its run). Medians across rounds; raw output: [glass-lab-phone-sd695-2026-12-09-replay/](glass-lab-phone-sd695-2026-12-09-replay/) (`ab.jsonl`, with the CPU cooling level and battery temperature at the start of each run).
+
+| Flavor | Total p50 / p90 / p99 (ms) | UI p50 / p90 (ms) | RenderThread p50 (ms) | GPU p50 (ms) | Frames > 16 ms per run |
+|---|---:|---:|---:|---:|---:|
+| `crow` before | 13.74 / 20.82 / 24.04 | 1.92 / 2.58 | 6.20 | 5.14 | 7, 367, 425, 404 |
+| `crow` after | 12.46 / 21.26 / 25.38 | **0.80** / 1.38 | 6.37 | 4.98 | 108, 303, 638, 329 |
+| `hooshone` | 11.55 / 12.43 / 13.94 | 0.73 / 1.29 | 5.74 | 5.05 | 6, 7, 10, 5 |
+| `kyant` | 12.04 / 13.39 / 22.20 | 0.74 / 1.35 | 6.73 | 4.58 | 31, 125, 17, 377 |
+
+**What it says:** Crow's UI thread is now level with HooshOne and Kyant (0.80 ms against 0.73 and 0.74). **The frame tail did not move**, so the UI thread was not its cause. The phone heated during the runs (CPU cooling level 1 at the start, 4 by round 3), and the slow frames come with it.
+
+**Where slow frames go:** the recorder now keeps every stage of each frame over 16 ms (`slow` in its JSON). In two more rounds of `crow` after and `hooshone` ([slow-frames.jsonl](glass-lab-phone-sd695-2026-12-09-replay/slow-frames.jsonl)), both libraries' slow frames look the same: RenderThread command issue 5.3–7.4 ms plus GPU 4.2–5.8 ms, with the UI thread under 1.5 ms. Each library had one run with 5–7 slow frames and one with 128–204 in that pair, so the tail is the RenderThread falling behind on a throttled CPU, for everyone. Crow's RenderThread median sits ~0.6 ms above HooshOne's in every round (6.37 against 5.74), so more of its frames cross the line; that RenderThread gap is the next change to look for, with a RenderThread Perfetto trace before any fix.
 
 ## Emulator Smoke Data (NOT Performance Claims)
 

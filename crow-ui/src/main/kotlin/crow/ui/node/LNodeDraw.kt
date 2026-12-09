@@ -307,8 +307,13 @@ private fun LNode.recordLayer(l: RenderNode) {
         l.setOutline(outline)
     }
     val c = l.beginRecording()
-    drawSelf(c, 0f, 0f)
-    l.endRecording()
+    val replaying = GlassSurface.pauseReplay()
+    try {
+        drawSelf(c, 0f, 0f)
+    } finally {
+        GlassSurface.resumeReplay(replaying)
+        l.endRecording()
+    }
 }
 
 /**
@@ -323,6 +328,7 @@ internal fun LNode.draw(canvas: Canvas, ox: Float, oy: Float) {
     // Replayed into a glass backdrop with glass inside: drawn here, never through (or into)
     // its layer, so the frost standing in for that glass stays in the backdrop.
     val replay = glassBelow > 0 && GlassSurface.replayingBackdrop
+    if (GlassSurface.replayingBackdrop && glassBelow == 0) promoteForBackdrop()
     if (
         !replay &&
             Build.VERSION.SDK_INT >= 29 &&
@@ -755,13 +761,51 @@ internal fun LNode.drawBeneathChild(
         crow.signals.untrack {
             for (c in list) {
                 if (c === stop) break
-                if (c.glassBelow == 0) c.promoteForBackdrop()
-                c.draw(canvas, sx + c.x, sy + c.y)
+                if (c.glassBelow > 0 && Build.VERSION.SDK_INT >= 29 && canvas.isHardwareAccelerated)
+                    c.drawReplayed(canvas, sx + c.x, sy + c.y)
+                else c.draw(canvas, sx + c.x, sy + c.y)
             }
         }
     }
     out[0] = sx + stop.x
     out[1] = sy + stop.y
+}
+
+/**
+ * Draws a subtree with glass inside into a backdrop from its replay recording: the subtree as a
+ * backdrop sees it (glass as frost), recorded at most once per content change and shared by every
+ * glass above it, so n stacked glass surfaces replay each other n times a change, not n² / 2.
+ */
+@TargetApi(29)
+private fun LNode.drawReplayed(canvas: Canvas, ox: Float, oy: Float) {
+    if (has(LNode.F_HIDDEN) || has(LNode.F_DORMANT) || isUnplaced) return
+    val e = ext()
+    val r =
+        e.replayLayer
+            ?: RenderNode("crow-glass-replay").also {
+                it.setClipToBounds(false) // as drawn inline: nothing is cut at the node's bounds
+                e.replayLayer = it
+            }
+    val generation = GlassSurface.replayGeneration
+    if (
+        e.replayGeneration != generation ||
+            !r.hasDisplayList() ||
+            r.width != measuredWidth ||
+            r.height != measuredHeight
+    ) {
+        e.replayGeneration = generation
+        r.setPosition(0, 0, measuredWidth, measuredHeight)
+        val c = r.beginRecording()
+        try {
+            draw(c, 0f, 0f)
+        } finally {
+            r.endRecording()
+        }
+    }
+    canvas.save()
+    canvas.translate(ox, oy)
+    canvas.drawRenderNode(r)
+    canvas.restore()
 }
 
 private fun LNode.drawEntry(canvas: Canvas, ox: Float, oy: Float, e: NodeExt, entry: DrawEntry) {
