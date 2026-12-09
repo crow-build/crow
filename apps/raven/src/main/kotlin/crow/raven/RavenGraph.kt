@@ -1,5 +1,7 @@
 package crow.raven
 
+import android.content.Intent
+import android.net.Uri
 import crow.agent.AgentDirectory
 import crow.agent.Capability
 import crow.agent.FileScopeStore
@@ -13,7 +15,6 @@ import crow.agent.android.AndroidNotificationBackend
 import crow.agent.android.AndroidNotificationStore
 import crow.agent.android.AndroidPhonePool
 import crow.agent.android.AndroidVaultStore
-import crow.raven.ravens.RavenScopes
 import crow.inject.App
 import crow.inject.AppGraph
 import crow.inject.Provides
@@ -37,6 +38,7 @@ import crow.raven.models.OpenRouterModelSource
 import crow.raven.notify.RavenNotifications
 import crow.raven.notify.RavenShortcuts
 import crow.raven.ravens.RavenReplies
+import crow.raven.ravens.RavenScopes
 import crow.raven.ravens.Ravens
 import crow.raven.safety.RavenNotificationAccess
 import crow.raven.safety.ReactiveScopeStore
@@ -338,11 +340,32 @@ public fun ravenTimers(
 /** A raven's conversation replies through [RavenReplies]; a chat from before ravens, [TurnRunner]. */
 @Provides(App::class)
 public fun conversationState(
+    process: ProcessHost,
     repository: ConversationRepository,
     runner: TurnRunner,
     ravenReplies: RavenReplies,
-): ConversationState =
-    ConversationState(repository, runner, ravenReplies, isRavenConversation = { Ravens.ravenIdOf(it) != null })
+): ConversationState {
+    val androidContext = runCatching { process.androidContext }.getOrNull()
+    return ConversationState(
+        repository,
+        runner,
+        ravenReplies,
+        isRavenConversation = { Ravens.ravenIdOf(it) != null },
+        // A card's link opens in the browser; a card only ever offers https:// (`RAVEN-R10.md` §5).
+        openUrl = { url ->
+            if (androidContext != null) {
+                try {
+                    androidContext.startActivity(
+                        Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    )
+                } catch (_: Throwable) {
+                    // No browser or handler available; stay in the conversation.
+                }
+            }
+        },
+        cardScope = process.owner.coroutineScope,
+    )
+}
 
 /** Outbox (`files/raven/outbox.json`) and Android notification channels/actions (`RAVEN-R6.md` §5). */
 @Provides(App::class)

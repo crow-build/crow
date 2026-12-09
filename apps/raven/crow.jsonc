@@ -82,6 +82,7 @@
     "crow-agent": "bom",
     "crow-agent-android": "bom",
     "crow-agent-ui": "bom",
+    "crow-genui": "bom",
     "crow-system": "bom",
     "crow-lens": "bom",
     "crow-lens-agent": "bom",

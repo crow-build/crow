@@ -1,5 +1,6 @@
 package crow.raven.conversation
 
+import crow.genui.GenUiSpec
 import crow.raven.backend.ChatTurn
 import crow.raven.data.MessageRole
 import crow.raven.data.MessageStatus
@@ -52,7 +53,8 @@ public object Turns {
     }
 
     public fun preview(text: String): String {
-        val oneLine = text.replace(WHITESPACE, " ").trim()
+        // A card previews as its fallback text, never as the JSON lines that draw it.
+        val oneLine = GenUiSpec.extractFallbackText(text).replace(WHITESPACE, " ").trim()
         return if (oneLine.length <= 96) oneLine else oneLine.take(95).trimEnd() + "…"
     }
 
