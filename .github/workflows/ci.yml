@@ -111,6 +111,7 @@ jobs:
             :crow-live-android:testReleaseUnitTest \
             :crow-guide:testReleaseUnitTest \
             :crow-markdown:testReleaseUnitTest \
+            :crow-genui:testReleaseUnitTest \
             :crow-media:testReleaseUnitTest \
             :crow-material3:testReleaseUnitTest \
             :crow-lens:testReleaseUnitTest \

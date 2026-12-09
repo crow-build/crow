@@ -102,6 +102,7 @@ val coreModules =
             "crow-ui-test",
             "crow-guide",
             "crow-markdown",
+            "crow-genui",
             "crow-media",
             "crow-system",
         )
@@ -119,6 +120,7 @@ val checkDesignSystemHygiene =
                     "crow-lens-agent",
                     "crow-guide",
                     "crow-markdown",
+                    "crow-genui",
                 )
                 .map {
                 File(base, it)
@@ -214,6 +216,7 @@ val publishedModules =
         "crow-live-android",
         "crow-guide",
         "crow-markdown",
+        "crow-genui",
         "crow-media",
         "crow-system",
         "crow-material3",

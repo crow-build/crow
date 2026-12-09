@@ -20,6 +20,18 @@ Asked after a survey of how the open projects do it: Vercel's json-render, Googl
 3. **Charts are in v1, drawn once and themeable** (review decision 5 as amended).
 4. **A clean `send_message` button sends on tap** (review decision 1), as MCP Apps' `ui/message`, the Apps SDK's `sendFollowUpMessage` and ChatKit's custom actions do. A tainted card shows the exact text to confirm, then sends it as `Provenance.Untrusted`.
 
+## Build notes
+
+**R10a (2026-12-09, Claude).** Built as the body describes, with these choices:
+
+1. **`{"$bind":"/path"}` in props becomes the text `"{{/path}}"` when the parser reads it.** A bound prop is then ordinary text that the component's `crow-schema` props check like any other, and every catalog resolves both forms one way (`GenUiStateStore.interpolate`). Binds inside `call_tool` arguments stay as they are and are filled in when the person taps (`GenUiStateStore.resolveArgs`).
+2. **The 18 standard components are defined once, in `crow-genui` (`GenUiStandard`):** their types, descriptions and props schemas. The basic, Lens and any future catalog render the same contract, so a spec, and the prompt that asks for it, is the same in every app. Renderers join the catalog in R10b.
+3. **Unknown props are dropped before the schema check**, using the property names in the schema's own JSON Schema, so a model adding a prop such as `color` loses that prop, not the whole node.
+4. **`GenUiSpec.reachableIds` mounts each node once**, from the root, at most 10 deep. A second parent or a cycle is ignored, so a densely linked spec can't make the renderer walk an exponential tree.
+5. **A snapshot can arrive across several lines.** A first line that opens an object without closing it starts a snapshot, which renders once the whole object has arrived.
+6. **`open_url` rejects Unicode hosts.** Only the punycode form opens, so one script can't pass for another site.
+7. **The prompt section** for the standard catalog is 3,564 characters, under the 3,600 budget (`GenUiPromptBudgetTest`). Its example parses with no diagnostics, which the test also checks.
+
 ## 1. Landscape and prior art
 
 Several strong systems tackle generative UI for agents. Each makes a distinct trade-off; Crow adopts the ideas that fit native 120 Hz Android and skips WebView/iframe overhead (new inspirations go into [ACKNOWLEDGMENTS.md](../../ACKNOWLEDGMENTS.md) when R10 lands):
