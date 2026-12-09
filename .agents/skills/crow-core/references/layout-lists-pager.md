@@ -50,7 +50,7 @@ Modifiers follow **Compose order-dependent chain semantics** (e.g., `padding` be
 | **Surface & Clip** | `background(color, shape)` *(live color)*, `background(brush, shape)` *(live brush)*, `border(width, color, shape)` *(live color)*, `clip(shape)`, `shadow(elevation, shape)`. Shapes: `RectangleShape`, `CircleShape`, `RoundedCornerShape(12.dp)` |
 | **Layer & Offset** | `graphicsLayer { alpha; scaleX; scaleY; scale; translationX; translationY; rotation; transformOriginX; transformOriginY; compositingStrategy }` *(zero relayout; does NOT move hit-testing; `CompositingStrategy.Offscreen` keeps the node in its own GPU buffer, for big static content that moves every frame, and costs width × height × 4 bytes)*, `offset { Offset(xPx, yPx) }` *(moves draw + hit-testing + a11y)*, `clipInsets { left; top; right; bottom }` |
 | **Callbacks** | `onSizeChanged { w, h -> }`, `onPlaced { x, y, w, h -> }`, `onGloballyPositioned { rootX, rootY, w, h -> }` *(never run during measure)* |
-| **Input & Focus** | `clickable { }`, `combinedClickable(onClick = {}, onLongClick = {})`, `minimumTouchTarget(size = 48.dp)` *(expands hit area + TalkBack bounds centered without changing layout/draw; nearest real bounds wins on overlap)*, `draggable(...)`, `anchoredDraggable(...)`, `focusable(enabled, interaction)`, `focusRequester(req)`, `onFocusChanged { }`, `onKeyEvent { }`, `consumeTouches()` |
+| **Input & Focus** | `clickable { }`, `combinedClickable(onClick = {}, onLongClick = {})`, `minimumTouchTarget(size = 48.dp)` *(expands hit area + TalkBack bounds centered without changing layout/draw; nearest real bounds wins on overlap)*, `draggable(...)`, `anchoredDraggable(...)`, `focusable(enabled, interaction)`, `focusRequester(req)`, `onFocusChanged { }`, `onFocusVisibleChanged { }`, `onKeyEvent { }`, `rovingFocus(state)` *(and `LazyListState` overload)*, `rovingItem(state, key, ...)`, `consumeTouches()` |
 | **Scroll & Coord** | `verticalScroll(state, enabled = true)`, `horizontalScroll(state, enabled = true)`, `nestedScroll(connection)`, `collapsible(...)`, `bringIntoViewRequester(req)`, `anchor(ref)`, `sharedElement(key)` |
 
 ## Layout Direction / RTL (`crow.runtime.LayoutDirection` + `crow.ui`)
@@ -205,3 +205,31 @@ ScaffoldBase(
 }
 ```
 Provides `LocalScrollCoordinator`; use `crow.material3.Scaffold` or `crow.lens.LensScaffold` when building inside a design system.
+
+## Roving Focus & Typeahead (`crow.ui`)
+
+Collapse composite widgets (tabs, segmented controls, radio groups, menus, toolbars, listboxes) to one Tab stop with arrow/D-pad navigation (`Horizontal`, `Vertical`, `Both`), RTL horizontal mirroring, `Home`/`End`, optional `loop`, disabled skipping + focus recovery, `selectionFollowsFocus`, and Unicode-aware typeahead—without fighting TalkBack (all enabled items stay focusable and accessible for swipe exploration).
+
+```kotlin
+val selection = SelectionGroupState.single("all")
+val roving = RovingFocusState<String>(
+    orientation = RovingOrientation.Horizontal,
+    loop = true,
+    remember = false,                // Tab re-enters preferred/selected item
+    selectionFollowsFocus = true,    // arrows & typeahead select; Tab entry does not
+    preferredKey = { selection.selectedItem.value },
+    typeahead = TypeaheadState(timeoutMillis = 500L), // lazy expiry; injectable clock for tests
+)
+Row(Modifier.rovingFocus(roving)) {
+    for (id in listOf("all", "active", "done")) {
+        SelectableItemBase(
+            item = id,
+            state = selection,
+            modifier = Modifier.rovingItem(roving, key = id),
+        ) { Text(id) }
+    }
+}
+```
+- **Virtualized `LazyColumn`/`LazyRow`:** Use `Modifier.rovingFocus(state, lazyListState, count = { items.size }, keyAt = { items[it].id }, enabledAt = { !items[it].disabled }, labelAt = { items[it].label })` so `End`, arrows, typeahead, and Tab re-entry scroll uncomposed items into view and focus them on the same frame once placed.
+- **Typeahead (`TypeaheadState`):** `query` and `isActive` are plain (non-signal) properties with lazy expiration against `clock` (default `UiClock.uptimeMillis()`). Idle `Space` activates the focused item; active `Space` continues a multi-word query (`"save a"` → `"Save as"`). Normalization folds Latin accents, Arabic/Persian variants, and case while preserving Japanese Kana voiced marks (`か` ≠ `が`) and Hangul syllables (`가` ≠ `각`).
+- **Core `RadioGroup`:** `RadioGroup` + `RadioButtonBase` already wire roving focus (`Both`, `loop = true`, `remember = false`, `selectionFollowsFocus = true`, typeahead) automatically.

@@ -75,6 +75,7 @@ public final class crow/ui/test/HeadlessApp : java/lang/AutoCloseable {
 	public final fun isOnScreen (Lcrow/ui/test/Bounds;)Z
 	public final fun key (II)V
 	public static synthetic fun key$default (Lcrow/ui/test/HeadlessApp;IIILjava/lang/Object;)V
+	public final fun keyChar (Ljava/lang/String;)V
 	public final fun openDeepLink (Ljava/lang/String;)V
 	public final fun png (Ljava/io/File;)Ljava/io/File;
 	public final fun resize (II)V
