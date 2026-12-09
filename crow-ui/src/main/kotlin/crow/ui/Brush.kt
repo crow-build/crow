@@ -310,6 +310,76 @@ public class ShaderUniforms internal constructor() {
         setPlatformShaderFloat2(s, name, x, y)
     }
 
+    /** Sets a `uniform float3` (or `uniform half3`) named [name] to ([x], [y], [z]). */
+    public fun float3(name: String, x: Float, y: Float, z: Float) {
+        val s =
+            runtimeShader
+                ?: error("ShaderUniforms can only be used inside a ShaderBrush uniforms block")
+        setPlatformShaderFloat3(s, name, x, y, z)
+    }
+
+    /** Sets a `uniform float4` (or `uniform half4`) named [name] to ([x], [y], [z], [w]). */
+    public fun float4(name: String, x: Float, y: Float, z: Float, w: Float) {
+        val s =
+            runtimeShader
+                ?: error("ShaderUniforms can only be used inside a ShaderBrush uniforms block")
+        setPlatformShaderFloat4(s, name, x, y, z, w)
+    }
+
+    /**
+     * Sets a float/half uniform array or matrix (such as `uniform float4 rects[8]` or
+     * `uniform float3x3 transform`) named [name] to [values].
+     */
+    public fun floatArray(name: String, values: FloatArray) {
+        val s =
+            runtimeShader
+                ?: error("ShaderUniforms can only be used inside a ShaderBrush uniforms block")
+        setPlatformShaderFloatArray(s, name, values)
+    }
+
+    /** Sets a `uniform int` (or `uniform short`) named [name] to [value]. */
+    public fun int(name: String, value: Int) {
+        val s =
+            runtimeShader
+                ?: error("ShaderUniforms can only be used inside a ShaderBrush uniforms block")
+        setPlatformShaderInt(s, name, value)
+    }
+
+    /** Sets a `uniform int2` (or `uniform short2`) named [name] to ([x], [y]). */
+    public fun int2(name: String, x: Int, y: Int) {
+        val s =
+            runtimeShader
+                ?: error("ShaderUniforms can only be used inside a ShaderBrush uniforms block")
+        setPlatformShaderInt2(s, name, x, y)
+    }
+
+    /** Sets a `uniform int3` (or `uniform short3`) named [name] to ([x], [y], [z]). */
+    public fun int3(name: String, x: Int, y: Int, z: Int) {
+        val s =
+            runtimeShader
+                ?: error("ShaderUniforms can only be used inside a ShaderBrush uniforms block")
+        setPlatformShaderInt3(s, name, x, y, z)
+    }
+
+    /** Sets a `uniform int4` (or `uniform short4`) named [name] to ([x], [y], [z], [w]). */
+    public fun int4(name: String, x: Int, y: Int, z: Int, w: Int) {
+        val s =
+            runtimeShader
+                ?: error("ShaderUniforms can only be used inside a ShaderBrush uniforms block")
+        setPlatformShaderInt4(s, name, x, y, z, w)
+    }
+
+    /**
+     * Sets an int/short uniform array (such as `uniform int flags[4]` or `uniform int2 pts[4]`)
+     * named [name] to [values].
+     */
+    public fun intArray(name: String, values: IntArray) {
+        val s =
+            runtimeShader
+                ?: error("ShaderUniforms can only be used inside a ShaderBrush uniforms block")
+        setPlatformShaderIntArray(s, name, values)
+    }
+
     /**
      * Sets a color uniform (`layout(color) uniform half4` or `float4`) named [name] to the ARGB
      * color [argb].

@@ -176,6 +176,7 @@ class ShaderTest {
             }
     }
 
+    @Suppress("CR4004") // Robolectric's native SkSL rejects AGSL's `layout(color)` qualifier.
     @Test
     fun shaderBrushUniformsTrackSignalsAndReRecordOnlyThatNode() {
         val agsl =
@@ -589,6 +590,79 @@ class ShaderTest {
                     "fallback gradient right should be greenish",
                 )
                 assertNotEquals(leftPx, rightPx)
+            }
+    }
+
+    @Suppress("CR4004") // Robolectric's native SkSL rejects AGSL's `layout(color)` qualifier.
+    @Test
+    fun typedUniformSettersBindFloatVectorsIntsAndArrays() {
+        val agsl =
+            """
+            uniform float3 uPos;
+            uniform float4 uRect;
+            uniform float uWeights[2];
+            uniform int uMode;
+            uniform int2 uGrid;
+            uniform int3 uTriple;
+            uniform int4 uQuad;
+            uniform int uFlags[2];
+            uniform half4 uTint;
+            half4 main(float2 fragCoord) {
+                float s = uPos.x + uRect.w + uWeights[0] + float(uMode + uGrid.x + uTriple.z + uQuad.w + uFlags[1]);
+                return half4(uTint.rgb * clamp(s, 0.0, 1.0), 1.0);
+            }
+            """
+                .trimIndent()
+        var ran = 0
+        val brush =
+            ShaderBrush(agsl = agsl, fallback = SolidColor(Red)) {
+                ran++
+                float3("uPos", 1f, 2f, 3f)
+                float4("uRect", 0f, 0f, width, height)
+                floatArray("uWeights", floatArrayOf(0.25f, 0.75f))
+                int("uMode", 1)
+                int2("uGrid", 2, 3)
+                int3("uTriple", 4, 5, 6)
+                int4("uQuad", 7, 8, 9, 10)
+                intArray("uFlags", intArrayOf(1, 0))
+                color("uTint", Blue)
+            }
+
+        headless(widthDp = 60, heightDp = 60, density = 1f) {
+                Box(Modifier.size(40.dp).background(brush))
+            }
+            .use { app ->
+                app.settle()
+                app.drawHardware()
+                assertEquals(1, ran)
+                assertIs<RuntimeShader>(app.root.child(0).shaderCache?.cachedShader(brush))
+            }
+    }
+
+    @Suppress("CR4004")
+    @Test
+    fun colorSetterFallsBackForPlainHalf4WithoutLayoutColor() {
+        val agsl =
+            """
+            uniform half4 uTint;
+            half4 main(float2 fragCoord) {
+                return uTint;
+            }
+            """
+                .trimIndent()
+        var ran = 0
+        val brush =
+            ShaderBrush(agsl = agsl, fallback = SolidColor(Red)) {
+                ran++
+                color("uTint", Green)
+            }
+        headless(widthDp = 60, heightDp = 60, density = 1f) {
+                Box(Modifier.size(40.dp).background(brush))
+            }
+            .use { app ->
+                app.settle()
+                app.drawHardware()
+                assertEquals(1, ran)
             }
     }
 }
