@@ -39,14 +39,15 @@ public final class crow/motion/Motion {
 }
 
 public abstract interface class crow/motion/MotionObserver {
-	public abstract fun onMotionEvent (Ljava/lang/Object;Z)V
+	public abstract fun onMotionEvent (Ljava/lang/Object;ZZ)V
 }
 
 public final class crow/motion/MotionSpi {
 	public static final field INSTANCE Lcrow/motion/MotionSpi;
 	public final fun getHasObservers ()Z
 	public final fun observe (Lcrow/motion/MotionObserver;)Lkotlin/jvm/functions/Function0;
-	public final fun report (Ljava/lang/Object;Z)V
+	public final fun report (Ljava/lang/Object;ZZ)V
+	public static synthetic fun report$default (Lcrow/motion/MotionSpi;Ljava/lang/Object;ZZILjava/lang/Object;)V
 }
 
 public final class crow/motion/Spring {

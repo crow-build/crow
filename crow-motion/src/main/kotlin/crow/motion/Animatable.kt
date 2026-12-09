@@ -140,11 +140,12 @@ public class Animatable(initial: Float, private val threshold: Float = 0.001f) :
             finish()
             return
         }
-        if (!running.peek()) {
+        val wasRunning = running.peek()
+        if (!wasRunning) {
             running.value = true
             Driver.add(this)
         }
-        reportMotion(running = true)
+        reportMotion(running = true, retarget = wasRunning)
     }
 
     /**
@@ -223,8 +224,8 @@ public class Animatable(initial: Float, private val threshold: Float = 0.001f) :
     }
 
     @OptIn(CrowMotionSpi::class)
-    private fun reportMotion(running: Boolean) {
-        if (MotionSpi.hasObservers) MotionSpi.report(this, running)
+    private fun reportMotion(running: Boolean, retarget: Boolean = false) {
+        if (MotionSpi.hasObservers) MotionSpi.report(this, running, retarget)
     }
 }
 
