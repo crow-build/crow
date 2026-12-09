@@ -41,6 +41,14 @@ Asked after a survey of how the open projects do it: Vercel's json-render, Googl
 5. **A tainted card's root shows where its content came from** ("Built from example.com"), and every action call passes the `GenUiSecurityPolicy` on, so the app confirms or marks it.
 6. **The basic catalog leaves icons out.** Core has no icon font; the Lens catalog (R10c) draws them with `crow-symbols`.
 
+**R10c (2026-12-09, Claude).** Built as the body describes, with these choices:
+
+1. **A fence's slot gets its block in place while it streams, and remounts once when the block commits** (measured). So a card's state lives outside the slot: `GenUiStateRegistry` (in `crow-genui`, not tied to Markdown) keeps one `GenUiStreamState` per key, and the Markdown slot keys it by `LocalMarkdownBlockId`. Saving `registry.edits()` with the message and passing them back as `restoredEdits` is how R10e persists answers.
+2. **`LensGenUiCatalog.default(...)` became `LensGenUiComponent` plus `LensGenUiCards`.** The catalog is the standard one (`GenUiStandard.catalog()`); Lens supplies the `@Ui` dispatcher, and `LensGenUiCards(registry, handler, security)` is what `AgentMarkdown(genUi = ...)` takes. `LensGenUiFence` draws any other fence as Markdown's own code block (`DefaultMarkdownCodeBlock`).
+3. **A card that can't render shows its fallback text and its source under "View source"**; while the first lines stream it shows Lens skeletons.
+4. **A segmented choice with no value shows its first option as a seed**, so it never reads as the person's answer and never replaces a default the spec set.
+5. **The Lens switch sits beside its label**, as in Lens's own rows, named by the label for TalkBack.
+
 ## 1. Landscape and prior art
 
 Several strong systems tackle generative UI for agents. Each makes a distinct trade-off; Crow adopts the ideas that fit native 120 Hz Android and skips WebView/iframe overhead (new inspirations go into [ACKNOWLEDGMENTS.md](../../ACKNOWLEDGMENTS.md) when R10 lands):

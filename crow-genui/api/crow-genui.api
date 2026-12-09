@@ -887,6 +887,14 @@ public final class crow/genui/GenUiStandardKt {
 	public static final fun component (Lcrow/genui/GenUiCatalogBuilder;Lcrow/genui/GenUiComponentType;)V
 }
 
+public final class crow/genui/GenUiStateRegistry {
+	public fun <init> (Lcrow/genui/GenUiCatalog;Lkotlin/jvm/functions/Function1;)V
+	public synthetic fun <init> (Lcrow/genui/GenUiCatalog;Lkotlin/jvm/functions/Function1;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun edits ()Ljava/util/Map;
+	public final fun getCatalog ()Lcrow/genui/GenUiCatalog;
+	public final fun state (J)Lcrow/genui/GenUiStreamState;
+}
+
 public final class crow/genui/GenUiStateStore {
 	public static final field Companion Lcrow/genui/GenUiStateStore$Companion;
 	public static final field MAX_SNAPSHOT_BYTES I

@@ -112,9 +112,22 @@ public final class crow/lens/agent/LensAgentMarkdownTypography {
 	public fun toString ()Ljava/lang/String;
 }
 
+public final class crow/lens/agent/LensGenUiCards {
+	public fun <init> (Lcrow/genui/GenUiStateRegistry;Lcrow/genui/GenUiActionHandler;Lcrow/genui/GenUiSecurityPolicy;)V
+	public synthetic fun <init> (Lcrow/genui/GenUiStateRegistry;Lcrow/genui/GenUiActionHandler;Lcrow/genui/GenUiSecurityPolicy;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun getHandler ()Lcrow/genui/GenUiActionHandler;
+	public final fun getRegistry ()Lcrow/genui/GenUiStateRegistry;
+	public final fun getSecurity ()Lcrow/genui/GenUiSecurityPolicy;
+}
+
+public final class crow/lens/agent/LensGenUiKt {
+	public static final fun LensGenUiComponent (Lcrow/genui/GenUiRenderContext;Lkotlin/jvm/functions/Function3;Lcrow/runtime/UiScope;)V
+	public static final fun LensGenUiFence (Lcrow/markdown/MarkdownBlock$CodeBlock;Lcrow/lens/agent/LensGenUiCards;Lcrow/signals/Prop;Lcrow/runtime/UiScope;)V
+}
+
 public final class crow/lens/agent/MarkdownDefaultsKt {
-	public static final fun AgentMarkdown (Ljava/lang/String;ZLcrow/ui/Modifier;Lcrow/markdown/MarkdownStyle;Lcrow/markdown/MarkdownComponents;Lcrow/markdown/MarkdownParserOptions;Lcrow/markdown/MarkdownCallbacks;ZLcrow/signals/Prop;Lcrow/signals/BooleanProp;Lcrow/runtime/UiScope;)V
-	public static synthetic fun AgentMarkdown$default (Ljava/lang/String;ZLcrow/ui/Modifier;Lcrow/markdown/MarkdownStyle;Lcrow/markdown/MarkdownComponents;Lcrow/markdown/MarkdownParserOptions;Lcrow/markdown/MarkdownCallbacks;ZLcrow/signals/Prop;Lcrow/signals/BooleanProp;Lcrow/runtime/UiScope;ILjava/lang/Object;)V
+	public static final fun AgentMarkdown (Ljava/lang/String;ZLcrow/ui/Modifier;Lcrow/markdown/MarkdownStyle;Lcrow/markdown/MarkdownComponents;Lcrow/markdown/MarkdownParserOptions;Lcrow/markdown/MarkdownCallbacks;ZLcrow/lens/agent/LensGenUiCards;Lcrow/signals/Prop;Lcrow/signals/BooleanProp;Lcrow/runtime/UiScope;)V
+	public static synthetic fun AgentMarkdown$default (Ljava/lang/String;ZLcrow/ui/Modifier;Lcrow/markdown/MarkdownStyle;Lcrow/markdown/MarkdownComponents;Lcrow/markdown/MarkdownParserOptions;Lcrow/markdown/MarkdownCallbacks;ZLcrow/lens/agent/LensGenUiCards;Lcrow/signals/Prop;Lcrow/signals/BooleanProp;Lcrow/runtime/UiScope;ILjava/lang/Object;)V
 	public static final fun AgentMessageText (Ljava/lang/String;Lcrow/ui/Modifier;ZLkotlin/jvm/functions/Function5;Lcrow/signals/Prop;Lcrow/signals/BooleanProp;Lcrow/runtime/UiScope;)V
 	public static synthetic fun AgentMessageText$default (Ljava/lang/String;Lcrow/ui/Modifier;ZLkotlin/jvm/functions/Function5;Lcrow/signals/Prop;Lcrow/signals/BooleanProp;Lcrow/runtime/UiScope;ILjava/lang/Object;)V
 }
