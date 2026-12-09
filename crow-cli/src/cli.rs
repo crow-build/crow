@@ -224,9 +224,11 @@ pub enum Command {
         project_dir: String,
         host: String,
         port: u16,
+        standalone: bool,
     },
     Lsp {
         project_dir: String,
+        standalone: bool,
     },
 }
 
@@ -460,6 +462,7 @@ fn long_flag_token(long: &'static str) -> &'static str {
         "emulator" => "--emulator",
         "no-emulator" => "--no-emulator",
         "no-path" => "--no-path",
+        "standalone" => "--standalone",
         _ => long,
     }
 }
@@ -1241,10 +1244,12 @@ fn build_typed_command(
                 project_dir: project_or_dot(),
                 host,
                 port,
+                standalone: m.bool_flags.remove("standalone").unwrap_or(false),
             })
         }
         "lsp" => Ok(Command::Lsp {
             project_dir: project_or_dot(),
+            standalone: m.bool_flags.remove("standalone").unwrap_or(false),
         }),
         other => Err(CliError::usage(format!("Unknown command '{other}'"))),
     }
@@ -1780,6 +1785,17 @@ mod tests {
                 project_dir: "/tmp/app".into(),
                 host: "127.0.0.1".into(),
                 port: 19900,
+                standalone: false,
+            }
+        );
+
+        assert_eq!(
+            cmd(&["mcp", "--standalone", "--project", "/tmp/app"]),
+            Command::Mcp {
+                project_dir: "/tmp/app".into(),
+                host: "127.0.0.1".into(),
+                port: 19876,
+                standalone: true,
             }
         );
 
@@ -1787,6 +1803,15 @@ mod tests {
             cmd(&["lsp", "--project", "/tmp/ws"]),
             Command::Lsp {
                 project_dir: "/tmp/ws".into(),
+                standalone: false,
+            }
+        );
+
+        assert_eq!(
+            cmd(&["lsp", "--standalone", "-C", "/tmp/ws"]),
+            Command::Lsp {
+                project_dir: "/tmp/ws".into(),
+                standalone: true,
             }
         );
     }

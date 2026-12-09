@@ -629,7 +629,18 @@ const MCP_FLAGS: &[FlagSpec] = &[
         Some("19876"),
         "Default dev agent port (default: 19876)",
     ),
+    FlagSpec::bool_flag(
+        "standalone",
+        None,
+        "Run in a dedicated JVM instead of routing through the shared crow-daemon",
+    ),
 ];
+
+const LSP_FLAGS: &[FlagSpec] = &[FlagSpec::bool_flag(
+    "standalone",
+    None,
+    "Run in a dedicated JVM instead of routing through the shared crow-daemon",
+)];
 
 const SKILLS_ADD_ARGS: &[ArgSpec] = &[ArgSpec {
     name: "name",
@@ -920,7 +931,7 @@ pub const COMMANDS: &[CommandSpec] = &[
         group: CommandGroup::InspectAndEditor,
         usage_args: "",
         summary: "Start the stdio MCP server for AI agents",
-        about: "Starts Crow's Model Context Protocol (MCP) stdio JSON-RPC server for AI coding agents (crow_build, crow_test, crow_preview, crow_diagnostics, crow_hot_reload, crow_snapshot, crow_act, crow_inspect_signals, crow_trace, crow_screenshot).",
+        about: "Starts Crow's Model Context Protocol (MCP) stdio JSON-RPC server for AI coding agents via the shared crow-daemon (pass --standalone for a dedicated JVM). Exposes crow_build, crow_test, crow_preview, crow_diagnostics, crow_hot_reload, crow_snapshot, crow_act, crow_inspect_signals, crow_trace, and crow_screenshot.",
         accepts_json: false,
         case_insensitive_subcommand: false,
         subcommands: &[],
@@ -933,24 +944,24 @@ Client configuration (Claude Code / Cursor / VS Code):
       \"crow\": { \"command\": \"crow\", \"args\": [\"mcp\"] }
     }
   }",
-        examples: &["crow mcp", "crow mcp -C /path/to/app"],
+        examples: &["crow mcp", "crow mcp -C /path/to/app", "crow mcp --standalone"],
     },
     CommandSpec {
         name: "lsp",
         group: CommandGroup::InspectAndEditor,
         usage_args: "",
         summary: "Start the stdio Language Server for editors",
-        about: "Starts Crow's Language Server Protocol (LSP) stdio server for editors and IDEs (real-time K2 and CR1001–CR2007 diagnostics, quick-fixes, hover, completion, definition).",
+        about: "Starts Crow's Language Server Protocol (LSP) stdio server for editors and IDEs via the shared crow-daemon (pass --standalone for a dedicated JVM): real-time K2 and CR1001–CR2007 diagnostics, quick-fixes, hover, completion, and definition.",
         accepts_json: false,
         case_insensitive_subcommand: false,
         subcommands: &[],
         args: &[],
-        flags: &[],
+        flags: LSP_FLAGS,
         notes: "\
 Editor configuration (VS Code / Neovim / Zed):
   command:   crow lsp
   filetypes: kotlin (*.kt)",
-        examples: &["crow lsp", "crow lsp -C /path/to/app"],
+        examples: &["crow lsp", "crow lsp -C /path/to/app", "crow lsp --standalone"],
     },
     CommandSpec {
         name: "skills",
