@@ -8,8 +8,17 @@ Status: design proposal, 2026-12-09; reviewed 2026-12-09 (see Review decisions, 
 2. **R10d's offline tool settlement waits.** In v1 a `call_tool` tap enqueues `UiToolRequest`, and the runner settles it like any model-made tool call, followed by a normal model turn that sees the result. This needs no `AgentReplay` rewriting and no synthetic user note. The zero-token offline path is an optimization that needs its own replay proof, and it comes after R10e if the phone shows the extra turn is slow.
 3. **Persisted UI state is capped and bounded by the conversation.** `genui_state` rows die with their message as well as their conversation (deleting one message deletes its card state), and a corrupt row is dropped with the card falling back to its initial state, never a crash. R10e adds both tests.
 4. **The prompt budget is measured in characters.** `crow-agent` budgets its context window in characters (`AgentRunner.DEFAULT_CONTEXT_CHARS`), not tokens, so `GenUiPromptBudgetTest` fails when the built section exceeds 3,600 characters (about the 950 tokens the body estimates). Ravens without the UI section (a setting per raven, default on for the primary) pay nothing.
-5. **No `Chart` in R10b's unstyled catalog until R10c.** `BasicGenUiCatalog` ships `Chart` as an accessible `KeyValueList` (label, value). The drawn chart lands once, styled, in the Lens catalog, so the canvas code isn't written twice.
-6. **Sequencing:** R10 starts after 0.1.3 (the founder's plan, 2026-12-09). The founder answers questions 1 to 3 (and 4 as amended by decision 1) before R10a.
+5. **The chart is drawn once, in `crow-genui`, and themed by parameters** (amended by the founder's answer to question 3). The first version of this decision put the drawn chart only in the Lens catalog, so the unstyled catalog (and any Material 3 app, since there is no M3 catalog) would have shown a list instead. Now `crow-genui`'s `Chart` takes its colors and text styles as parameters: `BasicGenUiCatalog` passes neutral defaults, `LensGenUiCatalog` passes Lens tokens, and a future M3 catalog can pass its own. The canvas code is still written once.
+6. **Sequencing:** R10 starts after 0.1.3 (the founder's plan, 2026-12-09). The founder answered questions 1 to 4 on 2026-12-09 (below).
+
+## Founder answers (2026-12-09; override the body and the review decisions above)
+
+Asked after a survey of how the open projects do it: Vercel's json-render, Google's A2UI, MCP Apps, OpenAI's Apps SDK and ChatKit, and the Vercel AI SDK.
+
+1. **Delivery: the inline ```` ```crow-ui ```` JSONL fence.** It follows json-render, the closest prior art for layout the model composes from a catalog: patches stream in the reply's own text, one turn. The tool-call designs (AI SDK, MCP Apps, Apps SDK) render templates a developer wrote, with the model supplying data. `crow-genui` stays format-agnostic, so a template or tool path can come later. None of the surveyed projects re-prompts until a spec parses; like json-render, a bad element is dropped or falls back.
+2. **A `call_tool` button follows the same R7 rules as a tool call the model made.** This replaces the body's "always show `ApprovalCard`". Every project surveyed decides approval per tool, not per button (OpenAI's `destructiveHint`, MCP Apps leaving consent to the host, A2UI's user-activation gate). A tool R7 lets run, runs on the tap. A tool that needs approval shows the `ApprovalCard` with the harness's real tool title and arguments, never the model's button label. A tainted card always asks, `Once` only, naming its taint sources.
+3. **Charts are in v1, drawn once and themeable** (review decision 5 as amended).
+4. **A clean `send_message` button sends on tap** (review decision 1), as MCP Apps' `ui/message`, the Apps SDK's `sendFollowUpMessage` and ChatKit's custom actions do. A tainted card shows the exact text to confirm, then sends it as `Provenance.Untrusted`.
 
 ## 1. Landscape and prior art
 
