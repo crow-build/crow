@@ -2011,6 +2011,7 @@ public final class crow/ui/OverlayQueueKt {
 public final class crow/ui/OverlayScope {
 	public final fun dismiss ()V
 	public final fun getBackProgress ()Lcrow/signals/Read;
+	public final fun getOpenedFromKeyboard ()Lcrow/signals/Read;
 	public final fun getPhase ()Lcrow/signals/Read;
 	public final fun getPlacement ()Lcrow/signals/Read;
 	public final fun getProgress ()Lcrow/signals/Read;

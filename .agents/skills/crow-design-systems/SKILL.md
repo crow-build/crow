@@ -23,8 +23,8 @@ In Crow, design systems are **optional** (`crow-material3`, `crow-lens`) layered
 
 ## Layers (ui-sdk's terms)
 
-1. **Behaviors** — logic with no node: `Interaction`, `Modifier.interaction`, `.clickable`, `.draggable`, `.transformable`, `Indication`, nested scroll, `AnchorRef` placement.
-2. **Primitives** — state with its actions: `SelectionGroupState`, `DisclosureState`, `SwipeToDismissState`, `OverlayQueueState`, `BalloonState`.
+1. **Behaviors** — logic with no node: `Interaction`, `Modifier.interaction`, `.clickable`, `.draggable`, `.transformable`, `.rovingFocus`, `.rovingItem`, `Indication`, nested scroll, `AnchorRef` placement.
+2. **Primitives** — state with its actions: `SelectionGroupState`, `RovingFocusState`, `TypeaheadState`, `DisclosureState`, `SwipeToDismissState`, `OverlayQueueState`, `BalloonState`.
 3. **Unstyled components** — the `*Base` functions (`ButtonBase`, `ToggleBase`, `SwitchBase`, `SliderBase`, `DialogBase`, `PopupBase`, `SheetBase`, `BalloonBase`): node, role, states, focus, accessibility; no look.
 4. **Design systems** — `crow-material3`, `crow-lens`, or your own: style the unstyled components. Independent libraries, not interchangeable skins.
 
