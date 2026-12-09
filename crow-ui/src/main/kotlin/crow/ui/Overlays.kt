@@ -348,6 +348,17 @@ public class OverlayScope internal constructor(internal val entry: OverlayEntry)
     public fun dismiss() {
         entry.requestDismiss()
     }
+
+    /**
+     * Reactive flag that becomes `true` once this anchored overlay opens while its trigger
+     * ([OverlayPlacement.Anchored.anchor]) held keyboard-visible input focus (for example via
+     * `Enter` or `Space`), and resets to `false` when the overlay closes.
+     *
+     * Menus observe this to move keyboard focus to their first enabled item while leaving
+     * touch-opened menus unfocused.
+     */
+    public val openedFromKeyboard: Read<Boolean>
+        get() = entry.openedFromKeyboardSignal
 }
 
 /** The overlay this code is inside, if any. */
@@ -652,6 +663,8 @@ internal class OverlayEntry(
     val backProgress = Animatable(0f, threshold = 0.002f)
     val phase = signal(OverlayPhase.Entering)
     val resolved = externalSignal<ResolvedPlacement?>(null)
+    val openedFromKeyboardSignal = externalSignal(false)
+    var openedFromKeyboard: Boolean = false
     val backLayer = BackLayer(0)
     private val scope = OverlayScope(this)
 
@@ -752,17 +765,25 @@ internal class OverlayEntry(
         if (wasMounted && !closing && !releasing) return
         closing = false
         releasing = false
+        val anchorNode = (placement as? OverlayPlacement.Anchored)?.anchor?.node
+        val hf = host.view.hostFocus
+        val fromKeyboard = anchorNode != null && hf.focused === anchorNode && hf.focusedVisible
+        openedFromKeyboard = fromKeyboard
         if (!wasMounted) mount()
         phase.value = OverlayPhase.Entering
         transition.animateTo(1f, Spring.Default) { finished ->
             if (finished && !closing) phase.value = OverlayPhase.Open
         }
         host.opened(this)
+        if (openedFromKeyboardSignal.peek() != fromKeyboard) {
+            openedFromKeyboardSignal.value = fromKeyboard
+        }
     }
 
     fun close() {
         if (!isMounted || closing) return
         closing = true
+        openedFromKeyboardSignal.value = false
         phase.value = OverlayPhase.Exiting
         host.closing(this)
         if (!exitAnimated) {
@@ -879,6 +900,8 @@ internal class OverlayEntry(
         transition.snapTo(0f)
         backProgress.snapTo(0f)
         resolved.value = null
+        openedFromKeyboard = false
+        if (openedFromKeyboardSignal.peek()) openedFromKeyboardSignal.value = false
         dismissRequested = false
         exitAnimated = false
     }
@@ -1017,6 +1040,11 @@ internal class OverlayHost(val view: PlatformHost, val root: LNode, val env: UiE
                 if (focused != null && (entryNode == null || !isInside(focused, entryNode)))
                     view.hostFocus.clearFocus() // also suspends the IME
             }
+        } else if (entry.openedFromKeyboard && !entry.effectivelyHidden) {
+            val focused = view.hostFocus.focused
+            if (focused != null && (entryNode == null || !isInside(focused, entryNode))) {
+                entry.savedFocus = focused
+            }
         }
         val shouldAnnounce = entry.isAccessiblePane && !entry.announcedOpen
         if (shouldAnnounce) {
@@ -1113,7 +1141,7 @@ internal class OverlayHost(val view: PlatformHost, val root: LNode, val env: UiE
         while (e != null) {
             val target = e.savedFocus
             if (target != null && target.canTakeFocus) {
-                view.hostFocus.requestFocus(target)
+                view.hostFocus.requestFocus(target, fromKeyboard = e.openedFromKeyboard)
                 break
             }
             e = e.opener
