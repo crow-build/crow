@@ -1815,7 +1815,7 @@ public class AgentBridge internal constructor(
         settleCheckScheduled = false
 
         motionStopObserving =
-            MotionSpi.observe { token, running ->
+            MotionSpi.observe { token, running, _ ->
                 latchWindowOrigin()
                 if (running) {
                     subscriberActiveMotions += token
@@ -2030,14 +2030,24 @@ public class AgentBridge internal constructor(
      */
     private class MotionCaptureWindow {
         private val active = LinkedHashSet<Any>()
+        private val inFlightBefore = HashSet<Any>()
+        private var blockDone = false
         private var startedSinceCheck = false
         private var closed = false
-        private val observer = MotionObserver { token, running ->
+        private val observer = MotionObserver { token, running, retarget ->
             if (running) {
+                // A retarget after the block, of an animation this window never saw start, was
+                // in flight before the step: app work such as a timed fade moving a slider
+                // thumb every frame. Counting it would hold the step until that work ends.
+                if (token in inFlightBefore || (blockDone && retarget && token !in active)) {
+                    inFlightBefore += token
+                    return@MotionObserver
+                }
                 active += token
                 startedSinceCheck = true
             } else {
                 active.remove(token)
+                inFlightBefore.remove(token)
             }
         }
         private val stopObserving: () -> Unit = MotionSpi.observe(observer)
@@ -2050,6 +2060,7 @@ public class AgentBridge internal constructor(
         }
 
         suspend fun settleAfterBlock(window: SemanticWindow): Boolean {
+            blockDone = true
             try {
                 val timeScale = Motion.timeScale
                 if (timeScale <= 0f || Motion.clock == null) {

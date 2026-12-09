@@ -14,7 +14,9 @@ import crow.agent.bridge.AgentTool
 import crow.agent.bridge.AgentValue
 import crow.agent.bridge.REDACTED_TEXT
 import crow.agent.bridge.installAgentBridge
+import crow.motion.Animatable
 import crow.motion.CrowMotionSpi
+import crow.motion.Motion
 import crow.motion.MotionSpi
 import crow.runtime.PasswordTransformation
 import crow.runtime.TextState
@@ -873,6 +875,74 @@ class AgentBridgeB3Test {
             val dynRes = dynHandle.result()
             assertFalse(dynRes.ok)
             assertTrue(dynRes.error?.message?.contains("Can't inspect a secret") == true, dynRes.error?.message)
+        }
+    }
+
+    @Test
+    fun aStepSettlesWhileAppWorkKeepsRetargetingAndRelayingOut() {
+        // App work running before and during the step: a level meter whose spring is retargeted
+        // every frame, with a readout that changes (and so needs layout) every frame. Neither is
+        // the step's work, so the step must not wait for it to end.
+        val meter = Animatable(0f)
+        var cued by signal(false)
+        var loopFrames = 0
+
+        headless {
+            installAgentBridge()
+            Column(Modifier.fillMaxSize()) {
+                Text("Level ${(meter.value * 1000).toInt()}")
+                SwitchBase(
+                    checked = cued,
+                    onCheckedChange = { cued = it },
+                    modifier = Modifier.size(48.dp, 32.dp).semantics { contentDescription = "Cue" },
+                ) {}
+                // The step's own layout change, so its settle runs frames.
+                if (cued) Text("Cued")
+            }
+        }.use { app ->
+            val clock = checkNotNull(Motion.clock)
+            fun loop() {
+                clock.requestFrame {
+                    if (loopFrames++ < 300) {
+                        meter.animateTo((loopFrames % 7) / 7f)
+                        loop()
+                    }
+                }
+            }
+            loop()
+            app.frames(5)
+
+            val handle = app.agent().start(AgentStep("Cue", AgentAction.SetChecked(true)))
+            var frames = 0
+            while (!handle.isDone && frames < 400) {
+                app.frame()
+                frames++
+            }
+            val res = handle.result()
+            assertTrue(res.ok, res.error?.message)
+            assertTrue(cued)
+            assertTrue(frames < 30, "Step waited $frames frames on app work it didn't start")
+            assertTrue(loopFrames < 300, "The app loop must still be running when the step settles")
+        }
+    }
+
+    @Test
+    fun aStepStillWaitsForASpringItRetargetsInItsHandler() {
+        // The spring was in flight before the step, but the step's own handler retargets it, so
+        // it is the step's work (AGENT-BRIDGE.md §6: retargets count).
+        val drawer = Animatable(0f)
+        headless {
+            installAgentBridge()
+            Column(Modifier.fillMaxSize()) {
+                ButtonBase(onClick = { drawer.animateTo(0f) }) { Text("Close") }
+            }
+        }.use { app ->
+            drawer.animateTo(1f)
+            app.frames(3)
+            assertTrue(drawer.isRunning)
+            val res = app.agent().act(AgentStep("Close", AgentAction.Press()))
+            assertTrue(res.ok, res.error?.message)
+            assertFalse(drawer.isRunning, "The act returned before the spring its step retargeted")
         }
     }
 
