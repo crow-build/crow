@@ -71,6 +71,15 @@ public object TaintSources {
     public const val PREFIX_SHARE: String = "share:"
 
     /**
+     * Prefix for a generated UI card's own label (`"genui:<what>"`, `RAVEN-R10.md`). A card built
+     * from outside content names that content's sources; this prefix is for a card that names none.
+     */
+    public const val PREFIX_GENUI: String = "genui:"
+
+    /** Label for a tainted card whose sources weren't recorded ([InboxEvent.UiToolRequest]). */
+    public const val GENUI_CARD: String = "${PREFIX_GENUI}card"
+
+    /**
      * Label for untrusted text that names no source (a tool result without
      * [ToolExecutionResult.source], an unlabeled external event, or a message logged before R7b).
      * Kept so an explanation never claims one source is the whole story when another, unnamed one

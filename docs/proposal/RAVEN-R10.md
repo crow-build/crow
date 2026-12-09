@@ -49,6 +49,14 @@ Asked after a survey of how the open projects do it: Vercel's json-render, Googl
 4. **A segmented choice with no value shows its first option as a seed**, so it never reads as the person's answer and never replaces a default the spec set.
 5. **The Lens switch sits beside its label**, as in Lens's own rows, named by the label for TalkBack.
 
+**R10d (2026-12-09, Claude).** Built as founder answer 2 describes, with these choices:
+
+1. **A tap is queued, then placed.** `InboxEvent.UiToolRequest` is absorbed as `AgentEvent.UiToolRequested`. The runner turns it into an assistant tool call (`AssistantMessage` and `ToolCallRequested` with `fromUi = true`, call id `ui_<id>`) only when no other call is open. Two taps together, or a tap while another call waits for approval, are settled one after the other. That keeps every call followed by its own result, as OpenRouter requires. A run that stops or fails drops its queued taps.
+2. **The call then meets R7's ladder as the model's calls do** (scope, unknown tool, capability, vault placeholder, phone pool, always-ask with biometrics, Ask grants). One rule is added: a call from a tainted card always asks, as an `Action` and `Once` only, even for a ReadOnly tool, naming the card's sources (`genui:card` when it names none). A normal model turn follows and sees the result.
+3. **Card arguments get the same redaction as everything else.** A known secret typed into a card is redacted before it reaches the log, and a `{{vault:...}}` placeholder is refused because every tool is `VaultConsumerMode.Forbidden`. A future mode that lets tools take vault items must still refuse card calls.
+4. **`fromUi` is written only when true**, so a log without card taps is byte-identical to before.
+5. **`AgentPrompt.compose(extraSections = ...)`** appends host sections last, a blank line apart. Raven passes the catalog prompt in R10e.
+
 ## 1. Landscape and prior art
 
 Several strong systems tackle generative UI for agents. Each makes a distinct trade-off; Crow adopts the ideas that fit native 120 Hz Android and skips WebView/iframe overhead (new inspirations go into [ACKNOWLEDGMENTS.md](../../ACKNOWLEDGMENTS.md) when R10 lands):

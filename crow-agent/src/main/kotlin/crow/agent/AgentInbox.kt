@@ -1,10 +1,12 @@
 package crow.agent
 
+import crow.agent.AgentJsonCodec.arr
 import crow.agent.AgentJsonCodec.bool
 import crow.agent.AgentJsonCodec.num
 import crow.agent.AgentJsonCodec.obj
 import crow.agent.AgentJsonCodec.optLong
 import crow.agent.AgentJsonCodec.optString
+import crow.agent.AgentJsonCodec.optStringList
 import crow.agent.AgentJsonCodec.parseObject
 import crow.agent.AgentJsonCodec.reqBool
 import crow.agent.AgentJsonCodec.reqLong
@@ -88,6 +90,24 @@ public sealed interface InboxEvent {
             require(hopCount >= 0) { "hopCount must be non-negative: $hopCount" }
         }
     }
+
+    /**
+     * The person tapped a card button that runs the app's tool [toolName] with [argumentsJson]
+     * (`RAVEN-R10.md`, R10d). The runner records it as a tool call and runs it through the same
+     * approvals as a call the model made, then the model takes a turn that sees the result. A
+     * card built from outside content ([uiTainted]) always asks first, `Once` only, naming
+     * [taintSources]. A vault placeholder in the arguments is refused like any other (every tool is
+     * [VaultConsumerMode.Forbidden]); a future mode that lets a tool take vault items must still
+     * refuse a card's call, since nothing on a card shows which secret a button would spend.
+     */
+    public data class UiToolRequest(
+        val id: String,
+        val toolName: String,
+        val argumentsJson: String,
+        val uiTainted: Boolean,
+        val taintSources: List<String> = emptyList(),
+        override val createdAtMillis: Long,
+    ) : InboxEvent
 }
 
 /** One queued [InboxEvent] paired with its monotonically increasing inbox sequence number [seq]. */
@@ -359,6 +379,16 @@ public class FileAgentInbox(
                             )
                             .toTypedArray()
                     )
+                is InboxEvent.UiToolRequest ->
+                    obj(
+                        "type" to str("ui_tool_request"),
+                        "id" to str(event.id),
+                        "toolName" to str(event.toolName),
+                        "argumentsJson" to str(event.argumentsJson),
+                        "uiTainted" to bool(event.uiTainted),
+                        "taintSources" to arr(event.taintSources.map(::str)),
+                        "ts" to num(event.createdAtMillis),
+                    )
             }.toJsonString()
 
         fun decodeInboxEvent(raw: String): InboxEvent {
@@ -405,6 +435,15 @@ public class FileAgentInbox(
                             o.optLong("hopCount")?.toInt()?.also {
                                 check(it >= 0) { "Negative hopCount: $it" }
                             } ?: 0,
+                    )
+                "ui_tool_request" ->
+                    InboxEvent.UiToolRequest(
+                        id = o.reqString("id"),
+                        toolName = o.reqString("toolName"),
+                        argumentsJson = o.reqString("argumentsJson"),
+                        uiTainted = o.reqBool("uiTainted"),
+                        taintSources = o.optStringList("taintSources"),
+                        createdAtMillis = ts,
                     )
                 else -> throw IllegalStateException("Unknown InboxEvent type: '$type'")
             }
