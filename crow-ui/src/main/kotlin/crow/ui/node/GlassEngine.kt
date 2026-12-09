@@ -722,10 +722,10 @@ internal class GlassSurface(
             rec.translate(-shift.toFloat(), -shift.toFloat())
             if (scale > 0f) {
                 // The small layer (its own offscreen buffer) holds a node that blurs the
-                // scaled-down
-                // backdrop: the blur runs inside that buffer, at its size. On the layer itself a
-                // RenderEffect would run when the layer is composited, under the upscale below, at
-                // full resolution (Gemini's v3 review).
+                // scaled-down backdrop, so the blur runs at that size while the layers are
+                // rendered, before the frame's main pass. Without this layer the blur still runs
+                // small but during the main pass, which cost 0.75 ms more GPU time on a tiled
+                // phone GPU (docs/benchmarks/GLASS.md).
                 val sw = ceil(bw * scale).toInt()
                 val sh = ceil(bh * scale).toInt()
                 val small =
