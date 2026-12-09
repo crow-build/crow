@@ -73,19 +73,9 @@ fn parses_setup_and_doctor_fix_flags_and_rejects_invalid_args() {
         let script = completions::script(sh).unwrap();
         assert!(script.contains("setup"), "{sh} completions missing setup");
         let fix_tok = if sh == "fish" { "-l fix" } else { "--fix" };
-        let emu_tok = if sh == "fish" {
-            "-l emulator"
-        } else {
-            "--emulator"
-        };
-        assert!(
-            script.contains(fix_tok),
-            "{sh} completions missing {fix_tok}"
-        );
-        assert!(
-            script.contains(emu_tok),
-            "{sh} completions missing {emu_tok}"
-        );
+        let emu_tok = if sh == "fish" { "-l emulator" } else { "--emulator" };
+        assert!(script.contains(fix_tok), "{sh} completions missing {fix_tok}");
+        assert!(script.contains(emu_tok), "{sh} completions missing {emu_tok}");
     }
 }
 
@@ -115,10 +105,7 @@ fn setup_json_dry_run_never_mutates_profile_or_daemon_lock() {
     let parsed = json::parse(&stdout).unwrap_or_else(|e| {
         panic!("expected valid JSON on stdout, got error {e}:\nstdout={stdout}")
     });
-    assert_eq!(
-        parsed.get("dryRun").and_then(JsonValue::as_bool),
-        Some(true)
-    );
+    assert_eq!(parsed.get("dryRun").and_then(JsonValue::as_bool), Some(true));
     assert_eq!(
         parsed.get("ok").and_then(JsonValue::as_bool),
         Some(false),
@@ -132,15 +119,8 @@ fn setup_json_dry_run_never_mutates_profile_or_daemon_lock() {
         .get("missingSdkPackages")
         .and_then(JsonValue::as_array)
         .expect("missingSdkPackages array");
-    assert_eq!(
-        missing.len(),
-        3,
-        "expected platform-tools, build-tools, platform: {stdout}"
-    );
-    assert!(
-        !home.join(".zshrc").exists(),
-        "dry run must not edit .zshrc"
-    );
+    assert_eq!(missing.len(), 3, "expected platform-tools, build-tools, platform: {stdout}");
+    assert!(!home.join(".zshrc").exists(), "dry run must not edit .zshrc");
     assert!(
         !crow_home.join("daemon.lock").exists(),
         "crow setup must never take daemon.lock"
@@ -166,11 +146,7 @@ fn setup_yes_installs_android_cli_sdk_emulator_and_updates_path_idempotently() {
     // Fake JDK 21 tarball (used if host has no JDK; harmless if host has one).
     let jdk_stage = tmp.join("jdk-stage");
     fs::create_dir_all(jdk_stage.join("jdk-21/bin")).unwrap();
-    fs::write(
-        jdk_stage.join("jdk-21/release"),
-        "JAVA_VERSION=\"21.0.13\"\n",
-    )
-    .unwrap();
+    fs::write(jdk_stage.join("jdk-21/release"), "JAVA_VERSION=\"21.0.13\"\n").unwrap();
     fs::write(jdk_stage.join("jdk-21/bin/java"), "#!/bin/sh\nexit 0\n").unwrap();
     let jdk_tar = tmp.join("jdk21.tar.gz");
     assert!(Command::new("tar")
@@ -250,10 +226,7 @@ exit 0
         .env("PATH", "/usr/bin:/bin")
         .env_remove("ANDROID_HOME")
         .env_remove("ANDROID_SDK_ROOT")
-        .env(
-            "CROW_ANDROID_CLI_URL",
-            format!("file://{}", fake_android.display()),
-        )
+        .env("CROW_ANDROID_CLI_URL", format!("file://{}", fake_android.display()))
         .env("CROW_JDK_URL", format!("file://{}", jdk_tar.display()))
         .output()
         .unwrap();
@@ -276,10 +249,7 @@ exit 0
     );
 
     let zshrc = fs::read_to_string(home.join(".zshrc")).unwrap();
-    assert!(
-        zshrc.contains(&crow_home.join("bin").display().to_string()),
-        "{zshrc}"
-    );
+    assert!(zshrc.contains(&crow_home.join("bin").display().to_string()), "{zshrc}");
     assert!(zshrc.contains(&sdk.display().to_string()), "{zshrc}");
     assert!(zshrc.contains("ANDROID_HOME"), "{zshrc}");
 
@@ -315,10 +285,7 @@ exit 0
         .env("PATH", "/usr/bin:/bin")
         .env_remove("ANDROID_HOME")
         .env_remove("ANDROID_SDK_ROOT")
-        .env(
-            "CROW_ANDROID_CLI_URL",
-            format!("file://{}", fake_android.display()),
-        )
+        .env("CROW_ANDROID_CLI_URL", format!("file://{}", fake_android.display()))
         .env("CROW_JDK_URL", format!("file://{}", jdk_tar.display()))
         .output()
         .unwrap();
@@ -331,10 +298,7 @@ exit 0
     let json35 = json::parse(&stdout35).unwrap();
     assert_eq!(json35.get("ok").and_then(JsonValue::as_bool), Some(true));
     assert_eq!(
-        json35
-            .get("missingSdkPackages")
-            .and_then(JsonValue::as_array)
-            .map(|a| a.len()),
+        json35.get("missingSdkPackages").and_then(JsonValue::as_array).map(|a| a.len()),
         Some(0),
         "post-install JSON must reflect installed packages: {stdout35}"
     );

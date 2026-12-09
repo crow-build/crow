@@ -49,10 +49,7 @@ fn ds04_daemon_info_debug_redacts_token() {
         !rendered.contains(secret),
         "DaemonInfo Debug must not expose plaintext token; got: {rendered}"
     );
-    assert!(
-        rendered.contains("***"),
-        "expected redacted token marker: {rendered}"
-    );
+    assert!(rendered.contains("***"), "expected redacted token marker: {rendered}");
 }
 
 /// DS-05: TCP daemon transport must refuse non-loopback endpoints before leaking the token.
@@ -70,10 +67,7 @@ fn ds05_tcp_transport_rejects_non_loopback_endpoint() {
     };
     let start = Instant::now();
     let err = DaemonStream::connect(&info, Duration::from_secs(2)).err();
-    assert!(
-        err.is_some(),
-        "expected error for non-loopback TCP endpoint"
-    );
+    assert!(err.is_some(), "expected error for non-loopback TCP endpoint");
     let err = err.unwrap();
     assert_eq!(
         err.kind(),
@@ -154,10 +148,7 @@ fn ds02_daemon_lock_rejects_symlink_and_enforces_owner_only_perms() {
     symlink(&victim, &sym_lock).unwrap();
 
     let res = DaemonLock::acquire(&sym_lock, Duration::from_millis(200));
-    assert!(
-        res.is_err(),
-        "DaemonLock::acquire must refuse symlink lock path"
-    );
+    assert!(res.is_err(), "DaemonLock::acquire must refuse symlink lock path");
     assert_eq!(
         fs::read_to_string(&victim).unwrap(),
         "KEEP_ME_INTACT",
@@ -170,16 +161,8 @@ fn ds02_daemon_lock_rejects_symlink_and_enforces_owner_only_perms() {
     let guard = DaemonLock::acquire(&fresh_lock, Duration::from_millis(500)).unwrap();
     let dir_mode = fs::metadata(&fresh_home).unwrap().permissions().mode() & 0o777;
     let file_mode = fs::metadata(&fresh_lock).unwrap().permissions().mode() & 0o777;
-    assert_eq!(
-        dir_mode, 0o700,
-        "crow_home should be 0700, got {:o}",
-        dir_mode
-    );
-    assert_eq!(
-        file_mode, 0o600,
-        "lock file should be 0600, got {:o}",
-        file_mode
-    );
+    assert_eq!(dir_mode, 0o700, "crow_home should be 0700, got {:o}", dir_mode);
+    assert_eq!(file_mode, 0o600, "lock file should be 0600, got {:o}", file_mode);
     drop(guard);
 
     let _ = fs::remove_dir_all(&dir);
@@ -209,10 +192,7 @@ fn ds20_call_rpc_rejects_mismatched_response_id() {
         let wrong = JsonObjectBuilder::new()
             .str_field("jsonrpc", "2.0")
             .int_field("id", 999)
-            .field(
-                "result",
-                JsonObjectBuilder::new().bool_field("ok", true).build(),
-            )
+            .field("result", JsonObjectBuilder::new().bool_field("ok", true).build())
             .build();
         protocol::write_frame(
             &mut conn,
@@ -289,9 +269,8 @@ fn ds28_and_ds40_cli_validation_logs_json_and_mcp_help() {
     let rc = crow_cli::execute(cmd, &dir, &dir, &mut out, &mut err);
     assert_eq!(rc, 0);
     let stdout = String::from_utf8(out).unwrap();
-    let parsed = json::parse(stdout.trim()).unwrap_or_else(|e| {
-        panic!("expected JSON output from `crow daemon logs --json`, got `{stdout}` ({e})")
-    });
+    let parsed = json::parse(stdout.trim())
+        .unwrap_or_else(|e| panic!("expected JSON output from `crow daemon logs --json`, got `{stdout}` ({e})"));
     assert!(parsed.get("lines").and_then(JsonValue::as_array).is_some());
     let _ = fs::remove_dir_all(&dir);
 
@@ -332,11 +311,7 @@ fn ds29_doctor_parses_local_properties_whitespace_and_escaped_spaces() {
         compile_sdk_override: None,
     };
     let report = doctor::diagnose(&env);
-    let sdk_check = report
-        .checks
-        .iter()
-        .find(|c| c.name == "Android SDK")
-        .unwrap();
+    let sdk_check = report.checks.iter().find(|c| c.name == "Android SDK").unwrap();
     assert!(
         sdk_check.ok,
         "expected Android SDK check to succeed with `sdk.dir = ...\\ ...`, got: {sdk_check:?}"
@@ -362,10 +337,7 @@ fn ds13_stop_daemon_cleans_stale_discovery_files() {
     fs::write(&json_path, doc.to_json_string()).unwrap();
 
     let outcome = daemon::stop_daemon(&dir).unwrap();
-    assert!(matches!(
-        outcome,
-        daemon::StopOutcome::AlreadyStopped { .. }
-    ));
+    assert!(matches!(outcome, daemon::StopOutcome::AlreadyStopped { .. }));
     assert!(
         !json_path.exists(),
         "stale daemon.json must be removed by stop_daemon"
@@ -491,10 +463,7 @@ finally:
         "cold start took {elapsed:?} (deadlock suspected — SPAWN_WAIT_TIMEOUT is 20s)"
     );
     let parsed = json::parse(stdout.trim()).unwrap();
-    assert_eq!(
-        parsed.get("running").and_then(JsonValue::as_bool),
-        Some(true)
-    );
+    assert_eq!(parsed.get("running").and_then(JsonValue::as_bool), Some(true));
     let spawned_pid = parsed.get("pid").and_then(JsonValue::as_i64).unwrap();
     assert_ne!(
         spawned_pid,
@@ -520,11 +489,7 @@ fn ds01_early_daemon_crash_fails_fast_without_waiting_full_timeout() {
     let fake_bin = fake_jdk.join("bin");
     fs::create_dir_all(&fake_bin).unwrap();
     let fake_java = fake_bin.join("java");
-    fs::write(
-        &fake_java,
-        "#!/bin/sh\necho 'simulated jvm crash' >&2\nexit 1\n",
-    )
-    .unwrap();
+    fs::write(&fake_java, "#!/bin/sh\necho 'simulated jvm crash' >&2\nexit 1\n").unwrap();
     fs::set_permissions(&fake_java, fs::Permissions::from_mode(0o755)).unwrap();
 
     let start = Instant::now();
@@ -577,11 +542,7 @@ fn ds12_find_daemon_classpath_ignores_untrusted_cwd_and_uses_canonical_exe() {
     let fake_bin = fake_jdk.join("bin");
     fs::create_dir_all(&fake_bin).unwrap();
     let fake_java = fake_bin.join("java");
-    fs::write(
-        &fake_java,
-        "#!/bin/sh\necho \"FAKE_JAVA_ARGS:$*\" >&2\nexit 1\n",
-    )
-    .unwrap();
+    fs::write(&fake_java, "#!/bin/sh\necho \"FAKE_JAVA_ARGS:$*\" >&2\nexit 1\n").unwrap();
     fs::set_permissions(&fake_java, fs::Permissions::from_mode(0o755)).unwrap();
 
     // 1. Copy `crow` into an isolated directory with NO crow-build in its ancestors.

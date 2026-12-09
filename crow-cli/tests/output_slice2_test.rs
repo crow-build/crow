@@ -24,7 +24,9 @@ use crow_cli::json::{self, JsonObjectBuilder, JsonValue};
 use crow_cli::progress::{
     render_build_summary, render_daemon_log, render_live_step, render_settled_step,
 };
-use crow_cli::protocol::{self, Frame, StepStatus, CHANNEL_HELLO, CHANNEL_RPC, PROTOCOL_VERSION};
+use crow_cli::protocol::{
+    self, Frame, StepStatus, CHANNEL_HELLO, CHANNEL_RPC, PROTOCOL_VERSION,
+};
 use crow_cli::style::{strip_ansi, visible_width};
 use crow_cli::term::TermProfile;
 use crow_cli::test_output::{render_test_report, TestCase, TestReport};
@@ -194,13 +196,7 @@ fn snapshot_settled_steps_live_frames_and_build_summary_over_fake_terminals() {
     let narrow = TermProfile::plain(34);
 
     let settled = vec![
-        render_settled_step(
-            StepStatus::Done,
-            "Loaded crow.jsonc",
-            Some(12),
-            false,
-            plain,
-        ),
+        render_settled_step(StepStatus::Done, "Loaded crow.jsonc", Some(12), false, plain),
         render_settled_step(
             StepStatus::Done,
             "Resolved 41 dependencies",
@@ -222,7 +218,13 @@ fn snapshot_settled_steps_live_frames_and_build_summary_over_fake_terminals() {
             true,
             plain,
         ),
-        render_settled_step(StepStatus::Failed, "Dexing failed", Some(320), false, plain),
+        render_settled_step(
+            StepStatus::Failed,
+            "Dexing failed",
+            Some(320),
+            false,
+            plain,
+        ),
     ];
 
     let expected_plain = concat!(
@@ -260,13 +262,7 @@ fn snapshot_settled_steps_live_frames_and_build_summary_over_fake_terminals() {
         "  \\ Dexing ...                            0.3s"
     );
 
-    let settled_ascii = render_settled_step(
-        StepStatus::Done,
-        "Loaded crow.jsonc",
-        Some(12),
-        false,
-        ascii,
-    );
+    let settled_ascii = render_settled_step(StepStatus::Done, "Loaded crow.jsonc", Some(12), false, ascii);
     assert!(settled_ascii.starts_with("  + Loaded crow.jsonc"));
     assert!(settled_ascii.ends_with("12ms"));
 
@@ -286,14 +282,8 @@ fn snapshot_settled_steps_live_frames_and_build_summary_over_fake_terminals() {
     assert!(narrow_line.ends_with("0.9s"));
 
     // Verbose daemon log line.
-    assert_eq!(
-        render_daemon_log("k2 warm cache hit", plain),
-        "  │ k2 warm cache hit"
-    );
-    assert_eq!(
-        render_daemon_log("k2 warm cache hit", ascii),
-        "  | k2 warm cache hit"
-    );
+    assert_eq!(render_daemon_log("k2 warm cache hit", plain), "  │ k2 warm cache hit");
+    assert_eq!(render_daemon_log("k2 warm cache hit", ascii), "  | k2 warm cache hit");
     let rich_log = render_daemon_log("k2 warm cache hit", rich);
     assert!(rich_log.starts_with("\x1b[2m"));
     assert_eq!(strip_ansi(&rich_log), "  │ k2 warm cache hit");
@@ -432,8 +422,13 @@ error: 2 errors; the build stopped";
         help: None,
         docs: None,
     };
-    let no_src =
-        render_diagnostic_with_source(&missing_file_diag, None, cwd, None, TermProfile::plain(80));
+    let no_src = render_diagnostic_with_source(
+        &missing_file_diag,
+        None,
+        cwd,
+        None,
+        TermProfile::plain(80),
+    );
     assert_eq!(
         no_src,
         "error: Unresolved reference: foo\n   --> Missing.kt:12:4"
@@ -520,51 +515,11 @@ fn crow_build_prints_settled_steps_and_single_non_duplicated_apk_summary() {
     fs::write(&apk_abs, vec![0u8; 2048]).unwrap();
 
     let notes = vec![
-        progress_note(
-            "manifest",
-            "running",
-            "Loading crow.jsonc",
-            5,
-            None,
-            None,
-            false,
-        ),
-        progress_note(
-            "manifest",
-            "done",
-            "Loaded crow.jsonc",
-            10,
-            Some(12),
-            None,
-            false,
-        ),
-        progress_note(
-            "sdk",
-            "running",
-            "Locating Android SDK",
-            12,
-            None,
-            None,
-            true,
-        ),
-        progress_note(
-            "sdk",
-            "done",
-            "Located Android SDK",
-            15,
-            Some(4),
-            None,
-            true,
-        ),
-        progress_note(
-            "resolve",
-            "running",
-            "Resolving dependencies",
-            20,
-            None,
-            None,
-            false,
-        ),
+        progress_note("manifest", "running", "Loading crow.jsonc", 5, None, None, false),
+        progress_note("manifest", "done", "Loaded crow.jsonc", 10, Some(12), None, false),
+        progress_note("sdk", "running", "Locating Android SDK", 12, None, None, true),
+        progress_note("sdk", "done", "Located Android SDK", 15, Some(4), None, true),
+        progress_note("resolve", "running", "Resolving dependencies", 20, None, None, false),
         progress_note(
             "resolve",
             "done",
@@ -575,15 +530,7 @@ fn crow_build_prints_settled_steps_and_single_non_duplicated_apk_summary() {
             false,
         ),
         daemon_log_note("warm K2 compiler cache hit"),
-        progress_note(
-            "compile",
-            "running",
-            "Compiling 18 Kotlin files",
-            50,
-            None,
-            Some(18),
-            false,
-        ),
+        progress_note("compile", "running", "Compiling 18 Kotlin files", 50, None, Some(18), false),
         progress_note(
             "compile",
             "done",
@@ -602,10 +549,7 @@ fn crow_build_prints_settled_steps_and_single_non_duplicated_apk_summary() {
         .str_field("apkName", "app-debug.apk")
         .int_field("apkSizeBytes", 3_100_000)
         .int_field("durationMs", 1_900)
-        .str_field(
-            "output",
-            format!("Built Android APK: {}", apk_abs.display()),
-        )
+        .str_field("output", format!("Built Android APK: {}", apk_abs.display()))
         .build();
 
     // Default piped run: top-level settled steps on stderr, no sub-steps, no daemon logs,
@@ -623,14 +567,8 @@ fn crow_build_prints_settled_steps_and_single_non_duplicated_apk_summary() {
     let stdout = String::from_utf8(out).unwrap();
     let stderr = String::from_utf8(err).unwrap();
     assert!(stderr.contains("✓ Loaded crow.jsonc"), "stderr={stderr}");
-    assert!(
-        stderr.contains("✓ Resolved 41 dependencies"),
-        "stderr={stderr}"
-    );
-    assert!(
-        stderr.contains("✓ Compiled 18 Kotlin files"),
-        "stderr={stderr}"
-    );
+    assert!(stderr.contains("✓ Resolved 41 dependencies"), "stderr={stderr}");
+    assert!(stderr.contains("✓ Compiled 18 Kotlin files"), "stderr={stderr}");
     assert!(
         !stderr.contains("Located Android SDK"),
         "sub-steps must be hidden without --verbose:\n{stderr}"
@@ -639,14 +577,8 @@ fn crow_build_prints_settled_steps_and_single_non_duplicated_apk_summary() {
         !stderr.contains("warm K2 compiler cache hit"),
         "daemon logs must be hidden without --verbose:\n{stderr}"
     );
-    assert!(
-        !stderr.contains('\r'),
-        "piped stderr must never contain CR:\n{stderr}"
-    );
-    assert!(
-        !stderr.contains("\x1b["),
-        "piped stderr must never contain ANSI:\n{stderr}"
-    );
+    assert!(!stderr.contains('\r'), "piped stderr must never contain CR:\n{stderr}");
+    assert!(!stderr.contains("\x1b["), "piped stderr must never contain ANSI:\n{stderr}");
 
     assert_eq!(
         stdout.matches("Built app-debug.apk").count(),
@@ -659,9 +591,7 @@ fn crow_build_prints_settled_steps_and_single_non_duplicated_apk_summary() {
         "Built line must not be duplicated on stderr:\n{stderr}"
     );
     assert!(
-        stdout.contains(
-            "✓ Built app-debug.apk  3.1 MB  in 1.9s   .crow/build/android/debug/app-debug.apk"
-        ),
+        stdout.contains("✓ Built app-debug.apk  3.1 MB  in 1.9s   .crow/build/android/debug/app-debug.apk"),
         "stdout={stdout}"
     );
 
@@ -797,15 +727,9 @@ fn build_renders_manifest_diagnostics_with_carets_and_preserves_them_in_json() {
     let stderr = String::from_utf8(err).unwrap();
     assert!(stderr.contains("error[invalid_regex]:"), "{stderr}");
     assert!(stderr.contains("--> crow.jsonc:3:14"), "{stderr}");
-    assert!(
-        stderr.contains("3 |   \"package\": \"Bad.Pkg\""),
-        "{stderr}"
-    );
+    assert!(stderr.contains("3 |   \"package\": \"Bad.Pkg\""), "{stderr}");
     assert!(stderr.contains("^^^^^^^^^"), "{stderr}");
-    assert!(
-        stderr.contains("error: 1 error; the build stopped"),
-        "{stderr}"
-    );
+    assert!(stderr.contains("error: 1 error; the build stopped"), "{stderr}");
 
     // JSON mode: ok=false, error.kind=invalid_manifest, diagnostics[] preserved on stdout.
     let server_j = MockServer::spawn("manifest-json", vec![], result, false);
@@ -817,10 +741,7 @@ fn build_renders_manifest_diagnostics_with_carets_and_preserves_them_in_json() {
     assert_eq!(code_j, 1);
     let stdout_j = String::from_utf8(out_j).unwrap();
     let parsed_json = json::parse(stdout_j.trim()).unwrap();
-    assert_eq!(
-        parsed_json.get("ok").and_then(JsonValue::as_bool),
-        Some(false)
-    );
+    assert_eq!(parsed_json.get("ok").and_then(JsonValue::as_bool), Some(false));
     assert_eq!(
         parsed_json
             .get("error")
@@ -859,10 +780,7 @@ fn crow_test_renders_per_case_output_and_json_lists_cases() {
             .bool_field("skipped", false)
             .int_field("durationMs", 7)
             .str_field("failureMessage", "AssertionError: expected 2 but was 1")
-            .str_field(
-                "failureLocation",
-                "src/test/kotlin/com/example/app/CounterTest.kt:14",
-            )
+            .str_field("failureLocation", "src/test/kotlin/com/example/app/CounterTest.kt:14")
             .build(),
     ]);
     let result = JsonObjectBuilder::new()
@@ -892,25 +810,16 @@ fn crow_test_renders_per_case_output_and_json_lists_cases() {
     assert_eq!(code, 1);
     // A failing run still prints its report on stdout (the exit code carries the failure).
     let stdout = String::from_utf8(out).unwrap();
-    assert!(
-        stdout.contains("✓ CounterTest › counts each tap"),
-        "{stdout}"
-    );
+    assert!(stdout.contains("✓ CounterTest › counts each tap"), "{stdout}");
     assert!(stdout.contains("✗ CounterTest › fails cleanly"), "{stdout}");
-    assert!(
-        stdout.contains("AssertionError: expected 2 but was 1"),
-        "{stdout}"
-    );
+    assert!(stdout.contains("AssertionError: expected 2 but was 1"), "{stdout}");
     assert!(
         stdout.contains("at src/test/kotlin/com/example/app/CounterTest.kt:14"),
         "{stdout}"
     );
     assert!(stdout.contains("✗ 1 failed, 1 passed  in 30ms"), "{stdout}");
     let stderr = String::from_utf8(err).unwrap();
-    assert!(
-        !stderr.contains("CounterTest"),
-        "report must not also go to stderr: {stderr}"
-    );
+    assert!(!stderr.contains("CounterTest"), "report must not also go to stderr: {stderr}");
 
     // JSON mode lists cases[]
     let server_j = MockServer::spawn("test-json", vec![], result, false);
@@ -1160,21 +1069,14 @@ assert "Starting crow-daemon" in text, f"expected live Starting crow-daemon fram
 assert "Started crow-daemon" in text, f"expected settled Started crow-daemon line: {text!r}"
 "#;
     let mut cmd_tty = {
-        // A PTY test drives the interactive CLI: CI markers (GitHub sets CI=true) would
-        // rightly turn prompts and spinners off.
-        let mut c = Command::new("python3");
-        for v in [
-            "CI",
-            "GITHUB_ACTIONS",
-            "GITLAB_CI",
-            "BUILDKITE",
-            "TF_BUILD",
-            "JENKINS_URL",
-        ] {
-            c.env_remove(v);
-        }
-        c
-    };
+            // A PTY test drives the interactive CLI: CI markers (GitHub sets CI=true) would
+            // rightly turn prompts and spinners off.
+            let mut c = Command::new("python3");
+            for v in ["CI", "GITHUB_ACTIONS", "GITLAB_CI", "BUILDKITE", "TF_BUILD", "JENKINS_URL"] {
+                c.env_remove(v);
+            }
+            c
+        };
     cmd_tty
         .arg("-c")
         .arg(py_tty)
@@ -1182,8 +1084,7 @@ assert "Started crow-daemon" in text, f"expected settled Started crow-daemon lin
         .arg(&crow_home_tty)
         .arg(&fake_java_home)
         .arg(&fake_jar);
-    if let Err(msg) = run_cmd_with_timeout("tty_cold_start", &mut cmd_tty, Duration::from_secs(20))
-    {
+    if let Err(msg) = run_cmd_with_timeout("tty_cold_start", &mut cmd_tty, Duration::from_secs(20)) {
         panic!("TTY cold-start spinner test failed:\n{msg}");
     }
 
@@ -1246,21 +1147,14 @@ assert "Starting crow-daemon" not in text, f"NO_COLOR must not emit live spinner
 assert "Started crow-daemon" in text, f"NO_COLOR must emit settled Started line: {text!r}"
 "#;
     let mut cmd_nc = {
-        // A PTY test drives the interactive CLI: CI markers (GitHub sets CI=true) would
-        // rightly turn prompts and spinners off.
-        let mut c = Command::new("python3");
-        for v in [
-            "CI",
-            "GITHUB_ACTIONS",
-            "GITLAB_CI",
-            "BUILDKITE",
-            "TF_BUILD",
-            "JENKINS_URL",
-        ] {
-            c.env_remove(v);
-        }
-        c
-    };
+            // A PTY test drives the interactive CLI: CI markers (GitHub sets CI=true) would
+            // rightly turn prompts and spinners off.
+            let mut c = Command::new("python3");
+            for v in ["CI", "GITHUB_ACTIONS", "GITLAB_CI", "BUILDKITE", "TF_BUILD", "JENKINS_URL"] {
+                c.env_remove(v);
+            }
+            c
+        };
     cmd_nc
         .arg("-c")
         .arg(py_nc)
@@ -1288,14 +1182,8 @@ assert "Started crow-daemon" in text, f"NO_COLOR must emit settled Started line:
     let (_, pipe_err) =
         run_cmd_with_timeout("piped_cold_start", &mut cmd_pipe, Duration::from_secs(15))
             .expect("piped daemon start failed");
-    assert!(
-        !pipe_err.contains("\x1b["),
-        "piped stderr had ANSI: {pipe_err:?}"
-    );
-    assert!(
-        !pipe_err.contains('\r'),
-        "piped stderr had CR: {pipe_err:?}"
-    );
+    assert!(!pipe_err.contains("\x1b["), "piped stderr had ANSI: {pipe_err:?}");
+    assert!(!pipe_err.contains('\r'), "piped stderr had CR: {pipe_err:?}");
     assert!(
         pipe_err.contains("Started crow-daemon"),
         "piped stderr missing settled Started line: {pipe_err:?}"

@@ -53,10 +53,7 @@ fn install(home: &Path) -> PathBuf {
 
 /// crow upgrade downloads with curl (as install.sh does); bare containers may not have it.
 fn have_curl() -> bool {
-    let ok = Command::new("curl")
-        .arg("--version")
-        .output()
-        .is_ok_and(|o| o.status.success());
+    let ok = Command::new("curl").arg("--version").output().is_ok_and(|o| o.status.success());
     if !ok {
         eprintln!("note: curl isn't installed; skipping the crow upgrade end-to-end test");
     }
@@ -84,31 +81,14 @@ fn upgrade_swaps_bin_lib_and_skills() {
     let crow = install(&home);
     let out = upgrade(&crow, &home, &base);
     let stdout = String::from_utf8_lossy(&out.stdout);
-    assert!(
-        out.status.success(),
-        "{stdout}\n{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
+    assert!(out.status.success(), "{stdout}\n{}", String::from_utf8_lossy(&out.stderr));
     assert!(stdout.contains("→ 9.9.9"), "{stdout}");
-    assert_eq!(
-        fs::read_to_string(&crow).unwrap(),
-        "#!/bin/sh\necho new crow\n"
-    );
+    assert_eq!(fs::read_to_string(&crow).unwrap(), "#!/bin/sh\necho new crow\n");
     assert!(home.join("lib/crow-build-new.jar").is_file());
+    assert!(!home.join("lib/crow-build-old.jar").exists(), "old jars must not linger");
+    assert_eq!(fs::read_to_string(home.join("skills/crow-core/SKILL.md")).unwrap(), "new skill");
     assert!(
-        !home.join("lib/crow-build-old.jar").exists(),
-        "old jars must not linger"
-    );
-    assert_eq!(
-        fs::read_to_string(home.join("skills/crow-core/SKILL.md")).unwrap(),
-        "new skill"
-    );
-    assert!(
-        fs::read_dir(&home).unwrap().all(|e| !e
-            .unwrap()
-            .file_name()
-            .to_string_lossy()
-            .starts_with(".upgrade-")),
+        fs::read_dir(&home).unwrap().all(|e| !e.unwrap().file_name().to_string_lossy().starts_with(".upgrade-")),
         "the staging folder is removed"
     );
     let _ = fs::remove_dir_all(&root);
@@ -129,10 +109,7 @@ fn a_checksum_mismatch_changes_nothing() {
     assert!(String::from_utf8_lossy(&out.stderr).contains("doesn't match SHA256SUMS.txt"));
     assert_eq!(fs::read(&crow).unwrap(), before);
     assert!(home.join("lib/crow-build-old.jar").is_file());
-    assert_eq!(
-        fs::read_to_string(home.join("skills/crow-core/SKILL.md")).unwrap(),
-        "old skill"
-    );
+    assert_eq!(fs::read_to_string(home.join("skills/crow-core/SKILL.md")).unwrap(), "old skill");
     let _ = fs::remove_dir_all(&root);
 }
 
@@ -145,11 +122,7 @@ fn a_crow_installed_another_way_is_left_alone() {
     // The cargo-built binary, not $CROW_HOME/bin/crow.
     let out = upgrade(Path::new(env!("CARGO_BIN_EXE_crow")), &home, &base);
     assert_eq!(out.status.code(), Some(1));
-    assert!(
-        String::from_utf8_lossy(&out.stderr).contains("install.sh"),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
+    assert!(String::from_utf8_lossy(&out.stderr).contains("install.sh"), "{}", String::from_utf8_lossy(&out.stderr));
     assert!(home.join("lib/crow-build-old.jar").is_file());
     let _ = fs::remove_dir_all(&root);
 }

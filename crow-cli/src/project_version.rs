@@ -20,10 +20,7 @@ pub fn read_project_version(project_dir: &Path) -> Option<String> {
         let root = json::parse(&strip_jsonc(&text)).ok()?;
         return match root.get("crow")? {
             JsonValue::String(v) => Some(v.clone()),
-            table => table
-                .get("version")
-                .and_then(JsonValue::as_str)
-                .map(str::to_string),
+            table => table.get("version").and_then(JsonValue::as_str).map(str::to_string),
         };
     }
     let text = std::fs::read_to_string(project_dir.join("crow.toml")).ok()?;
@@ -34,16 +31,11 @@ pub fn read_project_version(project_dir: &Path) -> Option<String> {
             section = name.split(']').next().unwrap_or("").trim().to_string();
             continue;
         }
-        let Some((key, value)) = line.split_once('=') else {
-            continue;
-        };
+        let Some((key, value)) = line.split_once('=') else { continue };
         let key = key.trim();
         if (section.is_empty() && key == "crow") || (section == "crow" && key == "version") {
             let value = value.trim();
-            return value
-                .strip_prefix('"')
-                .and_then(|v| v.split('"').next())
-                .map(str::to_string);
+            return value.strip_prefix('"').and_then(|v| v.split('"').next()).map(str::to_string);
         }
     }
     None
@@ -73,9 +65,7 @@ pub fn read_project_name(project_dir: &Path) -> Option<String> {
             section = name.split(']').next().unwrap_or("").trim().to_string();
             continue;
         }
-        let Some((key, value)) = line.split_once('=') else {
-            continue;
-        };
+        let Some((key, value)) = line.split_once('=') else { continue };
         let key = key.trim();
         if (section.is_empty() || section == "app") && key == "name" {
             let value = value.trim();
@@ -184,12 +174,7 @@ pub struct Status {
 impl Status {
     /// Parses the daemon's reply; `None` for anything unexpected (the check is then skipped).
     pub fn from_json(result: &JsonValue) -> Option<Status> {
-        let s = |key: &str| {
-            result
-                .get(key)
-                .and_then(JsonValue::as_str)
-                .map(str::to_string)
-        };
+        let s = |key: &str| result.get(key).and_then(JsonValue::as_str).map(str::to_string);
         let relation = match s("relation")?.as_str() {
             "same" => Relation::Same,
             "older" => Relation::Older,
@@ -204,11 +189,7 @@ impl Status {
                     .iter()
                     .filter_map(|c| {
                         let f = |k: &str| c.get(k).and_then(JsonValue::as_str).map(str::to_string);
-                        Some(Change {
-                            key: f("key")?,
-                            from: f("from")?,
-                            to: f("to")?,
-                        })
+                        Some(Change { key: f("key")?, from: f("from")?, to: f("to")? })
                     })
                     .collect()
             })
@@ -238,10 +219,7 @@ pub fn describe_changes(changes: &[Change]) -> String {
     changes
         .iter()
         .map(|c| {
-            let key = c
-                .key
-                .strip_prefix("org.jetbrains.kotlin:")
-                .unwrap_or(&c.key);
+            let key = c.key.strip_prefix("org.jetbrains.kotlin:").unwrap_or(&c.key);
             if c.from.is_empty() {
                 format!("{key} + {}", c.to)
             } else {
@@ -319,10 +297,7 @@ mod tests {
             "Update crow.jsonc from Crow 0.1.0 to 0.2.0?"
         );
         let (message, help) = mismatch_warning(&s).unwrap();
-        assert!(
-            message.contains("Crow 0.1.0") && message.contains("0.2.0"),
-            "{message}"
-        );
+        assert!(message.contains("Crow 0.1.0") && message.contains("0.2.0"), "{message}");
         assert_eq!(
             help,
             "crow upgrade project updates crow.jsonc (crow 0.1.0 → 0.2.0, kotlin-test-junit 2.4.21 → 2.5.0, repositories + https://maven.crow.build)"
@@ -332,10 +307,7 @@ mod tests {
     #[test]
     fn a_newer_project_points_at_upgrading_crow_and_same_is_silent() {
         let (message, help) = mismatch_warning(&status("newer", "")).unwrap();
-        assert_eq!(
-            message,
-            "this project uses Crow 0.1.0, newer than this crow (0.2.0)"
-        );
+        assert_eq!(message, "this project uses Crow 0.1.0, newer than this crow (0.2.0)");
         assert_eq!(help, "crow upgrade 0.1.0 installs it");
         assert_eq!(mismatch_warning(&status("same", "")), None);
     }
@@ -374,38 +346,22 @@ mod tests {
 
     #[test]
     fn reads_the_version_from_toml() {
-        let dir = project(
-            "crow.toml",
-            "name = \"a\"\ncrow = \"0.1.0\" # pinned\n\n[android]\nminSdk = 26\n",
-        );
+        let dir = project("crow.toml", "name = \"a\"\ncrow = \"0.1.0\" # pinned\n\n[android]\nminSdk = 26\n");
         assert_eq!(read_project_version(&dir).as_deref(), Some("0.1.0"));
-        std::fs::write(
-            dir.join("crow.toml"),
-            "name = \"a\"\n\n[crow]\nversion = \"0.3.0\"\nroutes = true\n",
-        )
-        .unwrap();
+        std::fs::write(dir.join("crow.toml"), "name = \"a\"\n\n[crow]\nversion = \"0.3.0\"\nroutes = true\n").unwrap();
         assert_eq!(read_project_version(&dir).as_deref(), Some("0.3.0"));
-        std::fs::write(
-            dir.join("crow.toml"),
-            "name = \"a\"\n[android]\ncrow = \"x\"\n",
-        )
-        .unwrap();
+        std::fs::write(dir.join("crow.toml"), "name = \"a\"\n[android]\ncrow = \"x\"\n").unwrap();
         assert_eq!(read_project_version(&dir), None);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
     fn unexpected_replies_skip_the_check() {
-        assert_eq!(
-            Status::from_json(&json::parse(r#"{"ok": true}"#).unwrap()),
-            None
-        );
+        assert_eq!(Status::from_json(&json::parse(r#"{"ok": true}"#).unwrap()), None);
         assert_eq!(
             Status::from_json(
-                &json::parse(
-                    r#"{"relation": "sideways", "projectVersion": "1", "toolchainVersion": "2"}"#
-                )
-                .unwrap()
+                &json::parse(r#"{"relation": "sideways", "projectVersion": "1", "toolchainVersion": "2"}"#)
+                    .unwrap()
             ),
             None
         );

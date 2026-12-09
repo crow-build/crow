@@ -314,9 +314,12 @@ pub fn run_lsp_daemon_proxy(
     let home = crow_home.to_path_buf();
     let proj = project_dir.to_string();
     let mut stdout = io::stdout();
-    run_lsp_proxy_io(io::stdin(), &mut stdout, err, move || {
-        attach_lsp_session(&home, &proj)
-    })
+    run_lsp_proxy_io(
+        io::stdin(),
+        &mut stdout,
+        err,
+        move || attach_lsp_session(&home, &proj),
+    )
 }
 
 /// Runs `crow mcp` proxying process stdin/stdout to the shared `crow-daemon`.
@@ -331,9 +334,12 @@ pub fn run_mcp_daemon_proxy(
     let proj = project_dir.to_string();
     let host_owned = host.to_string();
     let mut stdout = io::stdout();
-    run_mcp_proxy_io(io::stdin(), &mut stdout, err, move || {
-        attach_mcp_session(&home, &proj, &host_owned, port)
-    })
+    run_mcp_proxy_io(
+        io::stdin(),
+        &mut stdout,
+        err,
+        move || attach_mcp_session(&home, &proj, &host_owned, port),
+    )
 }
 
 enum ProxyEvent {
@@ -350,16 +356,18 @@ fn spawn_daemon_reader(
     conn_gen: u64,
     tx: Sender<ProxyEvent>,
 ) -> thread::JoinHandle<()> {
-    thread::spawn(move || loop {
-        match protocol::read_frame(&mut stream) {
-            Ok(frame) => {
-                if tx.send(ProxyEvent::DaemonFrame(conn_gen, frame)).is_err() {
+    thread::spawn(move || {
+        loop {
+            match protocol::read_frame(&mut stream) {
+                Ok(frame) => {
+                    if tx.send(ProxyEvent::DaemonFrame(conn_gen, frame)).is_err() {
+                        break;
+                    }
+                }
+                Err(_) => {
+                    let _ = tx.send(ProxyEvent::DaemonClosed(conn_gen));
                     break;
                 }
-            }
-            Err(_) => {
-                let _ = tx.send(ProxyEvent::DaemonClosed(conn_gen));
-                break;
             }
         }
     })
@@ -392,8 +400,7 @@ where
             }
         }
     }
-    Err(last_err
-        .unwrap_or_else(|| DaemonError::SpawnFailed("failed to reconnect to crow-daemon".into())))
+    Err(last_err.unwrap_or_else(|| DaemonError::SpawnFailed("failed to reconnect to crow-daemon".into())))
 }
 
 /// Extracts a canonical key for a JSON-RPC request/response `id` field (when present).
@@ -849,10 +856,7 @@ impl McpSessionState {
         for (_, id) in self.in_flight_ids.drain(..) {
             let err_obj = JsonObjectBuilder::new()
                 .int_field("code", -32001)
-                .str_field(
-                    "message",
-                    "crow-daemon restarted while MCP request was in flight",
-                )
+                .str_field("message", "crow-daemon restarted while MCP request was in flight")
                 .build();
             let resp = JsonObjectBuilder::new()
                 .field("error", err_obj)
@@ -1047,8 +1051,8 @@ where
                         }
                     }
                     STREAM_SESSION_EXIT => {
-                        let code =
-                            protocol::decode_session_exit_payload(&frame.payload).unwrap_or(0);
+                        let code = protocol::decode_session_exit_payload(&frame.payload)
+                            .unwrap_or(0);
                         break Ok(code);
                     }
                     _ => {}
@@ -1111,10 +1115,7 @@ mod tests {
         let mut encoded = Vec::new();
         write_lsp_message(&mut encoded, &decoded).unwrap();
         let mut cursor2 = Cursor::new(encoded);
-        assert_eq!(
-            read_lsp_message(&mut cursor2).unwrap().unwrap(),
-            body.as_bytes()
-        );
+        assert_eq!(read_lsp_message(&mut cursor2).unwrap().unwrap(), body.as_bytes());
     }
 
     #[test]
@@ -1154,20 +1155,11 @@ mod tests {
         }
         assert_eq!(state.open_docs[uri].len(), MAX_INCREMENTAL_CHANGES_PER_URI);
         state.observe_outgoing(&did_change(uri, true, "x"));
-        assert!(
-            !state.open_docs.contains_key(uri),
-            "a prefix of the edits would be the wrong text"
-        );
+        assert!(!state.open_docs.contains_key(uri), "a prefix of the edits would be the wrong text");
         state.observe_outgoing(&did_change(uri, true, "x"));
-        assert!(
-            !state.open_docs.contains_key(uri),
-            "nor would the edits after it"
-        );
+        assert!(!state.open_docs.contains_key(uri), "nor would the edits after it");
         state.observe_outgoing(&did_change(uri, false, "fun main() {}"));
-        assert_eq!(
-            state.open_docs[uri],
-            vec![did_change(uri, false, "fun main() {}")]
-        );
+        assert_eq!(state.open_docs[uri], vec![did_change(uri, false, "fun main() {}")]);
     }
 
     #[test]
@@ -1175,11 +1167,7 @@ mod tests {
         let mut state = McpSessionState::default();
         state.observe_outgoing(br#"{"jsonrpc":"2.0","id":7,"result":{}}"#);
         state.observe_outgoing(br#"[{"jsonrpc":"2.0","id":8,"method":"tools/call"},{"jsonrpc":"2.0","id":9,"result":{}}]"#);
-        let ids: Vec<&str> = state
-            .in_flight_ids
-            .iter()
-            .map(|(k, _)| k.as_str())
-            .collect();
+        let ids: Vec<&str> = state.in_flight_ids.iter().map(|(k, _)| k.as_str()).collect();
         assert_eq!(ids, vec!["8"]);
         state.observe_incoming(br#"{"jsonrpc":"2.0","id":8,"result":{}}"#);
         assert!(state.in_flight_ids.is_empty());

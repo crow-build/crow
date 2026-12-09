@@ -193,7 +193,11 @@ const NEW_FLAGS: &[FlagSpec] = &[
         None,
         "Include compile-time dependency injection (crow-inject)",
     ),
-    FlagSpec::bool_flag("no-inject", None, "Exclude dependency injection (default)"),
+    FlagSpec::bool_flag(
+        "no-inject",
+        None,
+        "Exclude dependency injection (default)",
+    ),
     FlagSpec::bool_flag(
         "skills",
         None,
@@ -1087,7 +1091,9 @@ Install:
 
 /// Looks up a command specification by exact name (case-insensitive).
 pub fn find_command(name: &str) -> Option<&'static CommandSpec> {
-    COMMANDS.iter().find(|c| c.name.eq_ignore_ascii_case(name))
+    COMMANDS
+        .iter()
+        .find(|c| c.name.eq_ignore_ascii_case(name))
 }
 
 /// Returns all canonical command names in spec order.
@@ -1096,7 +1102,10 @@ pub fn command_names() -> Vec<&'static str> {
 }
 
 /// Finds a subcommand specification by canonical name or alias.
-pub fn find_subcommand(spec: &'static CommandSpec, token: &str) -> Option<&'static SubcommandSpec> {
+pub fn find_subcommand(
+    spec: &'static CommandSpec,
+    token: &str,
+) -> Option<&'static SubcommandSpec> {
     spec.subcommands.iter().find(|sub| {
         if spec.case_insensitive_subcommand {
             sub.name.eq_ignore_ascii_case(token)
@@ -1169,7 +1178,12 @@ fn render_root_help(st: &Style) -> String {
         for cmd in COMMANDS.iter().filter(|c| c.group == group) {
             let label = command_col_text(cmd);
             let pad = col_w.saturating_sub(label.chars().count()) + 2;
-            let line = format!("  {}{}{}", st.accent(&label), " ".repeat(pad), cmd.summary);
+            let line = format!(
+                "  {}{}{}",
+                st.accent(&label),
+                " ".repeat(pad),
+                cmd.summary
+            );
             out.push_str(&line);
             out.push('\n');
         }
@@ -1206,9 +1220,9 @@ fn render_root_help(st: &Style) -> String {
     }
 
     out.push('\n');
-    out.push_str(
-        &st.dim("No telemetry; Crow only connects to the network when a command needs it."),
-    );
+    out.push_str(&st.dim(
+        "No telemetry; Crow only connects to the network when a command needs it.",
+    ));
     out
 }
 

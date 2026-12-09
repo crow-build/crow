@@ -15,18 +15,9 @@ fn stopping_a_stopped_daemon_says_so_once() {
     let home = temp_dir("stop");
     let mut out = Vec::new();
     let mut err = Vec::new();
-    let code = crow_cli::execute(
-        cli::parse_args(&["daemon", "stop"]).unwrap(),
-        &home,
-        &home,
-        &mut out,
-        &mut err,
-    );
+    let code = crow_cli::execute(cli::parse_args(&["daemon", "stop"]).unwrap(), &home, &home, &mut out, &mut err);
     assert_eq!(code, 0);
-    assert_eq!(
-        String::from_utf8(out).unwrap(),
-        "crow-daemon is already stopped\n"
-    );
+    assert_eq!(String::from_utf8(out).unwrap(), "crow-daemon is already stopped\n");
     assert!(err.is_empty(), "no extra detail without --verbose");
     let _ = std::fs::remove_dir_all(&home);
 }

@@ -26,7 +26,9 @@ fn release_binary_under_1mb_and_version_starts_under_5ms() {
         return;
     };
 
-    let size = fs::metadata(&bin).expect("stat release crow binary").len();
+    let size = fs::metadata(&bin)
+        .expect("stat release crow binary")
+        .len();
     assert!(
         size < 1_000_000,
         "release binary {} is {} bytes (must be under 1,000,000 bytes / 1 MB)",

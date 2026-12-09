@@ -69,10 +69,7 @@ fn offline_commands_never_touch_daemon_lock_or_crow_home() {
 
     // Verify `crow schema` output is valid pretty-printed Draft 2020-12 JSON Schema.
     let written = fs::read_to_string(work.join("out/crow.schema.json")).unwrap();
-    assert!(
-        written.lines().count() > 100,
-        "schema should be pretty-printed"
-    );
+    assert!(written.lines().count() > 100, "schema should be pretty-printed");
     let parsed = json::parse(&written).expect("valid JSON schema");
     assert_eq!(
         parsed.get("$schema").and_then(JsonValue::as_str),

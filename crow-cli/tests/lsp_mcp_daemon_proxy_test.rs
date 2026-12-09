@@ -162,9 +162,7 @@ fn lsp_proxy_streams_async_diagnostics_and_propagates_clean_and_ungraceful_exit_
                 &Frame {
                     channel_kind: CHANNEL_LSP,
                     stream_id: STREAM_SESSION_DATA,
-                    payload:
-                        br#"{"jsonrpc":"2.0","id":1,"result":{"serverInfo":{"name":"crow-lsp"}}}"#
-                            .to_vec(),
+                    payload: br#"{"jsonrpc":"2.0","id":1,"result":{"serverInfo":{"name":"crow-lsp"}}}"#.to_vec(),
                 },
             )
             .unwrap();
@@ -180,9 +178,7 @@ fn lsp_proxy_streams_async_diagnostics_and_propagates_clean_and_ungraceful_exit_
             .unwrap();
             // Read shutdown -> reply
             let f2 = protocol::read_frame(&mut conn).unwrap();
-            assert!(std::str::from_utf8(&f2.payload)
-                .unwrap()
-                .contains("\"shutdown\""));
+            assert!(std::str::from_utf8(&f2.payload).unwrap().contains("\"shutdown\""));
             protocol::write_frame(
                 &mut conn,
                 &Frame {
@@ -194,9 +190,7 @@ fn lsp_proxy_streams_async_diagnostics_and_propagates_clean_and_ungraceful_exit_
             .unwrap();
             // Read exit -> send exit code 0 control frame
             let f3 = protocol::read_frame(&mut conn).unwrap();
-            assert!(std::str::from_utf8(&f3.payload)
-                .unwrap()
-                .contains("\"exit\""));
+            assert!(std::str::from_utf8(&f3.payload).unwrap().contains("\"exit\""));
             protocol::write_frame(
                 &mut conn,
                 &Frame {
@@ -225,15 +219,9 @@ fn lsp_proxy_streams_async_diagnostics_and_propagates_clean_and_ungraceful_exit_
 
     // Session 1
     let mut input1 = Vec::new();
-    input1.extend(lsp_wire(
-        r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}"#,
-    ));
-    input1.extend(lsp_wire(
-        r#"{"jsonrpc":"2.0","id":2,"method":"shutdown","params":null}"#,
-    ));
-    input1.extend(lsp_wire(
-        r#"{"jsonrpc":"2.0","method":"exit","params":null}"#,
-    ));
+    input1.extend(lsp_wire(r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}"#));
+    input1.extend(lsp_wire(r#"{"jsonrpc":"2.0","id":2,"method":"shutdown","params":null}"#));
+    input1.extend(lsp_wire(r#"{"jsonrpc":"2.0","method":"exit","params":null}"#));
     let mut out1 = Vec::new();
     let mut err1 = Vec::new();
     let tok1 = token.clone();
@@ -243,11 +231,7 @@ fn lsp_proxy_streams_async_diagnostics_and_propagates_clean_and_ungraceful_exit_
     .unwrap();
     assert_eq!(rc1, 0);
     let msgs1 = parse_all_lsp_messages(&out1);
-    assert_eq!(
-        msgs1.len(),
-        3,
-        "expected initialize reply + publishDiagnostics + shutdown reply"
-    );
+    assert_eq!(msgs1.len(), 3, "expected initialize reply + publishDiagnostics + shutdown reply");
     assert_eq!(msgs1[0].get("id").and_then(JsonValue::as_i64), Some(1));
     assert_eq!(
         msgs1[1].get("method").and_then(JsonValue::as_str),
@@ -305,9 +289,7 @@ fn mcp_proxy_flushes_piped_eof_and_rejects_oversized_line_locally() {
     // Oversized line followed by a valid tools/list request
     let mut input = vec![b'x'; MAX_MCP_LINE_BYTES + 16];
     input.push(b'\n');
-    input.extend_from_slice(
-        b"{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/list\",\"params\":{}}\n",
-    );
+    input.extend_from_slice(b"{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/list\",\"params\":{}}\n");
 
     let mut out = Vec::new();
     let mut err = Vec::new();
@@ -319,11 +301,7 @@ fn mcp_proxy_flushes_piped_eof_and_rejects_oversized_line_locally() {
 
     let text = String::from_utf8(out).unwrap();
     let lines: Vec<&str> = text.lines().collect();
-    assert_eq!(
-        lines.len(),
-        2,
-        "expected local -32600 error + tools/list reply; got:\n{text}"
-    );
+    assert_eq!(lines.len(), 2, "expected local -32600 error + tools/list reply; got:\n{text}");
     let err_json = json::parse(lines[0]).unwrap();
     assert_eq!(
         err_json
@@ -351,9 +329,7 @@ fn lsp_proxy_survives_daemon_restart_replaying_init_open_docs_and_inflight_reque
     let daemon1 = thread::spawn(move || {
         let mut conn = server_accept_hello(&listener1);
         let init = protocol::read_frame(&mut conn).unwrap();
-        assert!(std::str::from_utf8(&init.payload)
-            .unwrap()
-            .contains("\"initialize\""));
+        assert!(std::str::from_utf8(&init.payload).unwrap().contains("\"initialize\""));
         protocol::write_frame(
             &mut conn,
             &Frame {
@@ -382,9 +358,7 @@ fn lsp_proxy_survives_daemon_restart_replaying_init_open_docs_and_inflight_reque
 
         // 1. Replayed initialize (proxy must swallow this duplicate reply!)
         let init = protocol::read_frame(&mut conn).unwrap();
-        assert!(std::str::from_utf8(&init.payload)
-            .unwrap()
-            .contains("\"initialize\""));
+        assert!(std::str::from_utf8(&init.payload).unwrap().contains("\"initialize\""));
         protocol::write_frame(
             &mut conn,
             &Frame {
@@ -421,17 +395,14 @@ fn lsp_proxy_survives_daemon_restart_replaying_init_open_docs_and_inflight_reque
             &Frame {
                 channel_kind: CHANNEL_LSP,
                 stream_id: STREAM_SESSION_DATA,
-                payload: br#"{"jsonrpc":"2.0","id":2,"result":{"items":[{"label":"padding"}]}}"#
-                    .to_vec(),
+                payload: br#"{"jsonrpc":"2.0","id":2,"result":{"items":[{"label":"padding"}]}}"#.to_vec(),
             },
         )
         .unwrap();
 
         // 5. Clean shutdown + exit
         let sd = protocol::read_frame(&mut conn).unwrap();
-        assert!(std::str::from_utf8(&sd.payload)
-            .unwrap()
-            .contains("\"shutdown\""));
+        assert!(std::str::from_utf8(&sd.payload).unwrap().contains("\"shutdown\""));
         protocol::write_frame(
             &mut conn,
             &Frame {
@@ -442,9 +413,7 @@ fn lsp_proxy_survives_daemon_restart_replaying_init_open_docs_and_inflight_reque
         )
         .unwrap();
         let ex = protocol::read_frame(&mut conn).unwrap();
-        assert!(std::str::from_utf8(&ex.payload)
-            .unwrap()
-            .contains("\"exit\""));
+        assert!(std::str::from_utf8(&ex.payload).unwrap().contains("\"exit\""));
         protocol::write_frame(
             &mut conn,
             &Frame {
@@ -475,9 +444,7 @@ fn lsp_proxy_survives_daemon_restart_replaying_init_open_docs_and_inflight_reque
 
     // Step 1: initialize -> wait for gen 1 reply
     stdin_tx
-        .send(lsp_wire(
-            r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}"#,
-        ))
+        .send(lsp_wire(r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}"#))
         .unwrap();
     let first_chunk = stdout_rx.recv_timeout(Duration::from_secs(5)).unwrap();
     let init_msgs = parse_all_lsp_messages(&first_chunk);
@@ -486,9 +453,7 @@ fn lsp_proxy_survives_daemon_restart_replaying_init_open_docs_and_inflight_reque
 
     // Step 2: initialized + didOpen + didChange + completion (triggers daemon 1 drop -> reconnect to daemon 2!)
     stdin_tx
-        .send(lsp_wire(
-            r#"{"jsonrpc":"2.0","method":"initialized","params":{}}"#,
-        ))
+        .send(lsp_wire(r#"{"jsonrpc":"2.0","method":"initialized","params":{}}"#))
         .unwrap();
     stdin_tx
         .send(lsp_wire(
@@ -509,37 +474,26 @@ fn lsp_proxy_survives_daemon_restart_replaying_init_open_docs_and_inflight_reque
     // Next message editor receives MUST be id=2 completion (NOT a duplicate id=1 initialize!).
     let comp_chunk = stdout_rx.recv_timeout(Duration::from_secs(5)).unwrap();
     let comp_msgs = parse_all_lsp_messages(&comp_chunk);
-    assert_eq!(
-        comp_msgs.len(),
-        1,
-        "must not forward duplicate initialize response: {comp_msgs:?}"
-    );
+    assert_eq!(comp_msgs.len(), 1, "must not forward duplicate initialize response: {comp_msgs:?}");
     assert_eq!(comp_msgs[0].get("id").and_then(JsonValue::as_i64), Some(2));
 
     // Step 3: shutdown + exit
     stdin_tx
-        .send(lsp_wire(
-            r#"{"jsonrpc":"2.0","id":3,"method":"shutdown","params":null}"#,
-        ))
+        .send(lsp_wire(r#"{"jsonrpc":"2.0","id":3,"method":"shutdown","params":null}"#))
         .unwrap();
     let sd_chunk = stdout_rx.recv_timeout(Duration::from_secs(5)).unwrap();
     let sd_msgs = parse_all_lsp_messages(&sd_chunk);
     assert_eq!(sd_msgs[0].get("id").and_then(JsonValue::as_i64), Some(3));
 
     stdin_tx
-        .send(lsp_wire(
-            r#"{"jsonrpc":"2.0","method":"exit","params":null}"#,
-        ))
+        .send(lsp_wire(r#"{"jsonrpc":"2.0","method":"exit","params":null}"#))
         .unwrap();
     drop(stdin_tx);
 
     let (rc, stderr_log) = proxy_thread.join().unwrap();
     assert_eq!(rc, 0);
     assert_eq!(connect_count.load(Ordering::SeqCst), 2);
-    assert!(
-        stderr_log.contains("reconnecting"),
-        "expected reconnect log on stderr: {stderr_log}"
-    );
+    assert!(stderr_log.contains("reconnecting"), "expected reconnect log on stderr: {stderr_log}");
 
     daemon1.join().unwrap();
     daemon2.join().unwrap();
@@ -561,16 +515,13 @@ fn mcp_proxy_survives_daemon_restart_failing_inflight_call_and_serving_next() {
             &Frame {
                 channel_kind: CHANNEL_MCP,
                 stream_id: STREAM_SESSION_DATA,
-                payload: br#"{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2025-06-18"}}"#
-                    .to_vec(),
+                payload: br#"{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2025-06-18"}}"#.to_vec(),
             },
         )
         .unwrap();
         // Receive tools/call (id=2), then drop abruptly (daemon restart)
         let call = protocol::read_frame(&mut conn).unwrap();
-        assert!(std::str::from_utf8(&call.payload)
-            .unwrap()
-            .contains("\"tools/call\""));
+        assert!(std::str::from_utf8(&call.payload).unwrap().contains("\"tools/call\""));
         drop(conn);
     });
 
@@ -578,16 +529,13 @@ fn mcp_proxy_survives_daemon_restart_failing_inflight_call_and_serving_next() {
         let mut conn = server_accept_hello(&listener2);
         // Must receive replayed initialize first (NOT re-executed tools/call!)
         let init = protocol::read_frame(&mut conn).unwrap();
-        assert!(std::str::from_utf8(&init.payload)
-            .unwrap()
-            .contains("\"initialize\""));
+        assert!(std::str::from_utf8(&init.payload).unwrap().contains("\"initialize\""));
         protocol::write_frame(
             &mut conn,
             &Frame {
                 channel_kind: CHANNEL_MCP,
                 stream_id: STREAM_SESSION_DATA,
-                payload: br#"{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2025-06-18"}}"#
-                    .to_vec(),
+                payload: br#"{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2025-06-18"}}"#.to_vec(),
             },
         )
         .unwrap();
@@ -604,8 +552,7 @@ fn mcp_proxy_survives_daemon_restart_failing_inflight_call_and_serving_next() {
             &Frame {
                 channel_kind: CHANNEL_MCP,
                 stream_id: STREAM_SESSION_DATA,
-                payload: br#"{"jsonrpc":"2.0","id":3,"result":{"tools":[{"name":"crow_build"}]}}"#
-                    .to_vec(),
+                payload: br#"{"jsonrpc":"2.0","id":3,"result":{"tools":[{"name":"crow_build"}]}}"#.to_vec(),
             },
         )
         .unwrap();
@@ -640,22 +587,14 @@ fn mcp_proxy_survives_daemon_restart_failing_inflight_call_and_serving_next() {
     stdin_tx
         .send(b"{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{}}\n".to_vec())
         .unwrap();
-    let init_line =
-        String::from_utf8(stdout_rx.recv_timeout(Duration::from_secs(5)).unwrap()).unwrap();
-    assert_eq!(
-        json::parse(init_line.trim())
-            .unwrap()
-            .get("id")
-            .and_then(JsonValue::as_i64),
-        Some(1)
-    );
+    let init_line = String::from_utf8(stdout_rx.recv_timeout(Duration::from_secs(5)).unwrap()).unwrap();
+    assert_eq!(json::parse(init_line.trim()).unwrap().get("id").and_then(JsonValue::as_i64), Some(1));
 
     // Send tools/call id=2 -> daemon 1 drops -> agent must receive -32001 error for id=2
     stdin_tx
         .send(b"{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/call\",\"params\":{\"name\":\"crow_act\"}}\n".to_vec())
         .unwrap();
-    let err_line =
-        String::from_utf8(stdout_rx.recv_timeout(Duration::from_secs(5)).unwrap()).unwrap();
+    let err_line = String::from_utf8(stdout_rx.recv_timeout(Duration::from_secs(5)).unwrap()).unwrap();
     let err_parsed = json::parse(err_line.trim()).unwrap();
     assert_eq!(err_parsed.get("id").and_then(JsonValue::as_i64), Some(2));
     assert_eq!(
@@ -670,8 +609,7 @@ fn mcp_proxy_survives_daemon_restart_failing_inflight_call_and_serving_next() {
     stdin_tx
         .send(b"{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"tools/list\",\"params\":{}}\n".to_vec())
         .unwrap();
-    let list_line =
-        String::from_utf8(stdout_rx.recv_timeout(Duration::from_secs(5)).unwrap()).unwrap();
+    let list_line = String::from_utf8(stdout_rx.recv_timeout(Duration::from_secs(5)).unwrap()).unwrap();
     let list_parsed = json::parse(list_line.trim()).unwrap();
     assert_eq!(list_parsed.get("id").and_then(JsonValue::as_i64), Some(3));
 
@@ -707,10 +645,7 @@ fn lsp_proxy_stops_after_bounded_consecutive_reconnects() {
         attempts_clone.fetch_add(1, Ordering::SeqCst);
         connect_tcp_mock(addr, &token)
     });
-    assert!(
-        res.is_err(),
-        "proxy must give up after bounded consecutive reconnects"
-    );
+    assert!(res.is_err(), "proxy must give up after bounded consecutive reconnects");
     // 1 initial connect + 3 reconnect attempts = 4 total connections.
     assert_eq!(attempts.load(Ordering::SeqCst), 4);
     server.join().unwrap();
@@ -740,10 +675,7 @@ fn attach_against_older_daemon_without_lsp_attach_returns_actionable_error() {
         let req = protocol::read_frame(&mut conn).unwrap();
         assert_eq!(req.channel_kind, CHANNEL_RPC);
         let parsed = json::parse(std::str::from_utf8(&req.payload).unwrap()).unwrap();
-        assert_eq!(
-            parsed.get("method").and_then(JsonValue::as_str),
-            Some("lsp/attach")
-        );
+        assert_eq!(parsed.get("method").and_then(JsonValue::as_str), Some("lsp/attach"));
         let id = parsed.get("id").and_then(JsonValue::as_i64).unwrap();
         let err_resp = JsonObjectBuilder::new()
             .str_field("jsonrpc", "2.0")
@@ -861,11 +793,7 @@ fn real_crow_binary_routes_lsp_and_mcp_through_one_shared_daemon_and_survives_re
         .env("CROW_DAEMON_CP", &daemon_cp)
         .output()
         .unwrap();
-    assert!(
-        start_out.status.success(),
-        "daemon start failed: {:?}",
-        start_out
-    );
+    assert!(start_out.status.success(), "daemon start failed: {:?}", start_out);
     let start_json = json::parse(std::str::from_utf8(&start_out.stdout).unwrap().trim()).unwrap();
     let daemon_pid_1 = start_json.get("pid").and_then(JsonValue::as_i64).unwrap();
 
@@ -883,27 +811,20 @@ fn real_crow_binary_routes_lsp_and_mcp_through_one_shared_daemon_and_survives_re
     let mut lsp_out = io::BufReader::new(lsp_proc.stdout.take().unwrap());
 
     let proj_uri = format!("file://{}", std::fs::canonicalize(&proj).unwrap().display());
-    let file_uri = format!(
-        "file://{}",
-        std::fs::canonicalize(&kt_file).unwrap().display()
-    );
+    let file_uri = format!("file://{}", std::fs::canonicalize(&kt_file).unwrap().display());
     lsp_in
         .write_all(&lsp_wire(&format!(
             r#"{{"jsonrpc":"2.0","id":1,"method":"initialize","params":{{"rootUri":"{proj_uri}"}}}}"#
         )))
         .unwrap();
     lsp_in.flush().unwrap();
-    let init_bytes = stdio_proxy::read_lsp_message(&mut lsp_out)
-        .unwrap()
-        .unwrap();
+    let init_bytes = stdio_proxy::read_lsp_message(&mut lsp_out).unwrap().unwrap();
     let init_msg = json::parse(std::str::from_utf8(&init_bytes).unwrap()).unwrap();
     assert_eq!(init_msg.get("id").and_then(JsonValue::as_i64), Some(1));
 
     // Open a buffer with Modifier.pad for completion
     lsp_in
-        .write_all(&lsp_wire(
-            r#"{"jsonrpc":"2.0","method":"initialized","params":{}}"#,
-        ))
+        .write_all(&lsp_wire(r#"{"jsonrpc":"2.0","method":"initialized","params":{}}"#))
         .unwrap();
     lsp_in
         .write_all(&lsp_wire(&format!(
@@ -945,32 +866,11 @@ fn real_crow_binary_routes_lsp_and_mcp_through_one_shared_daemon_and_survives_re
     }
     let mcp_out = mcp_proc.wait_with_output().unwrap();
     assert!(mcp_out.status.success(), "crow mcp failed: {:?}", mcp_out);
-    let mcp_lines: Vec<&str> = std::str::from_utf8(&mcp_out.stdout)
-        .unwrap()
-        .lines()
-        .collect();
+    let mcp_lines: Vec<&str> = std::str::from_utf8(&mcp_out.stdout).unwrap().lines().collect();
     assert_eq!(mcp_lines.len(), 3);
-    assert_eq!(
-        json::parse(mcp_lines[0])
-            .unwrap()
-            .get("id")
-            .and_then(JsonValue::as_i64),
-        Some(1)
-    );
-    assert_eq!(
-        json::parse(mcp_lines[1])
-            .unwrap()
-            .get("id")
-            .and_then(JsonValue::as_i64),
-        Some(2)
-    );
-    assert_eq!(
-        json::parse(mcp_lines[2])
-            .unwrap()
-            .get("id")
-            .and_then(JsonValue::as_i64),
-        Some(3)
-    );
+    assert_eq!(json::parse(mcp_lines[0]).unwrap().get("id").and_then(JsonValue::as_i64), Some(1));
+    assert_eq!(json::parse(mcp_lines[1]).unwrap().get("id").and_then(JsonValue::as_i64), Some(2));
+    assert_eq!(json::parse(mcp_lines[2]).unwrap().get("id").and_then(JsonValue::as_i64), Some(3));
 
     // Confirm daemon PID is still the exact same JVM!
     let status_out = Command::new(crow_bin)
@@ -993,18 +893,10 @@ fn real_crow_binary_routes_lsp_and_mcp_through_one_shared_daemon_and_survives_re
         .env("CROW_DAEMON_CP", &daemon_cp)
         .output()
         .unwrap();
-    assert!(
-        restart_out.status.success(),
-        "daemon restart failed: {:?}",
-        restart_out
-    );
-    let restart_json =
-        json::parse(std::str::from_utf8(&restart_out.stdout).unwrap().trim()).unwrap();
+    assert!(restart_out.status.success(), "daemon restart failed: {:?}", restart_out);
+    let restart_json = json::parse(std::str::from_utf8(&restart_out.stdout).unwrap().trim()).unwrap();
     let daemon_pid_2 = restart_json.get("pid").and_then(JsonValue::as_i64).unwrap();
-    assert_ne!(
-        daemon_pid_1, daemon_pid_2,
-        "restart must launch a new daemon PID"
-    );
+    assert_ne!(daemon_pid_1, daemon_pid_2, "restart must launch a new daemon PID");
 
     // Give the proxy a tiny moment to observe EOF and reconnect, then request completion on the
     // previously opened unsaved buffer!
@@ -1018,9 +910,7 @@ fn real_crow_binary_routes_lsp_and_mcp_through_one_shared_daemon_and_survives_re
     // Drain any publishDiagnostics notifications until we receive our id=2 completion reply!
     let mut got_completion = false;
     for _ in 0..8 {
-        let msg_bytes = stdio_proxy::read_lsp_message(&mut lsp_out)
-            .unwrap()
-            .unwrap();
+        let msg_bytes = stdio_proxy::read_lsp_message(&mut lsp_out).unwrap().unwrap();
         let msg = json::parse(std::str::from_utf8(&msg_bytes).unwrap()).unwrap();
         if msg.get("id").and_then(JsonValue::as_i64) == Some(2) {
             let text = msg.to_json_string();
@@ -1032,21 +922,14 @@ fn real_crow_binary_routes_lsp_and_mcp_through_one_shared_daemon_and_survives_re
             break;
         }
     }
-    assert!(
-        got_completion,
-        "did not receive completion reply after daemon restart"
-    );
+    assert!(got_completion, "did not receive completion reply after daemon restart");
 
     // Cleanly shut down LSP
     lsp_in
-        .write_all(&lsp_wire(
-            r#"{"jsonrpc":"2.0","id":3,"method":"shutdown","params":null}"#,
-        ))
+        .write_all(&lsp_wire(r#"{"jsonrpc":"2.0","id":3,"method":"shutdown","params":null}"#))
         .unwrap();
     lsp_in
-        .write_all(&lsp_wire(
-            r#"{"jsonrpc":"2.0","method":"exit","params":null}"#,
-        ))
+        .write_all(&lsp_wire(r#"{"jsonrpc":"2.0","method":"exit","params":null}"#))
         .unwrap();
     lsp_in.flush().unwrap();
     drop(lsp_in);
@@ -1075,15 +958,9 @@ fn real_crow_binary_routes_lsp_and_mcp_through_one_shared_daemon_and_survives_re
         .unwrap();
     }
     let s_out = standalone_mcp.wait_with_output().unwrap();
+    assert!(s_out.status.success(), "--standalone mcp failed: {:?}", s_out);
     assert!(
-        s_out.status.success(),
-        "--standalone mcp failed: {:?}",
-        s_out
-    );
-    assert!(
-        std::str::from_utf8(&s_out.stdout)
-            .unwrap()
-            .contains("crow-mcp"),
+        std::str::from_utf8(&s_out.stdout).unwrap().contains("crow-mcp"),
         "expected crow-mcp init reply from --standalone"
     );
     assert!(

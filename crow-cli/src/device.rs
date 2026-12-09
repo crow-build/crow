@@ -84,7 +84,10 @@ pub fn parse_adb_devices_long(output: &str) -> Vec<AdbDevice> {
     let mut devices = Vec::new();
     for raw_line in output.lines() {
         let line = raw_line.trim();
-        if line.is_empty() || line.starts_with("List of devices") || line.starts_with('*') {
+        if line.is_empty()
+            || line.starts_with("List of devices")
+            || line.starts_with('*')
+        {
             continue;
         }
         let mut parts = line.split_whitespace();
@@ -194,11 +197,7 @@ trait StrExt {
 
 impl StrExt for str {
     fn if_empty_or<'a>(&'a self, fallback: &'a str) -> &'a str {
-        if self.is_empty() {
-            fallback
-        } else {
-            self
-        }
+        if self.is_empty() { fallback } else { self }
     }
 }
 
@@ -212,10 +211,12 @@ fn format_device_list(devices: &[AdbDevice]) -> String {
 
 fn multiple_devices_error(devices: &[AdbDevice]) -> CliError {
     let list = format_device_list(devices);
-    CliError::usage("Multiple Android devices connected; pass --device <serial> to choose one")
-        .with_help(format!(
-            "Connected devices: {list}. Re-run with --device <serial> (or -s <serial>)."
-        ))
+    CliError::usage(
+        "Multiple Android devices connected; pass --device <serial> to choose one",
+    )
+    .with_help(format!(
+        "Connected devices: {list}. Re-run with --device <serial> (or -s <serial>)."
+    ))
 }
 
 /// Pure device selection logic for unit-testing every case without spawning `adb`.
@@ -430,8 +431,7 @@ fn offer_emulator_boot_or_setup(
                 false,
                 err,
                 caps.stderr_profile(),
-            )?
-            else {
+            )? else {
                 return Err(CliError::new(
                     "emulator_create_failed",
                     "Emulator was created but could not be listed; run 'android emulator list' to inspect",
@@ -474,10 +474,7 @@ ZY22345678             unauthorized usb:1-2 transport_id:4
         assert_eq!(list.len(), 4);
         assert_eq!(list[0].serial, "emulator-5554");
         assert_eq!(list[0].state, DeviceState::Online);
-        assert_eq!(
-            list[0].display_detail().as_deref(),
-            Some("sdk gphone64 arm64")
-        );
+        assert_eq!(list[0].display_detail().as_deref(), Some("sdk gphone64 arm64"));
         assert_eq!(list[1].serial, "R5CT1234567");
         assert_eq!(list[1].display_detail().as_deref(), Some("Pixel 7 Pro"));
         assert_eq!(list[2].serial, "192.168.1.42:5555");
@@ -536,16 +533,8 @@ ZY22345678             unauthorized usb:1-2 transport_id:4
             DeviceSelection::Error(e) => {
                 assert_eq!(e.kind, "no_ready_device");
                 assert_eq!(e.exit_code, EXIT_FAILED);
-                assert!(
-                    e.message.contains("R5CT999 (unauthorized)"),
-                    "{}",
-                    e.message
-                );
-                assert!(
-                    e.message.contains("192.168.1.9:5555 (offline)"),
-                    "{}",
-                    e.message
-                );
+                assert!(e.message.contains("R5CT999 (unauthorized)"), "{}", e.message);
+                assert!(e.message.contains("192.168.1.9:5555 (offline)"), "{}", e.message);
             }
             other => panic!("expected no_ready_device error, got {other:?}"),
         }
@@ -557,11 +546,7 @@ ZY22345678             unauthorized usb:1-2 transport_id:4
         );
 
         // Multiple online devices + interactive -> Prompt with disabled unauthorized/offline entries.
-        match resolve_device_selection(
-            None,
-            &[emu1.clone(), unauth.clone(), emu2.clone(), offline.clone()],
-            true,
-        ) {
+        match resolve_device_selection(None, &[emu1.clone(), unauth.clone(), emu2.clone(), offline.clone()], true) {
             DeviceSelection::Prompt(opts) => {
                 assert_eq!(opts.len(), 4);
                 assert_eq!(opts[0].value, "emulator-5554");
@@ -591,8 +576,7 @@ ZY22345678             unauthorized usb:1-2 transport_id:4
         }
 
         // Unknown explicit `-s` lists connected serials.
-        match resolve_device_selection(Some("missing-999"), &[emu1.clone(), unauth.clone()], false)
-        {
+        match resolve_device_selection(Some("missing-999"), &[emu1.clone(), unauth.clone()], false) {
             DeviceSelection::Error(e) => {
                 assert_eq!(e.kind, "device_not_found");
                 assert_eq!(e.exit_code, EXIT_FAILED);

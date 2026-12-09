@@ -67,10 +67,7 @@ impl fmt::Display for ProtocolError {
             ProtocolError::Io(e) => write!(f, "IPC I/O error: {e}"),
             ProtocolError::Interrupted => write!(f, "Cancelled"),
             ProtocolError::PayloadTooLarge(len) => {
-                write!(
-                    f,
-                    "Frame payload too large: {len} bytes (max {MAX_PAYLOAD_LEN})"
-                )
+                write!(f, "Frame payload too large: {len} bytes (max {MAX_PAYLOAD_LEN})")
             }
             ProtocolError::HandshakeRejected(msg) => write!(f, "HELLO handshake failed: {msg}"),
             ProtocolError::InvalidFrame(msg) => write!(f, "Invalid protocol frame: {msg}"),
@@ -123,10 +120,7 @@ pub fn read_frame_uninterruptible<R: Read>(reader: &mut R) -> Result<Frame, Prot
     read_frame_inner(reader, false)
 }
 
-fn read_frame_inner<R: Read>(
-    reader: &mut R,
-    check_interrupt: bool,
-) -> Result<Frame, ProtocolError> {
+fn read_frame_inner<R: Read>(reader: &mut R, check_interrupt: bool) -> Result<Frame, ProtocolError> {
     let mut header = [0u8; HEADER_LEN];
     read_exact_mode(reader, &mut header, check_interrupt)?;
     let payload_len = u32::from_be_bytes([header[0], header[1], header[2], header[3]]) as usize;
@@ -345,19 +339,12 @@ where
     S: Read + Write,
     F: FnMut(LogStream, &str),
 {
-    call_rpc_events(
-        stream,
-        stream_id,
-        request_id,
-        method,
-        params,
-        |ev| match ev {
-            RpcEvent::Progress(p) => on_log(LogStream::Progress(p.percent), &p.message),
-            RpcEvent::Stdout(line) => on_log(LogStream::Stdout, &line),
-            RpcEvent::Stderr(line) | RpcEvent::DaemonLog(line) => on_log(LogStream::Stderr, &line),
-            RpcEvent::LiveEvent(_) => {}
-        },
-    )
+    call_rpc_events(stream, stream_id, request_id, method, params, |ev| match ev {
+        RpcEvent::Progress(p) => on_log(LogStream::Progress(p.percent), &p.message),
+        RpcEvent::Stdout(line) => on_log(LogStream::Stdout, &line),
+        RpcEvent::Stderr(line) | RpcEvent::DaemonLog(line) => on_log(LogStream::Stderr, &line),
+        RpcEvent::LiveEvent(_) => {}
+    })
 }
 
 /// Sends a JSON-RPC 2.0 request on `CHANNEL_RPC`, streams structured [`RpcEvent`] notifications to
@@ -374,15 +361,7 @@ where
     S: Read + Write,
     F: FnMut(RpcEvent),
 {
-    call_rpc_inner(
-        stream,
-        stream_id,
-        request_id,
-        method,
-        params,
-        true,
-        &mut on_event,
-    )
+    call_rpc_inner(stream, stream_id, request_id, method, params, true, &mut on_event)
 }
 
 /// Sends a short control JSON-RPC 2.0 request without aborting on `term::is_interrupted()`
@@ -395,9 +374,7 @@ pub fn call_rpc_uninterruptible<S: Read + Write>(
     params: JsonValue,
 ) -> Result<RpcOutcome, ProtocolError> {
     let mut noop = |_: RpcEvent| {};
-    call_rpc_inner(
-        stream, stream_id, request_id, method, params, false, &mut noop,
-    )
+    call_rpc_inner(stream, stream_id, request_id, method, params, false, &mut noop)
 }
 
 fn call_rpc_inner<S: Read + Write>(
@@ -432,9 +409,8 @@ fn call_rpc_inner<S: Read + Write>(
         if incoming.stream_id != stream_id && incoming.stream_id != 0 {
             continue;
         }
-        let text = std::str::from_utf8(&incoming.payload).map_err(|_| {
-            ProtocolError::InvalidFrame("RPC frame payload is not valid UTF-8".into())
-        })?;
+        let text = std::str::from_utf8(&incoming.payload)
+            .map_err(|_| ProtocolError::InvalidFrame("RPC frame payload is not valid UTF-8".into()))?;
         let msg = json::parse(text)?;
 
         // Server-pushed notification (has "method", no matching "id") or id-less error (e.g. -32700 parse error).
@@ -619,28 +595,16 @@ mod tests {
     #[test]
     fn a_build_step_arrives_with_its_percent() {
         let mut seen = Vec::new();
-        let step = json::parse(
-            r#"{"phase":"compile","message":"Compiling Kotlin sources with K2","percent":72}"#,
-        )
-        .unwrap();
-        dispatch_notification("build/progress", Some(&step), &mut |s, l: &str| {
-            seen.push((s, l.to_string()))
-        });
+        let step = json::parse(r#"{"phase":"compile","message":"Compiling Kotlin sources with K2","percent":72}"#).unwrap();
+        dispatch_notification("build/progress", Some(&step), &mut |s, l: &str| seen.push((s, l.to_string())));
         let wild = json::parse(r#"{"message":"Done","percent":250}"#).unwrap();
-        dispatch_notification("build/progress", Some(&wild), &mut |s, l: &str| {
-            seen.push((s, l.to_string()))
-        });
+        dispatch_notification("build/progress", Some(&wild), &mut |s, l: &str| seen.push((s, l.to_string())));
         let beat = json::parse("{}").unwrap();
-        dispatch_notification("live/heartbeat", Some(&beat), &mut |s, l: &str| {
-            seen.push((s, l.to_string()))
-        });
+        dispatch_notification("live/heartbeat", Some(&beat), &mut |s, l: &str| seen.push((s, l.to_string())));
         assert_eq!(
             seen,
             vec![
-                (
-                    LogStream::Progress(72),
-                    "Compiling Kotlin sources with K2".to_string()
-                ),
+                (LogStream::Progress(72), "Compiling Kotlin sources with K2".to_string()),
                 (LogStream::Progress(100), "Done".to_string()),
             ],
             "percent kept and clamped; a heartbeat prints nothing",

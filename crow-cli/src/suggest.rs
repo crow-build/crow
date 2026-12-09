@@ -104,9 +104,7 @@ mod tests {
 
     #[test]
     fn suggests_closest_candidate_within_distance_two() {
-        let cmds = [
-            "new", "dev", "run", "add", "build", "test", "format", "doctor", "daemon",
-        ];
+        let cmds = ["new", "dev", "run", "add", "build", "test", "format", "doctor", "daemon"];
         assert_eq!(suggest_default("buidl", &cmds), Some("build"));
         assert_eq!(suggest_default("doctro", &cmds), Some("doctor"));
         assert_eq!(suggest_default("fromat", &cmds), Some("format"));

@@ -155,16 +155,15 @@ pub fn normalize_daemon_json_result(result: JsonValue, exit_code: i32) -> JsonVa
     }
 
     if !ok {
-        let has_structured_error =
-            entries
-                .iter()
-                .rev()
-                .find(|(k, _)| k == "error")
-                .map_or(false, |(_, v)| {
-                    v.as_object().is_some()
-                        && v.get("kind").and_then(JsonValue::as_str).is_some()
-                        && v.get("message").and_then(JsonValue::as_str).is_some()
-                });
+        let has_structured_error = entries
+            .iter()
+            .rev()
+            .find(|(k, _)| k == "error")
+            .map_or(false, |(_, v)| {
+                v.as_object().is_some()
+                    && v.get("kind").and_then(JsonValue::as_str).is_some()
+                    && v.get("message").and_then(JsonValue::as_str).is_some()
+            });
 
         if !has_structured_error {
             let fallback_msg = entries
@@ -249,13 +248,7 @@ mod tests {
         let norm = normalize_daemon_json_result(raw, 1);
         assert_eq!(norm.get("ok").and_then(JsonValue::as_bool), Some(false));
         let err = norm.get("error").unwrap();
-        assert_eq!(
-            err.get("kind").and_then(JsonValue::as_str),
-            Some("command_failed")
-        );
-        assert_eq!(
-            err.get("message").and_then(JsonValue::as_str),
-            Some("compile failed")
-        );
+        assert_eq!(err.get("kind").and_then(JsonValue::as_str), Some("command_failed"));
+        assert_eq!(err.get("message").and_then(JsonValue::as_str), Some("compile failed"));
     }
 }

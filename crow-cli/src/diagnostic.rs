@@ -57,8 +57,14 @@ impl Diagnostic {
             .and_then(JsonValue::as_str)
             .filter(|s| !s.is_empty())
             .map(ToOwned::to_owned);
-        let line = val.get("line").and_then(JsonValue::as_u64).unwrap_or(0) as usize;
-        let column = val.get("column").and_then(JsonValue::as_u64).unwrap_or(0) as usize;
+        let line = val
+            .get("line")
+            .and_then(JsonValue::as_u64)
+            .unwrap_or(0) as usize;
+        let column = val
+            .get("column")
+            .and_then(JsonValue::as_u64)
+            .unwrap_or(0) as usize;
         let length = val
             .get("length")
             .and_then(JsonValue::as_u64)
@@ -242,10 +248,7 @@ pub fn render_diagnostic_with_source(
             DiagnosticSeverity::Error => st.error_bold(&caret_raw),
             DiagnosticSeverity::Warning => st.warning(&caret_raw),
         };
-        out.push(format!(
-            "{pad} {bar} {}{caret_styled}",
-            " ".repeat(caret_offset)
-        ));
+        out.push(format!("{pad} {bar} {}{caret_styled}", " ".repeat(caret_offset)));
 
         // Context line after (when line < lines.len())
         if diag.line < lines.len() {
@@ -326,18 +329,17 @@ fn expand_tabs(line: &str) -> String {
 }
 
 /// Computes `(visual_offset, span_len)` in expanded-tab character columns from a 1-based `column`.
-fn compute_caret_span(
-    raw_line: &str,
-    column_1based: usize,
-    explicit_len: Option<usize>,
-) -> (usize, usize) {
+fn compute_caret_span(raw_line: &str, column_1based: usize, explicit_len: Option<usize>) -> (usize, usize) {
     let chars: Vec<char> = raw_line.chars().collect();
     if chars.is_empty() {
         return (0, explicit_len.unwrap_or(1).max(1));
     }
     let char_idx = if column_1based == 0 {
         // Point at the first non-whitespace token when column is unknown.
-        chars.iter().position(|c| !c.is_whitespace()).unwrap_or(0)
+        chars
+            .iter()
+            .position(|c| !c.is_whitespace())
+            .unwrap_or(0)
     } else {
         (column_1based - 1).min(chars.len())
     };
@@ -504,8 +506,7 @@ fun HomeScreen() {
             docs: None,
         };
         let cwd = Path::new("/work/demo");
-        let plain =
-            render_diagnostic_with_source(&diag, Some(src), cwd, None, TermProfile::plain(100));
+        let plain = render_diagnostic_with_source(&diag, Some(src), cwd, None, TermProfile::plain(100));
         assert_eq!(
             plain,
             "\
@@ -520,8 +521,7 @@ error[CR1001]: reading a signal outside a tracking scope
    = docs: https://crow.build/docs/reference/diagnostics#cr1001"
         );
 
-        let rich =
-            render_diagnostic_with_source(&diag, Some(src), cwd, None, TermProfile::rich(100));
+        let rich = render_diagnostic_with_source(&diag, Some(src), cwd, None, TermProfile::rich(100));
         assert!(rich.contains("\x1b[1;31merror[CR1001]:\x1b[0m"));
         assert!(rich.contains("\x1b[1;31m^^^^^^^^^^^\x1b[0m"));
         assert_eq!(strip_ansi(&rich), plain);
@@ -536,9 +536,7 @@ error[CR1001]: reading a signal outside a tracking scope
             line: 3,
             column: 14,
             length: None,
-            message:
-                "package: Package must be lowercase dot-separated segments (e.g. com.example.app)"
-                    .into(),
+            message: "package: Package must be lowercase dot-separated segments (e.g. com.example.app)".into(),
             code: Some("invalid_regex".into()),
             help: None,
             docs: None,
@@ -553,10 +551,7 @@ error[CR1001]: reading a signal outside a tracking scope
         assert!(plain.contains("--> crow.jsonc:3:14"), "{plain}");
         assert!(plain.contains("3 |   \"package\": \"Bad.Pkg\","), "{plain}");
         assert!(plain.contains("  |              ^^^^^^^^^"), "{plain}");
-        assert!(
-            plain.contains("= docs: https://crow.build/docs/reference/crow-jsonc"),
-            "{plain}"
-        );
+        assert!(plain.contains("= docs: https://crow.build/docs/reference/crow-jsonc"), "{plain}");
     }
 
     #[test]

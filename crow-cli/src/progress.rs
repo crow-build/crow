@@ -48,14 +48,7 @@ pub fn render_live_step(
     let time = human::format_duration(elapsed);
     let glyph = st.accent(spinner);
     let time_styled = st.dim(&time);
-    format_step_columns(
-        "  ",
-        &glyph,
-        &label,
-        Some((&time, &time_styled)),
-        &st,
-        false,
-    )
+    format_step_columns("  ", &glyph, &label, Some((&time, &time_styled)), &st, false)
 }
 
 /// Renders one settled step line (`  ✓ Compiled 18 Kotlin files             0.9s`) as a pure
@@ -83,7 +76,9 @@ pub fn render_settled_step(
     };
     let time_plain = duration_ms.map(human::format_duration_ms);
     let time_styled = time_plain.as_deref().map(|t| st.dim(t));
-    let time_pair = time_plain.as_deref().zip(time_styled.as_deref());
+    let time_pair = time_plain
+        .as_deref()
+        .zip(time_styled.as_deref());
     format_step_columns(indent, &glyph, message, time_pair, &st, sub_step)
 }
 
@@ -125,10 +120,7 @@ fn format_step_columns(
             } else {
                 min_gap
             };
-            format!(
-                "{indent}{glyph} {msg_rendered}{}{time_styled}",
-                " ".repeat(gap)
-            )
+            format!("{indent}{glyph} {msg_rendered}{}{time_styled}", " ".repeat(gap))
         }
         None => {
             let max_msg_w = max_cols.saturating_sub(prefix_w);
@@ -211,10 +203,7 @@ pub fn render_frame(
             text
         )
     } else {
-        format!(
-            "{spinner} {bar_rendered} {:>3}%  {time}  {text}",
-            percent.min(100)
-        )
+        format!("{spinner} {bar_rendered} {:>3}%  {time}  {text}", percent.min(100))
     }
 }
 
@@ -602,13 +591,8 @@ impl<'a, W: Write> StepReporter<'a, W> {
         duration_ms: Option<u64>,
         sub_step: bool,
     ) {
-        let rendered = render_settled_step(
-            status,
-            message,
-            duration_ms,
-            sub_step,
-            self.stderr_profile(),
-        );
+        let rendered =
+            render_settled_step(status, message, duration_ms, sub_step, self.stderr_profile());
         self.emit_stderr_line(&rendered);
     }
 
@@ -669,12 +653,8 @@ mod tests {
             line,
             "⠹ ━━━━━━━━━━──────────  50%  3.4s  Compiling Kotlin sources with K2"
         );
-        assert!(
-            render_frame("x", 0, Duration::ZERO, 0, plain).contains("────────────────────   0%")
-        );
-        assert!(
-            render_frame("x", 100, Duration::ZERO, 0, plain).contains("━━━━━━━━━━━━━━━━━━━━ 100%")
-        );
+        assert!(render_frame("x", 0, Duration::ZERO, 0, plain).contains("────────────────────   0%"));
+        assert!(render_frame("x", 100, Duration::ZERO, 0, plain).contains("━━━━━━━━━━━━━━━━━━━━ 100%"));
     }
 
     #[test]
@@ -694,27 +674,16 @@ mod tests {
 
     #[test]
     fn a_long_step_is_cut_to_fit_the_terminal() {
-        let long =
-            "Resolving dependencies from a very long list of repositories and mirrors that goes on";
+        let long = "Resolving dependencies from a very long list of repositories and mirrors that goes on";
         let line = render_frame(long, 20, Duration::from_secs(1), 0, TermProfile::plain(60));
-        assert!(
-            visible_width(&line) < 60,
-            "{} columns: {line}",
-            visible_width(&line)
-        );
+        assert!(visible_width(&line) < 60, "{} columns: {line}", visible_width(&line));
         assert!(line.ends_with('…'));
     }
 
     #[test]
     fn settled_and_live_steps_align_and_adapt_to_profiles() {
         let plain = TermProfile::plain(80);
-        let s1 = render_settled_step(
-            StepStatus::Done,
-            "Loaded crow.jsonc",
-            Some(12),
-            false,
-            plain,
-        );
+        let s1 = render_settled_step(StepStatus::Done, "Loaded crow.jsonc", Some(12), false, plain);
         let s2 = render_settled_step(
             StepStatus::Done,
             "Resolved 41 dependencies",
@@ -761,12 +730,7 @@ mod tests {
             TermProfile::ascii(80),
         );
         assert!(ascii_done.starts_with("  + Loaded crow.jsonc"));
-        let ascii_live = render_live_step(
-            "Dexing",
-            Duration::from_millis(300),
-            0,
-            TermProfile::ascii(80),
-        );
+        let ascii_live = render_live_step("Dexing", Duration::from_millis(300), 0, TermProfile::ascii(80));
         assert!(ascii_live.starts_with("  - Dexing ..."));
 
         // Narrow terminal truncates without exceeding width.

@@ -46,14 +46,8 @@ impl TestReport {
             .get("ok")
             .and_then(JsonValue::as_bool)
             .unwrap_or(true);
-        let passed = result
-            .get("passed")
-            .and_then(JsonValue::as_u64)
-            .unwrap_or(0);
-        let failed = result
-            .get("failed")
-            .and_then(JsonValue::as_u64)
-            .unwrap_or(0);
+        let passed = result.get("passed").and_then(JsonValue::as_u64).unwrap_or(0);
+        let failed = result.get("failed").and_then(JsonValue::as_u64).unwrap_or(0);
         let skipped = result
             .get("skipped")
             .and_then(JsonValue::as_u64)
@@ -140,11 +134,7 @@ pub fn render_test_case(case: &TestCase, profile: TermProfile) -> String {
     } else if case.passed {
         format!("{} {sep} {}", st.dim(&cls), case.method_name)
     } else {
-        format!(
-            "{} {sep} {}",
-            st.error(&cls),
-            st.error_bold(&case.method_name)
-        )
+        format!("{} {sep} {}", st.error(&cls), st.error_bold(&case.method_name))
     };
 
     let time_plain = if case.skipped {
@@ -188,10 +178,7 @@ pub fn render_test_case(case: &TestCase, profile: TermProfile) -> String {
 /// `  ✗ 1 failed, 2 passed  in 52ms`).
 pub fn render_test_summary(report: &TestReport, profile: TermProfile) -> String {
     let st = Style::new(profile);
-    let dur = st.dim(&format!(
-        "in {}",
-        human::format_duration_ms(report.duration_ms)
-    ));
+    let dur = st.dim(&format!("in {}", human::format_duration_ms(report.duration_ms)));
 
     if report.failed > 0 {
         let mut parts = vec![st.error_bold(&format!("{} failed", report.failed))];
@@ -284,23 +271,14 @@ mod tests {
         let plain = render_test_report(&report, false, TermProfile::plain(80));
         assert!(plain.contains("✓ CounterTest › counts each tap"), "{plain}");
         assert!(plain.contains("23ms"), "{plain}");
-        assert!(
-            plain.contains("✗ CounterTest › rejects negative"),
-            "{plain}"
-        );
-        assert!(
-            plain.contains("AssertionError: expected 1 but was 0"),
-            "{plain}"
-        );
+        assert!(plain.contains("✗ CounterTest › rejects negative"), "{plain}");
+        assert!(plain.contains("AssertionError: expected 1 but was 0"), "{plain}");
         assert!(
             plain.contains("at src/test/kotlin/com/example/demo/home/CounterTest.kt:19"),
             "{plain}"
         );
         assert!(plain.contains("! CounterTest › pending"), "{plain}");
-        assert!(
-            plain.contains("✗ 1 failed, 1 passed, 1 skipped  in 52ms"),
-            "{plain}"
-        );
+        assert!(plain.contains("✗ 1 failed, 1 passed, 1 skipped  in 52ms"), "{plain}");
 
         // Rich profile strips cleanly back to plain.
         let rich = render_test_report(&report, false, TermProfile::rich(80));
@@ -311,22 +289,13 @@ mod tests {
         // ASCII profile uses `+`, `x`, `!`, `>`.
         let ascii = render_test_report(&report, false, TermProfile::ascii(80));
         assert!(ascii.contains("+ CounterTest > counts each tap"), "{ascii}");
-        assert!(
-            ascii.contains("x CounterTest > rejects negative"),
-            "{ascii}"
-        );
+        assert!(ascii.contains("x CounterTest > rejects negative"), "{ascii}");
         assert!(ascii.contains("! CounterTest > pending"), "{ascii}");
 
         // Quiet mode shows only failures + summary.
         let quiet = render_test_report(&report, true, TermProfile::plain(80));
-        assert!(
-            !quiet.contains("counts each tap"),
-            "quiet should hide passing cases:\n{quiet}"
-        );
-        assert!(
-            quiet.contains("rejects negative"),
-            "quiet must keep failing cases:\n{quiet}"
-        );
+        assert!(!quiet.contains("counts each tap"), "quiet should hide passing cases:\n{quiet}");
+        assert!(quiet.contains("rejects negative"), "quiet must keep failing cases:\n{quiet}");
         assert!(quiet.contains("1 failed, 1 passed, 1 skipped"), "{quiet}");
     }
 }

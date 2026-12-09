@@ -37,14 +37,7 @@ mod pty_tests {
             // A PTY test drives the interactive CLI: CI markers (GitHub sets CI=true) would
             // rightly turn prompts and spinners off.
             let mut c = Command::new("python3");
-            for v in [
-                "CI",
-                "GITHUB_ACTIONS",
-                "GITLAB_CI",
-                "BUILDKITE",
-                "TF_BUILD",
-                "JENKINS_URL",
-            ] {
+            for v in ["CI", "GITHUB_ACTIONS", "GITLAB_CI", "BUILDKITE", "TF_BUILD", "JENKINS_URL"] {
                 c.env_remove(v);
             }
             c
@@ -257,7 +250,8 @@ mod pty_tests {
                         let _ = conn.set_read_timeout(Some(Duration::from_millis(200)));
                         let mut drain = [0u8; 64];
                         let drain_deadline = Instant::now() + Duration::from_secs(10);
-                        while !stop_clone.load(Ordering::SeqCst) && Instant::now() < drain_deadline
+                        while !stop_clone.load(Ordering::SeqCst)
+                            && Instant::now() < drain_deadline
                         {
                             match conn.read(&mut drain) {
                                 Ok(0) => break,
