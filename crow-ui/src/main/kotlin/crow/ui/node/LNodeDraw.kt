@@ -138,6 +138,7 @@ private fun LNode.overscrollCrossFraction(crossRootPos: Float): Float {
 @TargetApi(29)
 internal fun LNode.applyLayerPropertiesAndroid(l: RenderNode, e: NodeExt) {
     if (!e.hasLayerProps) return
+    l.setUseCompositingLayer(e.layerOffscreen, null)
     l.setAlpha(e.layerAlpha)
     l.setTranslationX(e.layerTx + e.boundsTx + e.placeDx)
     l.setTranslationY(e.layerTy + e.boundsTy + e.placeDy)

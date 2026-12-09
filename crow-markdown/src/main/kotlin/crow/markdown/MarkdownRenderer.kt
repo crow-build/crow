@@ -23,6 +23,7 @@ import crow.ui.AnnotatedTextBuilder
 import crow.ui.Arrangement
 import crow.ui.Box
 import crow.ui.ButtonBase
+import crow.ui.CompositingStrategy
 import crow.ui.Column
 import crow.ui.ContentScale
 import crow.ui.DisclosureBase
@@ -60,6 +61,7 @@ import crow.ui.displayDensity
 import crow.ui.dp
 import crow.ui.drawBehind
 import crow.ui.fillMaxWidth
+import crow.ui.graphicsLayer
 import crow.ui.height
 import crow.ui.heightIn
 import crow.ui.layoutDirection
@@ -168,16 +170,27 @@ public fun StreamingMarkdown(
                     verticalArrangement = Arrangement.spacedBy(style.blockSpacing),
                 ) {
                     For(state.committedBlocks.value, key = { it.id }) { entry ->
-                        LocalSelectionOrder(untrack { entry.id } * 1_000_000_000L) {
-                            MarkdownBlockView(
-                                block = entry.block,
-                                style = style,
-                                components = components,
-                                callbacks = callbacks,
-                                selectable = selectable,
-                                imageContent = imageContent,
-                                codeBlockContent = codeBlockContent,
-                            )
+                        // While the reply streams, the list scrolls under it every frame; caching each
+                        // finished block as its own offscreen layer turns its redraw into one texture
+                        // draw. Released when the stream ends, so a long chat history holds no buffers.
+                        Box(
+                            Modifier.graphicsLayer {
+                                compositingStrategy =
+                                    if (state.isStreaming.value) CompositingStrategy.Offscreen
+                                    else CompositingStrategy.Auto
+                            }
+                        ) {
+                            LocalSelectionOrder(untrack { entry.id } * 1_000_000_000L) {
+                                MarkdownBlockView(
+                                    block = entry.block,
+                                    style = style,
+                                    components = components,
+                                    callbacks = callbacks,
+                                    selectable = selectable,
+                                    imageContent = imageContent,
+                                    codeBlockContent = codeBlockContent,
+                                )
+                            }
                         }
                     }
                     For(state.tailBlocks.value, key = { it.id }) { entry ->

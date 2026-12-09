@@ -10,6 +10,7 @@ import crow.signals.signal
 import crow.signals.subscriberCount
 import crow.ui.Box
 import crow.ui.Column
+import crow.ui.CompositingStrategy
 import crow.ui.CrowSemanticsSpi
 import crow.ui.HorizontalPager
 import crow.ui.LazyColumn
@@ -124,6 +125,36 @@ class MarkdownUiTest {
             assertSame(headingNodeBefore, headingNodeAfter, "Committed heading TextNode must never be recreated")
             assertSame(paraNodeBefore, paraNodeAfter, "Committed paragraph TextNode must never be recreated")
             assertNotNull(app.findOrNull("Tail paragraph growing smoothly without recreating older nodes."))
+        }
+    }
+
+    @Test
+    fun committedBlocksAreCachedOffscreenOnlyWhileTheReplyStreams() {
+        val state = StreamingMarkdownState()
+        headless(widthDp = 411, heightDp = 891) {
+            StreamingMarkdown(state = state, modifier = Modifier.fillMaxWidth().padding(12.dp))
+        }.use { app ->
+            state.append("# Heading\n\nFirst paragraph.\n\nTail")
+            app.settle()
+
+            fun strategyOf(text: String): CompositingStrategy {
+                // The block's text, or any node above it, drawn through an offscreen layer.
+                var n: LNode? = checkNotNull(findLNode(app.root) { it is TextNode && it.text.toString() == text })
+                while (n != null) {
+                    if (n.compositingStrategy == CompositingStrategy.Offscreen) return CompositingStrategy.Offscreen
+                    n = n.parent
+                }
+                return CompositingStrategy.Auto
+            }
+
+            assertEquals(CompositingStrategy.Offscreen, strategyOf("Heading"), "a finished block is cached while streaming")
+            assertEquals(CompositingStrategy.Offscreen, strategyOf("First paragraph."))
+            assertEquals(CompositingStrategy.Auto, strategyOf("Tail"), "the growing tail is never cached")
+
+            state.finish()
+            app.settle()
+            assertEquals(CompositingStrategy.Auto, strategyOf("Heading"), "buffers are released when the reply ends")
+            assertEquals(CompositingStrategy.Auto, strategyOf("First paragraph."))
         }
     }
 
