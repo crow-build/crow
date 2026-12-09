@@ -1128,6 +1128,29 @@ internal class GlassSurface(
             private set
 
         /**
+         * Pauses a replay while a glass-free node records its own layer: that recording is the one
+         * the screen shows too, so nothing in it is replay-only. Returns the state for
+         * [resumeReplay].
+         */
+        fun pauseReplay(): Boolean {
+            val was = replayingBackdrop
+            replayingBackdrop = false
+            return was
+        }
+
+        fun resumeReplay(was: Boolean) {
+            replayingBackdrop = was
+        }
+
+        /**
+         * The host's content generation this frame's backdrops are recorded at: a subtree's replay
+         * recording made at the same one is still what a backdrop would replay (UI thread only).
+         */
+        @JvmStatic
+        var replayGeneration: Long = 0L
+            internal set
+
+        /**
          * The opaque stand-in for a style: its fallback frost, or for a dark tint (dark glass,
          * which a light frost would contradict) the tint's color, nearly opaque.
          */
@@ -1506,6 +1529,7 @@ internal class GlassRegistry(private val host: CrowView) {
         for (i in surfaces.indices) if (surfaces[i].prepare(dt, light.offset)) moving = true
         val mainGen = host.mainContentGeneration
         val allGen = host.contentGeneration
+        GlassSurface.replayGeneration = allGen
         var changed = false
         for (i in surfaces.indices) {
             val s = surfaces[i]
