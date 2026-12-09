@@ -51,6 +51,7 @@ import crow.ui.dp
 import crow.ui.fillMaxSize
 import crow.ui.fillMaxWidth
 import crow.ui.height
+import crow.ui.padding
 import crow.ui.semanticWindow
 import crow.ui.semantics
 import crow.ui.setContent
@@ -736,6 +737,38 @@ class AgentBridgeB0Test {
                 watch.dispose()
             }
             assertFalse(SemanticWindowWatchers.anyActive)
+        } finally {
+            owner.dispose()
+        }
+    }
+
+    @Test
+    fun nodeByIdReportsTheSameBoundsAsAFullWalk() {
+        val (view, owner) =
+            mount {
+                Box(Modifier.fillMaxSize().padding(24.dp)) {
+                    Column(Modifier.fillMaxWidth()) {
+                        Box(Modifier.fillMaxWidth().height(100.dp))
+                        Box(Modifier.padding(16.dp)) {
+                            ButtonBase(onClick = {}) { Text("Deep") }
+                        }
+                    }
+                }
+            }
+        try {
+            val win = crow.ui.semanticWindowOf(view)
+            fun find(node: SemanticNode): SemanticNode? {
+                if (node.text == "Deep") return node
+                for (c in node.children) find(c)?.let { return it }
+                return null
+            }
+            val walked = checkNotNull(find(win.root()))
+            assertTrue("Expected an offset node", walked.boundsTop > 0 && walked.boundsLeft > 0)
+            val single = checkNotNull(win.nodeById(walked.id))
+            assertEquals(walked.boundsLeft, single.boundsLeft)
+            assertEquals(walked.boundsTop, single.boundsTop)
+            assertEquals(walked.boundsRight, single.boundsRight)
+            assertEquals(walked.boundsBottom, single.boundsBottom)
         } finally {
             owner.dispose()
         }

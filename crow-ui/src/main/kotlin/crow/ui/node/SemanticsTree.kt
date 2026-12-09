@@ -194,43 +194,111 @@ internal object SemanticsTree {
     }
 
     /**
-     * Walks only [node]'s subtree into [out] with ancestor-inherited flags supplied by the caller
-     * (used by [crow.ui.SemanticWindow.nodeById] so `waitUntil` re-checks only watched nodes).
+     * Walks only [node]'s subtree into [out], as [walk] would see it from [root], without walking
+     * the rest of the tree. Used by [crow.ui.SemanticWindow.nodeById] so `waitUntil` re-checks only
+     * the nodes it watches.
+     *
+     * The ancestor chain is replayed with [collect]'s rules: pruning (hidden, dormant, unplaced,
+     * semantics-hidden, overlay catcher, an ancestor's `clearSemantics`, a merging ancestor, a
+     * lazy child that is no longer placed), inherited inert/secret/hidden/confirm flags, and the origin and clip that
+     * place [node]'s bounds in host coordinates. Lazy-grid row and column indices are not replayed.
+     *
+     * @return `false` (and [out] left empty) when [node] is detached from [root] or pruned on the
+     *   way to it.
      */
-    fun walkSubtree(
+    fun walkSingle(
         host: CrowView,
+        root: LNode,
         node: LNode,
         out: WalkSnapshot,
         includeInert: Boolean,
         scratchBox: IntArray = IntArray(4),
-        inheritedInert: Boolean = false,
-        inheritedSecret: Boolean = false,
-        inheritedHidden: Boolean = false,
-        inheritedConfirm: String? = null,
-    ) {
+    ): Boolean {
         out.clear()
-        val root = host.root ?: return
+        val chain = ArrayList<LNode>()
+        var cur: LNode? = node
+        while (cur != null && cur !== root) {
+            val parent = cur.parent ?: return false
+            if (parent is LazyListNode && parent.layout.placed.none { parent.nodes[it.key] === cur }) {
+                return false
+            }
+            if (parent is LazyGridNode && parent.layout.placed.none { parent.nodes[it.key] === cur }) {
+                return false
+            }
+            chain += cur
+            cur = parent
+        }
+        if (cur !== root) return false
+        chain += root
+        chain.reverse()
+
         val viewportW = if (host.width > 0) host.width else root.measuredWidth
         val viewportH = if (host.height > 0) host.height else root.measuredHeight
-        val rootClip = Rect(0, 0, viewportW, viewportH)
+        var clip = Rect(0, 0, viewportW, viewportH)
+        var originX = root.x
+        var originY = root.y
+        var inert = false
+        var secret = false
+        var hidden = false
+        var confirm: String? = null
+        for (i in 0 until chain.size - 1) {
+            val a = chain[i]
+            if (
+                a.isHidden ||
+                    a.isDormant ||
+                    a.isUnplaced ||
+                    a.isSemanticsHidden ||
+                    a is OverlayCatcherNode
+            ) {
+                return false
+            }
+            inert = inert || a.isInert
+            if (!includeInert && inert) return false
+            secret = secret || a.isAgentSecret || (a is TextFieldNode && a.isPassword)
+            hidden = hidden || a.isAgentHidden
+            confirm = a.agentConfirmReason ?: confirm
+            // As in collect: clearSemantics prunes the subtree; a semantic text field, native
+            // view or merging ancestor owns its descendants, so [node] has no entry of its own.
+            if (a.clearSemantics) return false
+            if (
+                isSemanticNode(a, isPlatformStandalone = a is NativeViewNode) &&
+                    (a is TextFieldNode || a is NativeViewNode || mergesDescendants(a))
+            ) {
+                return false
+            }
+            a.ownBox(scratchBox)
+            val box =
+                Rect(
+                    originX + scratchBox[0],
+                    originY + scratchBox[1],
+                    originX + scratchBox[2],
+                    originY + scratchBox[3],
+                )
+            val visible = box.intersect(clip) && !box.isEmpty
+            if (isScrollableContainer(a) || a.isClipped) clip = if (visible) box else Rect()
+            val child = chain[i + 1]
+            originX = originX - a.childScrollOffsetX + child.x + child.offsetX
+            originY = originY - (if (a.offsetsChildrenY) a.scrollY else 0) + child.y + child.offsetY
+        }
         collect(
             host = host,
             node = node,
             parentId = ROOT_PARENT_ID,
-            originX = 0,
-            originY = 0,
-            clip = rootClip,
+            originX = originX,
+            originY = originY,
+            clip = clip,
             out = out,
             includeInert = includeInert,
             stitchNativeViews = false,
             scratchBox = scratchBox,
             collectionRow = -1,
             collectionColumn = -1,
-            inheritedInert = inheritedInert,
-            inheritedSecret = inheritedSecret,
-            inheritedHidden = inheritedHidden,
-            inheritedConfirm = inheritedConfirm,
+            inheritedInert = inert,
+            inheritedSecret = secret,
+            inheritedHidden = hidden,
+            inheritedConfirm = confirm,
         )
+        return out.entries.isNotEmpty()
     }
 
     private fun collect(

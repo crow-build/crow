@@ -12,7 +12,6 @@ import crow.ui.node.LNode
 import crow.ui.node.LazyGridNode
 import crow.ui.node.LazyListNode
 import crow.ui.node.NativeViewNode
-import crow.ui.node.OverlayCatcherNode
 import crow.ui.node.OverlayEntryNode
 import crow.ui.node.SemanticsTree
 import crow.ui.node.TextFieldNode
@@ -511,87 +510,33 @@ public class SemanticWindow internal constructor(internal val host: CrowView) {
     }
 
     /**
-     * Inspects a single node by its accessibility [id] using the shared [SemanticsTree] walk over
-     * only that node's subtree and ancestor chain (inheriting `isInert`, `isAgentSecret`,
-     * `isAgentHidden`, and `agentConfirmReason`).
+     * Returns the node with accessibility [id] as [root] would show it, walking only that node's
+     * ancestor chain and its own subtree.
      *
-     * Returns `null` when the node is detached, unplaced, hidden, pruned by an ancestor's
-     * `clearSemantics`, or blocked by a splash screen. Inert nodes covered by a modal overlay are
-     * returned with `isInert == true` so `waitUntil` watchers can tell inertness from detachment
-     * without walking the entire window tree.
+     * `waitUntil` re-checks its watched nodes with this on every frame whose semantics changed, so
+     * it must not cost a full-tree walk. The node is found in the last walk's cache; only a miss
+     * (a node that appeared or went away since) falls back to one full walk.
+     *
+     * Returns `null` when the node is detached, hidden, unplaced, merged into or pruned by an
+     * ancestor, or behind a splash screen. A node under a modal comes back with `isInert == true`,
+     * so a watcher can tell inert from detached. Bounds are in host coordinates as in [root];
+     * lazy-grid row and column indices are not reported.
      */
     @CrowSemanticsSpi
     public fun nodeById(id: Int): SemanticNode? {
         val rootNode = host.root ?: return null
         if (inputBlocked) return null
-        var target = walkSnapshot.entries[id]?.node
-        if (target == null && walkSnapshot.entries.isEmpty()) {
-            SemanticsTree.walk(
+        val node = findNodeById(id) ?: return null
+        val found =
+            SemanticsTree.walkSingle(
                 host = host,
                 root = rootNode,
-                out = walkSnapshot,
+                node = node,
+                out = singleNodeSnapshot,
                 includeInert = true,
-                stitchNativeViews = false,
                 scratchBox = scratchBox,
             )
-            target = walkSnapshot.entries[id]?.node
-        }
-        val node = target ?: return null
-
-        var cur: LNode? = node
-        var reachedRoot = false
-        var inheritedInert = false
-        var inheritedSecret = false
-        var inheritedHidden = false
-        var inheritedConfirm: String? = null
-        while (cur != null) {
-            if (
-                cur.isHidden ||
-                    cur.isDormant ||
-                    cur.isUnplaced ||
-                    cur.isSemanticsHidden ||
-                    cur is OverlayCatcherNode
-            ) {
-                return null
-            }
-            if (cur !== node && cur.clearSemantics) {
-                return null
-            }
-            if (cur.isInert) inheritedInert = true
-            if (cur.isAgentSecret || (cur is TextFieldNode && cur.isPassword)) {
-                inheritedSecret = true
-            }
-            if (cur.isAgentHidden) inheritedHidden = true
-            if (inheritedConfirm == null && cur.agentConfirmReason != null) {
-                inheritedConfirm = cur.agentConfirmReason
-            }
-            if (cur === rootNode) {
-                reachedRoot = true
-                break
-            }
-            val parent = cur.parent
-            if (parent is LazyListNode && parent.layout.placed.none { parent.nodes[it.key] === cur }) {
-                return null
-            }
-            if (parent is LazyGridNode && parent.layout.placed.none { parent.nodes[it.key] === cur }) {
-                return null
-            }
-            cur = parent
-        }
-        if (!reachedRoot) return null
-
-        SemanticsTree.walkSubtree(
-            host = host,
-            node = node,
-            out = singleNodeSnapshot,
-            includeInert = true,
-            scratchBox = scratchBox,
-            inheritedInert = inheritedInert,
-            inheritedSecret = inheritedSecret,
-            inheritedHidden = inheritedHidden,
-            inheritedConfirm = inheritedConfirm,
-        )
-        return buildSemanticNode(id, singleNodeSnapshot)
+        return if (found) buildSemanticNode(id, singleNodeSnapshot) else null
     }
 
     /**
