@@ -37,10 +37,13 @@ import crow.signals.onCleanup
 import crow.signals.provideDelegate
 import crow.signals.signal
 import crow.symbols.Symbols
+import crow.symbols.rounded.East
 import crow.symbols.rounded.Equalizer
 import crow.symbols.rounded.Key
 import crow.symbols.rounded.Refresh
+import crow.symbols.rounded.Stop
 import crow.symbols.rounded.Tune
+import crow.symbols.rounded.West
 import crow.ui.Alignment
 import crow.ui.Arrangement
 import crow.ui.Box
@@ -71,6 +74,7 @@ import crow.ui.background
 import crow.ui.border
 import crow.ui.clickable
 import crow.ui.clip
+import crow.ui.contentDescription
 import crow.ui.dp
 import crow.ui.drawWithContent
 import crow.ui.fillMaxSize
@@ -376,7 +380,7 @@ internal fun AgentMixerStudio(@Once onBack: () -> Unit) {
                                             verticalAlignment = Alignment.CenterVertically,
                                         ) {
                                             Text(
-                                                "Timed Crossfade (2s)",
+                                                "Timed crossfade · 2 s",
                                                 style = Lens.typography.footnote,
                                                 color = Lens.colors.mutedForeground,
                                             )
@@ -407,9 +411,11 @@ internal fun AgentMixerStudio(@Once onBack: () -> Unit) {
                                                 size = ButtonSize.Sm,
                                                 modifier =
                                                     Modifier.weight(1f)
+                                                        .contentDescription("Fade to Deck A")
                                                         .activeAgentRing(bridge, "Fade to Deck A", lensColors),
                                             ) {
-                                                Text("Fade to Deck A")
+                                                Icon(Symbols.Rounded.West, size = 16.dp, contentDescription = null)
+                                                Text("Deck A")
                                             }
                                             Button(
                                                 onClick = {
@@ -418,11 +424,12 @@ internal fun AgentMixerStudio(@Once onBack: () -> Unit) {
                                                 },
                                                 enabled = fadeActive.value,
                                                 variant = ButtonVariant.Secondary,
-                                                size = ButtonSize.Sm,
+                                                size = ButtonSize.IconSm,
                                                 modifier =
-                                                    Modifier.activeAgentRing(bridge, "Stop Fade", lensColors),
+                                                    Modifier.contentDescription("Stop Fade")
+                                                        .activeAgentRing(bridge, "Stop Fade", lensColors),
                                             ) {
-                                                Text("Stop Fade")
+                                                Icon(Symbols.Rounded.Stop, size = 18.dp, contentDescription = null)
                                             }
                                             Button(
                                                 onClick = {
@@ -433,9 +440,11 @@ internal fun AgentMixerStudio(@Once onBack: () -> Unit) {
                                                 size = ButtonSize.Sm,
                                                 modifier =
                                                     Modifier.weight(1f)
+                                                        .contentDescription("Fade to Deck B")
                                                         .activeAgentRing(bridge, "Fade to Deck B", lensColors),
                                             ) {
-                                                Text("Fade to Deck B")
+                                                Text("Deck B")
+                                                Icon(Symbols.Rounded.East, size = 16.dp, contentDescription = null)
                                             }
                                         }
                                     }
