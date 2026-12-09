@@ -317,11 +317,20 @@ class LensRovingFocusTest {
                 app.key(KeyEvent.KEYCODE_ENTER)
                 assertEquals(listOf("star"), clicks)
 
-                // Tab exits in one step to After; Shift+Tab remembers Star
+                // Tab exits in one step to After; returning from Before via forward Tab must
+                // remember Star (not reset to Share!)
                 app.key(KeyEvent.KEYCODE_TAB)
                 assertEquals("After", focusedLabel)
                 app.key(KeyEvent.KEYCODE_TAB, KeyEvent.META_SHIFT_ON)
                 assertEquals("Star", focusedLabel)
+                app.key(KeyEvent.KEYCODE_TAB, KeyEvent.META_SHIFT_ON)
+                assertEquals("Before", focusedLabel)
+                app.key(KeyEvent.KEYCODE_TAB)
+                assertEquals(
+                    "Star",
+                    focusedLabel,
+                    "Forward Tab into Toolbar must remember last focused button (Star)",
+                )
             }
     }
 
