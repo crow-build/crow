@@ -53,6 +53,15 @@ class AgslValidatorTest {
         // vec4 main(vec2 uv) and unnamed parameter forms are also valid AGSL.
         assertEquals(emptyList(), AgslValidator.validate("vec4 main(vec2 uv) { return vec4(1.0); }").errors)
         assertEquals(emptyList(), AgslValidator.validate("float4 main(float2) { return float4(1.0); }").errors)
+        // A RuntimeShader's coordinate is a float2: half2 and float3 parameters are rejected.
+        for (param in listOf("half2 c", "float3 c")) {
+            assertTrue(
+                AgslValidator.validate("half4 main($param) { return half4(1.0); }").errors.any {
+                    "single 'float2'" in it.message
+                },
+                param,
+            )
+        }
     }
 
     @Test

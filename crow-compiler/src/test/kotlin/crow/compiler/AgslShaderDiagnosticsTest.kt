@@ -160,8 +160,10 @@ class AgslShaderDiagnosticsTest {
                     ShaderBrush("uniform float x;", SolidColor(0)) { float("x", 1f) }
                     // 3. GLSL-only void main + gl_FragColor
                     ShaderBrush("void main() { gl_FragColor = vec4(1.0); }", SolidColor(0))
-                    // 4. Malformed uniform (missing semicolon)
-                    ShaderBrush("uniform float x half4 main(float2 c) { return half4(x); }", SolidColor(0))
+                    // 4. Malformed uniform (missing semicolon): no CR4002 noise for its setters
+                    ShaderBrush("uniform float x half4 main(float2 c) { return half4(x); }", SolidColor(0)) {
+                        float("y", 1f)
+                    }
                     // 5. contentShader missing default `uniform shader content;`
                     Modifier.contentShader("half4 main(float2 c) { return half4(1.0); }")
                     // 6. contentShader with non-shader `content` uniform

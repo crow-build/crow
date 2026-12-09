@@ -309,8 +309,6 @@ internal object AgslShaderChecker : FirFunctionCallChecker(MppCheckerKind.Common
 
                         val dispatchType =
                             element.dispatchReceiver?.resolvedType?.fullyExpandedType(session)?.classId
-                        val extType =
-                            element.extensionReceiver?.resolvedType?.fullyExpandedType(session)?.classId
                         val name = callee?.callableId?.callableName?.asString()
 
                         if (dispatchType == SHADER_UNIFORMS_CLASS_ID) {
@@ -335,8 +333,6 @@ internal object AgslShaderChecker : FirFunctionCallChecker(MppCheckerKind.Common
                             } else {
                                 sawOpaque = true
                             }
-                        } else if (extType == SHADER_UNIFORMS_CLASS_ID) {
-                            sawOpaque = true
                         }
                     } else if (element is FirPropertyAccessExpression) {
                         val dispatchType =
