@@ -1,57 +1,26 @@
 package crow.agent.bridge
 
-import java.text.Normalizer
-import java.util.Locale
+import crow.ui.CrowSemanticsSpi
+import crow.ui.normalizeSemanticLabel
 
 /**
  * Unicode-aware text normalization and matching for agent target resolution and queries
- * (AGENT-BRIDGE.md §5):
+ * (AGENT-BRIDGE.md §5), delegating label folding to `crow-ui`'s shared [normalizeSemanticLabel]:
  * - NFKC normalization, case folding (`Locale.ROOT`), and combining diacritics stripped (`Région` ↔
- *   `Region`).
+ *   `Region`), preserving Japanese Kana voiced/semi-voiced marks (`か` ≠ `が`) and recomposing
+ *   Korean Hangul syllables via NFC.
  * - Arabic and Persian folding: harakat/combining marks and tatweel stripped, Arabic/Persian yeh
- *   (`ي`/`ى` → `ی`) and kaf (`ك` → `ک`) unified, teh marbuta (`ة` → `ه`) and alef forms
- *   (`أ`/`إ`/`آ` → `ا`) normalized, ZWNJ/ZWJ dropped.
+ *   (`ي`/`ى`/`ئ` → `ی`) and kaf (`ك` → `ک`) unified, teh marbuta (`ة` → `ه`), alef forms
+ *   (`أ`/`إ`/`آ`/`ٱ` → `ا`), and waw with hamza (`ؤ` → `و`) normalized, ZWNJ/ZWJ dropped.
  * - Scripts written without word spaces (CJK Han/Hiragana/Katakana/Hangul, Thai) match by
  *   normalized substring; all other scripts match by whole-word sequence so `"Save"` matches
  *   `"Save draft"` as a candidate (never letting exact override partial!) without matching
  *   `"Unsaved"`.
  */
+@OptIn(CrowSemanticsSpi::class)
 internal object AgentTextMatch {
 
-    fun normalize(input: String): String {
-        if (input.isEmpty()) return ""
-        val nfkc = Normalizer.normalize(input, Normalizer.Form.NFKC)
-        val nfd = Normalizer.normalize(nfkc, Normalizer.Form.NFD)
-        val sb = StringBuilder(nfd.length)
-        var i = 0
-        while (i < nfd.length) {
-            val cp = nfd.codePointAt(i)
-            i += Character.charCount(cp)
-            val type = Character.getType(cp)
-            // Drop combining non-spacing marks (Latin accents, Arabic/Persian harakat, etc.),
-            // enclosing/spacing combining marks, ZWNJ (U+200C), ZWJ (U+200D), and tatweel (U+0640).
-            if (
-                type == Character.NON_SPACING_MARK.toInt() ||
-                    cp == 0x200C ||
-                    cp == 0x200D ||
-                    cp == 0x0640
-            ) {
-                continue
-            }
-            val folded =
-                when (cp) {
-                    0x064A, 0x0649 -> 0x06CC // Arabic yeh / alef maksura -> Persian yeh
-                    0x0643 -> 0x06A9 // Arabic kaf -> Persian kaf
-                    0x0629 -> 0x0647 // Teh marbuta -> heh
-                    0x0622, 0x0623, 0x0625, 0x0671 -> 0x0627 // Alef variants -> alef
-                    0x0624 -> 0x0648 // Waw with hamza -> waw
-                    0x0626 -> 0x06CC // Yeh with hamza -> yeh
-                    else -> cp
-                }
-            sb.appendCodePoint(folded)
-        }
-        return sb.toString().lowercase(Locale.ROOT).trim()
-    }
+    fun normalize(input: String): String = normalizeSemanticLabel(input)
 
     /** True if [text] contains any CJK or Thai character (scripts written without spaces). */
     fun usesUnspacedScript(text: String): Boolean {

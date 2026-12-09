@@ -33,6 +33,14 @@ class AgentBridgeUnitTest {
     }
 
     @Test
+    fun textMatchPreservesKanaVoicedMarksAndHangulSyllables() {
+        assertTrue(AgentTextMatch.matches("がっこう", "が"))
+        assertFalse(AgentTextMatch.matches("がっこう", "か"))
+        assertTrue(AgentTextMatch.matches("가나다", "가"))
+        assertFalse(AgentTextMatch.matches("각", "가"))
+    }
+
+    @Test
     fun kindSerialNamesRoundTripAllFrozenKinds() {
         for (kind in AgentKind.entries) {
             assertEquals(kind, AgentKind.fromSerialName(kind.serialName))

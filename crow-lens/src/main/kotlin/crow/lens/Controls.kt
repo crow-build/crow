@@ -18,9 +18,12 @@ import crow.ui.Offset
 import crow.ui.Orientation
 import crow.ui.RoundedCornerShape
 import crow.ui.Row
+import crow.ui.RovingFocusState
+import crow.ui.RovingOrientation
 import crow.ui.SwitchBase
 import crow.ui.Text
 import crow.ui.ToggleBase
+import crow.ui.TypeaheadState
 import crow.ui.background
 import crow.ui.displayDensity
 import crow.ui.dp
@@ -35,6 +38,8 @@ import crow.ui.minimumTouchTarget
 import crow.ui.offset
 import crow.ui.onSizeChanged
 import crow.ui.padding
+import crow.ui.rovingFocus
+import crow.ui.rovingItem
 import crow.ui.semanticsRole
 import crow.ui.shadow
 import crow.ui.size
@@ -147,6 +152,15 @@ public fun SegmentedControl(
         rawIndex += (deltaPx * sign) / segW
         dragIndex = rubberBand(rawIndex)
     }
+    val roving =
+        RovingFocusState<Int>(
+            orientation = RovingOrientation.Horizontal,
+            loop = true,
+            remember = false,
+            selectionFollowsFocus = true,
+            preferredKey = { untrack { selected } },
+            typeahead = TypeaheadState(),
+        )
     Box(
         modifier
             .height(36.dp)
@@ -193,14 +207,26 @@ public fun SegmentedControl(
                 )
         )
         Row(
-            Modifier.fillMaxWidth().height(32.dp).semanticsRole(crow.ui.Role.TabList),
+            Modifier.fillMaxWidth()
+                .height(32.dp)
+                .semanticsRole(crow.ui.Role.TabList)
+                .rovingFocus(roving),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             for ((i, item) in items.withIndex()) {
                 ToggleBase(
                     checked = selected == i,
                     onCheckedChange = { onSelect(i) },
-                    modifier = Modifier.weight(1f).height(32.dp).minimumTouchTarget(),
+                    modifier =
+                        Modifier.weight(1f)
+                            .height(32.dp)
+                            .minimumTouchTarget()
+                            .rovingItem(
+                                state = roving,
+                                key = i,
+                                label = { item },
+                                onActivate = { if (untrack { selected } != i) onSelect(i) },
+                            ),
                     role = crow.ui.Role.Tab,
                 ) {
                     Text(

@@ -101,7 +101,7 @@ With `id("build.crow.app")`, no `Activity`, `Application`, or `AndroidManifest.x
 ## Progressive Disclosure — Load Only What You Need
 
 - **Signals, effects, owners, contexts, `saved()`, and compiler rules:** Read [references/signals-and-compiler.md](references/signals-and-compiler.md)
-- **Layouts, modifiers, `LazyColumn`/`LazyListScope` DSL, `HorizontalPager`, `TextField`, `Image`, `ScaffoldBase`:** Read [references/layout-lists-pager.md](references/layout-lists-pager.md)
+- **Layouts, modifiers, roving focus & typeahead (`RovingFocusState`, `TypeaheadState`), `LazyColumn`/`LazyListScope` DSL, `HorizontalPager`, `TextField`, `Image`, `ScaffoldBase`:** Read [references/layout-lists-pager.md](references/layout-lists-pager.md)
 - **Motion (`crow-motion`, `AnimatedVisibility`, `AnimatedContent`), `Canvas`/`DrawScope`, AGSL `ShaderBrush`:** Read [references/motion-graphics-shaders.md](references/motion-graphics-shaders.md)
 - **`@CrowApp`, `CrowApplication`, `ProcessHost`, `NativeView`, and Compose-to-Crow cheat sheet:** Read [references/app-host-and-native-views.md](references/app-host-and-native-views.md)
 - **`crow-media` (`CrowPlayer`, `CrowMediaRuntime`, Media3 `CrowMediaSessionService`, `VideoSurface`, `FullscreenVideoOverlay`, `SubtitleOverlay`, `VideoGestures`, `TestCrowPlayer`):** Read [references/media.md](references/media.md)

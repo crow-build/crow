@@ -2,10 +2,14 @@ package crow.lens
 
 import crow.runtime.Once
 import crow.runtime.Ui
+import crow.signals.Context
+import crow.signals.contextOf
 import crow.signals.derived
 import crow.signals.getValue
+import crow.signals.renderEffect
 import crow.signals.setValue
 import crow.signals.signal
+import crow.signals.untrack
 import crow.style.Interaction
 import crow.style.style
 import crow.ui.Alignment
@@ -18,6 +22,7 @@ import crow.ui.Column
 import crow.ui.DialogBase
 import crow.ui.Icon
 import crow.ui.LocalContentColor
+import crow.ui.LocalOverlay
 import crow.ui.Modifier
 import crow.ui.OverlayPhase
 import crow.ui.OverlayProperties
@@ -28,8 +33,11 @@ import crow.ui.PopupBase
 import crow.ui.PopupSide
 import crow.ui.RoundedCornerShape
 import crow.ui.Row
+import crow.ui.RovingFocusState
+import crow.ui.RovingOrientation
 import crow.ui.Symbol
 import crow.ui.Text
+import crow.ui.TypeaheadState
 import crow.ui.background
 import crow.ui.balloonBackground
 import crow.ui.balloonGlass
@@ -40,11 +48,15 @@ import crow.ui.graphicsLayer
 import crow.ui.height
 import crow.ui.onSizeChanged
 import crow.ui.padding
+import crow.ui.rovingFocus
+import crow.ui.rovingItem
 import crow.ui.weight
 import crow.ui.width
 import crow.ui.widthIn
 
 private fun panelGlass() = if (Lens.colors.dark) LensGlass.PanelDark else LensGlass.Panel
+
+private val LocalLensMenuRoving: Context<RovingFocusState<Any>?> = contextOf(null)
 
 /**
  * Floating frosted Liquid Glass menu anchored to [anchor], sized to its items and dismissed by
@@ -73,14 +85,31 @@ public fun Menu(
             ),
         transition = { overlay -> menuTransition(overlay) },
     ) {
+        val roving =
+            RovingFocusState<Any>(
+                orientation = RovingOrientation.Vertical,
+                loop = true,
+                remember = false,
+                selectionFollowsFocus = false,
+                typeahead = TypeaheadState(),
+            )
+        val overlay = LocalOverlay.current
+        if (overlay != null) {
+            renderEffect({ overlay.openedFromKeyboard.value }) { fromKb, _ ->
+                if (fromKb) roving.focusFirst(fromKeyboard = true)
+            }
+        }
         // Inset from screen edges and clamped to comfortable tactile menu widths.
         Box(Modifier.padding(horizontal = 12.dp)) {
-            Column(
-                Modifier.widthIn(min = 220.dp, max = 280.dp)
-                    .glass({ panelGlass() }, RoundedCornerShape(LensRadius.xxl))
-                    .padding(horizontal = 6.dp, vertical = 6.dp)
-            ) {
-                content()
+            LocalLensMenuRoving(roving) {
+                Column(
+                    Modifier.widthIn(min = 220.dp, max = 280.dp)
+                        .glass({ panelGlass() }, RoundedCornerShape(LensRadius.xxl))
+                        .rovingFocus(roving)
+                        .padding(horizontal = 6.dp, vertical = 6.dp)
+                ) {
+                    content()
+                }
             }
         }
     }
@@ -111,9 +140,20 @@ public fun MenuItem(
         pressed { background { Lens.colors.secondaryFill } }
         disabled { alpha(0.38f) }
     }
+    val menuRoving = LocalLensMenuRoving.current
+    val itemModifier =
+        if (menuRoving != null) {
+            modifier.fillMaxWidth().rovingItem(
+                state = menuRoving,
+                key = Any(),
+                label = { untrack { label } },
+            )
+        } else {
+            modifier.fillMaxWidth()
+        }
     ButtonBase(
         onClick = onClick,
-        modifier = modifier.fillMaxWidth(),
+        modifier = itemModifier,
         style = itemStyle,
         enabled = enabled,
         interaction = interaction,

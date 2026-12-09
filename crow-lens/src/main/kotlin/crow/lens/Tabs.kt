@@ -14,6 +14,7 @@ import crow.signals.onCleanup
 import crow.signals.renderEffect
 import crow.signals.setValue
 import crow.signals.signal
+import crow.signals.untrack
 import crow.style.Interaction
 import crow.style.style
 import crow.ui.Alignment
@@ -25,9 +26,12 @@ import crow.ui.Offset
 import crow.ui.Role
 import crow.ui.RoundedCornerShape
 import crow.ui.Row
+import crow.ui.RovingFocusState
+import crow.ui.RovingOrientation
 import crow.ui.SelectableItemBase
 import crow.ui.SelectionGroupState
 import crow.ui.Text
+import crow.ui.TypeaheadState
 import crow.ui.background
 import crow.ui.border
 import crow.ui.clip
@@ -43,6 +47,8 @@ import crow.ui.offset
 import crow.ui.onPlaced
 import crow.ui.onSizeChanged
 import crow.ui.padding
+import crow.ui.rovingFocus
+import crow.ui.rovingItem
 import crow.ui.semanticsRole
 import crow.ui.weight
 import crow.ui.width
@@ -52,7 +58,9 @@ internal class TabsContext(
     val onValueChange: ((String) -> Unit)? = null,
 )
 
-internal class TabListTracker {
+internal class TabListTracker(
+    val roving: RovingFocusState<String>,
+) {
     private val boundsSignal =
         externalSignal<Map<String, Pair<Int, Int>>>(emptyMap(), lane = Lane.Immediate)
 
@@ -127,7 +135,16 @@ public fun TabList(
 ) {
     val tabs =
         requireNotNull(LocalTabsContext.current) { "TabList must be placed inside Tabs { ... }" }
-    val tracker = TabListTracker()
+    val roving =
+        RovingFocusState<String>(
+            orientation = RovingOrientation.Horizontal,
+            loop = true,
+            remember = false,
+            selectionFollowsFocus = true,
+            preferredKey = { untrack { tabs.state.selectedItem.value } },
+            typeahead = TypeaheadState(),
+        )
+    val tracker = TabListTracker(roving)
     val density = displayDensity()
     val dir = layoutDirection()
     var rowWidthPx by signal(0)
@@ -194,6 +211,7 @@ public fun TabList(
                 Modifier.fillMaxWidth()
                     .height(34.dp)
                     .semanticsRole(Role.TabList)
+                    .rovingFocus(roving)
                     .onSizeChanged { w, _ -> rowWidthPx = w },
                 verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -235,11 +253,27 @@ public fun TabTrigger(
         }
     }
 
+    val rovingModifier =
+        if (tracker != null) {
+            modifier.rovingItem(
+                state = tracker.roving,
+                key = value,
+                onActivate = {
+                    if (!untrack { tabs.state.isSelected(value) }) {
+                        tabs.state.select(value)
+                        tabs.onValueChange?.invoke(value)
+                    }
+                },
+            )
+        } else {
+            modifier
+        }
+
     SelectableItemBase(
         item = value,
         state = tabs.state,
         modifier =
-            modifier
+            rovingModifier
                 .weight(1f)
                 .height(34.dp)
                 .minimumTouchTarget()

@@ -29,10 +29,13 @@ import crow.ui.RectangleShape
 import crow.ui.Role
 import crow.ui.RoundedCornerShape
 import crow.ui.Row
+import crow.ui.RovingFocusState
+import crow.ui.RovingOrientation
 import crow.ui.ScrollState
 import crow.ui.Shape
 import crow.ui.TextStyle
 import crow.ui.ToggleBase
+import crow.ui.TypeaheadState
 import crow.ui.Unspecified
 import crow.ui.background
 import crow.ui.clip
@@ -44,6 +47,8 @@ import crow.ui.layoutDirection
 import crow.ui.onPlaced
 import crow.ui.onSizeChanged
 import crow.ui.padding
+import crow.ui.rovingFocus
+import crow.ui.rovingItem
 import crow.ui.semanticsRole
 import crow.ui.size
 import crow.ui.weight
@@ -222,6 +227,14 @@ internal class TabRowState(
     val isScrollable: Boolean = false,
     val minTabWidth: Dp = TabRowDefaults.ScrollableTabMinWidth,
 ) {
+    val roving: RovingFocusState<Any> =
+        RovingFocusState(
+            orientation = RovingOrientation.Horizontal,
+            loop = true,
+            remember = false,
+            selectionFollowsFocus = true,
+            typeahead = TypeaheadState(),
+        )
     private val slots = ArrayList<TabSlot>(4)
     private var version by signal(0)
 
@@ -514,7 +527,11 @@ public fun ScrollableTabRow(
             state = scrollState,
         ) {
             Box(Modifier.onSizeChanged { w, _ -> contentWidthPx = w }) {
-                Row(Modifier.padding(horizontal = edgePadding).semanticsRole(Role.TabList)) {
+                Row(
+                    Modifier.padding(horizontal = edgePadding)
+                        .semanticsRole(Role.TabList)
+                        .rovingFocus(state.roving)
+                ) {
                     LocalTabRowState(state) {
                         tabs()
                     }
@@ -651,7 +668,7 @@ private fun FixedTabRow(
                 rowHeightPx = h
             }
         ) {
-            Row(Modifier.fillMaxWidth().semanticsRole(Role.TabList)) {
+            Row(Modifier.fillMaxWidth().semanticsRole(Role.TabList).rovingFocus(state.roving)) {
                 LocalTabRowState(state) {
                     tabs()
                 }
@@ -725,7 +742,7 @@ public fun Tab(
     val tabHeight =
         if (hasText && hasIcon) TabRowDefaults.TabWithIconHeight else TabRowDefaults.TabHeight
     val resolvedStyle = style ?: rowState?.defaultTabStyle ?: TabRowDefaults.PrimaryTab
-    val tabModifier =
+    val baseTabModifier =
         when {
             rowState == null -> modifier
             rowState.isScrollable && slot != null ->
@@ -734,6 +751,17 @@ public fun Tab(
                 }
             else -> modifier.weight(1f)
         }.height(tabHeight)
+    val tabModifier =
+        if (rowState != null && slot != null) {
+            baseTabModifier.rovingItem(
+                state = rowState.roving,
+                key = slot,
+                preferred = { untrack { selected } },
+                onActivate = { if (!untrack { selected }) onClick() },
+            )
+        } else {
+            baseTabModifier
+        }
 
     ToggleBase(
         checked = selected,

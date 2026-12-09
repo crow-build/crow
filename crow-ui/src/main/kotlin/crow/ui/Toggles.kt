@@ -3,6 +3,8 @@ package crow.ui
 import crow.runtime.Once
 import crow.runtime.Ui
 import crow.runtime.isLiveProp
+import crow.signals.Context
+import crow.signals.contextOf
 import crow.signals.derived
 import crow.signals.renderEffect
 import crow.signals.untrack
@@ -138,9 +140,14 @@ public fun CheckboxBase(
     }
 }
 
+private val LocalRadioGroupRoving: Context<RovingFocusState<Any>?> = contextOf(null)
+
 /**
  * A headless radio button: tapping calls [onClick] (it selects; it never deselects itself: the
  * group's state does that), and [selected] shows through [Interaction.SELECTED].
+ *
+ * When placed inside [RadioGroup], automatically joins its roving focus group (one Tab stop on the
+ * selected option, arrow/D-pad navigation with selection following focus, and typeahead).
  */
 @Ui
 public fun RadioButtonBase(
@@ -152,18 +159,51 @@ public fun RadioButtonBase(
     @Once interaction: Interaction = Interaction(),
     content: @Ui () -> Unit = {},
 ) {
-    ToggleBase(selected, { onClick() }, modifier, style, enabled, interaction, LNode.ROLE_RADIO) {
+    val radioGroupRoving = LocalRadioGroupRoving.current
+    val resolvedModifier =
+        if (radioGroupRoving != null) {
+            val itemKey = Any()
+            modifier.rovingItem(
+                state = radioGroupRoving,
+                key = itemKey,
+                preferred = { untrack { selected } },
+                onActivate = { if (!untrack { selected }) onClick() },
+            )
+        } else {
+            modifier
+        }
+    ToggleBase(
+        selected,
+        { onClick() },
+        resolvedModifier,
+        style,
+        enabled,
+        interaction,
+        LNode.ROLE_RADIO,
+    ) {
         content()
     }
 }
 
 /**
  * A headless radio group: a column of [RadioButtonBase]s that accessibility services announce as
- * one group. Exclusivity is the caller's state (`selected = option == choice`), as in Compose.
+ * one group and keyboard/D-pad users navigate as a single Tab stop (all four arrows wrap and skip
+ * disabled options, horizontal arrows mirror in RTL, selection follows focus, and typeahead jumps
+ * by label). Exclusivity is the caller's state (`selected = option == choice`), as in Compose.
  */
 @Ui
 public fun RadioGroup(@Once modifier: Modifier = Modifier, content: @Ui () -> Unit) {
-    Column(modifier.semanticsRole(LNode.ROLE_RADIO_GROUP)) { content() }
+    val roving =
+        RovingFocusState<Any>(
+            orientation = RovingOrientation.Both,
+            loop = true,
+            remember = false,
+            selectionFollowsFocus = true,
+            typeahead = TypeaheadState(),
+        )
+    LocalRadioGroupRoving(roving) {
+        Column(modifier.semanticsRole(LNode.ROLE_RADIO_GROUP).rovingFocus(roving)) { content() }
+    }
 }
 
 /** Sets a node's semantics role without making it clickable (a group, a progress indicator). */

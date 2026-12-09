@@ -11,8 +11,8 @@ Crow separates behavior from visual design following [ui-sdk.dev](https://ui-sdk
 
 | Layer | Role | Examples |
 |---|---|---|
-| **Behaviors** | Input, focus, scroll, and placement logic with no node | `Interaction`, `Modifier.interaction`, `.clickable`, `.draggable`, `.transformable`, `Indication`, `NestedScrollConnection`, `AnchorRef` |
-| **Primitives** | Reactive state holders and their actions | `SelectionGroupState`, `DisclosureState`, `SwipeToDismissState`, `PullToRefreshState`, `SheetState`, `OverlayQueueState`, `BalloonState`, `TooltipState` |
+| **Behaviors** | Input, focus, scroll, and placement logic with no node | `Interaction`, `Modifier.interaction`, `.clickable`, `.draggable`, `.transformable`, `.rovingFocus`, `.rovingItem`, `Indication`, `NestedScrollConnection`, `AnchorRef` |
+| **Primitives** | Reactive state holders and their actions | `SelectionGroupState`, `RovingFocusState`, `TypeaheadState`, `DisclosureState`, `SwipeToDismissState`, `PullToRefreshState`, `SheetState`, `OverlayQueueState`, `BalloonState`, `TooltipState` |
 | **Unstyled components** | `*Base` functions that emit a node with role, focus, states, and TalkBack semantics—no visual chrome | `ButtonBase`, `ToggleBase`, `SwitchBase`, `CheckboxBase`, `RadioButtonBase`, `SliderBase`, `RangeSliderBase`, `PullToRefreshBase`, `SwipeToDismissBase`, `SelectableItemBase`, `DisclosureBase`, `DialogBase`, `PopupBase`, `SheetBase`, `BalloonBase`, `TooltipBase` |
 | **Design systems** | Independent optional libraries built strictly on core's public API | [`crow-material3`](/docs/design-systems/material3), [`crow-lens`](/docs/design-systems/lens), or your own brand library |
 
@@ -163,6 +163,40 @@ fun FaqItem(question: String, answer: String) {
 
 - **[`PullToRefreshBase`](/api/crow-ui/crow.ui/-pull-to-refresh-base.html) + [`PullToRefreshState`](/api/crow-ui/crow.ui/-pull-to-refresh-state/index.html):** Wraps any vertically scrollable child (`LazyColumn`, `VerticalScroll`) with nested-scroll pull resistance, catchable mid-flight settle springs, and a tracked `distanceFraction` for your custom `indicator`.
 - **[`SwipeToDismissBase`](/api/crow-ui/crow.ui/-swipe-to-dismiss-base.html) + [`SwipeToDismissState`](/api/crow-ui/crow.ui/-swipe-to-dismiss-state/index.html):** Layer-phase horizontal swipe row built on `Modifier.anchoredDraggable`, with RTL-aware `StartToEnd` and `EndToStart` anchors, `backgroundContent(state)` receiving live `progress`, and an automatic TalkBack custom action (`dismissLabel`).
+
+## Roving focus and typeahead
+
+- **[`RovingFocusState`](/api/crow-ui/crow.ui/-roving-focus-state/index.html) + [`Modifier.rovingFocus`](/api/crow-ui/crow.ui/roving-focus.html) / [`Modifier.rovingItem`](/api/crow-ui/crow.ui/roving-item.html):** Collapses a composite widget (tabs, segmented controls, radio groups, menus, toolbars, listboxes) to a single Tab stop while keeping every enabled item focusable and reachable by TalkBack swipe exploration. Supports `Horizontal`, `Vertical`, and `Both` arrow/D-pad axes, automatic RTL horizontal mirroring, `Home`/`End`, optional `loop`, disabled skipping with focus recovery, `remember` vs `preferredKey` Tab re-entry, `selectionFollowsFocus`, and a `LazyListState` overload that scrolls uncomposed `LazyColumn`/`LazyRow` items into view and focuses them on the same frame. Core [`RadioGroup`](/api/crow-ui/crow.ui/-radio-group.html) + [`RadioButtonBase`](/api/crow-ui/crow.ui/-radio-button-base.html) wire this automatically.
+- **[`TypeaheadState`](/api/crow-ui/crow.ui/-typeahead-state/index.html):** Pairs with `RovingFocusState` so printable keys jump to the next enabled item whose label starts with the accumulated buffer (500 ms lazy timeout on an injectable clock, repeated-character cycling, Space continuing an active query vs clicking when idle, and Unicode/accent/Arabic/Persian/CJK/Kana/Hangul normalization).
+
+```kotlin title="RovingTabs.kt"
+import crow.runtime.Ui // hide
+import crow.ui.* // hide
+
+@Ui
+fun RovingTabs(tabs: List<String>) {
+    val selection = SelectionGroupState.single(tabs.first())
+    val roving = RovingFocusState<String>(
+        orientation = RovingOrientation.Horizontal,
+        loop = true,
+        remember = false,
+        selectionFollowsFocus = true,
+        preferredKey = { selection.selectedItem.value },
+        typeahead = TypeaheadState(),
+    )
+    Row(Modifier.semanticsRole(Role.TabList).rovingFocus(roving)) {
+        for (tab in tabs) {
+            SelectableItemBase(
+                item = tab,
+                state = selection,
+                modifier = Modifier.rovingItem(roving, key = tab),
+            ) {
+                Text(tab)
+            }
+        }
+    }
+}
+```
 
 ## Next
 

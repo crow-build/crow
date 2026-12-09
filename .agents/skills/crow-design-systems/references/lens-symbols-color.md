@@ -51,6 +51,8 @@ Note: `LensTheme` does **not** set `LocalIndication` (uses glass & spring feedba
 | **Fields** | `Input`, `TextArea`, `SearchField`, `ListTextField`, `OtpInput` *(all have `TextState` + `Signal<String>` overloads)* |
 | **Overlays & Toasts** | `AlertDialog`, `Menu`/`MenuItem`/`MenuDivider`, `Popover`, `Balloon`, `Toaster`/`ToasterState` (`toast`, `success`, `error`, `promise`, `dismiss`, `dismissAll`) |
 
+- **Keyboard roving focus & typeahead:** `Tabs`/`TabList`, `SegmentedControl`, and `RadioGroup`/`RadioItem` collapse to one Tab stop with automatic selection-follows-focus, RTL horizontal mirroring, and typeahead; `TabBar` and `Menu` move focus with arrows/typeahead without auto-activating (`Enter`/`Space` activates; keyboard-opened `Menu` focuses its first enabled item and restores trigger focus on Escape); `Toolbar`/`ToolbarButton` collapses to one Tab stop remembering the last focused button (no typeahead).
+
 Exact signatures (generated from `crow-lens/src`; `validate_skills.py` fails when they drift, `--fix-lens-signatures` rewrites them). Every parameter after the required ones has a default; the `@Once` marks are left out.
 
 <!-- lens-signatures:start -->

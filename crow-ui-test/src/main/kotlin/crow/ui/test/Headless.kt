@@ -793,6 +793,20 @@ internal constructor(
         frame(dtMillis = 0L)
     }
 
+    /**
+     * Dispatches a Unicode character string via an Android `ACTION_MULTIPLE` [KeyEvent]
+     * (`KEYCODE_UNKNOWN`) to the host—matching how international keyboards and IMEs deliver
+     * non-ASCII characters (such as Persian, Arabic, accented Latin, or CJK) for typeahead testing.
+     */
+    public fun keyChar(text: String) {
+        checkNotClosed()
+        val now = SystemClock.uptimeMillis()
+        @Suppress("DEPRECATION")
+        host.dispatchKeyEvent(KeyEvent(now, text, android.view.KeyCharacterMap.VIRTUAL_KEYBOARD, 0))
+        drainFlush()
+        frame(dtMillis = 0L)
+    }
+
     /** Dispatches a system back press to the host; returns whether the UI consumed it. */
     public fun back(): Boolean {
         checkNotClosed()

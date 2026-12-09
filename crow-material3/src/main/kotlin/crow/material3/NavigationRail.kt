@@ -3,8 +3,11 @@ package crow.material3
 import crow.color.withAlpha
 import crow.runtime.Once
 import crow.runtime.Ui
+import crow.signals.Context
 import crow.signals.Read
+import crow.signals.contextOf
 import crow.signals.derived
+import crow.signals.untrack
 import crow.style.Interaction
 import crow.style.Style
 import crow.style.contentColor
@@ -19,7 +22,10 @@ import crow.ui.LocalTextStyle
 import crow.ui.Modifier
 import crow.ui.RectangleShape
 import crow.ui.RoundedCornerShape
+import crow.ui.RovingFocusState
+import crow.ui.RovingOrientation
 import crow.ui.ToggleBase
+import crow.ui.TypeaheadState
 import crow.ui.Unspecified
 import crow.ui.background
 import crow.ui.clip
@@ -30,6 +36,8 @@ import crow.ui.heightIn
 import crow.ui.navigationBarsPadding
 import crow.ui.node.LNode
 import crow.ui.padding
+import crow.ui.rovingFocus
+import crow.ui.rovingItem
 import crow.ui.size
 import crow.ui.statusBarsPadding
 import crow.ui.width
@@ -107,6 +115,8 @@ public object NavigationRailDefaults {
     }
 }
 
+private val LocalNavigationRailRoving: Context<RovingFocusState<Any>?> = contextOf(null)
+
 /**
  * A Material 3 side navigation rail (Compose's `NavigationRail`), 80 dp wide and filling available
  * height, holding 3–7 [NavigationRailItem] destinations and an optional [header] (typically a menu
@@ -161,10 +171,18 @@ public fun NavigationRail(
             .background(resolvedBg.value)
             .let { if (windowInsets) it.statusBarsPadding().navigationBarsPadding() else it }
 
+    val roving =
+        RovingFocusState<Any>(
+            orientation = RovingOrientation.Vertical,
+            loop = true,
+            remember = false,
+            selectionFollowsFocus = false,
+            typeahead = TypeaheadState(),
+        )
     Box(outer) {
         LocalContentColor(resolvedContent) {
             Column(
-                Modifier.fillMaxSize().padding(vertical = 4.dp),
+                Modifier.fillMaxSize().rovingFocus(roving).padding(vertical = 4.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
@@ -176,7 +194,9 @@ public fun NavigationRail(
                         header()
                     }
                 }
-                content()
+                LocalNavigationRailRoving(roving) {
+                    content()
+                }
             }
         }
     }
@@ -219,10 +239,24 @@ public fun NavigationRailItem(
     @Once indicatorStyle: Style = NavigationRailDefaults.Indicator,
     @Once labelStyle: Style = NavigationRailDefaults.Label,
 ) {
+    val railRoving = LocalNavigationRailRoving.current
+    val itemModifier =
+        if (railRoving != null) {
+            modifier
+                .fillMaxWidth()
+                .heightIn(min = NavigationRailDefaults.ItemHeight)
+                .rovingItem(
+                    state = railRoving,
+                    key = Any(),
+                    preferred = { untrack { selected } },
+                )
+        } else {
+            modifier.fillMaxWidth().heightIn(min = NavigationRailDefaults.ItemHeight)
+        }
     ToggleBase(
         checked = selected,
         onCheckedChange = { onClick() },
-        modifier = modifier.fillMaxWidth().heightIn(min = NavigationRailDefaults.ItemHeight),
+        modifier = itemModifier,
         style = itemStyle,
         enabled = enabled,
         interaction = interaction,
