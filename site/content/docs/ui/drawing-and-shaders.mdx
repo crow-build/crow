@@ -66,7 +66,8 @@ Available factories on `Brush`:
 On Android 13 (API 33) and later with hardware acceleration, [`ShaderBrush`](/api/crow-ui/crow.ui/-shader-brush/index.html) compiles an Android Graphics Shading Language (AGSL) `RuntimeShader` and caches it per node. Every `ShaderBrush` requires a `fallback` brush (`SolidColor` or gradient) used automatically on API 26–32 or on software canvases (including headless tests).
 
 - **Allocate once:** Create the `ShaderBrush` outside draw blocks so the compiled shader is reused across frames.
-- **Reactive uniforms:** Inside the `uniforms` lambda ([`ShaderUniforms`](/api/crow-ui/crow.ui/-shader-uniforms/index.html)), call `float(name, v)`, `float2(name, x, y)`, and `color(name, argb)`. Any signal read there re-records only that node.
+- **Typed reactive uniforms:** Inside the `uniforms` lambda ([`ShaderUniforms`](/api/crow-ui/crow.ui/-shader-uniforms/index.html)), call `float`, `float2`, `float3`, `float4`, `floatArray`, `int`, `int2`, `int3`, `int4`, `intArray`, and `color`. Any signal read there re-records only that node.
+- **Compile-time AGSL validation (`CR4001`–`CR4005`):** When `agsl` is a compile-time constant string (literal, `const val`, final `val`, concatenation, or `.trimIndent()`/`.trimMargin()`), Crow's K2 compiler validates AGSL syntax/entry point (`CR4001`), unknown uniform names (`CR4002`), uniform type mismatches (`CR4003`), `color(...)` uniforms missing `layout(color)` (`CR4004` warning), and unused declared uniforms (`CR4005` warning) before the code ever reaches a device. Non-constant sources are skipped silently.
 - **Automatic `uTime` clock:** Declaring `uniform float uTime;` (or `uniform half uTime;`) in AGSL automatically feeds elapsed seconds from `Motion.clock` and pauses while the node's owner is dormant or off screen.
 
 ```kotlin title="WaveBanner.kt"
@@ -77,7 +78,7 @@ import crow.ui.* // hide
 private val WaveAgsl = """
     uniform float2 uResolution;
     uniform float uTime;
-    uniform half4 uTint;
+    layout(color) uniform half4 uTint;
     half4 main(float2 fragCoord) {
         float2 uv = fragCoord / max(uResolution, float2(1.0));
         float wave = 0.5 + 0.5 * sin(uv.x * 6.283 + uTime * 1.5);

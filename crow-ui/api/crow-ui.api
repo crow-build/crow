@@ -2831,8 +2831,16 @@ public final class crow/ui/ShaderUniforms {
 	public final fun color (Ljava/lang/String;I)V
 	public final fun float (Ljava/lang/String;F)V
 	public final fun float2 (Ljava/lang/String;FF)V
+	public final fun float3 (Ljava/lang/String;FFF)V
+	public final fun float4 (Ljava/lang/String;FFFF)V
+	public final fun floatArray (Ljava/lang/String;[F)V
 	public final fun getHeight ()F
 	public final fun getWidth ()F
+	public final fun int (Ljava/lang/String;I)V
+	public final fun int2 (Ljava/lang/String;II)V
+	public final fun int3 (Ljava/lang/String;III)V
+	public final fun int4 (Ljava/lang/String;IIII)V
+	public final fun intArray (Ljava/lang/String;[I)V
 }
 
 public final class crow/ui/ShadersKt {

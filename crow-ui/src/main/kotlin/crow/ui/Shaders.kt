@@ -35,6 +35,45 @@ internal fun setPlatformShaderFloat2(shader: Any, name: String, x: Float, y: Flo
     AgslApi33.setFloat2(shader, name, x, y)
 }
 
+internal fun setPlatformShaderFloat3(shader: Any, name: String, x: Float, y: Float, z: Float) {
+    AgslApi33.setFloat3(shader, name, x, y, z)
+}
+
+internal fun setPlatformShaderFloat4(
+    shader: Any,
+    name: String,
+    x: Float,
+    y: Float,
+    z: Float,
+    w: Float,
+) {
+    AgslApi33.setFloat4(shader, name, x, y, z, w)
+}
+
+internal fun setPlatformShaderFloatArray(shader: Any, name: String, values: FloatArray) {
+    AgslApi33.setFloatArray(shader, name, values)
+}
+
+internal fun setPlatformShaderInt(shader: Any, name: String, value: Int) {
+    AgslApi33.setInt(shader, name, value)
+}
+
+internal fun setPlatformShaderInt2(shader: Any, name: String, x: Int, y: Int) {
+    AgslApi33.setInt2(shader, name, x, y)
+}
+
+internal fun setPlatformShaderInt3(shader: Any, name: String, x: Int, y: Int, z: Int) {
+    AgslApi33.setInt3(shader, name, x, y, z)
+}
+
+internal fun setPlatformShaderInt4(shader: Any, name: String, x: Int, y: Int, z: Int, w: Int) {
+    AgslApi33.setInt4(shader, name, x, y, z, w)
+}
+
+internal fun setPlatformShaderIntArray(shader: Any, name: String, values: IntArray) {
+    AgslApi33.setIntArray(shader, name, values)
+}
+
 internal fun setPlatformShaderColor(shader: Any, name: String, argb: Int) {
     AgslApi33.setColor(shader, name, argb)
 }
@@ -91,6 +130,38 @@ private object AgslApi33 {
 
     fun setFloat2(shader: Any, name: String, x: Float, y: Float) {
         (shader as RuntimeShader).setFloatUniform(name, x, y)
+    }
+
+    fun setFloat3(shader: Any, name: String, x: Float, y: Float, z: Float) {
+        (shader as RuntimeShader).setFloatUniform(name, x, y, z)
+    }
+
+    fun setFloat4(shader: Any, name: String, x: Float, y: Float, z: Float, w: Float) {
+        (shader as RuntimeShader).setFloatUniform(name, x, y, z, w)
+    }
+
+    fun setFloatArray(shader: Any, name: String, values: FloatArray) {
+        (shader as RuntimeShader).setFloatUniform(name, values)
+    }
+
+    fun setInt(shader: Any, name: String, value: Int) {
+        (shader as RuntimeShader).setIntUniform(name, value)
+    }
+
+    fun setInt2(shader: Any, name: String, x: Int, y: Int) {
+        (shader as RuntimeShader).setIntUniform(name, x, y)
+    }
+
+    fun setInt3(shader: Any, name: String, x: Int, y: Int, z: Int) {
+        (shader as RuntimeShader).setIntUniform(name, x, y, z)
+    }
+
+    fun setInt4(shader: Any, name: String, x: Int, y: Int, z: Int, w: Int) {
+        (shader as RuntimeShader).setIntUniform(name, x, y, z, w)
+    }
+
+    fun setIntArray(shader: Any, name: String, values: IntArray) {
+        (shader as RuntimeShader).setIntUniform(name, values)
     }
 
     fun setColor(shader: Any, name: String, argb: Int) {
