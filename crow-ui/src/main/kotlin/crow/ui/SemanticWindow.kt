@@ -269,12 +269,22 @@ public data class SemanticFrame(
     public val semanticsVersion: Long,
     /** `true` if the host view still has a pending layout pass. */
     public val layoutPending: Boolean,
+    /** `true` when delivered after the host finished drawing a frame (outside reactive flush). */
+    public val isPostDraw: Boolean = false,
 )
 
 /** Tracks globally whether any [SemanticWindow] currently has active post-frame watchers. */
 internal object SemanticWindowWatchers {
     @Volatile
     var count: Int = 0
+        private set
+
+    @Volatile
+    var originSeq: Long = 0L
+        private set
+
+    @Volatile
+    var lastNonAppOrigin: ChangeOrigin = ChangeOrigin.App
         private set
 
     val anyActive: Boolean
@@ -286,6 +296,11 @@ internal object SemanticWindowWatchers {
 
     fun decrement() {
         count = (count - 1).coerceAtLeast(0)
+    }
+
+    fun recordNonAppOrigin(origin: ChangeOrigin) {
+        lastNonAppOrigin = origin
+        originSeq++
     }
 }
 
@@ -348,6 +363,19 @@ public class SemanticWindow internal constructor(internal val host: CrowView) {
     @CrowSemanticsSpi
     public val isLayoutPending: Boolean
         get() = host.isLayoutRequested
+
+    /**
+     * Monotonic sequence counter incremented whenever a non-[ChangeOrigin.App] input origin
+     * (`Person` or `Agent`) runs while at least one watcher is active. Zero work when idle.
+     */
+    @CrowSemanticsSpi
+    public val originSeq: Long
+        get() = SemanticWindowWatchers.originSeq
+
+    /** Most recent non-[ChangeOrigin.App] origin recorded while watchers are active. */
+    @CrowSemanticsSpi
+    public val lastNonAppOrigin: ChangeOrigin
+        get() = SemanticWindowWatchers.lastNonAppOrigin
 
     /**
      * Returns `true` if an active pointer is currently interacting with the node identified by
@@ -518,23 +546,24 @@ public class SemanticWindow internal constructor(internal val host: CrowView) {
     internal fun onSemanticsOrLayoutUpdated() {
         if (watchers.isEmpty()) return
         semanticsVersion++
-        notifyWatchers()
+        notifyWatchers(isPostDraw = false)
     }
 
     @OptIn(CrowSemanticsSpi::class)
     internal fun onPostDrawFrame() {
         if (watchers.isEmpty()) return
-        notifyWatchers()
+        notifyWatchers(isPostDraw = true)
     }
 
     @OptIn(CrowSemanticsSpi::class)
-    private fun notifyWatchers() {
+    private fun notifyWatchers(isPostDraw: Boolean) {
         if (watchers.isEmpty()) return
         val frame =
             SemanticFrame(
                 frameNanos = System.nanoTime(),
                 semanticsVersion = semanticsVersion,
                 layoutPending = host.isLayoutRequested,
+                isPostDraw = isPostDraw,
             )
         val snapshot = watchers.toTypedArray()
         for (i in snapshot.indices) {
@@ -941,3 +970,12 @@ public fun semanticWindow(): SemanticWindow {
             ?: throw IllegalStateException("semanticWindow() requires a host created by CrowView.setContent")
     return host.semanticWindow()
 }
+
+/**
+ * Returns the [SemanticWindow] bound to [host], creating it lazily on first access.
+ *
+ * Behind [CrowSemanticsSpi] for debug dev agents (`crow-live-android`) that hold a [CrowView]
+ * outside a `@Ui` scope so they can reach an app's installed bridge or create a private one.
+ */
+@CrowSemanticsSpi
+public fun semanticWindowOf(host: CrowView): SemanticWindow = host.semanticWindow()
