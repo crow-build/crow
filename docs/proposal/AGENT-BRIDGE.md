@@ -473,13 +473,17 @@ Decisions locking down details left open by §§4, 7, 8, and 11 before implement
    - Deadlines use `UiClock.uptimeMillis()` and `UiThread.postDelayed`, which are monotonic on Android and deterministically driven by `HeadlessApp.frame(dtMillis)` in tests (zero sleeps). The fixed deadline is computed once on entry (`uptimeMillis + policy.timeoutMillis.coerceAtLeast(0L)`), never resets across watch → queue → re-check cycles, and also bounds time spent queued behind an earlier `act`.
    - Waiting acts do not hold the bridge's FIFO act queue and do not write `activeStep`/`activeComponent` until their turn begins and the re-check passes.
    - `AgentActResult.changes` diffs from when the act's turn begins (immediately before follow-up steps run), so app-driven or other-act changes that occurred while waiting are not misattributed to `ChangeOrigin.Agent`.
-   - `AgentStepRequest.waitedFor` carries the leading `waitUntil` steps for every follow-up step so `AgentPolicy.allow` can explain what triggered the act. Disposing a bridge cancels all active waits immediately and detaches their watchers.
+   - **Limit:** app work that keeps running while the steps run (the fade) still lands in `changes` as the agent's. Flushes run outside the origin scope, so no node knows who wrote it; per-node write origins would fix this and `subscribe`'s latch too. Tracked in ROADMAP.
 5. **Redaction (zero secret oracles).**
    - `waitUntil` on any redacted key (`value`, `checked`, `selected`, `expanded`, `error`) of an `agentSecret` or password target fails immediately before waiting with `"Can't inspect a secret (...)"`. If a watched node dynamically becomes secret while waiting, the wait fails immediately with the same message.
    - `redactStep` redacts `WaitUntil.value` and `Expect.value` on secret targets before emitting audit records (`AgentPolicy.onStep`).
 6. **Mixer demo timed crossfade (`apps/showcase`).**
    - `AgentMixerStudio` adds `"Fade to Deck A"`, `"Stop Fade"`, and `"Fade to Deck B"` in the Master Deck card, driving a 2.0 s linear `Crossfader` ramp via `Motion.clock` + `UiClock.uptimeMillis()` (outside `MotionSpi` so `press("Fade to Deck B")` settles immediately while the ramp runs, and deterministic under `HeadlessApp.frame()`). Manual crossfader drags, `"Stop Fade"`, `"Reset"`, preset selection, and screen cleanup cancel any active fade.
    - The Lens approval sheet surfaces `AgentStepRequest.waitedFor` when a confirmed step followed a `waitUntil`.
+7. **Settling next to running app work (found building the demo).**
+   - The settle window counted any spring reported in it. A spring the app retargets every frame (a slider thumb chasing the fade) was counted as the step's, so the step waited for the fade to end. `MotionObserver` now gets `retarget`; a retarget after the step's block, of a spring the window never saw start, was in flight before the step and doesn't count.
+   - `NodeAnimator` restarted a spring heading to an unchanged target (a style binding re-firing on every layout) and reported a fresh start each time. It now retargets only on a changed target and reports only a motion that runs.
+   - `AgentStepRequest.waitedFor` carries the leading `waitUntil` steps for every follow-up step so `AgentPolicy.allow` can explain what triggered the act. Disposing a bridge cancels all active waits immediately and detaches their watchers.
 
 ## Credits
 

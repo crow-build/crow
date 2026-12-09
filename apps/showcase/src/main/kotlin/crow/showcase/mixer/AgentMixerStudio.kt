@@ -1,8 +1,10 @@
 package crow.showcase.mixer
 
+import crow.agent.bridge.AgentAction
 import crow.agent.bridge.AgentBridge
 import crow.agent.bridge.AgentChange
 import crow.agent.bridge.AgentPolicy
+import crow.agent.bridge.AgentStep
 import crow.agent.bridge.AgentValue
 import crow.agent.bridge.installAgentBridge
 import crow.color.withAlpha
@@ -24,6 +26,7 @@ import crow.lens.TabContent
 import crow.lens.TabList
 import crow.lens.TabTrigger
 import crow.lens.Tabs
+import crow.motion.Motion
 import crow.runtime.Once
 import crow.runtime.PasswordTransformation
 import crow.runtime.TextState
@@ -61,6 +64,7 @@ import crow.ui.SheetState
 import crow.ui.Spacer
 import crow.ui.Stroke
 import crow.ui.Text
+import crow.ui.UiClock
 import crow.ui.VerticalScroll
 import crow.ui.align
 import crow.ui.background
@@ -78,6 +82,7 @@ import crow.ui.padding
 import crow.ui.semantics
 import crow.ui.statusBarsPadding
 import crow.ui.weight
+import kotlin.math.abs
 import kotlin.math.roundToInt
 import kotlinx.coroutines.CompletableDeferred
 
@@ -124,9 +129,12 @@ private val MIXER_PRESETS: List<MixerPreset> =
         MixerPreset("p24", "Sunrise Ambient", "Soft outro · 85 BPM", 0.75f, 60f, 85f, -2f, 4f, false, true, false, false),
     )
 
+private const val CROSSFADE_DURATION_MS: Float = 2_000f
+
 private data class PendingMixerApproval(
     val reason: String,
     val targetLabel: String,
+    val waitedForSummary: String?,
     val decision: CompletableDeferred<Boolean>,
 )
 
@@ -156,6 +164,53 @@ internal fun AgentMixerStudio(@Once onBack: () -> Unit) {
     val masterMute = signal(false)
     val activePresetName = signal("Default")
 
+    // A timed crossfade is long-running app work an agent can wait on (waitUntil). It ramps on
+    // frames from Motion.clock rather than an Animatable: act() settles finite animations between
+    // steps, so a 2 s Animatable would make press("Fade to Deck B") block until the fade ended.
+    val fadeActive = signal(false)
+    val fadeTargetLabel = signal<String?>(null)
+    var fadeToken = 0
+
+    fun cancelCrossfade() {
+        fadeToken++
+        fadeActive.value = false
+        fadeTargetLabel.value = null
+    }
+
+    fun startCrossfade(targetValue: Float, targetName: String) {
+        cancelCrossfade()
+        val startValue = crossfader.peek()
+        val clock = Motion.clock
+        // Like every Crow animation, snap when there is no frame clock or animations are off.
+        if (clock == null || Motion.timeScale <= 0f || abs(targetValue - startValue) < 1e-4f) {
+            crossfader.value = targetValue
+            return
+        }
+        val token = ++fadeToken
+        val startMs = UiClock.uptimeMillis()
+        fadeActive.value = true
+        fadeTargetLabel.value = targetName
+
+        fun nextFrame() {
+            clock.requestFrame {
+                // A newer fade, Stop Fade, a manual drag or leaving the screen bumped the token.
+                if (fadeToken != token) return@requestFrame
+                val elapsed = (UiClock.uptimeMillis() - startMs) * Motion.timeScale
+                val progress = (elapsed / CROSSFADE_DURATION_MS).coerceIn(0f, 1f)
+                crossfader.value = startValue + (targetValue - startValue) * progress
+                if (progress < 1f) {
+                    nextFrame()
+                } else {
+                    fadeActive.value = false
+                    fadeTargetLabel.value = null
+                }
+            }
+        }
+        nextFrame()
+    }
+
+    onCleanup { cancelCrossfade() }
+
     // Tabs & Settings state (API key stays strictly in memory — never logged or persisted!)
     val tabState = SelectionGroupState.single("mixer", allowEmpty = false)
     val apiKeyState = TextState("")
@@ -173,6 +228,7 @@ internal fun AgentMixerStudio(@Once onBack: () -> Unit) {
     }
 
     fun resetMixer() {
+        cancelCrossfade()
         crossfader.value = 0.50f
         masterGain.value = 72f
         deckATempo.value = 120f
@@ -186,6 +242,7 @@ internal fun AgentMixerStudio(@Once onBack: () -> Unit) {
     }
 
     fun applyPreset(preset: MixerPreset) {
+        cancelCrossfade()
         crossfader.value = preset.crossfader
         masterGain.value = preset.masterGain
         deckATempo.value = preset.deckATempo
@@ -209,6 +266,7 @@ internal fun AgentMixerStudio(@Once onBack: () -> Unit) {
                         PendingMixerApproval(
                             reason = confirmReason,
                             targetLabel = request.component?.label ?: request.step.target,
+                            waitedForSummary = formatWaitedFor(request.waitedFor),
                             decision = decision,
                         )
                     approvalSheetState.show()
@@ -298,10 +356,89 @@ internal fun AgentMixerStudio(@Once onBack: () -> Unit) {
                                         label = "Crossfader",
                                         readout = formatCrossfader(crossfader.value),
                                         value = crossfader.value,
-                                        onValueChange = { crossfader.value = it },
+                                        onValueChange = {
+                                            cancelCrossfade()
+                                            crossfader.value = it
+                                        },
                                         valueRange = 0f..1f,
                                         steps = 0,
                                     )
+
+                                    // Timed crossfade: an agent can start a fade and waitUntil the
+                                    // Crossfader passes a value before its next step.
+                                    Column(
+                                        Modifier.fillMaxWidth().padding(horizontal = 6.dp),
+                                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                                    ) {
+                                        Row(
+                                            Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically,
+                                        ) {
+                                            Text(
+                                                "Timed Crossfade (2s)",
+                                                style = Lens.typography.footnote,
+                                                color = Lens.colors.mutedForeground,
+                                            )
+                                            val fadeStatus by {
+                                                val dest = fadeTargetLabel.value
+                                                if (fadeActive.value && dest != null) {
+                                                    "Fading to $dest"
+                                                } else {
+                                                    "Fade Idle"
+                                                }
+                                            }
+                                            if (fadeActive.value) {
+                                                Badge(text = fadeStatus, variant = BadgeVariant.Default)
+                                            } else {
+                                                Badge(text = fadeStatus, variant = BadgeVariant.Secondary)
+                                            }
+                                        }
+                                        Row(
+                                            Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        ) {
+                                            Button(
+                                                onClick = {
+                                                    haptics.perform(HapticType.Selection)
+                                                    startCrossfade(0f, "Deck A")
+                                                },
+                                                variant = ButtonVariant.Outline,
+                                                size = ButtonSize.Sm,
+                                                modifier =
+                                                    Modifier.weight(1f)
+                                                        .activeAgentRing(bridge, "Fade to Deck A", lensColors),
+                                            ) {
+                                                Text("Fade to Deck A")
+                                            }
+                                            Button(
+                                                onClick = {
+                                                    haptics.perform(HapticType.Selection)
+                                                    cancelCrossfade()
+                                                },
+                                                enabled = fadeActive.value,
+                                                variant = ButtonVariant.Secondary,
+                                                size = ButtonSize.Sm,
+                                                modifier =
+                                                    Modifier.activeAgentRing(bridge, "Stop Fade", lensColors),
+                                            ) {
+                                                Text("Stop Fade")
+                                            }
+                                            Button(
+                                                onClick = {
+                                                    haptics.perform(HapticType.Selection)
+                                                    startCrossfade(1f, "Deck B")
+                                                },
+                                                variant = ButtonVariant.Default,
+                                                size = ButtonSize.Sm,
+                                                modifier =
+                                                    Modifier.weight(1f)
+                                                        .activeAgentRing(bridge, "Fade to Deck B", lensColors),
+                                            ) {
+                                                Text("Fade to Deck B")
+                                            }
+                                        }
+                                    }
 
                                     MixerSliderRow(
                                         bridge = bridge,
@@ -652,6 +789,13 @@ internal fun AgentMixerStudio(@Once onBack: () -> Unit) {
                         style = Lens.typography.body,
                         color = Lens.colors.foreground,
                     )
+                    if (pendingApproval.value?.waitedForSummary != null) {
+                        Text(
+                            pendingApproval.value?.waitedForSummary ?: "",
+                            style = Lens.typography.footnote,
+                            color = Lens.colors.mutedForeground,
+                        )
+                    }
                 }
 
                 Row(
@@ -797,6 +941,23 @@ private fun formatCrossfader(value: Float): String {
 private fun formatDb(db: Float): String {
     val rounded = db.roundToInt()
     return if (rounded > 0) "+$rounded dB" else "$rounded dB"
+}
+
+private fun formatWaitedFor(waitedFor: List<AgentStep>): String? {
+    if (waitedFor.isEmpty()) return null
+    val parts =
+        waitedFor.mapNotNull { step ->
+            val w = step.action as? AgentAction.WaitUntil ?: return@mapNotNull null
+            val v =
+                when (val av = w.value) {
+                    is AgentValue.Text -> "\"${av.value}\""
+                    is AgentValue.Number -> av.value.toString()
+                    is AgentValue.Bool -> av.value.toString()
+                    AgentValue.Null -> "null"
+                }
+            "${step.target} ${w.key.serialName} ${w.op.symbol} $v"
+        }
+    return if (parts.isEmpty()) null else "Triggered after: ${parts.joinToString(" and ")}"
 }
 
 private fun formatChangeEntry(change: AgentChange): String {
