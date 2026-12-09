@@ -1068,6 +1068,17 @@ class DaemonAndDevSurfaceCleanupTest {
                                         out.write(body)
                                         out.flush()
                                     }
+                                    LiveProtocol.CMD_SEMANTIC_SNAPSHOT -> {
+                                        val len = inp.readInt()
+                                        if (len > 0) inp.readFully(ByteArray(len))
+                                        val body =
+                                            """{"ok":false,"error":{"message":"no window attached"}}"""
+                                                .encodeToByteArray()
+                                        out.writeInt(LiveProtocol.EVT_SEMANTIC_SNAPSHOT)
+                                        out.writeInt(body.size)
+                                        out.write(body)
+                                        out.flush()
+                                    }
                                     LiveProtocol.CMD_INSPECT_GRAPH -> {
                                         val len = inp.readInt()
                                         if (len > 0) inp.readFully(ByteArray(len))

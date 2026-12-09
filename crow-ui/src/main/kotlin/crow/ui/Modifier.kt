@@ -257,6 +257,22 @@ internal constructor(
     /** Applies this modifier alone. */
     internal open fun applySelf(node: LNode, env: UiEnv) {}
 
+    /**
+     * Whether this link writes accessibility/agent semantics rather than layout, drawing, or input
+     * state, so composite containers (like DSL [LazyColumn]/[LazyRow]) can forward caller semantics
+     * directly to their inner scrollable node without duplicating them on the layout wrapper.
+     */
+    internal open val isSemanticsLink: Boolean
+        get() = false
+
+    /** Applies only the semantics (or only the non-semantics) links in this chain, outermost first. */
+    internal open fun applyFiltered(node: LNode, env: UiEnv, semanticsOnly: Boolean) {
+        outer?.applyFiltered(node, env, semanticsOnly)
+        if (isSemanticsLink == semanticsOnly) {
+            applySelf(node, env)
+        }
+    }
+
     /** Writes this chain into [node], outermost first. */
     @PublishedApi
     internal fun applyTo(node: LNode, env: UiEnv) {
@@ -278,8 +294,34 @@ internal constructor(
             first.applyTo(node, env)
             second.applyTo(node, env)
         }
+
+        override fun applyFiltered(node: LNode, env: UiEnv, semanticsOnly: Boolean) {
+            first.applyFiltered(node, env, semanticsOnly)
+            second.applyFiltered(node, env, semanticsOnly)
+        }
     }
 }
+
+internal class FilteredModifier(
+    private val source: Modifier,
+    private val semanticsOnly: Boolean,
+) : Modifier(null) {
+    override fun applySelf(node: LNode, env: UiEnv) {
+        source.applyFiltered(node, env, semanticsOnly)
+    }
+
+    override fun applyFiltered(node: LNode, env: UiEnv, semanticsOnly: Boolean) {
+        if (this.semanticsOnly == semanticsOnly) {
+            source.applyFiltered(node, env, semanticsOnly)
+        }
+    }
+}
+
+internal fun Modifier.withoutSemantics(): Modifier =
+    if (this === Modifier) Modifier else FilteredModifier(this, semanticsOnly = false)
+
+internal fun Modifier.semanticsOnly(): Modifier =
+    if (this === Modifier) Modifier else FilteredModifier(this, semanticsOnly = true)
 
 // Intrinsic modifiers. Sizes are kept in dp as plain floats (no boxed `Dp`); NaN means unset.
 

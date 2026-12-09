@@ -33,6 +33,9 @@ public fun changeOrigin(): ChangeOrigin = currentChangeOrigin.get() ?: ChangeOri
  * exit. Never wrap `flush()` or effect dispatch inside this helper.
  */
 internal inline fun <R> withChangeOrigin(origin: ChangeOrigin, block: () -> R): R {
+    if (origin != ChangeOrigin.App && SemanticWindowWatchers.anyActive) {
+        SemanticWindowWatchers.recordNonAppOrigin(origin)
+    }
     val previous = currentChangeOrigin.get()
     currentChangeOrigin.set(origin)
     return try {

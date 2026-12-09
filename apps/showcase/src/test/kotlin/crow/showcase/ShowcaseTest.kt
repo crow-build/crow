@@ -148,6 +148,7 @@ class ShowcaseTest {
                 "gestures" to "Gestures & Live Chat",
                 "overlays" to "Overlays & Spotlight",
                 "data" to "Live Data & Device",
+                "mixer" to "Agent Mixer",
             )
         for ((target, title) in deepTargets) {
             val graph = testGraph()

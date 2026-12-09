@@ -561,6 +561,91 @@ class AgentBridgeB0Test {
         }
     }
 
+    @Test
+    fun semanticWindowOfReturnsSameInstanceAndOriginTrackingRunsOnlyWhileWatched() {
+        var clicks = 0
+        lateinit var win: SemanticWindow
+
+        val (view, owner) =
+            mount {
+                win = semanticWindow()
+                ButtonBase(onClick = { clicks++ }) { Text("Ping") }
+            }
+        try {
+            assertEquals(win, crow.ui.semanticWindowOf(view))
+
+            val buttonId = win.root().findFirst { it.text == "Ping" }!!.id
+
+            // With no watchers active, originSeq does not advance.
+            val seqBeforeIdle = win.originSeq
+            assertTrue(win.perform(buttonId, SemanticAction.Click))
+            assertEquals(1, clicks)
+            assertEquals(seqBeforeIdle, win.originSeq)
+
+            // With an active watcher, Agent and Person origins advance originSeq and record origin,
+            // and post-draw frames set isPostDraw = true.
+            val postDrawFlags = ArrayList<Boolean>()
+            val d = win.watch { frame -> postDrawFlags += frame.isPostDraw }
+            try {
+                val seq1 = win.originSeq
+                assertTrue(win.perform(buttonId, SemanticAction.Click))
+                assertTrue(win.originSeq > seq1)
+                assertEquals(ChangeOrigin.Agent, win.lastNonAppOrigin)
+
+                val seq2 = win.originSeq
+                crow.ui.withChangeOrigin(ChangeOrigin.Person) { clicks++ }
+                assertTrue(win.originSeq > seq2)
+                assertEquals(ChangeOrigin.Person, win.lastNonAppOrigin)
+
+                val canvas = android.graphics.Canvas(
+                    android.graphics.Bitmap.createBitmap(10, 10, android.graphics.Bitmap.Config.ARGB_8888)
+                )
+                view.draw(canvas)
+                assertTrue("Expected isPostDraw=true after view.draw", postDrawFlags.contains(true))
+            } finally {
+                d.dispose()
+            }
+            assertFalse(SemanticWindowWatchers.anyActive)
+        } finally {
+            owner.dispose()
+        }
+    }
+
+    @Test
+    fun dslLazyColumnForwardsSemanticsToScrollableNode() {
+        val entries = (1..12).map { "Preset $it" }
+        val (view, owner) =
+            mount {
+                crow.ui.LazyColumn(
+                    modifier =
+                        Modifier.fillMaxWidth()
+                            .height(120.dp)
+                            .semantics { contentDescription = "Preset List" },
+                ) {
+                    items(entries, key = { it }) { item ->
+                        Box(Modifier.fillMaxWidth().height(40.dp)) { Text(item) }
+                    }
+                }
+            }
+        try {
+            val win = crow.ui.semanticWindowOf(view)
+            val matches = ArrayList<SemanticNode>()
+            fun walk(n: SemanticNode) {
+                if (n.contentDescription == "Preset List") matches += n
+                for (c in n.children) walk(c)
+            }
+            walk(win.root())
+            assertEquals(
+                "Expected semantics only on LazyListNode, not duplicated on wrapper",
+                1,
+                matches.size,
+            )
+            assertEquals(crow.ui.SemanticNodeKind.LazyList, matches.single().nodeKind)
+        } finally {
+            owner.dispose()
+        }
+    }
+
     private fun LNode.findTextField(): TextFieldNode? {
         if (this is TextFieldNode) return this
         for (i in 0 until childCount) {

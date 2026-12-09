@@ -356,6 +356,49 @@ class MilestoneBBuildAndMcpTest {
                                                 out.write(body)
                                                 out.flush()
                                             }
+                                            LiveProtocol.CMD_SEMANTIC_SNAPSHOT -> {
+                                                val len = inp.readInt()
+                                                if (len > 0) inp.readFully(ByteArray(len))
+                                                val body =
+                                                    """{"ok":true,"source":"screen","components":[{"ref":"c1","kind":"button","label":"Save","actions":["press"]}],"total":1}"""
+                                                        .encodeToByteArray()
+                                                out.writeInt(LiveProtocol.EVT_SEMANTIC_SNAPSHOT)
+                                                out.writeInt(body.size)
+                                                out.write(body)
+                                                out.flush()
+                                            }
+                                            LiveProtocol.CMD_SEMANTIC_QUERY -> {
+                                                val len = inp.readInt()
+                                                val req =
+                                                    if (len > 0) ByteArray(len).also { inp.readFully(it) }.decodeToString()
+                                                    else "{}"
+                                                val body =
+                                                    """{"ok":true,"source":"screen","components":[{"ref":"c1","kind":"slider","label":"Gain","actions":["setNumber"]}],"total":1,"query":$req}"""
+                                                        .encodeToByteArray()
+                                                out.writeInt(LiveProtocol.EVT_SEMANTIC_QUERY)
+                                                out.writeInt(body.size)
+                                                out.write(body)
+                                                out.flush()
+                                            }
+                                            LiveProtocol.CMD_SEMANTIC_ACT -> {
+                                                val len = inp.readInt()
+                                                val req =
+                                                    ByteArray(len)
+                                                        .also { inp.readFully(it) }
+                                                        .decodeToString()
+                                                val body =
+                                                    if ("denyme" in req) {
+                                                        """{"ok":false,"source":"screen","results":[],"changes":[],"error":{"step":0,"message":"Needs a person","notRun":0}}"""
+                                                            .encodeToByteArray()
+                                                    } else {
+                                                        """{"ok":true,"source":"screen","results":[{"step":0,"target":"Save","ref":"c1","ok":true}],"changes":[],"error":null}"""
+                                                            .encodeToByteArray()
+                                                    }
+                                                out.writeInt(LiveProtocol.EVT_SEMANTIC_ACT_RESULT)
+                                                out.writeInt(body.size)
+                                                out.write(body)
+                                                out.flush()
+                                            }
                                             LiveProtocol.CMD_ACT -> {
                                                 val len = inp.readInt()
                                                 val req =
@@ -532,6 +575,10 @@ class MilestoneBBuildAndMcpTest {
                                 """{"jsonrpc":"2.0","id":8,"method":"tools/call","params":{"name":"crow_inspect_signals","arguments":{}}}""",
                                 """{"jsonrpc":"2.0","id":9,"method":"tools/call","params":{"name":"crow_trace","arguments":{"durationMs":0}}}""",
                                 """{"jsonrpc":"2.0","id":10,"method":"tools/call","params":{"name":"crow_screenshot","arguments":{"out":"shot.png"}}}""",
+                                """{"jsonrpc":"2.0","id":13,"method":"tools/call","params":{"name":"crow_snapshot","arguments":{"mode":"raw"}}}""",
+                                """{"jsonrpc":"2.0","id":14,"method":"tools/call","params":{"name":"crow_snapshot","arguments":{"kind":"slider"}}}""",
+                                """{"jsonrpc":"2.0","id":15,"method":"tools/call","params":{"name":"crow_act","arguments":{"steps":[{"action":"press","target":"Save"}]}}}""",
+                                """{"jsonrpc":"2.0","id":16,"method":"tools/call","params":{"name":"crow_act","arguments":{"steps":[{"action":"press","target":"denyme"}]}}}""",
                             )
                             .joinToString("\n") + "\n"
 
@@ -539,7 +586,7 @@ class MilestoneBBuildAndMcpTest {
                     mcp.serve(StringReader(sessionIn), outWriter)
 
                     val lines = outWriter.toString().trim().lines()
-                    assertEquals(10, lines.size, "Expected 10 MCP responses, got:\n$outWriter")
+                    assertEquals(14, lines.size, "Expected 14 MCP responses, got:\n$outWriter")
 
                     // Unsupported protocolVersion falls back to CrowMcpServer.PROTOCOL_VERSION.
                     val initObj = JsoncParser.parse(lines[0], "<r1>") as ConfigNode.ObjectNode
@@ -581,7 +628,8 @@ class MilestoneBBuildAndMcpTest {
                     // crow_diagnostics and crow_test succeed cleanly.
                     assertTrue("\"isError\":false" in lines[2], lines[2])
                     assertTrue("\"isError\":false" in lines[3], lines[3])
-                    assertTrue("nodeCount" in lines[4], lines[4])
+                    // Default crow_snapshot uses semantic mode!
+                    assertTrue("\"isError\":false" in lines[4] && "components" in lines[4], lines[4])
                     assertTrue("\"isError\":false" in lines[5] && "tap" in lines[5], lines[5])
                     assertTrue(
                         "\"isError\":true" in lines[6] && "simulated failure" in lines[6],
@@ -593,6 +641,12 @@ class MilestoneBBuildAndMcpTest {
                     val expectedB64 = Base64.getEncoder().encodeToString(fakePng)
                     assertTrue(expectedB64 in lines[9], lines[9])
                     assertTrue(File(projectDir, "shot.png").readBytes().contentEquals(fakePng))
+
+                    // Explicit raw mode, semantic query, and semantic act (ok + error)
+                    assertTrue("\"isError\":false" in lines[10] && "nodeCount" in lines[10], lines[10])
+                    assertTrue("\"isError\":false" in lines[11] && "Gain" in lines[11], lines[11])
+                    assertTrue("\"isError\":false" in lines[12] && "Save" in lines[12], lines[12])
+                    assertTrue("\"isError\":true" in lines[13] && "Needs a person" in lines[13], lines[13])
                 }
 
             // Verify CrowDaemonServer RPCs: build/diagnostics, build/test, live/act.

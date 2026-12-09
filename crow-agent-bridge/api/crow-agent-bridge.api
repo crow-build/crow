@@ -188,11 +188,16 @@ public final class crow/agent/bridge/AgentAction$WaitUntil : crow/agent/bridge/A
 
 public final class crow/agent/bridge/AgentBridge {
 	public final fun act (Ljava/util/List;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public final fun call (Ljava/lang/String;Ljava/lang/String;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public final fun getActiveComponent ()Lcrow/signals/Read;
 	public final fun getActiveStep ()Lcrow/signals/Read;
+	public final fun getTimeoutMillis ()J
+	public final fun getTools ()Ljava/util/List;
 	public final fun query (Ljava/lang/String;Ljava/lang/String;Lcrow/agent/bridge/AgentKind;I)Lcrow/agent/bridge/AgentSnapshot;
 	public static synthetic fun query$default (Lcrow/agent/bridge/AgentBridge;Ljava/lang/String;Ljava/lang/String;Lcrow/agent/bridge/AgentKind;IILjava/lang/Object;)Lcrow/agent/bridge/AgentSnapshot;
 	public final fun snapshot (I)Lcrow/agent/bridge/AgentSnapshot;
 	public static synthetic fun snapshot$default (Lcrow/agent/bridge/AgentBridge;IILjava/lang/Object;)Lcrow/agent/bridge/AgentSnapshot;
+	public final fun subscribe (Lkotlin/jvm/functions/Function1;)Lcrow/signals/Disposable;
 }
 
 public final class crow/agent/bridge/AgentBridgeKt {
@@ -489,6 +494,22 @@ public final class crow/agent/bridge/AgentStepResult {
 	public final fun getTransformed ()Z
 	public fun hashCode ()I
 	public fun toString ()Ljava/lang/String;
+}
+
+public final class crow/agent/bridge/AgentTool {
+	public static final field ACT Ljava/lang/String;
+	public static final field Companion Lcrow/agent/bridge/AgentTool$Companion;
+	public static final field QUERY Ljava/lang/String;
+	public static final field SNAPSHOT Ljava/lang/String;
+	public fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Lkotlin/jvm/functions/Function2;)V
+	public final fun getDescription ()Ljava/lang/String;
+	public final fun getExecute ()Lkotlin/jvm/functions/Function2;
+	public final fun getName ()Ljava/lang/String;
+	public final fun getParametersJsonSchema ()Ljava/lang/String;
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class crow/agent/bridge/AgentTool$Companion {
 }
 
 public final class crow/agent/bridge/AgentTypesKt {

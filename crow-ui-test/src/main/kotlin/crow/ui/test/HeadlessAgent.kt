@@ -87,6 +87,95 @@ public class HeadlessAgent internal constructor(
 
     /** Convenience vararg overload of [start]. */
     public fun start(vararg steps: AgentStep): HeadlessActHandle = start(steps.toList())
+
+    /**
+     * Runs one model tool call (`agent_snapshot`, `agent_query`, or `agent_act`) via
+     * [AgentBridge.call], advancing [HeadlessApp.frame] until animations settle and returning the
+     * JSON result string.
+     *
+     * Throws [IllegalStateException] if the call suspends with no pending UI frames (for example,
+     * inside a suspending `AgentPolicy.allow` waiting for test input) and points to [startCall].
+     */
+    public fun call(tool: String, argumentsJson: String): String {
+        val handle = startCall(tool, argumentsJson)
+        return handle.result(failOnIdleSuspension = true)
+    }
+
+    /**
+     * Starts a model tool call via [AgentBridge.call] and drains the initial frame without
+     * blocking on a suspending `AgentPolicy.allow`. Interact with the UI (for example tapping an
+     * approval sheet), then call [HeadlessCallHandle.result] to finish stepping and read the JSON
+     * reply.
+     */
+    public fun startCall(tool: String, argumentsJson: String): HeadlessCallHandle {
+        val job = SupervisorJob()
+        val scope = CoroutineScope(job + Dispatchers.Unconfined)
+        val deferred = scope.async(Dispatchers.Unconfined) { bridge.call(tool, argumentsJson) }
+        if (!deferred.isCompleted) {
+            app.frame(dtMillis = 0L)
+        }
+        return HeadlessCallHandle(app, job, deferred)
+    }
+}
+
+/**
+ * In-flight handle returned by [HeadlessAgent.startCall] for driving UI interactions (such as
+ * approval sheets) while a model tool call via [AgentBridge.call] is suspended.
+ */
+public class HeadlessCallHandle internal constructor(
+    private val app: HeadlessApp,
+    private val job: kotlinx.coroutines.CompletableJob,
+    private val deferred: Deferred<String>,
+) {
+    /** `true` once the underlying [AgentBridge.call] coroutine has completed or been cancelled. */
+    public val isDone: Boolean
+        get() = deferred.isCompleted
+
+    /** Cancels the in-flight tool call and drains one zero-time frame for cleanup. */
+    public fun cancel() {
+        job.cancel()
+        app.frame(dtMillis = 0L)
+    }
+
+    /**
+     * Advances [HeadlessApp.frame] until the started [AgentBridge.call] completes and returns its
+     * JSON result string. Throws if it remains suspended with no pending UI work.
+     */
+    public fun result(): String = result(failOnIdleSuspension = true)
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    internal fun result(failOnIdleSuspension: Boolean): String {
+        val maxFrames = 6_500
+        var totalFrames = 0
+        var idleFrames = 0
+        while (!deferred.isCompleted) {
+            if (totalFrames >= maxFrames) {
+                job.cancel()
+                throw IllegalStateException(
+                    "AgentBridge.call() did not finish within $maxFrames frames"
+                )
+            }
+            val hadWork = app.hasPendingWork()
+            app.frame()
+            totalFrames++
+            if (deferred.isCompleted) break
+            if (hadWork || app.hasPendingWork()) {
+                idleFrames = 0
+            } else {
+                idleFrames++
+                if (failOnIdleSuspension && idleFrames >= 3) {
+                    job.cancel()
+                    throw IllegalStateException(
+                        "AgentBridge.call() suspended with no pending UI frames " +
+                            "(likely waiting on a suspending AgentPolicy.allow). " +
+                            "Use agent.startCall(tool, args) to interact with the UI while approval is pending."
+                    )
+                }
+            }
+        }
+        job.cancel()
+        return deferred.getCompleted()
+    }
 }
 
 /**
