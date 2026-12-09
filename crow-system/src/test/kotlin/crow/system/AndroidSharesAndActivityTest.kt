@@ -314,6 +314,27 @@ class AndroidSharesAndActivityTest {
     }
 
     @Test
+    fun aTextSharesPreviewThumbnailIsNotASharedStream() {
+        val thumb = registerExternalFile("favicon", byteArrayOf(0x89.toByte(), 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A), "image/png")
+        // Chrome: text/plain ACTION_SEND with EXTRA_TEXT and a ClipData preview thumbnail.
+        val textShare =
+            Intent(Intent.ACTION_SEND).apply {
+                type = "text/plain"
+                putExtra(Intent.EXTRA_TEXT, "https://example.com/")
+                clipData = ClipData.newRawUri("preview", thumb)
+            }
+        assertEquals(emptyList(), CrowShareActivity.collectCandidateUris(textShare, isMultiple = false))
+
+        // A multi-share whose sender put the streams only in ClipData still gets them.
+        val clipOnlyMultiple =
+            Intent(Intent.ACTION_SEND_MULTIPLE).apply {
+                type = "image/*"
+                clipData = ClipData.newRawUri("a", thumb)
+            }
+        assertEquals(listOf(thumb), CrowShareActivity.collectCandidateUris(clipOnlyMultiple, isMultiple = true))
+    }
+
+    @Test
     fun ownProviderAddressedThroughAnotherUserIsStillOwn() {
         val own = "${app.packageName}.fileprovider"
         assertTrue(CrowShareActivity.isOwnAppAuthority(app, Uri.parse("content://$own/x")))

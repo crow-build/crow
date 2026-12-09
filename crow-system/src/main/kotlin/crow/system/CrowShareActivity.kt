@@ -227,8 +227,12 @@ internal class CrowShareActivity : Activity() {
                     }
                 if (single != null) result += single
             }
+            // The shared streams are EXTRA_STREAM. ClipData only mirrors them, or, on a text
+            // ACTION_SEND, carries the Sharesheet's preview thumbnail (Chrome attaches a favicon),
+            // which is not shared content. It is read only for an ACTION_SEND_MULTIPLE whose
+            // sender left EXTRA_STREAM out.
             val clip = intent.clipData
-            if (clip != null) {
+            if (result.isEmpty() && isMultiple && clip != null) {
                 for (i in 0 until clip.itemCount) {
                     clip.getItemAt(i)?.uri?.let { result += it }
                 }
