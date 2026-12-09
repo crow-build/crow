@@ -14,7 +14,7 @@ metadata:
   framework: crow
   # Hidden from `npx skills add crow-build/crow`: this skill is for working on Crow itself.
   internal: true
-  version: "0.1.2"
+  version: "0.1.3"
 ---
 
 # Contributing to the Crow Framework Repository

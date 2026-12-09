@@ -1,0 +1,37 @@
+---
+title: Crow 0.1.3
+description: App shortcuts and share receiving in crow-system, roving focus and typeahead for composite widgets, Agent Bridge tools and waitUntil, AGSL checks in the compiler, owner-aware lifecycles, and faster streaming text.
+date: 2026-12-09T00:00:00.000Z
+packages:
+  crow:
+    version: 0.1.3
+---
+
+Crow `0.1.3` lets apps publish launcher and conversation shortcuts and receive shares, gives every composite widget keyboard and TalkBack navigation through roving focus, gives a model the Agent Bridge as tools and lets it wait for the UI to reach a state, and checks AGSL shaders at compile time. It is published to `https://maven.crow.build` (not Maven Central this month).
+
+### Android services (`crow-system`, `crow-runtime`)
+
+- **App shortcuts:** `crow.jsonc` `android.shortcuts` declares static launcher shortcuts in both build paths. `process.shortcuts` (`Shortcuts`) sets, pushes, pins, disables and removes dynamic ones, and `AppShortcuts { }` keeps them in sync with reactive state. Conversation shortcuts carry a `ShortcutPerson`, survive as long-lived shortcuts, and link to notifications through `Notification.shortcutId`. Icons can be a resource, a Material Symbol, an adaptive image or file, or a monogram, drawn off the main thread and cached. `FakeShortcuts` for tests.
+- **Receiving shares:** `crow.jsonc` `android.shares` declares the MIME types an app accepts (and Direct Share). `process.shares` hands each `IncomingShare` (text, subject, `SharedStream`s copied into the app's own storage) to the app once; `CrowShareActivity` copies streams before forwarding them. `FakeShares` for tests.
+- **Assistant:** launching from a power-key press waits until the session window is ready, and a launch Android blocks closes after 2 s instead of leaving a blank session.
+
+### UI (`crow-ui`, `crow-material3`, `crow-lens`)
+
+- **Roving focus and typeahead:** `RovingFocusState` with `Modifier.rovingFocus` / `Modifier.rovingItem` makes tabs, segmented controls, radio groups, menus, toolbars and listboxes one Tab stop with arrow and D-pad movement, RTL mirroring, `Home`/`End`, looping and disabled skipping. `TypeaheadState` jumps to the item whose label starts with what was typed, across Latin, Arabic, Persian, CJK, Kana and Hangul. `RadioGroup`, and the Material 3 and Lens composite widgets, use both. `OverlayScope.openedFromKeyboard` tells a menu to focus its first item.
+- **Graphics:** `graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen)`; Liquid Glass draws its shadow from a cached layer and shares replays of glass beneath glass; `ShaderUniforms` gains the missing typed `RuntimeShader` setters.
+- **Text:** a single line with right-to-left text stays on the shaped fast path (Arabic and Hebrew labels take 7.4 ms of UI time at the median on a Snapdragon 695 phone, from about 11), and wrap-content boxes keep RTL lines inside themselves. Streaming text reshapes only the tail, and `crow-markdown` caches finished blocks while a reply streams.
+- **Owners and lifecycles:** an owner knows when it is active (`Owner.active`, driven by `CrowActivity`, queries, pagers and UI clocks); `Animatable.bindToOwner`; `withContextOwner` in `crow-signals`; draw, modifier and click callbacks run under the owner that created them.
+- **Smaller code:** a bare signal or derived read passed to a reference prop is passed through directly instead of being wrapped.
+- **Splash:** the handover draws the icon at the size Android 12+ showed it.
+
+### Agents (`crow-agent-bridge`, `crow-agent`, `crow-motion`)
+
+- **Agent Bridge tools:** `AgentBridge.tools` gives a model `agent_snapshot`, `agent_query` and `agent_act` as schema-checked tools, and `AgentBridge.call` runs them; `subscribe` delivers settled semantic changes with who made them (person, agent or app); `activeComponent` names the component a step is in. `crow mcp`'s `crow_snapshot` and `crow_act` drive a running `crow dev` app semantically by default.
+- **`waitUntil`:** an act can wait for a condition on a node (a slider's value, a label's text) with a fixed deadline on the UI clock; the approval sheet shows what triggered it. A step settles while unrelated app work keeps animating or relaying out, and still waits for a spring the step itself retargeted. `SemanticWindow.nodeById` looks up one node without walking the whole tree.
+- **`crow-motion`:** `MotionObserver` reports retargets, and nodes report only motions that actually move.
+- **`crow-agent`:** `TaintSources.share` marks text that arrived through a share; `send_to_raven` counts its sends from the run log and redacts vault secrets.
+
+### Compiler and tooling
+
+- **AGSL checks (`crow-compiler`):** constant AGSL passed to `ShaderBrush` and `Modifier.contentShader` is checked at compile time: `CR4001` (syntax and structure), `CR4002` (unknown uniform), `CR4003` (uniform type mismatch), `CR4004` (color uniform without `layout(color)`) and `CR4005` (uniform never set).
+- **CLI and daemon:** `crow lsp` and `crow mcp` run inside the shared `crow-daemon`; downloads and D8 batches report real progress with honest totals.
