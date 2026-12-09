@@ -1304,7 +1304,8 @@ private data class LayerValues(
  * under a streaming reply) is redrawn as one image instead of re-running all of its drawing every
  * frame. It costs GPU memory for the buffer (width × height × 4 bytes) and one extra pass when the
  * content changes: use it for large, mostly static content that moves often, and switch it back to
- * [Auto] once that stops.
+ * [Auto] once that stops. The buffer is the node's size, so drawing outside the node's bounds is
+ * cut off while it is [Offscreen].
  */
 public enum class CompositingStrategy {
     /** Draws the layer directly into its parent's drawing; no extra buffer. */
