@@ -18,7 +18,7 @@ Because `crow.jsonc` includes `"$schema": "https://crow.build/schemas/crow.v1.sc
 
 ## Other editors with `crow lsp`
 
-`crow lsp` runs Crow's Language Server Protocol (LSP 3.17) server over stdio (`Content-Length`-framed JSON-RPC 2.0), powered by the warm Kotlin K2 compiler, `crow-compiler`, and `crow-codegen`.
+`crow lsp` runs Crow's Language Server Protocol (LSP 3.17) server over stdio (`Content-Length`-framed JSON-RPC 2.0), routed through the shared persistent `crow-daemon` (auto-starting it if needed) so it shares warm Kotlin K2 compilation, `crow-compiler`, `crow-codegen`, and dependency-graph caches with `crow build`, `crow dev`, and `crow mcp`. If `crow-daemon` restarts (for example after `crow upgrade`), `crow lsp` reconnects automatically and replays open buffers. Pass `--standalone` to run in a dedicated JVM for debugging.
 
 Capabilities provided by `crow lsp`:
 

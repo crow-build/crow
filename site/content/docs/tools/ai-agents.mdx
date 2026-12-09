@@ -49,7 +49,7 @@ In Claude Code, you can also install Crow's plugin directly from GitHub:
 
 ## Model Context Protocol (`crow mcp`)
 
-`crow mcp` starts Crow's stdio JSON-RPC 2.0 MCP server (`crow-build`), exposing ten tools so an agent can verify code, render previews, and drive a live Android app:
+`crow mcp` starts Crow's stdio JSON-RPC 2.0 MCP server routed through the shared persistent `crow-daemon` (auto-starting it if needed, or pass `--standalone` for a dedicated JVM), so tool calls reuse warm K2, build, and dependency caches alongside `crow dev` and `crow lsp`. It exposes ten tools so an agent can verify code, render previews, and drive a live Android app:
 
 | Tool | Purpose |
 | --- | --- |
