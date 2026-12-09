@@ -700,6 +700,14 @@ public final class crow/ui/ComponentsKt {
 	public static final fun windowSize (Lcrow/runtime/UiScope;)Lcrow/ui/WindowSize;
 }
 
+public final class crow/ui/CompositingStrategy : java/lang/Enum {
+	public static final field Auto Lcrow/ui/CompositingStrategy;
+	public static final field Offscreen Lcrow/ui/CompositingStrategy;
+	public static fun getEntries ()Lkotlin/enums/EnumEntries;
+	public static fun valueOf (Ljava/lang/String;)Lcrow/ui/CompositingStrategy;
+	public static fun values ()[Lcrow/ui/CompositingStrategy;
+}
+
 public final class crow/ui/ContainerTransformNavTransition : crow/runtime/NavTransition {
 	public fun <init> ()V
 	public fun <init> (Lcrow/motion/Spring;Ljava/lang/Object;IIFF)V
@@ -1435,6 +1443,7 @@ public final class crow/ui/LayerScope {
 	public static final field DEFAULT_SCRIM_COLOR I
 	public final fun getAlpha ()F
 	public final fun getCameraDistance ()F
+	public final fun getCompositingStrategy ()Lcrow/ui/CompositingStrategy;
 	public final fun getCornerBottomEnd ()F
 	public final fun getCornerBottomStart ()F
 	public final fun getCornerRadius ()F
@@ -1457,6 +1466,7 @@ public final class crow/ui/LayerScope {
 	public final fun getZIndex ()F
 	public final fun setAlpha (F)V
 	public final fun setCameraDistance (F)V
+	public final fun setCompositingStrategy (Lcrow/ui/CompositingStrategy;)V
 	public final fun setCornerBottomEnd (F)V
 	public final fun setCornerBottomStart (F)V
 	public final fun setCornerRadii (Lcrow/runtime/DisplayCorners;)V
@@ -3847,6 +3857,7 @@ public class crow/ui/node/LNode : crow/signals/IntBindable {
 	public final fun getChecked ()I
 	public final fun getChildCount ()I
 	public final fun getClipShape ()I
+	public final fun getCompositingStrategy ()Lcrow/ui/CompositingStrategy;
 	public final fun getContentDescription ()Ljava/lang/String;
 	public final fun getElevationPx ()F
 	public final fun getFocusable ()Z
@@ -3908,8 +3919,8 @@ public class crow/ui/node/LNode : crow/signals/IntBindable {
 	public final fun setInert (Z)V
 	public final fun setLayerBlur (F)V
 	public final fun setLayerClip (IIII)V
-	public final fun setLayerProperties (FFFFFFFFFFFFFFFFIFFF)V
-	public static synthetic fun setLayerProperties$default (Lcrow/ui/node/LNode;FFFFFFFFFFFFFFFFIFFFILjava/lang/Object;)V
+	public final fun setLayerProperties (FFFFFFFFFFFFFFFFIFFFLcrow/ui/CompositingStrategy;)V
+	public static synthetic fun setLayerProperties$default (Lcrow/ui/node/LNode;FFFFFFFFFFFFFFFFIFFFLcrow/ui/CompositingStrategy;ILjava/lang/Object;)V
 	public final fun setOnLongClick (Lkotlin/jvm/functions/Function0;)V
 	public final fun setOnPressedChanged (Lkotlin/jvm/functions/Function1;)V
 	public final fun setPlacementOffset (II)V

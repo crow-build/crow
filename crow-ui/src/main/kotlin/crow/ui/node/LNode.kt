@@ -3242,8 +3242,10 @@ public open class LNode(@JvmField public val kind: Int) : IntBindable {
         shadowElevation: Float = 0f,
         edgeShadowAlpha: Float = 0f,
         zIndex: Float = 0f,
+        compositingStrategy: crow.ui.CompositingStrategy = crow.ui.CompositingStrategy.Auto,
     ) {
         val e = ext()
+        val offscreen = compositingStrategy == crow.ui.CompositingStrategy.Offscreen
         val clampedScrim = scrimAlpha.coerceIn(0f, 1f)
         val clampedEdgeShadow = edgeShadowAlpha.coerceIn(0f, 1f)
         val safeCamera = if (cameraDistance > 0f) cameraDistance else 8f
@@ -3273,7 +3275,8 @@ public open class LNode(@JvmField public val kind: Int) : IntBindable {
                 e.layerScrimColor == scrimColor &&
                 e.layerShadowElevation == safeElevation &&
                 e.layerEdgeShadowAlpha == clampedEdgeShadow &&
-                e.layerZIndex == zIndex
+                e.layerZIndex == zIndex &&
+                e.layerOffscreen == offscreen
         ) {
             return
         }
@@ -3300,6 +3303,7 @@ public open class LNode(@JvmField public val kind: Int) : IntBindable {
         e.layerShadowElevation = safeElevation
         e.layerEdgeShadowAlpha = clampedEdgeShadow
         e.layerZIndex = zIndex
+        e.layerOffscreen = offscreen
         e.hasLayerProps = true
         e.layerAlpha = alpha
         e.layerTx = translationX
@@ -3572,6 +3576,16 @@ public open class LNode(@JvmField public val kind: Int) : IntBindable {
             e.layerRotation,
         )
     }
+
+    /**
+     * How this node's layer is composited, as last set through [setLayerProperties]
+     * ([crow.ui.CompositingStrategy.Auto] if never set): lets tests and inspectors see whether a
+     * node holds an offscreen buffer.
+     */
+    public val compositingStrategy: crow.ui.CompositingStrategy
+        get() =
+            if (ext?.layerOffscreen == true) crow.ui.CompositingStrategy.Offscreen
+            else crow.ui.CompositingStrategy.Auto
 
     /** Binding target for `Int` node properties (see [SLOT_BACKGROUND], [SLOT_BORDER]). */
     override fun applyInt(slot: Int, value: Int) {
@@ -6292,6 +6306,7 @@ internal class NodeExt {
     var layerShadowElevation: Float = 0f
     var layerEdgeShadowAlpha: Float = 0f
     var layerZIndex: Float = 0f
+    var layerOffscreen: Boolean = false
     var boundsTx: Float = 0f
     var boundsTy: Float = 0f
     var layerBlurRadiusPx: Float = 0f

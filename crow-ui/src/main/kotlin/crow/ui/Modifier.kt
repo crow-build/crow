@@ -1170,6 +1170,12 @@ public class LayerScope internal constructor() {
     /** Sibling draw-order override (`0f` = normal tree order; higher values draw on top). */
     public var zIndex: Float = 0f
 
+    /**
+     * Whether the layer draws straight into its parent ([CompositingStrategy.Auto]) or first into
+     * its own offscreen buffer ([CompositingStrategy.Offscreen]), as Compose's `graphicsLayer`.
+     */
+    public var compositingStrategy: CompositingStrategy = CompositingStrategy.Auto
+
     /** Constants for [LayerScope]. */
     public companion object {
         /** Default density-normalized camera distance (`8f`). */
@@ -1210,6 +1216,7 @@ internal class GraphicsLayerModifier(outer: Modifier, private val block: LayerSc
             scope.shadowElevation = 0f
             scope.edgeShadowAlpha = 0f
             scope.zIndex = 0f
+            scope.compositingStrategy = CompositingStrategy.Auto
             scope.block()
             LayerValues(
                 alpha = scope.alpha,
@@ -1232,6 +1239,7 @@ internal class GraphicsLayerModifier(outer: Modifier, private val block: LayerSc
                 shadowElevation = scope.shadowElevation,
                 edgeShadowAlpha = scope.edgeShadowAlpha,
                 zIndex = scope.zIndex,
+                compositingStrategy = scope.compositingStrategy,
             )
         }) { v, prev ->
             if (v != prev) {
@@ -1256,6 +1264,7 @@ internal class GraphicsLayerModifier(outer: Modifier, private val block: LayerSc
                     shadowElevation = v.shadowElevation,
                     edgeShadowAlpha = v.edgeShadowAlpha,
                     zIndex = v.zIndex,
+                    compositingStrategy = v.compositingStrategy,
                 )
             }
         }
@@ -1284,7 +1293,27 @@ private data class LayerValues(
     val shadowElevation: Float,
     val edgeShadowAlpha: Float,
     val zIndex: Float,
+    val compositingStrategy: CompositingStrategy,
 )
+
+/**
+ * How a [Modifier.graphicsLayer] layer reaches the screen.
+ *
+ * [Offscreen] draws the layer into its own buffer, then composites that buffer. The renderer keeps
+ * the buffer while the layer's content is unchanged, so content that moves (a list scrolling
+ * under a streaming reply) is redrawn as one image instead of re-running all of its drawing every
+ * frame. It costs GPU memory for the buffer (width × height × 4 bytes) and one extra pass when the
+ * content changes: use it for large, mostly static content that moves often, and switch it back to
+ * [Auto] once that stops. The buffer is the node's size, so drawing outside the node's bounds is
+ * cut off while it is [Offscreen].
+ */
+public enum class CompositingStrategy {
+    /** Draws the layer directly into its parent's drawing; no extra buffer. */
+    Auto,
+
+    /** Draws the layer into its own cached offscreen buffer, then composites it. */
+    Offscreen,
+}
 
 /**
  * Draws the node through its own layer with the opacity, scale, translation and rotation [block]

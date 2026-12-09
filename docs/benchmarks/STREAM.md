@@ -88,10 +88,29 @@ UI thread time dropped **21–23% at p50** and **32–33% at p99** on both markd
 
 **After review (Claude, same phone and build, 3 runs, [`stream-alloc-review`](stream-md-phone-sd695-2026-12-08-120hz-stream-alloc-review.jsonl)):** the color runs are now computed once per layout and wide wrapped text no longer clips; medians match round 2: markdown 400 UI 6.3 / 12.7 / 18.6 ms, markdown 1500 UI 5.3 / 9.7 / 15.0 ms, plain 400 UI 14.8 / 24.5 / 29.5 ms. Plain text is now the slowest case on the UI thread: one growing paragraph is laid out again on every chunk.
 
+## RenderThread: cached blocks while streaming (2026-12-08)
+
+**Profile (Perfetto, markdown 400):** the list scrolls under the reply on every frame, so the RenderThread redraws every visible block each frame: all the text ops, rounded rects and code backgrounds, though only the tail changed.
+
+**Change:** `graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }` (new in `crow-ui`, as in Compose) draws a node into its own buffer, which the renderer keeps until the node changes. `StreamingMarkdown` gives each committed block one while the reply streams and turns it back to `Auto` when the reply ends, so a long chat history holds no buffers. The growing tail is never cached.
+
+**Same phone, 120 Hz, interleaved A/B (main `2b475a82` vs this change), median of 5 runs each.** *Cold* starts a fresh process for every stream ([`offscreen-ab-cold`](stream-md-phone-sd695-2026-12-08-120hz-offscreen-ab-cold.jsonl)); *warm* records a second stream in the same process ([`offscreen-ab-warm`](stream-md-phone-sd695-2026-12-08-120hz-offscreen-ab-warm.jsonl)).
+
+| Mode | Janky (>16 ms) | Total p50 / p90 / p99 (ms) | UI thread p50 / p99 (ms) | RenderThread p50 / p90 (ms) |
+|---|---:|---:|---:|---:|
+| markdown 400, warm, main | 193 | 17.9 / 25.8 / 30.9 | 5.3 / 17.8 | 9.0 / 11.9 |
+| markdown 400, warm, cached | **136** | **15.6** / 25.3 / **29.9** | 5.3 / 18.7 | **6.9 / 8.7** |
+| markdown 1500, warm, main | 69 | 16.2 / 21.5 / 28.6 | 5.2 / 15.5 | 7.2 / 9.7 |
+| markdown 1500, warm, cached | **56** | **14.9** / 21.4 / **27.6** | 5.6 / 15.1 | **6.0 / 7.8** |
+| markdown 400, cold, main | 219 | 19.5 / 26.5 / 32.2 | 6.1 / 18.9 | 8.8 / 12.0 |
+| markdown 400, cold, cached | **159** | **16.5** / 25.9 / 37.0 | 6.1 / 19.8 | **6.8 / 9.4** |
+
+RenderThread time falls 17–27% and frames over 16 ms by 19–30%; the UI thread is unchanged. Cold, p99 gets worse (32.2 → 37.0 ms at 400, 26.7 → 30.3 at 1500): the trace shows the first code block drawn into a buffer compiling a GPU pipeline (`shader_compile`, ~3 ms) on top of its rounded-rect ops, a 21 ms frame once per process. Every other buffer took 0.2–1.9 ms to fill. Warm, p99 is 3% better.
+
 ## What to try next
 
-1. **RenderThread:** isolate why `markdown 400` RenderThread is 8.9 ms vs `plain 400`'s 5.3 ms (no glass chrome is present in `StreamActivity`), e.g. layer/RenderNode caching for committed markdown blocks or rounded-clip/border cost on Snapdragon 695.
-2. **UI tail:** profile the remaining `markdown 400` UI p90 (16.6 ms) on the Snapdragon 695 phone with `simpleperf`.
+1. **RenderThread, cold:** warm the offscreen pipeline (one tiny offscreen draw with a rounded rect at startup) if the first reply's one slow frame shows in Raven.
+2. **UI tail:** profile the remaining `markdown 400` UI p90 (12.7 ms) on the Snapdragon 695 phone with `simpleperf`.
 
 ## Reproduce
 
@@ -99,5 +118,7 @@ UI thread time dropped **21–23% at p50** and **32–33% at p99** on both markd
 gradle :benchmarks:stream-md:assembleRelease
 ANDROID_SERIAL=<serial> benchmarks/stream-md/measure.sh docs/benchmarks/stream-md-<device>-YYYY-MM-DD.jsonl 5
 ```
+
+To compare two builds, `benchmarks/stream-md/measure-ab.sh <a.apk> <b.apk> <out.jsonl> 5 [--warm]` alternates them run by run on one device.
 
 Keep the phone awake and unlocked for the whole run (about 3 minutes); a locked screen records 0 frames. Add `--no-install` when the APK is already installed (MIUI asks to confirm every USB install). To profile, build with `-PstreamProfile` (keeps names) and run `simpleperf record --app crow.bench.streammd -g` on the device while it streams.
