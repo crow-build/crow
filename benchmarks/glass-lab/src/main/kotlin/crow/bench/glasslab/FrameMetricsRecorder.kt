@@ -23,6 +23,8 @@ class FrameMetricsRecorder(private val activity: Activity, private val flavor: S
     private val uiNs = ArrayList<Long>(2048)
     private val rtNs = ArrayList<Long>(2048)
     private val gpuNs = ArrayList<Long>(2048)
+    /** Every stage of each frame over 16 ms, to say where a slow frame's time went. */
+    private val slowStages = ArrayList<LongArray>(256)
     private var thread: HandlerThread? = null
     private var listener: Window.OnFrameMetricsAvailableListener? = null
     private var receiver: BroadcastReceiver? = null
@@ -44,7 +46,11 @@ class FrameMetricsRecorder(private val activity: Activity, private val flavor: S
             // The GPU's own time for the frame (API 31+): what glass shaders and blurs cost,
             // which neither thread's duration shows.
             val gpu = if (Build.VERSION.SDK_INT >= 31) fm.getMetric(FrameMetrics.GPU_DURATION) else 0L
+            val stages =
+                if (total > SLOW_NS) LongArray(STAGES.size) { fm.getMetric(STAGES[it].second) }
+                else null
             synchronized(lock) {
+                if (stages != null) slowStages.add(stages)
                 totalNs.add(total)
                 uiNs.add(ui)
                 rtNs.add(rt)
@@ -91,6 +97,7 @@ class FrameMetricsRecorder(private val activity: Activity, private val flavor: S
             uiNs.clear()
             rtNs.clear()
             gpuNs.clear()
+            slowStages.clear()
         }
 
     fun dump() {
@@ -98,7 +105,9 @@ class FrameMetricsRecorder(private val activity: Activity, private val flavor: S
         val uis: LongArray
         val rts: LongArray
         val gpus: LongArray
+        val slow: List<LongArray>
         synchronized(lock) {
+            slow = ArrayList(slowStages)
             totals = totalNs.toLongArray()
             uis = uiNs.toLongArray()
             rts = rtNs.toLongArray()
@@ -125,6 +134,14 @@ class FrameMetricsRecorder(private val activity: Activity, private val flavor: S
             append("\"gpuP50Ms\":").append(pctMs(gpus, 0.50)).append(',')
             append("\"gpuP90Ms\":").append(pctMs(gpus, 0.90)).append(',')
             append("\"gpuP99Ms\":").append(pctMs(gpus, 0.99))
+            // Median of each stage across the frames over 16 ms.
+            append(",\"slow\":{")
+            for (i in STAGES.indices) {
+                val v = LongArray(slow.size) { slow[it][i] }.also { it.sort() }
+                if (i > 0) append(',')
+                append('"').append(STAGES[i].first).append("\":").append(pctMs(v, 0.50))
+            }
+            append('}')
             append('}')
         }
         Log.i(TAG, json)
@@ -137,6 +154,20 @@ class FrameMetricsRecorder(private val activity: Activity, private val flavor: S
     }
 
     companion object {
+        private const val SLOW_NS = 16_666_667L
+        private val STAGES =
+            listOf(
+                "unknownDelay" to FrameMetrics.UNKNOWN_DELAY_DURATION,
+                "input" to FrameMetrics.INPUT_HANDLING_DURATION,
+                "animation" to FrameMetrics.ANIMATION_DURATION,
+                "layout" to FrameMetrics.LAYOUT_MEASURE_DURATION,
+                "draw" to FrameMetrics.DRAW_DURATION,
+                "sync" to FrameMetrics.SYNC_DURATION,
+                "commandIssue" to FrameMetrics.COMMAND_ISSUE_DURATION,
+                "swapBuffers" to FrameMetrics.SWAP_BUFFERS_DURATION,
+                "gpu" to FrameMetrics.GPU_DURATION,
+                "total" to FrameMetrics.TOTAL_DURATION,
+            )
         const val TAG = "GlassLabMetrics"
         const val ACTION_RESET = "crow.glasslab.RESET_METRICS"
         const val ACTION_DUMP = "crow.glasslab.DUMP_METRICS"
