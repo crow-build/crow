@@ -1133,9 +1133,18 @@ internal class OverlayHost(val view: PlatformHost, val root: LNode, val env: UiE
      */
     private fun restoreFocus(entry: OverlayEntry, entryNode: OverlayEntryNode?) {
         val focused = view.hostFocus.focused
-        if (focused != null && (entryNode == null || !isInside(focused, entryNode))) {
+        val trapsFocus = entry.properties.modal && entry.properties.focusPolicy == FocusPolicy.Trap
+        if (focused != null) {
+            if (entryNode == null || !isInside(focused, entryNode)) {
+                entry.savedFocus = null
+                return // the user already moved on
+            }
+        } else if (!trapsFocus) {
+            // Non-modal overlays never clear focus on open; if focus is null (e.g. a tooltip
+            // closing after clearFocus() or an outside tap clearing focus), do not pull focus
+            // back to the trigger.
             entry.savedFocus = null
-            return // the user already moved on
+            return
         }
         var e: OverlayEntry? = entry
         while (e != null) {
