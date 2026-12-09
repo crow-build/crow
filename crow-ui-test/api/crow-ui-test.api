@@ -28,6 +28,7 @@ public final class crow/ui/test/HeadlessActHandle {
 public final class crow/ui/test/HeadlessAgent {
 	public final fun act (Ljava/util/List;)Lcrow/agent/bridge/AgentActResult;
 	public final fun act ([Lcrow/agent/bridge/AgentStep;)Lcrow/agent/bridge/AgentActResult;
+	public final fun call (Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;
 	public final fun getBridge ()Lcrow/agent/bridge/AgentBridge;
 	public final fun query (Ljava/lang/String;Ljava/lang/String;Lcrow/agent/bridge/AgentKind;I)Lcrow/agent/bridge/AgentSnapshot;
 	public static synthetic fun query$default (Lcrow/ui/test/HeadlessAgent;Ljava/lang/String;Ljava/lang/String;Lcrow/agent/bridge/AgentKind;IILjava/lang/Object;)Lcrow/agent/bridge/AgentSnapshot;
@@ -35,6 +36,7 @@ public final class crow/ui/test/HeadlessAgent {
 	public static synthetic fun snapshot$default (Lcrow/ui/test/HeadlessAgent;IILjava/lang/Object;)Lcrow/agent/bridge/AgentSnapshot;
 	public final fun start (Ljava/util/List;)Lcrow/ui/test/HeadlessActHandle;
 	public final fun start ([Lcrow/agent/bridge/AgentStep;)Lcrow/ui/test/HeadlessActHandle;
+	public final fun startCall (Ljava/lang/String;Ljava/lang/String;)Lcrow/ui/test/HeadlessCallHandle;
 }
 
 public final class crow/ui/test/HeadlessAgentKt {
@@ -95,6 +97,12 @@ public final class crow/ui/test/HeadlessApp : java/lang/AutoCloseable {
 	public final fun type (Ljava/lang/String;)V
 	public final fun windowInsets-DD0K0JI (FFF)V
 	public static synthetic fun windowInsets-DD0K0JI$default (Lcrow/ui/test/HeadlessApp;FFFILjava/lang/Object;)V
+}
+
+public final class crow/ui/test/HeadlessCallHandle {
+	public final fun cancel ()V
+	public final fun isDone ()Z
+	public final fun result ()Ljava/lang/String;
 }
 
 public final class crow/ui/test/HeadlessKt {

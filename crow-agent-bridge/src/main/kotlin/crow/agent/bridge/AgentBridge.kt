@@ -1,10 +1,13 @@
 package crow.agent.bridge
 
+import android.os.Looper
 import crow.motion.CrowMotionSpi
 import crow.motion.Motion
 import crow.motion.MotionObserver
 import crow.motion.MotionSpi
 import crow.runtime.Ui
+import crow.schema.ParseResult
+import crow.signals.Disposable
 import crow.signals.Read
 import crow.signals.currentOwner
 import crow.signals.externalSignal
@@ -14,7 +17,9 @@ import crow.signals.untrack
 import crow.ui.ChangeOrigin
 import crow.ui.CrowSemanticsSpi
 import crow.ui.SemanticAction
+import crow.ui.SemanticFrame
 import crow.ui.SemanticWindow
+import crow.ui.UiThread
 import crow.ui.semanticWindow
 import kotlin.coroutines.resume
 import kotlin.math.abs
@@ -26,6 +31,7 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 
 /**
  * Installs an [AgentBridge] on the enclosing [SemanticWindow] for as long as the calling
@@ -48,6 +54,7 @@ public fun installAgentBridge(policy: AgentPolicy = AgentPolicy()): AgentBridge 
     window.attachedAgentBridge = bridge
     if (currentOwner() != null) {
         onCleanup {
+            bridge.dispose()
             if (window.attachedAgentBridge === bridge) {
                 window.attachedAgentBridge = null
             }
@@ -87,6 +94,19 @@ public class AgentBridge internal constructor(
 ) {
     private val actMutex = Mutex()
     private val activeStepSignal = externalSignal<AgentStep?>(null)
+    private val activeComponentSignal = externalSignal<AgentComponent?>(null)
+
+    private val subscribers = ArrayList<(AgentChange) -> Unit>(0)
+    private var watchDisposable: Disposable? = null
+    private var motionStopObserving: (() -> Unit)? = null
+    private val subscriberActiveMotions = LinkedHashSet<Any>()
+    private var lastSettledScreen: ResolvedScreen? = null
+    private var lastObservedSemanticsVersion: Long = -1L
+    private var lastObservedOriginSeq: Long = 0L
+    private var pendingChangeOrigin: ChangeOrigin = ChangeOrigin.App
+    private var subscriberDirty: Boolean = false
+    private var settleCheckScheduled: Boolean = false
+    private var disposed: Boolean = false
 
     /**
      * Last 500 refs handed out, mapped to their redacted label strings only (zero node references).
@@ -99,10 +119,144 @@ public class AgentBridge internal constructor(
 
     /**
      * The [AgentStep] currently executing on this bridge, or `null` when idle. Tracked so an app
-     * can highlight the control being operated.
+     * can highlight the control being operated (secrets are redacted).
      */
     public val activeStep: Read<AgentStep?>
         get() = activeStepSignal
+
+    /**
+     * The redacted [AgentComponent] currently targeted by [activeStep], or `null` when idle or
+     * running a window-level action (`Back`). Enables highlight rings to follow steps even when the
+     * caller addressed a control by ref (`c12`), `kind:`, or place syntax.
+     */
+    public val activeComponent: Read<AgentComponent?>
+        get() = activeComponentSignal
+
+    /** Overall policy timeout budget in milliseconds configured on this bridge's [AgentPolicy]. */
+    public val timeoutMillis: Long
+        get() = policy.timeoutMillis
+
+    /**
+     * Model-facing tool descriptors (`agent_snapshot`, `agent_query`, `agent_act`) with JSON Schema
+     * Draft 2020-12 parameter schemas generated via `crow-schema`.
+     */
+    public val tools: List<AgentTool> by lazy {
+        listOf(
+            AgentTool(
+                name = AgentTool.SNAPSHOT,
+                description =
+                    "Capture a redacted, paginated semantic snapshot of the active window's interactive components (on-screen first, up to 100 per page).",
+                parametersJsonSchema = AgentToolsCodec.snapshotJsonSchema,
+                execute = { args -> call(AgentTool.SNAPSHOT, args) },
+            ),
+            AgentTool(
+                name = AgentTool.QUERY,
+                description =
+                    "Search the active window's redacted semantic components by optional text, enclosing container/section/row ('within'), or component 'kind'.",
+                parametersJsonSchema = AgentToolsCodec.queryJsonSchema,
+                execute = { args -> call(AgentTool.QUERY, args) },
+            ),
+            AgentTool(
+                name = AgentTool.ACT,
+                description =
+                    "Execute an ordered list of semantic UI steps on the active window, settling finite animations between steps and stopping at the first failure.",
+                parametersJsonSchema = AgentToolsCodec.actJsonSchema,
+                execute = { args -> call(AgentTool.ACT, args) },
+            ),
+        )
+    }
+
+    /**
+     * Executes one model tool call (`agent_snapshot`, `agent_query`, or `agent_act`): validates
+     * [argumentsJson] strictly via `crow-schema`, dispatches onto the UI thread when needed, and
+     * returns an RFC 8259 JSON result string. Errors are encoded in the returned JSON, never thrown
+     * (except coroutine [CancellationException]).
+     */
+    public suspend fun call(tool: String, argumentsJson: String): String {
+        return try {
+            when (tool) {
+                AgentTool.SNAPSHOT -> {
+                    when (val parsed = AgentToolsCodec.parseSnapshotArgs(argumentsJson)) {
+                        is ParseResult.Failure -> AgentToolsCodec.encodeValidationFailure(parsed)
+                        is ParseResult.Success ->
+                            onUiThread {
+                                AgentToolsCodec.encodeSnapshot(snapshot(from = parsed.value.from))
+                            }
+                    }
+                }
+                AgentTool.QUERY -> {
+                    when (val parsed = AgentToolsCodec.parseQueryArgs(argumentsJson)) {
+                        is ParseResult.Failure -> AgentToolsCodec.encodeValidationFailure(parsed)
+                        is ParseResult.Success -> {
+                            val args = parsed.value
+                            val kind = args.kind?.let { AgentKind.fromSerialName(it) }
+                            onUiThread {
+                                AgentToolsCodec.encodeSnapshot(
+                                    query(
+                                        text = args.text,
+                                        within = args.within,
+                                        kind = kind,
+                                        from = args.from,
+                                    )
+                                )
+                            }
+                        }
+                    }
+                }
+                AgentTool.ACT -> {
+                    when (val parsed = AgentToolsCodec.parseActArgs(argumentsJson)) {
+                        is ParseResult.Failure -> AgentToolsCodec.encodeValidationFailure(parsed)
+                        is ParseResult.Success -> {
+                            val result = act(parsed.value.steps)
+                            AgentToolsCodec.encodeActResult(result)
+                        }
+                    }
+                }
+                else ->
+                    AgentToolsCodec.encodeToolError(
+                        "Unknown tool '$tool'. Available tools: " +
+                            "${AgentTool.SNAPSHOT}, ${AgentTool.QUERY}, ${AgentTool.ACT}"
+                    )
+            }
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (t: Throwable) {
+            AgentToolsCodec.encodeToolError(t.message ?: t::class.simpleName ?: "Tool call failed")
+        }
+    }
+
+    /**
+     * Subscribes [listener] to settled, redacted state changes caused by people, agents, and the
+     * app (AGENT-BRIDGE.md §2).
+     *
+     * Attaches the underlying [SemanticWindow.watch] and `@CrowMotionSpi` observers lazily on the
+     * first subscriber and detaches them as soon as the last returned [Disposable] is disposed,
+     * keeping idle cost at zero. Must be called on the UI thread; listeners run synchronously on
+     * the UI thread. Secret values and `agentHidden()` subtrees never emit entries.
+     */
+    public fun subscribe(listener: (AgentChange) -> Unit): Disposable {
+        if (disposed) return Disposable {}
+        val wasEmpty = subscribers.isEmpty()
+        subscribers.add(listener)
+        if (wasEmpty) {
+            startSubscriberWatch()
+        }
+        var handleDisposed = false
+        return Disposable {
+            if (!handleDisposed) {
+                handleDisposed = true
+                if (subscribers.remove(listener) && subscribers.isEmpty()) {
+                    stopSubscriberWatch()
+                }
+            }
+        }
+    }
+
+    internal fun dispose() {
+        disposed = true
+        subscribers.clear()
+        stopSubscriberWatch()
+    }
 
     /**
      * Returns a redacted, paginated snapshot of the window's active semantic components
@@ -190,47 +344,61 @@ public class AgentBridge internal constructor(
      * stopping at the first failure. Calls on one bridge run in strict FIFO order.
      */
     public suspend fun act(steps: List<AgentStep>): AgentActResult =
-        actMutex.withLock {
-            if (steps.isEmpty()) {
-                return@withLock AgentActResult(
-                    ok = true,
-                    results = emptyList(),
-                    changes = emptyList(),
+        onUiThread {
+            actMutex.withLock {
+                if (steps.isEmpty()) {
+                    return@withLock AgentActResult(
+                        ok = true,
+                        results = emptyList(),
+                        changes = emptyList(),
+                    )
+                }
+                val initialScreen = captureAndRecord()
+                val results = ArrayList<AgentStepResult>(steps.size)
+                var failure: AgentError? = null
+
+                try {
+                    for (index in steps.indices) {
+                        currentCoroutineContext().ensureActive()
+                        val step = steps[index]
+
+                        val outcome = executeStep(index, step)
+                        results += outcome.result
+                        if (!outcome.result.ok) {
+                            failure =
+                                AgentError(
+                                    step = index,
+                                    message = outcome.result.message ?: "Step $index failed",
+                                    notRun = steps.size - index - 1,
+                                )
+                            break
+                        }
+                    }
+                } finally {
+                    setActiveStep(null, null)
+                }
+
+                val finalScreen = captureAndRecord()
+                val changes = diffRedactedScreens(initialScreen, finalScreen, ChangeOrigin.Agent)
+                if (
+                    subscribers.isNotEmpty() &&
+                        !window.isLayoutPending &&
+                        window.activePointers == 0 &&
+                        subscriberActiveMotions.isEmpty()
+                ) {
+                    if (changes.isNotEmpty()) {
+                        pendingChangeOrigin = ChangeOrigin.Agent
+                        lastObservedOriginSeq = window.originSeq
+                    }
+                    flushSettledSubscriberDiff(overrideScreen = finalScreen)
+                }
+                AgentActResult(
+                    ok = failure == null,
+                    results = results,
+                    changes = changes,
+                    error = failure,
                 )
             }
-            val initialScreen = captureAndRecord()
-            val results = ArrayList<AgentStepResult>(steps.size)
-            var failure: AgentError? = null
-
-            try {
-                for (index in steps.indices) {
-                    currentCoroutineContext().ensureActive()
-                    val step = steps[index]
-
-                    val outcome = executeStep(index, step)
-                    results += outcome.result
-                    if (!outcome.result.ok) {
-                        failure =
-                            AgentError(
-                                step = index,
-                                message = outcome.result.message ?: "Step $index failed",
-                                notRun = steps.size - index - 1,
-                            )
-                        break
-                    }
-                }
-            } finally {
-                activeStepSignal.value = null
-            }
-
-            val finalScreen = captureAndRecord()
-            val changes = diffRedactedScreens(initialScreen, finalScreen)
-            AgentActResult(
-                ok = failure == null,
-                results = results,
-                changes = changes,
-                error = failure,
-            )
         }
 
     private data class StepOutcome(val result: AgentStepResult)
@@ -253,7 +421,7 @@ public class AgentBridge internal constructor(
 
         // 2. Window-level Back action.
         if (action is AgentAction.Back) {
-            activeStepSignal.value = step
+            setActiveStep(step, null)
             val request = AgentStepRequest(step = step, component = null, confirm = null)
             val gateError = runPolicyGate(request, targetRef = null)
             if (gateError != null) {
@@ -308,7 +476,7 @@ public class AgentBridge internal constructor(
         }
 
         var comp = targetRecord.component
-        activeStepSignal.value = redactStep(step, comp.secret)
+        setActiveStep(redactStep(step, comp.secret), comp)
         val beforeState = extractStateMap(comp)
 
         // 4. Non-mutating Expect skips policy `allow`.
@@ -759,7 +927,7 @@ public class AgentBridge internal constructor(
             is AgentAction.Perform ->
                 if (a.name.isBlank()) "perform action name must not be blank" else null
             is AgentAction.WaitUntil ->
-                "waitUntil is not yet enabled in slice B1 (scheduled for slice B3)"
+                "waitUntil is not yet enabled (scheduled for slice B3)"
             else -> null
         }
 
@@ -845,6 +1013,7 @@ public class AgentBridge internal constructor(
     private fun diffRedactedScreens(
         before: ResolvedScreen,
         after: ResolvedScreen,
+        origin: ChangeOrigin = ChangeOrigin.Agent,
     ): List<AgentChange> {
         val changes = ArrayList<AgentChange>()
         val keys =
@@ -872,12 +1041,140 @@ public class AgentBridge internal constructor(
                             key = k,
                             before = b,
                             after = a,
-                            origin = ChangeOrigin.Agent,
+                            origin = origin,
                         )
                 }
             }
         }
         return changes
+    }
+
+    private fun setActiveStep(step: AgentStep?, component: AgentComponent?) {
+        activeStepSignal.value = step
+        activeComponentSignal.value = component
+        flush()
+    }
+
+    private suspend inline fun <T> onUiThread(crossinline block: suspend () -> T): T {
+        val mainLooper = runCatching { Looper.getMainLooper() }.getOrNull()
+        return if (mainLooper == null || Looper.myLooper() === mainLooper) {
+            block()
+        } else {
+            withContext(UiThread.dispatcher) { block() }
+        }
+    }
+
+    private fun startSubscriberWatch() {
+        lastSettledScreen = captureAndRecord()
+        lastObservedOriginSeq = window.originSeq
+        lastObservedSemanticsVersion = -1L
+        pendingChangeOrigin = ChangeOrigin.App
+        subscriberActiveMotions.clear()
+        subscriberDirty = false
+        settleCheckScheduled = false
+
+        motionStopObserving =
+            MotionSpi.observe { token, running ->
+                latchWindowOrigin()
+                if (running) {
+                    subscriberActiveMotions += token
+                } else {
+                    subscriberActiveMotions.remove(token)
+                    if (subscriberActiveMotions.isEmpty()) {
+                        subscriberDirty = true
+                        scheduleSettleCheck()
+                    }
+                }
+            }
+
+        watchDisposable =
+            window.watch { frame: SemanticFrame ->
+                latchWindowOrigin()
+                if (frame.semanticsVersion != lastObservedSemanticsVersion) {
+                    lastObservedSemanticsVersion = frame.semanticsVersion
+                    subscriberDirty = true
+                }
+                if (frame.isPostDraw) {
+                    if (
+                        !frame.layoutPending &&
+                            window.activePointers == 0 &&
+                            subscriberActiveMotions.isEmpty()
+                    ) {
+                        if (subscriberDirty || pendingChangeOrigin != ChangeOrigin.App) {
+                            flushSettledSubscriberDiff()
+                        }
+                    } else if (subscriberDirty) {
+                        scheduleSettleCheck()
+                    }
+                } else {
+                    scheduleSettleCheck()
+                }
+            }
+    }
+
+    private fun stopSubscriberWatch() {
+        watchDisposable?.dispose()
+        watchDisposable = null
+        motionStopObserving?.invoke()
+        motionStopObserving = null
+        subscriberActiveMotions.clear()
+        lastSettledScreen = null
+        lastObservedSemanticsVersion = -1L
+        pendingChangeOrigin = ChangeOrigin.App
+        subscriberDirty = false
+        settleCheckScheduled = false
+    }
+
+    private fun latchWindowOrigin() {
+        val seq = window.originSeq
+        if (seq != lastObservedOriginSeq) {
+            lastObservedOriginSeq = seq
+            pendingChangeOrigin = window.lastNonAppOrigin
+        }
+    }
+
+    private fun scheduleSettleCheck() {
+        if (settleCheckScheduled || subscribers.isEmpty() || disposed) return
+        settleCheckScheduled = true
+        window.requestFrame {
+            settleCheckScheduled = false
+            if (subscribers.isEmpty() || disposed) return@requestFrame
+            latchWindowOrigin()
+            if (
+                !window.isLayoutPending &&
+                    window.activePointers == 0 &&
+                    subscriberActiveMotions.isEmpty()
+            ) {
+                if (subscriberDirty || pendingChangeOrigin != ChangeOrigin.App) {
+                    flushSettledSubscriberDiff()
+                }
+            } else if (
+                subscriberDirty ||
+                    subscriberActiveMotions.isNotEmpty() ||
+                    window.activePointers > 0
+            ) {
+                scheduleSettleCheck()
+            }
+        }
+    }
+
+    private fun flushSettledSubscriberDiff(overrideScreen: ResolvedScreen? = null) {
+        subscriberDirty = false
+        latchWindowOrigin()
+        val origin = pendingChangeOrigin
+        pendingChangeOrigin = ChangeOrigin.App
+        val previous = lastSettledScreen
+        val current = overrideScreen ?: captureAndRecord()
+        lastSettledScreen = current
+        if (previous == null || subscribers.isEmpty()) return
+        val changes = diffRedactedScreens(previous, current, origin)
+        if (changes.isEmpty()) return
+        val snapshotListeners = subscribers.toTypedArray()
+        for (change in changes) {
+            for (listener in snapshotListeners) {
+                listener(change)
+            }
+        }
     }
 
     private fun resolvePagerPage(comp: AgentComponent, item: String, count: Int): Int? {

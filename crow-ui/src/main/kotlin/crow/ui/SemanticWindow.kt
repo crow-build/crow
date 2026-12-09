@@ -287,20 +287,29 @@ internal object SemanticWindowWatchers {
     var lastNonAppOrigin: ChangeOrigin = ChangeOrigin.App
         private set
 
+    private val activeWindows = ArrayList<SemanticWindow>(0)
+
     val anyActive: Boolean
         get() = count > 0
 
-    fun increment() {
-        count++
+    fun register(window: SemanticWindow) {
+        if (window !in activeWindows) activeWindows.add(window)
+        count = activeWindows.size
     }
 
-    fun decrement() {
-        count = (count - 1).coerceAtLeast(0)
+    fun unregister(window: SemanticWindow) {
+        activeWindows.remove(window)
+        count = activeWindows.size
     }
 
     fun recordNonAppOrigin(origin: ChangeOrigin) {
         lastNonAppOrigin = origin
         originSeq++
+        if (activeWindows.isEmpty()) return
+        val snap = activeWindows.toTypedArray()
+        for (i in snap.indices) {
+            snap[i].onOriginRecorded()
+        }
     }
 }
 
@@ -530,16 +539,22 @@ public class SemanticWindow internal constructor(internal val host: CrowView) {
     public fun watch(listener: (SemanticFrame) -> Unit): Disposable {
         val wasEmpty = watchers.isEmpty()
         watchers.add(listener)
-        if (wasEmpty) SemanticWindowWatchers.increment()
+        if (wasEmpty) SemanticWindowWatchers.register(this)
         var disposed = false
         return Disposable {
             if (!disposed) {
                 disposed = true
                 if (watchers.remove(listener) && watchers.isEmpty()) {
-                    SemanticWindowWatchers.decrement()
+                    SemanticWindowWatchers.unregister(this)
                 }
             }
         }
+    }
+
+    @OptIn(CrowSemanticsSpi::class)
+    internal fun onOriginRecorded() {
+        if (watchers.isEmpty()) return
+        notifyWatchers(isPostDraw = false)
     }
 
     @OptIn(CrowSemanticsSpi::class)
