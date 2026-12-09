@@ -542,7 +542,7 @@ class AgentTaintTest {
     @Test
     fun shareTaintSourcesAttributeUrlHostTextAndImageSafely() {
         assertEquals("share:example.com", TaintSources.share("https://Example.COM:8443/secret/path?code=123#frag"))
-        assertEquals("share:news.ycombinator.com", TaintSources.share("  http://user:pass@news.ycombinator.com/item?id=1  "))
+        assertEquals("share:example.org", TaintSources.share("  http://user:pass@example.org/item?id=1  "))
         assertEquals("share:text", TaintSources.share(null))
         assertEquals("share:text", TaintSources.share("not a url"))
         assertEquals("share:text", TaintSources.share("javascript:alert(1)"))
