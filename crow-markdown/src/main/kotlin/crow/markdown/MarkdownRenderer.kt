@@ -78,6 +78,19 @@ public const val MARKDOWN_CITATION_TAG: String = "crow.markdown.citation"
 private val LocalSelectionOrder: CrowContext<Long> = contextOf(0L)
 
 /**
+ * The id of the top-level block being drawn: stable while a reply streams and when the block is
+ * committed, so a custom [MarkdownBlockView] slot (a live card in a code fence) can keep its own
+ * state outside the slot, keyed by it, across the one remount at commit. `null` outside Markdown.
+ * Blocks nested in a list or quote share their top-level block's id.
+ */
+public val LocalMarkdownBlockId: CrowContext<Long?> = contextOf(null)
+
+@Ui
+private fun MarkdownBlockScope(@Once id: Long, content: @Ui () -> Unit) {
+    LocalSelectionOrder(id * 1_000_000_000L) { LocalMarkdownBlockId(id) { content() } }
+}
+
+/**
  * Renders static or live Markdown [content] using Crow's unstyled, themeable renderer.
  *
  * When [content] is a live reactive expression (e.g. a streaming message signal), updates feed
@@ -173,14 +186,18 @@ public fun StreamingMarkdown(
                         // While the reply streams, the list scrolls under it every frame; caching each
                         // finished block as its own offscreen layer turns its redraw into one texture
                         // draw. Released when the stream ends, so a long chat history holds no buffers.
+                        // A code block drawn by the app's slot (a live card) stays out of the cache:
+                        // its controls change on their own, and each change would redraw the buffer.
+                        val custom =
+                            codeBlockContent != null && untrack { entry.block } is MarkdownBlock.CodeBlock
                         Box(
                             Modifier.graphicsLayer {
                                 compositingStrategy =
-                                    if (state.isStreaming.value) CompositingStrategy.Offscreen
+                                    if (!custom && state.isStreaming.value) CompositingStrategy.Offscreen
                                     else CompositingStrategy.Auto
                             }
                         ) {
-                            LocalSelectionOrder(untrack { entry.id } * 1_000_000_000L) {
+                            MarkdownBlockScope(untrack { entry.id }) {
                                 MarkdownBlockView(
                                     block = entry.block,
                                     style = style,
@@ -194,7 +211,7 @@ public fun StreamingMarkdown(
                         }
                     }
                     For(state.tailBlocks.value, key = { it.id }) { entry ->
-                        LocalSelectionOrder(untrack { entry.id } * 1_000_000_000L) {
+                        MarkdownBlockScope(untrack { entry.id }) {
                             MarkdownBlockView(
                                 block = entry.block,
                                 style = style,
@@ -354,7 +371,7 @@ public fun LazyListScope.markdownItems(
         val resolvedComponents = components ?: LocalMarkdownComponents.current
         Box(Modifier.fillMaxWidth().padding(bottom = resolvedStyle.blockSpacing)) {
             LocalDetailsOverrides(state.detailsOverrides) {
-                LocalSelectionOrder(entry.id * 1_000_000_000L) {
+                MarkdownBlockScope(entry.id) {
                     MarkdownBlockView(
                         block = entry.block,
                         style = resolvedStyle,
@@ -381,7 +398,7 @@ public fun LazyListScope.markdownItems(
                     verticalArrangement = Arrangement.spacedBy(resolvedStyle.blockSpacing),
                 ) {
                     For(tail, key = { it.id }) { entry ->
-                        LocalSelectionOrder(untrack { entry.id } * 1_000_000_000L) {
+                        MarkdownBlockScope(untrack { entry.id }) {
                             MarkdownBlockView(
                                 block = entry.block,
                                 style = resolvedStyle,
@@ -420,7 +437,7 @@ public fun LazyListScope.markdownItems(
         val resolvedStyle = style ?: LocalMarkdownStyle.current
         val resolvedComponents = components ?: LocalMarkdownComponents.current
         Box(Modifier.fillMaxWidth().padding(bottom = resolvedStyle.blockSpacing)) {
-            LocalSelectionOrder(index.toLong() * 1_000_000_000L) {
+            MarkdownBlockScope(index.toLong()) {
                 MarkdownBlockView(
                     block = block,
                     style = resolvedStyle,
@@ -536,7 +553,9 @@ public fun MarkdownBlockView(
         }
         is MarkdownBlock.CodeBlock -> {
             if (codeBlockContent != null) {
-                codeBlockContent(b)
+                LocalCodeBlockDefaults(CodeBlockDefaults(style, components, callbacks, selectable)) {
+                    codeBlockContent(b)
+                }
             } else {
                 CodeBlockView(
                     block = b,
@@ -1084,6 +1103,36 @@ private fun OrderedListView(
             }
         }
     }
+}
+
+/** What the renderer was drawing with when it handed a code block to the app's slot. */
+private class CodeBlockDefaults(
+    val style: MarkdownStyle,
+    val components: MarkdownComponents,
+    val callbacks: MarkdownCallbacks,
+    val selectable: Boolean,
+)
+
+private val LocalCodeBlockDefaults: CrowContext<CodeBlockDefaults?> = contextOf(null)
+
+/**
+ * Draws [block] the way Markdown draws code blocks, with the style, components and callbacks of
+ * the Markdown around it. Call it from a `codeBlockContent` slot for the fences the slot doesn't
+ * handle itself:
+ * ```kotlin
+ * codeBlockContent = { block -> if (block.language == "chart") MyChart(block) else DefaultMarkdownCodeBlock(block) }
+ * ```
+ */
+@Ui
+public fun DefaultMarkdownCodeBlock(block: MarkdownBlock.CodeBlock) {
+    val defaults = LocalCodeBlockDefaults.current
+    CodeBlockView(
+        block = block,
+        style = defaults?.style ?: LocalMarkdownStyle.current,
+        components = defaults?.components ?: LocalMarkdownComponents.current,
+        callbacks = defaults?.callbacks ?: MarkdownCallbacks.Empty,
+        selectable = defaults?.selectable ?: true,
+    )
 }
 
 @Ui

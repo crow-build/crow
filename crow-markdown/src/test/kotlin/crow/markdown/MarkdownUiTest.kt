@@ -159,6 +159,48 @@ class MarkdownUiTest {
     }
 
     @Test
+    fun aCodeBlockSlotSeesOneStableBlockIdAndStaysOutOfTheCache() {
+        val state = StreamingMarkdownState()
+        val ids = ArrayList<Pair<String, Long?>>()
+        headless(widthDp = 411, heightDp = 891) {
+            StreamingMarkdown(
+                state = state,
+                modifier = Modifier.fillMaxWidth().padding(12.dp),
+                codeBlockContent = { block ->
+                    val id = LocalMarkdownBlockId.current
+                    ids += crow.signals.untrack { block.language.orEmpty() } to id
+                    if (crow.signals.untrack { block.language } == "card") Text("Card: " + block.code.trim())
+                    else DefaultMarkdownCodeBlock(block)
+                },
+            )
+        }.use { app ->
+            state.append("Intro.\n\n```card\nhello\n")
+            app.settle()
+            assertNotNull(app.findOrNull("Card: hello"))
+            state.append("```\n\n```kotlin\nval x = 1\n```\n\nTail")
+            app.settle()
+            assertNotNull(app.findOrNull("val x = 1"), "other fences draw as Markdown code blocks")
+            val cardIds = ids.filter { it.first == "card" }.map { it.second }
+            assertEquals(2, cardIds.size, "the card mounts in the tail, then once more when committed")
+            assertNotNull(cardIds.first())
+            assertEquals(1, cardIds.toSet().size, "the same block id both times")
+            val kotlinId = ids.first { it.first == "kotlin" }.second
+            assertTrue(kotlinId != cardIds.first(), "each top-level block has its own id")
+
+            fun strategyOf(text: String): CompositingStrategy {
+                var n: LNode? = checkNotNull(findLNode(app.root) { it is TextNode && it.text.toString() == text })
+                while (n != null) {
+                    if (n.compositingStrategy == CompositingStrategy.Offscreen) return CompositingStrategy.Offscreen
+                    n = n.parent
+                }
+                return CompositingStrategy.Auto
+            }
+            assertEquals(CompositingStrategy.Offscreen, strategyOf("Intro."))
+            assertEquals(CompositingStrategy.Auto, strategyOf("Card: hello"), "a slot's block is never cached")
+        }
+    }
+
+    @Test
     fun streamingALongCodeBlockOnlyTouchesItsLastPart() {
         val state = StreamingMarkdownState()
         headless(widthDp = 411, heightDp = 891) {
