@@ -498,8 +498,11 @@ private fun DslLazyList(
         if (snap.entries.isEmpty() && slot != null) listOf(slot) else emptyList()
     }
 
+    val outerModifier = modifier.withoutSemantics()
+    val listSemanticsModifier = modifier.semanticsOnly()
+
     if (horizontal) {
-        Row(modifier) {
+        Row(outerModifier) {
             For(snapshot.pinnedHeaders, key = { it.key }) { header ->
                 Box(Modifier.fillMaxHeight()) {
                     MountPinnedBar(header, pinnedBarScope)
@@ -509,6 +512,7 @@ private fun DslLazyList(
                 DslLazyViewport(
                     horizontal = true,
                     reverseLayout = reverseLayout,
+                    semanticsModifier = listSemanticsModifier,
                     state = state,
                     contentPadding = contentPadding,
                     stickyCrossPadding = stickyCrossPadding,
@@ -525,7 +529,7 @@ private fun DslLazyList(
             }
         }
     } else {
-        Column(modifier) {
+        Column(outerModifier) {
             For(snapshot.pinnedHeaders, key = { it.key }) { header ->
                 Box(Modifier.fillMaxWidth()) {
                     MountPinnedBar(header, pinnedBarScope)
@@ -535,6 +539,7 @@ private fun DslLazyList(
                 DslLazyViewport(
                     horizontal = false,
                     reverseLayout = reverseLayout,
+                    semanticsModifier = listSemanticsModifier,
                     state = state,
                     contentPadding = contentPadding,
                     stickyCrossPadding = stickyCrossPadding,
@@ -557,6 +562,7 @@ private fun DslLazyList(
 private fun DslLazyViewport(
     @Once horizontal: Boolean,
     @Once reverseLayout: Boolean,
+    @Once semanticsModifier: Modifier,
     @Once state: LazyListState,
     @Once contentPadding: PaddingValues,
     @Once stickyCrossPadding: PaddingValues,
@@ -573,6 +579,7 @@ private fun DslLazyViewport(
     DslLazyListCore(
         horizontal = horizontal,
         reverseLayout = reverseLayout,
+        semanticsModifier = semanticsModifier,
         state = state,
         contentPadding = contentPadding,
         content = content,
@@ -703,6 +710,7 @@ private fun MountEmptySlot(@Once slot: EmptySlotEntry) {
 private fun DslLazyListCore(
     @Once horizontal: Boolean,
     @Once reverseLayout: Boolean,
+    @Once semanticsModifier: Modifier,
     @Once state: LazyListState,
     @Once contentPadding: PaddingValues,
     @Once content: LazyListScope.() -> Unit,
@@ -711,7 +719,7 @@ private fun DslLazyListCore(
 ) {
     val scope = currentUiScope() as UiNodeScope
     val node = LazyListNode(horizontal = horizontal, reverseLayout = reverseLayout)
-    emit(scope, node, Modifier.fillMaxSize())
+    emit(scope, node, Modifier.fillMaxSize().then(semanticsModifier))
     bindContentPadding(node, scope.env, contentPadding, node::setContentPadding)
     val adapter =
         DslLazyAdapter(

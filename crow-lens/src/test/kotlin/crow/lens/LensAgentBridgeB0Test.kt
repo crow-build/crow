@@ -20,6 +20,7 @@ import crow.ui.anchor
 import crow.ui.changeOrigin
 import crow.ui.fillMaxSize
 import crow.ui.semanticWindow
+import crow.ui.semantics
 import crow.ui.test.headless
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
@@ -80,7 +81,7 @@ class LensAgentBridgeB0Test {
                         defaultValue = "first",
                         onValueChange = { v -> tabOrigins += v to changeOrigin() },
                     ) {
-                        TabList {
+                        TabList(Modifier.semantics { contentDescription = "Demo Tabs" }) {
                             TabTrigger(value = "first", label = "First")
                             TabTrigger(value = "second", label = "Second")
                         }
@@ -116,9 +117,10 @@ class LensAgentBridgeB0Test {
             flush()
             frame()
 
-            // Tabs: TabList has Role.TabList, and onValueChange fires synchronously with Agent origin
+            // Tabs: TabList has Role.TabList + caller semantics, and onValueChange fires synchronously with Agent origin
             val tabList = win.root().findFirst { it.role == Role.TabList }
             assertNotNull(tabList)
+            assertEquals("Demo Tabs", tabList!!.contentDescription)
             val secondTab = win.root().findFirst { it.role == Role.Tab && it.text == "Second" }!!
             assertTrue(win.perform(secondTab.id, SemanticAction.Click))
             assertEquals(listOf("second" to ChangeOrigin.Agent), tabOrigins)

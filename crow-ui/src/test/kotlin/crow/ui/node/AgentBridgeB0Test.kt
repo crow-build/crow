@@ -611,6 +611,41 @@ class AgentBridgeB0Test {
         }
     }
 
+    @Test
+    fun dslLazyColumnForwardsSemanticsToScrollableNode() {
+        val entries = (1..12).map { "Preset $it" }
+        val (view, owner) =
+            mount {
+                crow.ui.LazyColumn(
+                    modifier =
+                        Modifier.fillMaxWidth()
+                            .height(120.dp)
+                            .semantics { contentDescription = "Preset List" },
+                ) {
+                    items(entries, key = { it }) { item ->
+                        Box(Modifier.fillMaxWidth().height(40.dp)) { Text(item) }
+                    }
+                }
+            }
+        try {
+            val win = crow.ui.semanticWindowOf(view)
+            val matches = ArrayList<SemanticNode>()
+            fun walk(n: SemanticNode) {
+                if (n.contentDescription == "Preset List") matches += n
+                for (c in n.children) walk(c)
+            }
+            walk(win.root())
+            assertEquals(
+                "Expected semantics only on LazyListNode, not duplicated on wrapper",
+                1,
+                matches.size,
+            )
+            assertEquals(crow.ui.SemanticNodeKind.LazyList, matches.single().nodeKind)
+        } finally {
+            owner.dispose()
+        }
+    }
+
     private fun LNode.findTextField(): TextFieldNode? {
         if (this is TextFieldNode) return this
         for (i in 0 until childCount) {

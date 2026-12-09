@@ -168,6 +168,7 @@ public fun TabList(
 
     Box(
         modifier
+            .semanticsRole(Role.TabList)
             .fillMaxWidth()
             .background(Lens.colors.secondaryBackground, trackShape)
             .border(1.dp, Lens.colors.border, trackShape)
@@ -210,7 +211,6 @@ public fun TabList(
             Row(
                 Modifier.fillMaxWidth()
                     .height(34.dp)
-                    .semanticsRole(Role.TabList)
                     .rovingFocus(roving)
                     .onSizeChanged { w, _ -> rowWidthPx = w },
                 verticalAlignment = Alignment.CenterVertically,

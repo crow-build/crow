@@ -581,6 +581,9 @@ internal class SemanticsModifier(
     private val mergeDescendants: Boolean,
     private val block: SemanticsScope.() -> Unit,
 ) : Modifier(outer) {
+    override val isSemanticsLink: Boolean
+        get() = true
+
     override fun applySelf(node: LNode, env: UiEnv) {
         if (node.clearSemantics) return
         if (mergeDescendants) node.mergeDescendants = true
@@ -592,6 +595,9 @@ internal class ClearAndSetSemanticsModifier(
     outer: Modifier,
     private val block: SemanticsScope.() -> Unit,
 ) : Modifier(outer) {
+    override val isSemanticsLink: Boolean
+        get() = true
+
     override fun applySelf(node: LNode, env: UiEnv) {
         if (node.clearSemantics) return
         node.clearSemantics = true
@@ -624,6 +630,9 @@ internal class ContentDescriptionModifier(
     private val text: String?,
     private val textProp: Prop<String?>?,
 ) : Modifier(outer) {
+    override val isSemanticsLink: Boolean
+        get() = true
+
     override fun applySelf(node: LNode, env: UiEnv) {
         if (node.clearSemantics) return
         if (textProp == null) {

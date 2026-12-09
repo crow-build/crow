@@ -208,6 +208,9 @@ public fun RadioGroup(@Once modifier: Modifier = Modifier, content: @Ui () -> Un
 
 /** Sets a node's semantics role without making it clickable (a group, a progress indicator). */
 internal class RoleModifier(outer: Modifier, private val role: Int) : Modifier(outer) {
+    override val isSemanticsLink: Boolean
+        get() = true
+
     override fun applySelf(node: LNode, env: UiEnv) {
         node.role = role
     }
