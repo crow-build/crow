@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Merged into the manifest Crow generates from crow.jsonc: only the notification receiver. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <application>
+        <receiver
+            android:name="crow.bench.splash.NotifyReceiver"
+            android:exported="true" />
+    </application>
+</manifest>

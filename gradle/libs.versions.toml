@@ -4,6 +4,7 @@ agp = "9.5.3"
 dokka = "2.3.0"
 compose-bom = "2026.11.01"
 activity = "1.13.0"
+core-splashscreen = "1.0.1"
 coroutines = "1.11.0"
 media3 = "1.6.1"
 
@@ -20,6 +21,7 @@ compose-foundation = { module = "androidx.compose.foundation:foundation" }
 compose-runtime = { module = "androidx.compose.runtime:runtime" }
 compose-material3 = { module = "androidx.compose.material3:material3" }
 activity = { module = "androidx.activity:activity", version.ref = "activity" }
+core-splashscreen = { module = "androidx.core:core-splashscreen", version.ref = "core-splashscreen" }
 activity-compose = { module = "androidx.activity:activity-compose", version.ref = "activity" }
 
 [plugins]

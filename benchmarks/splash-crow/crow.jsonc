@@ -1,0 +1,28 @@
+{
+  "$schema": "https://crow.build/schemas/crow.v1.schema.json",
+  // Splash measurement (docs/benchmarks/SPLASH.md): Crow's own splash. benchmarks/splash-androidx is
+  // the same app on AndroidX core-splashscreen.
+  "name": "splash-crow",
+  "package": "crow.bench.splash",
+  "crow": {
+    "version": "0.1.2",
+    "jvmTarget": 17,
+    "routes": false
+  },
+  "android": {
+    "applicationId": "crow.bench.splash.crow",
+    "label": "Splash Crow",
+    "background": "#09090B",
+    "splash": {
+      "icon": "@drawable/crow_mark"
+    },
+    "minSdk": 26,
+    "targetSdk": 36,
+    "compileSdk": "37.2",
+    "versionCode": 1,
+    "versionName": "0.1"
+  },
+  "dependencies": {
+    "crow-ui": "bom"
+  }
+}

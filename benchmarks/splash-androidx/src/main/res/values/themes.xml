@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The same colors, icon and bars as the theme Crow generates for benchmarks/splash-crow. -->
+<resources>
+    <color name="lab_background">#09090B</color>
+    <style name="Theme.Lab.Starting" parent="Theme.SplashScreen">
+        <item name="windowSplashScreenBackground">@color/lab_background</item>
+        <item name="windowSplashScreenAnimatedIcon">@drawable/crow_mark</item>
+        <item name="postSplashScreenTheme">@style/Theme.Lab</item>
+    </style>
+    <style name="Theme.Lab" parent="@android:style/Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/lab_background</item>
+        <item name="android:colorBackground">@color/lab_background</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+        <item name="android:windowLightStatusBar">false</item>
+    </style>
+</resources>
