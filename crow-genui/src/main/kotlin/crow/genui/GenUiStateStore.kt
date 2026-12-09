@@ -30,6 +30,9 @@ public class GenUiStateStore(initial: Map<String, GenUiValue> = emptyMap()) {
      */
     public fun read(path: String): GenUiValue = slot(path)?.value ?: GenUiValue.Null
 
+    /** Every slot's signal, for the leak checks in tests. */
+    internal fun reactiveSources(): List<crow.signals.Read<*>> = signals.values.toList()
+
     /** The value at [path] without tracking it. */
     public fun peek(path: String): GenUiValue = signals[path]?.peek() ?: GenUiValue.Null
 

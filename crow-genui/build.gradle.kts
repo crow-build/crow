@@ -41,6 +41,9 @@ dependencies {
     api(project(":crow-ui"))
     api(project(":crow-schema"))
 
+    testImplementation(project(":crow-ui-test"))
+    testImplementation("org.robolectric:robolectric:4.18.1")
+    testImplementation("androidx.test:core:1.7.0")
     testImplementation(kotlin("test-junit"))
 }
 
