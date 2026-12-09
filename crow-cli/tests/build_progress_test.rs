@@ -748,7 +748,9 @@ env["CROW_HOME"] = sys.argv[2]
 env["TERM"] = "xterm-256color"
 env["LC_ALL"] = "en_US.UTF-8"
 env.pop("NO_COLOR", None)
-env.pop("CI", None)
+# Every variable crow reads as "running in CI" (term.rs detect_ci); GitHub Actions sets GITHUB_ACTIONS.
+for key in ("CI", "GITHUB_ACTIONS", "GITLAB_CI", "BUILDKITE", "TF_BUILD", "JENKINS_URL"):
+    env.pop(key, None)
 p = subprocess.Popen([sys.argv[1], "build"], cwd=sys.argv[3], env=env, stdin=s, stdout=s, stderr=s, close_fds=True)
 os.close(s)
 out = bytearray()
@@ -802,6 +804,11 @@ sys.exit(rc)
         .env("LC_ALL", "en_US.UTF-8")
         .env_remove("NO_COLOR")
         .env_remove("CI")
+        .env_remove("GITHUB_ACTIONS")
+        .env_remove("GITLAB_CI")
+        .env_remove("BUILDKITE")
+        .env_remove("TF_BUILD")
+        .env_remove("JENKINS_URL")
         .output()
         .expect("run piped crow build");
     srv_p.join();
