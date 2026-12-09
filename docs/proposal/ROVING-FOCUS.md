@@ -1,6 +1,17 @@
 # Proposal: Roving Focus and Typeahead Behaviors
 
-Status: proposal (ready for review) · Modules: `:crow-ui` (core behaviors), `:crow-lens` and `:crow-material3` (component adoption), `:crow-ui-test` (Unicode key test helper)
+Status: approved (building RF1 → RF2) · Modules: `:crow-ui` (core behaviors + shared normalizer), `:crow-agent-bridge` (normalizer reuse), `:crow-lens` and `:crow-material3` (component adoption), `:crow-ui-test` (Unicode key test helper)
+
+## Review decisions
+
+1. **Tabs activation default:** Automatic activation (`selectionFollowsFocus = true`) for `Lens.Tabs`/`TabList` and Material 3 `PrimaryTabRow`/`SecondaryTabRow`/`ScrollableTabRow` (Crow panels switch without latency). Top-level route bars (`TabBar`, `NavigationBar`, `NavigationRail`) stay `false`.
+2. **Menus on open:** Touch opens keep today's behavior (nothing focused, no focus ring). When opened from a key event (`Enter`/`Space`/`ArrowDown` on trigger → first item with `focusVisible = true`; `ArrowUp` → last item), focus enters the menu; if distinguishing keyboard vs touch open needs a core seam not yet present, keep today's behavior and record the gap in the handoff rather than inventing a workaround.
+3. **API naming:** `loop` (matching `ui-sdk`), paired with `remember`.
+4. **One shared normalizer:** Move label-folding normalization into `:crow-ui` as one `@CrowSemanticsSpi` helper (`normalizeSemanticLabel`), unifying on the stricter rules (preserving Japanese Kana voiced marks `U+3099`/`U+309A` and NFC recomposing Hangul), and switch `:crow-agent-bridge`'s `AgentTextMatch` to delegate to it.
+5. **Non-signal typeahead properties:** Because `TypeaheadState` expiry is lazy, `query` and `isActive` are plain (non-signal) properties with KDoc noting their non-reactivity.
+6. **Two-slice rollout:**
+   - **RF1 (core):** node/host prerequisites, `RovingFocus.kt`, `Typeahead.kt`, shared normalizer + bridge switch, `HeadlessApp.keyChar`, core `RadioGroup`/`RadioButtonBase` adoption, property & headless tests, `updateApi`, KDoc, `crow-core` skill reference, docs, mutation checks, and handoff (`docs/agents/handoffs/roving-focus.md`).
+   - **RF2 (design systems, after RF1 review):** Lens and Material 3 component adoption per §7, smoke tests, and `CrowCheck` (port 5556) emulator verification.
 
 ---
 
@@ -73,7 +84,7 @@ Three small, targeted additions in `crow-ui`'s existing node/host layer make rov
   1. Single-character buffer (`len == 1`): search enabled items strictly *after* `currentIndex`, wrapping around (`currentIndex` checked last), so pressing `'a'` while on `"Apple"` advances to `"Apricot"`.
   2. Multi-character buffer (`len > 1`): search starting *at* `currentIndex` (inclusive, wrapping around), so refining `"a"` → `"ap"` stays on `"Apple"`.
   3. Repeated-character fallback: if a multi-character buffer matches no item and every normalized code point in the buffer is identical (e.g., `"aa"`, `"بب"`), cycle on that single character strictly *after* `currentIndex` with wrap. (If `"Aardvark"` exists, step 2 matches `"aa"` first.)
-- **Case-, accent-, and Unicode-aware normalization:** Self-contained internal helper in `crow-ui` (mirroring `crow-agent-bridge`'s `AgentTextMatch` rules without depending on it):
+- **Case-, accent-, and Unicode-aware normalization:** Shared helper in `crow-ui` (`@CrowSemanticsSpi public fun normalizeSemanticLabel(input: String): String`), also called by `crow-agent-bridge`'s `AgentTextMatch.normalize` (one implementation, zero reverse dependency):
   - `Normalizer.NFKC` → `Normalizer.NFD`; trim leading whitespace on labels and collapse internal whitespace runs to `' '`.
   - Strip `Character.NON_SPACING_MARK` (Latin accents, Arabic/Persian harakat), **except** preserve Japanese Kana voiced/semi-voiced marks (`U+3099`, `U+309A`) so `が` and `か` stay distinct.
   - Drop tatweel (`U+0640`), ZWNJ (`U+200C`), and ZWJ (`U+200D`).
@@ -107,8 +118,8 @@ public class TypeaheadState(
     public val timeoutMillis: Long = 500L,
     private val clock: () -> Long = { UiClock.uptimeMillis() },
 ) {
-    public val query: String                  // tracked signal (empty if expired)
-    public val isActive: Boolean              // true while query is non-empty and within timeout
+    public val query: String                  // plain (non-signal); returns "" once expired
+    public val isActive: Boolean              // plain (non-signal); true while non-empty and within timeout
     public fun match(
         text: String,
         count: Int,
@@ -222,8 +233,6 @@ Explicit non-goals for this slice: 2D grid focus (`createGridFocus`), `PageUp`/`
 
 ---
 
-## 9. Open Questions for Review
+## 9. Resolved Decisions
 
-1. **Tabs activation default (`selectionFollowsFocus`):** Should `Lens.Tabs` (`TabList`) and Material 3 `PrimaryTabRow`/`SecondaryTabRow`/`ScrollableTabRow` default to automatic activation (`selectionFollowsFocus = true`, matching WAI-ARIA's default for instant panels and `SegmentedControl`), or manual activation (`false`, requiring Enter/Space)? (Top-level route switchers `TabBar`, `NavigationBar`, `NavigationRail` are set to `false` either way.)
-2. **Menu focus on open:** When `Lens.Menu` or Material 3 `DropdownMenu` opens, `OverlayProperties(focusPolicy = FocusPolicy.Trap)` currently leaves nothing focused inside until the user presses Tab or an arrow (so touch-opened menus do not flash a keyboard focus ring). Should menus keep that behavior (focusing the first/last item on the first `Tab`, `ArrowDown`, or `ArrowUp`), or auto-focus the first item when opened via keyboard?
-3. **API naming (`loop` vs `wrap`):** `ui-sdk` uses `loop` and `remember`; is `loop: Boolean = false` preferred over `wrap: Boolean = false` to stay aligned with `ui-sdk`?
+All three initial review questions were resolved in **Review decisions** above: automatic activation for tabs (`selectionFollowsFocus = true`, route bars `false`), keyboard-triggered menu entry (keeping touch open unfocused, documenting any missing core seam rather than working around it), and `loop` naming.
