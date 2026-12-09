@@ -455,6 +455,32 @@ Decisions locking down details left open by §§1–11 before implementing slice
    - Installs a bridge scoped to the studio with `AgentPolicy.allow` opening a Lens `Sheet` when `req.confirm != null`, suspending until Approve/Cancel/dismiss and closing the sheet cleanly before returning `true`.
    - Includes continuous (`Crossfader`, `Master Gain`) and stepped (`Deck A Tempo`, `EQ Low`, `EQ High`) Lens sliders, Lens `Switch` toggles (`Deck A Cue`, `Deck B Cue`, `Sync Lock`, `Master Mute`), Lens `Tabs` (`Mixer`, `Presets`, `Settings`), a 24-item scrolling preset `LazyColumn`, an in-memory `agentSecret()` `OpenRouter API Key` password `Input` in Settings (never persisted or logged), an `agentConfirm` `"Reset"` button, a live accent ring following `activeStep`/`activeComponent`, and a settled change feed via `subscribe`.
 
+## B3 build notes
+
+Decisions locking down details left open by §§4, 7, 8, and 11 before implementing slice B3:
+
+1. **`waitUntil` JSON schema and strict validation (`AgentToolsCodec`).**
+   - Added to the `agent_act` discriminated union using the same explicit named-field style as B2's other steps: `{"action":"waitUntil","target":string,"key":AgentKey serialName,"op":AgentOp symbol,"value":string|number|boolean|null}` where `op` is one of `"=="`, `"!="`, `"<"`, `"<="`, `">"`, `">="`, `"contains"`.
+   - Per-operator argument validation runs at schema decode time (returning located errors at `$.steps[i].value`) and in `AgentBridge.act` for direct Kotlin callers: `<`, `<=`, `>`, `>=` require a finite numeric `value`; `contains` requires a string `value`; `==` and `!=` accept any finite scalar (`Text`, `Number`, `Bool`, `Null`).
+   - Any `waitUntil` appearing after a non-`waitUntil` step is rejected before any step runs (`$.steps[i].action` in `AgentToolsCodec`, and pre-flight failure in `AgentBridge.act` with `notRun = steps.size - 1`). Wait-only acts (`[WaitUntil(...)]`) are permitted alongside wait-then-act sequences.
+2. **Condition evaluation and numeric tolerance.**
+   - Numeric comparisons share `Expect`'s tolerance `tol = 1e-4 * max(1.0, abs(expected))` (`==`: `|a - b| <= tol`; `!=`: `|a - b| > tol`; `>=`: `a >= b - tol`; `<=`: `a <= b + tol`; `>`: `a > b + tol`; `<`: `a < b - tol`), so `Float`-backed sliders never miss `>=`/`<=` or spuriously satisfy `>`/`<` on IEEE-754 float-to-double rounding while preserving exact trichotomy and negation laws.
+   - `contains` checks exact substring containment (`actual.contains(expected)`) when the current key value is `AgentValue.Text`, and returns `false` while the key is `Null` or non-text. Ordered numeric operators similarly return `false` while the key is non-numeric.
+3. **Targeted node watching (`SemanticWindow.nodeById`).**
+   - `crow-ui` adds `@CrowSemanticsSpi SemanticWindow.nodeById(id: Int): SemanticNode?` and `currentSemanticsVersion: Long` built on the shared `SemanticsTree` walk over only the watched node's subtree and ancestor chain (inheriting `isInert`, `isAgentSecret`, `isAgentHidden`, and `agentConfirmReason`).
+   - `waitUntil` attaches a `SemanticWindow.watch` listener only while waiting (zero idle cost, no `MotionSpi` observer), skips frames where `semanticsVersion` did not advance, and re-checks only watched nodes on changed frames. Resumption from post-draw notifications hops onto `window.requestFrame` so follow-up steps never run re-entrantly inside `CrowView.draw`.
+4. **Clock, deadline, FIFO queue, `activeStep`, and `changes`.**
+   - Deadlines use `UiClock.uptimeMillis()` and `UiThread.postDelayed`, which are monotonic on Android and deterministically driven by `HeadlessApp.frame(dtMillis)` in tests (zero sleeps). The fixed deadline is computed once on entry (`uptimeMillis + policy.timeoutMillis.coerceAtLeast(0L)`), never resets across watch → queue → re-check cycles, and also bounds time spent queued behind an earlier `act`.
+   - Waiting acts do not hold the bridge's FIFO act queue and do not write `activeStep`/`activeComponent` until their turn begins and the re-check passes.
+   - `AgentActResult.changes` diffs from when the act's turn begins (immediately before follow-up steps run), so app-driven or other-act changes that occurred while waiting are not misattributed to `ChangeOrigin.Agent`.
+   - `AgentStepRequest.waitedFor` carries the leading `waitUntil` steps for every follow-up step so `AgentPolicy.allow` can explain what triggered the act. Disposing a bridge cancels all active waits immediately and detaches their watchers.
+5. **Redaction (zero secret oracles).**
+   - `waitUntil` on any redacted key (`value`, `checked`, `selected`, `expanded`, `error`) of an `agentSecret` or password target fails immediately before waiting with `"Can't inspect a secret (...)"`. If a watched node dynamically becomes secret while waiting, the wait fails immediately with the same message.
+   - `redactStep` redacts `WaitUntil.value` and `Expect.value` on secret targets before emitting audit records (`AgentPolicy.onStep`).
+6. **Mixer demo timed crossfade (`apps/showcase`).**
+   - `AgentMixerStudio` adds `"Fade to Deck A"`, `"Stop Fade"`, and `"Fade to Deck B"` in the Master Deck card, driving a 2.0 s linear `Crossfader` ramp via `Motion.clock` + `UiClock.uptimeMillis()` (outside `MotionSpi` so `press("Fade to Deck B")` settles immediately while the ramp runs, and deterministic under `HeadlessApp.frame()`). Manual crossfader drags, `"Stop Fade"`, `"Reset"`, preset selection, and screen cleanup cancel any active fade.
+   - The Lens approval sheet surfaces `AgentStepRequest.waitedFor` when a confirmed step followed a `waitUntil`.
+
 ## Credits
 
 ui-sdk's agent bridge (https://ui-sdk.dev/docs/agents): `snapshot`, `query`, `act`, `subscribe`, the step shape, label resolution with ambiguity errors, the three marks, `allow`, `source` on changes. Credit goes in ACKNOWLEDGMENTS.md with B1.
