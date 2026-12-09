@@ -73,6 +73,8 @@ include(":crow-guide")
 
 include(":crow-markdown")
 
+include(":crow-genui")
+
 include(":crow-media")
 
 include(":crow-system")

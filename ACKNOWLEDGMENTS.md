@@ -43,6 +43,8 @@ Crow is a clean-slate framework, but almost none of its ideas are new. These pro
 - [Agent Skills](https://agentskills.io) and the [Model Context Protocol](https://modelcontextprotocol.io): how Crow teaches and serves AI agents.
 - [Vercel Labs](https://vercel.com/labs) and Anthropic's [Building always-on agents](https://claude.com/blog/building-always-on-agents): Raven's agent design.
 - Vercel Labs' [just-bash](https://github.com/vercel-labs/just-bash): a bash subset interpreted in process over a virtual file system, the idea behind `crow-agent`'s confined `sh` tool.
+- Vercel Labs' [json-render](https://json-render.dev): a flat element map streamed as JSON lines inside Markdown, checked against a component catalog that also writes the model's prompt, the model behind `crow-genui`.
+- Google's [A2UI](https://a2ui.org), [MCP Apps](https://mcpui.dev) and OpenAI's [Apps SDK and ChatKit](https://developers.openai.com/apps-sdk): a small card-first component set with state kept apart from layout, and actions that go through the host, which decides per tool what needs approval (`crow-genui`).
 - [Robolectric](https://robolectric.org): headless Android tests (`crow-ui-test`).
 - [Fumadocs](https://fumadocs.dev) and Fumapress: the documentation site.
 - [CommonMark](https://spec.commonmark.org) and [cmark-gfm](https://github.com/github/cmark-gfm): the Markdown specification and conformance test suites in `crow-markdown` (see `NOTICE`).

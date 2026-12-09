@@ -1,0 +1,889 @@
+public abstract interface class crow/genui/GenUiAction {
+	public static final field Companion Lcrow/genui/GenUiAction$Companion;
+	public static final field MAX_INCLUDED_STATE I
+	public static final field MAX_TEXT I
+	public static final field MAX_URL I
+	public fun toJson ()Lcrow/schema/JsonValue$Obj;
+}
+
+public final class crow/genui/GenUiAction$CallTool : crow/genui/GenUiAction {
+	public fun <init> (Ljava/lang/String;Lcrow/schema/JsonValue$Obj;)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun component2 ()Lcrow/schema/JsonValue$Obj;
+	public final fun copy (Ljava/lang/String;Lcrow/schema/JsonValue$Obj;)Lcrow/genui/GenUiAction$CallTool;
+	public static synthetic fun copy$default (Lcrow/genui/GenUiAction$CallTool;Ljava/lang/String;Lcrow/schema/JsonValue$Obj;ILjava/lang/Object;)Lcrow/genui/GenUiAction$CallTool;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getArgs ()Lcrow/schema/JsonValue$Obj;
+	public final fun getTool ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toJson ()Lcrow/schema/JsonValue$Obj;
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class crow/genui/GenUiAction$Companion {
+	public static final field MAX_INCLUDED_STATE I
+	public static final field MAX_TEXT I
+	public static final field MAX_URL I
+	public final fun fromJson (Lcrow/schema/JsonValue;)Lcrow/schema/ParseResult;
+	public final fun isSafeHttpsUrl (Ljava/lang/String;)Z
+}
+
+public final class crow/genui/GenUiAction$DefaultImpls {
+	public static fun toJson (Lcrow/genui/GenUiAction;)Lcrow/schema/JsonValue$Obj;
+}
+
+public final class crow/genui/GenUiAction$OpenUrl : crow/genui/GenUiAction {
+	public fun <init> (Ljava/lang/String;)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun copy (Ljava/lang/String;)Lcrow/genui/GenUiAction$OpenUrl;
+	public static synthetic fun copy$default (Lcrow/genui/GenUiAction$OpenUrl;Ljava/lang/String;ILjava/lang/Object;)Lcrow/genui/GenUiAction$OpenUrl;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getUrl ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toJson ()Lcrow/schema/JsonValue$Obj;
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class crow/genui/GenUiAction$SendMessage : crow/genui/GenUiAction {
+	public fun <init> (Ljava/lang/String;Ljava/util/List;)V
+	public synthetic fun <init> (Ljava/lang/String;Ljava/util/List;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun component2 ()Ljava/util/List;
+	public final fun copy (Ljava/lang/String;Ljava/util/List;)Lcrow/genui/GenUiAction$SendMessage;
+	public static synthetic fun copy$default (Lcrow/genui/GenUiAction$SendMessage;Ljava/lang/String;Ljava/util/List;ILjava/lang/Object;)Lcrow/genui/GenUiAction$SendMessage;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getIncludeState ()Ljava/util/List;
+	public final fun getText ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toJson ()Lcrow/schema/JsonValue$Obj;
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class crow/genui/GenUiAction$SetState : crow/genui/GenUiAction {
+	public fun <init> (Ljava/lang/String;Lcrow/genui/GenUiValue;)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun component2 ()Lcrow/genui/GenUiValue;
+	public final fun copy (Ljava/lang/String;Lcrow/genui/GenUiValue;)Lcrow/genui/GenUiAction$SetState;
+	public static synthetic fun copy$default (Lcrow/genui/GenUiAction$SetState;Ljava/lang/String;Lcrow/genui/GenUiValue;ILjava/lang/Object;)Lcrow/genui/GenUiAction$SetState;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getPath ()Ljava/lang/String;
+	public final fun getValue ()Lcrow/genui/GenUiValue;
+	public fun hashCode ()I
+	public fun toJson ()Lcrow/schema/JsonValue$Obj;
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class crow/genui/GenUiCatalog {
+	public final fun component (Ljava/lang/String;)Lcrow/genui/GenUiComponent;
+	public final fun getComponents ()Ljava/util/List;
+	public final fun getVersion ()I
+}
+
+public final class crow/genui/GenUiCatalogBuilder {
+	public static final field Companion Lcrow/genui/GenUiCatalogBuilder$Companion;
+	public static final field MAX_DESCRIPTION I
+	public final fun alias (Ljava/lang/String;Ljava/lang/String;)V
+	public final fun component (Ljava/lang/String;Ljava/lang/String;Lcrow/schema/Schema;ZLjava/util/Set;)V
+	public static synthetic fun component$default (Lcrow/genui/GenUiCatalogBuilder;Ljava/lang/String;Ljava/lang/String;Lcrow/schema/Schema;ZLjava/util/Set;ILjava/lang/Object;)V
+}
+
+public final class crow/genui/GenUiCatalogBuilder$Companion {
+}
+
+public final class crow/genui/GenUiCatalogKt {
+	public static final fun genUiCatalog (ILkotlin/jvm/functions/Function1;)Lcrow/genui/GenUiCatalog;
+	public static synthetic fun genUiCatalog$default (ILkotlin/jvm/functions/Function1;ILjava/lang/Object;)Lcrow/genui/GenUiCatalog;
+}
+
+public final class crow/genui/GenUiComponent {
+	public final fun decode (Lcrow/schema/JsonValue$Obj;)Lcrow/schema/ParseResult;
+	public final fun getAcceptsChildren ()Z
+	public final fun getDescription ()Ljava/lang/String;
+	public final fun getEvents ()Ljava/util/Set;
+	public final fun getPropNames ()Ljava/util/Set;
+	public final fun getProps ()Lcrow/schema/Schema;
+	public final fun getType ()Ljava/lang/String;
+}
+
+public final class crow/genui/GenUiComponentType {
+	public fun <init> (Ljava/lang/String;Ljava/lang/String;Lcrow/schema/Schema;ZLjava/util/Set;)V
+	public synthetic fun <init> (Ljava/lang/String;Ljava/lang/String;Lcrow/schema/Schema;ZLjava/util/Set;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun getAcceptsChildren ()Z
+	public final fun getDescription ()Ljava/lang/String;
+	public final fun getEvents ()Ljava/util/Set;
+	public final fun getProps ()Lcrow/schema/Schema;
+	public final fun getType ()Ljava/lang/String;
+}
+
+public final class crow/genui/GenUiDiagnostic {
+	public fun <init> (ILjava/lang/String;Ljava/lang/String;Ljava/lang/String;)V
+	public synthetic fun <init> (ILjava/lang/String;Ljava/lang/String;Ljava/lang/String;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()I
+	public final fun component2 ()Ljava/lang/String;
+	public final fun component3 ()Ljava/lang/String;
+	public final fun component4 ()Ljava/lang/String;
+	public final fun copy (ILjava/lang/String;Ljava/lang/String;Ljava/lang/String;)Lcrow/genui/GenUiDiagnostic;
+	public static synthetic fun copy$default (Lcrow/genui/GenUiDiagnostic;ILjava/lang/String;Ljava/lang/String;Ljava/lang/String;ILjava/lang/Object;)Lcrow/genui/GenUiDiagnostic;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getCode ()Ljava/lang/String;
+	public final fun getLine ()I
+	public final fun getMessage ()Ljava/lang/String;
+	public final fun getNodeId ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public abstract interface class crow/genui/GenUiExpr {
+	public static final field Companion Lcrow/genui/GenUiExpr$Companion;
+	public static final field MAX_CLAUSES I
+	public static final field MAX_DEPTH I
+	public fun evaluate (Lkotlin/jvm/functions/Function1;)Z
+	public fun toJson ()Lcrow/schema/JsonValue;
+}
+
+public final class crow/genui/GenUiExpr$And : crow/genui/GenUiExpr {
+	public fun <init> (Ljava/util/List;)V
+	public final fun component1 ()Ljava/util/List;
+	public final fun copy (Ljava/util/List;)Lcrow/genui/GenUiExpr$And;
+	public static synthetic fun copy$default (Lcrow/genui/GenUiExpr$And;Ljava/util/List;ILjava/lang/Object;)Lcrow/genui/GenUiExpr$And;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun evaluate (Lkotlin/jvm/functions/Function1;)Z
+	public final fun getAll ()Ljava/util/List;
+	public fun hashCode ()I
+	public fun toJson ()Lcrow/schema/JsonValue;
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class crow/genui/GenUiExpr$Companion {
+	public static final field MAX_CLAUSES I
+	public static final field MAX_DEPTH I
+	public final fun fromJson (Lcrow/schema/JsonValue;)Lcrow/schema/ParseResult;
+}
+
+public final class crow/genui/GenUiExpr$Const : crow/genui/GenUiExpr {
+	public fun <init> (Z)V
+	public final fun component1 ()Z
+	public final fun copy (Z)Lcrow/genui/GenUiExpr$Const;
+	public static synthetic fun copy$default (Lcrow/genui/GenUiExpr$Const;ZILjava/lang/Object;)Lcrow/genui/GenUiExpr$Const;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun evaluate (Lkotlin/jvm/functions/Function1;)Z
+	public final fun getValue ()Z
+	public fun hashCode ()I
+	public fun toJson ()Lcrow/schema/JsonValue;
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class crow/genui/GenUiExpr$DefaultImpls {
+	public static fun evaluate (Lcrow/genui/GenUiExpr;Lkotlin/jvm/functions/Function1;)Z
+	public static fun toJson (Lcrow/genui/GenUiExpr;)Lcrow/schema/JsonValue;
+}
+
+public final class crow/genui/GenUiExpr$Eq : crow/genui/GenUiExpr {
+	public fun <init> (Ljava/lang/String;Lcrow/genui/GenUiValue;)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun component2 ()Lcrow/genui/GenUiValue;
+	public final fun copy (Ljava/lang/String;Lcrow/genui/GenUiValue;)Lcrow/genui/GenUiExpr$Eq;
+	public static synthetic fun copy$default (Lcrow/genui/GenUiExpr$Eq;Ljava/lang/String;Lcrow/genui/GenUiValue;ILjava/lang/Object;)Lcrow/genui/GenUiExpr$Eq;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun evaluate (Lkotlin/jvm/functions/Function1;)Z
+	public final fun getPath ()Ljava/lang/String;
+	public final fun getValue ()Lcrow/genui/GenUiValue;
+	public fun hashCode ()I
+	public fun toJson ()Lcrow/schema/JsonValue;
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class crow/genui/GenUiExpr$Neq : crow/genui/GenUiExpr {
+	public fun <init> (Ljava/lang/String;Lcrow/genui/GenUiValue;)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun component2 ()Lcrow/genui/GenUiValue;
+	public final fun copy (Ljava/lang/String;Lcrow/genui/GenUiValue;)Lcrow/genui/GenUiExpr$Neq;
+	public static synthetic fun copy$default (Lcrow/genui/GenUiExpr$Neq;Ljava/lang/String;Lcrow/genui/GenUiValue;ILjava/lang/Object;)Lcrow/genui/GenUiExpr$Neq;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun evaluate (Lkotlin/jvm/functions/Function1;)Z
+	public final fun getPath ()Ljava/lang/String;
+	public final fun getValue ()Lcrow/genui/GenUiValue;
+	public fun hashCode ()I
+	public fun toJson ()Lcrow/schema/JsonValue;
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class crow/genui/GenUiExpr$Not : crow/genui/GenUiExpr {
+	public fun <init> (Lcrow/genui/GenUiExpr;)V
+	public final fun component1 ()Lcrow/genui/GenUiExpr;
+	public final fun copy (Lcrow/genui/GenUiExpr;)Lcrow/genui/GenUiExpr$Not;
+	public static synthetic fun copy$default (Lcrow/genui/GenUiExpr$Not;Lcrow/genui/GenUiExpr;ILjava/lang/Object;)Lcrow/genui/GenUiExpr$Not;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun evaluate (Lkotlin/jvm/functions/Function1;)Z
+	public final fun getExpr ()Lcrow/genui/GenUiExpr;
+	public fun hashCode ()I
+	public fun toJson ()Lcrow/schema/JsonValue;
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class crow/genui/GenUiExpr$Or : crow/genui/GenUiExpr {
+	public fun <init> (Ljava/util/List;)V
+	public final fun component1 ()Ljava/util/List;
+	public final fun copy (Ljava/util/List;)Lcrow/genui/GenUiExpr$Or;
+	public static synthetic fun copy$default (Lcrow/genui/GenUiExpr$Or;Ljava/util/List;ILjava/lang/Object;)Lcrow/genui/GenUiExpr$Or;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun evaluate (Lkotlin/jvm/functions/Function1;)Z
+	public final fun getAny ()Ljava/util/List;
+	public fun hashCode ()I
+	public fun toJson ()Lcrow/schema/JsonValue;
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class crow/genui/GenUiExpr$Truthy : crow/genui/GenUiExpr {
+	public fun <init> (Ljava/lang/String;)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun copy (Ljava/lang/String;)Lcrow/genui/GenUiExpr$Truthy;
+	public static synthetic fun copy$default (Lcrow/genui/GenUiExpr$Truthy;Ljava/lang/String;ILjava/lang/Object;)Lcrow/genui/GenUiExpr$Truthy;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun evaluate (Lkotlin/jvm/functions/Function1;)Z
+	public final fun getPath ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toJson ()Lcrow/schema/JsonValue;
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class crow/genui/GenUiNode {
+	public fun <init> (Ljava/lang/String;Ljava/lang/String;Lcrow/schema/JsonValue$Obj;Ljava/util/List;Lcrow/genui/GenUiExpr;Ljava/util/Map;)V
+	public synthetic fun <init> (Ljava/lang/String;Ljava/lang/String;Lcrow/schema/JsonValue$Obj;Ljava/util/List;Lcrow/genui/GenUiExpr;Ljava/util/Map;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun component2 ()Ljava/lang/String;
+	public final fun component3 ()Lcrow/schema/JsonValue$Obj;
+	public final fun component4 ()Ljava/util/List;
+	public final fun component5 ()Lcrow/genui/GenUiExpr;
+	public final fun component6 ()Ljava/util/Map;
+	public final fun copy (Ljava/lang/String;Ljava/lang/String;Lcrow/schema/JsonValue$Obj;Ljava/util/List;Lcrow/genui/GenUiExpr;Ljava/util/Map;)Lcrow/genui/GenUiNode;
+	public static synthetic fun copy$default (Lcrow/genui/GenUiNode;Ljava/lang/String;Ljava/lang/String;Lcrow/schema/JsonValue$Obj;Ljava/util/List;Lcrow/genui/GenUiExpr;Ljava/util/Map;ILjava/lang/Object;)Lcrow/genui/GenUiNode;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getChildren ()Ljava/util/List;
+	public final fun getId ()Ljava/lang/String;
+	public final fun getOn ()Ljava/util/Map;
+	public final fun getProps ()Lcrow/schema/JsonValue$Obj;
+	public final fun getType ()Ljava/lang/String;
+	public final fun getVisible ()Lcrow/genui/GenUiExpr;
+	public fun hashCode ()I
+	public final fun toJson ()Lcrow/schema/JsonValue$Obj;
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class crow/genui/GenUiPaths {
+	public static final field INSTANCE Lcrow/genui/GenUiPaths;
+	public final fun isValid (Ljava/lang/String;)Z
+}
+
+public final class crow/genui/GenUiPromptBuilder {
+	public static final field INSTANCE Lcrow/genui/GenUiPromptBuilder;
+	public static final field MAX_CHARS I
+	public final fun build (Lcrow/genui/GenUiCatalog;)Ljava/lang/String;
+}
+
+public final class crow/genui/GenUiSpec {
+	public static final field Companion Lcrow/genui/GenUiSpec$Companion;
+	public static final field DEFAULT_ROOT Ljava/lang/String;
+	public static final field FENCE_LANGUAGE Ljava/lang/String;
+	public static final field MAX_BYTES I
+	public static final field MAX_CHILDREN I
+	public static final field MAX_DEPTH I
+	public static final field MAX_FALLBACK I
+	public static final field MAX_JSON_DEPTH I
+	public static final field MAX_NODES I
+	public static final field MAX_STATE_KEYS I
+	public static final field MAX_STATE_VALUE_BYTES I
+	public static final field MAX_TITLE I
+	public static final field SPEC_VERSION I
+	public fun <init> ()V
+	public fun <init> (ILjava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/util/Map;Ljava/util/Map;)V
+	public synthetic fun <init> (ILjava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/util/Map;Ljava/util/Map;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()I
+	public final fun component2 ()Ljava/lang/String;
+	public final fun component3 ()Ljava/lang/String;
+	public final fun component4 ()Ljava/lang/String;
+	public final fun component5 ()Ljava/lang/String;
+	public final fun component6 ()Ljava/util/Map;
+	public final fun component7 ()Ljava/util/Map;
+	public final fun copy (ILjava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/util/Map;Ljava/util/Map;)Lcrow/genui/GenUiSpec;
+	public static synthetic fun copy$default (Lcrow/genui/GenUiSpec;ILjava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/util/Map;Ljava/util/Map;ILjava/lang/Object;)Lcrow/genui/GenUiSpec;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getFallback ()Ljava/lang/String;
+	public final fun getId ()Ljava/lang/String;
+	public final fun getInitialState ()Ljava/util/Map;
+	public final fun getNodes ()Ljava/util/Map;
+	public final fun getRootId ()Ljava/lang/String;
+	public final fun getTitle ()Ljava/lang/String;
+	public final fun getVersion ()I
+	public fun hashCode ()I
+	public final fun isRenderable ()Z
+	public final fun reachableIds ()Ljava/util/List;
+	public final fun toSnapshotJson ()Ljava/lang/String;
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class crow/genui/GenUiSpec$Companion {
+	public final fun extractFallbackText (Ljava/lang/String;)Ljava/lang/String;
+	public final fun fromSnapshotJson (Ljava/lang/String;Lcrow/genui/GenUiCatalog;)Lcrow/schema/ParseResult;
+	public static synthetic fun fromSnapshotJson$default (Lcrow/genui/GenUiSpec$Companion;Ljava/lang/String;Lcrow/genui/GenUiCatalog;ILjava/lang/Object;)Lcrow/schema/ParseResult;
+}
+
+public final class crow/genui/GenUiStandard {
+	public static final field INSTANCE Lcrow/genui/GenUiStandard;
+	public static final field MAX_LABEL I
+	public static final field MAX_TEXT I
+	public final fun catalog ()Lcrow/genui/GenUiCatalog;
+	public final fun getAccordion ()Lcrow/genui/GenUiComponentType;
+	public final fun getAll ()Ljava/util/List;
+	public final fun getBadge ()Lcrow/genui/GenUiComponentType;
+	public final fun getButton ()Lcrow/genui/GenUiComponentType;
+	public final fun getCard ()Lcrow/genui/GenUiComponentType;
+	public final fun getChart ()Lcrow/genui/GenUiComponentType;
+	public final fun getChoiceGroup ()Lcrow/genui/GenUiComponentType;
+	public final fun getColumn ()Lcrow/genui/GenUiComponentType;
+	public final fun getDivider ()Lcrow/genui/GenUiComponentType;
+	public final fun getFlow ()Lcrow/genui/GenUiComponentType;
+	public final fun getICONS ()Ljava/util/List;
+	public final fun getKeyValueList ()Lcrow/genui/GenUiComponentType;
+	public final fun getMetric ()Lcrow/genui/GenUiComponentType;
+	public final fun getRow ()Lcrow/genui/GenUiComponentType;
+	public final fun getSlider ()Lcrow/genui/GenUiComponentType;
+	public final fun getStepList ()Lcrow/genui/GenUiComponentType;
+	public final fun getTabs ()Lcrow/genui/GenUiComponentType;
+	public final fun getText ()Lcrow/genui/GenUiComponentType;
+	public final fun getTextInput ()Lcrow/genui/GenUiComponentType;
+	public final fun getToggle ()Lcrow/genui/GenUiComponentType;
+}
+
+public final class crow/genui/GenUiStandard$AccordionItem {
+	public fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun component2 ()Ljava/lang/String;
+	public final fun component3 ()Ljava/lang/String;
+	public final fun copy (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)Lcrow/genui/GenUiStandard$AccordionItem;
+	public static synthetic fun copy$default (Lcrow/genui/GenUiStandard$AccordionItem;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;ILjava/lang/Object;)Lcrow/genui/GenUiStandard$AccordionItem;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getBody ()Ljava/lang/String;
+	public final fun getId ()Ljava/lang/String;
+	public final fun getTitle ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class crow/genui/GenUiStandard$AccordionProps {
+	public fun <init> (Ljava/util/List;Ljava/lang/String;)V
+	public synthetic fun <init> (Ljava/util/List;Ljava/lang/String;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()Ljava/util/List;
+	public final fun component2 ()Ljava/lang/String;
+	public final fun copy (Ljava/util/List;Ljava/lang/String;)Lcrow/genui/GenUiStandard$AccordionProps;
+	public static synthetic fun copy$default (Lcrow/genui/GenUiStandard$AccordionProps;Ljava/util/List;Ljava/lang/String;ILjava/lang/Object;)Lcrow/genui/GenUiStandard$AccordionProps;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getDefaultOpenId ()Ljava/lang/String;
+	public final fun getItems ()Ljava/util/List;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class crow/genui/GenUiStandard$BadgeProps {
+	public fun <init> (Ljava/lang/String;Ljava/lang/String;)V
+	public synthetic fun <init> (Ljava/lang/String;Ljava/lang/String;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun component2 ()Ljava/lang/String;
+	public final fun copy (Ljava/lang/String;Ljava/lang/String;)Lcrow/genui/GenUiStandard$BadgeProps;
+	public static synthetic fun copy$default (Lcrow/genui/GenUiStandard$BadgeProps;Ljava/lang/String;Ljava/lang/String;ILjava/lang/Object;)Lcrow/genui/GenUiStandard$BadgeProps;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getLabel ()Ljava/lang/String;
+	public final fun getVariant ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class crow/genui/GenUiStandard$ButtonProps {
+	public fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Lcrow/schema/JsonValue;)V
+	public synthetic fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Lcrow/schema/JsonValue;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun component2 ()Ljava/lang/String;
+	public final fun component3 ()Ljava/lang/String;
+	public final fun component4 ()Lcrow/schema/JsonValue;
+	public final fun copy (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Lcrow/schema/JsonValue;)Lcrow/genui/GenUiStandard$ButtonProps;
+	public static synthetic fun copy$default (Lcrow/genui/GenUiStandard$ButtonProps;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Lcrow/schema/JsonValue;ILjava/lang/Object;)Lcrow/genui/GenUiStandard$ButtonProps;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getDisabled ()Lcrow/schema/JsonValue;
+	public final fun getDisabledWhen ()Lcrow/genui/GenUiExpr;
+	public final fun getIcon ()Ljava/lang/String;
+	public final fun getLabel ()Ljava/lang/String;
+	public final fun getVariant ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class crow/genui/GenUiStandard$CardProps {
+	public fun <init> ()V
+	public fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)V
+	public synthetic fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun component2 ()Ljava/lang/String;
+	public final fun component3 ()Ljava/lang/String;
+	public final fun copy (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)Lcrow/genui/GenUiStandard$CardProps;
+	public static synthetic fun copy$default (Lcrow/genui/GenUiStandard$CardProps;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;ILjava/lang/Object;)Lcrow/genui/GenUiStandard$CardProps;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getPadding ()Ljava/lang/String;
+	public final fun getSubtitle ()Ljava/lang/String;
+	public final fun getTitle ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class crow/genui/GenUiStandard$ChartPoint {
+	public fun <init> (Ljava/lang/String;DLjava/lang/String;)V
+	public synthetic fun <init> (Ljava/lang/String;DLjava/lang/String;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun component2 ()D
+	public final fun component3 ()Ljava/lang/String;
+	public final fun copy (Ljava/lang/String;DLjava/lang/String;)Lcrow/genui/GenUiStandard$ChartPoint;
+	public static synthetic fun copy$default (Lcrow/genui/GenUiStandard$ChartPoint;Ljava/lang/String;DLjava/lang/String;ILjava/lang/Object;)Lcrow/genui/GenUiStandard$ChartPoint;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getLabel ()Ljava/lang/String;
+	public final fun getTone ()Ljava/lang/String;
+	public final fun getValue ()D
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class crow/genui/GenUiStandard$ChartProps {
+	public fun <init> (Ljava/lang/String;Ljava/util/List;Ljava/lang/String;Ljava/lang/String;Z)V
+	public synthetic fun <init> (Ljava/lang/String;Ljava/util/List;Ljava/lang/String;Ljava/lang/String;ZILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun component2 ()Ljava/util/List;
+	public final fun component3 ()Ljava/lang/String;
+	public final fun component4 ()Ljava/lang/String;
+	public final fun component5 ()Z
+	public final fun copy (Ljava/lang/String;Ljava/util/List;Ljava/lang/String;Ljava/lang/String;Z)Lcrow/genui/GenUiStandard$ChartProps;
+	public static synthetic fun copy$default (Lcrow/genui/GenUiStandard$ChartProps;Ljava/lang/String;Ljava/util/List;Ljava/lang/String;Ljava/lang/String;ZILjava/lang/Object;)Lcrow/genui/GenUiStandard$ChartProps;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getKind ()Ljava/lang/String;
+	public final fun getSeries ()Ljava/util/List;
+	public final fun getShowValues ()Z
+	public final fun getTitle ()Ljava/lang/String;
+	public final fun getUnit ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class crow/genui/GenUiStandard$Choice {
+	public fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)V
+	public synthetic fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun component2 ()Ljava/lang/String;
+	public final fun component3 ()Ljava/lang/String;
+	public final fun copy (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)Lcrow/genui/GenUiStandard$Choice;
+	public static synthetic fun copy$default (Lcrow/genui/GenUiStandard$Choice;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;ILjava/lang/Object;)Lcrow/genui/GenUiStandard$Choice;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getLabel ()Ljava/lang/String;
+	public final fun getSubtitle ()Ljava/lang/String;
+	public final fun getValue ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class crow/genui/GenUiStandard$ChoiceGroupProps {
+	public fun <init> (Ljava/lang/String;Ljava/util/List;Ljava/lang/String;ZLjava/lang/String;)V
+	public synthetic fun <init> (Ljava/lang/String;Ljava/util/List;Ljava/lang/String;ZLjava/lang/String;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun component2 ()Ljava/util/List;
+	public final fun component3 ()Ljava/lang/String;
+	public final fun component4 ()Z
+	public final fun component5 ()Ljava/lang/String;
+	public final fun copy (Ljava/lang/String;Ljava/util/List;Ljava/lang/String;ZLjava/lang/String;)Lcrow/genui/GenUiStandard$ChoiceGroupProps;
+	public static synthetic fun copy$default (Lcrow/genui/GenUiStandard$ChoiceGroupProps;Ljava/lang/String;Ljava/util/List;Ljava/lang/String;ZLjava/lang/String;ILjava/lang/Object;)Lcrow/genui/GenUiStandard$ChoiceGroupProps;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getBind ()Ljava/lang/String;
+	public final fun getLabel ()Ljava/lang/String;
+	public final fun getMultiple ()Z
+	public final fun getOptions ()Ljava/util/List;
+	public final fun getStyle ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class crow/genui/GenUiStandard$ColumnProps {
+	public fun <init> ()V
+	public fun <init> (Ljava/lang/String;Ljava/lang/String;)V
+	public synthetic fun <init> (Ljava/lang/String;Ljava/lang/String;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun component2 ()Ljava/lang/String;
+	public final fun copy (Ljava/lang/String;Ljava/lang/String;)Lcrow/genui/GenUiStandard$ColumnProps;
+	public static synthetic fun copy$default (Lcrow/genui/GenUiStandard$ColumnProps;Ljava/lang/String;Ljava/lang/String;ILjava/lang/Object;)Lcrow/genui/GenUiStandard$ColumnProps;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getAlign ()Ljava/lang/String;
+	public final fun getGap ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class crow/genui/GenUiStandard$FlowProps {
+	public fun <init> ()V
+	public fun <init> (Ljava/lang/String;)V
+	public synthetic fun <init> (Ljava/lang/String;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun copy (Ljava/lang/String;)Lcrow/genui/GenUiStandard$FlowProps;
+	public static synthetic fun copy$default (Lcrow/genui/GenUiStandard$FlowProps;Ljava/lang/String;ILjava/lang/Object;)Lcrow/genui/GenUiStandard$FlowProps;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getGap ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class crow/genui/GenUiStandard$KeyValueItem {
+	public fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)V
+	public synthetic fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun component2 ()Ljava/lang/String;
+	public final fun component3 ()Ljava/lang/String;
+	public final fun copy (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)Lcrow/genui/GenUiStandard$KeyValueItem;
+	public static synthetic fun copy$default (Lcrow/genui/GenUiStandard$KeyValueItem;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;ILjava/lang/Object;)Lcrow/genui/GenUiStandard$KeyValueItem;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getCaption ()Ljava/lang/String;
+	public final fun getLabel ()Ljava/lang/String;
+	public final fun getValue ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class crow/genui/GenUiStandard$KeyValueListProps {
+	public fun <init> (Ljava/util/List;)V
+	public final fun component1 ()Ljava/util/List;
+	public final fun copy (Ljava/util/List;)Lcrow/genui/GenUiStandard$KeyValueListProps;
+	public static synthetic fun copy$default (Lcrow/genui/GenUiStandard$KeyValueListProps;Ljava/util/List;ILjava/lang/Object;)Lcrow/genui/GenUiStandard$KeyValueListProps;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getItems ()Ljava/util/List;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class crow/genui/GenUiStandard$MetricProps {
+	public fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)V
+	public synthetic fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun component2 ()Ljava/lang/String;
+	public final fun component3 ()Ljava/lang/String;
+	public final fun component4 ()Ljava/lang/String;
+	public final fun copy (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)Lcrow/genui/GenUiStandard$MetricProps;
+	public static synthetic fun copy$default (Lcrow/genui/GenUiStandard$MetricProps;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;ILjava/lang/Object;)Lcrow/genui/GenUiStandard$MetricProps;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getDelta ()Ljava/lang/String;
+	public final fun getLabel ()Ljava/lang/String;
+	public final fun getTrend ()Ljava/lang/String;
+	public final fun getValue ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class crow/genui/GenUiStandard$NoProps {
+	public static final field INSTANCE Lcrow/genui/GenUiStandard$NoProps;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class crow/genui/GenUiStandard$RowProps {
+	public fun <init> ()V
+	public fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)V
+	public synthetic fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun component2 ()Ljava/lang/String;
+	public final fun component3 ()Ljava/lang/String;
+	public final fun copy (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)Lcrow/genui/GenUiStandard$RowProps;
+	public static synthetic fun copy$default (Lcrow/genui/GenUiStandard$RowProps;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;ILjava/lang/Object;)Lcrow/genui/GenUiStandard$RowProps;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getAlign ()Ljava/lang/String;
+	public final fun getGap ()Ljava/lang/String;
+	public final fun getJustify ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class crow/genui/GenUiStandard$SliderProps {
+	public fun <init> (Ljava/lang/String;Ljava/lang/String;DDLjava/lang/Double;Ljava/lang/String;)V
+	public synthetic fun <init> (Ljava/lang/String;Ljava/lang/String;DDLjava/lang/Double;Ljava/lang/String;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun component2 ()Ljava/lang/String;
+	public final fun component3 ()D
+	public final fun component4 ()D
+	public final fun component5 ()Ljava/lang/Double;
+	public final fun component6 ()Ljava/lang/String;
+	public final fun copy (Ljava/lang/String;Ljava/lang/String;DDLjava/lang/Double;Ljava/lang/String;)Lcrow/genui/GenUiStandard$SliderProps;
+	public static synthetic fun copy$default (Lcrow/genui/GenUiStandard$SliderProps;Ljava/lang/String;Ljava/lang/String;DDLjava/lang/Double;Ljava/lang/String;ILjava/lang/Object;)Lcrow/genui/GenUiStandard$SliderProps;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getBind ()Ljava/lang/String;
+	public final fun getLabel ()Ljava/lang/String;
+	public final fun getMax ()D
+	public final fun getMin ()D
+	public final fun getStep ()Ljava/lang/Double;
+	public final fun getUnit ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class crow/genui/GenUiStandard$Step {
+	public fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)V
+	public synthetic fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun component2 ()Ljava/lang/String;
+	public final fun component3 ()Ljava/lang/String;
+	public final fun copy (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)Lcrow/genui/GenUiStandard$Step;
+	public static synthetic fun copy$default (Lcrow/genui/GenUiStandard$Step;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;ILjava/lang/Object;)Lcrow/genui/GenUiStandard$Step;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getStatus ()Ljava/lang/String;
+	public final fun getSubtitle ()Ljava/lang/String;
+	public final fun getTitle ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class crow/genui/GenUiStandard$StepListProps {
+	public fun <init> (Ljava/util/List;)V
+	public final fun component1 ()Ljava/util/List;
+	public final fun copy (Ljava/util/List;)Lcrow/genui/GenUiStandard$StepListProps;
+	public static synthetic fun copy$default (Lcrow/genui/GenUiStandard$StepListProps;Ljava/util/List;ILjava/lang/Object;)Lcrow/genui/GenUiStandard$StepListProps;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getSteps ()Ljava/util/List;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class crow/genui/GenUiStandard$Tab {
+	public fun <init> (Ljava/lang/String;Ljava/lang/String;)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun component2 ()Ljava/lang/String;
+	public final fun copy (Ljava/lang/String;Ljava/lang/String;)Lcrow/genui/GenUiStandard$Tab;
+	public static synthetic fun copy$default (Lcrow/genui/GenUiStandard$Tab;Ljava/lang/String;Ljava/lang/String;ILjava/lang/Object;)Lcrow/genui/GenUiStandard$Tab;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getId ()Ljava/lang/String;
+	public final fun getLabel ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class crow/genui/GenUiStandard$TabsProps {
+	public fun <init> (Ljava/lang/String;Ljava/util/List;)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun component2 ()Ljava/util/List;
+	public final fun copy (Ljava/lang/String;Ljava/util/List;)Lcrow/genui/GenUiStandard$TabsProps;
+	public static synthetic fun copy$default (Lcrow/genui/GenUiStandard$TabsProps;Ljava/lang/String;Ljava/util/List;ILjava/lang/Object;)Lcrow/genui/GenUiStandard$TabsProps;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getBind ()Ljava/lang/String;
+	public final fun getTabs ()Ljava/util/List;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class crow/genui/GenUiStandard$TextInputProps {
+	public fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;ZLjava/lang/String;ZI)V
+	public synthetic fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;ZLjava/lang/String;ZIILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun component2 ()Ljava/lang/String;
+	public final fun component3 ()Ljava/lang/String;
+	public final fun component4 ()Z
+	public final fun component5 ()Ljava/lang/String;
+	public final fun component6 ()Z
+	public final fun component7 ()I
+	public final fun copy (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;ZLjava/lang/String;ZI)Lcrow/genui/GenUiStandard$TextInputProps;
+	public static synthetic fun copy$default (Lcrow/genui/GenUiStandard$TextInputProps;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;ZLjava/lang/String;ZIILjava/lang/Object;)Lcrow/genui/GenUiStandard$TextInputProps;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getBind ()Ljava/lang/String;
+	public final fun getKeyboard ()Ljava/lang/String;
+	public final fun getLabel ()Ljava/lang/String;
+	public final fun getMaxLength ()I
+	public final fun getMultiline ()Z
+	public final fun getPlaceholder ()Ljava/lang/String;
+	public final fun getRequired ()Z
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class crow/genui/GenUiStandard$TextProps {
+	public fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/Integer;)V
+	public synthetic fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/Integer;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun component2 ()Ljava/lang/String;
+	public final fun component3 ()Ljava/lang/String;
+	public final fun component4 ()Ljava/lang/Integer;
+	public final fun copy (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/Integer;)Lcrow/genui/GenUiStandard$TextProps;
+	public static synthetic fun copy$default (Lcrow/genui/GenUiStandard$TextProps;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/Integer;ILjava/lang/Object;)Lcrow/genui/GenUiStandard$TextProps;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getMaxLines ()Ljava/lang/Integer;
+	public final fun getText ()Ljava/lang/String;
+	public final fun getTone ()Ljava/lang/String;
+	public final fun getVariant ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class crow/genui/GenUiStandard$ToggleProps {
+	public fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)V
+	public synthetic fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun component2 ()Ljava/lang/String;
+	public final fun component3 ()Ljava/lang/String;
+	public final fun component4 ()Ljava/lang/String;
+	public final fun copy (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)Lcrow/genui/GenUiStandard$ToggleProps;
+	public static synthetic fun copy$default (Lcrow/genui/GenUiStandard$ToggleProps;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;ILjava/lang/Object;)Lcrow/genui/GenUiStandard$ToggleProps;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getBind ()Ljava/lang/String;
+	public final fun getKind ()Ljava/lang/String;
+	public final fun getLabel ()Ljava/lang/String;
+	public final fun getSubtitle ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class crow/genui/GenUiStandardKt {
+	public static final fun component (Lcrow/genui/GenUiCatalogBuilder;Lcrow/genui/GenUiComponentType;)V
+}
+
+public final class crow/genui/GenUiStateStore {
+	public static final field Companion Lcrow/genui/GenUiStateStore$Companion;
+	public static final field MAX_SNAPSHOT_BYTES I
+	public fun <init> ()V
+	public fun <init> (Ljava/util/Map;)V
+	public synthetic fun <init> (Ljava/util/Map;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun evaluate (Lcrow/genui/GenUiExpr;)Z
+	public final fun interpolate (Ljava/lang/String;)Ljava/lang/String;
+	public final fun isEdited (Ljava/lang/String;)Z
+	public final fun peek (Ljava/lang/String;)Lcrow/genui/GenUiValue;
+	public final fun read (Ljava/lang/String;)Lcrow/genui/GenUiValue;
+	public final fun resolveArgs (Lcrow/schema/JsonValue$Obj;)Lcrow/schema/JsonValue$Obj;
+	public final fun resolveMessage (Lcrow/genui/GenUiAction$SendMessage;)Ljava/lang/String;
+	public final fun restore (Ljava/util/Map;)V
+	public final fun seed (Ljava/lang/String;Lcrow/genui/GenUiValue;)Z
+	public final fun seedAll (Ljava/util/Map;)V
+	public final fun set (Ljava/lang/String;Lcrow/genui/GenUiValue;)Z
+	public final fun snapshot ()Ljava/util/Map;
+}
+
+public final class crow/genui/GenUiStateStore$Companion {
+}
+
+public final class crow/genui/GenUiStreamParser {
+	public static final field Companion Lcrow/genui/GenUiStreamParser$Companion;
+	public static final field MAX_DIAGNOSTICS I
+	public fun <init> ()V
+	public fun <init> (Lcrow/genui/GenUiCatalog;)V
+	public synthetic fun <init> (Lcrow/genui/GenUiCatalog;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun append (Ljava/lang/String;)Lcrow/genui/GenUiUpdate;
+	public final fun close ()Lcrow/genui/GenUiUpdate;
+	public final fun getDiagnostics ()Ljava/util/List;
+	public final fun getSpec ()Lcrow/genui/GenUiSpec;
+	public final fun isClosed ()Z
+	public final fun isTruncated ()Z
+	public final fun isUnsupportedVersion ()Z
+	public final fun setSource (Ljava/lang/String;Z)Lcrow/genui/GenUiUpdate;
+}
+
+public final class crow/genui/GenUiStreamParser$Companion {
+}
+
+public final class crow/genui/GenUiUpdate {
+	public fun <init> ()V
+	public fun <init> (ZZLjava/util/Set;Ljava/util/Set;)V
+	public synthetic fun <init> (ZZLjava/util/Set;Ljava/util/Set;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()Z
+	public final fun component2 ()Z
+	public final fun component3 ()Ljava/util/Set;
+	public final fun component4 ()Ljava/util/Set;
+	public final fun copy (ZZLjava/util/Set;Ljava/util/Set;)Lcrow/genui/GenUiUpdate;
+	public static synthetic fun copy$default (Lcrow/genui/GenUiUpdate;ZZLjava/util/Set;Ljava/util/Set;ILjava/lang/Object;)Lcrow/genui/GenUiUpdate;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getMetaChanged ()Z
+	public final fun getNodeIds ()Ljava/util/Set;
+	public final fun getReset ()Z
+	public final fun getStatePaths ()Ljava/util/Set;
+	public fun hashCode ()I
+	public final fun isEmpty ()Z
+	public fun toString ()Ljava/lang/String;
+}
+
+public abstract interface class crow/genui/GenUiValue {
+	public static final field Companion Lcrow/genui/GenUiValue$Companion;
+	public fun displayText ()Ljava/lang/String;
+	public fun isTruthy ()Z
+	public fun toJson ()Lcrow/schema/JsonValue;
+}
+
+public final class crow/genui/GenUiValue$Bool : crow/genui/GenUiValue {
+	public fun <init> (Z)V
+	public final fun component1 ()Z
+	public final fun copy (Z)Lcrow/genui/GenUiValue$Bool;
+	public static synthetic fun copy$default (Lcrow/genui/GenUiValue$Bool;ZILjava/lang/Object;)Lcrow/genui/GenUiValue$Bool;
+	public fun displayText ()Ljava/lang/String;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getValue ()Z
+	public fun hashCode ()I
+	public fun isTruthy ()Z
+	public fun toJson ()Lcrow/schema/JsonValue;
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class crow/genui/GenUiValue$Companion {
+	public final fun fromJson (Lcrow/schema/JsonValue;)Lcrow/genui/GenUiValue;
+}
+
+public final class crow/genui/GenUiValue$DefaultImpls {
+	public static fun displayText (Lcrow/genui/GenUiValue;)Ljava/lang/String;
+	public static fun isTruthy (Lcrow/genui/GenUiValue;)Z
+	public static fun toJson (Lcrow/genui/GenUiValue;)Lcrow/schema/JsonValue;
+}
+
+public final class crow/genui/GenUiValue$Null : crow/genui/GenUiValue {
+	public static final field INSTANCE Lcrow/genui/GenUiValue$Null;
+	public fun displayText ()Ljava/lang/String;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun hashCode ()I
+	public fun isTruthy ()Z
+	public fun toJson ()Lcrow/schema/JsonValue;
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class crow/genui/GenUiValue$Num : crow/genui/GenUiValue {
+	public fun <init> (D)V
+	public final fun component1 ()D
+	public final fun copy (D)Lcrow/genui/GenUiValue$Num;
+	public static synthetic fun copy$default (Lcrow/genui/GenUiValue$Num;DILjava/lang/Object;)Lcrow/genui/GenUiValue$Num;
+	public fun displayText ()Ljava/lang/String;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getValue ()D
+	public fun hashCode ()I
+	public fun isTruthy ()Z
+	public fun toJson ()Lcrow/schema/JsonValue;
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class crow/genui/GenUiValue$Str : crow/genui/GenUiValue {
+	public fun <init> (Ljava/lang/String;)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun copy (Ljava/lang/String;)Lcrow/genui/GenUiValue$Str;
+	public static synthetic fun copy$default (Lcrow/genui/GenUiValue$Str;Ljava/lang/String;ILjava/lang/Object;)Lcrow/genui/GenUiValue$Str;
+	public fun displayText ()Ljava/lang/String;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getValue ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun isTruthy ()Z
+	public fun toJson ()Lcrow/schema/JsonValue;
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class crow/genui/GenUiValue$StrList : crow/genui/GenUiValue {
+	public fun <init> (Ljava/util/List;)V
+	public final fun component1 ()Ljava/util/List;
+	public final fun copy (Ljava/util/List;)Lcrow/genui/GenUiValue$StrList;
+	public static synthetic fun copy$default (Lcrow/genui/GenUiValue$StrList;Ljava/util/List;ILjava/lang/Object;)Lcrow/genui/GenUiValue$StrList;
+	public fun displayText ()Ljava/lang/String;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getValues ()Ljava/util/List;
+	public fun hashCode ()I
+	public fun isTruthy ()Z
+	public fun toJson ()Lcrow/schema/JsonValue;
+	public fun toString ()Ljava/lang/String;
+}
+
