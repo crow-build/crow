@@ -115,7 +115,7 @@ public final class crow/ui/test/HeadlessSplash {
 	public final fun getBackgroundColor ()I
 	public final fun getIcon ()Landroid/graphics/drawable/Drawable;
 	public final fun getIconBackgroundColor ()Ljava/lang/Integer;
-	public final fun getIconBoundsPx ()Landroid/graphics/Rect;
+	public final fun getIconVisiblePx ()Landroid/graphics/Rect;
 	public fun hashCode ()I
 	public fun toString ()Ljava/lang/String;
 }

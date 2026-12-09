@@ -583,14 +583,9 @@ class SplashOverlayHeadlessTest {
     }
 
     @Test
-    fun explicitIconBoundsPxMatchesApi31IconViewPlacement() {
-        val explicitBounds =
-            Rect(
-                60,
-                100,
-                240,
-                280,
-            ) // 180x180 canvas -> visible circle 120x120 centered at (150, 190), radius 60
+    fun iconVisiblePxMatchesApi31IconViewPlacement() {
+        // SplashScreenView.iconView is the visible icon: a 120x120 circle centered at (150, 190).
+        val explicitBounds = Rect(90, 130, 210, 250)
         headless(
                 widthDp = 360,
                 heightDp = 640,
@@ -599,7 +594,7 @@ class SplashOverlayHeadlessTest {
                     HeadlessSplash(
                         backgroundColor = 0xFF000000.toInt(),
                         icon = ColorDrawable(0xFF00FF00.toInt()),
-                        iconBoundsPx = explicitBounds,
+                        iconVisiblePx = explicitBounds,
                     ),
             ) {
                 Box(Modifier.fillMaxSize().background(0xFFFFFFFF.toInt()))
@@ -609,6 +604,9 @@ class SplashOverlayHeadlessTest {
                 try {
                     // Center of explicit bounds (150, 190) -> green icon.
                     assertEquals(0xFF00FF00.toInt(), f0.getPixel(150, 190))
+                    // Inside the 60 px visible circle near its edge: the icon is drawn as big as
+                    // the platform showed it, not at two thirds of that.
+                    assertEquals(0xFF00FF00.toInt(), f0.getPixel(150 + 50, 190))
                     // Outside 60px visible circle (150 + 65, 190) -> black background.
                     assertEquals(0xFF000000.toInt(), f0.getPixel(150 + 65, 190))
                     // Screen center (180, 320) -> black background (icon is at explicit bounds, not

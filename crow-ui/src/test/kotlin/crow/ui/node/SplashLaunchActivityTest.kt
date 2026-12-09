@@ -4,6 +4,8 @@ package crow.ui.node
 
 import android.content.Intent
 import android.content.res.Configuration
+import android.graphics.Bitmap
+import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.LayerDrawable
@@ -443,6 +445,36 @@ class SplashLaunchActivityTest {
             assertEquals(SplashPhase.Exiting, ctrl.phase)
             assertEquals(SplashExitMode.DefaultSpring, ctrl.exitMode)
         }
+        controller.destroy()
+    }
+
+    @Test
+    fun api31HandoverDrawsTheIconWhereAndAsBigAsThePlatformShowedIt() {
+        if (Build.VERSION.SDK_INT < 31) return
+        val controller = Robolectric.buildActivity(LaunchRuleActivity::class.java).setup()
+        val activity = controller.get()
+        val theme = assertNotNull(nextSplashTheme)
+        // SplashScreenView.iconView is the visible icon (192 dp on a phone without an icon
+        // background), not the canvas the icon is cut from.
+        val iconView =
+            View(activity).apply {
+                background = ColorDrawable(Color.RED)
+                layout(100, 200, 388, 488)
+            }
+        activity.handleApi31SplashExit(FakePlatformSplashView(iconView = iconView), theme)
+        val ctrl = assertNotNull(activity.viewForTest.splashController)
+        // Draw the handover frame, the one painted underneath the platform's splash.
+        val host = activity.viewForTest
+        val frame = Bitmap.createBitmap(host.width, host.height, Bitmap.Config.ARGB_8888)
+        host.draw(Canvas(frame))
+        frame.recycle()
+        val icon = IntArray(2).also { iconView.getLocationInWindow(it) }
+        val at = IntArray(2).also { host.getLocationInWindow(it) }
+        assertEquals(
+            listOf((icon[0] - at[0]).toFloat(), (icon[1] - at[1]).toFloat(), 288f, 288f),
+            ctrl.startCircle.toList(),
+            "The handover frame must show the icon exactly where the platform did, same size",
+        )
         controller.destroy()
     }
 

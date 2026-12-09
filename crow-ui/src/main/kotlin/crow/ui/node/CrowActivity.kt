@@ -534,7 +534,7 @@ public abstract class CrowActivity : Activity() {
                         backgroundColor = themeConfig.backgroundColor,
                         icon = iconDrawable,
                         iconBackgroundColor = themeConfig.iconBackgroundColor,
-                        iconBoundsPx = null,
+                        iconVisiblePx = null,
                         onFirstFrameDrawn = {
                             scheduleApi26WindowBackgroundSwap(themeConfig.backgroundColor)
                         },
@@ -606,7 +606,7 @@ public abstract class CrowActivity : Activity() {
                 iconView.height > 0 &&
                 viewIconDrawable != null
 
-        val iconBoundsPx: Rect?
+        val iconVisiblePx: Rect?
         val iconDrawable: android.graphics.drawable.Drawable?
         val iconBgColor: Int?
         if (hasVisibleIcon) {
@@ -614,7 +614,7 @@ public abstract class CrowActivity : Activity() {
             hostView.getLocationInWindow(splashHostLocScratch)
             val left = splashIconLocScratch[0] - splashHostLocScratch[0]
             val top = splashIconLocScratch[1] - splashHostLocScratch[1]
-            iconBoundsPx = Rect(left, top, left + iconView.width, top + iconView.height)
+            iconVisiblePx = Rect(left, top, left + iconView.width, top + iconView.height)
             iconDrawable =
                 if (themeConfig.iconResId != 0) {
                     runCatching { getDrawable(themeConfig.iconResId)?.mutate() }.getOrNull()
@@ -625,7 +625,7 @@ public abstract class CrowActivity : Activity() {
         } else {
             // Solid-color splash (missing or empty iconView): fade background only, never add an
             // icon.
-            iconBoundsPx = null
+            iconVisiblePx = null
             iconDrawable = null
             iconBgColor = null
         }
@@ -640,7 +640,7 @@ public abstract class CrowActivity : Activity() {
                         backgroundColor = themeConfig.backgroundColor,
                         icon = iconDrawable,
                         iconBackgroundColor = iconBgColor,
-                        iconBoundsPx = iconBoundsPx,
+                        iconVisiblePx = iconVisiblePx,
                     ),
                 startInHandover = true,
             )

@@ -87,7 +87,12 @@ internal data class SplashOverlayConfig(
     val backgroundColor: Int,
     val icon: Drawable? = null,
     val iconBackgroundColor: Int? = null,
-    val iconBoundsPx: Rect? = null,
+    /**
+     * Where the platform splash shows the icon, in the host's pixels: Android 12+'s
+     * `SplashScreenView.iconView`, which is the visible icon (192 dp without an icon background,
+     * 160 dp with one, on AOSP API 37 and MIUI API 33 alike), not the larger canvas it is cut from.
+     */
+    val iconVisiblePx: Rect? = null,
     val onFirstFrameDrawn: (() -> Unit)? = null,
 )
 
@@ -154,6 +159,11 @@ internal class SplashOverlayController(
     private val clipPath = Path()
     private val startCanvasRect = FloatArray(4)
     private val startCircleRect = FloatArray(4)
+
+    /** The visible icon's start rect (x, y, w, h) as last computed: for tests. */
+    internal val startCircle: FloatArray
+        get() = startCircleRect.copyOf()
+
     private val startRadii = FloatArray(8)
     private val endRect = FloatArray(4)
     private val endInsets = FloatArray(2)
@@ -455,12 +465,17 @@ internal class SplashOverlayController(
     }
 
     private fun computeStartGeometry(hostW: Float, hostH: Float) {
-        val bounds = config.iconBoundsPx
-        if (bounds != null && !bounds.isEmpty) {
-            startCanvasRect[0] = bounds.left.toFloat()
-            startCanvasRect[1] = bounds.top.toFloat()
-            startCanvasRect[2] = bounds.width().toFloat()
-            startCanvasRect[3] = bounds.height().toFloat()
+        val visible = config.iconVisiblePx
+        if (visible != null && !visible.isEmpty) {
+            // The visible icon is the canvas's middle two thirds: the canvas reaches a quarter of
+            // the visible size past each side. Taking the view's bounds as the canvas drew the
+            // icon at two thirds of the platform's size for the handover frame.
+            val padX = visible.width() / 4f
+            val padY = visible.height() / 4f
+            startCanvasRect[0] = visible.left - padX
+            startCanvasRect[1] = visible.top - padY
+            startCanvasRect[2] = visible.width() + 2f * padX
+            startCanvasRect[3] = visible.height() + 2f * padY
         } else {
             val canvasDp =
                 if (config.iconBackgroundColor != null) {
@@ -666,7 +681,7 @@ public fun CrowView.attachHeadlessSplash(
     backgroundColor: Int,
     icon: Drawable? = null,
     iconBackgroundColor: Int? = null,
-    iconBoundsPx: Rect? = null,
+    iconVisiblePx: Rect? = null,
 ) {
     val env = uiEnv ?: return
     val controller =
@@ -679,7 +694,7 @@ public fun CrowView.attachHeadlessSplash(
                     backgroundColor = backgroundColor,
                     icon = icon,
                     iconBackgroundColor = iconBackgroundColor,
-                    iconBoundsPx = iconBoundsPx,
+                    iconVisiblePx = iconVisiblePx,
                 ),
             startInHandover = false,
         )

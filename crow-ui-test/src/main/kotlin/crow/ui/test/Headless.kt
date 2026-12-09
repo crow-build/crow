@@ -92,15 +92,16 @@ public data class Bounds(
  * @param icon Optional splash icon [Drawable]; `null` renders a solid-color background fade only.
  * @param iconBackgroundColor Optional circular backdrop ARGB color behind [icon] (also selects
  *   Android 12's 240 dp canvas / 160 dp visible circle geometry instead of 288 dp / 192 dp when
- *   [iconBoundsPx] is `null`).
- * @param iconBoundsPx Optional exact icon canvas bounds in host pixels (matching Android 12+
- *   `SplashScreenView.iconView`); `null` uses centered Android 12 geometry.
+ *   [iconVisiblePx] is `null`).
+ * @param iconVisiblePx Optional bounds of the visible icon in host pixels, as Android 12+'s
+ *   `SplashScreenView.iconView` reports them (the canvas's middle two thirds); `null` uses centered
+ *   Android 12 geometry.
  */
 public data class HeadlessSplash(
     public val backgroundColor: Int,
     public val icon: Drawable? = null,
     public val iconBackgroundColor: Int? = null,
-    public val iconBoundsPx: Rect? = null,
+    public val iconVisiblePx: Rect? = null,
 )
 
 /**
@@ -149,7 +150,7 @@ public fun headless(
             backgroundColor = splash.backgroundColor,
             icon = splash.icon,
             iconBackgroundColor = splash.iconBackgroundColor,
-            iconBoundsPx = splash.iconBoundsPx,
+            iconVisiblePx = splash.iconVisiblePx,
         )
     }
     app.mount(owner)
