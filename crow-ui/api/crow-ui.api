@@ -2725,6 +2725,7 @@ public final class crow/ui/SemanticNodeKind : java/lang/Enum {
 public final class crow/ui/SemanticWindow {
 	public final fun getActivePointers ()I
 	public final fun getAttachedAgentBridge ()Ljava/lang/Object;
+	public final fun getCurrentSemanticsVersion ()J
 	public final fun getInputBlocked ()Z
 	public final fun getLastNonAppOrigin ()Lcrow/ui/ChangeOrigin;
 	public final fun getLastSetTextReverted ()Z
@@ -2733,6 +2734,7 @@ public final class crow/ui/SemanticWindow {
 	public final fun isLayoutPending ()Z
 	public final fun isNodeTouched (I)Z
 	public final fun isWindowActive ()Z
+	public final fun nodeById (I)Lcrow/ui/SemanticNode;
 	public final fun perform (ILcrow/ui/SemanticAction;)Z
 	public final fun requestFrame (Lkotlin/jvm/functions/Function0;)V
 	public final fun root ()Lcrow/ui/SemanticNode;

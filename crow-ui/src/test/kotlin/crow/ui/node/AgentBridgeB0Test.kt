@@ -646,6 +646,101 @@ class AgentBridgeB0Test {
         }
     }
 
+    @Test
+    fun nodeByIdTracksUpdatesInertnessSecretInheritanceAndDetachment() {
+        var sliderVal by signal(0.2f)
+        var modalOpen by signal(false)
+        var showSlider by signal(true)
+
+        val (view, owner) =
+            mount {
+                Box(Modifier.fillMaxSize()) {
+                    Column(Modifier.fillMaxSize()) {
+                        if (showSlider) {
+                            SliderBase(
+                                value = sliderVal,
+                                onValueChange = { sliderVal = it },
+                                valueRange = 0f..1f,
+                                modifier =
+                                    Modifier.fillMaxWidth().height(40.dp).semantics {
+                                        contentDescription = "Crossfader"
+                                    },
+                                track = { Box(Modifier.fillMaxWidth().height(4.dp)) },
+                                thumb = { Box(Modifier.size(16.dp, 16.dp)) },
+                            )
+                        }
+                        Box(Modifier.semantics { agentSecret() }) {
+                            ButtonBase(onClick = {}) { Text("Secret Button") }
+                        }
+                    }
+                    DialogBase(open = modalOpen, onDismissRequest = { modalOpen = false }) {
+                        Text("Modal")
+                    }
+                }
+            }
+        try {
+            val win = crow.ui.semanticWindowOf(view)
+            fun findByDesc(node: SemanticNode, desc: String): SemanticNode? {
+                if (node.contentDescription == desc || node.text == desc) return node
+                for (c in node.children) findByDesc(c, desc)?.let { return it }
+                return null
+            }
+            val root = win.root()
+            val sliderId = checkNotNull(findByDesc(root, "Crossfader")).id
+            val secretBtnId = checkNotNull(findByDesc(root, "Secret Button")).id
+
+            // Ancestor agentSecret() is inherited by nodeById without walking the full tree.
+            val secretNode = checkNotNull(win.nodeById(secretBtnId))
+            assertTrue("Expected ancestor agentSecret() to inherit", secretNode.isAgentSecret)
+
+            // Live value update without full root() re-walk; version stays static when unwatched.
+            val vIdle = win.currentSemanticsVersion
+            sliderVal = 0.6f
+            flush()
+            assertEquals(vIdle, win.currentSemanticsVersion)
+            val updated = checkNotNull(win.nodeById(sliderId))
+            assertEquals(0.6f, updated.rangeValue ?: -1f, 0.001f)
+            assertFalse(updated.isInert)
+            assertFalse(updated.isAgentSecret)
+
+            // Under a modal, nodeById still returns the node with isInert = true (distinct from detached).
+            val watch = win.watch { _ -> }
+            try {
+                val v0 = win.currentSemanticsVersion
+                modalOpen = true
+                flush()
+                view.measure(
+                    android.view.View.MeasureSpec.makeMeasureSpec(400, android.view.View.MeasureSpec.EXACTLY),
+                    android.view.View.MeasureSpec.makeMeasureSpec(800, android.view.View.MeasureSpec.EXACTLY),
+                )
+                view.layout(0, 0, 400, 800)
+                assertTrue(win.currentSemanticsVersion > v0)
+                val underModal = checkNotNull(win.nodeById(sliderId))
+                assertTrue("Expected isInert=true under modal", underModal.isInert)
+
+                modalOpen = false
+                flush()
+                view.measure(
+                    android.view.View.MeasureSpec.makeMeasureSpec(400, android.view.View.MeasureSpec.EXACTLY),
+                    android.view.View.MeasureSpec.makeMeasureSpec(800, android.view.View.MeasureSpec.EXACTLY),
+                )
+                view.layout(0, 0, 400, 800)
+                val activeAgain = checkNotNull(win.nodeById(sliderId))
+                assertFalse("Expected isInert=false after modal closes", activeAgain.isInert)
+
+                // Detachment returns null immediately.
+                showSlider = false
+                flush()
+                assertNull(win.nodeById(sliderId))
+            } finally {
+                watch.dispose()
+            }
+            assertFalse(SemanticWindowWatchers.anyActive)
+        } finally {
+            owner.dispose()
+        }
+    }
+
     private fun LNode.findTextField(): TextFieldNode? {
         if (this is TextFieldNode) return this
         for (i in 0 until childCount) {

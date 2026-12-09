@@ -12,6 +12,7 @@ import crow.ui.node.LNode
 import crow.ui.node.LazyGridNode
 import crow.ui.node.LazyListNode
 import crow.ui.node.NativeViewNode
+import crow.ui.node.OverlayCatcherNode
 import crow.ui.node.OverlayEntryNode
 import crow.ui.node.SemanticsTree
 import crow.ui.node.TextFieldNode
@@ -322,6 +323,7 @@ internal object SemanticWindowWatchers {
  */
 public class SemanticWindow internal constructor(internal val host: CrowView) {
     private val walkSnapshot = SemanticsTree.WalkSnapshot()
+    private val singleNodeSnapshot = SemanticsTree.WalkSnapshot()
     private val scratchBox = IntArray(4)
     @OptIn(CrowSemanticsSpi::class)
     private val watchers = ArrayList<(SemanticFrame) -> Unit>(0)
@@ -387,6 +389,14 @@ public class SemanticWindow internal constructor(internal val host: CrowView) {
         get() = SemanticWindowWatchers.lastNonAppOrigin
 
     /**
+     * Current monotonic semantics/layout version counter matching [SemanticFrame.semanticsVersion].
+     * Advances only while at least one [watch] listener is active.
+     */
+    @CrowSemanticsSpi
+    public val currentSemanticsVersion: Long
+        get() = semanticsVersion
+
+    /**
      * Returns `true` if an active pointer is currently interacting with the node identified by
      * [id] (pressed, scrolling, focused field under finger, or under the last touch point).
      */
@@ -430,7 +440,7 @@ public class SemanticWindow internal constructor(internal val host: CrowView) {
         )
         val topChildren = ArrayList<SemanticNode>(walkSnapshot.rootChildren.size)
         for (childId in walkSnapshot.rootChildren) {
-            buildSemanticNode(childId)?.let { topChildren += it }
+            buildSemanticNode(childId, walkSnapshot)?.let { topChildren += it }
         }
         val vw = if (host.width > 0) host.width else rootNode.measuredWidth
         val vh = if (host.height > 0) host.height else rootNode.measuredHeight
@@ -498,6 +508,90 @@ public class SemanticWindow internal constructor(internal val host: CrowView) {
             canSelectPage = false,
             actions = emptyList(),
         )
+    }
+
+    /**
+     * Inspects a single node by its accessibility [id] using the shared [SemanticsTree] walk over
+     * only that node's subtree and ancestor chain (inheriting `isInert`, `isAgentSecret`,
+     * `isAgentHidden`, and `agentConfirmReason`).
+     *
+     * Returns `null` when the node is detached, unplaced, hidden, pruned by an ancestor's
+     * `clearSemantics`, or blocked by a splash screen. Inert nodes covered by a modal overlay are
+     * returned with `isInert == true` so `waitUntil` watchers can tell inertness from detachment
+     * without walking the entire window tree.
+     */
+    @CrowSemanticsSpi
+    public fun nodeById(id: Int): SemanticNode? {
+        val rootNode = host.root ?: return null
+        if (inputBlocked) return null
+        var target = walkSnapshot.entries[id]?.node
+        if (target == null && walkSnapshot.entries.isEmpty()) {
+            SemanticsTree.walk(
+                host = host,
+                root = rootNode,
+                out = walkSnapshot,
+                includeInert = true,
+                stitchNativeViews = false,
+                scratchBox = scratchBox,
+            )
+            target = walkSnapshot.entries[id]?.node
+        }
+        val node = target ?: return null
+
+        var cur: LNode? = node
+        var reachedRoot = false
+        var inheritedInert = false
+        var inheritedSecret = false
+        var inheritedHidden = false
+        var inheritedConfirm: String? = null
+        while (cur != null) {
+            if (
+                cur.isHidden ||
+                    cur.isDormant ||
+                    cur.isUnplaced ||
+                    cur.isSemanticsHidden ||
+                    cur is OverlayCatcherNode
+            ) {
+                return null
+            }
+            if (cur !== node && cur.clearSemantics) {
+                return null
+            }
+            if (cur.isInert) inheritedInert = true
+            if (cur.isAgentSecret || (cur is TextFieldNode && cur.isPassword)) {
+                inheritedSecret = true
+            }
+            if (cur.isAgentHidden) inheritedHidden = true
+            if (inheritedConfirm == null && cur.agentConfirmReason != null) {
+                inheritedConfirm = cur.agentConfirmReason
+            }
+            if (cur === rootNode) {
+                reachedRoot = true
+                break
+            }
+            val parent = cur.parent
+            if (parent is LazyListNode && parent.layout.placed.none { parent.nodes[it.key] === cur }) {
+                return null
+            }
+            if (parent is LazyGridNode && parent.layout.placed.none { parent.nodes[it.key] === cur }) {
+                return null
+            }
+            cur = parent
+        }
+        if (!reachedRoot) return null
+
+        SemanticsTree.walkSubtree(
+            host = host,
+            node = node,
+            out = singleNodeSnapshot,
+            includeInert = true,
+            scratchBox = scratchBox,
+            inheritedInert = inheritedInert,
+            inheritedSecret = inheritedSecret,
+            inheritedHidden = inheritedHidden,
+            inheritedConfirm = inheritedConfirm,
+        )
+        return buildSemanticNode(id, singleNodeSnapshot)
     }
 
     /**
@@ -743,12 +837,15 @@ public class SemanticWindow internal constructor(internal val host: CrowView) {
     }
 
     @OptIn(CrowSemanticsSpi::class)
-    private fun buildSemanticNode(id: Int): SemanticNode? {
-        val entry = walkSnapshot.entries[id] ?: return null
+    private fun buildSemanticNode(
+        id: Int,
+        snapshot: SemanticsTree.WalkSnapshot = walkSnapshot,
+    ): SemanticNode? {
+        val entry = snapshot.entries[id] ?: return null
         val node = entry.node
         val childNodes = ArrayList<SemanticNode>(entry.children.size)
         for (childId in entry.children) {
-            buildSemanticNode(childId)?.let { childNodes += it }
+            buildSemanticNode(childId, snapshot)?.let { childNodes += it }
         }
         val nodeKind =
             when (node) {

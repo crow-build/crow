@@ -193,6 +193,46 @@ internal object SemanticsTree {
         )
     }
 
+    /**
+     * Walks only [node]'s subtree into [out] with ancestor-inherited flags supplied by the caller
+     * (used by [crow.ui.SemanticWindow.nodeById] so `waitUntil` re-checks only watched nodes).
+     */
+    fun walkSubtree(
+        host: CrowView,
+        node: LNode,
+        out: WalkSnapshot,
+        includeInert: Boolean,
+        scratchBox: IntArray = IntArray(4),
+        inheritedInert: Boolean = false,
+        inheritedSecret: Boolean = false,
+        inheritedHidden: Boolean = false,
+        inheritedConfirm: String? = null,
+    ) {
+        out.clear()
+        val root = host.root ?: return
+        val viewportW = if (host.width > 0) host.width else root.measuredWidth
+        val viewportH = if (host.height > 0) host.height else root.measuredHeight
+        val rootClip = Rect(0, 0, viewportW, viewportH)
+        collect(
+            host = host,
+            node = node,
+            parentId = ROOT_PARENT_ID,
+            originX = 0,
+            originY = 0,
+            clip = rootClip,
+            out = out,
+            includeInert = includeInert,
+            stitchNativeViews = false,
+            scratchBox = scratchBox,
+            collectionRow = -1,
+            collectionColumn = -1,
+            inheritedInert = inheritedInert,
+            inheritedSecret = inheritedSecret,
+            inheritedHidden = inheritedHidden,
+            inheritedConfirm = inheritedConfirm,
+        )
+    }
+
     private fun collect(
         host: CrowView,
         node: LNode,
