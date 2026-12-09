@@ -2,6 +2,7 @@ package crow.lens.agent
 
 import crow.lens.Lens
 import crow.lens.LensRadius
+import crow.markdown.MarkdownBlock
 import crow.markdown.MarkdownCallbacks
 import crow.markdown.MarkdownComponents
 import crow.markdown.MarkdownParserOptions
@@ -205,7 +206,8 @@ public object LensAgentMarkdownDefaults {
  *
  * Feeds live [text] updates incrementally into an internal [StreamingMarkdownState] so committed
  * blocks are never recreated during token streaming, and automatically follows [Lens] light/dark
- * theme switches when no explicit [style] override is provided.
+ * theme switches when no explicit [style] override is provided. With [genUi], `crow-ui` code fences
+ * render as live Lens cards ([LensGenUiFence]).
  */
 @Ui
 public fun AgentMarkdown(
@@ -217,7 +219,14 @@ public fun AgentMarkdown(
     @Once options: MarkdownParserOptions = MarkdownParserOptions.Default,
     @Once callbacks: MarkdownCallbacks = MarkdownCallbacks.Empty,
     @Once selectable: Boolean = true,
+    @Once genUi: LensGenUiCards? = null,
 ) {
+    val codeBlockContent: (@Ui (MarkdownBlock.CodeBlock) -> Unit)? =
+        if (genUi != null) {
+            { block -> LensGenUiFence(block, genUi) }
+        } else {
+            null
+        }
     val state =
         StreamingMarkdownState(
             initial = untrack { text },
@@ -242,6 +251,7 @@ public fun AgentMarkdown(
             components = components,
             callbacks = callbacks,
             selectable = selectable,
+            codeBlockContent = codeBlockContent,
         )
     } else if (Lens.colors.dark) {
         StreamingMarkdown(
@@ -251,6 +261,7 @@ public fun AgentMarkdown(
             components = components,
             callbacks = callbacks,
             selectable = selectable,
+            codeBlockContent = codeBlockContent,
         )
     } else {
         StreamingMarkdown(
@@ -260,6 +271,7 @@ public fun AgentMarkdown(
             components = components,
             callbacks = callbacks,
             selectable = selectable,
+            codeBlockContent = codeBlockContent,
         )
     }
 }
