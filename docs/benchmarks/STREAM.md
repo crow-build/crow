@@ -109,7 +109,7 @@ RenderThread time falls 17–27% and frames over 16 ms by 19–30%; the UI threa
 
 ## What to try next
 
-1. **RenderThread, cold:** warm the offscreen pipeline (one tiny offscreen draw with a rounded rect at startup) if the first reply's one slow frame shows in Raven.
+1. **RenderThread, cold: not a warm-up (checked 2026-12-09).** A second look at the same trace: each `shader_compile` there is a hit in the on-disk shader cache (`cache_hit`), 3–5 ms the first time each kind of op meets an offscreen target, 18.6 ms over the first 3 s. The 21 ms frame spends 3.2 ms on those and the rest filling a 992 × 1033 px buffer for the first time (5.0 ms to record it, 11.2 ms to flush it); a 992 × 529 block took 1.9 + 4.5 ms with no shader work. A warm-up draw would move ~3 ms out of that frame and leave it at ~18 ms, over the 8.3 ms budget either way. What would help is not filling a buffer that tall in one frame (no offscreen buffer for a block taller than about half the viewport, or splitting it), measured against the redraw-every-frame cost that caching removed.
 2. **UI tail:** profile the remaining `markdown 400` UI p90 (12.7 ms) on the Snapdragon 695 phone with `simpleperf`.
 
 ## Reproduce

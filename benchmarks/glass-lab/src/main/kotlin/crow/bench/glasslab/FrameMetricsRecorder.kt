@@ -22,6 +22,7 @@ class FrameMetricsRecorder(private val activity: Activity, private val flavor: S
     private val totalNs = ArrayList<Long>(2048)
     private val uiNs = ArrayList<Long>(2048)
     private val rtNs = ArrayList<Long>(2048)
+    private val gpuNs = ArrayList<Long>(2048)
     private var thread: HandlerThread? = null
     private var listener: Window.OnFrameMetricsAvailableListener? = null
     private var receiver: BroadcastReceiver? = null
@@ -40,10 +41,14 @@ class FrameMetricsRecorder(private val activity: Activity, private val flavor: S
                 fm.getMetric(FrameMetrics.SYNC_DURATION) +
                     fm.getMetric(FrameMetrics.COMMAND_ISSUE_DURATION) +
                     fm.getMetric(FrameMetrics.SWAP_BUFFERS_DURATION)
+            // The GPU's own time for the frame (API 31+): what glass shaders and blurs cost,
+            // which neither thread's duration shows.
+            val gpu = if (Build.VERSION.SDK_INT >= 31) fm.getMetric(FrameMetrics.GPU_DURATION) else 0L
             synchronized(lock) {
                 totalNs.add(total)
                 uiNs.add(ui)
                 rtNs.add(rt)
+                gpuNs.add(gpu)
             }
         }
         listener = l
@@ -85,16 +90,24 @@ class FrameMetricsRecorder(private val activity: Activity, private val flavor: S
             totalNs.clear()
             uiNs.clear()
             rtNs.clear()
+            gpuNs.clear()
         }
 
     fun dump() {
-        val (totals, uis, rts) =
-            synchronized(lock) {
-                Triple(totalNs.toLongArray(), uiNs.toLongArray(), rtNs.toLongArray())
-            }
+        val totals: LongArray
+        val uis: LongArray
+        val rts: LongArray
+        val gpus: LongArray
+        synchronized(lock) {
+            totals = totalNs.toLongArray()
+            uis = uiNs.toLongArray()
+            rts = rtNs.toLongArray()
+            gpus = gpuNs.toLongArray()
+        }
         totals.sort()
         uis.sort()
         rts.sort()
+        gpus.sort()
         val n = totals.size
         val jank16 = totals.count { it > 16_666_667L }
         val json = buildString {
@@ -108,7 +121,10 @@ class FrameMetricsRecorder(private val activity: Activity, private val flavor: S
             append("\"uiP50Ms\":").append(pctMs(uis, 0.50)).append(',')
             append("\"uiP90Ms\":").append(pctMs(uis, 0.90)).append(',')
             append("\"rtP50Ms\":").append(pctMs(rts, 0.50)).append(',')
-            append("\"rtP90Ms\":").append(pctMs(rts, 0.90))
+            append("\"rtP90Ms\":").append(pctMs(rts, 0.90)).append(',')
+            append("\"gpuP50Ms\":").append(pctMs(gpus, 0.50)).append(',')
+            append("\"gpuP90Ms\":").append(pctMs(gpus, 0.90)).append(',')
+            append("\"gpuP99Ms\":").append(pctMs(gpus, 0.99))
             append('}')
         }
         Log.i(TAG, json)

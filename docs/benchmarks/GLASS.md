@@ -52,6 +52,21 @@ Device: Xiaomi `2201116SG` (Snapdragon 695, Android 13 / API 33), display at 60 
 
 **What it says:** Crow's APK is 7–20× smaller and it starts fastest, but **its glass frames are the slowest**: 5–6 ms more per frame at the median than HooshOne and Kyant, which draw the same refractive glass, with RenderThread work 2–3.5 ms higher and UI-thread work about 1 ms higher. Crow's jank is 9.0%, but one of its three runs alone had 202 janky frames; the other two had 18 and 13, close to the rest. Where Crow's extra RenderThread time goes needs a Perfetto trace (`--perfetto`) before any change; this result is the baseline for that work.
 
+## Real Phone at 120 Hz: the glass GPU gap (2026-12-09)
+
+Same phone, now at 120 Hz (an 8.3 ms budget; MIUI drops to 60 Hz when idle, so scrolls start from a touch). `release` builds of `glass-lab` on main `8e4aecd2` (before) and the same plus the fix below (after), `crow`, `hooshone` and `kyant` interleaved, 12 scripted swipes per run, `FrameMetrics` including `GPU_DURATION`, battery at 36 °C with no CPU cooling device engaged for the after runs. Medians across runs (3 before, 4 after). Raw output: [glass-lab-phone-sd695-2026-12-09/](glass-lab-phone-sd695-2026-12-09/) (`before.jsonl` was rebuilt from the run log of the same JSON dumps; `after.jsonl` is the dumps as printed).
+
+| Flavor | Total p50 / p90 / p99 (ms) | UI p50 (ms) | RenderThread p50 (ms) | GPU p50 / p90 (ms) | Frames > 16 ms per run |
+|---|---:|---:|---:|---:|---:|
+| `crow` before | 13.35 / 23.03 / 25.03 | 1.63 | 5.11 | 6.93 / 8.18 | 27, 253, 449 |
+| `crow` after | 12.50 / 17.46 / 22.75 | 1.84 | 5.44 | **4.97** / 6.56 | 121, 132, 215, 248 |
+| `hooshone` after | 11.90 / 13.71 / 19.80 | 1.20 | 5.26 | 5.26 / 5.87 | 10, 34, 59, 101 |
+| `kyant` after | 11.95 / 13.57 / 16.42 | 1.16 | 6.05 | 4.60 / 5.26 | 7, 12, 17, 59 |
+
+**Where the GPU time went** (Perfetto plus one-change-at-a-time A/B on the phone): Crow's drop shadow was a runtime shader drawn every frame (~1.25 ms of GPU); it now draws from a cached layer (`setUseCompositingLayer`), re-run only when the glass changes. The lens's RenderEffect layer was the size of the blur's padding, so every frame filled a texture about 1.6× (bar) to 2.2× (round button) the glass; it is now the shape plus the room the lens's swell and reach need. The lens shader itself (~0.8 ms) is unchanged. Together: GPU p50 from 6.9 to 5.0 ms, level with HooshOne and 0.4 ms above Kyant, which draws no shadow.
+
+**What is still open:** Crow's frame tail. It has 2–10× more frames over 16 ms than the other two in every run, including the cool ones, so heat alone does not explain it. Crow's UI thread records 1.7 ms a frame against HooshOne's 0.5 ms (Perfetto, `Record View#draw()`), because each glass re-records its backdrop every frame; that is the next change to try. The counts swing widely run to run for all three (HooshOne had 587 janky frames in one traced run), so judge a fix on several interleaved runs.
+
 ## Emulator Smoke Data (NOT Performance Claims)
 
 > [!WARNING]

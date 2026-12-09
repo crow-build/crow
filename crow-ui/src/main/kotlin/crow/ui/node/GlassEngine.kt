@@ -139,6 +139,27 @@ internal class GlassSurface(
     var margin = 0
         private set
 
+    /**
+     * The lens layer's own padding (Android 13+, not an edge): room for swelling, a lens reaching
+     * past the far side and an arrow, never the blur's. The backdrop and the blur need [margin]
+     * (they sample past the edge); the lens samples inward only, so its offscreen layer is the
+     * shapes plus this. A bar padded by its blur radius was ~1.6x the pixels, a small round
+     * button ~2.2x, filled every frame (docs/benchmarks/GLASS.md).
+     */
+    private var lensMargin = 0
+    private var contentShift = -1
+
+    /** How far the lens layer's origin sits inside the padded one (the shader's coordinates). */
+    val lensShift: Int
+        get() = margin - lensMargin
+
+    /** The lens layer's size in px as last recorded (-1 before the first): for tests. */
+    val lensLayerWidth: Int
+        get() = contentW
+
+    val lensLayerHeight: Int
+        get() = contentH
+
     private var effectDirty = true
     private val at = FloatArray(2)
     private val path = Path()
@@ -369,6 +390,9 @@ internal class GlassSurface(
             arrowChanged = true
         }
         margin = computeMargin(w, h) // after the arrow: it may reach out of the node
+        lensMargin =
+            if (edge != EDGE_NONE || Build.VERSION.SDK_INT < 33) margin
+            else computeLensMargin(w, h)
         var shapeMoving = updateShapes(w, h, dt) or arrowChanged
         shapeMoving = press.step(dt) or shapeMoving
         shapeMoving = pullX.step(dt, 300f, 0.6f) or shapeMoving
@@ -482,21 +506,28 @@ internal class GlassSurface(
     }
 
     private fun computeMargin(w: Int, h: Int): Int {
+        // The backdrop and the blur sample past the edge by the blur's radius.
         val blur = ceil(style.blur.value * density).toInt()
+        return max(blur + arrowTip(w, h) + 1, computeLensMargin(w, h))
+    }
+
+    /** [margin] without the blur: what the lens itself can reach outside the node. */
+    private fun computeLensMargin(w: Int, h: Int): Int {
         // Interactive shapes swell up to 5% total (2.5% per side) and pull up to 8 dp under the
         // finger.
         val swell = if (style.interactive) (max(w, h) * 0.025f + 8f * density).toInt() else 0
         // A lens stronger than the surface is wide can pull from past its far edge.
         val reach = max(0f, style.refractionAmount.value * density - min(w, h)).toInt()
-        // A balloon's arrow reaches out of the node: keep it inside the drawn area.
-        val tip =
-            if (!hasArrow) 0
-            else
-                ceil(max(max(-arrow[4], arrow[4] - w), max(-arrow[5], arrow[5] - h)) + arrow[6])
-                    .toInt()
-                    .coerceAtLeast(0)
-        return max(max(blur, swell), reach) + tip + 1
+        return max(swell, reach) + arrowTip(w, h) + 1
     }
+
+    /** How far a balloon's arrow reaches out of the node: kept inside the drawn area. */
+    private fun arrowTip(w: Int, h: Int): Int =
+        if (!hasArrow) 0
+        else
+            ceil(max(max(-arrow[4], arrow[4] - w), max(-arrow[5], arrow[5] - h)) + arrow[6])
+                .toInt()
+                .coerceAtLeast(0)
 
     /** Where each shape should be, and one spring step toward it. */
     private fun updateShapes(w: Int, h: Int, dt: Float): Boolean {
@@ -665,22 +696,30 @@ internal class GlassSurface(
         val scale = GlassEffects.blurScale(style, density)
         val bw = w + 2 * m
         val bh = h + 2 * m
+        // The lens layer: the shapes plus their own padding, inside the backdrop's.
+        val lm = lensMargin
+        val shift = m - lm
+        val cw = w + 2 * lm
+        val ch = h + 2 * lm
         val blurMissing =
             scale > 0f &&
                 ((blurred as RenderNode?)?.hasDisplayList() != true ||
                     (blurInner as RenderNode?)?.hasDisplayList() != true)
         if (
-            contentW != bw ||
-                contentH != bh ||
+            contentW != cw ||
+                contentH != ch ||
+                contentShift != shift ||
                 contentScale != scale ||
                 !cn.hasDisplayList() ||
                 blurMissing
         ) {
-            contentW = bw
-            contentH = bh
+            contentW = cw
+            contentH = ch
+            contentShift = shift
             contentScale = scale
-            cn.setPosition(0, 0, bw, bh)
+            cn.setPosition(0, 0, cw, ch)
             val rec = cn.beginRecording()
+            rec.translate(-shift.toFloat(), -shift.toFloat())
             if (scale > 0f) {
                 // The small layer (its own offscreen buffer) holds a node that blurs the
                 // scaled-down
@@ -794,7 +833,7 @@ internal class GlassSurface(
             // recorded): a moving shape doesn't re-record the glass node, nor its backdrop.
             val sn =
                 (shadowNode as RenderNode?)
-                    ?: RenderNode("crow-glass-shadow").also { shadowNode = it }
+                    ?: GlassEffects.newShadowNode().also { shadowNode = it }
             // Exactly as big as the shadow: the renderer's damage tracking follows a node's bounds.
             val l = kotlin.math.floor(shadowBounds.left)
             val t = kotlin.math.floor(shadowBounds.top)
@@ -934,7 +973,7 @@ internal class GlassSurface(
             canvas.restore()
         }
         canvas.save()
-        canvas.translate(ox - margin, oy - margin)
+        canvas.translate(ox - lensMargin, oy - lensMargin)
         canvas.drawRenderNode(cn)
         canvas.restore()
         if (Build.VERSION.SDK_INT < 33) {
@@ -1167,14 +1206,25 @@ internal object GlassEffects {
         return RenderEffect.createColorFilterEffect(ColorMatrixColorFilter(s))
     }
 
-    private val rects = FloatArray(GlassSurface.MAX_SHAPES * 4)
+    /**
+     * The node the Android 13+ shadow is drawn in, with its own layer: the shader runs only when
+     * the shadow is re-recorded (the shapes moved), and every other frame (content scrolling
+     * beneath) composites the cached texture. Run on each frame it cost ~1.25 ms of GPU time on a
+     * Snapdragon 695 (docs/benchmarks/GLASS.md).
+     */
+    @TargetApi(29)
+    fun newShadowNode(): RenderNode =
+        RenderNode("crow-glass-shadow").apply { setUseCompositingLayer(true, null) }
+
+    /** The shape rectangles last written by [fillShapes] (x, y, w, h each). */
+    internal val rects = FloatArray(GlassSurface.MAX_SHAPES * 4)
     private val radii = FloatArray(GlassSurface.MAX_SHAPES * 4)
 
     /**
      * The surface's shapes as drawn (swollen, ghosts shrinking) into the uniform arrays; returns
      * how many.
      */
-    private fun fillShapes(surface: GlassSurface): Int {
+    internal fun fillShapes(surface: GlassSurface, shift: Float): Int {
         rects.fill(0f)
         radii.fill(0f)
         var n = 0
@@ -1182,8 +1232,8 @@ internal object GlassEffects {
             if (n >= GlassSurface.MAX_SHAPES) break
             val r = surface.swelled(s)
             if (r[2] < 0.5f || r[3] < 0.5f) continue
-            rects[n * 4] = r[0]
-            rects[n * 4 + 1] = r[1]
+            rects[n * 4] = r[0] - shift
+            rects[n * 4 + 1] = r[1] - shift
             rects[n * 4 + 2] = r[2]
             rects[n * 4 + 3] = r[3]
             // Radii are clamped to the shape as drawn, so a shrinking ghost stays round as it
@@ -1200,14 +1250,19 @@ internal object GlassEffects {
 
     /** The shapes' uniforms, the same for the lens and the shadow (`Field` in `GlassShaders`). */
     @TargetApi(33)
-    private fun setShapeUniforms(rs: RuntimeShader, surface: GlassSurface, style: GlassStyle) {
-        val n = fillShapes(surface)
+    private fun setShapeUniforms(
+        rs: RuntimeShader,
+        surface: GlassSurface,
+        style: GlassStyle,
+        shift: Float,
+    ) {
+        val n = fillShapes(surface, shift)
         rs.setFloatUniform("rects", rects)
         rs.setFloatUniform("radii", radii)
         rs.setFloatUniform("count", n.toFloat())
         rs.setFloatUniform("smoothing", max(0.001f, surface.spacing))
         rs.setFloatUniform("corner", if (style.continuousCorners) 3.0f else 2.0f)
-        val m = surface.margin.toFloat()
+        val m = surface.margin.toFloat() - shift
         val a = surface.arrow
         if (surface.hasArrow) {
             rs.setFloatUniform("arrowA", a[0] + m, a[1] + m, a[2] + m, a[3] + m)
@@ -1231,7 +1286,7 @@ internal object GlassEffects {
         bounds: android.graphics.RectF,
     ): Boolean {
         val spec = style.shadow ?: return false
-        setShapeUniforms(rs, surface, style)
+        setShapeUniforms(rs, surface, style, shift = 0f) // the shadow node is in padded space
         val elevation = spec.elevation.value * density
         val radius = max(1f, elevation * 1.4f)
         val dy = elevation * 0.4f
@@ -1274,7 +1329,9 @@ internal object GlassEffects {
         touchX: Float,
         touchY: Float,
     ) {
-        setShapeUniforms(rs, surface, style)
+        // The lens layer is padded by its own margin: its coordinates are shifted from the shapes'.
+        val shift = surface.lensShift.toFloat()
+        setShapeUniforms(rs, surface, style, shift)
         rs.setFloatUniform("refractionHeight", max(1f, style.refractionHeight.value * density))
         // Pressed glass bends a little harder, as if it thickened.
         rs.setFloatUniform(
@@ -1295,7 +1352,7 @@ internal object GlassEffects {
         rs.setFloatUniform("rimWidth", max(0.01f, style.rimWidth.value * density))
         val a = Math.toRadians(lightAngle.toDouble())
         rs.setFloatUniform("light", cos(a).toFloat(), sin(a).toFloat())
-        rs.setFloatUniform("touch", touchX, touchY, highlight)
+        rs.setFloatUniform("touch", touchX - shift, touchY - shift, highlight)
         rs.setFloatUniform("touchRadius", 56f * density)
     }
 
