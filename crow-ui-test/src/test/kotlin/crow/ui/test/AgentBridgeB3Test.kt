@@ -1,5 +1,7 @@
 package crow.ui.test
 
+import android.os.Handler
+import android.os.Looper
 import android.os.SystemClock
 import android.view.MotionEvent
 import crow.agent.bridge.AgentAction
@@ -22,6 +24,7 @@ import crow.runtime.PasswordTransformation
 import crow.runtime.TextState
 import crow.schema.JsonParser
 import crow.schema.JsonValue
+import crow.signals.flush
 import crow.signals.getValue
 import crow.signals.setValue
 import crow.signals.signal
@@ -53,6 +56,10 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.async
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 
@@ -922,6 +929,73 @@ class AgentBridgeB3Test {
             assertTrue(res.ok, res.error?.message)
             assertTrue(cued)
             assertTrue(frames < 30, "Step waited $frames frames on app work it didn't start")
+            assertTrue(loopFrames < 300, "The app loop must still be running when the step settles")
+        }
+    }
+
+    @Test
+    fun aStepSettlesWhileAppWritesLandAfterEveryFrame() {
+        // On a device the act runs on a Handler-backed main dispatcher (CrowDevAgent, a model
+        // loop), so the settle resumes after its frame, behind the flush of app writes made in it
+        // (Crow posts that flush). An app writing every frame (a timed fade) then always has a
+        // layout pending when the settle looks. Posting both reproduces that order here.
+        var level by signal(0)
+        var cued by signal(false)
+        var loopFrames = 0
+        var bridge: AgentBridge? = null
+
+        headless {
+            bridge = installAgentBridge()
+            Column(Modifier.fillMaxSize()) {
+                Text("Level " + "|".repeat(level % 8)) // a meter whose width moves
+                SwitchBase(
+                    checked = cued,
+                    onCheckedChange = { cued = it },
+                    modifier = Modifier.size(48.dp, 32.dp).semantics { contentDescription = "Cue" },
+                ) {}
+                // The step's own layout change, so its settle runs frames.
+                if (cued) Text("Cued")
+            }
+        }.use { app ->
+            val clock = checkNotNull(Motion.clock)
+            val main = Handler(Looper.getMainLooper())
+            fun loop() {
+                clock.requestFrame {
+                    if (loopFrames++ < 300) {
+                        val next = loopFrames
+                        main.post {
+                            level = next
+                            flush()
+                        }
+                        loop()
+                    }
+                }
+            }
+            loop()
+            app.frames(5)
+
+            val result =
+                CoroutineScope(
+                        object : CoroutineDispatcher() {
+                            override fun dispatch(
+                                context: kotlin.coroutines.CoroutineContext,
+                                block: Runnable,
+                            ) {
+                                main.post(block)
+                            }
+                        }
+                    )
+                    .async {
+                    checkNotNull(bridge).act(listOf(AgentStep("Cue", AgentAction.SetChecked(true))))
+                }
+            var frames = 0
+            while (!result.isCompleted && frames < 400) {
+                app.frame()
+                frames++
+            }
+            @OptIn(ExperimentalCoroutinesApi::class) val res = result.getCompleted()
+            assertTrue(res.ok, res.error?.message)
+            assertTrue(frames < 30, "Step waited $frames frames on app writes it didn't make")
             assertTrue(loopFrames < 300, "The app loop must still be running when the step settles")
         }
     }
