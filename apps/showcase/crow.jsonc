@@ -78,6 +78,7 @@
     "crow-color": "bom",
     "crow-guide": "bom",
     "crow-inject": "bom",
+    "crow-agent-bridge": "bom",
     // Holds the services android.system declares; without it Android crashes binding them.
     "crow-system": "bom"
   },

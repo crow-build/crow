@@ -27,6 +27,7 @@ import crow.symbols.rounded.Bolt
 import crow.symbols.rounded.Cloud
 import crow.symbols.rounded.DarkMode
 import crow.symbols.rounded.Dashboard
+import crow.symbols.rounded.Equalizer
 import crow.symbols.rounded.Forum
 import crow.symbols.rounded.Layers
 import crow.symbols.rounded.LightMode
@@ -249,6 +250,16 @@ private fun ExploreGallery(
                 icon = Symbols.Rounded.Cloud,
                 colors = listOf(0xFF1E293B.toInt(), 0xFF334155.toInt(), 0xFF0284C7.toInt()),
                 action = { onOpenStudio(ShowcaseRoute.DataDevice) },
+            ),
+            ShowcaseTile(
+                id = "agent-mixer",
+                title = "Agent Mixer Console",
+                subtitle =
+                    "Stepped & continuous sliders, toggles, tabs, scrolling presets, secret API key & approval sheet.",
+                badge = "AGENT BRIDGE",
+                icon = Symbols.Rounded.Equalizer,
+                colors = listOf(0xFF1E1B4B.toInt(), 0xFF4F46E5.toInt(), 0xFF06B6D4.toInt()),
+                action = { onOpenStudio(ShowcaseRoute.AgentMixer) },
             ),
         )
 

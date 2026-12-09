@@ -17,6 +17,7 @@ import crow.showcase.data.parseStudioDeepLink
 import crow.showcase.datadevice.DataDeviceStudio
 import crow.showcase.explore.MainShell
 import crow.showcase.gestures.GesturesChatStudio
+import crow.showcase.mixer.AgentMixerStudio
 import crow.showcase.overlays.OverlaysTourStudio
 import crow.showcase.parallax.ParallaxScrollStudio
 import crow.showcase.share.SharedWithShowcasePage
@@ -55,6 +56,8 @@ public sealed interface ShowcaseRoute {
 
     public data object DataDevice : ShowcaseRoute
 
+    public data object AgentMixer : ShowcaseRoute
+
     public data class Shared(public val shareId: String) : ShowcaseRoute
 }
 
@@ -68,6 +71,7 @@ private val ShowcaseRouteSaver: Saver<ShowcaseRoute> =
                 ShowcaseRoute.GesturesChat -> "gestures"
                 ShowcaseRoute.OverlaysTour -> "overlays"
                 ShowcaseRoute.DataDevice -> "data"
+                ShowcaseRoute.AgentMixer -> "mixer"
                 is ShowcaseRoute.Shared -> "main"
             }
         },
@@ -78,6 +82,7 @@ private val ShowcaseRouteSaver: Saver<ShowcaseRoute> =
                 "gestures" -> ShowcaseRoute.GesturesChat
                 "overlays" -> ShowcaseRoute.OverlaysTour
                 "data" -> ShowcaseRoute.DataDevice
+                "mixer" -> ShowcaseRoute.AgentMixer
                 else -> ShowcaseRoute.Main
             }
         },
@@ -138,6 +143,8 @@ public fun ShowcaseRoot(
             "data",
             "device",
             "weather" -> stack.push(ShowcaseRoute.DataDevice)
+            "mixer",
+            "agent" -> stack.push(ShowcaseRoute.AgentMixer)
         }
     }
 
@@ -244,6 +251,7 @@ public fun ShowcaseRoot(
                             ShowcaseRoute.OverlaysTour ->
                                 OverlaysTourStudio(onBack = { stack.pop() })
                             ShowcaseRoute.DataDevice -> DataDeviceStudio(onBack = { stack.pop() })
+                            ShowcaseRoute.AgentMixer -> AgentMixerStudio(onBack = { stack.pop() })
                             is ShowcaseRoute.Shared ->
                                 SharedWithShowcasePage(
                                     share = untrack { receivedShare.value },
