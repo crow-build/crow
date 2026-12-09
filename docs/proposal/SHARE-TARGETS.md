@@ -363,6 +363,8 @@ SH4 (`agent/sh4`) already publishes conversation shortcuts with `longLived = tru
 
 ## 7. Raven Usage (`apps/raven`)
 
+> Built in SH6c (2026-12-08) under §10's decisions, which replace this section's `android.shareTargets` (now `android.shares.directShare`), `copyToFile` (streams arrive as app-owned files; Raven copies verified images into the raven's workspace, then calls `share.release()`), and the pre-onboarding rule (Raven attaches its `onShare` handler once a primary raven exists, so a first-launch share waits for onboarding).
+
 Raven already models untrusted external text via `AttachedScreenContext` (`apps/raven/src/main/kotlin/crow/raven/conversation/ScreenAttachment.kt:41-63`), rendered as a dismissible chip above `ChatComposerBar` and submitted as `InboxEvent.ExternalEvent(provenance = Provenance.Untrusted)` after `SensitiveContentFilter` redaction. Shared content follows the exact same trust boundary:
 
 1. **`apps/raven/crow.jsonc`:** Add `android.shares` (`mimeTypes: ["text/plain", "image/*"]`, `multipleMimeTypes: ["image/*"]`) and `android.shareTargets` (`categories: ["crow.shortcut.category.TEXT_SHARE_TARGET"]`, `mimeTypes: ["text/plain", "image/*"]`).

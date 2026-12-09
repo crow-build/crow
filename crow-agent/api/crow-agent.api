@@ -2352,6 +2352,7 @@ public final class crow/agent/TaintSources {
 	public static final field PREFIX_NOTIFICATION Ljava/lang/String;
 	public static final field PREFIX_RAVEN Ljava/lang/String;
 	public static final field PREFIX_SCREEN Ljava/lang/String;
+	public static final field PREFIX_SHARE Ljava/lang/String;
 	public static final field PREFIX_TIMER Ljava/lang/String;
 	public static final field PREFIX_WEB Ljava/lang/String;
 	public static final field UNLABELED Ljava/lang/String;
@@ -2367,6 +2368,8 @@ public final class crow/agent/TaintSources {
 	public static synthetic fun raven$default (Lcrow/agent/TaintSources;Ljava/lang/String;Ljava/util/Collection;ILjava/lang/Object;)Ljava/lang/String;
 	public final fun screen (Ljava/lang/String;Ljava/util/Collection;)Ljava/lang/String;
 	public static synthetic fun screen$default (Lcrow/agent/TaintSources;Ljava/lang/String;Ljava/util/Collection;ILjava/lang/Object;)Ljava/lang/String;
+	public final fun share (Ljava/lang/String;Ljava/lang/String;Ljava/util/Collection;)Ljava/lang/String;
+	public static synthetic fun share$default (Lcrow/agent/TaintSources;Ljava/lang/String;Ljava/lang/String;Ljava/util/Collection;ILjava/lang/Object;)Ljava/lang/String;
 	public final fun timer (Ljava/lang/String;Ljava/util/Collection;)Ljava/lang/String;
 	public static synthetic fun timer$default (Lcrow/agent/TaintSources;Ljava/lang/String;Ljava/util/Collection;ILjava/lang/Object;)Ljava/lang/String;
 }

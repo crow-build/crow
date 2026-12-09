@@ -150,26 +150,35 @@ public class ConversationState(
     }
 
     /**
-     * Sends [rawText] as the next user message, optionally pairing [attachedScreen] as an
-     * untrusted `InboxEvent.ExternalEvent` in the same raven run (`RAVEN-R8.md` §4.3).
+     * Sends [rawText] as the next user message, optionally pairing [attachedScreen] and/or
+     * [attachedShare] as untrusted `InboxEvent.ExternalEvent`s in the same raven run (`RAVEN-R8.md`
+     * §4.3, `SHARE-TARGETS.md` §7).
+     *
+     * When [attachedShare] has content, [rawText] may be empty for raven conversations: the UI log
+     * shows the concise chip summary while `AgentHost` receives only the untrusted
+     * `InboxEvent.ExternalEvent` (never a `Provenance.Trusted` `UserMessage` containing outside
+     * text).
      *
      * For raven conversations, sending while a run is active steers that run by saving the user
      * message and enqueueing it into `AgentHost` (`RAVEN-R6.md` §2). Legacy chats refuse sending
-     * while streaming.
+     * while streaming or with empty text.
      */
     public fun send(
         rawText: String,
         attachedScreen: AttachedScreenContext? = null,
+        attachedShare: AttachedShareContext? = null,
     ): Boolean {
         val text = rawText.trim()
-        if (text.isEmpty()) return false
+        val share = attachedShare?.takeIf { it.hasContent }
+        if (text.isEmpty() && share == null) return false
         val openId = activeConversationId.peek()
         val raven = isRaven(openId)
-        if (!raven && isStreaming.peek()) return false
+        if (!raven && (isStreaming.peek() || text.isEmpty())) return false
 
         val now = nextTime()
-        val conversation = touch(preview = text, now = now)
-        val user = LiveMessage(ids(), conversation.id, MessageRole.User, now, initialText = text)
+        val displayText = if (text.isNotEmpty()) text else checkNotNull(share).bubbleSummary()
+        val conversation = touch(preview = displayText, now = now)
+        val user = LiveMessage(ids(), conversation.id, MessageRole.User, now, initialText = displayText)
         repository.saveMessage(user.toSnapshot(), conversation)
         val updated = messages.peek() + user
         messages.value = updated
@@ -180,6 +189,8 @@ public class ConversationState(
                 user = user,
                 history = updated,
                 attachedScreen = attachedScreen,
+                attachedShare = share,
+                includeUserMessage = text.isNotEmpty(),
             )
         } else {
             replyLegacy(after = updated, at = now + 1L)

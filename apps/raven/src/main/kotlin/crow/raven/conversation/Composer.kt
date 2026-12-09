@@ -3,6 +3,7 @@ package crow.raven.conversation
 import crow.lens.Lens
 import crow.lens.LensGlass
 import crow.raven.chrome.ComposerGlassShape
+import crow.runtime.For
 import crow.runtime.Once
 import crow.runtime.TextState
 import crow.runtime.Ui
@@ -17,6 +18,7 @@ import crow.ui.ButtonBase
 import crow.ui.Capitalization
 import crow.ui.CircleShape
 import crow.ui.Column
+import crow.ui.FlowRow
 import crow.ui.FocusRequester
 import crow.ui.Icon
 import crow.ui.KeyboardOptions
@@ -52,25 +54,54 @@ internal fun ChatComposerBar(
     /** Dismissible `Screen · <AppName>` label shown above the composer, or `null` when none. */
     screenAttachmentLabel: String? = null,
     @Once onDismissScreenAttachment: () -> Unit = {},
+    /** Dismissible untrusted shared text/URL and/or image chips shown above the composer. */
+    shareAttachment: AttachedShareContext? = null,
+    @Once onDismissShareText: () -> Unit = {},
+    @Once onDismissShareImage: (workspaceRelativePath: String) -> Unit = {},
     @Once composerFocusRequester: FocusRequester? = null,
     @Once onComposerPlaced: () -> Unit = {},
     @Once onSend: () -> Unit,
     @Once onStop: () -> Unit,
 ) {
-    val canSend = derived { composer.text.trim().isNotEmpty() }
-    // One button, never two: Stop while a reply streams, unless there's text to steer it with.
+    val canSend = derived {
+        composer.text.trim().isNotEmpty() || (shareAttachment?.hasContent == true)
+    }
+    val hasAttachments = derived {
+        screenAttachmentLabel != null || (shareAttachment?.hasContent == true)
+    }
+    val shareTextLabel = derived { shareAttachment?.textChipLabel }
+    val shareImages = derived { shareAttachment?.images.orEmpty() }
+    // One button, never two: Stop while a reply streams, unless there's text or a share to send.
     val showStop = derived { isStreaming && !(canSteer && canSend.value) }
 
     Column(
         Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-        if (screenAttachmentLabel != null) {
-            Row(Modifier.fillMaxWidth()) {
-                ScreenAttachmentChip(
-                    label = screenAttachmentLabel,
-                    onDismiss = onDismissScreenAttachment,
-                )
+        if (hasAttachments.value) {
+            FlowRow(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                if (screenAttachmentLabel != null) {
+                    ScreenAttachmentChip(
+                        label = screenAttachmentLabel,
+                        onDismiss = onDismissScreenAttachment,
+                    )
+                }
+                if (shareTextLabel.value != null) {
+                    ShareTextChip(
+                        label = shareTextLabel.value ?: "",
+                        onDismiss = onDismissShareText,
+                    )
+                }
+                For(shareImages.value, key = { it.workspaceRelativePath }) { image ->
+                    ShareImageChip(
+                        image = image,
+                        onDismiss = { onDismissShareImage(image.workspaceRelativePath) },
+                    )
+                }
             }
         }
         Row(

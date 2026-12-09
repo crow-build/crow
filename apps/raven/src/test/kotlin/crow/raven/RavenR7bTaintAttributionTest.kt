@@ -112,6 +112,27 @@ class RavenR7bTaintAttributionTest {
         assertTrue(raven.canStartFresh)
         assertTrue("shopping" in raven.reason, raven.reason)
 
+        val shareHost = RavenReplies.approvalFor(pending(taintSources = listOf("share:example.com")))
+        assertTrue(shareHost.canStartFresh)
+        assertEquals(
+            "It received something shared (example.com) in this conversation. Start fresh to stop it asking.",
+            shareHost.reason,
+        )
+
+        val shareText = RavenReplies.approvalFor(pending(taintSources = listOf("share:text")))
+        assertTrue(shareText.canStartFresh)
+        assertEquals(
+            "It received shared text in this conversation. Start fresh to stop it asking.",
+            shareText.reason,
+        )
+
+        val shareImage = RavenReplies.approvalFor(pending(taintSources = listOf("share:image")))
+        assertTrue(shareImage.canStartFresh)
+        assertEquals(
+            "It received a shared image in this conversation. Start fresh to stop it asking.",
+            shareImage.reason,
+        )
+
         val multipleNotes =
             RavenReplies.approvalFor(pending(taintSources = listOf("file:memory/a.md", "file:memory/b.md")))
         assertTrue(multipleNotes.canStartFresh)

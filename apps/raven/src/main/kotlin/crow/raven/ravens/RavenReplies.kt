@@ -60,6 +60,7 @@ import crow.raven.backend.FalImageBackend
 import crow.raven.backend.ImageEvent
 import crow.raven.backend.ImageRequest
 import crow.raven.conversation.AttachedScreenContext
+import crow.raven.conversation.AttachedShareContext
 import crow.raven.conversation.LiveMessage
 import crow.raven.conversation.ReplyApproval
 import crow.raven.conversation.Turns
@@ -385,28 +386,41 @@ public class RavenReplies(
         user: LiveMessage,
         history: List<LiveMessage>,
         attachedScreen: AttachedScreenContext? = null,
+        attachedShare: AttachedShareContext? = null,
+        includeUserMessage: Boolean = true,
     ) {
         val ravenId = Ravens.ravenIdOf(conversationId) ?: return
         val existingBubble = bubbles[ravenId]
         val screenEvent = attachedScreen?.toExternalEvent(createdAtMillis = user.createdAtMs)
+        val shareEvent = attachedShare?.takeIf { it.hasContent }?.toExternalEvent(createdAtMillis = user.createdAtMs)
         if (existingBubble != null) {
             // Mid-run steering (RAVEN-R6.md §2): keep the active bubble and enqueue into inbox.wal.
-            // When screen context is attached, enqueue [screenEvent, userMessage] atomically so
-            // mid-run draining holds both together for the next run (RAVEN-R8.md §4.3).
+            // When screen or share context is attached, enqueue untrusted events before the paired
+            // user message atomically so mid-run draining holds them together for the next run
+            // (`RAVEN-R8.md` §4.3, `SHARE-TARGETS.md` §7).
             clearedAfterLastUser.remove(ravenId)
-            val userEvent =
-                InboxEvent.UserMessage(
-                    id = user.id,
-                    text = user.text.peek(),
-                    provenance = Provenance.Trusted,
-                    createdAtMillis = user.createdAtMs,
-                )
-            val batch = if (screenEvent != null) listOf(screenEvent, userEvent) else listOf(userEvent)
+            val batch =
+                buildList(3) {
+                    if (screenEvent != null) add(screenEvent)
+                    if (shareEvent != null) add(shareEvent)
+                    if (includeUserMessage) {
+                        add(
+                            InboxEvent.UserMessage(
+                                id = user.id,
+                                text = user.text.peek(),
+                                provenance = Provenance.Trusted,
+                                createdAtMillis = user.createdAtMs,
+                            )
+                        )
+                    }
+                }
+            if (batch.isEmpty()) return
             host.enqueue(
                 agentId = ravenId,
                 events = batch,
                 wake = true,
                 canStartForeground = process.isForeground.peek(),
+                interactive = true,
             )
             return
         }
@@ -420,6 +434,8 @@ public class RavenReplies(
             history = history,
             latest = user,
             screenEvent = screenEvent,
+            shareEvent = shareEvent,
+            includeLatestUserMessage = includeUserMessage,
         )
         notifyAttached(reply)
     }
@@ -1418,6 +1434,8 @@ public class RavenReplies(
         history: List<LiveMessage>,
         latest: LiveMessage,
         screenEvent: InboxEvent.ExternalEvent? = null,
+        shareEvent: InboxEvent.ExternalEvent? = null,
+        includeLatestUserMessage: Boolean = true,
     ) {
         val lastSentIdx =
             history.indexOfLast { it.role == MessageRole.Assistant && it.runId.peek() != null }
@@ -1427,23 +1445,32 @@ public class RavenReplies(
                 .filter { it.role == MessageRole.User }
                 .let { list -> if (list.any { it.id == latest.id }) list else list + latest }
         val canFg = process.isForeground.peek()
-        val batch = ArrayList<InboxEvent>(pendingUsers.size + 1)
+        val batch = ArrayList<InboxEvent>(pendingUsers.size + 2)
         for ((idx, msg) in pendingUsers.withIndex()) {
-            // The screen event goes right before the message it was attached to (RAVEN-R8.md §4.3).
-            if (idx == pendingUsers.lastIndex && screenEvent != null) batch += screenEvent
-            batch +=
-                InboxEvent.UserMessage(
-                    id = msg.id,
-                    text = msg.text.peek(),
-                    provenance = Provenance.Trusted,
-                    createdAtMillis = msg.createdAtMs,
-                )
+            val isLatest = idx == pendingUsers.lastIndex
+            // Attached screen / share events go right before the turn they were sent with
+            // (`RAVEN-R8.md` §4.3, `SHARE-TARGETS.md` §7).
+            if (isLatest) {
+                if (screenEvent != null) batch += screenEvent
+                if (shareEvent != null) batch += shareEvent
+            }
+            if (!isLatest || includeLatestUserMessage) {
+                batch +=
+                    InboxEvent.UserMessage(
+                        id = msg.id,
+                        text = msg.text.peek(),
+                        provenance = Provenance.Trusted,
+                        createdAtMillis = msg.createdAtMs,
+                    )
+            }
         }
+        if (batch.isEmpty()) return
         host.enqueue(
             agentId = ravenId,
             events = batch,
             wake = true,
             canStartForeground = canFg,
+            interactive = true,
         )
     }
 
@@ -1841,6 +1868,14 @@ public class RavenReplies(
                         "It received a message from another raven ($senderId) in this conversation"
                     }
                 }
+                source.startsWith(TaintSources.PREFIX_SHARE) -> {
+                    val origin = source.removePrefix(TaintSources.PREFIX_SHARE)
+                    when (origin) {
+                        "text" -> "It received shared text in this conversation"
+                        "image" -> "It received a shared image in this conversation"
+                        else -> "It received something shared ($origin) in this conversation"
+                    }
+                }
                 source == TaintSources.CONTACTS -> "It read contacts in this conversation"
                 source == TaintSources.CALENDAR -> "It read your calendar in this conversation"
                 source == TaintSources.UNLABELED -> "It read something from outside in this conversation"
@@ -1862,6 +1897,14 @@ public class RavenReplies(
                 source.startsWith(TaintSources.PREFIX_RAVEN) -> {
                     val senderId = source.removePrefix(TaintSources.PREFIX_RAVEN)
                     ravenNames[senderId]?.takeIf { it.isNotBlank() } ?: "raven $senderId"
+                }
+                source.startsWith(TaintSources.PREFIX_SHARE) -> {
+                    val origin = source.removePrefix(TaintSources.PREFIX_SHARE)
+                    when (origin) {
+                        "text" -> "shared text"
+                        "image" -> "shared image"
+                        else -> "shared from $origin"
+                    }
                 }
                 source == TaintSources.CONTACTS -> "contacts"
                 source == TaintSources.CALENDAR -> "calendar"

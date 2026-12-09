@@ -8,8 +8,11 @@ import crow.motion.Spring
 import crow.raven.chrome.lens
 import crow.raven.chrome.resolveAccent
 import crow.raven.conversation.AttachedScreenContext
+import crow.raven.conversation.AttachedShareContext
+import crow.raven.conversation.AttachedSharedImage
 import crow.raven.conversation.ComposerFocusRequest
 import crow.raven.conversation.ConversationScreen
+import crow.raven.conversation.ShareAttachments
 import crow.raven.data.BackendMode
 import crow.raven.data.MediaItem
 import crow.raven.data.ThemeMode
@@ -18,6 +21,7 @@ import crow.raven.media.MediaScreen
 import crow.raven.models.ModelPickerScreen
 import crow.raven.notify.ApprovalFocusRequest
 import crow.raven.notify.RavenDeepLink
+import crow.raven.notify.RavenShortcuts
 import crow.raven.notify.parseRavenDeepLink
 import crow.raven.notify.requestNotificationPermissionIfNeeded
 import crow.raven.ravens.AboutYouScreen
@@ -50,6 +54,8 @@ import crow.signals.onCleanup
 import crow.signals.renderEffect
 import crow.signals.signal
 import crow.signals.untrack
+import crow.system.IncomingShare
+import crow.system.shares
 import crow.ui.Box
 import crow.ui.CupertinoSlideTransition
 import crow.ui.GestureZone
@@ -171,12 +177,147 @@ public fun RavenRoot(
     val composerFocus = signal<ComposerFocusRequest?>(null)
     var composerFocusSeq = 0L
     val attachedScreen = signal<AttachedScreenContext?>(null)
+    val attachedShare = signal<AttachedShareContext?>(null)
     var assistSeq = 0L
     var assistScopeJob: Job? = null
     var scopeGuardJob: Job? = null
+    var shareSeq = 0L
+    var shareStageJob: Job? = null
+
+    fun clearAndDeleteAttachedShare() {
+        shareSeq++
+        shareStageJob?.cancel()
+        shareStageJob = null
+        val previous = attachedShare.peek()
+        attachedShare.value = null
+        if (previous != null) {
+            ShareAttachments.deleteStagedFiles(previous.images)
+        }
+    }
+
+    fun dismissShareText() {
+        val current = attachedShare.peek() ?: return
+        attachedShare.value = current.withoutText()
+    }
+
+    fun dismissShareImage(workspaceRelativePath: String) {
+        val current = attachedShare.peek() ?: return
+        val removed = current.images.firstOrNull { it.workspaceRelativePath == workspaceRelativePath }
+        if (removed != null) {
+            ShareAttachments.deleteStagedFile(removed)
+        }
+        attachedShare.value = current.withoutImage(workspaceRelativePath)
+    }
+
+    fun handleIncomingShare(share: IncomingShare) {
+        val targetRavenId =
+            share.shortcutId
+                ?.takeIf { it.startsWith(RavenShortcuts.SHORTCUT_ID_PREFIX) }
+                ?.removePrefix(RavenShortcuts.SHORTCUT_ID_PREFIX)
+                ?.takeIf { id -> ravens.list.peek().any { it.id == id } }
+                ?: ravens.primary()?.id
+        if (targetRavenId == null) {
+            share.release()
+            return
+        }
+        val targetConvId = Ravens.conversationId(targetRavenId)
+        untrack {
+            while (stack.canPop) stack.pop()
+            if (stack.top.route != ChatRoute.Home) {
+                stack.replace(ChatRoute.Home)
+            }
+        }
+        openRaven(graph, targetRavenId)
+        pager.scrollToPage(HomePage.CHAT)
+        composerFocus.value =
+            ComposerFocusRequest(
+                conversationId = targetConvId,
+                sequence = ++composerFocusSeq,
+            )
+
+        clearAndDeleteAttachedShare()
+        val seq = shareSeq
+        val filterMode = settings.sensitiveFilterMode()
+        val prepared = ShareAttachments.prepareText(share, filterMode = filterMode)
+        val acceptedImages = ShareAttachments.acceptedImageStreams(share.streams)
+        if (acceptedImages.isEmpty()) {
+            share.release()
+            if (prepared.hasContent) {
+                attachedShare.value =
+                    AttachedShareContext(
+                        shareId = share.id,
+                        conversationId = targetConvId,
+                        subject = prepared.subject,
+                        url = prepared.url,
+                        text = prepared.text,
+                        truncated = prepared.truncated,
+                        images = emptyList(),
+                        hiddenItems = prepared.hiddenItems,
+                        urlHost = prepared.urlHost,
+                    )
+            }
+            return
+        }
+
+        val home = ravens.directory.home(targetRavenId)
+        shareStageJob =
+            scope.launch {
+                var staged: List<AttachedSharedImage> = emptyList()
+                try {
+                    staged =
+                        ShareAttachments.stageImages(
+                            streams = acceptedImages,
+                            home = home,
+                            filterMode = filterMode,
+                        )
+                } finally {
+                    share.release()
+                }
+                if (seq != shareSeq || ravens.list.peek().none { it.id == targetRavenId }) {
+                    ShareAttachments.deleteStagedFiles(staged)
+                    return@launch
+                }
+                val next =
+                    AttachedShareContext(
+                        shareId = share.id,
+                        conversationId = targetConvId,
+                        subject = prepared.subject,
+                        url = prepared.url,
+                        text = prepared.text,
+                        truncated = prepared.truncated,
+                        images = staged,
+                        hiddenItems = prepared.hiddenItems,
+                        urlHost = prepared.urlHost,
+                    )
+                if (next.hasContent) {
+                    attachedShare.value = next
+                }
+            }
+    }
+
     onCleanup {
         assistScopeJob?.cancel()
         scopeGuardJob?.cancel()
+        clearAndDeleteAttachedShare()
+    }
+
+    // Incoming shares (`ACTION_SEND` / `ACTION_SEND_MULTIPLE` / Direct Share) attach once
+    // onboarding has created the primary raven (`SHARE-TARGETS.md` §7, §10 decision 4): until
+    // then, `ProcessHost.shares` holds at most one share and delivers it as soon as onboarding
+    // finishes (cleaning up on supersede, process close, or 24h retention).
+    effect({ ravens.primary() != null }) { hasPrimary, _ ->
+        if (hasPrimary) {
+            val unsub = processHost?.shares?.onShare { share -> handleIncomingShare(share) }
+            if (unsub != null) onCleanup(unsub)
+        }
+    }
+    // Dropping a raven clears any unsubmitted share targeting it and deletes staged files.
+    effect({ ravens.list.value }) { profiles, _ ->
+        val current = attachedShare.peek() ?: return@effect
+        val targetId = Ravens.ravenIdOf(current.conversationId) ?: return@effect
+        if (profiles.none { it.id == targetId }) {
+            clearAndDeleteAttachedShare()
+        }
     }
 
     // Notification, assistant, and external deep links (`raven://agent/<id>`,
@@ -383,6 +524,10 @@ public fun RavenRoot(
                                 composerFocus = composerFocus,
                                 screenAttachment = attachedScreen,
                                 onClearScreenAttachment = { attachedScreen.value = null },
+                                shareAttachment = attachedShare,
+                                onDismissShareText = ::dismissShareText,
+                                onDismissShareImage = ::dismissShareImage,
+                                onConsumeShareAttachment = { attachedShare.value = null },
                                 onOpenSettings = { stack.push(ChatRoute.Settings) },
                                 onOpenImage = { item -> stack.push(ChatRoute.Viewer(item.id)) },
                                 onEditRaven = { id -> stack.push(ChatRoute.EditRaven(id)) },
@@ -581,6 +726,10 @@ internal fun HomePager(
     @Once composerFocus: Read<ComposerFocusRequest?>? = null,
     @Once screenAttachment: Read<AttachedScreenContext?>? = null,
     @Once onClearScreenAttachment: () -> Unit = {},
+    @Once shareAttachment: Read<AttachedShareContext?>? = null,
+    @Once onDismissShareText: () -> Unit = {},
+    @Once onDismissShareImage: (String) -> Unit = {},
+    @Once onConsumeShareAttachment: () -> Unit = {},
     @Once onOpenSettings: () -> Unit,
     @Once onOpenImage: (MediaItem) -> Unit,
     @Once onEditRaven: (String?) -> Unit,
@@ -627,6 +776,10 @@ internal fun HomePager(
                 composerFocus = composerFocus,
                 screenAttachment = screenAttachment,
                 onClearScreenAttachment = onClearScreenAttachment,
+                shareAttachment = shareAttachment,
+                onDismissShareText = onDismissShareText,
+                onDismissShareImage = onDismissShareImage,
+                onConsumeShareAttachment = onConsumeShareAttachment,
                 onOpenRavens = { pager.animateScrollToPage(HomePage.RAVENS) },
                 onOpenMedia = { pager.animateScrollToPage(HomePage.MEDIA) },
                 onOpenSettings = onOpenSettings,
