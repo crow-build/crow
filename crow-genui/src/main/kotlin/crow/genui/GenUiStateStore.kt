@@ -44,8 +44,12 @@ public class GenUiStateStore(initial: Map<String, GenUiValue> = emptyMap()) {
     public fun set(path: String, value: GenUiValue): Boolean {
         if (!write(path, value)) return false
         edited += path
+        onEdit?.invoke()
         return true
     }
+
+    /** Called after each accepted [set]; [GenUiStateRegistry] uses it to report edits. */
+    internal var onEdit: (() -> Unit)? = null
 
     /** Writes the spec's initial [value] at [path], unless the person already changed it. */
     public fun seed(path: String, value: GenUiValue): Boolean =

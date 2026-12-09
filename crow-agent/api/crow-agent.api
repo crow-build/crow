@@ -40,8 +40,8 @@ public final class crow/agent/AgentDirectory {
 	public final fun home (Ljava/lang/String;)Lcrow/agent/AgentHome;
 	public final fun list ()Ljava/util/List;
 	public final fun primary ()Lcrow/agent/AgentProfile;
-	public final fun prompt (Ljava/lang/String;Z)Lcrow/agent/TrustedText;
-	public static synthetic fun prompt$default (Lcrow/agent/AgentDirectory;Ljava/lang/String;ZILjava/lang/Object;)Lcrow/agent/TrustedText;
+	public final fun prompt (Ljava/lang/String;ZLjava/util/List;)Lcrow/agent/TrustedText;
+	public static synthetic fun prompt$default (Lcrow/agent/AgentDirectory;Ljava/lang/String;ZLjava/util/List;ILjava/lang/Object;)Lcrow/agent/TrustedText;
 	public final fun readUser (I)Ljava/lang/String;
 	public static synthetic fun readUser$default (Lcrow/agent/AgentDirectory;IILjava/lang/Object;)Ljava/lang/String;
 	public final fun update (Lcrow/agent/AgentProfile;)V
