@@ -1,7 +1,7 @@
 //! Unified Unix-domain socket and TCP loopback stream transport for `crow-daemon`.
 
 use std::io::{self, Read, Write};
-use std::net::{TcpStream, ToSocketAddrs};
+use std::net::{Shutdown, TcpStream, ToSocketAddrs};
 use std::time::Duration;
 
 #[cfg(unix)]
@@ -94,6 +94,36 @@ impl DaemonStream {
                 *has_read_timeout = timeout.is_some();
                 stream.set_read_timeout(timeout)
             }
+        }
+    }
+
+    /// Clones the underlying socket handle so one thread can read while another writes.
+    pub fn try_clone(&self) -> io::Result<Self> {
+        match self {
+            #[cfg(unix)]
+            DaemonStream::Unix {
+                stream,
+                has_read_timeout,
+            } => Ok(DaemonStream::Unix {
+                stream: stream.try_clone()?,
+                has_read_timeout: *has_read_timeout,
+            }),
+            DaemonStream::Tcp {
+                stream,
+                has_read_timeout,
+            } => Ok(DaemonStream::Tcp {
+                stream: stream.try_clone()?,
+                has_read_timeout: *has_read_timeout,
+            }),
+        }
+    }
+
+    /// Shuts down the read, write, or both halves of the underlying socket.
+    pub fn shutdown(&self, how: Shutdown) -> io::Result<()> {
+        match self {
+            #[cfg(unix)]
+            DaemonStream::Unix { stream, .. } => stream.shutdown(how),
+            DaemonStream::Tcp { stream, .. } => stream.shutdown(how),
         }
     }
 }

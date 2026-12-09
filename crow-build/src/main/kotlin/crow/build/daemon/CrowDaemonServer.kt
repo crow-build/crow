@@ -23,9 +23,11 @@ import crow.build.live.DevAgentClient
 import crow.build.live.LoopbackHostValidator
 import crow.build.live.Tier2HotReloadOptions
 import crow.build.live.Tier2HotReloadService
+import crow.build.lsp.CrowLspServer
 import crow.build.manifest.CrowManifestEditor
 import crow.build.manifest.CrowManifestSchema
 import crow.build.manifest.ProjectVersion
+import crow.build.mcp.CrowMcpServer
 import crow.build.resolve.CrowLock
 import crow.build.resolve.MavenResolver
 import crow.build.resolve.ResolutionQuery
@@ -131,12 +133,31 @@ public class CrowDaemonServer(private val config: CrowDaemonConfig = CrowDaemonC
         val closeable: AutoCloseable,
     ) : AutoCloseable by closeable
 
+    private class ProtocolSessionEntry(
+        val id: String,
+        val kind: String,
+        val projectDir: File,
+        val startedAt: String,
+        val startedAtMs: Long,
+        val closeable: AutoCloseable,
+    ) : AutoCloseable by closeable
+
+    private sealed class PendingProtocolSession(val entry: ProtocolSessionEntry) {
+        class Lsp(entry: ProtocolSessionEntry, val server: CrowLspServer) :
+            PendingProtocolSession(entry)
+
+        class Mcp(entry: ProtocolSessionEntry, val server: CrowMcpServer) :
+            PendingProtocolSession(entry)
+    }
+
     private class RefCountedLock {
         val lock = ReentrantLock()
         var refs: Int = 0
     }
 
     private val devSessions = ConcurrentHashMap<Int, DevSessionEntry>()
+    private val protocolSessions = ConcurrentHashMap<String, ProtocolSessionEntry>()
+    private val protocolSessionSeq = AtomicLong(0L)
     private val activeClients = ConcurrentHashMap.newKeySet<SocketChannel>()
     private val activeJobs = ConcurrentHashMap<String, ActiveBuildJob>()
     private val autoJobSeq = AtomicLong(0L)
@@ -158,6 +179,9 @@ public class CrowDaemonServer(private val config: CrowDaemonConfig = CrowDaemonC
 
     /** Current number of live per-project locks (exposed for DS-36 eviction tests). */
     internal fun activeProjectLockCount(): Int = projectLocks.size
+
+    /** Current number of attached LSP/MCP protocol sessions (exposed for DS-35 tests). */
+    internal fun activeProtocolSessionCount(): Int = protocolSessions.size
 
     /** Internal test seams for `live/dev` session tests (null in production). */
     internal var devRunOnDeviceWithOptionsOverride:
@@ -382,6 +406,7 @@ public class CrowDaemonServer(private val config: CrowDaemonConfig = CrowDaemonC
                 if (
                     activeRequests.get() == 0 &&
                         devSessions.isEmpty() &&
+                        protocolSessions.isEmpty() &&
                         idleMs >= config.idleTimeoutMs
                 ) {
                     stop()
@@ -442,7 +467,8 @@ public class CrowDaemonServer(private val config: CrowDaemonConfig = CrowDaemonC
                 )
             )
 
-            // 2. Channel 1 (JSON-RPC 2.0) loop.
+            // 2. Channel 1 (JSON-RPC 2.0) loop; `lsp/attach` / `mcp/attach` upgrade the socket to
+            //    full-duplex `CHANNEL_LSP` / `CHANNEL_MCP` session framing (`DS-35`).
             while (running.get()) {
                 val frame =
                     try {
@@ -454,12 +480,14 @@ public class CrowDaemonServer(private val config: CrowDaemonConfig = CrowDaemonC
                 when (frame.channelKind) {
                     DaemonFraming.CHANNEL_RPC -> {
                         activeRequests.incrementAndGet()
+                        var pendingSession: PendingProtocolSession? = null
                         try {
                             val responseJson =
                                 handleRpc(
                                     rawJson = frame.payload.decodeToString(),
                                     streamId = frame.streamId,
                                     sendFrame = ::send,
+                                    onAttachSession = { pendingSession = it },
                                 )
                             if (responseJson != null) {
                                 send(
@@ -470,9 +498,18 @@ public class CrowDaemonServer(private val config: CrowDaemonConfig = CrowDaemonC
                                     )
                                 )
                             }
+                        } catch (t: Throwable) {
+                            pendingSession?.let { cleanupProtocolSession(it.entry) }
+                            pendingSession = null
+                            throw t
                         } finally {
                             activeRequests.decrementAndGet()
                             lastActivityMs.set(System.currentTimeMillis())
+                        }
+                        val attached = pendingSession
+                        if (attached != null) {
+                            serveProtocolSession(channel, ::send, attached)
+                            break
                         }
                     }
                     else -> {
@@ -495,6 +532,7 @@ public class CrowDaemonServer(private val config: CrowDaemonConfig = CrowDaemonC
         rawJson: String,
         streamId: Int,
         sendFrame: (DaemonFrame) -> Unit,
+        onAttachSession: (PendingProtocolSession) -> Unit = {},
     ): String? {
         val parsed =
             try {
@@ -601,7 +639,9 @@ public class CrowDaemonServer(private val config: CrowDaemonConfig = CrowDaemonC
                 method == "daemon/shutdown" ||
                 method == "build/cancel" ||
                 method == "live/sessions" ||
-                method == "live/stop"
+                method == "live/stop" ||
+                method == "lsp/attach" ||
+                method == "mcp/attach"
         val activeJob =
             if (isControlMethod) {
                 null
@@ -628,9 +668,13 @@ public class CrowDaemonServer(private val config: CrowDaemonConfig = CrowDaemonC
                             )
                         "daemon/status" -> {
                             val di = info
+                            val lspCount = protocolSessions.values.count { it.kind == "lsp" }
+                            val mcpCount = protocolSessions.values.count { it.kind == "mcp" }
                             ConfigNode.ObjectNode(
                                 linkedMapOf(
                                     "activeJobs" to ConfigNode.IntNode(activeJobs.size.toLong()),
+                                    "activeLspSessions" to ConfigNode.IntNode(lspCount.toLong()),
+                                    "activeMcpSessions" to ConfigNode.IntNode(mcpCount.toLong()),
                                     "activeRequests" to
                                         ConfigNode.IntNode(activeRequests.get().toLong()),
                                     "activeSessions" to
@@ -1801,6 +1845,8 @@ public class CrowDaemonServer(private val config: CrowDaemonConfig = CrowDaemonC
                         "live/reload" -> handleLiveReload(params)
                         "live/inspect" -> handleLiveInspect(params)
                         "live/act" -> handleLiveAct(params)
+                        "lsp/attach" -> handleLspAttach(params, onAttachSession)
+                        "mcp/attach" -> handleMcpAttach(params, onAttachSession)
                         else -> return rpcError(idNode, -32601, "Unknown method '$method'")
                     }
                 }
@@ -3170,6 +3216,237 @@ public class CrowDaemonServer(private val config: CrowDaemonConfig = CrowDaemonC
         return ConfigNode.ObjectNode(actEntries)
     }
 
+    /** Attaches an editor LSP session to this daemon's warm compiler & dependency cache (`DS-35`). */
+    private fun handleLspAttach(
+        params: ConfigNode.ObjectNode,
+        onAttachSession: (PendingProtocolSession) -> Unit,
+    ): ConfigNode.ObjectNode {
+        val projectDir = File(strParam(params, "projectDir") ?: ".").canonicalFile
+        val cacheDir = File(config.crowHome, "cache")
+        val lspServer =
+            CrowLspServer(
+                    defaultWorkspaceDir = projectDir,
+                    compiler = k2Compiler,
+                    asyncDiagnostics = true,
+                )
+                .apply {
+                    dependencyResolver = { root, manifest, existingLock ->
+                        val lockFile = File(root, CrowLock.FILENAME)
+                        val locked = existingLock != null
+                        val cached =
+                            resolvedGraphCache.get(
+                                projectDir = root,
+                                manifest = manifest,
+                                query = ResolutionQuery.AndroidRuntime,
+                                extraDependencies = emptyMap(),
+                                cacheDir = cacheDir,
+                                lockFile = lockFile,
+                                locked = locked,
+                            )
+                        if (cached != null) {
+                            cached.classpathJars
+                        } else {
+                            val fresh =
+                                MavenResolver(cacheDir = cacheDir)
+                                    .resolve(
+                                        projectDir = root,
+                                        manifest = manifest,
+                                        query = ResolutionQuery.AndroidRuntime,
+                                        existingLock = existingLock,
+                                        locked = locked,
+                                    )
+                            resolvedGraphCache.put(
+                                projectDir = root,
+                                manifest = manifest,
+                                query = ResolutionQuery.AndroidRuntime,
+                                extraDependencies = emptyMap(),
+                                cacheDir = cacheDir,
+                                lockFile = lockFile,
+                                locked = locked,
+                                graph = fresh,
+                            )
+                            fresh.classpathJars
+                        }
+                    }
+                }
+        val sessionId = "lsp-${protocolSessionSeq.incrementAndGet()}"
+        val nowMs = System.currentTimeMillis()
+        val entry =
+            ProtocolSessionEntry(
+                id = sessionId,
+                kind = "lsp",
+                projectDir = projectDir,
+                startedAt = Instant.ofEpochMilli(nowMs).toString(),
+                startedAtMs = nowMs,
+                closeable = lspServer,
+            )
+        protocolSessions[sessionId] = entry
+        onAttachSession(PendingProtocolSession.Lsp(entry, lspServer))
+        return ConfigNode.ObjectNode(
+            linkedMapOf(
+                "channel" to ConfigNode.IntNode(DaemonFraming.CHANNEL_LSP.toLong()),
+                "ok" to ConfigNode.BoolNode(true),
+                "pid" to ConfigNode.IntNode(ProcessHandle.current().pid()),
+                "projectDir" to ConfigNode.StringNode(projectDir.absolutePath),
+                "sessionId" to ConfigNode.StringNode(sessionId),
+            )
+        )
+    }
+
+    /** Attaches an AI agent MCP session to this daemon's warm build/test/hot-reload services (`DS-35`). */
+    private fun handleMcpAttach(
+        params: ConfigNode.ObjectNode,
+        onAttachSession: (PendingProtocolSession) -> Unit,
+    ): ConfigNode.ObjectNode {
+        val projectDir = File(strParam(params, "projectDir") ?: ".").canonicalFile
+        val host = requireLoopbackHostParam(params)
+        val port = requirePortParam(params, 19876)
+        val mcpServer =
+            CrowMcpServer(
+                    defaultProjectDir = projectDir,
+                    defaultHost = host,
+                    defaultPort = port,
+                    sharedCompiler = k2Compiler,
+                    buildPipeline = androidPipeline,
+                    testRunner = testRunner,
+                    hotReloadService = hotReloadService,
+                )
+                .apply {
+                    previewRunnerOverride = previewRunner
+                    cacheDir = File(config.crowHome, "cache")
+                    ownsHotReloadService = false
+                    projectLockRunner = { dir, block -> withProjectLock(dir, block) }
+                }
+        val sessionId = "mcp-${protocolSessionSeq.incrementAndGet()}"
+        val nowMs = System.currentTimeMillis()
+        val entry =
+            ProtocolSessionEntry(
+                id = sessionId,
+                kind = "mcp",
+                projectDir = projectDir,
+                startedAt = Instant.ofEpochMilli(nowMs).toString(),
+                startedAtMs = nowMs,
+                closeable = mcpServer,
+            )
+        protocolSessions[sessionId] = entry
+        onAttachSession(PendingProtocolSession.Mcp(entry, mcpServer))
+        return ConfigNode.ObjectNode(
+            linkedMapOf(
+                "channel" to ConfigNode.IntNode(DaemonFraming.CHANNEL_MCP.toLong()),
+                "host" to ConfigNode.StringNode(host),
+                "ok" to ConfigNode.BoolNode(true),
+                "pid" to ConfigNode.IntNode(ProcessHandle.current().pid()),
+                "port" to ConfigNode.IntNode(port.toLong()),
+                "projectDir" to ConfigNode.StringNode(projectDir.absolutePath),
+                "sessionId" to ConfigNode.StringNode(sessionId),
+            )
+        )
+    }
+
+    private fun cleanupProtocolSession(entry: ProtocolSessionEntry) {
+        if (protocolSessions.remove(entry.id, entry)) {
+            runCatching { entry.close() }
+        }
+        lastActivityMs.set(System.currentTimeMillis())
+    }
+
+    private fun serveProtocolSession(
+        channel: SocketChannel,
+        send: (DaemonFrame) -> Unit,
+        session: PendingProtocolSession,
+    ) {
+        try {
+            when (session) {
+                is PendingProtocolSession.Lsp -> {
+                    val exitCode =
+                        session.server.serveMessages(
+                            readMessage = {
+                                if (!running.get()) return@serveMessages null
+                                val frame =
+                                    try {
+                                        DaemonFraming.readFrame(channel, MAX_PROTOCOL_MESSAGE_BYTES)
+                                    } catch (_: Throwable) {
+                                        null
+                                    } ?: return@serveMessages null
+                                if (
+                                    frame.channelKind != DaemonFraming.CHANNEL_LSP ||
+                                        frame.streamId != DaemonFraming.STREAM_SESSION_DATA
+                                ) {
+                                    return@serveMessages null
+                                }
+                                lastActivityMs.set(System.currentTimeMillis())
+                                frame.payload.decodeToString()
+                            },
+                            writeMessage = { json ->
+                                lastActivityMs.set(System.currentTimeMillis())
+                                send(
+                                    DaemonFrame(
+                                        channelKind = DaemonFraming.CHANNEL_LSP,
+                                        streamId = DaemonFraming.STREAM_SESSION_DATA,
+                                        payload = json.encodeToByteArray(),
+                                    )
+                                )
+                            },
+                        )
+                    if (running.get()) {
+                        runCatching {
+                            send(
+                                DaemonFrame(
+                                    channelKind = DaemonFraming.CHANNEL_LSP,
+                                    streamId = DaemonFraming.STREAM_SESSION_EXIT,
+                                    payload = DaemonFraming.encodeSessionExitPayload(exitCode),
+                                )
+                            )
+                        }
+                    }
+                }
+                is PendingProtocolSession.Mcp -> {
+                    while (running.get()) {
+                        val frame =
+                            try {
+                                DaemonFraming.readFrame(channel, MAX_PROTOCOL_MESSAGE_BYTES)
+                            } catch (_: Throwable) {
+                                break
+                            } ?: break
+                        if (
+                            frame.channelKind != DaemonFraming.CHANNEL_MCP ||
+                                frame.streamId != DaemonFraming.STREAM_SESSION_DATA
+                        ) {
+                            break
+                        }
+                        lastActivityMs.set(System.currentTimeMillis())
+                        val raw = frame.payload.decodeToString().trim()
+                        if (raw.isEmpty()) continue
+                        val reply = session.server.handleMessage(raw)
+                        lastActivityMs.set(System.currentTimeMillis())
+                        if (reply != null) {
+                            send(
+                                DaemonFrame(
+                                    channelKind = DaemonFraming.CHANNEL_MCP,
+                                    streamId = DaemonFraming.STREAM_SESSION_DATA,
+                                    payload = reply.encodeToByteArray(),
+                                )
+                            )
+                        }
+                    }
+                    if (running.get()) {
+                        runCatching {
+                            send(
+                                DaemonFrame(
+                                    channelKind = DaemonFraming.CHANNEL_MCP,
+                                    streamId = DaemonFraming.STREAM_SESSION_EXIT,
+                                    payload = DaemonFraming.encodeSessionExitPayload(0),
+                                )
+                            )
+                        }
+                    }
+                }
+            }
+        } finally {
+            cleanupProtocolSession(session.entry)
+        }
+    }
+
     internal fun discoverAndroidDevSourceRoots(
         projectDir: File,
         manifest: CrowManifest,
@@ -3206,6 +3483,10 @@ public class CrowDaemonServer(private val config: CrowDaemonConfig = CrowDaemonC
             runCatching { devSession.close() }
         }
         devSessions.clear()
+        for ((_, protoSession) in protocolSessions) {
+            runCatching { protoSession.close() }
+        }
+        protocolSessions.clear()
         runCatching { hotReloadService.close() }
         runCatching { serverChannel?.close() }
         serverChannel = null
@@ -3512,6 +3793,7 @@ public class CrowDaemonServer(private val config: CrowDaemonConfig = CrowDaemonC
         private const val CANCEL_GRACE_MS: Long = 500L
         private const val DEFAULT_MAX_CONCURRENT_CLIENTS: Int = 64
         private const val MAX_HELLO_PAYLOAD_BYTES: Int = 4096
+        private const val MAX_PROTOCOL_MESSAGE_BYTES: Int = 16 * 1024 * 1024
         private const val HANDSHAKE_TIMEOUT_MS: Long = 5_000L
         private val VALID_ADB_SERIAL: Regex = Regex("""^[A-Za-z0-9._:@/\-]+$""")
     }

@@ -102,6 +102,9 @@ public class CrowDaemonClient private constructor(private val channel: SocketCha
         }
     }
 
+    /** Exposes the authenticated underlying socket channel for internal daemon-channel tests. */
+    internal fun rawChannel(): SocketChannel = channel
+
     override fun close() {
         runCatching { channel.close() }
     }

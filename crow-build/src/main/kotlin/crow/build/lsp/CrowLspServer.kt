@@ -178,34 +178,51 @@ public class CrowLspServer(
      */
     public fun serve(input: InputStream, output: OutputStream): Int {
         val bufferedIn = if (input is BufferedInputStream) input else BufferedInputStream(input)
-        while (true) {
-            val rawMessage =
+        return serveMessages(
+            readMessage = {
                 try {
                     readFramedMessage(bufferedIn)
                 } catch (e: IllegalArgumentException) {
                     System.err.println("crow-lsp framing error: ${e.message}")
-                    break
-                } ?: break
+                    null
+                }
+            },
+            writeMessage = { json -> writeFramedBytes(output, json.toByteArray(StandardCharsets.UTF_8)) },
+        )
+    }
+
+    /**
+     * Runs the blocking message-oriented LSP loop used by both stdio `Content-Length` framing and
+     * daemon `CHANNEL_LSP` framing (`DS-35`). [writeMessage] is always invoked under [writeLock].
+     */
+    internal fun serveMessages(
+        readMessage: () -> String?,
+        writeMessage: (String) -> Unit,
+    ): Int {
+        fun emit(payload: ConfigNode.ObjectNode) {
+            val json = payload.toCanonicalJson()
+            synchronized(writeLock) {
+                writeMessage(json)
+            }
+        }
+        while (true) {
+            val rawMessage = readMessage() ?: break
             val parsedAny = runCatching {
                 JsoncParser.parse(rawMessage, "lsp-request")
             }
                 .getOrElse { err ->
-                    writeFramedMessage(
-                        output,
-                        rpcError(ConfigNode.NullNode(), -32700, "Parse error: ${err.message}"),
-                    )
+                    emit(rpcError(ConfigNode.NullNode(), -32700, "Parse error: ${err.message}"))
                     continue
                 }
             val parsed =
                 parsedAny as? ConfigNode.ObjectNode
                     ?: run {
-                        writeFramedMessage(
-                            output,
+                        emit(
                             rpcError(
                                 ConfigNode.NullNode(),
                                 -32600,
                                 "Invalid Request: expected JSON object",
-                            ),
+                            )
                         )
                         continue
                     }
@@ -214,13 +231,12 @@ public class CrowLspServer(
             val hasId = "id" in parsed.entries
             val rawId = parsed.entries["id"]
             if (hasId && !isValidRpcId(rawId)) {
-                writeFramedMessage(
-                    output,
+                emit(
                     rpcError(
                         ConfigNode.NullNode(),
                         -32600,
                         "Invalid Request: 'id' must be a string, integer, or null",
-                    ),
+                    )
                 )
                 continue
             }
@@ -228,10 +244,7 @@ public class CrowLspServer(
 
             if (method == null) {
                 if (hasId) {
-                    writeFramedMessage(
-                        output,
-                        rpcError(idNode, -32600, "Invalid Request: missing 'method'"),
-                    )
+                    emit(rpcError(idNode, -32600, "Invalid Request: missing 'method'"))
                 }
                 continue
             }
@@ -244,13 +257,12 @@ public class CrowLspServer(
                     is ConfigNode.ObjectNode -> rawParams
                     else -> {
                         if (hasId) {
-                            writeFramedMessage(
-                                output,
+                            emit(
                                 rpcError(
                                     idNode,
                                     -32602,
                                     "Invalid params: expected JSON object or null",
-                                ),
+                                )
                             )
                         }
                         continue
@@ -264,7 +276,7 @@ public class CrowLspServer(
             if (!hasId) {
                 if (initialized && !shutdownRequested) {
                     try {
-                        handleNotification(method, params, output)
+                        handleNotification(method, params, ::emit)
                     } catch (e: Exception) {
                         System.err.println(
                             "crow-lsp notification error ($method): ${e.message ?: e::class.simpleName}"
@@ -290,7 +302,7 @@ public class CrowLspServer(
                         e.message ?: e::class.simpleName ?: "Internal LSP error",
                     )
                 }
-            writeFramedMessage(output, response)
+            emit(response)
         }
         return if (shutdownRequested) 0 else 1
     }
@@ -334,7 +346,7 @@ public class CrowLspServer(
     private fun handleNotification(
         method: String,
         params: ConfigNode.ObjectNode,
-        output: OutputStream,
+        emitMessage: (ConfigNode.ObjectNode) -> Unit,
     ) {
         when (method) {
             "initialized",
@@ -355,7 +367,7 @@ public class CrowLspServer(
                         languageId = str(td, "languageId"),
                     )
                 openDocuments[uri] = doc
-                scheduleDiagnostics(doc, output)
+                scheduleDiagnostics(doc, emitMessage)
             }
             "textDocument/didChange" -> {
                 val td = params.entries["textDocument"] as? ConfigNode.ObjectNode ?: return
@@ -389,7 +401,7 @@ public class CrowLspServer(
                         languageId = prev?.languageId,
                     )
                 openDocuments[uri] = doc
-                scheduleDiagnostics(doc, output)
+                scheduleDiagnostics(doc, emitMessage)
             }
             "textDocument/didSave" -> {
                 val td = params.entries["textDocument"] as? ConfigNode.ObjectNode ?: return
@@ -409,7 +421,7 @@ public class CrowLspServer(
                         languageId = existing?.languageId,
                     )
                 openDocuments[uri] = doc
-                scheduleDiagnostics(doc, output)
+                scheduleDiagnostics(doc, emitMessage)
             }
             "textDocument/didClose" -> {
                 val td = params.entries["textDocument"] as? ConfigNode.ObjectNode ?: return
@@ -417,7 +429,7 @@ public class CrowLspServer(
                 synchronized(publishLock) {
                     openDocuments.remove(uri)
                     latestDiagnostics.remove(uri)
-                    publishDiagnostics(output, uri, version = null, diagnostics = emptyList())
+                    publishDiagnostics(emitMessage, uri, version = null, diagnostics = emptyList())
                 }
             }
         }
@@ -480,14 +492,17 @@ public class CrowLspServer(
      * change, save, or reopen stores a new [OpenDocument] and schedules its own analysis, so the
      * check is identity, not version: a save keeps the version, and a reopen may reuse it.
      */
-    private fun scheduleDiagnostics(doc: OpenDocument, output: OutputStream) {
+    private fun scheduleDiagnostics(
+        doc: OpenDocument,
+        emitMessage: (ConfigNode.ObjectNode) -> Unit,
+    ) {
         val task = Runnable {
             if (shutdownRequested || openDocuments[doc.uri] !== doc) return@Runnable
             val diags = analyzeDocumentDiagnostics(doc)
             synchronized(publishLock) {
                 if (shutdownRequested || openDocuments[doc.uri] !== doc) return@Runnable
                 latestDiagnostics[doc.uri] = diags
-                publishDiagnostics(output, doc.uri, doc.version, diags, doc.text)
+                runCatching { publishDiagnostics(emitMessage, doc.uri, doc.version, diags, doc.text) }
             }
         }
         val exec = diagExecutor
@@ -937,7 +952,7 @@ public class CrowLspServer(
     }
 
     private fun publishDiagnostics(
-        output: OutputStream,
+        emitMessage: (ConfigNode.ObjectNode) -> Unit,
         uri: String,
         version: Int?,
         diagnostics: List<CompileDiagnostic>,
@@ -995,7 +1010,7 @@ public class CrowLspServer(
                 "method" to ConfigNode.StringNode("textDocument/publishDiagnostics"),
                 "params" to ConfigNode.ObjectNode(params),
             )
-        writeFramedMessage(output, notification)
+        emitMessage(notification)
     }
 
     // --- Quick-Fix Code Actions -------------------------------------------------------------
@@ -1889,14 +1904,11 @@ public class CrowLspServer(
 
     // --- Content-Length Framing -------------------------------------------------------------
 
-    private fun writeFramedMessage(output: OutputStream, payload: ConfigNode.ObjectNode) {
-        val bytes = payload.toCanonicalJson().toByteArray(StandardCharsets.UTF_8)
+    private fun writeFramedBytes(output: OutputStream, bytes: ByteArray) {
         val header = "Content-Length: ${bytes.size}\r\n\r\n".toByteArray(StandardCharsets.US_ASCII)
-        synchronized(writeLock) {
-            output.write(header)
-            output.write(bytes)
-            output.flush()
-        }
+        output.write(header)
+        output.write(bytes)
+        output.flush()
     }
 
     private fun readFramedMessage(input: InputStream): String? {
