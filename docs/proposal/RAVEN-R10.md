@@ -32,6 +32,15 @@ Asked after a survey of how the open projects do it: Vercel's json-render, Googl
 6. **`open_url` rejects Unicode hosts.** Only the punycode form opens, so one script can't pass for another site.
 7. **The prompt section** for the standard catalog is 3,564 characters, under the 3,600 budget (`GenUiPromptBudgetTest`). Its example parses with no diagnostics, which the test also checks.
 
+**R10b (2026-12-09, Claude).** Built as the body describes, with these choices:
+
+1. **The catalog holds no renderers.** A `@Ui` function can't be stored in a property or constructor (CR1003), so `GenUiSurface` takes one `component` slot, a `@Ui (context, child) -> Unit` dispatcher, and a design system's catalog is a `@Ui` function that switches on `context.node.type` (`BasicGenUiComponent`). `GenUiStateRegistry` became `GenUiStreamState(catalog, restoredEdits)`: one object per card holding the parser, one signal per node and the store.
+2. **A node remounts only when its own line changes.** Each node reads its own signal, and children are keyed by id (`GenUiChildren`), so a streamed line mounts one node and leaves every other node alone, even when children arrive out of order (`GenUiSurfaceTest`).
+3. **The chart is drawn once, in `crow-genui` (`GenUiChart`)**, with colors and text styles from a `GenUiChartStyle`, so the basic and Lens catalogs draw the same bars, line and donut. TalkBack reads one summary (`chartSummary`) instead of the drawing. Bars grow from the start edge, the right one in RTL.
+4. **A required input blocks a `send_message` that includes it while it's empty**, and then says "Required" (also the field's TalkBack error). Only no answer counts as empty: a typed 0 or an unchecked box is an answer.
+5. **A tainted card's root shows where its content came from** ("Built from example.com"), and every action call passes the `GenUiSecurityPolicy` on, so the app confirms or marks it.
+6. **The basic catalog leaves icons out.** Core has no icon font; the Lens catalog (R10c) draws them with `crow-symbols`.
+
 ## 1. Landscape and prior art
 
 Several strong systems tackle generative UI for agents. Each makes a distinct trade-off; Crow adopts the ideas that fit native 120 Hz Android and skips WebView/iframe overhead (new inspirations go into [ACKNOWLEDGMENTS.md](../../ACKNOWLEDGMENTS.md) when R10 lands):
