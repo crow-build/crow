@@ -32,7 +32,10 @@ public data class DaemonFrame(
     }
 }
 
-/** Wire framing codec for `crow-daemon` v1 (`ch=0 HELLO`, `ch=1 RPC`). */
+/**
+ * Wire framing codec for `crow-daemon` v1 (`ch=0 HELLO`, `ch=1 RPC`, `ch=3 LSP`, `ch=4 MCP`;
+ * channel `2` is retired from `DS-34` and never reused on protocol v1).
+ */
 public object DaemonFraming {
     public const val PROTOCOL_VERSION: Int = 1
     public const val HEADER_BYTES: Int = 9
@@ -40,6 +43,26 @@ public object DaemonFraming {
 
     public const val CHANNEL_HELLO: Int = 0
     public const val CHANNEL_RPC: Int = 1
+    // Channel 2 (formerly CHANNEL_LIVE_BINARY) was removed in DS-34 and stays retired on v1.
+    /** Raw UTF-8 LSP JSON-RPC 2.0 session channel (`DS-35`). */
+    public const val CHANNEL_LSP: Int = 3
+    /** Raw UTF-8 MCP JSON-RPC 2.0 session channel (`DS-35`). */
+    public const val CHANNEL_MCP: Int = 4
+
+    /** Stream ID carrying a complete UTF-8 JSON-RPC message on [CHANNEL_LSP] or [CHANNEL_MCP]. */
+    public const val STREAM_SESSION_DATA: Int = 0
+    /** Stream ID carrying a 4-byte big-endian exit code when a protocol session ends cleanly. */
+    public const val STREAM_SESSION_EXIT: Int = 1
+
+    /** Encodes a clean protocol-session exit payload: `[u32be exitCode]`. */
+    public fun encodeSessionExitPayload(exitCode: Int): ByteArray =
+        ByteBuffer.allocate(4).order(ByteOrder.BIG_ENDIAN).putInt(exitCode).array()
+
+    /** Decodes a protocol-session exit payload into `exitCode`. */
+    public fun decodeSessionExitPayload(payload: ByteArray): Int {
+        require(payload.size >= 4) { "Truncated session-exit payload (${payload.size} B)" }
+        return ByteBuffer.wrap(payload).order(ByteOrder.BIG_ENDIAN).int
+    }
 
     /** Encodes a `HELLO` client payload: `[u32be protocolVersion][utf8 token]`. */
     public fun encodeHelloPayload(

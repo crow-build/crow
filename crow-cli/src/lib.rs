@@ -22,6 +22,7 @@ pub mod prompt;
 pub mod protocol;
 pub mod skills;
 pub mod spec;
+pub mod stdio_proxy;
 pub mod style;
 pub mod suggest;
 pub mod term;
@@ -793,9 +794,15 @@ where
             project_dir,
             host,
             port,
+            standalone,
         } => {
             let resolved_project = resolve_path_str(cwd, &project_dir);
-            match daemon::run_mcp_stdio(crow_home, &resolved_project, &host, port) {
+            let res = if standalone {
+                daemon::run_mcp_stdio(crow_home, &resolved_project, &host, port)
+            } else {
+                stdio_proxy::run_mcp_daemon_proxy(crow_home, &resolved_project, &host, port, err)
+            };
+            match res {
                 Ok(code) => code,
                 Err(e) => {
                     let cli_err = e.to_cli_error();
@@ -803,9 +810,17 @@ where
                 }
             }
         }
-        Command::Lsp { project_dir } => {
+        Command::Lsp {
+            project_dir,
+            standalone,
+        } => {
             let resolved_project = resolve_path_str(cwd, &project_dir);
-            match daemon::run_lsp_stdio(crow_home, &resolved_project) {
+            let res = if standalone {
+                daemon::run_lsp_stdio(crow_home, &resolved_project)
+            } else {
+                stdio_proxy::run_lsp_daemon_proxy(crow_home, &resolved_project, err)
+            };
+            match res {
                 Ok(code) => code,
                 Err(e) => {
                     let cli_err = e.to_cli_error();

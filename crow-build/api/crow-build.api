@@ -599,17 +599,23 @@ public final class crow/build/daemon/DaemonFrame {
 
 public final class crow/build/daemon/DaemonFraming {
 	public static final field CHANNEL_HELLO I
+	public static final field CHANNEL_LSP I
+	public static final field CHANNEL_MCP I
 	public static final field CHANNEL_RPC I
 	public static final field HEADER_BYTES I
 	public static final field INSTANCE Lcrow/build/daemon/DaemonFraming;
 	public static final field MAX_PAYLOAD_BYTES I
 	public static final field PROTOCOL_VERSION I
+	public static final field STREAM_SESSION_DATA I
+	public static final field STREAM_SESSION_EXIT I
 	public final fun decodeHelloOkPayload ([B)I
 	public final fun decodeHelloPayload ([B)Lkotlin/Pair;
+	public final fun decodeSessionExitPayload ([B)I
 	public final fun encodeHelloOkPayload (I)[B
 	public static synthetic fun encodeHelloOkPayload$default (Lcrow/build/daemon/DaemonFraming;IILjava/lang/Object;)[B
 	public final fun encodeHelloPayload (Ljava/lang/String;I)[B
 	public static synthetic fun encodeHelloPayload$default (Lcrow/build/daemon/DaemonFraming;Ljava/lang/String;IILjava/lang/Object;)[B
+	public final fun encodeSessionExitPayload (I)[B
 	public final fun readFrame (Ljava/nio/channels/ReadableByteChannel;)Lcrow/build/daemon/DaemonFrame;
 	public final fun writeFrame (Ljava/nio/channels/WritableByteChannel;Lcrow/build/daemon/DaemonFrame;)V
 }

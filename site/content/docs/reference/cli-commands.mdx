@@ -315,7 +315,7 @@ crow daemon <status|start|stop|restart|logs> [options]
 
 ### `crow mcp`
 
-Start Crow's Model Context Protocol (MCP) stdio JSON-RPC server for AI coding agents. See [AI agents](/docs/tools/ai-agents).
+Start Crow's Model Context Protocol (MCP) stdio JSON-RPC server for AI coding agents, routed through the shared persistent `crow-daemon` (auto-started if needed). See [AI agents](/docs/tools/ai-agents).
 
 ```text
 crow mcp [options]
@@ -323,13 +323,14 @@ crow mcp [options]
 
 | Option | Default | Description |
 | --- | --- | --- |
-| `--project <dir>` | `.` | Default project directory. |
-| `--host <host>` | `127.0.0.1` | Default `CrowDevAgent` host. |
+| `--project <dir>` | `.` | Default project directory (confinement root for project tools). |
+| `--host <host>` | `127.0.0.1` | Default `CrowDevAgent` loopback host (`127.0.0.1`, `::1`, `localhost`). |
 | `--port <port>` | `19876` | Default `CrowDevAgent` port (`1..65535`). |
+| `--standalone` | off | Run in a dedicated JVM instead of routing through the shared `crow-daemon`. |
 
 ### `crow lsp`
 
-Start Crow's Language Server Protocol (LSP) stdio server for editors. See [Android Studio and editors](/docs/tools/editors).
+Start Crow's Language Server Protocol (LSP) stdio server for editors, routed through the shared persistent `crow-daemon` (auto-started if needed; reconnects transparently if the daemon restarts). See [Android Studio and editors](/docs/tools/editors).
 
 ```text
 crow lsp [options]
@@ -338,6 +339,7 @@ crow lsp [options]
 | Option | Default | Description |
 | --- | --- | --- |
 | `--project <dir>` | `.` | Default workspace directory. |
+| `--standalone` | off | Run in a dedicated JVM instead of routing through the shared `crow-daemon`. |
 
 ### `crow upgrade`
 

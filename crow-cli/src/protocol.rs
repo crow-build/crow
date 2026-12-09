@@ -4,6 +4,9 @@
 //! `[u32be payloadLen][u8 channelKind][u32be streamId][payloadBytes]`
 //! - `channelKind = 0`: `HELLO` (`[u32be protocolVersion][utf8 token]`, reply `[u32be protocolVersion]`)
 //! - `channelKind = 1`: `RPC` (UTF-8 JSON-RPC 2.0 requests, notifications, and responses)
+//! - `channelKind = 2`: retired (`CHANNEL_LIVE_BINARY`, removed in DS-34)
+//! - `channelKind = 3`: `LSP` (raw UTF-8 LSP JSON-RPC 2.0 messages after `lsp/attach`)
+//! - `channelKind = 4`: `MCP` (raw UTF-8 MCP JSON-RPC 2.0 messages after `mcp/attach`)
 
 use std::fmt;
 use std::io::{self, Read, Write};
@@ -24,6 +27,20 @@ pub const CHANNEL_HELLO: u8 = 0;
 
 /// JSON-RPC 2.0 channel.
 pub const CHANNEL_RPC: u8 = 1;
+
+// Channel 2 (formerly CHANNEL_LIVE_BINARY) was removed in DS-34 and stays retired on v1.
+
+/// Raw UTF-8 LSP JSON-RPC 2.0 session channel (`DS-35`).
+pub const CHANNEL_LSP: u8 = 3;
+
+/// Raw UTF-8 MCP JSON-RPC 2.0 session channel (`DS-35`).
+pub const CHANNEL_MCP: u8 = 4;
+
+/// Stream ID carrying a complete UTF-8 JSON-RPC message on `CHANNEL_LSP` or `CHANNEL_MCP`.
+pub const STREAM_SESSION_DATA: u32 = 0;
+
+/// Stream ID carrying a 4-byte big-endian exit code when a protocol session ends cleanly.
+pub const STREAM_SESSION_EXIT: u32 = 1;
 
 /// A single framed message on a `crow-daemon` v1 connection.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -160,6 +177,24 @@ pub fn encode_hello_payload(token: &str) -> Vec<u8> {
     payload.extend_from_slice(&PROTOCOL_VERSION.to_be_bytes());
     payload.extend_from_slice(token.as_bytes());
     payload
+}
+
+/// Encodes a clean protocol-session exit payload: `[u32be exitCode]`.
+pub fn encode_session_exit_payload(exit_code: i32) -> Vec<u8> {
+    exit_code.to_be_bytes().to_vec()
+}
+
+/// Decodes a protocol-session exit payload (`[u32be exitCode]`) into `exitCode`.
+pub fn decode_session_exit_payload(payload: &[u8]) -> Result<i32, ProtocolError> {
+    if payload.len() < 4 {
+        return Err(ProtocolError::InvalidFrame(format!(
+            "truncated session-exit payload ({} bytes)",
+            payload.len()
+        )));
+    }
+    Ok(i32::from_be_bytes([
+        payload[0], payload[1], payload[2], payload[3],
+    ]))
 }
 
 /// Performs the mandatory `crow-daemon` v1 `HELLO` authentication handshake.
