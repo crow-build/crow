@@ -17,7 +17,7 @@ description: >-
 license: Apache-2.0
 metadata:
   framework: crow
-  version: "0.1.2"
+  version: "0.1.3"
 ---
 
 # Crow Core UI & Reactive Engine
