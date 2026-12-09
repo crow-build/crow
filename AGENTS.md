@@ -41,10 +41,11 @@ cd ../Crow-<task>
    - **While working, or for a small change:** the affected modules' tests plus `checkApi` (add `checkCorePurity checkCoreIndependence checkDesignSystemHygiene` when you touch module boundaries), for example `gradle :crow-ui:testReleaseUnitTest :crow-lens:testReleaseUnitTest checkApi`.
    - **Before a merge to `main`:** the full suite below, once, on the final commit, after merging `main` into the branch. Run it again only if the branch changes after that.
    ```bash
+   ./scripts/check-public-tree.sh
    gradle -p crow-codegen test && gradle -p build-logic test
    cd crow-cli && cargo test && cd ..
    gradle \
-     :crow-signals:test :crow-runtime:test :crow-router:test :crow-image:test \
+     :crow-signals:test :crow-runtime:test :crow-runtime-test:test :crow-router:test :crow-image:test \
      :crow-query:test :crow-store:testReleaseUnitTest :crow-state:test :crow-color:test \
      :crow-schema:test :crow-inject:test :crow-motion:test :crow-compiler:test \
      :crow-agent:test :crow-live:test :crow-build:test \
@@ -55,10 +56,10 @@ cd ../Crow-<task>
      :crow-system:testReleaseUnitTest \
      :benchmarks:e1:testGapDebugUnitTest \
      checkCorePurity checkCoreIndependence checkDesignSystemHygiene checkApi
-   gradle :benchmarks:e1:assembleGapRelease :benchmarks:pokedex-crow:assembleRelease :dokkaGenerate
+   gradle :benchmarks:e1:assembleGapRelease :benchmarks:pokedex-crow:assembleRelease :checkSiteSnippets :dokkaGenerate
    python3 .agents/scripts/validate_skills.py
    ```
-   `:dokkaGenerate` is there because CI and the preview deploy fail on any KDoc link Dokka can't resolve.
+   `:dokkaGenerate` is there because CI and the preview deploy fail on any KDoc link Dokka can't resolve. `check-public-tree.sh` (emails, PNGs, large files) and `:checkSiteSnippets` (every Kotlin block on the site compiles under crow-compiler) are CI's first checks in their jobs: when one fails, CI skips every step after it.
    If your change intentionally adds or updates public library API, run `gradle updateApi` and commit the updated `<module>/api/*.api` dump.
    If it touches `crow-build`, `build-logic`, `crow-codegen` or a `crow.jsonc`, also run `gradle checkBuildParity` (`docs/proposal/BUILD-PATHS.md` §4: `crow-build` must build `apps/showcase` the same as Gradle; needs the Android SDK, and the network the first time).
 2. After modifying `crow-compiler`, rebuild dependent modules and APKs with `--rerun-tasks`.

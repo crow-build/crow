@@ -171,11 +171,12 @@ fun FaqItem(question: String, answer: String) {
 
 ```kotlin title="RovingTabs.kt"
 import crow.runtime.Ui // hide
+import crow.signals.untrack // hide
 import crow.ui.* // hide
 
 @Ui
 fun RovingTabs(tabs: List<String>) {
-    val selection = SelectionGroupState.single(tabs.first())
+    val selection = SelectionGroupState.single(untrack { tabs.first() })
     val roving = RovingFocusState<String>(
         orientation = RovingOrientation.Horizontal,
         loop = true,
