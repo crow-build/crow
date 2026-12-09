@@ -12,6 +12,7 @@ import org.jetbrains.kotlin.diagnostics.KtDiagnosticsContainer
 import org.jetbrains.kotlin.diagnostics.error1
 import org.jetbrains.kotlin.diagnostics.error2
 import org.jetbrains.kotlin.diagnostics.warning1
+import org.jetbrains.kotlin.diagnostics.warning2
 import org.jetbrains.kotlin.diagnostics.rendering.BaseDiagnosticRendererFactory
 import org.jetbrains.kotlin.diagnostics.rendering.CommonRenderers
 import org.jetbrains.kotlin.diagnostics.reportOn
@@ -146,6 +147,27 @@ object CrowErrors : KtDiagnosticsContainer() {
      */
     val CR3005_UNOWNED_SIDE_EFFECT_IN_UI by warning1<PsiElement, String>()
 
+    /** Structural or syntax error in a compile-time constant AGSL shader source. */
+    val CR4001_INVALID_AGSL by error1<PsiElement, String>()
+
+    /** Uniform name set in `ShaderUniforms` is not declared in the AGSL shader source. */
+    val CR4002_UNKNOWN_AGSL_UNIFORM by error2<PsiElement, String, String>()
+
+    /** `ShaderUniforms` setter type does not match the uniform's declared AGSL type. */
+    val CR4003_AGSL_UNIFORM_TYPE_MISMATCH by error2<PsiElement, String, String>()
+
+    /**
+     * `ShaderUniforms.color(...)` targets a plain `uniform half4`/`float4`/`vec4` without
+     * `layout(color)`, triggering a per-frame fallback on Android API 33+.
+     */
+    val CR4004_AGSL_COLOR_MISSING_LAYOUT by warning2<PsiElement, String, String>()
+
+    /**
+     * A `uniform` declared in AGSL is never set in the `uniforms { ... }` block (excluding `uTime`
+     * on `ShaderBrush` and `<contentUniform>` on `Modifier.contentShader`).
+     */
+    val CR4005_UNUSED_AGSL_UNIFORM by warning2<PsiElement, String, String>()
+
     override fun getRendererFactory(): BaseDiagnosticRendererFactory = CrowErrorMessages
 }
 
@@ -217,6 +239,36 @@ object CrowErrorMessages : BaseDiagnosticRendererFactory() {
                     "Cancel or unregister it in ''onCleanup '{' ... '}''' (referencing its handle, receiver, or callback).",
                 CommonRenderers.STRING,
             )
+            map.put(
+                CrowErrors.CR4001_INVALID_AGSL,
+                "[CR4001] {0}",
+                CommonRenderers.STRING,
+            )
+            map.put(
+                CrowErrors.CR4002_UNKNOWN_AGSL_UNIFORM,
+                "[CR4002] Uniform ''{0}'' is not declared in this AGSL shader. {1}",
+                CommonRenderers.STRING,
+                CommonRenderers.STRING,
+            )
+            map.put(
+                CrowErrors.CR4003_AGSL_UNIFORM_TYPE_MISMATCH,
+                "[CR4003] Uniform ''{0}'' type mismatch: {1}",
+                CommonRenderers.STRING,
+                CommonRenderers.STRING,
+            )
+            map.put(
+                CrowErrors.CR4004_AGSL_COLOR_MISSING_LAYOUT,
+                "[CR4004] color(''{0}'', ...) targets ''uniform {1} {0}'' without ''layout(color)''. " +
+                    "Add ''layout(color)'' so Android applies color-space conversion without throwing/falling back every frame, or use float4(...).",
+                CommonRenderers.STRING,
+                CommonRenderers.STRING,
+            )
+            map.put(
+                CrowErrors.CR4005_UNUSED_AGSL_UNIFORM,
+                "[CR4005] AGSL uniform ''{0}'' ({1}) is never set in the uniforms block.",
+                CommonRenderers.STRING,
+                CommonRenderers.STRING,
+            )
         }
 }
 
@@ -244,6 +296,7 @@ class CrowFirCheckers(session: FirSession) : FirAdditionalCheckersExtension(sess
                     SignalWriteCallInDerivedChecker,
                     CreateGraphInUiChecker,
                     UnownedSideEffectInUiChecker,
+                    AgslShaderChecker,
                 )
         }
 }
@@ -392,7 +445,7 @@ private fun CheckerContext.hasUiTypeAnnotation(type: ConeKotlinType): Boolean {
         expanded.customAnnotations.any { it.annotationTypeRef.coneType.classId == CrowIds.Ui }
 }
 
-private fun unwrapArgument(expr: FirExpression): FirExpression {
+internal fun unwrapArgument(expr: FirExpression): FirExpression {
     var cur = expr
     while (cur is FirWrappedArgumentExpression) cur = cur.expression
     return cur
@@ -767,7 +820,7 @@ private fun FirAnnotationContainer.hasSuppressCode(code: String): Boolean {
     return false
 }
 
-private fun CheckerContext.isSuppressed(code: String): Boolean {
+internal fun CheckerContext.isSuppressed(code: String): Boolean {
     for (decl in containingDeclarations) {
         if (decl is FirAnnotationContainer && decl.hasSuppressCode(code)) return true
     }

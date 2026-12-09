@@ -65,6 +65,11 @@ public final class crow/compiler/fir/CrowErrors : org/jetbrains/kotlin/diagnosti
 	public final fun getCR3003_SIGNAL_WRITE_IN_DERIVED ()Lorg/jetbrains/kotlin/diagnostics/KtDiagnosticFactory1;
 	public final fun getCR3004_CREATE_GRAPH_IN_UI ()Lorg/jetbrains/kotlin/diagnostics/KtDiagnosticFactory1;
 	public final fun getCR3005_UNOWNED_SIDE_EFFECT_IN_UI ()Lorg/jetbrains/kotlin/diagnostics/KtDiagnosticFactory1;
+	public final fun getCR4001_INVALID_AGSL ()Lorg/jetbrains/kotlin/diagnostics/KtDiagnosticFactory1;
+	public final fun getCR4002_UNKNOWN_AGSL_UNIFORM ()Lorg/jetbrains/kotlin/diagnostics/KtDiagnosticFactory2;
+	public final fun getCR4003_AGSL_UNIFORM_TYPE_MISMATCH ()Lorg/jetbrains/kotlin/diagnostics/KtDiagnosticFactory2;
+	public final fun getCR4004_AGSL_COLOR_MISSING_LAYOUT ()Lorg/jetbrains/kotlin/diagnostics/KtDiagnosticFactory2;
+	public final fun getCR4005_UNUSED_AGSL_UNIFORM ()Lorg/jetbrains/kotlin/diagnostics/KtDiagnosticFactory2;
 	public fun getRendererFactory ()Lorg/jetbrains/kotlin/diagnostics/rendering/BaseDiagnosticRendererFactory;
 }
 
