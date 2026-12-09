@@ -72,6 +72,8 @@ Crow keeps Jetpack Compose's authoring feel (`@Ui`, `Column`, `Modifier.padding(
 | `CR1003` | Class property or constructor param has a `@Ui` function type | Pass the `@Ui` lambda as a parameter to a `@Ui` function instead of storing it on a class |
 | `CR1004` | `return` in the middle of a reactive branch (e.g. inside a `for` loop) | Guards (`if (c) { ...; return }`) are fine and become if/else; otherwise move the rest into `else` or compute what to show first (`val x by { }`) |
 | `CR1005` | Reactive read passed directly to an `@Once` parameter (or `@Props`-carrier such as `Modifier`) of a `@Ui`/`@Props` call | Move the dynamic value into a live block (`style { background { ... } }` or `Modifier.background(...)`), branch outside the component (`if (...) A() else B()`), or wrap an intentional snapshot in `untrack { ... }` |
+| `CR4001`–`CR4003` | Invalid constant AGSL syntax/structure (`CR4001`), unknown uniform name (`CR4002`), or uniform setter/type mismatch (`CR4003`) in `ShaderBrush` / `Modifier.contentShader` | Fix the reported AGSL line/column or match the `ShaderUniforms` setter (`float`/`float2`–`float4`/`floatArray`/`int`–`int4`/`intArray`/`color`) to the AGSL `uniform` declaration |
+| `CR4004`–`CR4005` | Warnings: `color(...)` missing `layout(color)` (`CR4004`), or declared AGSL uniform never bound (`CR4005`, excluding `uTime` and `contentUniform`) | Add `layout(color)` to color uniforms, bind or remove unused uniforms, or `@Suppress("CR4004")` / `@Suppress("CR4005")` when intentional |
 
 ## Minimal App Entry Point (`build.crow.app`)
 

@@ -1,9 +1,9 @@
 ---
 title: "Compiler diagnostics"
-description: "Every Crow K2 compiler diagnostic (CR1001–CR1005, CR2001–CR2007, CR3001–CR3005) and crow lint rule (CL1001–CL1004): what triggers it, why it exists, and how to fix it."
+description: "Every Crow K2 compiler diagnostic (CR1001–CR1005, CR2001–CR2007, CR3001–CR3005, CR4001–CR4005) and crow lint rule (CL1001–CL1004): what triggers it, why it exists, and how to fix it."
 ---
 
-Look up every compile-time error and warning emitted by the Crow K2 compiler plugin, why the check exists, and how to fix the code. Reactivity checks (`CR1001`–`CR1005`) guard Crow's run-once UI model; dependency injection checks (`CR2001`–`CR2007`) validate `crow-inject` graphs before your app ever runs; correctness warnings (`CR3001`–`CR3005`) flag common Crow pitfalls without failing compilation. The `crow lint` rules (`CL1001`–`CL1004`) at the end check how the app is layered.
+Look up every compile-time error and warning emitted by the Crow K2 compiler plugin, why the check exists, and how to fix the code. Reactivity checks (`CR1001`–`CR1005`) guard Crow's run-once UI model; dependency injection checks (`CR2001`–`CR2007`) validate `crow-inject` graphs before your app ever runs; correctness warnings (`CR3001`–`CR3005`) flag common Crow pitfalls without failing compilation; AGSL shader checks (`CR4001`–`CR4005`) validate constant `ShaderBrush` and `Modifier.contentShader` sources and uniform bindings at compile time. The `crow lint` rules (`CL1001`–`CL1004`) at the end check how the app is layered.
 
 For the mental model behind reactivity checks, see [The compiler and its diagnostics](/docs/concepts/compiler). For wiring DI graphs, see [Dependency injection](/docs/app/dependency-injection).
 
@@ -463,6 +463,80 @@ These diagnostics are emitted as compiler **warnings** so they surface in `crow 
 - **What triggers it:** Calling `postDelayed(...)`, `addListener(...)`, `add*Listener(...)`, `registerReceiver(...)`, `registerCallback(...)`, `registerListener(...)`, `registerNetworkCallback(...)`, `registerContentObserver(...)`, or `subscribe(...)` inside a `@Ui` function that has no `onCleanup` or `currentCoroutineScope()` call.
 - **Why it exists:** Unowned timers and listeners outlive the mounted component, leak references, and can fire into a disposed UI.
 - **How to fix it:** Cancel or unregister the timer/listener in `onCleanup { ... }`, or run delayed work on `currentCoroutineScope()`.
+
+## AGSL shaders (`CR4001`–`CR4005`)
+
+These checks run during K2 frontend analysis whenever the `agsl` argument to `ShaderBrush(...)` or `Modifier.contentShader(...)` is a compile-time constant string (a literal, `const val`, same-module final `val`, constant concatenation, or `.trimIndent()`/`.trimMargin()`). Non-constant sources are skipped silently.
+
+### CR4001
+
+**Invalid AGSL shader syntax or structure (error).**
+
+- **What triggers it:** Unbalanced braces/parentheses/brackets, an unclosed `/*` block comment, a missing or invalid `half4 main(float2 coord)` (or `vec4 main(vec2 coord)`) entry point, a malformed top-level `uniform` declaration (missing name or `;`, unsupported uniform type, initializer on a uniform, or duplicate uniform name), GLSL-only syntax rejected by Android AGSL (`#version`, top-level `precision`/`varying`/`attribute`, `sampler2D`, `texture2D`, `gl_FragColor`, `gl_FragCoord`, `void main()`), or a `Modifier.contentShader(...)` shader that does not declare `uniform shader <contentUniform>;`.
+- **Why it exists:** Headless tests run on software canvases and skip `RuntimeShader`, so AGSL syntax mistakes otherwise crash mid-draw only on API 33+ hardware.
+- **How to fix it:** Fix the reported AGSL line and column inside the shader source.
+
+```kotlin expect-error=CR4001
+import crow.ui.* // hide
+val bad = ShaderBrush(
+    agsl = "uniform float uPhase; void main() { gl_FragColor = vec4(1.0); }",
+    fallback = Brush.solid(0xFF000000.toInt()),
+) {
+    float("uPhase", 1f)
+}
+```
+
+### CR4002
+
+**Unknown AGSL uniform name (error).**
+
+- **What triggers it:** Calling a `ShaderUniforms` setter (`float`, `float2`, `float3`, `float4`, `floatArray`, `int`, `int2`, `int3`, `int4`, `intArray`, `color`) with a compile-time constant uniform name that is not declared in the shader's `agsl` source.
+- **Why it exists:** `RuntimeShader` throws `IllegalArgumentException` at draw time when setting an undeclared uniform.
+- **How to fix it:** Fix the uniform name typo or declare the matching `uniform` in the AGSL source.
+
+```kotlin expect-error=CR4002
+import crow.ui.* // hide
+val bad = ShaderBrush(
+    agsl = "uniform float uPhase; half4 main(float2 c) { return half4(uPhase); }",
+    fallback = Brush.solid(0xFF000000.toInt()),
+) {
+    float("uPhaze", 1f)
+}
+```
+
+### CR4003
+
+**AGSL uniform type mismatch (error).**
+
+- **What triggers it:** Calling a `ShaderUniforms` setter whose type does not match the uniform's AGSL declaration (for example, `float` on a `uniform float2`, `color` on a `uniform half3`, `int` on a `uniform float`, or a scalar/vector setter on an array uniform).
+- **Why it exists:** `RuntimeShader` throws `IllegalArgumentException` at draw time when a uniform setter's component count or scalar kind disagrees with the shader declaration.
+- **How to fix it:** Use the matching `ShaderUniforms` setter (`float`, `float2`, `float3`, `float4`, `floatArray`, `int`, `int2`, `int3`, `int4`, `intArray`, or `color`) or update the AGSL uniform type.
+
+```kotlin expect-error=CR4003
+import crow.ui.* // hide
+val bad = ShaderBrush(
+    agsl = "uniform float2 uSize; half4 main(float2 c) { return half4(uSize.x); }",
+    fallback = Brush.solid(0xFF000000.toInt()),
+) {
+    float("uSize", 1f)
+}
+```
+
+### CR4004
+
+**`color(...)` uniform missing `layout(color)` qualifier (warning).**
+
+- **What triggers it:** Calling `color(name, argb)` on a `uniform half4`, `uniform float4`, or `uniform vec4` that does not carry `layout(color)`.
+- **Why it exists:** Without `layout(color)`, `RuntimeShader.setColorUniform` throws `IllegalArgumentException` on API 33+ hardware; Crow catches it and falls back to `setFloatUniform(r, g, b, a)`, which pays an exception every frame and skips Android's working color-space conversion.
+- **How to fix it:** Declare the uniform as `layout(color) uniform half4 <name>;`, switch to `float4(...)` if passing raw non-color components, or suppress intentionally with `@Suppress("CR4004")` (for example in Robolectric SkSL tests).
+
+### CR4005
+
+**Declared AGSL uniform is never set in the `uniforms` block (warning).**
+
+- **What triggers it:** Declaring a `uniform` in `agsl` that is never bound inside the `uniforms { ... }` lambda (excluding `uTime` on `ShaderBrush`, which Crow feeds automatically, and `<contentUniform>` on `Modifier.contentShader`, which Android feeds automatically).
+- **Why it exists:** Unset uniforms default to zero on the GPU, which often produces silent black or broken shader output when a uniform binding is forgotten.
+- **How to fix it:** Bind the uniform inside `uniforms { ... }`, remove the unused declaration from the AGSL source, or suppress intentionally with `@Suppress("CR4005")`. Automatically skipped when `uniforms` is a variable reference, uses dynamic uniform names, or delegates to a helper function.
 
 ## Lint rules (`CL1001`–`CL1004`)
 

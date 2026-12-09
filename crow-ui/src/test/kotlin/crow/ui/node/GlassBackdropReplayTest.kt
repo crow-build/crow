@@ -1,0 +1,129 @@
+package crow.ui.node
+
+import crow.ui.Box
+import crow.ui.GlassStyle
+import crow.ui.Modifier
+import crow.ui.RoundedCornerShape
+import crow.ui.Text
+import crow.ui.background
+import crow.ui.dp
+import crow.ui.drawBehind
+import crow.ui.fillMaxSize
+import crow.ui.glass
+import crow.ui.size
+import crow.ui.test.HeadlessApp
+import crow.ui.test.headless
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+/**
+ * What a glass backdrop records on the UI thread each frame something beneath it changes (Android
+ * 13+). Glass seen through other glass is replayed as frost; on a Snapdragon 695 that replay, done
+ * again for every glass above it, cost ~1 ms of a scrolling frame with six surfaces
+ * (docs/benchmarks/GLASS.md). The drawing itself is checked on a device: headless rendering draws
+ * no RenderNode effects.
+ */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34])
+class GlassBackdropReplayTest {
+
+    private val style = GlassStyle(blur = 12.dp, refractionAmount = 28.dp)
+
+    /** Counts draws of the subtree holding the lowest glass, which the other two see through. */
+    private var lowerDraws = 0
+
+    /**
+     * Content, then three glass surfaces stacked above it in z-order: the lowest one's subtree is
+     * replayed into both backdrops above it.
+     */
+    private fun stackedGlass(): HeadlessApp =
+        headless(widthDp = 300, heightDp = 300, density = 1f) {
+            Box(Modifier.fillMaxSize()) {
+                Box(Modifier.fillMaxSize().background(0xFF3366AA.toInt())) {
+                    Box(Modifier.size(40.dp).background(0xFFFFFFFF.toInt()))
+                }
+                Box(Modifier.fillMaxSize().drawBehind { lowerDraws++ }) {
+                    Box(Modifier.size(120.dp, 50.dp).glass(style, RoundedCornerShape(25.dp))) {
+                        Text("lower")
+                    }
+                }
+                Box(Modifier.fillMaxSize()) {
+                    Box(Modifier.size(100.dp, 50.dp).glass(style, RoundedCornerShape(25.dp)))
+                }
+                Box(Modifier.fillMaxSize()) {
+                    Box(Modifier.size(80.dp, 50.dp).glass(style, RoundedCornerShape(25.dp)))
+                }
+            }
+        }
+
+    private fun HeadlessApp.surface(sibling: Int): GlassSurface =
+        root.child(0).child(sibling).child(0).glassSurface!!
+
+    /**
+     * Records [surface]'s backdrop at [generation], as the frame hook does. Robolectric's Skia
+     * can't compile the glass shaders (no `layout(color)`); that happens after the backdrop.
+     */
+    private fun recordBackdrop(surface: GlassSurface, generation: Long) {
+        GlassSurface.replayGeneration = generation
+        val shaderError = runCatching { surface.render(generation) }.exceptionOrNull()
+        assertTrue(
+            shaderError == null || shaderError.message.orEmpty().contains("layout qualifier"),
+            "only the shader compile may fail here: $shaderError",
+        )
+    }
+
+    private fun HeadlessApp.prepared(): List<GlassSurface> {
+        settle()
+        return (1..3).map { surface(it).also { s -> s.prepare(1f / 60f, 0f) } }
+    }
+
+    @Test
+    fun glassBeneathTwoOthersIsReplayedOncePerChangeNotOncePerGlass() {
+        stackedGlass().use { app ->
+            val (_, middle, top) = app.prepared()
+            lowerDraws = 0
+            recordBackdrop(middle, generation = 1L)
+            recordBackdrop(top, generation = 1L)
+            assertEquals(1, lowerDraws, "both backdrops above share one replay of the lowest glass")
+
+            recordBackdrop(middle, generation = 2L)
+            recordBackdrop(top, generation = 2L)
+            assertEquals(2, lowerDraws, "a change beneath replays it again, once")
+        }
+    }
+
+    @Test
+    fun contentInsideGlassBeneathGlassIsDrawnByReference() {
+        stackedGlass().use { app ->
+            val (_, middle, _) = app.prepared()
+            recordBackdrop(middle, generation = 1L)
+            val label = app.root.child(0).child(1).child(0).child(0)
+            assertTrue(
+                label.has(LNode.F_PROMOTE),
+                "the label on the lowest glass gets its own layer: a backdrop draws it in one call",
+            )
+        }
+    }
+
+    @Test
+    fun aLayerRecordedDuringAReplayIsTheScreensRecordingAndPromotesNothingInside() {
+        stackedGlass().use { app ->
+            val (lower, _, _) = app.prepared()
+            recordBackdrop(lower, generation = 1L)
+            val content = app.root.child(0).child(0)
+            assertTrue(content.has(LNode.F_PROMOTE), "the content beneath glass is a layer")
+            // The frame after the promotion records the content's layer, then a backdrop again.
+            app.frame()
+            recordBackdrop(lower, generation = 2L)
+            assertFalse(
+                content.child(0).has(LNode.F_PROMOTE),
+                "inside a glass-free layer nothing is replay-only: its children stay in it",
+            )
+        }
+    }
+}
