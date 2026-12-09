@@ -2953,6 +2953,20 @@ public open class LNode(@JvmField public val kind: Int) : IntBindable {
      * Whether this node can take focus now: focusable, enabled, attached, and not hidden, dormant
      * or inert.
      */
+    /** Roving focus group this item belongs to, if any (used by [FocusManager] for Tab order). */
+    internal var rovingGroup: RovingGroupDelegate?
+        get() = ext?.rovingGroup
+        set(value) {
+            if (value == null) ext?.rovingGroup = null else ext().rovingGroup = value
+        }
+
+    /** Roving focus group owned by this container node, if any (Tab-order sentinel). */
+    internal var rovingContainer: RovingGroupDelegate?
+        get() = ext?.rovingContainer
+        set(value) {
+            if (value == null) ext?.rovingContainer = null else ext().rovingContainer = value
+        }
+
     /**
      * Clears focus (and so the keyboard) when hiding this subtree left the focused node
      * unreachable.
@@ -2960,7 +2974,7 @@ public open class LNode(@JvmField public val kind: Int) : IntBindable {
     private fun releaseFocusIfUnreachable() {
         val focus = hostOf(this)?.hostFocus ?: return
         val f = focus.focused ?: return
-        if (!f.canTakeFocus) focus.clearFocus()
+        if (!f.canTakeFocus) focus.release(f)
     }
 
     internal val canTakeFocus: Boolean
@@ -6114,6 +6128,8 @@ internal class NodeExt {
     var minTouchTargetPx: Int = 0
     var subtreeTouchExpansion: Boolean = false
     var interaction: crow.style.Interaction? = null
+    var rovingGroup: RovingGroupDelegate? = null
+    var rovingContainer: RovingGroupDelegate? = null
     var accessibilityId: Int = 0
     var role: Int = LNode.ROLE_NONE
     var scrollY: Int = 0

@@ -2967,6 +2967,18 @@ public open class CrowView(context: Context) : ViewGroup(context) {
         return super.onKeyUp(keyCode, event)
     }
 
+    override fun onKeyMultiple(keyCode: Int, repeatCount: Int, event: KeyEvent): Boolean {
+        val focused = focus.focused
+        if (
+            focused != null &&
+                withChangeOrigin(ChangeOrigin.Person) { focused.dispatchKeyEvent(event) }
+        ) {
+            flush()
+            return true
+        }
+        return super.onKeyMultiple(keyCode, repeatCount, event)
+    }
+
     /** Hardware keys (and key events sent by IMEs) for a focused text field. */
     internal fun editKey(field: TextFieldNode, event: KeyEvent): Boolean {
         val state = field.state ?: return false
