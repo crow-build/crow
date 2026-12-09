@@ -10,9 +10,7 @@ use std::process::{Child, Command, Stdio};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use crate::discovery::{
-    self, DaemonInfo, DaemonLock, DiscoveryError, TransportKind,
-};
+use crate::discovery::{self, DaemonInfo, DaemonLock, DiscoveryError, TransportKind};
 use crate::error::CliError;
 use crate::json::JsonObjectBuilder;
 use crate::progress::{self, StepSpinner};
@@ -43,13 +41,8 @@ const CANCEL_TIMEOUT: Duration = Duration::from_millis(1500);
 /// Snapshot of `crow-daemon` health returned by [`probe_status`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DaemonStatus {
-    Running {
-        info: DaemonInfo,
-        ping_ms: u64,
-    },
-    Stopped {
-        reason: String,
-    },
+    Running { info: DaemonInfo, ping_ms: u64 },
+    Stopped { reason: String },
 }
 
 /// Result of attempting to stop `crow-daemon`.
@@ -83,8 +76,8 @@ impl DaemonError {
                 .with_help("Install JDK 17+ and set JAVA_HOME or add 'java' to PATH."),
             DaemonError::ClasspathNotFound(msg) => CliError::new("classpath_not_found", msg)
                 .with_help(
-                    "Set CROW_DAEMON_CP or run 'gradle :crow-build:installDist' from a Crow checkout.",
-                ),
+                "Set CROW_DAEMON_CP or run 'gradle :crow-build:installDist' from a Crow checkout.",
+            ),
             DaemonError::LockFailed(msg) => CliError::new("daemon_lock", msg),
             DaemonError::SpawnFailed(msg) => CliError::new("daemon_spawn_failed", msg),
             DaemonError::StartupTimeout(msg) => CliError::new("daemon_timeout", msg)
@@ -240,8 +233,10 @@ pub(crate) fn stop_daemon_locked(crow_home: &Path) -> Result<StopOutcome, Daemon
     let mut stream = match transport::connect_and_handshake(&info, CONTROL_TIMEOUT) {
         Ok(s) => s,
         Err(ProtocolError::Io(ref e))
-            if matches!(e.kind(), io::ErrorKind::TimedOut | io::ErrorKind::WouldBlock)
-                && discovery::is_pid_alive(info.pid) =>
+            if matches!(
+                e.kind(),
+                io::ErrorKind::TimedOut | io::ErrorKind::WouldBlock
+            ) && discovery::is_pid_alive(info.pid) =>
         {
             let log_path = discovery::daemon_log_path(crow_home);
             return Err(DaemonError::StartupTimeout(format!(
@@ -442,9 +437,7 @@ fn remove_if_regular_or_socket_inside(candidate: &Path, crow_home: &Path) {
 
 /// Ensures `crow-daemon` is running and returns an authenticated [`DaemonStream`] with read
 /// timeout cleared for streaming RPCs.
-pub fn ensure_daemon_running(
-    crow_home: &Path,
-) -> Result<(DaemonInfo, DaemonStream), DaemonError> {
+pub fn ensure_daemon_running(crow_home: &Path) -> Result<(DaemonInfo, DaemonStream), DaemonError> {
     let caps = TermCaps::non_interactive_plain(true);
     let mut sink = io::sink();
     ensure_daemon_running_with_caps(crow_home, &caps, &mut sink)
@@ -467,7 +460,8 @@ pub fn ensure_daemon_running_with_caps<Err: Write>(
         if discovery::is_pid_alive(info.pid) {
             if daemon_is_outdated(crow_home, &json_path) {
                 restarted = true;
-            } else if let Ok(mut stream) = transport::connect_and_handshake(&info, CONTROL_TIMEOUT) {
+            } else if let Ok(mut stream) = transport::connect_and_handshake(&info, CONTROL_TIMEOUT)
+            {
                 let _ = stream.set_read_timeout(None);
                 return Ok((info, stream));
             }
@@ -789,9 +783,9 @@ fn has_crow_build_jar(dir: &Path) -> bool {
     entries.filter_map(Result::ok).any(|e| {
         let p = e.path();
         p.is_file()
-            && p.file_name()
-                .and_then(|n| n.to_str())
-                .map_or(false, |n| n.starts_with("crow-build") && n.ends_with(".jar"))
+            && p.file_name().and_then(|n| n.to_str()).map_or(false, |n| {
+                n.starts_with("crow-build") && n.ends_with(".jar")
+            })
     })
 }
 
@@ -851,10 +845,7 @@ pub fn find_java_binary_for(crow_home: &Path) -> Option<PathBuf> {
 
 fn spawn_daemon_detached(crow_home: &Path) -> Result<Child, DaemonError> {
     discovery::ensure_owner_only_dir(crow_home).map_err(|e| {
-        DaemonError::SpawnFailed(format!(
-            "failed to create {}: {e}",
-            crow_home.display()
-        ))
+        DaemonError::SpawnFailed(format!("failed to create {}: {e}", crow_home.display()))
     })?;
 
     let java = find_java_binary_for(crow_home).ok_or_else(|| {
@@ -899,9 +890,9 @@ fn spawn_daemon_detached(crow_home: &Path) -> Result<Child, DaemonError> {
         use std::os::unix::fs::PermissionsExt;
         let _ = stdout_file.set_permissions(fs::Permissions::from_mode(0o600));
     }
-    let stderr_file = stdout_file.try_clone().map_err(|e| {
-        DaemonError::SpawnFailed(format!("failed to clone log handle: {e}"))
-    })?;
+    let stderr_file = stdout_file
+        .try_clone()
+        .map_err(|e| DaemonError::SpawnFailed(format!("failed to clone log handle: {e}")))?;
 
     let mut cmd = Command::new(&java);
     cmd.arg("-cp")
@@ -984,7 +975,8 @@ pub fn read_log_tail_for_project(
     let text = String::from_utf8_lossy(&buf);
     // If we sought mid-file, drop the likely partial first line.
     let slice = if start_offset > 0 {
-        text.find('\n').map_or(text.as_ref(), |idx| &text[idx + 1..])
+        text.find('\n')
+            .map_or(text.as_ref(), |idx| &text[idx + 1..])
     } else {
         text.as_ref()
     };
@@ -1046,10 +1038,7 @@ pub fn run_mcp_stdio(
 
 /// Runs Crow's stdio Language Server Protocol server (`CrowDaemonMain --lsp`) in the foreground,
 /// inheriting stdin/stdout/stderr directly for IDEs and editors.
-pub fn run_lsp_stdio(
-    crow_home: &Path,
-    project_dir: &str,
-) -> Result<i32, DaemonError> {
+pub fn run_lsp_stdio(crow_home: &Path, project_dir: &str) -> Result<i32, DaemonError> {
     let java = find_java_binary_for(crow_home).ok_or_else(|| {
         DaemonError::JavaNotFound(
             "Could not find JDK 17+ in JAVA_HOME, PATH, or $CROW_HOME/jdk. Run 'crow setup' or install JDK 17+ to run crow lsp.".into(),
@@ -1095,16 +1084,32 @@ mod tests {
         fs::write(&json, "{}").unwrap();
         fs::write(&jar, "jar").unwrap();
         let now = SystemTime::now();
-        let set = |p: &Path, t: SystemTime| fs::File::options().write(true).open(p).unwrap().set_modified(t).unwrap();
+        let set = |p: &Path, t: SystemTime| {
+            fs::File::options()
+                .write(true)
+                .open(p)
+                .unwrap()
+                .set_modified(t)
+                .unwrap()
+        };
 
         set(&jar, now - Duration::from_secs(60));
         set(&json, now);
-        assert!(!daemon_is_outdated(&home, &json), "jars installed before the daemon started");
+        assert!(
+            !daemon_is_outdated(&home, &json),
+            "jars installed before the daemon started"
+        );
 
         set(&jar, now + Duration::from_secs(60));
-        assert!(daemon_is_outdated(&home, &json), "a jar replaced after the daemon started");
+        assert!(
+            daemon_is_outdated(&home, &json),
+            "a jar replaced after the daemon started"
+        );
 
-        assert!(!daemon_is_outdated(&home, &home.join("missing.json")), "no daemon.json: nothing to compare");
+        assert!(
+            !daemon_is_outdated(&home, &home.join("missing.json")),
+            "no daemon.json: nothing to compare"
+        );
         let _ = fs::remove_dir_all(&home);
     }
 

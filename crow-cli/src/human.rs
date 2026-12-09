@@ -93,7 +93,11 @@ pub fn home_dir() -> Option<PathBuf> {
     env::var("HOME")
         .ok()
         .filter(|s| !s.trim().is_empty())
-        .or_else(|| env::var("USERPROFILE").ok().filter(|s| !s.trim().is_empty()))
+        .or_else(|| {
+            env::var("USERPROFILE")
+                .ok()
+                .filter(|s| !s.trim().is_empty())
+        })
         .map(PathBuf::from)
 }
 
@@ -156,7 +160,11 @@ mod tests {
 
         // Outside both -> absolute
         assert_eq!(
-            format_path(Path::new("/opt/android-sdk/platform-tools/adb"), cwd, Some(home)),
+            format_path(
+                Path::new("/opt/android-sdk/platform-tools/adb"),
+                cwd,
+                Some(home)
+            ),
             "/opt/android-sdk/platform-tools/adb"
         );
 

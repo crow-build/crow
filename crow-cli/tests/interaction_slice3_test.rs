@@ -37,11 +37,7 @@ fn setup_fake_project_with_adb(root: &Path, with_manifest: bool, adb_output: &st
     let sdk = root.join("sdk");
     let adb = sdk.join("platform-tools/adb");
     fs::create_dir_all(adb.parent().unwrap()).unwrap();
-    fs::write(
-        &adb,
-        format!("#!/bin/sh\ncat <<'EOF'\n{adb_output}\nEOF\n"),
-    )
-    .unwrap();
+    fs::write(&adb, format!("#!/bin/sh\ncat <<'EOF'\n{adb_output}\nEOF\n")).unwrap();
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
@@ -66,17 +62,29 @@ fn snapshot_all_prompt_primitives_across_rich_plain_ascii_and_narrow() {
     let ascii = TermProfile::ascii(80);
     let narrow = TermProfile::plain(28);
 
-    let text_active = render_text_prompt("App name", "", Some("my-app"), None, PromptState::Active, plain);
+    let text_active = render_text_prompt(
+        "App name",
+        "",
+        Some("my-app"),
+        None,
+        PromptState::Active,
+        plain,
+    );
     assert_eq!(
         text_active,
         "◆  App name\n│  my-app\n└  Enter to submit · Esc to cancel"
     );
-    let text_err = render_text_prompt("App name", "123", None, Some("Must start with a letter"), PromptState::Active, plain);
-    assert_eq!(
-        text_err,
-        "◆  App name\n│  123\n└  Must start with a letter"
+    let text_err = render_text_prompt(
+        "App name",
+        "123",
+        None,
+        Some("Must start with a letter"),
+        PromptState::Active,
+        plain,
     );
-    let text_cancelled = render_text_prompt("App name", "123", None, None, PromptState::Cancelled, plain);
+    assert_eq!(text_err, "◆  App name\n│  123\n└  Must start with a letter");
+    let text_cancelled =
+        render_text_prompt("App name", "123", None, None, PromptState::Cancelled, plain);
     assert_eq!(text_cancelled, "✗  App name\n│  Cancelled");
 
     let devices = vec![
@@ -85,31 +93,100 @@ fn snapshot_all_prompt_primitives_across_rich_plain_ascii_and_narrow() {
         SelectOption::new("R5CT999", "R5CT999").with_disabled("unauthorized"),
         SelectOption::new("192.168.1.9:5555", "192.168.1.9:5555").with_disabled("offline"),
     ];
-    let sel_plain = render_select_prompt("Select a target device", &devices, 0, PromptState::Active, plain);
-    let sel_rich = render_select_prompt("Select a target device", &devices, 0, PromptState::Active, rich);
+    let sel_plain = render_select_prompt(
+        "Select a target device",
+        &devices,
+        0,
+        PromptState::Active,
+        plain,
+    );
+    let sel_rich = render_select_prompt(
+        "Select a target device",
+        &devices,
+        0,
+        PromptState::Active,
+        rich,
+    );
     assert_eq!(strip_ansi(&sel_rich), sel_plain);
-    assert!(sel_plain.contains("● emulator-5554  Pixel 8"), "{sel_plain}");
-    assert!(sel_plain.contains("○ emulator-5556  Pixel 7"), "{sel_plain}");
-    assert!(sel_plain.contains("- R5CT999  (unauthorized)"), "{sel_plain}");
-    assert!(sel_plain.contains("- 192.168.1.9:5555  (offline)"), "{sel_plain}");
+    assert!(
+        sel_plain.contains("● emulator-5554  Pixel 8"),
+        "{sel_plain}"
+    );
+    assert!(
+        sel_plain.contains("○ emulator-5556  Pixel 7"),
+        "{sel_plain}"
+    );
+    assert!(
+        sel_plain.contains("- R5CT999  (unauthorized)"),
+        "{sel_plain}"
+    );
+    assert!(
+        sel_plain.contains("- 192.168.1.9:5555  (offline)"),
+        "{sel_plain}"
+    );
 
-    let sel_ascii = render_select_prompt("Select a target device", &devices, 0, PromptState::Active, ascii);
-    assert!(sel_ascii.contains("*  Select a target device"), "{sel_ascii}");
-    assert!(sel_ascii.contains("|  > emulator-5554  Pixel 8"), "{sel_ascii}");
+    let sel_ascii = render_select_prompt(
+        "Select a target device",
+        &devices,
+        0,
+        PromptState::Active,
+        ascii,
+    );
+    assert!(
+        sel_ascii.contains("*  Select a target device"),
+        "{sel_ascii}"
+    );
+    assert!(
+        sel_ascii.contains("|  > emulator-5554  Pixel 8"),
+        "{sel_ascii}"
+    );
     assert!(sel_ascii.contains("+  Up/Down to move"), "{sel_ascii}");
 
     let features = vec![
         SelectOption::new("routes", "File-based routing").with_hint("crow-router"),
         SelectOption::new("inject", "Dependency injection").with_hint("crow-inject"),
     ];
-    let multi_plain = render_multiselect_prompt("Features", &features, 1, &[true, false], None, PromptState::Active, plain);
-    let multi_rich = render_multiselect_prompt("Features", &features, 1, &[true, false], None, PromptState::Active, rich);
+    let multi_plain = render_multiselect_prompt(
+        "Features",
+        &features,
+        1,
+        &[true, false],
+        None,
+        PromptState::Active,
+        plain,
+    );
+    let multi_rich = render_multiselect_prompt(
+        "Features",
+        &features,
+        1,
+        &[true, false],
+        None,
+        PromptState::Active,
+        rich,
+    );
     assert_eq!(strip_ansi(&multi_rich), multi_plain);
-    assert!(multi_plain.contains("│    ◼ File-based routing  crow-router"), "{multi_plain}");
-    assert!(multi_plain.contains("│  › ◻ Dependency injection  crow-inject"), "{multi_plain}");
+    assert!(
+        multi_plain.contains("│    ◼ File-based routing  crow-router"),
+        "{multi_plain}"
+    );
+    assert!(
+        multi_plain.contains("│  › ◻ Dependency injection  crow-inject"),
+        "{multi_plain}"
+    );
 
-    let multi_done = render_multiselect_prompt("Features", &features, 0, &[true, true], None, PromptState::Submitted, plain);
-    assert_eq!(multi_done, "◇  Features\n│  File-based routing, Dependency injection");
+    let multi_done = render_multiselect_prompt(
+        "Features",
+        &features,
+        0,
+        &[true, true],
+        None,
+        PromptState::Submitted,
+        plain,
+    );
+    assert_eq!(
+        multi_done,
+        "◇  Features\n│  File-based routing, Dependency injection"
+    );
 
     let conf_plain = render_confirm_prompt("Install skills?", false, PromptState::Active, plain);
     let conf_rich = render_confirm_prompt("Install skills?", false, PromptState::Active, rich);
@@ -118,9 +195,30 @@ fn snapshot_all_prompt_primitives_across_rich_plain_ascii_and_narrow() {
 
     // Every line on a narrow terminal fits strictly within width - 1 (no wrap mid-redraw).
     for block in [
-        render_text_prompt("Long prompt title", "long-value-text", None, None, PromptState::Active, narrow),
-        render_select_prompt("Select a target device", &devices, 0, PromptState::Active, narrow),
-        render_multiselect_prompt("Features", &features, 0, &[true, false], None, PromptState::Active, narrow),
+        render_text_prompt(
+            "Long prompt title",
+            "long-value-text",
+            None,
+            None,
+            PromptState::Active,
+            narrow,
+        ),
+        render_select_prompt(
+            "Select a target device",
+            &devices,
+            0,
+            PromptState::Active,
+            narrow,
+        ),
+        render_multiselect_prompt(
+            "Features",
+            &features,
+            0,
+            &[true, false],
+            None,
+            PromptState::Active,
+            narrow,
+        ),
         render_confirm_prompt("Proceed with upgrade?", true, PromptState::Active, narrow),
     ] {
         for line in block.lines() {
@@ -140,14 +238,48 @@ fn snapshot_all_prompt_primitives_across_rich_plain_ascii_and_narrow() {
 #[test]
 fn table_key_reader_decodes_all_sequences_and_swallows_garbage() {
     let cases: &[(&str, &[u8], Vec<Key>)] = &[
-        ("csi up/down/right/left", b"\x1b[A\x1b[B\x1b[C\x1b[D", vec![Key::Up, Key::Down, Key::Right, Key::Left]),
-        ("ss3 up/down/right/left", b"\x1bOA\x1bOB\x1bOC\x1bOD", vec![Key::Up, Key::Down, Key::Right, Key::Left]),
-        ("ctrl-modified arrow", b"\x1b[1;5A\x1b[1;5B", vec![Key::Up, Key::Down]),
-        ("enter/space/backspace", b"\r\n \x7f\x08", vec![Key::Enter, Key::Enter, Key::Space, Key::Backspace, Key::Backspace]),
+        (
+            "csi up/down/right/left",
+            b"\x1b[A\x1b[B\x1b[C\x1b[D",
+            vec![Key::Up, Key::Down, Key::Right, Key::Left],
+        ),
+        (
+            "ss3 up/down/right/left",
+            b"\x1bOA\x1bOB\x1bOC\x1bOD",
+            vec![Key::Up, Key::Down, Key::Right, Key::Left],
+        ),
+        (
+            "ctrl-modified arrow",
+            b"\x1b[1;5A\x1b[1;5B",
+            vec![Key::Up, Key::Down],
+        ),
+        (
+            "enter/space/backspace",
+            b"\r\n \x7f\x08",
+            vec![
+                Key::Enter,
+                Key::Enter,
+                Key::Space,
+                Key::Backspace,
+                Key::Backspace,
+            ],
+        ),
         ("ctrl-c and esc", b"\x03\x1b", vec![Key::CtrlC, Key::Esc]),
-        ("bracketed paste", b"\x1b[200~pixel-8\x1b[201~", vec![Key::Paste("pixel-8".into())]),
-        ("sgr mouse & pgup ignored", b"\x1b[<64;12;3M\x1b[5~x", vec![Key::Unknown, Key::Unknown, Key::Char('x')]),
-        ("utf8 chars", "αβ".as_bytes(), vec![Key::Char('α'), Key::Char('β')]),
+        (
+            "bracketed paste",
+            b"\x1b[200~pixel-8\x1b[201~",
+            vec![Key::Paste("pixel-8".into())],
+        ),
+        (
+            "sgr mouse & pgup ignored",
+            b"\x1b[<64;12;3M\x1b[5~x",
+            vec![Key::Unknown, Key::Unknown, Key::Char('x')],
+        ),
+        (
+            "utf8 chars",
+            "αβ".as_bytes(),
+            vec![Key::Char('α'), Key::Char('β')],
+        ),
     ];
     for (name, bytes, expected) in cases {
         assert_eq!(parse_keys(bytes), *expected, "case '{name}'");
@@ -176,7 +308,11 @@ fn non_interactive_run_and_dev_preflight_errors_and_json_contract() {
     fs::create_dir_all(&crow_home).unwrap();
 
     // 1. No manifest -> fail fast (exit 1, kind=no_manifest) for BOTH `run` and `dev`.
-    let no_manifest_proj = setup_fake_project_with_adb(&base.join("nom"), false, "List of devices attached\nemulator-5554\tdevice");
+    let no_manifest_proj = setup_fake_project_with_adb(
+        &base.join("nom"),
+        false,
+        "List of devices attached\nemulator-5554\tdevice",
+    );
     for argv in [&["dev"][..], &["run"][..], &["dev", "--json"][..]] {
         let mut out = Vec::new();
         let mut err = Vec::new();
@@ -187,7 +323,9 @@ fn non_interactive_run_and_dev_preflight_errors_and_json_contract() {
             let v = json::parse(String::from_utf8(out).unwrap().trim()).unwrap();
             assert_eq!(v.get("ok").and_then(JsonValue::as_bool), Some(false));
             assert_eq!(
-                v.get("error").and_then(|e| e.get("kind")).and_then(JsonValue::as_str),
+                v.get("error")
+                    .and_then(|e| e.get("kind"))
+                    .and_then(JsonValue::as_str),
                 Some("no_manifest")
             );
         } else {
@@ -196,7 +334,8 @@ fn non_interactive_run_and_dev_preflight_errors_and_json_contract() {
     }
 
     // 2. Zero devices -> exit 1 with how to connect.
-    let zero_proj = setup_fake_project_with_adb(&base.join("zero"), true, "List of devices attached");
+    let zero_proj =
+        setup_fake_project_with_adb(&base.join("zero"), true, "List of devices attached");
     {
         let mut out = Vec::new();
         let mut err = Vec::new();
@@ -242,22 +381,24 @@ fn non_interactive_run_and_dev_preflight_errors_and_json_contract() {
         let parsed = cli::parse_args(argv).unwrap();
         let mut caps = TermCaps::non_interactive_plain(parsed.globals.json);
         caps.yes = parsed.globals.yes;
-        let code = crow_cli::execute_with_caps(parsed, &crow_home, &multi_proj, &caps, &mut out, &mut err);
+        let code =
+            crow_cli::execute_with_caps(parsed, &crow_home, &multi_proj, &caps, &mut out, &mut err);
         assert_eq!(code, EXIT_USAGE, "expected exit 2 for {argv:?}");
         if argv.contains(&"--json") {
             let v = json::parse(String::from_utf8(out).unwrap().trim()).unwrap();
             assert_eq!(v.get("ok").and_then(JsonValue::as_bool), Some(false));
             assert_eq!(
-                v.get("error").and_then(|e| e.get("kind")).and_then(JsonValue::as_str),
+                v.get("error")
+                    .and_then(|e| e.get("kind"))
+                    .and_then(JsonValue::as_str),
                 Some("usage")
             );
-            assert!(
-                v.get("error")
-                    .and_then(|e| e.get("message"))
-                    .and_then(JsonValue::as_str)
-                    .unwrap_or("")
-                    .contains("--device <serial>")
-            );
+            assert!(v
+                .get("error")
+                .and_then(|e| e.get("message"))
+                .and_then(JsonValue::as_str)
+                .unwrap_or("")
+                .contains("--device <serial>"));
         } else {
             let stderr = String::from_utf8(err).unwrap();
             assert!(stderr.contains("--device <serial>"), "{stderr}");
@@ -320,7 +461,14 @@ mod pty_interaction_tests {
             // A PTY test drives the interactive CLI: CI markers (GitHub sets CI=true) would
             // rightly turn prompts and spinners off.
             let mut c = Command::new("python3");
-            for v in ["CI", "GITHUB_ACTIONS", "GITLAB_CI", "BUILDKITE", "TF_BUILD", "JENKINS_URL"] {
+            for v in [
+                "CI",
+                "GITHUB_ACTIONS",
+                "GITLAB_CI",
+                "BUILDKITE",
+                "TF_BUILD",
+                "JENKINS_URL",
+            ] {
                 c.env_remove(v);
             }
             c
@@ -639,7 +787,10 @@ finally:
         if let Err(msg) = res {
             panic!("PTY device picker test failed:\n{msg}");
         }
-        assert_eq!(*seen_devices.lock().unwrap(), vec!["emulator-5556".to_string()]);
+        assert_eq!(
+            *seen_devices.lock().unwrap(),
+            vec!["emulator-5556".to_string()]
+        );
     }
 
     /// Drives a real PTY `crow build` -> sends SIGTSTP/SIGCONT -> sends SIGINT -> verifies:
@@ -709,7 +860,10 @@ finally:
                     let parsed =
                         json::parse(std::str::from_utf8(&req_frame.payload).unwrap()).unwrap();
                     let id = parsed.get("id").and_then(JsonValue::as_i64).unwrap();
-                    let method = parsed.get("method").and_then(JsonValue::as_str).unwrap_or("");
+                    let method = parsed
+                        .get("method")
+                        .and_then(JsonValue::as_str)
+                        .unwrap_or("");
                     let params = parsed.get("params");
 
                     if method == "build/cancel" {
@@ -718,7 +872,8 @@ finally:
                             .and_then(JsonValue::as_str)
                             .unwrap_or("");
                         let active = st.active_job_id.lock().unwrap().clone();
-                        let matched = active.as_deref() == Some(req_job_id) && !req_job_id.is_empty();
+                        let matched =
+                            active.as_deref() == Some(req_job_id) && !req_job_id.is_empty();
                         if matched {
                             st.saw_cancel_for_exact_job.store(true, Ordering::SeqCst);
                             let (lock, cv) = &st.cancelled;
@@ -972,7 +1127,9 @@ finally:
             "CLI must send build/cancel with the exact jobId of the interrupted build"
         );
         assert!(
-            state.second_build_acquired_immediately.load(Ordering::SeqCst),
+            state
+                .second_build_acquired_immediately
+                .load(Ordering::SeqCst),
             "project lock must be free immediately when the second build starts"
         );
     }

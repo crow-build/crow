@@ -98,7 +98,10 @@ fn zsh() -> String {
         "#compdef crow\n# crow completions for zsh. Install: crow completions zsh > \"${fpath[1]}/_crow\"\n\n_crow() {\n  local -a commands\n  commands=(\n",
     );
     for cmd in COMMANDS {
-        s.push_str(&format!("    {}\n", quote(&format!("{}:{}", cmd.name, cmd.summary.replace(':', "\\:")))));
+        s.push_str(&format!(
+            "    {}\n",
+            quote(&format!("{}:{}", cmd.name, cmd.summary.replace(':', "\\:")))
+        ));
     }
     s.push_str("  )\n  if (( CURRENT == 2 )); then\n    _describe 'command' commands\n    return\n  fi\n  case \"${words[2]}\" in\n");
     for cmd in COMMANDS {
@@ -106,7 +109,10 @@ fn zsh() -> String {
         if !cmd.subcommands.is_empty() {
             s.push_str("      if (( CURRENT == 3 )); then\n        local -a subs\n        subs=(");
             for sub in cmd.subcommands {
-                s.push_str(&format!(" {}", quote(&format!("{}:{}", sub.name, sub.summary.replace(':', "\\:")))));
+                s.push_str(&format!(
+                    " {}",
+                    quote(&format!("{}:{}", sub.name, sub.summary.replace(':', "\\:")))
+                ));
             }
             s.push_str(" )\n        _describe 'subcommand' subs\n        return\n      fi\n");
         }
@@ -115,14 +121,27 @@ fn zsh() -> String {
             let summary = f.summary.replace(['[', ']'], "").replace('\'', "");
             let value = match f.kind {
                 FlagKind::Bool => String::new(),
-                FlagKind::Value { placeholder, choices } if choices.is_empty() => {
+                FlagKind::Value {
+                    placeholder,
+                    choices,
+                } if choices.is_empty() => {
                     format!(":{}:_files", placeholder.trim_matches(['<', '>']))
                 }
-                FlagKind::Value { placeholder, choices } => {
-                    format!(":{}:({})", placeholder.trim_matches(['<', '>']), choices.join(" "))
+                FlagKind::Value {
+                    placeholder,
+                    choices,
+                } => {
+                    format!(
+                        ":{}:({})",
+                        placeholder.trim_matches(['<', '>']),
+                        choices.join(" ")
+                    )
                 }
             };
-            s.push_str(&format!(" {}", quote(&format!("--{}[{summary}]{value}", f.long))));
+            s.push_str(&format!(
+                " {}",
+                quote(&format!("--{}[{summary}]{value}", f.long))
+            ));
             if let Some(c) = f.short {
                 s.push_str(&format!(" {}", quote(&format!("-{c}[{summary}]{value}"))));
             }
@@ -180,15 +199,32 @@ mod tests {
         for shell in SHELLS {
             let text = script(shell).unwrap();
             for cmd in COMMANDS {
-                assert!(text.contains(cmd.name), "{shell}: missing command {}", cmd.name);
+                assert!(
+                    text.contains(cmd.name),
+                    "{shell}: missing command {}",
+                    cmd.name
+                );
                 for sub in cmd.subcommands {
-                    assert!(text.contains(sub.name), "{shell}: missing {} {}", cmd.name, sub.name);
+                    assert!(
+                        text.contains(sub.name),
+                        "{shell}: missing {} {}",
+                        cmd.name,
+                        sub.name
+                    );
                 }
                 for f in cmd.flags {
-                    assert!(text.contains(f.long), "{shell}: missing --{} on {}", f.long, cmd.name);
+                    assert!(
+                        text.contains(f.long),
+                        "{shell}: missing --{} on {}",
+                        f.long,
+                        cmd.name
+                    );
                 }
             }
-            assert!(text.contains("material3") && text.contains("lens"), "{shell}: flag values");
+            assert!(
+                text.contains("material3") && text.contains("lens"),
+                "{shell}: flag values"
+            );
         }
         assert!(script("powershell").is_none());
     }

@@ -66,18 +66,27 @@ impl PreviewReport {
                 .and_then(JsonValue::as_str)
                 .unwrap_or("")
                 .to_string();
-            let width_dp = item.get("widthDp").and_then(JsonValue::as_u64).unwrap_or(390);
+            let width_dp = item
+                .get("widthDp")
+                .and_then(JsonValue::as_u64)
+                .unwrap_or(390);
             let height_dp = item
                 .get("heightDp")
                 .and_then(JsonValue::as_u64)
                 .unwrap_or(844);
             let width_px = item.get("widthPx").and_then(JsonValue::as_u64).unwrap_or(0);
-            let height_px = item.get("heightPx").and_then(JsonValue::as_u64).unwrap_or(0);
+            let height_px = item
+                .get("heightPx")
+                .and_then(JsonValue::as_u64)
+                .unwrap_or(0);
             let dark_theme = item
                 .get("darkTheme")
                 .and_then(JsonValue::as_bool)
                 .unwrap_or(false);
-            let rtl = item.get("rtl").and_then(JsonValue::as_bool).unwrap_or(false);
+            let rtl = item
+                .get("rtl")
+                .and_then(JsonValue::as_bool)
+                .unwrap_or(false);
             let font_scale = item
                 .get("fontScale")
                 .and_then(JsonValue::as_f64)
@@ -202,7 +211,10 @@ pub fn render_preview_item(item: &PreviewItem, profile: TermProfile) -> String {
 /// Renders the final single-line preview summary.
 pub fn render_preview_summary(report: &PreviewReport, profile: TermProfile) -> String {
     let st = Style::new(profile);
-    let dur = st.dim(&format!("in {}", human::format_duration_ms(report.duration_ms)));
+    let dur = st.dim(&format!(
+        "in {}",
+        human::format_duration_ms(report.duration_ms)
+    ));
     let ok_count = report.previews.iter().filter(|p| p.ok).count();
     let fail_count = report.previews.iter().filter(|p| !p.ok).count();
     let noun = if ok_count == 1 { "preview" } else { "previews" };
@@ -232,11 +244,7 @@ pub fn render_preview_summary(report: &PreviewReport, profile: TermProfile) -> S
 /// Renders the full human `crow preview --out` report.
 pub fn render_preview_report(report: &PreviewReport, quiet: bool, profile: TermProfile) -> String {
     let mut sections = Vec::new();
-    let visible: Vec<&PreviewItem> = report
-        .previews
-        .iter()
-        .filter(|p| !quiet || !p.ok)
-        .collect();
+    let visible: Vec<&PreviewItem> = report.previews.iter().filter(|p| !quiet || !p.ok).collect();
     if !visible.is_empty() {
         let lines: Vec<String> = visible
             .into_iter()
@@ -296,15 +304,27 @@ mod tests {
         };
 
         let plain = render_preview_report(&report, false, TermProfile::plain(100));
-        assert!(plain.contains("✓ AppPreview › Light · Phone (390dp×844dp)"), "{plain}");
-        assert!(plain.contains("build/previews/AppPreview__light-phone.png"), "{plain}");
-        assert!(plain.contains("✓ Rendered 2 previews to build/previews  in 3.6s"), "{plain}");
+        assert!(
+            plain.contains("✓ AppPreview › Light · Phone (390dp×844dp)"),
+            "{plain}"
+        );
+        assert!(
+            plain.contains("build/previews/AppPreview__light-phone.png"),
+            "{plain}"
+        );
+        assert!(
+            plain.contains("✓ Rendered 2 previews to build/previews  in 3.6s"),
+            "{plain}"
+        );
 
         let rich = render_preview_report(&report, false, TermProfile::rich(100));
         assert_eq!(strip_ansi(&rich), plain);
 
         let ascii = render_preview_report(&report, false, TermProfile::ascii(100));
-        assert!(ascii.contains("+ AppPreview > Light · Phone (390dpx844dp)"), "{ascii}");
+        assert!(
+            ascii.contains("+ AppPreview > Light · Phone (390dpx844dp)"),
+            "{ascii}"
+        );
 
         let quiet = render_preview_report(&report, true, TermProfile::plain(100));
         assert!(!quiet.contains("Light · Phone"), "{quiet}");

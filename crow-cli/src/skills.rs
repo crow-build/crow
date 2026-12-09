@@ -320,7 +320,11 @@ pub fn load_public_skills(skills_dir: &Path) -> io::Result<Vec<BundledSkill>> {
         if !meta.is_crow() || meta.internal {
             continue;
         }
-        let Some(name) = path.file_name().and_then(|n| n.to_str()).map(str::to_string) else {
+        let Some(name) = path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .map(str::to_string)
+        else {
             continue;
         };
         let version = meta
@@ -370,7 +374,10 @@ pub fn resolve_skills_project_dir(cwd: &Path, explicit_project: Option<&str>) ->
     }
 }
 
-fn load_bundled_or_err(crow_home: &Path, exe: Option<&Path>) -> Result<(PathBuf, Vec<BundledSkill>), SkillsError> {
+fn load_bundled_or_err(
+    crow_home: &Path,
+    exe: Option<&Path>,
+) -> Result<(PathBuf, Vec<BundledSkill>), SkillsError> {
     let dir = find_bundled_skills_with_exe(crow_home, exe).ok_or_else(|| {
         SkillsError::BundledNotFound(format!(
             "Could not locate bundled Crow skills next to the crow binary or in {}/skills. Reinstall Crow to restore bundled skills.",
@@ -479,7 +486,10 @@ fn inspect_install_state(project_dir: &Path, skill: &BundledSkill) -> SkillInsta
                     installed: true,
                     installed_version: Some(format!("{va} / {vc}")),
                     outdated: true,
-                    status_label: format!("outdated (.agents: {va}, .claude: {vc} -> {})", skill.version),
+                    status_label: format!(
+                        "outdated (.agents: {va}, .claude: {vc} -> {})",
+                        skill.version
+                    ),
                 }
             }
         }
@@ -614,7 +624,11 @@ pub fn cmd_add<Out: Write>(
         return Ok(());
     }
 
-    let noun = if selected.len() == 1 { "skill" } else { "skills" };
+    let noun = if selected.len() == 1 {
+        "skill"
+    } else {
+        "skills"
+    };
     let _ = writeln!(
         out,
         "Installed {} Crow {noun} into {}/ and {}/:",
@@ -834,7 +848,11 @@ pub fn cmd_update<Out: Write>(
             project_dir.display()
         );
     } else if updated.is_empty() {
-        let noun = if unchanged.len() == 1 { "skill is" } else { "skills are" };
+        let noun = if unchanged.len() == 1 {
+            "skill is"
+        } else {
+            "skills are"
+        };
         let ver = unchanged
             .first()
             .map(|(_, r)| r.to.as_str())
@@ -874,13 +892,11 @@ fn copy_dir_replace(src: &Path, dst: &Path) -> Result<(), SkillsError> {
     }
     if let Ok(meta) = fs::symlink_metadata(dst) {
         if meta.file_type().is_dir() && !meta.file_type().is_symlink() {
-            fs::remove_dir_all(dst).map_err(|e| {
-                SkillsError::Io(format!("Failed to remove {}: {e}", dst.display()))
-            })?;
+            fs::remove_dir_all(dst)
+                .map_err(|e| SkillsError::Io(format!("Failed to remove {}: {e}", dst.display())))?;
         } else {
-            fs::remove_file(dst).map_err(|e| {
-                SkillsError::Io(format!("Failed to remove {}: {e}", dst.display()))
-            })?;
+            fs::remove_file(dst)
+                .map_err(|e| SkillsError::Io(format!("Failed to remove {}: {e}", dst.display())))?;
         }
     }
     copy_dir_recursive(src, dst)
@@ -981,7 +997,13 @@ mod tests {
         dir
     }
 
-    fn write_skill(root: &Path, name: &str, framework: Option<&str>, version: &str, internal: bool) {
+    fn write_skill(
+        root: &Path,
+        name: &str,
+        framework: Option<&str>,
+        version: &str,
+        internal: bool,
+    ) {
         let dir = root.join(name);
         fs::create_dir_all(dir.join("references")).unwrap();
         let mut fm = format!(
@@ -995,7 +1017,11 @@ mod tests {
         }
         fm.push_str(&format!("  version: \"{version}\"\n---\n\n# {name}\n"));
         fs::write(dir.join("SKILL.md"), fm).unwrap();
-        fs::write(dir.join("references").join("ref.md"), format!("ref for {name} {version}\n")).unwrap();
+        fs::write(
+            dir.join("references").join("ref.md"),
+            format!("ref for {name} {version}\n"),
+        )
+        .unwrap();
     }
 
     #[test]
@@ -1003,7 +1029,10 @@ mod tests {
         let raw = "---\nname: crow-contributing\ndescription: >-\n  Contribute safely\n  to Crow.\nlicense: Apache-2.0\nmetadata:\n  framework: crow\n  # hidden from public installs\n  internal: true\n  version: \"0.1.0-rc.1\"\n---\n\n# Body\n";
         let meta = parse_skill_frontmatter(raw).expect("valid frontmatter");
         assert_eq!(meta.name.as_deref(), Some("crow-contributing"));
-        assert_eq!(meta.description.as_deref(), Some("Contribute safely to Crow."));
+        assert_eq!(
+            meta.description.as_deref(),
+            Some("Contribute safely to Crow.")
+        );
         assert_eq!(meta.framework.as_deref(), Some("crow"));
         assert_eq!(meta.version.as_deref(), Some("0.1.0-rc.1"));
         assert!(meta.internal);
@@ -1026,19 +1055,40 @@ mod tests {
 
         // Start with only repo .agents/skills (dev build fallback)
         write_skill(&repo_skills, "crow-core", Some("crow"), "0.1.0-repo", false);
-        write_skill(&repo_skills, "crow-contributing", Some("crow"), "0.1.0-repo", true);
+        write_skill(
+            &repo_skills,
+            "crow-contributing",
+            Some("crow"),
+            "0.1.0-repo",
+            true,
+        );
         let found = find_bundled_skills_with_exe(&crow_home, Some(&exe)).unwrap();
-        assert_eq!(fs::canonicalize(&found).unwrap(), fs::canonicalize(&repo_skills).unwrap());
+        assert_eq!(
+            fs::canonicalize(&found).unwrap(),
+            fs::canonicalize(&repo_skills).unwrap()
+        );
 
         // Add $CROW_HOME/skills -> must win over repo .agents/skills
         write_skill(&home_skills, "crow-core", Some("crow"), "0.1.0-home", false);
         let found = find_bundled_skills_with_exe(&crow_home, Some(&exe)).unwrap();
-        assert_eq!(fs::canonicalize(&found).unwrap(), fs::canonicalize(&home_skills).unwrap());
+        assert_eq!(
+            fs::canonicalize(&found).unwrap(),
+            fs::canonicalize(&home_skills).unwrap()
+        );
 
         // Add <exe>/../skills -> must win over $CROW_HOME/skills
-        write_skill(&sibling_skills, "crow-core", Some("crow"), "0.1.0-sibling", false);
+        write_skill(
+            &sibling_skills,
+            "crow-core",
+            Some("crow"),
+            "0.1.0-sibling",
+            false,
+        );
         let found = find_bundled_skills_with_exe(&crow_home, Some(&exe)).unwrap();
-        assert_eq!(fs::canonicalize(&found).unwrap(), fs::canonicalize(&sibling_skills).unwrap());
+        assert_eq!(
+            fs::canonicalize(&found).unwrap(),
+            fs::canonicalize(&sibling_skills).unwrap()
+        );
 
         let _ = fs::remove_dir_all(&base);
     }
@@ -1105,47 +1155,110 @@ mod tests {
         .unwrap_err();
         let msg = err.to_string();
         assert!(msg.contains("crow-contributing"), "unexpected err: {msg}");
-        assert!(msg.contains("crow-core") && msg.contains("crow-data"), "should list valid skills: {msg}");
+        assert!(
+            msg.contains("crow-core") && msg.contains("crow-data"),
+            "should list valid skills: {msg}"
+        );
         assert!(!project.join(".agents/skills").exists());
 
         // Add a single skill -> copied into both .agents/skills and .claude/skills.
         out.clear();
-        cmd_add(&crow_home, &project, &["crow-core".into()], false, None, &mut out).unwrap();
+        cmd_add(
+            &crow_home,
+            &project,
+            &["crow-core".into()],
+            false,
+            None,
+            &mut out,
+        )
+        .unwrap();
         assert!(project.join(".agents/skills/crow-core/SKILL.md").is_file());
         assert!(project.join(".claude/skills/crow-core/SKILL.md").is_file());
         assert!(!project.join(".agents/skills/crow-data").exists());
 
         // Simulate an older installed version, a removed stale file, local edit, and a third-party skill.
-        write_skill(&project.join(".agents/skills"), "crow-core", Some("crow"), "0.1.0", false);
-        write_skill(&project.join(".claude/skills"), "crow-core", Some("crow"), "0.1.0", false);
+        write_skill(
+            &project.join(".agents/skills"),
+            "crow-core",
+            Some("crow"),
+            "0.1.0",
+            false,
+        );
+        write_skill(
+            &project.join(".claude/skills"),
+            "crow-core",
+            Some("crow"),
+            "0.1.0",
+            false,
+        );
         fs::write(project.join(".agents/skills/crow-core/obsolete.md"), "old").unwrap();
         fs::write(project.join(".claude/skills/crow-core/obsolete.md"), "old").unwrap();
-        write_skill(&project.join(".agents/skills"), "custom-skill", Some("acme"), "9.9.9", false);
-        write_skill(&project.join(".claude/skills"), "custom-skill", None, "9.9.9", false);
-        fs::write(project.join(".agents/skills/custom-skill/keep.txt"), "precious").unwrap();
-        fs::write(project.join(".claude/skills/custom-skill/keep.txt"), "precious").unwrap();
+        write_skill(
+            &project.join(".agents/skills"),
+            "custom-skill",
+            Some("acme"),
+            "9.9.9",
+            false,
+        );
+        write_skill(
+            &project.join(".claude/skills"),
+            "custom-skill",
+            None,
+            "9.9.9",
+            false,
+        );
+        fs::write(
+            project.join(".agents/skills/custom-skill/keep.txt"),
+            "precious",
+        )
+        .unwrap();
+        fs::write(
+            project.join(".claude/skills/custom-skill/keep.txt"),
+            "precious",
+        )
+        .unwrap();
 
         // List shows crow-core outdated and crow-data not installed.
         out.clear();
         cmd_list(&crow_home, &project, false, None, &mut out).unwrap();
         let list_txt = String::from_utf8(out.clone()).unwrap();
-        assert!(list_txt.contains("crow-core") && list_txt.contains("outdated (0.1.0 -> 0.2.0)"), "list:\n{list_txt}");
-        assert!(list_txt.contains("crow-data") && list_txt.contains("not installed"), "list:\n{list_txt}");
-        assert!(!list_txt.contains("crow-contributing"), "internal skill must not be listed:\n{list_txt}");
+        assert!(
+            list_txt.contains("crow-core") && list_txt.contains("outdated (0.1.0 -> 0.2.0)"),
+            "list:\n{list_txt}"
+        );
+        assert!(
+            list_txt.contains("crow-data") && list_txt.contains("not installed"),
+            "list:\n{list_txt}"
+        );
+        assert!(
+            !list_txt.contains("crow-contributing"),
+            "internal skill must not be listed:\n{list_txt}"
+        );
 
         // Update replaces crow-core in full (removing obsolete.md) and leaves custom-skill untouched.
         out.clear();
         cmd_update(&crow_home, &project, false, None, &mut out).unwrap();
         let upd_txt = String::from_utf8(out.clone()).unwrap();
-        assert!(upd_txt.contains("crow-core: 0.1.0 -> 0.2.0"), "update:\n{upd_txt}");
-        assert!(!project.join(".agents/skills/crow-core/obsolete.md").exists());
-        assert!(!project.join(".claude/skills/crow-core/obsolete.md").exists());
-        assert!(fs::read_to_string(project.join(".agents/skills/crow-core/SKILL.md"))
-            .unwrap()
-            .contains("0.2.0"));
-        assert!(fs::read_to_string(project.join(".claude/skills/crow-core/SKILL.md"))
-            .unwrap()
-            .contains("0.2.0"));
+        assert!(
+            upd_txt.contains("crow-core: 0.1.0 -> 0.2.0"),
+            "update:\n{upd_txt}"
+        );
+        assert!(!project
+            .join(".agents/skills/crow-core/obsolete.md")
+            .exists());
+        assert!(!project
+            .join(".claude/skills/crow-core/obsolete.md")
+            .exists());
+        assert!(
+            fs::read_to_string(project.join(".agents/skills/crow-core/SKILL.md"))
+                .unwrap()
+                .contains("0.2.0")
+        );
+        assert!(
+            fs::read_to_string(project.join(".claude/skills/crow-core/SKILL.md"))
+                .unwrap()
+                .contains("0.2.0")
+        );
         // Non-Crow skills untouched in both folders
         assert_eq!(
             fs::read_to_string(project.join(".agents/skills/custom-skill/keep.txt")).unwrap(),
@@ -1160,7 +1273,10 @@ mod tests {
         out.clear();
         cmd_update(&crow_home, &project, false, None, &mut out).unwrap();
         let upd2 = String::from_utf8(out).unwrap();
-        assert!(upd2.contains("already up to date"), "second update:\n{upd2}");
+        assert!(
+            upd2.contains("already up to date"),
+            "second update:\n{upd2}"
+        );
 
         let _ = fs::remove_dir_all(&base);
     }

@@ -14,18 +14,41 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 
 use crate::error::CliError;
-use crate::prompt::{
-    self, ByteInput, PromptError, SelectOption,
-};
+use crate::prompt::{self, ByteInput, PromptError, SelectOption};
 use crate::style::Style;
 use crate::term::{TermCaps, TermProfile};
 
 /// Kotlin hard keywords that cannot appear unescaped as package segments
 /// (mirrors `ProjectScaffolder.KOTLIN_HARD_KEYWORDS`).
 const KOTLIN_HARD_KEYWORDS: &[&str] = &[
-    "as", "break", "class", "continue", "do", "else", "false", "for", "fun", "if", "in",
-    "interface", "is", "null", "object", "package", "return", "super", "this", "throw", "true",
-    "try", "typealias", "typeof", "val", "var", "when", "while",
+    "as",
+    "break",
+    "class",
+    "continue",
+    "do",
+    "else",
+    "false",
+    "for",
+    "fun",
+    "if",
+    "in",
+    "interface",
+    "is",
+    "null",
+    "object",
+    "package",
+    "return",
+    "super",
+    "this",
+    "throw",
+    "true",
+    "try",
+    "typealias",
+    "typeof",
+    "val",
+    "var",
+    "when",
+    "while",
 ];
 
 /// Default interactive placeholder/answer for the project name prompt.
@@ -229,7 +252,12 @@ fn validate_prefilled(args: &NewArgs, cwd: &Path) -> Result<(), CliError> {
 /// Pure non-interactive resolution (used when piped, in CI, `--yes`, `--json`, `TERM=dumb`, or
 /// when every wizard question is already answered via flags).
 pub fn resolve_non_interactive(args: &NewArgs, cwd: &Path) -> Result<ResolvedNew, CliError> {
-    let name = match args.name.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+    let name = match args
+        .name
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
         Some(n) => n.to_string(),
         None => {
             return Err(CliError::usage("Missing project name <name> for 'crow new'").with_help(
@@ -239,7 +267,12 @@ pub fn resolve_non_interactive(args: &NewArgs, cwd: &Path) -> Result<ResolvedNew
     };
     validate_prefilled(args, cwd)?;
 
-    let (package, rpc_package) = match args.package.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+    let (package, rpc_package) = match args
+        .package
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
         Some(explicit) => (explicit.to_string(), Some(explicit.to_string())),
         None => {
             let derived = derive_package(&name);
@@ -260,10 +293,7 @@ pub fn resolve_non_interactive(args: &NewArgs, cwd: &Path) -> Result<ResolvedNew
         name,
         package,
         rpc_package,
-        design_system: args
-            .design_system
-            .clone()
-            .unwrap_or_else(|| "none".into()),
+        design_system: args.design_system.clone().unwrap_or_else(|| "none".into()),
         routes: args.routes.unwrap_or(false),
         inject: args.inject.unwrap_or(false),
         toml: args.toml,
@@ -384,7 +414,12 @@ pub fn resolve_with_input(
     if !needs_any_prompt(args) {
         return resolve_non_interactive(args, cwd);
     }
-    run_wizard(args, cwd, &mut WizardPrompter::Scripted(input, profile), err)
+    run_wizard(
+        args,
+        cwd,
+        &mut WizardPrompter::Scripted(input, profile),
+        err,
+    )
 }
 
 fn run_wizard(
@@ -410,7 +445,12 @@ fn run_wizard(
     };
 
     // 1. Project name
-    let name = match args.name.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+    let name = match args
+        .name
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
         Some(n) => n.to_string(),
         None => {
             spacer(&mut asked, err);
@@ -431,7 +471,12 @@ fn run_wizard(
     };
 
     // 2. Package name (derived default)
-    let package = match args.package.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+    let package = match args
+        .package
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
         Some(p) => p.to_string(),
         None => {
             spacer(&mut asked, err);
@@ -465,12 +510,8 @@ fn run_wizard(
         (None, None) => {
             spacer(&mut asked, err);
             let opts = feature_options();
-            let picked = map_prompt_err(prompter.multiselect(
-                "Features",
-                &opts,
-                &[false, false],
-                err,
-            ))?;
+            let picked =
+                map_prompt_err(prompter.multiselect("Features", &opts, &[false, false], err))?;
             (picked.contains(&0), picked.contains(&1))
         }
         (None, Some(i)) => {
@@ -521,10 +562,10 @@ fn map_prompt_err<T>(res: Result<T, PromptError>) -> Result<T, CliError> {
     match res {
         Ok(v) => Ok(v),
         Err(PromptError::Cancelled) => Err(CliError::interrupted()),
-        Err(PromptError::NonInteractive) => {
-            Err(CliError::usage("Interactive terminal required for 'crow new' wizard")
-                .with_help("Pass <name> and flags (or --yes) when running non-interactively."))
-        }
+        Err(PromptError::NonInteractive) => Err(CliError::usage(
+            "Interactive terminal required for 'crow new' wizard",
+        )
+        .with_help("Pass <name> and flags (or --yes) when running non-interactively.")),
         Err(e) => Err(CliError::new("prompt_error", e.to_string())),
     }
 }
@@ -644,7 +685,11 @@ pub fn render_choices_summary(
     }
 
     let sep = if st.utf8() { " · " } else { " | " };
-    let ds_part = if ds_name == "None" { "no design system" } else { ds_name };
+    let ds_part = if ds_name == "None" {
+        "no design system"
+    } else {
+        ds_name
+    };
     let mut parts = vec![ds_part.to_string()];
     if resolved.routes || resolved.inject {
         parts.push(features.to_string());
@@ -739,11 +784,7 @@ fn render_tree_children(
             label.push('/');
         }
 
-        let styled_label = if cur.is_dir {
-            st.accent(&label)
-        } else {
-            label
-        };
+        let styled_label = if cur.is_dir { st.accent(&label) } else { label };
         let suffix = match &cur.note {
             Some(note) => format!("  {}", st.dim(note)),
             None => String::new(),
@@ -799,9 +840,9 @@ pub fn render_created_tree(
 /// Shell-quotes a path only when it contains whitespace or shell metacharacters.
 fn format_cd_target(display_dir: &str) -> String {
     let needs_quote = display_dir.is_empty()
-        || display_dir
-            .chars()
-            .any(|c| c.is_whitespace() || matches!(c, '\'' | '"' | '$' | '`' | '\\' | '&' | ';' | '(' | ')'));
+        || display_dir.chars().any(|c| {
+            c.is_whitespace() || matches!(c, '\'' | '"' | '$' | '`' | '\\' | '&' | ';' | '(' | ')')
+        });
     if needs_quote {
         let escaped = display_dir.replace('\'', "'\\''");
         format!("'{escaped}'")
@@ -869,11 +910,7 @@ pub fn render_new_complete(
 }
 
 /// Renders the concise single-line final result used under `-q/--quiet`.
-pub fn render_quiet_summary(
-    project_name: &str,
-    display_dir: &str,
-    profile: TermProfile,
-) -> String {
+pub fn render_quiet_summary(project_name: &str, display_dir: &str, profile: TermProfile) -> String {
     let st = Style::new(profile);
     let cap = max_cols(&st);
     let line = format!(

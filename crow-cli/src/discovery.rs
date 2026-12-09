@@ -109,7 +109,11 @@ fn user_home_dir() -> PathBuf {
     let home = env::var("HOME")
         .ok()
         .filter(|s| !s.trim().is_empty())
-        .or_else(|| env::var("USERPROFILE").ok().filter(|s| !s.trim().is_empty()))
+        .or_else(|| {
+            env::var("USERPROFILE")
+                .ok()
+                .filter(|s| !s.trim().is_empty())
+        })
         .unwrap_or_else(|| ".".to_string());
     PathBuf::from(home)
 }
@@ -191,7 +195,10 @@ pub(crate) fn ensure_owner_only_dir(dir: &Path) -> io::Result<()> {
         if meta.file_type().is_symlink() {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
-                format!("refusing to use symlinked CROW_HOME directory: {}", dir.display()),
+                format!(
+                    "refusing to use symlinked CROW_HOME directory: {}",
+                    dir.display()
+                ),
             ));
         }
         if meta.is_dir() {
@@ -210,7 +217,10 @@ pub(crate) fn ensure_owner_only_dir(dir: &Path) -> io::Result<()> {
             if meta.file_type().is_symlink() {
                 return Err(io::Error::new(
                     io::ErrorKind::InvalidInput,
-                    format!("refusing to use symlinked CROW_HOME directory: {}", dir.display()),
+                    format!(
+                        "refusing to use symlinked CROW_HOME directory: {}",
+                        dir.display()
+                    ),
                 ));
             }
             if !meta.is_dir() {
@@ -435,7 +445,10 @@ impl DaemonLock {
             if meta.file_type().is_symlink() {
                 return Err(io::Error::new(
                     io::ErrorKind::InvalidInput,
-                    format!("refusing to open symlinked lock file: {}", lock_path.display()),
+                    format!(
+                        "refusing to open symlinked lock file: {}",
+                        lock_path.display()
+                    ),
                 ));
             }
         }
@@ -506,7 +519,10 @@ impl DaemonLock {
                 if Instant::now() >= deadline {
                     return Err(io::Error::new(
                         io::ErrorKind::TimedOut,
-                        format!("timed out waiting for daemon lock at {}", lock_path.display()),
+                        format!(
+                            "timed out waiting for daemon lock at {}",
+                            lock_path.display()
+                        ),
                     ));
                 }
                 thread::sleep(Duration::from_millis(25));
@@ -515,13 +531,8 @@ impl DaemonLock {
 
         #[cfg(not(unix))]
         {
-            acquire_atomic_lockfile_with_wait(
-                lock_path,
-                timeout,
-                Duration::from_secs(30),
-                on_wait,
-            )
-            .map(|path| Self { path })
+            acquire_atomic_lockfile_with_wait(lock_path, timeout, Duration::from_secs(30), on_wait)
+                .map(|path| Self { path })
         }
     }
 }
@@ -661,10 +672,10 @@ mod tests {
 
         assert!(parse_daemon_info("not json").is_err());
         assert!(parse_daemon_info("{}").is_err());
-        assert!(
-            parse_daemon_info(r#"{"protocolVersion":1,"transport":"pipe","endpoint":"x","token":"t","pid":1}"#)
-                .is_err()
-        );
+        assert!(parse_daemon_info(
+            r#"{"protocolVersion":1,"transport":"pipe","endpoint":"x","token":"t","pid":1}"#
+        )
+        .is_err());
         assert!(
             parse_daemon_info(r#"{"protocolVersion":1,"transport":"tcp","endpoint":"127.0.0.1:9999","token":"","pid":1}"#)
                 .is_err()
@@ -689,7 +700,10 @@ mod tests {
 
         let guard = DaemonLock::acquire(&flock_path, Duration::from_secs(1)).unwrap();
         let second = DaemonLock::acquire(&flock_path, Duration::from_millis(80));
-        assert!(second.is_err(), "second lock acquire must time out while held");
+        assert!(
+            second.is_err(),
+            "second lock acquire must time out while held"
+        );
         drop(guard);
 
         let third = DaemonLock::acquire(&flock_path, Duration::from_secs(1));

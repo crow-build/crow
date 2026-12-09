@@ -9,7 +9,7 @@
 //! session state (`initialize`, `initialized`, open LSP buffers, and idempotent in-flight LSP
 //! requests).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io::{self, BufRead, BufReader, Read, Write};
 use std::net::Shutdown;
 use std::path::Path;
@@ -39,7 +39,8 @@ pub const MAX_MCP_LINE_BYTES: usize = 16 * 1024 * 1024;
 const MAX_CONSECUTIVE_RECONNECTS: usize = 3;
 /// Bounded timeout for `lsp/attach`, `mcp/attach`, and `initialize` replay handshakes.
 const ATTACH_HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
-/// Maximum incremental `didChange` messages retained per URI before coalescing.
+/// Maximum incremental `didChange` messages retained per URI. Past it the buffer is not replayed
+/// until the editor sends its full text again (see [`LspSessionState::unreplayable`]).
 const MAX_INCREMENTAL_CHANGES_PER_URI: usize = 128;
 
 /// Outcome of reading one newline-delimited MCP message from stdin.
@@ -313,12 +314,9 @@ pub fn run_lsp_daemon_proxy(
     let home = crow_home.to_path_buf();
     let proj = project_dir.to_string();
     let mut stdout = io::stdout();
-    run_lsp_proxy_io(
-        io::stdin(),
-        &mut stdout,
-        err,
-        move || attach_lsp_session(&home, &proj),
-    )
+    run_lsp_proxy_io(io::stdin(), &mut stdout, err, move || {
+        attach_lsp_session(&home, &proj)
+    })
 }
 
 /// Runs `crow mcp` proxying process stdin/stdout to the shared `crow-daemon`.
@@ -333,12 +331,9 @@ pub fn run_mcp_daemon_proxy(
     let proj = project_dir.to_string();
     let host_owned = host.to_string();
     let mut stdout = io::stdout();
-    run_mcp_proxy_io(
-        io::stdin(),
-        &mut stdout,
-        err,
-        move || attach_mcp_session(&home, &proj, &host_owned, port),
-    )
+    run_mcp_proxy_io(io::stdin(), &mut stdout, err, move || {
+        attach_mcp_session(&home, &proj, &host_owned, port)
+    })
 }
 
 enum ProxyEvent {
@@ -355,18 +350,16 @@ fn spawn_daemon_reader(
     conn_gen: u64,
     tx: Sender<ProxyEvent>,
 ) -> thread::JoinHandle<()> {
-    thread::spawn(move || {
-        loop {
-            match protocol::read_frame(&mut stream) {
-                Ok(frame) => {
-                    if tx.send(ProxyEvent::DaemonFrame(conn_gen, frame)).is_err() {
-                        break;
-                    }
-                }
-                Err(_) => {
-                    let _ = tx.send(ProxyEvent::DaemonClosed(conn_gen));
+    thread::spawn(move || loop {
+        match protocol::read_frame(&mut stream) {
+            Ok(frame) => {
+                if tx.send(ProxyEvent::DaemonFrame(conn_gen, frame)).is_err() {
                     break;
                 }
+            }
+            Err(_) => {
+                let _ = tx.send(ProxyEvent::DaemonClosed(conn_gen));
+                break;
             }
         }
     })
@@ -399,7 +392,8 @@ where
             }
         }
     }
-    Err(last_err.unwrap_or_else(|| DaemonError::SpawnFailed("failed to reconnect to crow-daemon".into())))
+    Err(last_err
+        .unwrap_or_else(|| DaemonError::SpawnFailed("failed to reconnect to crow-daemon".into())))
 }
 
 /// Extracts a canonical key for a JSON-RPC request/response `id` field (when present).
@@ -413,28 +407,24 @@ fn extract_rpc_id_key(obj: &JsonValue) -> Option<String> {
         .map(|(_, v)| v.to_json_string())
 }
 
-fn extract_rpc_id_values(val: &JsonValue) -> Vec<JsonValue> {
-    match val {
-        JsonValue::Object(entries) => {
-            if let Some((_, id)) = entries.iter().find(|(k, _)| k == "id") {
-                vec![id.clone()]
-            } else {
-                Vec::new()
-            }
+/// The `id`s of a message or batch; with `requests_only`, only of the requests in it (objects with
+/// a `method`), so a client's replies to server requests never count as its own requests.
+fn extract_rpc_id_values(val: &JsonValue, requests_only: bool) -> Vec<JsonValue> {
+    let id_of = |item: &JsonValue| -> Option<JsonValue> {
+        let JsonValue::Object(entries) = item else {
+            return None;
+        };
+        if requests_only && !entries.iter().any(|(k, _)| k == "method") {
+            return None;
         }
-        JsonValue::Array(items) => items
+        entries
             .iter()
-            .filter_map(|item| {
-                let JsonValue::Object(entries) = item else {
-                    return None;
-                };
-                entries
-                    .iter()
-                    .find(|(k, _)| k == "id")
-                    .map(|(_, id)| id.clone())
-            })
-            .collect(),
-        _ => Vec::new(),
+            .find(|(k, _)| k == "id")
+            .map(|(_, id)| id.clone())
+    };
+    match val {
+        JsonValue::Array(items) => items.iter().filter_map(id_of).collect(),
+        other => id_of(other).into_iter().collect(),
     }
 }
 
@@ -447,6 +437,10 @@ struct LspSessionState {
     shutdown_sent: bool,
     exit_sent: bool,
     open_docs: BTreeMap<String, Vec<Vec<u8>>>,
+    /// Buffers edited incrementally past [`MAX_INCREMENTAL_CHANGES_PER_URI`]: replaying a prefix of
+    /// their edits would rebuild the wrong text, so they are left out until the editor sends the
+    /// whole text again (`didOpen` or a full-sync `didChange`).
+    unreplayable: BTreeSet<String>,
     in_flight: Vec<(String, Vec<u8>)>,
 }
 
@@ -482,6 +476,7 @@ impl LspSessionState {
                     .and_then(|td| td.get("uri"))
                     .and_then(JsonValue::as_str)
                 {
+                    self.unreplayable.remove(uri);
                     self.open_docs.insert(uri.to_string(), vec![raw.to_vec()]);
                 }
             }
@@ -498,6 +493,11 @@ impl LspSessionState {
                         .and_then(JsonValue::as_array)
                         .and_then(|arr| arr.last())
                         .map_or(false, |c| c.get("range").map_or(true, JsonValue::is_null));
+                    if is_full_sync {
+                        self.unreplayable.remove(uri);
+                    } else if self.unreplayable.contains(uri) {
+                        return;
+                    }
                     let entry = self.open_docs.entry(uri.to_string()).or_default();
                     if is_full_sync && !entry.is_empty() {
                         // Preserve original didOpen (metadata/languageId) and keep only the latest
@@ -506,6 +506,9 @@ impl LspSessionState {
                         entry.push(raw.to_vec());
                     } else if entry.len() < MAX_INCREMENTAL_CHANGES_PER_URI {
                         entry.push(raw.to_vec());
+                    } else {
+                        self.open_docs.remove(uri);
+                        self.unreplayable.insert(uri.to_string());
                     }
                 }
             }
@@ -517,6 +520,7 @@ impl LspSessionState {
                     .and_then(JsonValue::as_str)
                 {
                     self.open_docs.remove(uri);
+                    self.unreplayable.remove(uri);
                 }
             }
             _ => {}
@@ -818,7 +822,7 @@ impl McpSessionState {
                 self.initialize_id_key = Some(id_key);
             }
         }
-        for id in extract_rpc_id_values(&parsed) {
+        for id in extract_rpc_id_values(&parsed, true) {
             let key = id.to_json_string();
             self.in_flight_ids.retain(|(k, _)| k != &key);
             self.in_flight_ids.push((key, id));
@@ -832,7 +836,7 @@ impl McpSessionState {
         let Ok(parsed) = json::parse(text) else {
             return;
         };
-        for id in extract_rpc_id_values(&parsed) {
+        for id in extract_rpc_id_values(&parsed, false) {
             let key = id.to_json_string();
             self.in_flight_ids.retain(|(k, _)| k != &key);
             if self.initialize_id_key.as_deref() == Some(key.as_str()) {
@@ -845,7 +849,10 @@ impl McpSessionState {
         for (_, id) in self.in_flight_ids.drain(..) {
             let err_obj = JsonObjectBuilder::new()
                 .int_field("code", -32001)
-                .str_field("message", "crow-daemon restarted while MCP request was in flight")
+                .str_field(
+                    "message",
+                    "crow-daemon restarted while MCP request was in flight",
+                )
                 .build();
             let resp = JsonObjectBuilder::new()
                 .field("error", err_obj)
@@ -1040,8 +1047,8 @@ where
                         }
                     }
                     STREAM_SESSION_EXIT => {
-                        let code = protocol::decode_session_exit_payload(&frame.payload)
-                            .unwrap_or(0);
+                        let code =
+                            protocol::decode_session_exit_payload(&frame.payload).unwrap_or(0);
                         break Ok(code);
                     }
                     _ => {}
@@ -1104,7 +1111,10 @@ mod tests {
         let mut encoded = Vec::new();
         write_lsp_message(&mut encoded, &decoded).unwrap();
         let mut cursor2 = Cursor::new(encoded);
-        assert_eq!(read_lsp_message(&mut cursor2).unwrap().unwrap(), body.as_bytes());
+        assert_eq!(
+            read_lsp_message(&mut cursor2).unwrap().unwrap(),
+            body.as_bytes()
+        );
     }
 
     #[test]
@@ -1115,6 +1125,64 @@ mod tests {
         let mut conflicting =
             Cursor::new(b"Content-Length: 2\r\nContent-Length: 4\r\n\r\n{}".to_vec());
         assert!(read_lsp_message(&mut conflicting).is_err());
+    }
+
+    fn did_change(uri: &str, range: bool, text: &str) -> Vec<u8> {
+        let range = if range {
+            r#""range":{"start":{"line":0,"character":0},"end":{"line":0,"character":0}},"#
+        } else {
+            ""
+        };
+        format!(
+            r#"{{"jsonrpc":"2.0","method":"textDocument/didChange","params":{{"textDocument":{{"uri":"{uri}","version":1}},"contentChanges":[{{{range}"text":"{text}"}}]}}}}"#
+        )
+        .into_bytes()
+    }
+
+    #[test]
+    fn lsp_replay_leaves_out_a_buffer_whose_edits_passed_the_cap_until_its_full_text_returns() {
+        let uri = "file:///a/Main.kt";
+        let mut state = LspSessionState::default();
+        state.observe_outgoing(
+            format!(
+                r#"{{"jsonrpc":"2.0","method":"textDocument/didOpen","params":{{"textDocument":{{"uri":"{uri}","languageId":"kotlin","version":0,"text":""}}}}}}"#
+            )
+            .as_bytes(),
+        );
+        for _ in 1..MAX_INCREMENTAL_CHANGES_PER_URI {
+            state.observe_outgoing(&did_change(uri, true, "x"));
+        }
+        assert_eq!(state.open_docs[uri].len(), MAX_INCREMENTAL_CHANGES_PER_URI);
+        state.observe_outgoing(&did_change(uri, true, "x"));
+        assert!(
+            !state.open_docs.contains_key(uri),
+            "a prefix of the edits would be the wrong text"
+        );
+        state.observe_outgoing(&did_change(uri, true, "x"));
+        assert!(
+            !state.open_docs.contains_key(uri),
+            "nor would the edits after it"
+        );
+        state.observe_outgoing(&did_change(uri, false, "fun main() {}"));
+        assert_eq!(
+            state.open_docs[uri],
+            vec![did_change(uri, false, "fun main() {}")]
+        );
+    }
+
+    #[test]
+    fn mcp_counts_only_requests_as_in_flight() {
+        let mut state = McpSessionState::default();
+        state.observe_outgoing(br#"{"jsonrpc":"2.0","id":7,"result":{}}"#);
+        state.observe_outgoing(br#"[{"jsonrpc":"2.0","id":8,"method":"tools/call"},{"jsonrpc":"2.0","id":9,"result":{}}]"#);
+        let ids: Vec<&str> = state
+            .in_flight_ids
+            .iter()
+            .map(|(k, _)| k.as_str())
+            .collect();
+        assert_eq!(ids, vec!["8"]);
+        state.observe_incoming(br#"{"jsonrpc":"2.0","id":8,"result":{}}"#);
+        assert!(state.in_flight_ids.is_empty());
     }
 
     #[test]

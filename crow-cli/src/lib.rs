@@ -16,10 +16,10 @@ pub mod new_cmd;
 pub mod preview_output;
 pub mod progress;
 pub mod project_version;
-pub mod setup;
-pub mod sha256;
 pub mod prompt;
 pub mod protocol;
+pub mod setup;
+pub mod sha256;
 pub mod skills;
 pub mod spec;
 pub mod stdio_proxy;
@@ -156,7 +156,13 @@ where
         Ok(p) => p,
         Err(parse_err) => {
             let caps = TermCaps::detect(parse_err.json, false, parse_err.no_color, false, false);
-            return emit_cli_error(&parse_err.error, parse_err.json, caps.stderr_profile(), out, err);
+            return emit_cli_error(
+                &parse_err.error,
+                parse_err.json,
+                caps.stderr_profile(),
+                out,
+                err,
+            );
         }
     };
 
@@ -347,7 +353,12 @@ where
                     let _ = writeln!(err, "  {} {line}", Style::new(profile).ok_glyph());
                 }
             };
-            match upgrade::run_for_channel(version.as_deref(), crow_home, channel_override, &mut log) {
+            match upgrade::run_for_channel(
+                version.as_deref(),
+                crow_home,
+                channel_override,
+                &mut log,
+            ) {
                 Ok(outcome) => {
                     let (payload, text) = match outcome {
                         upgrade::Outcome::Upgraded { from, to } => (
@@ -393,13 +404,20 @@ where
                 err,
             ) {
                 Ok(RpcOutcome::Success { result, .. }) => result,
-                Ok(RpcOutcome::RpcError { code, message, data }) => {
+                Ok(RpcOutcome::RpcError {
+                    code,
+                    message,
+                    data,
+                }) => {
                     return emit_rpc_error(code, message, data.as_ref(), json, cwd, caps, out, err);
                 }
                 Err(code) => return code,
             };
             let status = project_version::Status::from_json(&result);
-            if let Some(status) = status.as_ref().filter(|s| s.relation == project_version::Relation::Newer) {
+            if let Some(status) = status
+                .as_ref()
+                .filter(|s| s.relation == project_version::Relation::Newer)
+            {
                 // The daemon never downgrades a manifest; the fix is a newer crow.
                 let (message, help) = project_version::mismatch_warning(status).unwrap_or_default();
                 let cli_err = CliError::new("project_newer", message).with_help(help);
@@ -573,7 +591,17 @@ where
             if let Some(vc) = version_code {
                 b = b.int_field("versionCode", vc);
             }
-            route_to_daemon("build/android", b.build(), json, false, crow_home, cwd, caps, out, err)
+            route_to_daemon(
+                "build/android",
+                b.build(),
+                json,
+                false,
+                crow_home,
+                cwd,
+                caps,
+                out,
+                err,
+            )
         }
         Command::Run {
             release,
@@ -611,7 +639,17 @@ where
             if let Some(vc) = version_code {
                 b = b.int_field("versionCode", vc);
             }
-            route_to_daemon("build/run", b.build(), json, false, crow_home, cwd, caps, out, err)
+            route_to_daemon(
+                "build/run",
+                b.build(),
+                json,
+                false,
+                crow_home,
+                cwd,
+                caps,
+                out,
+                err,
+            )
         }
         Command::Add {
             coordinate,
@@ -628,7 +666,17 @@ where
                 .bool_field("test", test)
                 .bool_field("json", json)
                 .build();
-            route_to_daemon("build/add", params, json, false, crow_home, cwd, caps, out, err)
+            route_to_daemon(
+                "build/add",
+                params,
+                json,
+                false,
+                crow_home,
+                cwd,
+                caps,
+                out,
+                err,
+            )
         }
         Command::Schema {
             out: out_path,
@@ -671,7 +719,17 @@ where
             if let Some(vc) = version_code {
                 b = b.int_field("versionCode", vc);
             }
-            route_to_daemon("live/dev", b.build(), json, true, crow_home, cwd, caps, out, err)
+            route_to_daemon(
+                "live/dev",
+                b.build(),
+                json,
+                true,
+                crow_home,
+                cwd,
+                caps,
+                out,
+                err,
+            )
         }
         Command::Inspect {
             target,
@@ -702,7 +760,17 @@ where
             if let Some(yv) = y {
                 b = b.field("y", JsonValue::Float(yv));
             }
-            route_to_daemon("live/inspect", b.build(), json, false, crow_home, cwd, caps, out, err)
+            route_to_daemon(
+                "live/inspect",
+                b.build(),
+                json,
+                false,
+                crow_home,
+                cwd,
+                caps,
+                out,
+                err,
+            )
         }
         Command::Test {
             filter,
@@ -721,7 +789,17 @@ where
                 .bool_field("json", json)
                 .field("env", build_client_env_node())
                 .build();
-            route_to_daemon("build/test", params, json, false, crow_home, cwd, caps, out, err)
+            route_to_daemon(
+                "build/test",
+                params,
+                json,
+                false,
+                crow_home,
+                cwd,
+                caps,
+                out,
+                err,
+            )
         }
         Command::Preview {
             out_dir,
@@ -748,7 +826,17 @@ where
             if let Some(d) = density {
                 b = b.field("density", JsonValue::Float(d));
             }
-            route_to_daemon("build/preview", b.build(), json, false, crow_home, cwd, caps, out, err)
+            route_to_daemon(
+                "build/preview",
+                b.build(),
+                json,
+                false,
+                crow_home,
+                cwd,
+                caps,
+                out,
+                err,
+            )
         }
         Command::Format {
             paths,
@@ -766,7 +854,17 @@ where
                     JsonValue::Array(paths.into_iter().map(JsonValue::String).collect()),
                 )
                 .build();
-            route_to_daemon("build/format", params, json, false, crow_home, cwd, caps, out, err)
+            route_to_daemon(
+                "build/format",
+                params,
+                json,
+                false,
+                crow_home,
+                cwd,
+                caps,
+                out,
+                err,
+            )
         }
         Command::Lint {
             strict,
@@ -788,7 +886,17 @@ where
             if let Some(ml) = max_lines {
                 b = b.int_field("maxLines", ml);
             }
-            route_to_daemon("project/lint", b.build(), json, false, crow_home, cwd, caps, out, err)
+            route_to_daemon(
+                "project/lint",
+                b.build(),
+                json,
+                false,
+                crow_home,
+                cwd,
+                caps,
+                out,
+                err,
+            )
         }
         Command::Mcp {
             project_dir,
@@ -930,7 +1038,8 @@ where
                         .build();
                     let _ = writeln!(out, "{}", payload.to_json_string());
                 } else {
-                    let endpoint = human::format_home_path(Path::new(&info.endpoint), home.as_deref());
+                    let endpoint =
+                        human::format_home_path(Path::new(&info.endpoint), home.as_deref());
                     let _ = writeln!(
                         out,
                         "crow-daemon: running (pid {}, {}:{}, ping {})",
@@ -958,30 +1067,31 @@ where
         },
         DaemonCommand::Start { json } => {
             match daemon::ensure_daemon_running_with_caps(crow_home, caps, err) {
-            Ok((info, _stream)) => {
-                if json {
-                    let payload = JsonObjectBuilder::new()
-                        .bool_field("ok", true)
-                        .bool_field("running", true)
-                        .int_field("pid", i64::from(info.pid))
-                        .str_field("transport", info.transport.as_str())
-                        .str_field("endpoint", &info.endpoint)
-                        .int_field("protocolVersion", i64::from(info.protocol_version))
-                        .build();
-                    let _ = writeln!(out, "{}", payload.to_json_string());
-                } else {
-                    let endpoint = human::format_home_path(Path::new(&info.endpoint), home.as_deref());
-                    let _ = writeln!(
-                        out,
-                        "crow-daemon: running (pid {}, {}:{})",
-                        info.pid,
-                        info.transport.as_str(),
-                        endpoint
-                    );
+                Ok((info, _stream)) => {
+                    if json {
+                        let payload = JsonObjectBuilder::new()
+                            .bool_field("ok", true)
+                            .bool_field("running", true)
+                            .int_field("pid", i64::from(info.pid))
+                            .str_field("transport", info.transport.as_str())
+                            .str_field("endpoint", &info.endpoint)
+                            .int_field("protocolVersion", i64::from(info.protocol_version))
+                            .build();
+                        let _ = writeln!(out, "{}", payload.to_json_string());
+                    } else {
+                        let endpoint =
+                            human::format_home_path(Path::new(&info.endpoint), home.as_deref());
+                        let _ = writeln!(
+                            out,
+                            "crow-daemon: running (pid {}, {}:{})",
+                            info.pid,
+                            info.transport.as_str(),
+                            endpoint
+                        );
+                    }
+                    EXIT_OK
                 }
-                EXIT_OK
-            }
-            Err(e) => emit_cli_error(&e.to_cli_error(), json, caps.stderr_profile(), out, err),
+                Err(e) => emit_cli_error(&e.to_cli_error(), json, caps.stderr_profile(), out, err),
             }
         }
         DaemonCommand::Stop { json } => match daemon::stop_daemon(crow_home) {
@@ -1053,7 +1163,10 @@ where
                 .flatten()
                 .filter(|info| discovery::is_pid_alive(info.pid));
             if live_pid.is_none()
-                && matches!(daemon::probe_status(crow_home), DaemonStatus::Stopped { .. })
+                && matches!(
+                    daemon::probe_status(crow_home),
+                    DaemonStatus::Stopped { .. }
+                )
             {
                 if json {
                     let payload = if stop {
@@ -1084,7 +1197,17 @@ where
                 if let Some(p) = port {
                     b = b.int_field("port", i64::from(p));
                 }
-                route_to_daemon("live/stop", b.build(), json, false, crow_home, cwd, caps, out, err)
+                route_to_daemon(
+                    "live/stop",
+                    b.build(),
+                    json,
+                    false,
+                    crow_home,
+                    cwd,
+                    caps,
+                    out,
+                    err,
+                )
             } else {
                 route_to_daemon(
                     "live/sessions",
@@ -1106,16 +1229,15 @@ where
         } => {
             let log_path = discovery::daemon_log_path(crow_home);
             let filter_project = resolve_log_filter_project(cwd, project_dir.as_deref());
-            let tail = daemon::read_log_tail_for_project(
-                &log_path,
-                lines,
-                filter_project.as_deref(),
-            );
+            let tail =
+                daemon::read_log_tail_for_project(&log_path, lines, filter_project.as_deref());
             if json {
                 let line_values: Vec<JsonValue> = if tail.is_empty() {
                     Vec::new()
                 } else {
-                    tail.lines().map(|l| JsonValue::String(l.to_string())).collect()
+                    tail.lines()
+                        .map(|l| JsonValue::String(l.to_string()))
+                        .collect()
                 };
                 let payload = JsonObjectBuilder::new()
                     .bool_field("ok", true)
@@ -1182,7 +1304,10 @@ where
     let (json, result) = match sub {
         SkillsCommand::List { project_dir, json } => {
             let project = skills::resolve_skills_project_dir(cwd, project_dir.as_deref());
-            (json, skills::cmd_list(crow_home, &project, json, exe.as_deref(), out))
+            (
+                json,
+                skills::cmd_list(crow_home, &project, json, exe.as_deref(), out),
+            )
         }
         SkillsCommand::Add {
             names,
@@ -1250,11 +1375,8 @@ where
     let display_target = format_display_path(&target_dir, cwd, home.as_deref());
 
     if !json_mode && !caps.quiet {
-        let summary = new_cmd::render_choices_summary(
-            &resolved,
-            &display_target,
-            caps.stderr_profile(),
-        );
+        let summary =
+            new_cmd::render_choices_summary(&resolved, &display_target, caps.stderr_profile());
         let _ = writeln!(err, "{summary}\n");
         let _ = err.flush();
     }
@@ -1411,7 +1533,16 @@ where
                     }
                 }
             } else {
-                render_failed_rpc_result(&result, output.as_deref(), exit_code, None, cwd, caps, out, err);
+                render_failed_rpc_result(
+                    &result,
+                    output.as_deref(),
+                    exit_code,
+                    None,
+                    cwd,
+                    caps,
+                    out,
+                    err,
+                );
             }
             exit_code
         }
@@ -1448,11 +1579,7 @@ fn extract_relative_created_files(result: &JsonValue, project_dir: &Path) -> Opt
         let rel = p
             .strip_prefix(project_dir)
             .ok()
-            .or_else(|| {
-                canon_proj
-                    .as_ref()
-                    .and_then(|cp| p.strip_prefix(cp).ok())
-            })
+            .or_else(|| canon_proj.as_ref().and_then(|cp| p.strip_prefix(cp).ok()))
             .map(|r| r.display().to_string())
             .unwrap_or_else(|| {
                 p.file_name()
@@ -1521,7 +1648,13 @@ where
     let (info, mut stream) = match daemon::ensure_daemon_running_with_caps(crow_home, caps, err) {
         Ok(pair) => pair,
         Err(e) => {
-            let code = emit_cli_error(&e.to_cli_error(), json_mode, caps.stderr_profile(), out, err);
+            let code = emit_cli_error(
+                &e.to_cli_error(),
+                json_mode,
+                caps.stderr_profile(),
+                out,
+                err,
+            );
             return Err(code);
         }
     };
@@ -1655,7 +1788,9 @@ fn check_project_version<Err: Write>(
         Some(v) if v != CROW_VERSION => {}
         _ => return None,
     }
-    let params = JsonObjectBuilder::new().str_field("projectDir", project_dir).build();
+    let params = JsonObjectBuilder::new()
+        .str_field("projectDir", project_dir)
+        .build();
     let mut sink = std::io::sink();
     let status = match call_daemon_rpc(
         "project/version",
@@ -1670,7 +1805,11 @@ fn check_project_version<Err: Write>(
         Ok(RpcOutcome::Success { result, .. }) => Status::from_json(&result)?,
         Ok(_) => return None,
         Err(EXIT_INTERRUPTED) => {
-            let _ = writeln!(err, "{}", Style::new(caps.stderr_profile()).render_cancelled());
+            let _ = writeln!(
+                err,
+                "{}",
+                Style::new(caps.stderr_profile()).render_cancelled()
+            );
             return Some(EXIT_INTERRUPTED);
         }
         Err(_) => return None,
@@ -1782,14 +1921,31 @@ where
                 let normalized = error::normalize_daemon_json_result(result, exit_code);
                 let _ = writeln!(out, "{}", normalized.to_json_string());
             } else if exit_code == 0 {
-                render_successful_rpc_result(method, &result, output.as_deref(), cwd, caps, out, err);
+                render_successful_rpc_result(
+                    method,
+                    &result,
+                    output.as_deref(),
+                    cwd,
+                    caps,
+                    out,
+                    err,
+                );
             } else {
                 let stopped = match method {
                     "build/test" => Some("test compilation failed"),
                     "build/preview" => Some("preview rendering failed"),
                     _ => Some("the build stopped"),
                 };
-                render_failed_rpc_result(&result, output.as_deref(), exit_code, stopped, cwd, caps, out, err);
+                render_failed_rpc_result(
+                    &result,
+                    output.as_deref(),
+                    exit_code,
+                    stopped,
+                    cwd,
+                    caps,
+                    out,
+                    err,
+                );
             }
             exit_code
         }
@@ -1864,11 +2020,8 @@ fn render_successful_rpc_result<Out: Write, Err: Write>(
 
     if method == "build/test" {
         if let Some(report) = test_output::TestReport::from_json(result) {
-            let rendered = test_output::render_test_report(
-                &report,
-                caps.quiet,
-                caps.stdout_profile(),
-            );
+            let rendered =
+                test_output::render_test_report(&report, caps.quiet, caps.stdout_profile());
             let _ = write_line(out, &rendered);
             return;
         }
@@ -1876,11 +2029,8 @@ fn render_successful_rpc_result<Out: Write, Err: Write>(
 
     if method == "build/preview" {
         if let Some(report) = preview_output::PreviewReport::from_json(result) {
-            let rendered = preview_output::render_preview_report(
-                &report,
-                caps.quiet,
-                caps.stdout_profile(),
-            );
+            let rendered =
+                preview_output::render_preview_report(&report, caps.quiet, caps.stdout_profile());
             let _ = write_line(out, &rendered);
             return;
         }
@@ -1923,11 +2073,8 @@ fn render_failed_rpc_result<Out: Write, Err: Write>(
     // so `crow test | grep` always sees the cases; the exit code carries the failure.
     if let Some(report) = test_output::TestReport::from_json(result) {
         if !report.cases.is_empty() {
-            let rendered = test_output::render_test_report(
-                &report,
-                caps.quiet,
-                caps.stdout_profile(),
-            );
+            let rendered =
+                test_output::render_test_report(&report, caps.quiet, caps.stdout_profile());
             let _ = write_line(out, &rendered);
             return;
         }
@@ -1935,11 +2082,8 @@ fn render_failed_rpc_result<Out: Write, Err: Write>(
 
     if let Some(report) = preview_output::PreviewReport::from_json(result) {
         if !report.previews.is_empty() {
-            let rendered = preview_output::render_preview_report(
-                &report,
-                caps.quiet,
-                caps.stdout_profile(),
-            );
+            let rendered =
+                preview_output::render_preview_report(&report, caps.quiet, caps.stdout_profile());
             let _ = write_line(out, &rendered);
             return;
         }
@@ -2065,7 +2209,11 @@ fn emit_cancelled<Out: Write, Err: Write>(
     err: &mut Err,
 ) {
     if json_mode {
-        let _ = writeln!(out, "{}", CliError::interrupted().to_json_envelope().to_json_string());
+        let _ = writeln!(
+            out,
+            "{}",
+            CliError::interrupted().to_json_envelope().to_json_string()
+        );
     } else {
         let _ = writeln!(err, "{}", Style::new(profile).render_cancelled());
     }

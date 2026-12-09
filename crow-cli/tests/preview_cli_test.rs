@@ -71,7 +71,10 @@ fn parses_preview_flags_and_rejects_missing_out_or_bad_density() {
     let code = crow_cli::run(&["preview"], &mut out, &mut err);
     assert_eq!(code, EXIT_USAGE);
     let err_str = String::from_utf8(err).unwrap();
-    assert!(err_str.contains("--out"), "expected --out in error:\n{err_str}");
+    assert!(
+        err_str.contains("--out"),
+        "expected --out in error:\n{err_str}"
+    );
 
     let mut jout = Vec::new();
     let mut jerr = Vec::new();
@@ -92,17 +95,31 @@ fn parses_preview_flags_and_rejects_missing_out_or_bad_density() {
     for bad in ["0", "-2.5", "NaN", "abc"] {
         let e = cli::parse_args(&["preview", "--out", "out", "--density", bad]).unwrap_err();
         assert_eq!(e.error.exit_code, EXIT_USAGE, "density={bad}");
-        assert!(e.error.message.contains("--density"), "density={bad}: {}", e.error.message);
+        assert!(
+            e.error.message.contains("--density"),
+            "density={bad}: {}",
+            e.error.message
+        );
     }
 }
 
 #[test]
 fn help_and_completions_include_preview_command_and_flags() {
     let root_help = cli::render_help(None);
-    assert!(root_help.contains("preview --out"), "root help:\n{root_help}");
+    assert!(
+        root_help.contains("preview --out"),
+        "root help:\n{root_help}"
+    );
 
     let preview_help = cli::render_help(Some("preview"));
-    for needle in ["--out", "--filter", "--density", "--dump", "--locked", "--json"] {
+    for needle in [
+        "--out",
+        "--filter",
+        "--density",
+        "--dump",
+        "--locked",
+        "--json",
+    ] {
         assert!(
             preview_help.contains(needle),
             "preview --help missing '{needle}':\n{preview_help}"
@@ -111,7 +128,10 @@ fn help_and_completions_include_preview_command_and_flags() {
 
     for shell in completions::SHELLS {
         let script = completions::script(shell).unwrap();
-        assert!(script.contains("preview"), "{shell} completion missing 'preview'");
+        assert!(
+            script.contains("preview"),
+            "{shell} completion missing 'preview'"
+        );
         for flag in ["out", "filter", "density", "dump", "locked"] {
             let expected = if *shell == "fish" {
                 format!("-l {flag}")
@@ -168,14 +188,23 @@ fn preview_routes_build_preview_rpc_and_renders_human_and_json_envelopes() {
 
             let req_frame = protocol::read_frame(&mut conn).unwrap();
             let req = json::parse(std::str::from_utf8(&req_frame.payload).unwrap()).unwrap();
-            assert_eq!(req.get("method").and_then(JsonValue::as_str), Some("build/preview"));
+            assert_eq!(
+                req.get("method").and_then(JsonValue::as_str),
+                Some("build/preview")
+            );
             let req_id = req.get("id").and_then(JsonValue::as_i64).unwrap();
             let params = req.get("params").unwrap();
-            assert_eq!(params.get("outDir").and_then(JsonValue::as_str), Some("build/previews"));
+            assert_eq!(
+                params.get("outDir").and_then(JsonValue::as_str),
+                Some("build/previews")
+            );
 
             let result = if run_idx < 2 {
                 if run_idx == 1 {
-                    assert_eq!(params.get("filter").and_then(JsonValue::as_str), Some("Dark"));
+                    assert_eq!(
+                        params.get("filter").and_then(JsonValue::as_str),
+                        Some("Dark")
+                    );
                     assert_eq!(params.get("density").and_then(JsonValue::as_f64), Some(2.0));
                     assert_eq!(params.get("dump").and_then(JsonValue::as_bool), Some(true));
                 }
@@ -265,7 +294,10 @@ fn preview_routes_build_preview_rpc_and_renders_human_and_json_envelopes() {
     assert_eq!(c2, EXIT_OK);
     let j2 = json::parse(String::from_utf8(out2).unwrap().trim()).unwrap();
     assert_eq!(j2.get("ok").and_then(JsonValue::as_bool), Some(true));
-    assert_eq!(j2.get("outDir").and_then(JsonValue::as_str), Some("build/previews"));
+    assert_eq!(
+        j2.get("outDir").and_then(JsonValue::as_str),
+        Some("build/previews")
+    );
     assert_eq!(j2.get("durationMs").and_then(JsonValue::as_u64), Some(3620));
     let arr = j2.get("previews").and_then(JsonValue::as_array).unwrap();
     assert_eq!(arr.len(), 1);
@@ -277,13 +309,23 @@ fn preview_routes_build_preview_rpc_and_renders_human_and_json_envelopes() {
     // 3. Failure in --json mode exits 1 with ok=false and error object.
     let mut out3 = Vec::new();
     let mut err3 = Vec::new();
-    let p3 = cli::parse_args(&["preview", "--out", "build/previews", "--filter", "Missing", "--json"]).unwrap();
+    let p3 = cli::parse_args(&[
+        "preview",
+        "--out",
+        "build/previews",
+        "--filter",
+        "Missing",
+        "--json",
+    ])
+    .unwrap();
     let c3 = crow_cli::execute(p3, &home, &proj, &mut out3, &mut err3);
     assert_eq!(c3, EXIT_FAILED);
     let j3 = json::parse(String::from_utf8(out3).unwrap().trim()).unwrap();
     assert_eq!(j3.get("ok").and_then(JsonValue::as_bool), Some(false));
     assert_eq!(
-        j3.get("error").and_then(|e| e.get("kind")).and_then(JsonValue::as_str),
+        j3.get("error")
+            .and_then(|e| e.get("kind"))
+            .and_then(JsonValue::as_str),
         Some("preview_failed")
     );
 

@@ -54,11 +54,7 @@ impl DoctorReport {
             .unwrap_or(11)
             .max(11);
         for c in &self.checks {
-            let badge = if c.ok {
-                st.ok_glyph()
-            } else {
-                st.err_glyph()
-            };
+            let badge = if c.ok { st.ok_glyph() } else { st.err_glyph() };
             out.push_str(&format!(
                 "  {badge} {:<width$}  {}\n",
                 c.name,
@@ -332,7 +328,8 @@ fn resolve_java_in(
 }
 
 pub(crate) fn check_java(env: &DoctorEnv) -> DoctorCheck {
-    if let Some(java) = resolve_java_in(env, Path::new("/Library/Java/JavaVirtualMachines"), false) {
+    if let Some(java) = resolve_java_in(env, Path::new("/Library/Java/JavaVirtualMachines"), false)
+    {
         return make_java_check(&java.version, &java.location);
     }
 
@@ -340,7 +337,9 @@ pub(crate) fn check_java(env: &DoctorEnv) -> DoctorCheck {
         name: "java".into(),
         ok: false,
         detail: "Not found in JAVA_HOME, PATH, or $CROW_HOME/jdk".into(),
-        hint: Some("Run 'crow setup' (or 'crow doctor --fix') to install JDK 21 automatically.".into()),
+        hint: Some(
+            "Run 'crow setup' (or 'crow doctor --fix') to install JDK 21 automatically.".into(),
+        ),
     }
 }
 
@@ -354,7 +353,9 @@ fn make_java_check(version: &str, location: &str) -> DoctorCheck {
         hint: if ok {
             None
         } else {
-            Some("Run 'crow setup' (or 'crow doctor --fix') to install JDK 21 automatically.".into())
+            Some(
+                "Run 'crow setup' (or 'crow doctor --fix') to install JDK 21 automatically.".into(),
+            )
         },
     }
 }
@@ -465,7 +466,11 @@ pub(crate) fn find_sdk_dir(env: &DoctorEnv) -> Option<PathBuf> {
 
     // 3. Standard user SDK locations.
     if let Some(home) = env.get("HOME").or_else(|| env.get("USERPROFILE")) {
-        for rel in ["Library/Android/sdk", "Android/Sdk", "AppData/Local/Android/Sdk"] {
+        for rel in [
+            "Library/Android/sdk",
+            "Android/Sdk",
+            "AppData/Local/Android/Sdk",
+        ] {
             let p = PathBuf::from(home).join(rel);
             if p.is_dir() {
                 return Some(p);
@@ -599,7 +604,11 @@ fn check_android_jar(sdk_dir: Option<&Path>, env: &DoctorEnv) -> DoctorCheck {
             (detected, lbl)
         }
     };
-    let jar = sdk_dir.map(|d| d.join("platforms").join(format!("android-{sdk}")).join("android.jar"));
+    let jar = sdk_dir.map(|d| {
+        d.join("platforms")
+            .join(format!("android-{sdk}"))
+            .join("android.jar")
+    });
     match jar {
         Some(j) if j.is_file() => DoctorCheck {
             name: "android.jar".into(),
@@ -623,7 +632,12 @@ fn check_android_jar(sdk_dir: Option<&Path>, env: &DoctorEnv) -> DoctorCheck {
 fn check_devices(adb: Option<&Path>) -> DoctorCheck {
     let name = "devices".to_string();
     let Some(adb) = adb else {
-        return DoctorCheck { name, ok: true, detail: "not checked (no adb)".into(), hint: None };
+        return DoctorCheck {
+            name,
+            ok: true,
+            detail: "not checked (no adb)".into(),
+            hint: None,
+        };
     };
     let output = std::process::Command::new(adb)
         .arg("devices")
@@ -631,7 +645,12 @@ fn check_devices(adb: Option<&Path>) -> DoctorCheck {
         .stderr(std::process::Stdio::null())
         .output();
     let Ok(output) = output else {
-        return DoctorCheck { name, ok: true, detail: "not checked (adb didn't run)".into(), hint: None };
+        return DoctorCheck {
+            name,
+            ok: true,
+            detail: "not checked (adb didn't run)".into(),
+            hint: None,
+        };
     };
     let text = String::from_utf8_lossy(&output.stdout);
     let (mut ready, mut unauthorized, mut offline) = (0, 0, 0);
@@ -645,7 +664,9 @@ fn check_devices(adb: Option<&Path>) -> DoctorCheck {
     }
     let mut detail = format!("{ready} connected");
     if unauthorized > 0 {
-        detail.push_str(&format!(", {unauthorized} unauthorized (accept the prompt on the phone)"));
+        detail.push_str(&format!(
+            ", {unauthorized} unauthorized (accept the prompt on the phone)"
+        ));
     }
     if offline > 0 {
         detail.push_str(&format!(", {offline} offline"));
@@ -653,13 +674,21 @@ fn check_devices(adb: Option<&Path>) -> DoctorCheck {
     if ready == 0 {
         detail.push_str(" (crow run and crow dev need a phone with USB debugging or an emulator; run 'crow setup --emulator' to create one)");
     }
-    DoctorCheck { name, ok: true, detail, hint: None }
+    DoctorCheck {
+        name,
+        ok: true,
+        detail,
+        hint: None,
+    }
 }
 
 fn check_daemon_jars(crow_home: &Path) -> DoctorCheck {
     match crate::daemon::find_daemon_classpath(crow_home) {
         Some(cp) => {
-            let jars = cp.split(if cfg!(windows) { ';' } else { ':' }).filter(|p| !p.is_empty()).count();
+            let jars = cp
+                .split(if cfg!(windows) { ';' } else { ':' })
+                .filter(|p| !p.is_empty())
+                .count();
             DoctorCheck {
                 name: "daemon jars".into(),
                 ok: true,
@@ -957,7 +986,11 @@ mod tests {
         let report = diagnose(&env);
         let elapsed = start.elapsed();
 
-        assert!(report.all_ok(), "expected all checks ok, got:\n{}", report.format_table());
+        assert!(
+            report.all_ok(),
+            "expected all checks ok, got:\n{}",
+            report.format_table()
+        );
         let names: Vec<&str> = report.checks.iter().map(|c| c.name.as_str()).collect();
         assert_eq!(
             names,
@@ -991,9 +1024,17 @@ mod tests {
         )
         .unwrap();
         let missing = diagnose(&env);
-        let jar = missing.checks.iter().find(|c| c.name == "android.jar").unwrap();
+        let jar = missing
+            .checks
+            .iter()
+            .find(|c| c.name == "android.jar")
+            .unwrap();
         assert!(!jar.ok);
-        assert!(jar.detail.contains("API 35") && jar.detail.contains("this project"), "{}", jar.detail);
+        assert!(
+            jar.detail.contains("API 35") && jar.detail.contains("this project"),
+            "{}",
+            jar.detail
+        );
         assert_eq!(
             jar.hint.as_deref(),
             Some("Run 'crow setup' (or 'crow doctor --fix'), or install manually: android sdk install platforms/android-35")
@@ -1064,7 +1105,8 @@ mod tests {
 
     #[test]
     fn sdk_dir_and_compile_sdk_overrides_isolate_from_host_sdk_and_path_adb() {
-        let base = std::env::temp_dir().join(format!("crow-doctor-overrides-{}", std::process::id()));
+        let base =
+            std::env::temp_dir().join(format!("crow-doctor-overrides-{}", std::process::id()));
         let _ = fs::remove_dir_all(&base);
 
         let host_sdk = base.join("host-sdk");
@@ -1122,11 +1164,18 @@ mod tests {
         assert_eq!(find_sdk_dir(&env_override), Some(override_sdk));
         assert_eq!(find_adb_binary(&env_override), None);
         let report = diagnose(&env_override);
-        let jar = report.checks.iter().find(|c| c.name == "android.jar").unwrap();
+        let jar = report
+            .checks
+            .iter()
+            .find(|c| c.name == "android.jar")
+            .unwrap();
         assert!(jar.ok, "expected API 35 android.jar ok: {jar:?}");
         assert!(jar.detail.contains("API 35"), "{}", jar.detail);
         let adb = report.checks.iter().find(|c| c.name == "adb").unwrap();
-        assert!(!adb.ok, "expected PATH adb to be skipped under sdk_dir_override");
+        assert!(
+            !adb.ok,
+            "expected PATH adb to be skipped under sdk_dir_override"
+        );
 
         let _ = fs::remove_dir_all(&base);
     }

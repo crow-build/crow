@@ -80,13 +80,7 @@ impl TermCaps {
     ///
     /// Reads only the specific environment variables needed (avoiding full-environment copies on
     /// fast-path startup).
-    pub fn detect(
-        json: bool,
-        yes: bool,
-        no_color_flag: bool,
-        quiet: bool,
-        verbose: bool,
-    ) -> Self {
+    pub fn detect(json: bool, yes: bool, no_color_flag: bool, quiet: bool, verbose: bool) -> Self {
         let mut env_vars = BTreeMap::new();
         for key in [
             "TERM",
@@ -845,7 +839,13 @@ mod unix_impl {
         let mut written = 0;
         while written < bytes.len() {
             // SAFETY: `bytes` slice pointer and remaining length are valid; `write` is async-signal-safe.
-            let n = unsafe { write(fd, bytes.as_ptr().add(written).cast(), bytes.len() - written) };
+            let n = unsafe {
+                write(
+                    fd,
+                    bytes.as_ptr().add(written).cast(),
+                    bytes.len() - written,
+                )
+            };
             if n <= 0 {
                 break;
             }
@@ -910,9 +910,7 @@ mod unix_impl {
     }
 
     pub fn exit_raw_mode() {
-        if RAW_ACTIVE.swap(false, Ordering::SeqCst)
-            && TERMIOS_STATE.load(Ordering::Acquire) == 2
-        {
+        if RAW_ACTIVE.swap(false, Ordering::SeqCst) && TERMIOS_STATE.load(Ordering::Acquire) == 2 {
             let fd = RAW_FD.load(Ordering::SeqCst);
             if fd >= 0 {
                 // SAFETY: `ORIGINAL_TERMIOS` was initialized once and is immutable once state == 2.
@@ -1112,7 +1110,18 @@ mod tests {
         let utf8_env = env_map(&[("LANG", "en_US.UTF-8")]);
 
         // Interactive TTY with UTF-8.
-        let caps = TermCaps::from_parts(true, true, true, Some((120, 40)), &utf8_env, false, false, false, false, false);
+        let caps = TermCaps::from_parts(
+            true,
+            true,
+            true,
+            Some((120, 40)),
+            &utf8_env,
+            false,
+            false,
+            false,
+            false,
+            false,
+        );
         assert!(caps.is_interactive());
         assert!(caps.color_stdout());
         assert!(caps.color_stderr());
@@ -1120,44 +1129,138 @@ mod tests {
         assert_eq!(caps.width, 120);
 
         // Piped stdout disables stdout color, keeps stderr color and prompts (stdin & stderr TTY).
-        let piped_out = TermCaps::from_parts(true, false, true, Some((100, 30)), &utf8_env, false, false, false, false, false);
+        let piped_out = TermCaps::from_parts(
+            true,
+            false,
+            true,
+            Some((100, 30)),
+            &utf8_env,
+            false,
+            false,
+            false,
+            false,
+            false,
+        );
         assert!(!piped_out.color_stdout());
         assert!(piped_out.color_stderr());
         assert!(piped_out.is_interactive());
 
         // NO_COLOR disables color even when FORCE_COLOR is also set.
-        let no_col_env = env_map(&[("LANG", "en_US.UTF-8"), ("NO_COLOR", "1"), ("FORCE_COLOR", "1")]);
-        let nc = TermCaps::from_parts(true, true, true, Some((80, 24)), &no_col_env, false, false, false, false, false);
+        let no_col_env = env_map(&[
+            ("LANG", "en_US.UTF-8"),
+            ("NO_COLOR", "1"),
+            ("FORCE_COLOR", "1"),
+        ]);
+        let nc = TermCaps::from_parts(
+            true,
+            true,
+            true,
+            Some((80, 24)),
+            &no_col_env,
+            false,
+            false,
+            false,
+            false,
+            false,
+        );
         assert!(!nc.color_stdout());
         assert!(!nc.color_stderr());
 
         // FORCE_COLOR / CLICOLOR_FORCE forces color even when piped.
         let fc_env = env_map(&[("FORCE_COLOR", "1")]);
-        let fc = TermCaps::from_parts(false, false, false, None, &fc_env, false, false, false, false, false);
+        let fc = TermCaps::from_parts(
+            false, false, false, None, &fc_env, false, false, false, false, false,
+        );
         assert!(fc.color_stdout());
         assert!(!fc.is_interactive());
 
         // --no-color and --json beat FORCE_COLOR.
-        let flag_nc = TermCaps::from_parts(true, true, true, Some((80, 24)), &fc_env, false, false, true, false, false);
+        let flag_nc = TermCaps::from_parts(
+            true,
+            true,
+            true,
+            Some((80, 24)),
+            &fc_env,
+            false,
+            false,
+            true,
+            false,
+            false,
+        );
         assert!(!flag_nc.color_stdout());
-        let json_caps = TermCaps::from_parts(true, true, true, Some((80, 24)), &fc_env, true, false, false, false, false);
+        let json_caps = TermCaps::from_parts(
+            true,
+            true,
+            true,
+            Some((80, 24)),
+            &fc_env,
+            true,
+            false,
+            false,
+            false,
+            false,
+        );
         assert!(!json_caps.color_stdout());
         assert!(!json_caps.is_interactive());
 
         // --yes disables prompts.
-        let yes_caps = TermCaps::from_parts(true, true, true, Some((80, 24)), &utf8_env, false, true, false, false, false);
+        let yes_caps = TermCaps::from_parts(
+            true,
+            true,
+            true,
+            Some((80, 24)),
+            &utf8_env,
+            false,
+            true,
+            false,
+            false,
+            false,
+        );
         assert!(!yes_caps.is_interactive());
 
         // CI disables prompts.
         let ci_env = env_map(&[("CI", "1"), ("LANG", "en_US.UTF-8")]);
-        let ci_caps = TermCaps::from_parts(true, true, true, Some((80, 24)), &ci_env, false, false, false, false, false);
+        let ci_caps = TermCaps::from_parts(
+            true,
+            true,
+            true,
+            Some((80, 24)),
+            &ci_env,
+            false,
+            false,
+            false,
+            false,
+            false,
+        );
         assert!(!ci_caps.is_interactive());
 
         // Width fallback: ioctl 0 -> COLUMNS -> 80.
         let col_env = env_map(&[("COLUMNS", "132")]);
-        let from_cols = TermCaps::from_parts(false, false, false, Some((0, 0)), &col_env, false, false, false, false, false);
+        let from_cols = TermCaps::from_parts(
+            false,
+            false,
+            false,
+            Some((0, 0)),
+            &col_env,
+            false,
+            false,
+            false,
+            false,
+            false,
+        );
         assert_eq!(from_cols.width, 132);
-        let fallback = TermCaps::from_parts(false, false, false, Some((0, 0)), &env_map(&[]), false, false, false, false, false);
+        let fallback = TermCaps::from_parts(
+            false,
+            false,
+            false,
+            Some((0, 0)),
+            &env_map(&[]),
+            false,
+            false,
+            false,
+            false,
+            false,
+        );
         assert_eq!(fallback.width, 80);
     }
 }

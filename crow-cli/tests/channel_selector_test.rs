@@ -113,7 +113,10 @@ fn plus_preview_and_plus_stable_delegate_to_isolated_channel_homes() {
     assert!(out_stable.status.success());
     assert_eq!(
         String::from_utf8_lossy(&out_stable.stdout).trim(),
-        format!("STABLE home={} chan=stable args=doctor", home.join(".crow").display())
+        format!(
+            "STABLE home={} chan=stable args=doctor",
+            home.join(".crow").display()
+        )
     );
 
     let _ = fs::remove_dir_all(&home);
@@ -163,7 +166,10 @@ fn missing_channel_and_unknown_channel_report_clear_errors_and_json() {
         .unwrap();
     assert_eq!(out_unknown.status.code(), Some(2));
     let parsed_unknown = json::parse(String::from_utf8_lossy(&out_unknown.stdout).trim()).unwrap();
-    assert_eq!(parsed_unknown.get("ok").and_then(JsonValue::as_bool), Some(false));
+    assert_eq!(
+        parsed_unknown.get("ok").and_then(JsonValue::as_bool),
+        Some(false)
+    );
     assert_eq!(
         parsed_unknown
             .get("error")

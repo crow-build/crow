@@ -15,9 +15,7 @@ use crow_cli::daemon;
 use crow_cli::discovery::{self, DaemonInfo, TransportKind};
 use crow_cli::doctor::{self, DoctorEnv};
 use crow_cli::json::{self, JsonObjectBuilder, JsonValue};
-use crow_cli::protocol::{
-    self, Frame, RpcOutcome, CHANNEL_HELLO, CHANNEL_RPC, PROTOCOL_VERSION,
-};
+use crow_cli::protocol::{self, Frame, RpcOutcome, CHANNEL_HELLO, CHANNEL_RPC, PROTOCOL_VERSION};
 use crow_cli::transport;
 
 static SEQ: AtomicU64 = AtomicU64::new(1);
@@ -165,7 +163,10 @@ fn route_to_daemon_propagates_rpc_error_data_exit_code() {
                 JsonObjectBuilder::new()
                     .int_field("code", -32001)
                     .str_field("message", "bad usage")
-                    .field("data", JsonObjectBuilder::new().int_field("exitCode", 2).build())
+                    .field(
+                        "data",
+                        JsonObjectBuilder::new().int_field("exitCode", 2).build(),
+                    )
                     .build(),
             )
             .build();
@@ -263,7 +264,11 @@ fn doctor_sorts_prerelease_below_stable_and_requires_matching_build_tools_dir() 
         "split aapt2/d8.jar across different build-tools dirs must fail:\n{}",
         split_report.format_table()
     );
-    let d8_check = split_report.checks.iter().find(|c| c.name == "d8.jar").unwrap();
+    let d8_check = split_report
+        .checks
+        .iter()
+        .find(|c| c.name == "d8.jar")
+        .unwrap();
     assert!(!d8_check.ok);
     assert!(d8_check.detail.contains("same") || d8_check.detail.contains("single"));
 
@@ -327,10 +332,16 @@ fn daemon_sessions_lists_and_stops_dev_sessions() {
             .unwrap();
             let req = protocol::read_frame(&mut conn).unwrap();
             let parsed = json::parse(std::str::from_utf8(&req.payload).unwrap()).unwrap();
-            assert_eq!(parsed.get("method").and_then(JsonValue::as_str), Some(expected));
+            assert_eq!(
+                parsed.get("method").and_then(JsonValue::as_str),
+                Some(expected)
+            );
             if expected == "live/stop" {
                 assert_eq!(
-                    parsed.get("params").and_then(|p| p.get("port")).and_then(JsonValue::as_i64),
+                    parsed
+                        .get("params")
+                        .and_then(|p| p.get("port"))
+                        .and_then(JsonValue::as_i64),
                     Some(19901)
                 );
             }
@@ -348,7 +359,10 @@ fn daemon_sessions_lists_and_stops_dev_sessions() {
                     .int_field("stopped", 1)
                     .str_field("output", "Stopped 1 dev session (port 19901)")
                     .build(),
-                _ => JsonObjectBuilder::new().bool_field("ok", true).bool_field("pong", true).build(),
+                _ => JsonObjectBuilder::new()
+                    .bool_field("ok", true)
+                    .bool_field("pong", true)
+                    .build(),
             };
             let resp = JsonObjectBuilder::new()
                 .str_field("jsonrpc", "2.0")
@@ -393,7 +407,9 @@ fn daemon_sessions_lists_and_stops_dev_sessions() {
         ),
         0
     );
-    assert!(String::from_utf8(out2).unwrap().contains("Stopped 1 dev session"));
+    assert!(String::from_utf8(out2)
+        .unwrap()
+        .contains("Stopped 1 dev session"));
 
     server.join().unwrap();
     let _ = fs::remove_dir_all(&dir);
@@ -568,8 +584,16 @@ srv.close()
     });
     let out2 = run_cli(&["daemon", "start", "--json"]);
     let out1 = t1.join().unwrap();
-    assert!(out1.status.success(), "t1 failed: {}", String::from_utf8_lossy(&out1.stderr));
-    assert!(out2.status.success(), "t2 failed: {}", String::from_utf8_lossy(&out2.stderr));
+    assert!(
+        out1.status.success(),
+        "t1 failed: {}",
+        String::from_utf8_lossy(&out1.stderr)
+    );
+    assert!(
+        out2.status.success(),
+        "t2 failed: {}",
+        String::from_utf8_lossy(&out2.stderr)
+    );
     let p1 = json::parse(String::from_utf8_lossy(&out1.stdout).trim()).unwrap();
     let p2 = json::parse(String::from_utf8_lossy(&out2.stdout).trim()).unwrap();
     let pid1 = p1.get("pid").and_then(JsonValue::as_i64).unwrap();

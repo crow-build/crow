@@ -21,7 +21,9 @@ impl JsonValue {
     /// Looks up a field on a JSON object by key.
     pub fn get(&self, key: &str) -> Option<&JsonValue> {
         match self {
-            JsonValue::Object(entries) => entries.iter().rev().find(|(k, _)| k == key).map(|(_, v)| v),
+            JsonValue::Object(entries) => {
+                entries.iter().rev().find(|(k, _)| k == key).map(|(_, v)| v)
+            }
             _ => None,
         }
     }
@@ -246,7 +248,11 @@ pub struct JsonError {
 
 impl fmt::Display for JsonError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "JSON parse error at byte {}: {}", self.offset, self.message)
+        write!(
+            f,
+            "JSON parse error at byte {}: {}",
+            self.offset, self.message
+        )
     }
 }
 
@@ -304,7 +310,9 @@ impl<'a> Parser<'a> {
 
     fn parse_value(&mut self) -> Result<JsonValue, JsonError> {
         self.skip_ws();
-        let b = self.peek().ok_or_else(|| self.err("unexpected end of input"))?;
+        let b = self
+            .peek()
+            .ok_or_else(|| self.err("unexpected end of input"))?;
         match b {
             b'n' => self.parse_literal(b"null", JsonValue::Null),
             b't' => self.parse_literal(b"true", JsonValue::Bool(true)),
@@ -407,7 +415,9 @@ impl<'a> Parser<'a> {
                 b'\\' => {
                     out.push_str(self.slice_utf8(chunk_start, self.pos)?);
                     self.pos += 1;
-                    let esc = self.next().ok_or_else(|| self.err("unterminated escape sequence"))?;
+                    let esc = self
+                        .next()
+                        .ok_or_else(|| self.err("unterminated escape sequence"))?;
                     match esc {
                         b'"' => out.push('"'),
                         b'\\' => out.push('\\'),
@@ -582,9 +592,7 @@ mod tests {
                 "nested",
                 JsonValue::Array(vec![
                     JsonValue::Int(1),
-                    JsonObjectBuilder::new()
-                        .str_field("k", "v")
-                        .build(),
+                    JsonObjectBuilder::new().str_field("k", "v").build(),
                 ]),
             )
             .build();

@@ -7,9 +7,7 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use crate::error::CliError;
-use crate::spec::{
-    self, CommandSpec, FlagKind, FlagSpec, SubcommandSpec, COMMANDS, GLOBAL_FLAGS,
-};
+use crate::spec::{self, CommandSpec, FlagKind, FlagSpec, SubcommandSpec, COMMANDS, GLOBAL_FLAGS};
 use crate::suggest;
 use crate::term::TermProfile;
 
@@ -57,10 +55,18 @@ impl std::error::Error for ParseError {}
 /// Subcommands under `crow daemon`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DaemonCommand {
-    Status { json: bool },
-    Start { json: bool },
-    Stop { json: bool },
-    Restart { json: bool },
+    Status {
+        json: bool,
+    },
+    Start {
+        json: bool,
+    },
+    Stop {
+        json: bool,
+    },
+    Restart {
+        json: bool,
+    },
     Sessions {
         stop: bool,
         port: Option<u16>,
@@ -588,13 +594,18 @@ fn parse_for_spec(
     }
     if spec.name == "version" {
         let matched = tokenize_command(spec, rest, &mut globals).map_err(|e| {
-            make_parse_error(e, true, spec.accepts_json, &globals, hint_json, hint_no_color)
+            make_parse_error(
+                e,
+                true,
+                spec.accepts_json,
+                &globals,
+                hint_json,
+                hint_no_color,
+            )
         })?;
         if let Some(extra) = matched.positionals.first() {
             return Err(make_parse_error(
-                CliError::usage(format!(
-                    "Unexpected argument '{extra}' for 'crow version'"
-                )),
+                CliError::usage(format!("Unexpected argument '{extra}' for 'crow version'")),
                 true,
                 spec.accepts_json,
                 &globals,
@@ -609,7 +620,14 @@ fn parse_for_spec(
     }
 
     let matched = tokenize_command(spec, rest, &mut globals).map_err(|e| {
-        make_parse_error(e, true, spec.accepts_json, &globals, hint_json, hint_no_color)
+        make_parse_error(
+            e,
+            true,
+            spec.accepts_json,
+            &globals,
+            hint_json,
+            hint_no_color,
+        )
     })?;
 
     if !spec.accepts_json && globals.json {
@@ -629,7 +647,14 @@ fn parse_for_spec(
     }
 
     let command = build_typed_command(spec, matched, &globals).map_err(|e| {
-        make_parse_error(e, true, spec.accepts_json, &globals, hint_json, hint_no_color)
+        make_parse_error(
+            e,
+            true,
+            spec.accepts_json,
+            &globals,
+            hint_json,
+            hint_no_color,
+        )
     })?;
     Ok(ParsedInvocation { command, globals })
 }
@@ -665,9 +690,7 @@ fn parse_help_command(
             topic = Some(tok.to_string());
         } else {
             return Err(make_parse_error(
-                CliError::usage(format!(
-                    "Unexpected argument '{tok}' for 'crow help'"
-                )),
+                CliError::usage(format!("Unexpected argument '{tok}' for 'crow help'")),
                 true,
                 true,
                 &globals,
@@ -742,10 +765,7 @@ fn tokenize_command(
             };
             let mut err = CliError::usage(format!("Unknown {} {label} '{tok}'", spec.name));
             if let Some(sug) = suggest::suggest_default(tok, &sub_names) {
-                err = err.with_help(format!(
-                    "Did you mean 'crow {} {sug}'?",
-                    spec.name
-                ));
+                err = err.with_help(format!("Did you mean 'crow {} {sug}'?", spec.name));
             } else {
                 err = err.with_help(format!("Expected one of: {}", sub_names.join(", ")));
             }
@@ -905,7 +925,12 @@ fn build_typed_command(
     globals: &GlobalFlags,
 ) -> Result<Command, CliError> {
     let json = globals.json;
-    let project_or_dot = || globals.project_dir.clone().unwrap_or_else(|| ".".to_string());
+    let project_or_dot = || {
+        globals
+            .project_dir
+            .clone()
+            .unwrap_or_else(|| ".".to_string())
+    };
 
     match spec.name {
         "upgrade" => {
@@ -930,7 +955,8 @@ fn build_typed_command(
                     format!("Unknown shell '{shell}'")
                 })
                 .with_help("Use bash, zsh, or fish");
-                if let Some(s) = crate::suggest::suggest_default(&shell, crate::completions::SHELLS) {
+                if let Some(s) = crate::suggest::suggest_default(&shell, crate::completions::SHELLS)
+                {
                     e = e.with_help(format!("Did you mean '{s}'?"));
                 }
                 return Err(e);
@@ -1187,8 +1213,9 @@ fn build_typed_command(
                 .map(|s| s.trim().to_string())
                 .filter(|s| !s.is_empty())
                 .ok_or_else(|| {
-                    CliError::usage("Missing required --out <dir> for 'crow preview'")
-                        .with_help("Pass an output directory, e.g. 'crow preview --out build/previews'.")
+                    CliError::usage("Missing required --out <dir> for 'crow preview'").with_help(
+                        "Pass an output directory, e.g. 'crow preview --out build/previews'.",
+                    )
                 })?;
             let density = match m.value_flags.remove("density") {
                 Some(raw) => {
@@ -1285,7 +1312,9 @@ fn parse_add_coordinate(
             .with_help("Use group:artifact[:version] (e.g. io.coil-kt:coil:2.7.0) or a Crow module (e.g. crow-query)")
     };
     let is_ident = |s: &str| {
-        !s.is_empty() && s.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'))
+        !s.is_empty()
+            && s.chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'))
     };
     let parts: Vec<&str> = raw.trim().split(':').collect();
     let (coord, inline) = match parts.as_slice() {
@@ -1293,7 +1322,9 @@ fn parse_add_coordinate(
         [group, artifact] if is_ident(group) && is_ident(artifact) => {
             (format!("{group}:{artifact}"), None)
         }
-        [group, artifact, version] if is_ident(group) && is_ident(artifact) && is_ident(version) => {
+        [group, artifact, version]
+            if is_ident(group) && is_ident(artifact) && is_ident(version) =>
+        {
             (format!("{group}:{artifact}"), Some((*version).to_string()))
         }
         _ => return Err(usage()),
@@ -1339,7 +1370,9 @@ fn parse_version_code(raw: &str) -> Result<i64, CliError> {
 
 fn parse_positive_i32(flag: &str, raw: &str) -> Result<i64, CliError> {
     let v: i64 = raw.parse().map_err(|_| {
-        CliError::usage(format!("Invalid {flag} '{raw}' (expected a positive integer)"))
+        CliError::usage(format!(
+            "Invalid {flag} '{raw}' (expected a positive integer)"
+        ))
     })?;
     if v <= 0 || v > i64::from(i32::MAX) {
         return Err(CliError::usage(format!(
@@ -1376,7 +1409,9 @@ fn parse_finite_f64(raw: &str, flag: &str) -> Result<f64, CliError> {
 
 fn parse_duration_ms(raw: &str) -> Result<u64, CliError> {
     let v = raw.parse::<u64>().map_err(|_| {
-        CliError::usage(format!("Invalid --duration '{raw}' (expected non-negative ms)"))
+        CliError::usage(format!(
+            "Invalid --duration '{raw}' (expected non-negative ms)"
+        ))
     })?;
     if i64::try_from(v).is_err() {
         return Err(CliError::usage(format!(
@@ -1420,7 +1455,8 @@ mod tests {
         assert!(matches!(verbose_build.command, Command::Build { .. }));
 
         // Global flags work before OR after the subcommand.
-        let before = parse_args(&["--json", "-q", "--no-color", "-y", "-C", "/tmp/a", "doctor"]).unwrap();
+        let before =
+            parse_args(&["--json", "-q", "--no-color", "-y", "-C", "/tmp/a", "doctor"]).unwrap();
         assert_eq!(
             before.globals,
             GlobalFlags {
@@ -1441,7 +1477,8 @@ mod tests {
             }
         );
 
-        let after = parse_args(&["doctor", "--json", "-q", "--no-color", "-y", "-C=/tmp/a"]).unwrap();
+        let after =
+            parse_args(&["doctor", "--json", "-q", "--no-color", "-y", "-C=/tmp/a"]).unwrap();
         assert_eq!(after, before);
 
         // --version --json works both orders.
@@ -1533,7 +1570,13 @@ mod tests {
             })
         );
         assert_eq!(
-            cmd(&["skills", "add", "crow-core", "crow-data", "--project=/tmp/app"]),
+            cmd(&[
+                "skills",
+                "add",
+                "crow-core",
+                "crow-data",
+                "--project=/tmp/app"
+            ]),
             Command::Skills(SkillsCommand::Add {
                 names: vec!["crow-core".into(), "crow-data".into()],
                 project_dir: Some("/tmp/app".into()),
@@ -1615,7 +1658,13 @@ mod tests {
         );
 
         assert_eq!(
-            cmd(&["add", "build.crow:crow-query", "--version", "1.2.3", "--test"]),
+            cmd(&[
+                "add",
+                "build.crow:crow-query",
+                "--version",
+                "1.2.3",
+                "--test"
+            ]),
             Command::Add {
                 coordinate: "build.crow:crow-query".into(),
                 version: Some("1.2.3".into()),
@@ -1627,14 +1676,22 @@ mod tests {
 
         // `crow add` validates offline and splits an inline version.
         match cmd(&["add", "io.coil-kt:coil:2.7.0"]) {
-            Command::Add { coordinate, version, .. } => {
+            Command::Add {
+                coordinate,
+                version,
+                ..
+            } => {
                 assert_eq!(coordinate, "io.coil-kt:coil");
                 assert_eq!(version.as_deref(), Some("2.7.0"));
             }
             other => panic!("expected Add, got {other:?}"),
         }
         match cmd(&["add", "crow-query"]) {
-            Command::Add { coordinate, version, .. } => {
+            Command::Add {
+                coordinate,
+                version,
+                ..
+            } => {
                 assert_eq!(coordinate, "crow-query");
                 assert_eq!(version, None);
             }
@@ -1676,16 +1733,7 @@ mod tests {
         );
 
         assert_eq!(
-            cmd(&[
-                "inspect",
-                "hit-test",
-                "--x",
-                "120.5",
-                "--y=340",
-                "--json",
-                "--port",
-                "19876",
-            ]),
+            cmd(&["inspect", "hit-test", "--x", "120.5", "--y=340", "--json", "--port", "19876",]),
             Command::Inspect {
                 target: "hit-test".into(),
                 host: "127.0.0.1".into(),
@@ -1829,14 +1877,24 @@ mod tests {
             (&["skills", "updaet"], Some("crow skills update")),
             (&["inspect", "tre"], Some("crow inspect tree")),
             (&["build", "--releas"], Some("--release")),
-            (&["new", "app", "--desing-system", "lens"], Some("--design-system")),
-            (&["new", "app", "--design-system", "materail3"], Some("material3")),
+            (
+                &["new", "app", "--desing-system", "lens"],
+                Some("--design-system"),
+            ),
+            (
+                &["new", "app", "--design-system", "materail3"],
+                Some("material3"),
+            ),
             (&["--jsno", "doctor"], Some("--json")),
         ];
 
         for &(argv, expected_suggestion) in cases {
             let err = parse_args(argv).expect_err(&format!("expected error for {argv:?}"));
-            assert_eq!(err.error.exit_code, crate::term::EXIT_USAGE, "argv={argv:?}");
+            assert_eq!(
+                err.error.exit_code,
+                crate::term::EXIT_USAGE,
+                "argv={argv:?}"
+            );
             match expected_suggestion {
                 Some(sug) => {
                     let help = err.error.help.as_deref().unwrap_or("");

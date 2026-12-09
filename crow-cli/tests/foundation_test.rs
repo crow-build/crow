@@ -43,7 +43,11 @@ fn snapshot_quick_start_over_fake_terminals() {
              Run 'crow --help' for all commands, or 'crow <command> --help' for details."
         )
     );
-    assert_eq!(plain.lines().count(), 3, "quick start must be exactly 3 lines");
+    assert_eq!(
+        plain.lines().count(),
+        3,
+        "quick start must be exactly 3 lines"
+    );
 
     let ascii = cli::render_quick_start(TermProfile::ascii(80));
     assert_eq!(
@@ -56,8 +60,15 @@ fn snapshot_quick_start_over_fake_terminals() {
     );
 
     let rich = cli::render_quick_start(TermProfile::rich(80));
-    assert!(rich.contains("\x1b["), "rich quick start must include ANSI color codes");
-    assert_eq!(strip_ansi(&rich), plain, "stripped rich quick start must match plain");
+    assert!(
+        rich.contains("\x1b["),
+        "rich quick start must include ANSI color codes"
+    );
+    assert_eq!(
+        strip_ansi(&rich),
+        plain,
+        "stripped rich quick start must match plain"
+    );
 }
 
 #[test]
@@ -85,7 +96,10 @@ fn snapshot_root_help_groups_examples_globals_and_no_telemetry() {
         "skills <cmd>",
         "No telemetry; Crow only connects to the network when a command needs it.",
     ] {
-        assert!(plain.contains(expected), "root help missing '{expected}':\n{plain}");
+        assert!(
+            plain.contains(expected),
+            "root help missing '{expected}':\n{plain}"
+        );
     }
 
     // Check jargon removed per audit/CLI.md.
@@ -102,11 +116,17 @@ fn snapshot_command_help_client_configs_and_skills_flags() {
     let mcp_help = cli::render_help_with_profile(Some("mcp"), TermProfile::plain(80));
     assert!(mcp_help.contains("\"mcpServers\""));
     assert!(mcp_help.contains("crow_hot_reload"));
-    assert!(!mcp_help.contains("--json"), "mcp help must not advertise --json:\n{mcp_help}");
+    assert!(
+        !mcp_help.contains("--json"),
+        "mcp help must not advertise --json:\n{mcp_help}"
+    );
 
     let lsp_help = cli::render_help_with_profile(Some("lsp"), TermProfile::plain(80));
     assert!(lsp_help.contains("crow lsp"));
-    assert!(!lsp_help.contains("--json"), "lsp help must not advertise --json:\n{lsp_help}");
+    assert!(
+        !lsp_help.contains("--json"),
+        "lsp help must not advertise --json:\n{lsp_help}"
+    );
 
     let new_help = cli::render_help_with_profile(Some("new"), TermProfile::plain(80));
     assert!(new_help.contains("--no-skills"));
@@ -176,7 +196,10 @@ Crow Doctor
     let rich_doc = report.format_table_styled(TermProfile::rich(80));
     assert!(rich_doc.contains("\x1b[32m✓\x1b[0m"));
     assert!(rich_doc.contains("\x1b[31m✗\x1b[0m"));
-    assert_eq!(strip_ansi(&rich_doc), report.format_table_styled(TermProfile::plain(80)));
+    assert_eq!(
+        strip_ansi(&rich_doc),
+        report.format_table_styled(TermProfile::plain(80))
+    );
 
     // Doctor JSON includes structured error object when failing.
     let doc_json = report.to_json();
@@ -227,10 +250,17 @@ fn json_contract_and_exit_codes_for_cli_commands_and_parse_errors() {
         let mut err = Vec::new();
         let code = crow_cli::run(argv, &mut out, &mut err);
         assert_eq!(code, EXIT_OK, "argv={argv:?}");
-        assert!(err.is_empty(), "argv={argv:?} wrote stderr: {}", String::from_utf8_lossy(&err));
+        assert!(
+            err.is_empty(),
+            "argv={argv:?} wrote stderr: {}",
+            String::from_utf8_lossy(&err)
+        );
         let v = json::parse(String::from_utf8(out).unwrap().trim()).unwrap();
         assert_eq!(v.get("ok").and_then(JsonValue::as_bool), Some(true));
-        assert_eq!(v.get("version").and_then(JsonValue::as_str), Some(CROW_VERSION));
+        assert_eq!(
+            v.get("version").and_then(JsonValue::as_str),
+            Some(CROW_VERSION)
+        );
     }
 
     // 2. Parse errors with `--json` (before OR after typo) -> exit 2, single JSON object on stdout.
@@ -244,14 +274,25 @@ fn json_contract_and_exit_codes_for_cli_commands_and_parse_errors() {
         let mut err = Vec::new();
         let code = crow_cli::run(argv, &mut out, &mut err);
         assert_eq!(code, EXIT_USAGE, "argv={argv:?}");
-        assert!(err.is_empty(), "JSON parse error must not write stderr for {argv:?}");
+        assert!(
+            err.is_empty(),
+            "JSON parse error must not write stderr for {argv:?}"
+        );
         let stdout = String::from_utf8(out).unwrap();
-        let v = json::parse(stdout.trim()).unwrap_or_else(|e| panic!("invalid JSON for {argv:?}: {stdout} ({e})"));
+        let v = json::parse(stdout.trim())
+            .unwrap_or_else(|e| panic!("invalid JSON for {argv:?}: {stdout} ({e})"));
         assert_eq!(v.get("ok").and_then(JsonValue::as_bool), Some(false));
         let err_obj = v.get("error").unwrap();
-        assert_eq!(err_obj.get("kind").and_then(JsonValue::as_str), Some("usage"));
+        assert_eq!(
+            err_obj.get("kind").and_then(JsonValue::as_str),
+            Some("usage")
+        );
         assert!(
-            err_obj.get("help").and_then(JsonValue::as_str).unwrap_or("").contains("Did you mean"),
+            err_obj
+                .get("help")
+                .and_then(JsonValue::as_str)
+                .unwrap_or("")
+                .contains("Did you mean"),
             "expected suggestion in JSON error help for {argv:?}: {stdout}"
         );
     }
@@ -263,7 +304,9 @@ fn json_contract_and_exit_codes_for_cli_commands_and_parse_errors() {
         let code = crow_cli::run(&["help", "unknown"], &mut out, &mut err);
         assert_eq!(code, EXIT_USAGE);
         assert!(out.is_empty());
-        assert!(String::from_utf8(err).unwrap().contains("error: Unknown help topic 'unknown'"));
+        assert!(String::from_utf8(err)
+            .unwrap()
+            .contains("error: Unknown help topic 'unknown'"));
     }
 
     // 4. `crow mcp --json` and `crow lsp --json` -> exit 2, stdout empty (protocol-safe).
@@ -278,7 +321,9 @@ fn json_contract_and_exit_codes_for_cli_commands_and_parse_errors() {
         let code = crow_cli::run(argv, &mut out, &mut err);
         assert_eq!(code, EXIT_USAGE, "argv={argv:?}");
         assert!(out.is_empty(), "{argv:?} must keep stdout completely empty");
-        assert!(String::from_utf8(err).unwrap().contains("does not support --json"));
+        assert!(String::from_utf8(err)
+            .unwrap()
+            .contains("does not support --json"));
     }
 
     // 5. `crow daemon status` when stopped -> exit 3, and `--json` returns {"ok":true,"running":false}.
@@ -462,7 +507,10 @@ fn daemon_rpc_error_envelope_and_dev_ndjson_streaming_match_contract() {
         let v = json::parse(String::from_utf8(out).unwrap().trim()).unwrap();
         assert_eq!(v.get("ok").and_then(JsonValue::as_bool), Some(false));
         let e = v.get("error").unwrap();
-        assert_eq!(e.get("kind").and_then(JsonValue::as_str), Some("no_manifest"));
+        assert_eq!(
+            e.get("kind").and_then(JsonValue::as_str),
+            Some("no_manifest")
+        );
         assert_eq!(
             e.get("help").and_then(JsonValue::as_str),
             Some("Run 'crow new <name>' to create a project.")
@@ -502,7 +550,10 @@ fn daemon_rpc_error_envelope_and_dev_ndjson_streaming_match_contract() {
         let l0 = json::parse(lines[0]).unwrap();
         let l1 = json::parse(lines[1]).unwrap();
         let l2 = json::parse(lines[2]).unwrap();
-        assert_eq!(l0.get("event").and_then(JsonValue::as_str), Some("progress"));
+        assert_eq!(
+            l0.get("event").and_then(JsonValue::as_str),
+            Some("progress")
+        );
         assert_eq!(l1.get("event").and_then(JsonValue::as_str), Some("log"));
         assert_eq!(l2.get("ok").and_then(JsonValue::as_bool), Some(true));
     }

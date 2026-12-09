@@ -451,7 +451,11 @@ fn render_settled(title: &str, value: &str, state: PromptState, st: &Style) -> S
 
 fn radio_glyph(active: bool, st: &Style) -> &'static str {
     if st.utf8() {
-        if active { "●" } else { "○" }
+        if active {
+            "●"
+        } else {
+            "○"
+        }
     } else if active {
         ">"
     } else {
@@ -730,7 +734,16 @@ pub fn prompt_text(
     err: &mut dyn Write,
 ) -> Result<String, PromptError> {
     run_in_raw_tty(caps, |input, profile| {
-        run_text_with_input(title, default, placeholder, validate, input, err, profile, true)
+        run_text_with_input(
+            title,
+            default,
+            placeholder,
+            validate,
+            input,
+            err,
+            profile,
+            true,
+        )
     })
 }
 
@@ -801,7 +814,9 @@ pub fn run_text_with_input(
             PromptState::Active,
             profile,
         );
-        painter.draw(&frame).map_err(|e| PromptError::Io(e.to_string()))?;
+        painter
+            .draw(&frame)
+            .map_err(|e| PromptError::Io(e.to_string()))?;
 
         let key = read_key(input).map_err(|e| PromptError::Io(e.to_string()))?;
         match key {
@@ -837,7 +852,9 @@ pub fn run_text_with_input(
                     PromptState::Submitted,
                     live_profile(base_profile, live_tty),
                 );
-                painter.finish(&done).map_err(|e| PromptError::Io(e.to_string()))?;
+                painter
+                    .finish(&done)
+                    .map_err(|e| PromptError::Io(e.to_string()))?;
                 return Ok(final_val);
             }
             Key::Char(ch) => {
@@ -931,7 +948,9 @@ pub fn run_select_with_input(
             PromptState::Active,
             live_profile(base_profile, live_tty),
         );
-        painter.draw(&frame).map_err(|e| PromptError::Io(e.to_string()))?;
+        painter
+            .draw(&frame)
+            .map_err(|e| PromptError::Io(e.to_string()))?;
 
         let key = read_key(input).map_err(|e| PromptError::Io(e.to_string()))?;
         match key {
@@ -966,7 +985,9 @@ pub fn run_select_with_input(
                     PromptState::Submitted,
                     live_profile(base_profile, live_tty),
                 );
-                painter.finish(&done).map_err(|e| PromptError::Io(e.to_string()))?;
+                painter
+                    .finish(&done)
+                    .map_err(|e| PromptError::Io(e.to_string()))?;
                 return Ok(cursor);
             }
             _ => {}
@@ -1004,7 +1025,9 @@ pub fn run_multiselect_with_input(
             PromptState::Active,
             live_profile(base_profile, live_tty),
         );
-        painter.draw(&frame).map_err(|e| PromptError::Io(e.to_string()))?;
+        painter
+            .draw(&frame)
+            .map_err(|e| PromptError::Io(e.to_string()))?;
 
         let key = read_key(input).map_err(|e| PromptError::Io(e.to_string()))?;
         match key {
@@ -1038,7 +1061,9 @@ pub fn run_multiselect_with_input(
                     PromptState::Submitted,
                     live_profile(base_profile, live_tty),
                 );
-                painter.finish(&done).map_err(|e| PromptError::Io(e.to_string()))?;
+                painter
+                    .finish(&done)
+                    .map_err(|e| PromptError::Io(e.to_string()))?;
                 let indices = selected
                     .iter()
                     .enumerate()
@@ -1070,7 +1095,9 @@ pub fn run_confirm_with_input(
             PromptState::Active,
             live_profile(base_profile, live_tty),
         );
-        painter.draw(&frame).map_err(|e| PromptError::Io(e.to_string()))?;
+        painter
+            .draw(&frame)
+            .map_err(|e| PromptError::Io(e.to_string()))?;
 
         let key = read_key(input).map_err(|e| PromptError::Io(e.to_string()))?;
         match key {
@@ -1096,7 +1123,9 @@ pub fn run_confirm_with_input(
                     PromptState::Submitted,
                     live_profile(base_profile, live_tty),
                 );
-                painter.finish(&done).map_err(|e| PromptError::Io(e.to_string()))?;
+                painter
+                    .finish(&done)
+                    .map_err(|e| PromptError::Io(e.to_string()))?;
                 return Ok(value);
             }
             _ => {}
@@ -1112,19 +1141,85 @@ mod tests {
     #[test]
     fn key_reader_table_parses_arrows_editing_control_paste_and_odd_sequences() {
         let table: &[(&str, &[u8], Vec<Key>)] = &[
-            ("csi arrows", b"\x1b[A\x1b[B\x1b[C\x1b[D", vec![Key::Up, Key::Down, Key::Right, Key::Left]),
-            ("ss3 arrows", b"\x1bOA\x1bOB\x1bOC\x1bOD", vec![Key::Up, Key::Down, Key::Right, Key::Left]),
-            ("modified arrows", b"\x1b[1;5A\x1b[1;2B", vec![Key::Up, Key::Down]),
-            ("home end delete", b"\x1b[H\x1b[F\x1bOH\x1bOF\x1b[1~\x1b[4~\x1b[3~", vec![Key::Home, Key::End, Key::Home, Key::End, Key::Home, Key::End, Key::Delete]),
-            ("enter space tab backspace", b"\r\n \t\x7f\x08", vec![Key::Enter, Key::Enter, Key::Space, Key::Tab, Key::Backspace, Key::Backspace]),
-            ("ctrl keys", b"\x03\x04\x01\x05\x15", vec![Key::CtrlC, Key::CtrlD, Key::CtrlA, Key::CtrlE, Key::CtrlU]),
+            (
+                "csi arrows",
+                b"\x1b[A\x1b[B\x1b[C\x1b[D",
+                vec![Key::Up, Key::Down, Key::Right, Key::Left],
+            ),
+            (
+                "ss3 arrows",
+                b"\x1bOA\x1bOB\x1bOC\x1bOD",
+                vec![Key::Up, Key::Down, Key::Right, Key::Left],
+            ),
+            (
+                "modified arrows",
+                b"\x1b[1;5A\x1b[1;2B",
+                vec![Key::Up, Key::Down],
+            ),
+            (
+                "home end delete",
+                b"\x1b[H\x1b[F\x1bOH\x1bOF\x1b[1~\x1b[4~\x1b[3~",
+                vec![
+                    Key::Home,
+                    Key::End,
+                    Key::Home,
+                    Key::End,
+                    Key::Home,
+                    Key::End,
+                    Key::Delete,
+                ],
+            ),
+            (
+                "enter space tab backspace",
+                b"\r\n \t\x7f\x08",
+                vec![
+                    Key::Enter,
+                    Key::Enter,
+                    Key::Space,
+                    Key::Tab,
+                    Key::Backspace,
+                    Key::Backspace,
+                ],
+            ),
+            (
+                "ctrl keys",
+                b"\x03\x04\x01\x05\x15",
+                vec![Key::CtrlC, Key::CtrlD, Key::CtrlA, Key::CtrlE, Key::CtrlU],
+            ),
             ("bare esc at eof", b"\x1b", vec![Key::Esc]),
             ("double esc", b"\x1b\x1b", vec![Key::Esc]),
-            ("ascii chars", b"abZ0-_", vec![Key::Char('a'), Key::Char('b'), Key::Char('Z'), Key::Char('0'), Key::Char('-'), Key::Char('_')]),
-            ("utf8 multibyte", "é✓🚀".as_bytes(), vec![Key::Char('é'), Key::Char('✓'), Key::Char('🚀')]),
-            ("bracketed paste", b"\x1b[200~hello\r\n world\x1b[201~", vec![Key::Paste("hello world".into())]),
-            ("unknown csi swallowed", b"\x1b[5~\x1b[1;5P\x1b[<0;10;5Ma", vec![Key::Unknown, Key::Unknown, Key::Unknown, Key::Char('a')]),
-            ("unknown alt swallowed", b"\x1bxz", vec![Key::Unknown, Key::Char('z')]),
+            (
+                "ascii chars",
+                b"abZ0-_",
+                vec![
+                    Key::Char('a'),
+                    Key::Char('b'),
+                    Key::Char('Z'),
+                    Key::Char('0'),
+                    Key::Char('-'),
+                    Key::Char('_'),
+                ],
+            ),
+            (
+                "utf8 multibyte",
+                "é✓🚀".as_bytes(),
+                vec![Key::Char('é'), Key::Char('✓'), Key::Char('🚀')],
+            ),
+            (
+                "bracketed paste",
+                b"\x1b[200~hello\r\n world\x1b[201~",
+                vec![Key::Paste("hello world".into())],
+            ),
+            (
+                "unknown csi swallowed",
+                b"\x1b[5~\x1b[1;5P\x1b[<0;10;5Ma",
+                vec![Key::Unknown, Key::Unknown, Key::Unknown, Key::Char('a')],
+            ),
+            (
+                "unknown alt swallowed",
+                b"\x1bxz",
+                vec![Key::Unknown, Key::Char('z')],
+            ),
         ];
         for (name, raw, expected) in table {
             assert_eq!(parse_keys(raw), *expected, "case '{name}' failed");
@@ -1148,20 +1243,45 @@ mod tests {
         let narrow = TermProfile::plain(30);
 
         // 1. Text prompt
-        let text_active = render_text_prompt("Project name", "coffee", Some("my-app"), None, PromptState::Active, plain);
+        let text_active = render_text_prompt(
+            "Project name",
+            "coffee",
+            Some("my-app"),
+            None,
+            PromptState::Active,
+            plain,
+        );
         assert_eq!(
             text_active,
             "◆  Project name\n│  coffee\n└  Enter to submit · Esc to cancel"
         );
-        let text_rich = render_text_prompt("Project name", "coffee", Some("my-app"), None, PromptState::Active, rich);
+        let text_rich = render_text_prompt(
+            "Project name",
+            "coffee",
+            Some("my-app"),
+            None,
+            PromptState::Active,
+            rich,
+        );
         assert!(text_rich.contains("\x1b[36m◆\x1b[0m"));
         assert_eq!(strip_ansi(&text_rich), text_active);
-        let text_ascii = render_text_prompt("Project name", "", Some("my-app"), Some("Name required"), PromptState::Active, ascii);
-        assert_eq!(
-            text_ascii,
-            "*  Project name\n|  my-app\n+  Name required"
+        let text_ascii = render_text_prompt(
+            "Project name",
+            "",
+            Some("my-app"),
+            Some("Name required"),
+            PromptState::Active,
+            ascii,
         );
-        let text_done = render_text_prompt("Project name", "coffee", None, None, PromptState::Submitted, plain);
+        assert_eq!(text_ascii, "*  Project name\n|  my-app\n+  Name required");
+        let text_done = render_text_prompt(
+            "Project name",
+            "coffee",
+            None,
+            None,
+            PromptState::Submitted,
+            plain,
+        );
         assert_eq!(text_done, "◇  Project name\n│  coffee");
 
         // 2. Select prompt with disabled unauthorized/offline devices
@@ -1170,7 +1290,13 @@ mod tests {
             SelectOption::new("emulator-5556", "emulator-5556").with_hint("Pixel 7"),
             SelectOption::new("R5CT123", "R5CT123").with_disabled("unauthorized"),
         ];
-        let sel_plain = render_select_prompt("Select a target device", &opts, 1, PromptState::Active, plain);
+        let sel_plain = render_select_prompt(
+            "Select a target device",
+            &opts,
+            1,
+            PromptState::Active,
+            plain,
+        );
         assert_eq!(
             sel_plain,
             concat!(
@@ -1181,18 +1307,44 @@ mod tests {
                 "└  ↑/↓ to move · Enter to select · Esc to cancel",
             )
         );
-        let sel_rich = render_select_prompt("Select a target device", &opts, 1, PromptState::Active, rich);
+        let sel_rich = render_select_prompt(
+            "Select a target device",
+            &opts,
+            1,
+            PromptState::Active,
+            rich,
+        );
         assert_eq!(strip_ansi(&sel_rich), sel_plain);
-        let sel_ascii = render_select_prompt("Select a target device", &opts, 0, PromptState::Active, ascii);
-        assert!(sel_ascii.contains("|  > emulator-5554  Pixel 8"), "{sel_ascii}");
-        assert!(sel_ascii.contains("|  - R5CT123  (unauthorized)"), "{sel_ascii}");
+        let sel_ascii = render_select_prompt(
+            "Select a target device",
+            &opts,
+            0,
+            PromptState::Active,
+            ascii,
+        );
+        assert!(
+            sel_ascii.contains("|  > emulator-5554  Pixel 8"),
+            "{sel_ascii}"
+        );
+        assert!(
+            sel_ascii.contains("|  - R5CT123  (unauthorized)"),
+            "{sel_ascii}"
+        );
 
         // 3. Multiselect prompt
         let feat_opts = vec![
             SelectOption::new("routes", "File-based routing"),
             SelectOption::new("inject", "Dependency injection"),
         ];
-        let multi_plain = render_multiselect_prompt("Features", &feat_opts, 0, &[true, false], None, PromptState::Active, plain);
+        let multi_plain = render_multiselect_prompt(
+            "Features",
+            &feat_opts,
+            0,
+            &[true, false],
+            None,
+            PromptState::Active,
+            plain,
+        );
         assert_eq!(
             multi_plain,
             concat!(
@@ -1202,9 +1354,23 @@ mod tests {
                 "└  ↑/↓ to move · Space to toggle · Enter to confirm",
             )
         );
-        let multi_ascii = render_multiselect_prompt("Features", &feat_opts, 0, &[true, false], None, PromptState::Active, ascii);
-        assert!(multi_ascii.contains("|  > [x] File-based routing"), "{multi_ascii}");
-        assert!(multi_ascii.contains("|    [ ] Dependency injection"), "{multi_ascii}");
+        let multi_ascii = render_multiselect_prompt(
+            "Features",
+            &feat_opts,
+            0,
+            &[true, false],
+            None,
+            PromptState::Active,
+            ascii,
+        );
+        assert!(
+            multi_ascii.contains("|  > [x] File-based routing"),
+            "{multi_ascii}"
+        );
+        assert!(
+            multi_ascii.contains("|    [ ] Dependency injection"),
+            "{multi_ascii}"
+        );
 
         // 4. Confirm prompt
         let conf_plain = render_confirm_prompt("Install skills?", true, PromptState::Active, plain);
@@ -1212,15 +1378,42 @@ mod tests {
             conf_plain,
             "◆  Install skills?\n│  ● Yes  /  ○ No\n└  ←/→ or y/n · Enter to confirm · Esc to cancel"
         );
-        let conf_done = render_confirm_prompt("Install skills?", false, PromptState::Submitted, plain);
+        let conf_done =
+            render_confirm_prompt("Install skills?", false, PromptState::Submitted, plain);
         assert_eq!(conf_done, "◇  Install skills?\n│  No");
 
         // 5. Narrow width never exceeds width - 1 on any line.
         for rendered in [
-            render_text_prompt("Very long project title here", "very-long-app-name-for-narrow", None, None, PromptState::Active, narrow),
-            render_select_prompt("Select a very long target device name", &opts, 0, PromptState::Active, narrow),
-            render_multiselect_prompt("Select many features for your app", &feat_opts, 0, &[true, true], None, PromptState::Active, narrow),
-            render_confirm_prompt("Proceed with a very long confirmation prompt?", true, PromptState::Active, narrow),
+            render_text_prompt(
+                "Very long project title here",
+                "very-long-app-name-for-narrow",
+                None,
+                None,
+                PromptState::Active,
+                narrow,
+            ),
+            render_select_prompt(
+                "Select a very long target device name",
+                &opts,
+                0,
+                PromptState::Active,
+                narrow,
+            ),
+            render_multiselect_prompt(
+                "Select many features for your app",
+                &feat_opts,
+                0,
+                &[true, true],
+                None,
+                PromptState::Active,
+                narrow,
+            ),
+            render_confirm_prompt(
+                "Proceed with a very long confirmation prompt?",
+                true,
+                PromptState::Active,
+                narrow,
+            ),
         ] {
             for line in rendered.lines() {
                 assert!(
@@ -1237,9 +1430,8 @@ mod tests {
         let plain = TermProfile::plain(80);
 
         // Text with backspace, left arrow insert, paste, validation rejection, then submit.
-        let mut input = ScriptedInput::from_bytes(
-            b"\rbad\x15coffe\x1b[De\x1b[C\x1b[200~-app\x1b[201~\r",
-        );
+        let mut input =
+            ScriptedInput::from_bytes(b"\rbad\x15coffe\x1b[De\x1b[C\x1b[200~-app\x1b[201~\r");
         let mut out = Vec::new();
         let validator = |s: &str| {
             if s.len() < 4 {
@@ -1260,7 +1452,9 @@ mod tests {
         )
         .unwrap();
         assert_eq!(res, "coffee-app");
-        assert!(String::from_utf8(out).unwrap().contains("Must be at least 4 chars"));
+        assert!(String::from_utf8(out)
+            .unwrap()
+            .contains("Must be at least 4 chars"));
 
         // Select skips disabled option when stepping down/up.
         let opts = vec![
@@ -1270,19 +1464,36 @@ mod tests {
         ];
         let mut sel_in = ScriptedInput::from_bytes(b"\x1b[B\r");
         let mut sel_out = Vec::new();
-        let chosen = run_select_with_input("Device", &opts, 0, &mut sel_in, &mut sel_out, plain, false).unwrap();
-        assert_eq!(chosen, 2, "Down from 0 must skip disabled index 1 and land on 2");
+        let chosen =
+            run_select_with_input("Device", &opts, 0, &mut sel_in, &mut sel_out, plain, false)
+                .unwrap();
+        assert_eq!(
+            chosen, 2,
+            "Down from 0 must skip disabled index 1 and land on 2"
+        );
 
         // Multiselect toggles with Space and submits indices.
         let mut m_in = ScriptedInput::from_bytes(b" \x1b[B \r");
         let mut m_out = Vec::new();
-        let picked = run_multiselect_with_input("Features", &opts, &[false, false, false], &mut m_in, &mut m_out, plain, false).unwrap();
+        let picked = run_multiselect_with_input(
+            "Features",
+            &opts,
+            &[false, false, false],
+            &mut m_in,
+            &mut m_out,
+            plain,
+            false,
+        )
+        .unwrap();
         assert_eq!(picked, vec![0, 2]);
 
         // Confirm toggles with arrows / y / n.
         let mut c_in = ScriptedInput::from_bytes(b"\x1b[C\r");
         let mut c_out = Vec::new();
-        assert!(!run_confirm_with_input("Continue?", true, &mut c_in, &mut c_out, plain, false).unwrap());
+        assert!(
+            !run_confirm_with_input("Continue?", true, &mut c_in, &mut c_out, plain, false)
+                .unwrap()
+        );
 
         // Esc cancels with PromptError::Cancelled.
         let mut esc_in = ScriptedInput::from_bytes(b"\x1b");

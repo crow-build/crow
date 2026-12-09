@@ -20,7 +20,11 @@ fn temp_dir(tag: &str) -> PathBuf {
 }
 
 /// A fake daemon serving `connections` requests, answering by method; returns the methods seen.
-fn fake_daemon(home: &Path, relation: &'static str, connections: usize) -> thread::JoinHandle<Vec<String>> {
+fn fake_daemon(
+    home: &Path,
+    relation: &'static str,
+    connections: usize,
+) -> thread::JoinHandle<Vec<String>> {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let doc = JsonObjectBuilder::new()
         .int_field("protocolVersion", i64::from(PROTOCOL_VERSION))
@@ -61,7 +65,11 @@ fn fake_daemon(home: &Path, relation: &'static str, connections: usize) -> threa
             let req = protocol::read_frame(&mut conn).unwrap();
             let parsed = json::parse(std::str::from_utf8(&req.payload).unwrap()).unwrap();
             let id = parsed.get("id").and_then(JsonValue::as_i64).unwrap();
-            let method = parsed.get("method").and_then(JsonValue::as_str).unwrap().to_string();
+            let method = parsed
+                .get("method")
+                .and_then(JsonValue::as_str)
+                .unwrap()
+                .to_string();
             seen.lock().unwrap().push(method.clone());
             let change = JsonObjectBuilder::new()
                 .str_field("key", "crow")
@@ -77,7 +85,11 @@ fn fake_daemon(home: &Path, relation: &'static str, connections: usize) -> threa
                     .str_field("relation", relation)
                     .field(
                         "changes",
-                        JsonValue::Array(if relation == "older" { vec![change] } else { vec![] }),
+                        JsonValue::Array(if relation == "older" {
+                            vec![change]
+                        } else {
+                            vec![]
+                        }),
                     )
                     .build(),
                 _ => JsonObjectBuilder::new()
@@ -93,7 +105,11 @@ fn fake_daemon(home: &Path, relation: &'static str, connections: usize) -> threa
                 .build();
             protocol::write_frame(
                 &mut conn,
-                &Frame { channel_kind: CHANNEL_RPC, stream_id: 1, payload: resp.to_json_string().into_bytes() },
+                &Frame {
+                    channel_kind: CHANNEL_RPC,
+                    stream_id: 1,
+                    payload: resp.to_json_string().into_bytes(),
+                },
             )
             .unwrap();
         }
@@ -115,25 +131,52 @@ fn build(dir: &Path, yes: bool) -> (i32, String) {
 #[test]
 fn an_older_project_is_warned_about_without_a_terminal() {
     let dir = temp_dir("older");
-    fs::write(dir.join("crow.jsonc"), "{ \"name\": \"a\", \"crow\": \"0.0.1\", // pinned\n}").unwrap();
+    fs::write(
+        dir.join("crow.jsonc"),
+        "{ \"name\": \"a\", \"crow\": \"0.0.1\", // pinned\n}",
+    )
+    .unwrap();
     let server = fake_daemon(&dir, "older", 2);
     let (rc, err) = build(&dir, false);
     assert_eq!(rc, 0, "{err}");
-    assert_eq!(server.join().unwrap(), vec!["project/version", "build/android"]);
-    assert!(err.contains(&format!("warning: this project uses Crow 0.0.1, but this crow is {CROW_VERSION}")), "{err}");
-    assert!(err.contains(&format!("= help: crow upgrade project updates crow.jsonc (crow 0.0.1 → {CROW_VERSION})")), "{err}");
+    assert_eq!(
+        server.join().unwrap(),
+        vec!["project/version", "build/android"]
+    );
+    assert!(
+        err.contains(&format!(
+            "warning: this project uses Crow 0.0.1, but this crow is {CROW_VERSION}"
+        )),
+        "{err}"
+    );
+    assert!(
+        err.contains(&format!(
+            "= help: crow upgrade project updates crow.jsonc (crow 0.0.1 → {CROW_VERSION})"
+        )),
+        "{err}"
+    );
     let _ = fs::remove_dir_all(&dir);
 }
 
 #[test]
 fn yes_updates_an_older_project_before_building() {
     let dir = temp_dir("yes");
-    fs::write(dir.join("crow.jsonc"), "{ \"name\": \"a\", \"crow\": \"0.0.1\" }").unwrap();
+    fs::write(
+        dir.join("crow.jsonc"),
+        "{ \"name\": \"a\", \"crow\": \"0.0.1\" }",
+    )
+    .unwrap();
     let server = fake_daemon(&dir, "older", 3);
     let (rc, err) = build(&dir, true);
     assert_eq!(rc, 0, "{err}");
-    assert_eq!(server.join().unwrap(), vec!["project/version", "project/update-version", "build/android"]);
-    assert!(err.contains(&format!("Updated crow.jsonc: crow 0.0.1 → {CROW_VERSION}")), "{err}");
+    assert_eq!(
+        server.join().unwrap(),
+        vec!["project/version", "project/update-version", "build/android"]
+    );
+    assert!(
+        err.contains(&format!("Updated crow.jsonc: crow 0.0.1 → {CROW_VERSION}")),
+        "{err}"
+    );
     assert!(!err.contains("warning:"), "{err}");
     let _ = fs::remove_dir_all(&dir);
 }
@@ -141,11 +184,18 @@ fn yes_updates_an_older_project_before_building() {
 #[test]
 fn a_newer_project_is_told_to_upgrade_crow_and_never_rewritten() {
     let dir = temp_dir("newer");
-    fs::write(dir.join("crow.jsonc"), "{ \"name\": \"a\", \"crow\": \"0.0.1\" }").unwrap();
+    fs::write(
+        dir.join("crow.jsonc"),
+        "{ \"name\": \"a\", \"crow\": \"0.0.1\" }",
+    )
+    .unwrap();
     let server = fake_daemon(&dir, "newer", 2);
     let (rc, err) = build(&dir, true);
     assert_eq!(rc, 0, "{err}");
-    assert_eq!(server.join().unwrap(), vec!["project/version", "build/android"]);
+    assert_eq!(
+        server.join().unwrap(),
+        vec!["project/version", "build/android"]
+    );
     assert!(err.contains("crow upgrade 0.0.1 installs it"), "{err}");
     let _ = fs::remove_dir_all(&dir);
 }
@@ -153,7 +203,11 @@ fn a_newer_project_is_told_to_upgrade_crow_and_never_rewritten() {
 #[test]
 fn a_matching_project_costs_no_extra_daemon_call() {
     let dir = temp_dir("same");
-    fs::write(dir.join("crow.jsonc"), format!("{{ \"name\": \"a\", \"crow\": \"{CROW_VERSION}\" }}")).unwrap();
+    fs::write(
+        dir.join("crow.jsonc"),
+        format!("{{ \"name\": \"a\", \"crow\": \"{CROW_VERSION}\" }}"),
+    )
+    .unwrap();
     let server = fake_daemon(&dir, "same", 1);
     let (rc, err) = build(&dir, false);
     assert_eq!(rc, 0, "{err}");
@@ -165,7 +219,11 @@ fn a_matching_project_costs_no_extra_daemon_call() {
 #[test]
 fn upgrade_project_refuses_to_downgrade_a_newer_project() {
     let dir = temp_dir("downgrade");
-    fs::write(dir.join("crow.jsonc"), "{ \"name\": \"a\", \"crow\": \"0.0.1\" }").unwrap();
+    fs::write(
+        dir.join("crow.jsonc"),
+        "{ \"name\": \"a\", \"crow\": \"0.0.1\" }",
+    )
+    .unwrap();
     let server = fake_daemon(&dir, "newer", 1);
     let caps = TermCaps::non_interactive_plain(false);
     let (mut out, mut err) = (Vec::new(), Vec::new());

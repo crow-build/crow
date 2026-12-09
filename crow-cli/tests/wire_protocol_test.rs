@@ -77,7 +77,10 @@ mod unix_mock_daemon_tests {
             assert_eq!(req_frame.channel_kind, CHANNEL_RPC);
             assert_eq!(req_frame.stream_id, 1);
             let req_json = json::parse(std::str::from_utf8(&req_frame.payload).unwrap()).unwrap();
-            assert_eq!(req_json.get("method").and_then(JsonValue::as_str), Some("build/android"));
+            assert_eq!(
+                req_json.get("method").and_then(JsonValue::as_str),
+                Some("build/android")
+            );
             let req_id = req_json.get("id").and_then(JsonValue::as_i64).unwrap();
 
             // 3. Push streaming stdout & stderr notifications.
@@ -234,7 +237,10 @@ mod unix_mock_daemon_tests {
                 let resp = JsonObjectBuilder::new()
                     .str_field("jsonrpc", "2.0")
                     .int_field("id", id)
-                    .field("result", JsonObjectBuilder::new().bool_field("ok", true).build())
+                    .field(
+                        "result",
+                        JsonObjectBuilder::new().bool_field("ok", true).build(),
+                    )
                     .build();
                 protocol::write_frame(
                     &mut conn,
@@ -257,7 +263,10 @@ mod unix_mock_daemon_tests {
         let rc1 = crow_cli::execute(status_cmd, &dir, &dir, &mut out, &mut err);
         assert_eq!(rc1, 0);
         let status_json = json::parse(String::from_utf8(out).unwrap().trim()).unwrap();
-        assert_eq!(status_json.get("running").and_then(JsonValue::as_bool), Some(true));
+        assert_eq!(
+            status_json.get("running").and_then(JsonValue::as_bool),
+            Some(true)
+        );
 
         // 2. `crow daemon stop --json`
         let mut out2 = Vec::new();
@@ -266,7 +275,10 @@ mod unix_mock_daemon_tests {
         let rc2 = crow_cli::execute(stop_cmd, &dir, &dir, &mut out2, &mut err2);
         assert_eq!(rc2, 0);
         let stop_json = json::parse(String::from_utf8(out2).unwrap().trim()).unwrap();
-        assert_eq!(stop_json.get("stopped").and_then(JsonValue::as_bool), Some(true));
+        assert_eq!(
+            stop_json.get("stopped").and_then(JsonValue::as_bool),
+            Some(true)
+        );
 
         server.join().unwrap();
         let _ = fs::remove_dir_all(&dir);
@@ -293,7 +305,11 @@ mod unix_mock_daemon_tests {
             .unwrap();
             let _ = protocol::read_frame(&mut conn).unwrap();
 
-            for (stream_name, line) in [("stdout", "step 1"), ("stderr", "warn 2"), ("stdout", "step 3")] {
+            for (stream_name, line) in [
+                ("stdout", "step 1"),
+                ("stderr", "warn 2"),
+                ("stdout", "step 3"),
+            ] {
                 let n = JsonObjectBuilder::new()
                     .str_field("jsonrpc", "2.0")
                     .str_field("method", "build/log")
@@ -391,7 +407,10 @@ mod unix_mock_daemon_tests {
         let listener = UnixListener::bind(&sock_path).unwrap();
 
         let cases: Vec<(Vec<&str>, &str)> = vec![
-            (vec!["new", "my-app", "--design-system", "lens", "--routes"], "build/new"),
+            (
+                vec!["new", "my-app", "--design-system", "lens", "--routes"],
+                "build/new",
+            ),
             (vec!["new", "toml-app", "--toml"], "build/new"),
             (vec!["new", "gradle-app", "--gradle"], "build/new"),
             (vec!["build"], "build/android"),
@@ -405,7 +424,8 @@ mod unix_mock_daemon_tests {
         ];
 
         let expected_methods: Vec<String> = cases.iter().map(|(_, m)| (*m).to_string()).collect();
-        let captured_requests = std::sync::Arc::new(std::sync::Mutex::new(Vec::<(String, JsonValue)>::new()));
+        let captured_requests =
+            std::sync::Arc::new(std::sync::Mutex::new(Vec::<(String, JsonValue)>::new()));
         let captured_for_server = std::sync::Arc::clone(&captured_requests);
         let server = thread::spawn(move || {
             for expected in expected_methods {
@@ -428,7 +448,10 @@ mod unix_mock_daemon_tests {
                     Some(expected.as_str())
                 );
                 let params = parsed.get("params").cloned().unwrap_or(JsonValue::Null);
-                captured_for_server.lock().unwrap().push((expected.clone(), params));
+                captured_for_server
+                    .lock()
+                    .unwrap()
+                    .push((expected.clone(), params));
                 let id = parsed.get("id").and_then(JsonValue::as_i64).unwrap();
                 let resp = JsonObjectBuilder::new()
                     .str_field("jsonrpc", "2.0")
@@ -496,20 +519,50 @@ mod unix_mock_daemon_tests {
         let recorded = captured_requests.lock().unwrap();
         assert_eq!(recorded.len(), 11);
         // 0: new my-app --design-system lens --routes
-        assert_eq!(recorded[0].1.get("name").and_then(JsonValue::as_str), Some("my-app"));
-        assert_eq!(recorded[0].1.get("designSystem").and_then(JsonValue::as_str), Some("lens"));
-        assert_eq!(recorded[0].1.get("routes").and_then(JsonValue::as_bool), Some(true));
+        assert_eq!(
+            recorded[0].1.get("name").and_then(JsonValue::as_str),
+            Some("my-app")
+        );
+        assert_eq!(
+            recorded[0]
+                .1
+                .get("designSystem")
+                .and_then(JsonValue::as_str),
+            Some("lens")
+        );
+        assert_eq!(
+            recorded[0].1.get("routes").and_then(JsonValue::as_bool),
+            Some(true)
+        );
         // 1: new toml-app --toml
-        assert_eq!(recorded[1].1.get("toml").and_then(JsonValue::as_bool), Some(true));
+        assert_eq!(
+            recorded[1].1.get("toml").and_then(JsonValue::as_bool),
+            Some(true)
+        );
         // 2: new gradle-app --gradle
-        assert_eq!(recorded[2].1.get("gradle").and_then(JsonValue::as_bool), Some(true));
+        assert_eq!(
+            recorded[2].1.get("gradle").and_then(JsonValue::as_bool),
+            Some(true)
+        );
         // 4: build --release --minify
-        assert_eq!(recorded[4].1.get("release").and_then(JsonValue::as_bool), Some(true));
-        assert_eq!(recorded[4].1.get("minify").and_then(JsonValue::as_bool), Some(true));
+        assert_eq!(
+            recorded[4].1.get("release").and_then(JsonValue::as_bool),
+            Some(true)
+        );
+        assert_eq!(
+            recorded[4].1.get("minify").and_then(JsonValue::as_bool),
+            Some(true)
+        );
         // 5: test --filter Calc
-        assert_eq!(recorded[5].1.get("filter").and_then(JsonValue::as_str), Some("Calc"));
+        assert_eq!(
+            recorded[5].1.get("filter").and_then(JsonValue::as_str),
+            Some("Calc")
+        );
         // 6: format --check src/App.kt
-        assert_eq!(recorded[6].1.get("check").and_then(JsonValue::as_bool), Some(true));
+        assert_eq!(
+            recorded[6].1.get("check").and_then(JsonValue::as_bool),
+            Some(true)
+        );
         assert_eq!(
             recorded[6]
                 .1
@@ -520,17 +573,29 @@ mod unix_mock_daemon_tests {
             Some("src/App.kt")
         );
         // 7: run --device emulator-5554
-        assert_eq!(recorded[7].1.get("device").and_then(JsonValue::as_str), Some("emulator-5554"));
+        assert_eq!(
+            recorded[7].1.get("device").and_then(JsonValue::as_str),
+            Some("emulator-5554")
+        );
         // 8: add build.crow:crow-query
         assert_eq!(
             recorded[8].1.get("coordinate").and_then(JsonValue::as_str),
             Some("build.crow:crow-query")
         );
         // 9: dev --device emulator-5554
-        assert_eq!(recorded[9].1.get("device").and_then(JsonValue::as_str), Some("emulator-5554"));
+        assert_eq!(
+            recorded[9].1.get("device").and_then(JsonValue::as_str),
+            Some("emulator-5554")
+        );
         // 10: inspect tree --json
-        assert_eq!(recorded[10].1.get("target").and_then(JsonValue::as_str), Some("tree"));
-        assert_eq!(recorded[10].1.get("json").and_then(JsonValue::as_bool), Some(true));
+        assert_eq!(
+            recorded[10].1.get("target").and_then(JsonValue::as_str),
+            Some("tree")
+        );
+        assert_eq!(
+            recorded[10].1.get("json").and_then(JsonValue::as_bool),
+            Some(true)
+        );
 
         let _ = fs::remove_dir_all(&dir);
     }
@@ -543,7 +608,9 @@ mod tcp_mock_daemon_tests {
 
     use crow_cli::discovery::{DaemonInfo, TransportKind};
     use crow_cli::json::{self, JsonObjectBuilder, JsonValue};
-    use crow_cli::protocol::{self, Frame, RpcOutcome, CHANNEL_HELLO, CHANNEL_RPC, PROTOCOL_VERSION};
+    use crow_cli::protocol::{
+        self, Frame, RpcOutcome, CHANNEL_HELLO, CHANNEL_RPC, PROTOCOL_VERSION,
+    };
     use crow_cli::transport;
 
     #[test]
@@ -579,7 +646,10 @@ mod tcp_mock_daemon_tests {
                     JsonObjectBuilder::new()
                         .int_field("code", -32001)
                         .str_field("message", "manifest missing")
-                        .field("data", JsonObjectBuilder::new().int_field("exitCode", 3).build())
+                        .field(
+                            "data",
+                            JsonObjectBuilder::new().int_field("exitCode", 3).build(),
+                        )
                         .build(),
                 )
                 .build();
@@ -618,7 +688,11 @@ mod tcp_mock_daemon_tests {
         server.join().unwrap();
 
         match outcome {
-            RpcOutcome::RpcError { code, message, data } => {
+            RpcOutcome::RpcError {
+                code,
+                message,
+                data,
+            } => {
                 assert_eq!(code, -32001);
                 assert_eq!(message, "manifest missing");
                 assert_eq!(
@@ -745,14 +819,23 @@ mod tcp_mock_daemon_tests {
             let parsed = json::parse(std::str::from_utf8(&req.payload).unwrap()).unwrap();
             let id = parsed.get("id").and_then(JsonValue::as_i64).unwrap();
             let params = parsed.get("params").unwrap();
-            assert_eq!(parsed.get("method").and_then(JsonValue::as_str), Some("build/new"));
+            assert_eq!(
+                parsed.get("method").and_then(JsonValue::as_str),
+                Some("build/new")
+            );
             assert_eq!(params.get("toml").and_then(JsonValue::as_bool), Some(true));
-            assert_eq!(params.get("cwd").and_then(JsonValue::as_str), Some(expected_cwd.as_str()));
+            assert_eq!(
+                params.get("cwd").and_then(JsonValue::as_str),
+                Some(expected_cwd.as_str())
+            );
 
             let resp = JsonObjectBuilder::new()
                 .str_field("jsonrpc", "2.0")
                 .int_field("id", id)
-                .field("result", JsonObjectBuilder::new().int_field("exitCode", 0).build())
+                .field(
+                    "result",
+                    JsonObjectBuilder::new().int_field("exitCode", 0).build(),
+                )
                 .build();
             protocol::write_frame(
                 &mut conn,
@@ -768,12 +851,19 @@ mod tcp_mock_daemon_tests {
         let mut out = Vec::new();
         let mut err = Vec::new();
         // `crow schema` runs locally in Rust without touching the daemon at all.
-        let schema_cmd = crow_cli::cli::parse_args(&["schema", "--out", "rel/crow.schema.json"]).unwrap();
-        assert_eq!(crow_cli::execute(schema_cmd, &dir, &dir, &mut out, &mut err), 0);
+        let schema_cmd =
+            crow_cli::cli::parse_args(&["schema", "--out", "rel/crow.schema.json"]).unwrap();
+        assert_eq!(
+            crow_cli::execute(schema_cmd, &dir, &dir, &mut out, &mut err),
+            0
+        );
         assert!(dir.join("rel/crow.schema.json").is_file());
 
         let new_cmd = crow_cli::cli::parse_args(&["new", "toml-demo", "--toml"]).unwrap();
-        assert_eq!(crow_cli::execute(new_cmd, &dir, &dir, &mut out, &mut err), 0);
+        assert_eq!(
+            crow_cli::execute(new_cmd, &dir, &dir, &mut out, &mut err),
+            0
+        );
 
         server.join().unwrap();
         let _ = std::fs::remove_dir_all(&dir);
@@ -813,11 +903,17 @@ mod tcp_mock_daemon_tests {
 
             let req = protocol::read_frame(&mut conn).unwrap();
             let parsed = json::parse(std::str::from_utf8(&req.payload).unwrap()).unwrap();
-            assert_eq!(parsed.get("method").and_then(JsonValue::as_str), Some("build/format"));
+            assert_eq!(
+                parsed.get("method").and_then(JsonValue::as_str),
+                Some("build/format")
+            );
             let id = parsed.get("id").and_then(JsonValue::as_i64).unwrap();
             let params = parsed.get("params").unwrap();
             assert_eq!(params.get("check").and_then(JsonValue::as_bool), Some(true));
-            assert_eq!(params.get("cwd").and_then(JsonValue::as_str), Some(expected_cwd.as_str()));
+            assert_eq!(
+                params.get("cwd").and_then(JsonValue::as_str),
+                Some(expected_cwd.as_str())
+            );
             let paths = params.get("paths").and_then(JsonValue::as_array).unwrap();
             assert_eq!(paths.len(), 2);
             assert_eq!(paths[0].as_str(), Some("src/App.kt"));
@@ -865,8 +961,14 @@ mod tcp_mock_daemon_tests {
         assert_eq!(rc, 1);
         let payload = json::parse(String::from_utf8(out).unwrap().trim()).unwrap();
         assert_eq!(payload.get("ok").and_then(JsonValue::as_bool), Some(false));
-        assert_eq!(payload.get("check").and_then(JsonValue::as_bool), Some(true));
-        let changed = payload.get("changedFiles").and_then(JsonValue::as_array).unwrap();
+        assert_eq!(
+            payload.get("check").and_then(JsonValue::as_bool),
+            Some(true)
+        );
+        let changed = payload
+            .get("changedFiles")
+            .and_then(JsonValue::as_array)
+            .unwrap();
         assert_eq!(changed.len(), 1);
         assert_eq!(changed[0].as_str(), Some("src/App.kt"));
 

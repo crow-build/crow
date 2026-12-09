@@ -10,18 +10,14 @@ use std::thread;
 
 use crow_cli::cli;
 use crow_cli::json::{self, JsonObjectBuilder, JsonValue};
-use crow_cli::new_cmd::{
-    self, NewArgs, ResolvedNew, DEFAULT_PROJECT_NAME,
-};
+use crow_cli::new_cmd::{self, NewArgs, ResolvedNew, DEFAULT_PROJECT_NAME};
 use crow_cli::prompt::{
     render_confirm_prompt, render_multiselect_prompt, render_select_prompt, render_text_prompt,
     PromptState, ScriptedInput,
 };
 use crow_cli::protocol::{self, Frame, CHANNEL_HELLO, CHANNEL_RPC, PROTOCOL_VERSION};
 use crow_cli::style::{strip_ansi, visible_width};
-use crow_cli::term::{
-    TermCaps, TermProfile, EXIT_FAILED, EXIT_INTERRUPTED, EXIT_OK, EXIT_USAGE,
-};
+use crow_cli::term::{TermCaps, TermProfile, EXIT_FAILED, EXIT_INTERRUPTED, EXIT_OK, EXIT_USAGE};
 
 static SEQ: AtomicU64 = AtomicU64::new(1);
 
@@ -122,8 +118,12 @@ fn snapshot_wizard_screens_summary_tree_and_next_steps() {
         )
     );
 
-    let skills_screen =
-        render_confirm_prompt("Install Crow Agent Skills?", true, PromptState::Active, plain);
+    let skills_screen = render_confirm_prompt(
+        "Install Crow Agent Skills?",
+        true,
+        PromptState::Active,
+        plain,
+    );
     assert_eq!(
         skills_screen,
         "◆  Install Crow Agent Skills?\n│  ● Yes  /  ○ No\n└  ←/→ or y/n · Enter to confirm · Esc to cancel"
@@ -161,8 +161,10 @@ fn snapshot_wizard_screens_summary_tree_and_next_steps() {
     assert!(sum_rich.contains("\x1b["));
     assert_eq!(strip_ansi(&sum_rich), sum_plain);
 
-    let sum_ascii = new_cmd::render_choices_summary(&resolved_prompted, "/tmp/apps/coffee-journal", ascii);
-    assert!(sum_ascii.starts_with("|\n+  Summary\n   Project   coffee-journal (/tmp/apps/coffee-journal)"));
+    let sum_ascii =
+        new_cmd::render_choices_summary(&resolved_prompted, "/tmp/apps/coffee-journal", ascii);
+    assert!(sum_ascii
+        .starts_with("|\n+  Summary\n   Project   coffee-journal (/tmp/apps/coffee-journal)"));
 
     let resolved_flags = ResolvedNew {
         prompted: false,
@@ -239,7 +241,10 @@ fn snapshot_wizard_screens_summary_tree_and_next_steps() {
 
     // Spaces in path get shell-quoted in `cd`.
     let next_spaces = new_cmd::render_next_steps("my apps/coffee-journal", None, plain);
-    assert!(next_spaces.contains("  cd 'my apps/coffee-journal'"), "{next_spaces}");
+    assert!(
+        next_spaces.contains("  cd 'my apps/coffee-journal'"),
+        "{next_spaces}"
+    );
     assert!(!next_spaces.contains("skills installed"), "{next_spaces}");
 
     // Quiet summary
@@ -255,7 +260,11 @@ fn snapshot_wizard_screens_summary_tree_and_next_steps() {
     // 5. Narrow terminal: intro, summaries, tree, and quiet line stay strictly under width.
     for block in [
         new_cmd::render_wizard_intro(narrow),
-        new_cmd::render_choices_summary(&resolved_prompted, "/very/long/path/coffee-journal", narrow),
+        new_cmd::render_choices_summary(
+            &resolved_prompted,
+            "/very/long/path/coffee-journal",
+            narrow,
+        ),
         new_cmd::render_choices_summary(&resolved_flags, "/very/long/path/coffee-journal", narrow),
         new_cmd::render_created_tree("coffee-journal", &rel_files, Some(6), narrow),
         new_cmd::render_quiet_summary("coffee-journal", "/very/long/path/coffee-journal", narrow),
@@ -316,28 +325,60 @@ fn table_non_interactive_flag_and_usage_error_matrix() {
         ("CI env in tty", vec!["new"], {
             let mut env = BTreeMap::new();
             env.insert("CI".into(), "true".into());
-            TermCaps::from_parts(true, true, true, Some((80, 24)), &env, false, false, false, false, false)
+            TermCaps::from_parts(
+                true,
+                true,
+                true,
+                Some((80, 24)),
+                &env,
+                false,
+                false,
+                false,
+                false,
+                false,
+            )
         }),
         ("TERM=dumb in tty", vec!["new"], {
             let mut env = BTreeMap::new();
             env.insert("TERM".into(), "dumb".into());
-            TermCaps::from_parts(true, true, true, Some((80, 24)), &env, false, false, false, false, false)
+            TermCaps::from_parts(
+                true,
+                true,
+                true,
+                Some((80, 24)),
+                &env,
+                false,
+                false,
+                false,
+                false,
+                false,
+            )
         }),
-        ("flags without name", vec!["new", "--design-system", "lens", "--routes"], TermCaps::non_interactive_plain(false)),
+        (
+            "flags without name",
+            vec!["new", "--design-system", "lens", "--routes"],
+            TermCaps::non_interactive_plain(false),
+        ),
     ];
 
     for (label, argv, caps) in non_interactive_modes {
         let mut out = Vec::new();
         let mut err = Vec::new();
         let parsed = cli::parse_args(&argv).expect(label);
-        let code = crow_cli::execute_with_caps(parsed, &crow_home, &base, &caps, &mut out, &mut err);
+        let code =
+            crow_cli::execute_with_caps(parsed, &crow_home, &base, &caps, &mut out, &mut err);
         assert_eq!(code, EXIT_USAGE, "mode '{label}' must exit 2");
         if caps.json {
-            assert!(err.is_empty(), "mode '{label}' --json must keep stderr empty");
+            assert!(
+                err.is_empty(),
+                "mode '{label}' --json must keep stderr empty"
+            );
             let v = json::parse(String::from_utf8(out).unwrap().trim()).unwrap();
             assert_eq!(v.get("ok").and_then(JsonValue::as_bool), Some(false));
             assert_eq!(
-                v.get("error").and_then(|e| e.get("kind")).and_then(JsonValue::as_str),
+                v.get("error")
+                    .and_then(|e| e.get("kind"))
+                    .and_then(JsonValue::as_str),
                 Some("usage")
             );
             assert!(
@@ -349,24 +390,80 @@ fn table_non_interactive_flag_and_usage_error_matrix() {
                 "mode '{label}' JSON error must name <name>"
             );
         } else {
-            assert!(out.is_empty(), "mode '{label}' must keep stdout empty on usage error");
+            assert!(
+                out.is_empty(),
+                "mode '{label}' must keep stdout empty on usage error"
+            );
             let stderr = String::from_utf8(err).unwrap();
-            assert!(stderr.contains("<name>"), "mode '{label}' stderr must name <name>:\n{stderr}");
+            assert!(
+                stderr.contains("<name>"),
+                "mode '{label}' stderr must name <name>:\n{stderr}"
+            );
         }
     }
 
     // B. Invalid arguments / conflicting flags / existing directory error matrix.
     let error_cases: &[(&str, &[&str], i32, &str)] = &[
-        ("invalid name starts with digit", &["new", "123app"], EXIT_USAGE, "Invalid project name"),
-        ("invalid name with space", &["new", "bad app"], EXIT_USAGE, "Invalid project name"),
-        ("invalid explicit package", &["new", "demo", "--package", "BadPkg"], EXIT_USAGE, "--package"),
-        ("keyword in explicit package", &["new", "demo", "--package", "com.example.class"], EXIT_USAGE, "class"),
-        ("keyword in derived package", &["new", "object", "--yes"], EXIT_USAGE, "--package"),
-        ("conflicting routes flags", &["new", "demo", "--routes", "--no-routes"], EXIT_USAGE, "--no-routes"),
-        ("conflicting inject flags", &["new", "demo", "--inject", "--no-inject"], EXIT_USAGE, "--no-inject"),
-        ("conflicting skills flags", &["new", "demo", "--skills", "--no-skills"], EXIT_USAGE, "--no-skills"),
-        ("invalid design system", &["new", "demo", "--design-system", "cupertino"], EXIT_USAGE, "--design-system"),
-        ("non-empty target exists", &["new", "taken-app", "--yes"], EXIT_FAILED, "already exists"),
+        (
+            "invalid name starts with digit",
+            &["new", "123app"],
+            EXIT_USAGE,
+            "Invalid project name",
+        ),
+        (
+            "invalid name with space",
+            &["new", "bad app"],
+            EXIT_USAGE,
+            "Invalid project name",
+        ),
+        (
+            "invalid explicit package",
+            &["new", "demo", "--package", "BadPkg"],
+            EXIT_USAGE,
+            "--package",
+        ),
+        (
+            "keyword in explicit package",
+            &["new", "demo", "--package", "com.example.class"],
+            EXIT_USAGE,
+            "class",
+        ),
+        (
+            "keyword in derived package",
+            &["new", "object", "--yes"],
+            EXIT_USAGE,
+            "--package",
+        ),
+        (
+            "conflicting routes flags",
+            &["new", "demo", "--routes", "--no-routes"],
+            EXIT_USAGE,
+            "--no-routes",
+        ),
+        (
+            "conflicting inject flags",
+            &["new", "demo", "--inject", "--no-inject"],
+            EXIT_USAGE,
+            "--no-inject",
+        ),
+        (
+            "conflicting skills flags",
+            &["new", "demo", "--skills", "--no-skills"],
+            EXIT_USAGE,
+            "--no-skills",
+        ),
+        (
+            "invalid design system",
+            &["new", "demo", "--design-system", "cupertino"],
+            EXIT_USAGE,
+            "--design-system",
+        ),
+        (
+            "non-empty target exists",
+            &["new", "taken-app", "--yes"],
+            EXIT_FAILED,
+            "already exists",
+        ),
     ];
 
     for &(label, argv, expected_code, needle) in error_cases {
@@ -393,12 +490,71 @@ fn table_non_interactive_flag_and_usage_error_matrix() {
     // C. Pure resolution matrix for valid flag combinations & `needs_any_prompt`.
     let flag_cases: &[(&[&str], &str, &str, &str, bool, bool, bool, bool, bool)] = &[
         // (argv, name, pkg, ds, routes, inject, toml, skills, needs_prompt)
-        (&["new", "demo"], "demo", "com.example.demo", "none", false, false, false, true, true),
-        (&["new", "empty-app"], "empty-app", "com.example.emptyapp", "none", false, false, false, true, true),
-        (&["new", "object", "--package", "com.example.objectapp"], "object", "com.example.objectapp", "none", false, false, false, true, true),
-        (&["new", "demo", "--design-system", "lens", "--routes", "--inject", "--toml", "--no-skills"], "demo", "com.example.demo", "lens", true, true, true, false, true),
         (
-            &["new", "demo", "--package", "org.acme.demo", "--design-system", "lens", "--no-routes", "--no-inject", "--skills"],
+            &["new", "demo"],
+            "demo",
+            "com.example.demo",
+            "none",
+            false,
+            false,
+            false,
+            true,
+            true,
+        ),
+        (
+            &["new", "empty-app"],
+            "empty-app",
+            "com.example.emptyapp",
+            "none",
+            false,
+            false,
+            false,
+            true,
+            true,
+        ),
+        (
+            &["new", "object", "--package", "com.example.objectapp"],
+            "object",
+            "com.example.objectapp",
+            "none",
+            false,
+            false,
+            false,
+            true,
+            true,
+        ),
+        (
+            &[
+                "new",
+                "demo",
+                "--design-system",
+                "lens",
+                "--routes",
+                "--inject",
+                "--toml",
+                "--no-skills",
+            ],
+            "demo",
+            "com.example.demo",
+            "lens",
+            true,
+            true,
+            true,
+            false,
+            true,
+        ),
+        (
+            &[
+                "new",
+                "demo",
+                "--package",
+                "org.acme.demo",
+                "--design-system",
+                "lens",
+                "--no-routes",
+                "--no-inject",
+                "--skills",
+            ],
             "demo",
             "org.acme.demo",
             "lens",
@@ -409,7 +565,17 @@ fn table_non_interactive_flag_and_usage_error_matrix() {
             false,
         ),
         (
-            &["new", "demo", "--package", "org.acme.demo", "--design-system", "material3", "--routes", "--inject", "--no-skills"],
+            &[
+                "new",
+                "demo",
+                "--package",
+                "org.acme.demo",
+                "--design-system",
+                "material3",
+                "--routes",
+                "--inject",
+                "--no-skills",
+            ],
             "demo",
             "org.acme.demo",
             "material3",
@@ -421,7 +587,18 @@ fn table_non_interactive_flag_and_usage_error_matrix() {
         ),
     ];
 
-    for &(argv, exp_name, exp_pkg, exp_ds, exp_routes, exp_inject, exp_toml, exp_skills, exp_needs_prompt) in flag_cases {
+    for &(
+        argv,
+        exp_name,
+        exp_pkg,
+        exp_ds,
+        exp_routes,
+        exp_inject,
+        exp_toml,
+        exp_skills,
+        exp_needs_prompt,
+    ) in flag_cases
+    {
         let parsed = cli::parse_args(argv).unwrap_or_else(|e| panic!("parse {argv:?}: {e}"));
         let cli::Command::New {
             name,
@@ -516,7 +693,10 @@ fn scripted_wizard_handles_validation_partial_flags_keywords_and_esc() {
     assert!(res.prompted);
     let err_txt = String::from_utf8(err).unwrap();
     assert!(err_txt.contains("Create a new Crow app"), "{err_txt}");
-    assert!(err_txt.contains("Invalid project name '123bad'"), "{err_txt}");
+    assert!(
+        err_txt.contains("Invalid project name '123bad'"),
+        "{err_txt}"
+    );
 
     // 2. Partial flags (`name`, `design-system`, `routes` given) skip those questions and only ask
     //    package, inject confirm, and skills confirm.
@@ -542,9 +722,18 @@ fn scripted_wizard_handles_validation_partial_flags_keywords_and_esc() {
     assert!(res2.inject);
     assert!(res2.install_skills);
     let err2_txt = String::from_utf8(err2).unwrap();
-    assert!(!err2_txt.contains("Project name"), "should skip pre-answered name:\n{err2_txt}");
-    assert!(!err2_txt.contains("Design system"), "should skip pre-answered design system:\n{err2_txt}");
-    assert!(err2_txt.contains("Include dependency injection"), "{err2_txt}");
+    assert!(
+        !err2_txt.contains("Project name"),
+        "should skip pre-answered name:\n{err2_txt}"
+    );
+    assert!(
+        !err2_txt.contains("Design system"),
+        "should skip pre-answered design system:\n{err2_txt}"
+    );
+    assert!(
+        err2_txt.contains("Include dependency injection"),
+        "{err2_txt}"
+    );
 
     // 3. Kotlin keyword typed interactively suggests `com.example.objectapp` so Enter succeeds.
     let mut input3 = ScriptedInput::from_bytes(b"object\r\r\r\r\r");
@@ -683,15 +872,30 @@ fn crow_new_end_to_end_prints_summary_settled_steps_tree_and_next_steps() {
     let mut out = Vec::new();
     let mut err = Vec::new();
     let cmd = cli::parse_args(&["new", "demo", "--design-system", "lens", "--yes"]).unwrap();
-    assert_eq!(crow_cli::execute(cmd, &crow_home, &ws, &mut out, &mut err), EXIT_OK);
+    assert_eq!(
+        crow_cli::execute(cmd, &crow_home, &ws, &mut out, &mut err),
+        EXIT_OK
+    );
     let stdout = String::from_utf8(out).unwrap();
     let stderr = String::from_utf8(err).unwrap();
-    assert!(stderr.contains("Creating demo"), "stderr summary:\n{stderr}");
-    assert!(stderr.contains("✓ Created 6 files"), "stderr settled create:\n{stderr}");
-    assert!(stderr.contains("✓ Installed 2 Crow skills"), "stderr settled skills:\n{stderr}");
+    assert!(
+        stderr.contains("Creating demo"),
+        "stderr summary:\n{stderr}"
+    );
+    assert!(
+        stderr.contains("✓ Created 6 files"),
+        "stderr settled create:\n{stderr}"
+    );
+    assert!(
+        stderr.contains("✓ Installed 2 Crow skills"),
+        "stderr settled skills:\n{stderr}"
+    );
     assert!(stdout.contains("demo/"), "stdout tree:\n{stdout}");
     assert!(stdout.contains("App.kt"), "stdout tree:\n{stdout}");
-    assert!(stdout.contains(".agents/skills/  (2 Crow skills)"), "stdout tree:\n{stdout}");
+    assert!(
+        stdout.contains(".agents/skills/  (2 Crow skills)"),
+        "stdout tree:\n{stdout}"
+    );
     assert!(stdout.contains("Next steps:"), "stdout next:\n{stdout}");
     assert!(stdout.contains("  cd demo"), "stdout cd:\n{stdout}");
     assert!(stdout.contains("  crow dev"), "stdout dev:\n{stdout}");
@@ -701,8 +905,15 @@ fn crow_new_end_to_end_prints_summary_settled_steps_tree_and_next_steps() {
     let mut q_out = Vec::new();
     let mut q_err = Vec::new();
     let q_cmd = cli::parse_args(&["new", "demo-quiet", "--quiet", "--yes"]).unwrap();
-    assert_eq!(crow_cli::execute(q_cmd, &crow_home, &ws, &mut q_out, &mut q_err), EXIT_OK);
-    assert!(q_err.is_empty(), "quiet stderr must be empty: {}", String::from_utf8_lossy(&q_err));
+    assert_eq!(
+        crow_cli::execute(q_cmd, &crow_home, &ws, &mut q_out, &mut q_err),
+        EXIT_OK
+    );
+    assert!(
+        q_err.is_empty(),
+        "quiet stderr must be empty: {}",
+        String::from_utf8_lossy(&q_err)
+    );
     assert_eq!(
         String::from_utf8(q_out).unwrap().trim(),
         "✓ Created demo-quiet in demo-quiet"
@@ -738,7 +949,14 @@ mod pty_new_tests {
             // A PTY test drives the interactive CLI: CI markers (GitHub sets CI=true) would
             // rightly turn prompts and spinners off.
             let mut c = Command::new("python3");
-            for v in ["CI", "GITHUB_ACTIONS", "GITLAB_CI", "BUILDKITE", "TF_BUILD", "JENKINS_URL"] {
+            for v in [
+                "CI",
+                "GITHUB_ACTIONS",
+                "GITLAB_CI",
+                "BUILDKITE",
+                "TF_BUILD",
+                "JENKINS_URL",
+            ] {
                 c.env_remove(v);
             }
             c
@@ -866,10 +1084,7 @@ mod pty_new_tests {
                             .get("package")
                             .and_then(JsonValue::as_str)
                             .unwrap_or("com.example.app");
-                        let cwd_str = params
-                            .get("cwd")
-                            .and_then(JsonValue::as_str)
-                            .unwrap_or(".");
+                        let cwd_str = params.get("cwd").and_then(JsonValue::as_str).unwrap_or(".");
                         let routes = params
                             .get("routes")
                             .and_then(JsonValue::as_bool)
@@ -1175,11 +1390,7 @@ print("PTY_NEW_OK")
         let res = run_python_with_timeout(
             "pty_wizard_suite",
             py,
-            &[
-                crow_bin,
-                crow_home.to_str().unwrap(),
-                ws.to_str().unwrap(),
-            ],
+            &[crow_bin, crow_home.to_str().unwrap(), ws.to_str().unwrap()],
             HARD_TEST_TIMEOUT,
         );
 
@@ -1187,26 +1398,60 @@ print("PTY_NEW_OK")
         let _ = server.join();
 
         let (stdout, stderr) = res.unwrap_or_else(|e| panic!("PTY new wizard test failed:\n{e}"));
-        assert!(stdout.contains("PTY_NEW_OK"), "stdout={stdout}\nstderr={stderr}");
+        assert!(
+            stdout.contains("PTY_NEW_OK"),
+            "stdout={stdout}\nstderr={stderr}"
+        );
 
         // Verify mock daemon was NEVER called on Ctrl-C / Esc / `-y` error, and received exact
         // parameters for the 2 successful runs (coffee-journal and fast-app).
-        assert_eq!(call_count.load(Ordering::SeqCst), 2, "expected exactly 2 build/new RPC calls");
+        assert_eq!(
+            call_count.load(Ordering::SeqCst),
+            2,
+            "expected exactly 2 build/new RPC calls"
+        );
         let calls = rpc_calls.lock().unwrap();
-        assert_eq!(calls[0].get("name").and_then(JsonValue::as_str), Some("coffee-journal"));
+        assert_eq!(
+            calls[0].get("name").and_then(JsonValue::as_str),
+            Some("coffee-journal")
+        );
         assert_eq!(
             calls[0].get("package").and_then(JsonValue::as_str),
             Some("com.example.coffeejournal")
         );
-        assert_eq!(calls[0].get("designSystem").and_then(JsonValue::as_str), Some("lens"));
-        assert_eq!(calls[0].get("routes").and_then(JsonValue::as_bool), Some(true));
-        assert_eq!(calls[0].get("inject").and_then(JsonValue::as_bool), Some(true));
+        assert_eq!(
+            calls[0].get("designSystem").and_then(JsonValue::as_str),
+            Some("lens")
+        );
+        assert_eq!(
+            calls[0].get("routes").and_then(JsonValue::as_bool),
+            Some(true)
+        );
+        assert_eq!(
+            calls[0].get("inject").and_then(JsonValue::as_bool),
+            Some(true)
+        );
 
-        assert_eq!(calls[1].get("name").and_then(JsonValue::as_str), Some("fast-app"));
-        assert_eq!(calls[1].get("package").and_then(JsonValue::as_str), Some("org.acme.fast"));
-        assert_eq!(calls[1].get("designSystem").and_then(JsonValue::as_str), Some("material3"));
-        assert_eq!(calls[1].get("routes").and_then(JsonValue::as_bool), Some(false));
-        assert_eq!(calls[1].get("inject").and_then(JsonValue::as_bool), Some(false));
+        assert_eq!(
+            calls[1].get("name").and_then(JsonValue::as_str),
+            Some("fast-app")
+        );
+        assert_eq!(
+            calls[1].get("package").and_then(JsonValue::as_str),
+            Some("org.acme.fast")
+        );
+        assert_eq!(
+            calls[1].get("designSystem").and_then(JsonValue::as_str),
+            Some("material3")
+        );
+        assert_eq!(
+            calls[1].get("routes").and_then(JsonValue::as_bool),
+            Some(false)
+        );
+        assert_eq!(
+            calls[1].get("inject").and_then(JsonValue::as_bool),
+            Some(false)
+        );
 
         let _ = fs::remove_dir_all(&base);
     }
@@ -1220,17 +1465,54 @@ fn crow_new_gradle_flag_summary_next_steps_help_completions_and_rpc() {
 
     // 1. CLI help and shell completions include --gradle.
     let help = cli::render_help(Some("new"));
-    assert!(help.contains("--gradle"), "crow new --help must document --gradle:\n{help}");
+    assert!(
+        help.contains("--gradle"),
+        "crow new --help must document --gradle:\n{help}"
+    );
     for shell in crow_cli::completions::SHELLS {
         let script = crow_cli::completions::script(shell).unwrap();
-        assert!(script.contains("gradle"), "{shell} completions must include --gradle");
+        assert!(
+            script.contains("gradle"),
+            "{shell} completions must include --gradle"
+        );
     }
 
     // 2. Non-interactive resolution with --gradle alone and combined with --routes/--inject/--design-system/--toml/--no-skills.
     let combos: &[(&[&str], bool, bool, bool, &str, bool)] = &[
-        (&["new", "gradle-only", "--gradle"], false, false, false, "none", true),
-        (&["new", "gradle-routes", "--gradle", "--routes"], true, false, false, "none", true),
-        (&["new", "gradle-full", "--gradle", "--routes", "--inject", "--design-system", "lens", "--toml", "--no-skills"], true, true, true, "lens", false),
+        (
+            &["new", "gradle-only", "--gradle"],
+            false,
+            false,
+            false,
+            "none",
+            true,
+        ),
+        (
+            &["new", "gradle-routes", "--gradle", "--routes"],
+            true,
+            false,
+            false,
+            "none",
+            true,
+        ),
+        (
+            &[
+                "new",
+                "gradle-full",
+                "--gradle",
+                "--routes",
+                "--inject",
+                "--design-system",
+                "lens",
+                "--toml",
+                "--no-skills",
+            ],
+            true,
+            true,
+            true,
+            "lens",
+            false,
+        ),
     ];
     for &(argv, exp_routes, exp_inject, exp_toml, exp_ds, exp_skills) in combos {
         let parsed = cli::parse_args(argv).unwrap_or_else(|e| panic!("parse {argv:?}: {e}"));
@@ -1286,11 +1568,16 @@ fn crow_new_gradle_flag_summary_next_steps_help_completions_and_rpc() {
     };
     let mut input = ScriptedInput::from_bytes(b"\r");
     let mut err_buf = Vec::new();
-    let wiz_res = new_cmd::resolve_with_input(&partial_gradle, &base, &mut input, &mut err_buf, plain).unwrap();
+    let wiz_res =
+        new_cmd::resolve_with_input(&partial_gradle, &base, &mut input, &mut err_buf, plain)
+            .unwrap();
     assert!(wiz_res.gradle);
     assert!(wiz_res.prompted);
     let wiz_summary = new_cmd::render_choices_summary(&wiz_res, "gradle-wiz", plain);
-    assert!(wiz_summary.contains("Gradle    build.gradle.kts"), "{wiz_summary}");
+    assert!(
+        wiz_summary.contains("Gradle    build.gradle.kts"),
+        "{wiz_summary}"
+    );
 
     // 4. Compact summary and next steps reflect --gradle.
     let compact_flags = ResolvedNew {
@@ -1311,7 +1598,8 @@ fn crow_new_gradle_flag_summary_next_steps_help_completions_and_rpc() {
         "src/test/resources/robolectric.properties".to_string(),
         ".gitignore".to_string(),
     ];
-    let complete = new_cmd::render_new_complete("gradle-wiz", "gradle-wiz", &gradle_files, None, plain);
+    let complete =
+        new_cmd::render_new_complete("gradle-wiz", "gradle-wiz", &gradle_files, None, plain);
     assert!(complete.contains("build.gradle.kts"), "{complete}");
     assert!(complete.contains("settings.gradle.kts"), "{complete}");
     assert!(complete.contains("gradle.properties"), "{complete}");
@@ -1351,14 +1639,35 @@ fn crow_new_gradle_flag_summary_next_steps_help_completions_and_rpc() {
         let parsed = json::parse(std::str::from_utf8(&req.payload).unwrap()).unwrap();
         let id = parsed.get("id").and_then(JsonValue::as_i64).unwrap();
         let params = parsed.get("params").unwrap();
-        assert_eq!(parsed.get("method").and_then(JsonValue::as_str), Some("build/new"));
-        assert_eq!(params.get("name").and_then(JsonValue::as_str), Some("my-gradle-app"));
-        assert_eq!(params.get("gradle").and_then(JsonValue::as_bool), Some(true));
-        assert_eq!(params.get("routes").and_then(JsonValue::as_bool), Some(true));
-        assert_eq!(params.get("inject").and_then(JsonValue::as_bool), Some(true));
+        assert_eq!(
+            parsed.get("method").and_then(JsonValue::as_str),
+            Some("build/new")
+        );
+        assert_eq!(
+            params.get("name").and_then(JsonValue::as_str),
+            Some("my-gradle-app")
+        );
+        assert_eq!(
+            params.get("gradle").and_then(JsonValue::as_bool),
+            Some(true)
+        );
+        assert_eq!(
+            params.get("routes").and_then(JsonValue::as_bool),
+            Some(true)
+        );
+        assert_eq!(
+            params.get("inject").and_then(JsonValue::as_bool),
+            Some(true)
+        );
 
         let proj_dir = ws_srv.join("my-gradle-app");
-        let files = ["crow.jsonc", "build.gradle.kts", "settings.gradle.kts", "gradle.properties", ".gitignore"];
+        let files = [
+            "crow.jsonc",
+            "build.gradle.kts",
+            "settings.gradle.kts",
+            "gradle.properties",
+            ".gitignore",
+        ];
         let mut abs = Vec::new();
         for rel in files {
             let p = proj_dir.join(rel);
