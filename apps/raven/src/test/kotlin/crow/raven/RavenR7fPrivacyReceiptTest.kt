@@ -277,10 +277,12 @@ class RavenR7fPrivacyReceiptTest {
             assertFalse(secretFalKey in req.prompt)
             assertTrue("[redacted]" in req.prompt)
 
+            val imageBubble = convState.messages.peek().first { it.imagePrompt.peek() != null }
             val replyMsg = convState.messages.peek().last()
-            val replyPrompt = checkNotNull(replyMsg.imagePrompt.peek())
+            val replyPrompt = checkNotNull(imageBubble.imagePrompt.peek())
             assertFalse(secretOpenRouterKey in replyPrompt)
             assertFalse(secretFalKey in replyPrompt)
+            assertEquals(imageBubble.runId.peek(), replyMsg.runId.peek())
 
             val savedMedia = mediaRepo.items.peek().single()
             assertFalse(

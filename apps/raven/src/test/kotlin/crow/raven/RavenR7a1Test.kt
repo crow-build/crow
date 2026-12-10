@@ -179,11 +179,20 @@ class RavenR7a1Test {
             val convId = Ravens.conversationId(primary.id)
             chat.state.open(convId)
             chat.send("Save note, set timer, make image")
-            awaitCondition { chat.state.messages.peek().lastOrNull()?.status?.peek() == MessageStatus.Complete }
-            val reply = chat.state.messages.peek().last()
-            assertEquals("All set.", reply.text.peek())
-            assertNull(reply.approval.peek())
-            assertNotNull(reply.image.peek())
+            awaitCondition {
+                !chat.state.isStreaming.peek() &&
+                    chat.state.messages.peek().lastOrNull()?.text?.peek() == "All set."
+            }
+            val assistantBubbles =
+                chat.state.messages.peek().filter { it.role == crow.raven.data.MessageRole.Assistant }
+            assertEquals(2, assistantBubbles.size)
+            val imageReply = assistantBubbles[0]
+            val textReply = assistantBubbles[1]
+            assertNotNull(imageReply.image.peek())
+            assertNull(imageReply.approval.peek())
+            assertEquals("All set.", textReply.text.peek())
+            assertNull(textReply.approval.peek())
+            assertEquals(imageReply.runId.peek(), textReply.runId.peek())
             assertTrue(File(ravens.directory.home(primary.id).workspace, "memory/note.md").isFile)
 
             // Revoke ImageGeneration -> omitted from the next turn's tool definitions.

@@ -673,12 +673,24 @@ class RavenRepliesTest {
                 withImages = true,
             )
         s.send("Draw a crow")
-        val image = assertNotNull(s.reply().image.peek())
+        val messages = s.chat.state.messages.peek()
+        assertEquals(
+            listOf(MessageRole.User, MessageRole.Assistant, MessageRole.Assistant),
+            messages.map { it.role },
+        )
+        val imageBubble = messages[1]
+        val textBubble = messages[2]
+        val image = assertNotNull(imageBubble.image.peek())
         assertEquals("a crow at dusk", image.prompt)
-        assertEquals(s.reply().id, image.messageId)
-        assertEquals("a crow at dusk", s.reply().imagePrompt.peek())
-        assertTrue(s.reply().steps.peek().isEmpty(), "an image shows its own progress, not a step")
-        assertEquals("Here it is.", s.reply().text.peek())
+        assertEquals(imageBubble.id, image.messageId)
+        assertEquals("a crow at dusk", imageBubble.imagePrompt.peek())
+        assertTrue(imageBubble.steps.peek().isEmpty(), "an image shows its own progress, not a step")
+        assertEquals("", imageBubble.text.peek())
+        assertEquals(MessageStatus.Complete, imageBubble.status.peek())
+        assertEquals("Here it is.", textBubble.text.peek())
+        assertNull(textBubble.image.peek())
+        assertEquals(MessageStatus.Complete, textBubble.status.peek())
+        assertEquals(imageBubble.runId.peek(), textBubble.runId.peek())
         assertTrue("The image is made" in s.requestText())
     }
 
@@ -728,20 +740,31 @@ class RavenRepliesTest {
 
         val messages = s.chat.state.messages.peek()
         assertEquals(
-            listOf(MessageRole.User, MessageRole.Assistant, MessageRole.User, MessageRole.Assistant),
+            listOf(
+                MessageRole.User,
+                MessageRole.Assistant,
+                MessageRole.User,
+                MessageRole.Assistant,
+                MessageRole.Assistant,
+            ),
             messages.map { it.role },
             messages.joinToString { "${it.role}:${it.text.peek()}" },
         )
-        val (cat, dog) = messages[1] to messages[3]
+        val cat = messages[1]
+        val dogImage = messages[3]
+        val dogText = messages[4]
         assertEquals("a cat", cat.image.peek()?.prompt)
         assertEquals(MessageStatus.Complete, cat.status.peek())
-        assertEquals("a dog", dog.image.peek()?.prompt)
-        assertEquals("Here's the dog.", dog.text.peek())
-        assertEquals(MessageStatus.Complete, dog.status.peek())
-        assertEquals(cat.runId.peek(), dog.runId.peek(), "steering stays in the same run")
+        assertEquals("a dog", dogImage.image.peek()?.prompt)
+        assertEquals(MessageStatus.Complete, dogImage.status.peek())
+        assertEquals("Here's the dog.", dogText.text.peek())
+        assertNull(dogText.image.peek())
+        assertEquals(MessageStatus.Complete, dogText.status.peek())
+        assertEquals(cat.runId.peek(), dogImage.runId.peek(), "steering stays in the same run")
+        assertEquals(cat.runId.peek(), dogText.runId.peek(), "post-image text stays in the same run")
         assertTrue(s.chat.state.isUserMessageSeen(messages[2].id), "the steering message shows as seen")
         val saved = s.chat.repository.loadMessages(s.conversationId)
-        assertEquals(4, saved.size)
+        assertEquals(5, saved.size)
         assertEquals("Here's the dog.", saved.last().text)
     }
 
@@ -803,7 +826,7 @@ class RavenRepliesTest {
     }
 
     @Test
-    fun aReplyHasOneImage() {
+    fun multipleImagesInOneRunEachGetTheirOwnBubbleInOrder() {
         val s =
             setup(
                 listOf(
@@ -815,13 +838,19 @@ class RavenRepliesTest {
                                 ModelToolCall("c2", "generate_image", """{"prompt":"a raven"}"""),
                             ),
                     ),
-                    ModelResponse(text = "Here's one."),
+                    ModelResponse(text = "Here are both."),
                 ),
                 withImages = true,
             )
         s.send("Draw two birds")
-        assertEquals("a crow", s.reply().image.peek()?.prompt)
-        assertTrue("already has its image" in s.requestText())
+        val replies = s.chat.state.messages.peek().filter { it.role == MessageRole.Assistant }
+        assertEquals(3, replies.size)
+        assertEquals("a crow", replies[0].image.peek()?.prompt)
+        assertEquals("a raven", replies[1].image.peek()?.prompt)
+        assertEquals("Here are both.", replies[2].text.peek())
+        assertNull(replies[2].image.peek())
+        assertEquals(replies[0].runId.peek(), replies[1].runId.peek())
+        assertEquals(replies[0].runId.peek(), replies[2].runId.peek())
     }
 
     @Test
