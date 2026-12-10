@@ -103,7 +103,7 @@ public fun TraceRow(
     hasDetails: Boolean = false,
     @Once state: TraceState = TraceState(),
     @Once interaction: Interaction = Interaction(),
-    @Once transition: VisibilityTransition = VisibilityTransition.Fade,
+    @Once transition: VisibilityTransition = VisibilityTransition.ExpandVertically,
     @Once icon: (@Ui (status: TraceStatus) -> Unit)? = null,
     @Once details: (@Ui () -> Unit)? = null,
 ) {
@@ -192,7 +192,7 @@ public fun ReasoningBlock(
     isError: Boolean = false,
     @Once state: TraceState = TraceState(),
     @Once interaction: Interaction = Interaction(),
-    @Once transition: VisibilityTransition = VisibilityTransition.Fade,
+    @Once transition: VisibilityTransition = VisibilityTransition.ExpandVertically,
     @Once runningTitle: String = "Thinking",
     @Once completedTitle: String = "Thought",
     @Once clock: () -> Long = System::currentTimeMillis,
@@ -261,7 +261,7 @@ public fun ToolCallRow(
     result: String? = null,
     @Once state: TraceState = TraceState(),
     @Once interaction: Interaction = Interaction(),
-    @Once transition: VisibilityTransition = VisibilityTransition.Fade,
+    @Once transition: VisibilityTransition = VisibilityTransition.ExpandVertically,
     @Once icon: (@Ui (status: TraceStatus) -> Unit)? = null,
 ) {
     ToolCallRowBase(

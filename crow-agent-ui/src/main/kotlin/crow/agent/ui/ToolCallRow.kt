@@ -54,7 +54,7 @@ public fun ToolCallRowBase(
     @Once interaction: Interaction = Interaction(),
     @Once headerSpacing: Dp = 6.dp,
     @Once detailsSpacing: Dp = 6.dp,
-    @Once transition: VisibilityTransition = VisibilityTransition.Fade,
+    @Once transition: VisibilityTransition = VisibilityTransition.ExpandVertically,
     @Once icon: (@Ui (status: TraceStatus) -> Unit)? = null,
     @Once titleContent: (@Ui (title: String, shimmering: Boolean) -> Unit)? = null,
     @Once descriptionContent: (@Ui (description: String) -> Unit)? = null,

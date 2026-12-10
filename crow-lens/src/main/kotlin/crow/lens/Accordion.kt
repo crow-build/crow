@@ -124,7 +124,7 @@ public fun AccordionItem(
             modifier = Modifier.fillMaxWidth(),
             triggerStyle = triggerStyle,
             interaction = interaction,
-            transition = VisibilityTransition.Fade,
+            transition = VisibilityTransition.ExpandVertically,
             trigger = { expanded ->
                 val rotationDeg = animateFloat(LensMotion.snappy) { if (expanded) 180f else 0f }
                 Row(
