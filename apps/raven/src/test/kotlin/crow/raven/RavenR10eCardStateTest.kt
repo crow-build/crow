@@ -1,6 +1,9 @@
 package crow.raven
 
+import crow.genui.GenUiStandard
+import crow.genui.GenUiStreamParser
 import crow.genui.GenUiValue
+import crow.raven.backend.FakeBackend
 import crow.raven.conversation.CardActions
 import crow.raven.conversation.CardConfirm
 import crow.raven.conversation.LiveMessage
@@ -177,5 +180,15 @@ class RavenR10eCardStateTest {
         assertEquals(mapOf("/remind" to GenUiValue.Bool(true)), repo.cardEdits("m1", 2L))
         assertEquals(listOf("send:Book:false"), actions.done)
         scope.cancel()
+    }
+
+    @Test
+    fun theDeviceCheckCardParsesCleanly() {
+        val body = FakeBackend.DEMO_CARD.substringAfter("```crow-ui\n").substringBefore("```")
+        val parser = GenUiStreamParser(GenUiStandard.catalog())
+        parser.append(body)
+        parser.close()
+        assertEquals(emptyList(), parser.diagnostics)
+        assertEquals(8, parser.spec.nodes.size)
     }
 }

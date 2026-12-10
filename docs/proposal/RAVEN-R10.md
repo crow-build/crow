@@ -64,6 +64,16 @@ Asked after a survey of how the open projects do it: Vercel's json-render, Googl
 3. **Actions and plain-text fallbacks:** clean `send_message` sends on tap (`Provenance.Trusted`), clean `open_url` launches `ACTION_VIEW` for `https://`, and tainted cards confirm exact message text or full URL via `AlertDialog` and send messages as `Provenance.Untrusted`. `call_tool` enters `RavenReplies.callTool` → `InboxEvent.UiToolRequest` so R7's approval ladder settles it. Copy, conversation previews (`Turns.preview`), and notification previews (`RavenNotifications`) replace `crow-ui` fences via `GenUiSpec.extractFallbackText`.
 4. **Catalog prompt:** `AgentDirectory.prompt` gained `extraSections`; `RavenReplies` passes `GenUiPromptBuilder.build(GenUiStandard.catalog())` for every raven. Per-raven UI toggle remains an optional follow-up.
 5. **120 Hz real-phone check ([`docs/benchmarks/GENUI.md`](../benchmarks/GENUI.md)):** measured on Xiaomi `2201116SG` (Snapdragon 695, API 33, 120 Hz, release R8 `-m speed`, warm process, median of 5 interleaved runs) via `benchmarks/stream-md/measure-genui.sh`. On-device 80-node JSONL parse: **0.0155 ms p50 / 0.0754 ms p99** per line (< 0.2 ms met). Streaming mixed Markdown + 30-node all-18-component Lens card at 400 chars/s: **1.24 ms UI p50 / 8.08 ms UI p99** (< 5.0 / < 14.0 ms met; whole frames don't fit 120 Hz: total p99 32.22 ms, 13.6% of frames miss the 8.33 ms deadline). Local interaction (`Slider` + `Switch` + `Tabs` swap @ 16 ms): **1.74 ms UI p50** (< 2.0 ms met), **9.22 ms UI p99** (over the 6.0 ms p99 target on tab subtree swaps under sustained 16 ms updates).
+6. **Emulator check (`CrowCheck`, offline `trigger:card`, the fake backend's card with a `set_alarm` button):**
+   - In a tainted conversation, the alarm button asks first. The approval shows the harness's own title, the "Untrusted source" badge and the sources, and offers Allow, Deny and Start fresh only. Allow opens Clock, sets the alarm, logs the step, and a model turn follows.
+   - The link button asks first and shows the full URL.
+   - TalkBack's tree names the tabs (with the selected one), the switch (with its state), every button and the source line.
+   - A tab answer survives a force-stop.
+   - Light and dark both draw correctly.
+   - RTL from a cold start mirrors the card.
+   Two crow-ui Android bugs remain, outside R10e:
+   - Lens Tabs draws its pill under the wrong tab when the card is restored with a per-app RTL locale (`layoutDirection()` reads LTR while the row lays out RTL).
+   - Changing the app's locale while it runs leaves existing nodes placed LTR.
 
 ## 1. Landscape and prior art
 
