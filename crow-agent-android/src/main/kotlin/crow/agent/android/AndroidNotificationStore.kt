@@ -5,6 +5,7 @@ import crow.agent.AgentClock
 import crow.agent.CapturedNotification
 import crow.agent.HiddenItem
 import crow.agent.HiddenItemKind
+import crow.agent.NotificationListOutcome
 import crow.agent.NotificationMessage
 import crow.agent.NotificationMetadata
 import crow.agent.NotificationTools
@@ -246,7 +247,10 @@ public class AndroidNotificationStore(
      * Adds or removes [packageName] on the per-app allow-list and persists [allowListFile]
      * atomically on [io].
      *
-     * Adding a hard-excluded package is a safe no-op returning `false`. Removing a package
+     * Adding a hard-excluded package is a safe no-op returning `false`. When a package becomes
+     * newly allowed while [NotificationListener.connected] is `true`, any currently active
+     * notifications for that package are ingested immediately through the same filtering,
+     * pre-write redaction, and retention rules as connect-time ingest. Removing a package
      * immediately wipes all of its retained entries from memory and [recentFile] (`RAVEN-R8.md`
      * §3.3).
      *
@@ -256,11 +260,17 @@ public class AndroidNotificationStore(
         val clean = packageName.trim()
         if (allowed && isHardExcluded(clean)) return false
         awaitPendingWork()
+        val activeSnapshot =
+            if (allowed && listener.connected.peek()) listener.active() else emptyList()
         return withContext(io) {
             mutex.withLock {
                 ensureLoadedLocked()
                 if (allowed) {
+                    val newlyAllowed = clean !in allowedSet
                     commitAllowListLocked(allowedSet + clean)
+                    if (newlyAllowed && activeSnapshot.isNotEmpty()) {
+                        ingestBatchLocked(activeSnapshot.filter { it.packageName.trim() == clean })
+                    }
                     true
                 } else {
                     commitAllowListLocked(allowedSet - clean)
@@ -277,8 +287,10 @@ public class AndroidNotificationStore(
 
     /**
      * Replaces the entire per-app allow-list with [packages] (stripping any hard-excluded packages),
-     * persists [allowListFile] atomically on [io], and immediately wipes retained notifications
-     * from any package no longer allowed.
+     * persists [allowListFile] atomically on [io], immediately wipes retained notifications from
+     * any package no longer allowed, and—when [NotificationListener.connected] is `true`—ingests
+     * currently active notifications for any newly allowed packages through the same filtering,
+     * pre-write redaction, and retention rules as connect-time ingest.
      */
     public suspend fun setAllowedPackages(packages: Set<String>): Set<String> {
         val sanitized = packages.mapNotNullTo(LinkedHashSet()) { raw ->
@@ -286,13 +298,24 @@ public class AndroidNotificationStore(
             if (isHardExcluded(clean)) null else clean
         }
         awaitPendingWork()
+        val activeSnapshot =
+            if (sanitized.isNotEmpty() && listener.connected.peek()) listener.active() else emptyList()
         return withContext(io) {
             mutex.withLock {
                 ensureLoadedLocked()
+                val added = sanitized - allowedSet
                 commitAllowListLocked(sanitized)
                 val removedEntries = records.removeAll { it.packageName !in allowedSet }
                 if (removedEntries) {
                     rebuildActiveKeyIndexLocked()
+                }
+                val ingested =
+                    if (added.isNotEmpty() && activeSnapshot.isNotEmpty()) {
+                        ingestBatchLocked(activeSnapshot.filter { it.packageName.trim() in added })
+                    } else {
+                        false
+                    }
+                if (removedEntries && !ingested) {
                     persistRecentLocked()
                 }
                 allowedSet.toSet()
@@ -319,7 +342,17 @@ public class AndroidNotificationStore(
         appFilter: String? = null,
         sinceMillis: Long? = null,
         limit: Int = NotificationTools.DEFAULT_LIST_LIMIT,
-    ): List<NotificationMetadata> {
+    ): List<NotificationMetadata> =
+        when (val outcome = listOutcome(appFilter, sinceMillis, limit)) {
+            is NotificationListOutcome.Found -> outcome.notifications
+            else -> emptyList()
+        }
+
+    internal suspend fun listOutcome(
+        appFilter: String? = null,
+        sinceMillis: Long? = null,
+        limit: Int = NotificationTools.DEFAULT_LIST_LIMIT,
+    ): NotificationListOutcome {
         awaitPendingWork()
         val liveReplyKeys = activeReplyKeysSnapshot()
         val cap = limit.coerceIn(1, NotificationTools.MAX_LIST_LIMIT)
@@ -330,18 +363,23 @@ public class AndroidNotificationStore(
                 if (pruneLocked()) {
                     persistRecentLocked()
                 }
-                records
-                    .asSequence()
-                    .filter { rec -> rec.packageName in allowedSet && !isHardExcluded(rec.packageName) }
-                    .filter { rec ->
-                        needle == null ||
-                            rec.packageName.contains(needle, ignoreCase = true) ||
-                            rec.appLabel.contains(needle, ignoreCase = true)
-                    }
-                    .filter { rec -> sinceMillis == null || rec.postedAtMillis >= sinceMillis }
-                    .take(cap)
-                    .map { rec -> rec.toMetadata(liveReplyKeys) }
-                    .toList()
+                if (allowedSet.isEmpty()) {
+                    return@withLock NotificationListOutcome.NoAppsAllowed
+                }
+                val items =
+                    records
+                        .asSequence()
+                        .filter { rec -> rec.packageName in allowedSet && !isHardExcluded(rec.packageName) }
+                        .filter { rec ->
+                            needle == null ||
+                                rec.packageName.contains(needle, ignoreCase = true) ||
+                                rec.appLabel.contains(needle, ignoreCase = true)
+                        }
+                        .filter { rec -> sinceMillis == null || rec.postedAtMillis >= sinceMillis }
+                        .take(cap)
+                        .map { rec -> rec.toMetadata(liveReplyKeys) }
+                        .toList()
+                NotificationListOutcome.Found(items)
             }
         }
     }
@@ -507,7 +545,7 @@ public class AndroidNotificationStore(
         }
     }
 
-    private fun ingestBatchLocked(notifications: List<PostedNotification>) {
+    private fun ingestBatchLocked(notifications: List<PostedNotification>): Boolean {
         var changed = false
         for (posted in notifications) {
             if (ingestOneLocked(posted)) {
@@ -518,6 +556,7 @@ public class AndroidNotificationStore(
             pruneLocked()
             persistRecentLocked()
         }
+        return changed
     }
 
     private fun ingestOneLocked(posted: PostedNotification): Boolean {

@@ -112,7 +112,7 @@ class AndroidNotificationStoreTest {
                 store.awaitPendingWrites()
                 assertTrue(store.list().isEmpty())
 
-                // Allow-list WhatsApp only -> WhatsApp captured, Gmail ignored.
+                // Allow-list WhatsApp only -> already-active k1 plus incoming k2 captured, Gmail ignored.
                 assertTrue(store.setAllowed("com.whatsapp", true))
                 assertTrue(allowFile.isFile, "Allow-list should be written at caller-supplied path")
                 assertEquals(setOf("com.whatsapp"), store.allowedPackagesSnapshot())
@@ -122,8 +122,8 @@ class AndroidNotificationStoreTest {
                 store.awaitPendingWrites()
 
                 val listed = store.list()
-                assertEquals(1, listed.size)
-                assertEquals("com.whatsapp", listed.single().packageName)
+                assertEquals(2, listed.size)
+                assertTrue(listed.all { it.packageName == "com.whatsapp" })
                 assertTrue("WhatsApp msg" in recentFile.readText())
                 assertFalse("Mail msg" in recentFile.readText())
 
@@ -732,6 +732,254 @@ class AndroidNotificationStoreTest {
             } finally {
                 store.close()
             }
+        }
+    }
+
+    @Test
+    fun allowingAppIngestsAlreadyActiveShadeNotificationsForNewlyAllowedOnly() = runBlocking {
+        val dir = tempDir("notif-allow-active")
+        val allowFile = File(dir, "notification_apps.json")
+        val recentFile = File(dir, "recent.json")
+        val now = 200_000_000L
+        val clock = TestAgentClock(initialMillis = now)
+
+        TestProcessHost().use { process ->
+            val listener = assertIs<FakeNotificationListener>(process.notificationListener)
+            listener.setConnected(true)
+            val store =
+                AndroidNotificationStore(
+                    context = context,
+                    process = process,
+                    allowListFile = allowFile,
+                    recentFile = recentFile,
+                    clock = clock,
+                    io = Dispatchers.IO,
+                )
+            val backend = AndroidNotificationBackend(store)
+            try {
+                // Notifications sitting in the shade before any app is allowed.
+                listener.post(
+                    posted(
+                        key = "k_hoosh_ok",
+                        packageName = "com.hooshone",
+                        appLabel = "HooshOne",
+                        postedAtMillis = now - 5_000L,
+                        title = "HooshOne Alert",
+                        text = "Verification code 849201 for \$42.00 transfer",
+                        canReply = true,
+                    )
+                )
+                listener.post(
+                    posted(
+                        key = "k_hoosh_ongoing",
+                        packageName = "com.hooshone",
+                        appLabel = "HooshOne",
+                        postedAtMillis = now - 4_000L,
+                        text = "ONGOING_HOOSH_TASK",
+                        isOngoing = true,
+                    )
+                )
+                listener.post(
+                    posted(
+                        key = "k_hoosh_expired",
+                        packageName = "com.hooshone",
+                        appLabel = "HooshOne",
+                        postedAtMillis = now - AndroidNotificationStore.RETENTION_MILLIS - 1_000L,
+                        text = "EXPIRED_HOOSH_MSG",
+                    )
+                )
+                listener.post(
+                    posted(
+                        key = "k_other",
+                        packageName = "com.example.other",
+                        appLabel = "OtherApp",
+                        postedAtMillis = now - 3_000L,
+                        text = "OTHER_APP_SHADE_MSG",
+                    )
+                )
+                listener.post(
+                    posted(
+                        key = "k_sys",
+                        packageName = "com.android.systemui",
+                        appLabel = "System UI",
+                        postedAtMillis = now - 2_000L,
+                        text = "SYSTEM_UI_MSG",
+                    )
+                )
+                store.awaitPendingWrites()
+
+                // Connected with an empty allow-list -> backend reports NoAppsAllowed and store is empty.
+                assertEquals(NotificationListOutcome.NoAppsAllowed, backend.list())
+                assertTrue(store.list().isEmpty())
+
+                // Allowing HooshOne immediately ingests its eligible active shade notification with
+                // pre-write redaction, skipping ongoing, expired, disallowed, and hard-excluded entries.
+                assertTrue(store.setAllowed("com.hooshone", true))
+                val listed = assertIs<NotificationListOutcome.Found>(backend.list()).notifications
+                assertEquals(1, listed.size)
+                val meta = listed.single()
+                assertEquals("com.hooshone", meta.packageName)
+                assertTrue(meta.canReply)
+
+                val captured = store.read(listOf(meta.id)).single()
+                assertTrue(SensitiveContentFilter.TOKEN_OTP_CODE in captured.text)
+                assertTrue(SensitiveContentFilter.TOKEN_AMOUNT in captured.text)
+                val disk = recentFile.readText()
+                assertFalse("849201" in disk)
+                assertFalse("42.00" in disk)
+                assertFalse("ONGOING_HOOSH_TASK" in disk)
+                assertFalse("EXPIRED_HOOSH_MSG" in disk)
+                assertFalse("OTHER_APP_SHADE_MSG" in disk)
+                assertFalse("SYSTEM_UI_MSG" in disk)
+
+                // Active-key index is populated, so inline reply works immediately.
+                assertEquals(NotificationReplyOutcome.Sent, backend.reply(meta.id, "Got it"))
+                assertEquals(
+                    listOf(FakeNotificationListener.RecordedReply("k_hoosh_ok", "Got it")),
+                    listener.sentReplies,
+                )
+
+                // Re-calling setAllowed(pkg, true) on an already-allowed app does not resurrect cleared items.
+                store.clearRecent()
+                assertTrue(store.list().isEmpty())
+                assertTrue(store.setAllowed("com.hooshone", true))
+                assertTrue(store.list().isEmpty())
+
+                // Bulk replace via setAllowedPackages wipes removed apps and ingests newly added ones.
+                val replaced = store.setAllowedPackages(setOf("com.example.other", "com.android.systemui"))
+                assertEquals(setOf("com.example.other"), replaced)
+                val afterBulk = store.list()
+                assertEquals(1, afterBulk.size)
+                assertEquals("com.example.other", afterBulk.single().packageName)
+                val bulkCaptured = store.read(listOf(afterBulk.single().id)).single()
+                assertEquals("OTHER_APP_SHADE_MSG", bulkCaptured.text)
+                assertFalse("SYSTEM_UI_MSG" in recentFile.readText())
+
+                // When listener is disconnected, setAllowed must not ingest active shade entries.
+                listener.setConnected(false)
+                flush()
+                store.awaitPendingWrites()
+                listener.post(
+                    posted(
+                        key = "k_disc",
+                        packageName = "com.example.third",
+                        appLabel = "ThirdApp",
+                        postedAtMillis = now - 1_000L,
+                        text = "DISCONNECTED_SHADE_MSG",
+                    )
+                )
+                assertTrue(store.setAllowed("com.example.third", true))
+                assertTrue(store.list().isEmpty())
+                assertFalse("DISCONNECTED_SHADE_MSG" in recentFile.readText())
+                assertEquals(NotificationListOutcome.ListenerDisconnected, backend.list())
+            } finally {
+                store.close()
+            }
+        }
+    }
+
+    @Test
+    @Config(sdk = [35], application = CrowApplication::class)
+    fun allowingAppWithActiveSecretAndOngoingInServiceOnlyIngestsVisibleNonOngoing() = runBlocking {
+        val app = RuntimeEnvironment.getApplication() as CrowApplication
+        val dir = tempDir("notif-allow-secret-shade")
+        val allowFile = File(dir, "notification_apps.json")
+        val recentFile = File(dir, "recent.json")
+        val clock = TestAgentClock(initialMillis = 50_000L)
+
+        fun buildSbn(
+            pkg: String,
+            id: Int,
+            title: String,
+            text: String,
+            visibility: Int = AndroidNotification.VISIBILITY_PRIVATE,
+            ongoing: Boolean = false,
+            postTime: Long = 49_000L,
+        ): StatusBarNotification {
+            val notif =
+                AndroidNotification.Builder(app, "ch")
+                    .setContentTitle(title)
+                    .setContentText(text)
+                    .setVisibility(visibility)
+                    .setOngoing(ongoing)
+                    .build()
+            @Suppress("DEPRECATION") // Robolectric StatusBarNotification constructor for tests.
+            return StatusBarNotification(
+                pkg,
+                pkg,
+                id,
+                null,
+                1000,
+                0,
+                0,
+                notif,
+                UserHandle.getUserHandleForUid(1000),
+                postTime,
+            )
+        }
+
+        val service = Robolectric.buildService(CrowNotificationListenerService::class.java).create().get()
+        val store = AndroidNotificationStore(app, app.processHost, allowFile, recentFile, clock, Dispatchers.IO)
+        try {
+            service.onListenerConnected()
+
+            // Post notifications to the connected service BEFORE any app is allowed so they sit in
+            // the listener's active shade snapshot while onPosted drops them.
+            service.onNotificationPosted(
+                buildSbn(
+                    pkg = "com.example.messenger",
+                    id = 1,
+                    title = "Secret",
+                    text = "TOP_SECRET_SHADE",
+                    visibility = AndroidNotification.VISIBILITY_SECRET,
+                    postTime = 49_100L,
+                )
+            )
+            service.onNotificationPosted(
+                buildSbn(
+                    pkg = "com.example.messenger",
+                    id = 2,
+                    title = "Call",
+                    text = "ONGOING_SHADE",
+                    ongoing = true,
+                    postTime = 49_200L,
+                )
+            )
+            service.onNotificationPosted(
+                buildSbn(
+                    pkg = "com.example.messenger",
+                    id = 3,
+                    title = "HooshOne",
+                    text = "Already sitting in shade",
+                    postTime = 49_300L,
+                )
+            )
+            service.onNotificationPosted(
+                buildSbn(
+                    pkg = "com.example.other",
+                    id = 4,
+                    title = "Other",
+                    text = "DISALLOWED_SHADE",
+                    postTime = 49_400L,
+                )
+            )
+            store.awaitPendingWrites()
+            assertTrue(store.list().isEmpty(), "Nothing should be captured before the app is allowed")
+
+            assertTrue(store.setAllowed("com.example.messenger", true))
+            val items = store.list()
+            assertEquals(1, items.size)
+            val captured = store.read(listOf(items.single().id)).single()
+            assertEquals("Already sitting in shade", captured.text)
+
+            val disk = recentFile.readText()
+            assertTrue("Already sitting in shade" in disk)
+            assertFalse("TOP_SECRET_SHADE" in disk)
+            assertFalse("ONGOING_SHADE" in disk)
+            assertFalse("DISALLOWED_SHADE" in disk)
+        } finally {
+            store.close()
+            service.onListenerDisconnected()
         }
     }
 }
