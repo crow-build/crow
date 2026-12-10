@@ -25,8 +25,7 @@ Settings → **Dictation** offers two choices:
 | **Whisper on fal** | Record, then transcribe with the person's own fal key (the one images use) | A fraction of a cent a minute | Audio goes to fal, like image prompts do |
 
 "On this phone" never falls back to Android's network recognizer: that would send audio to Google without the person choosing it.
-- **API 33+:** it uses `SpeechRecognizer.createOnDeviceSpeechRecognizer` and checks the language with `checkRecognitionSupport`.
-- **API 31–32:** it uses the same recognizer without the language check, and an unsupported language comes back as an error from the recognizer.
+- **API 31+:** it uses `SpeechRecognizer.createOnDeviceSpeechRecognizer`. A language the phone can't do offline comes back as an error from the recognizer (`ERROR_LANGUAGE_NOT_SUPPORTED` or `ERROR_LANGUAGE_UNAVAILABLE`), shown as "not available offline" with "Use Whisper". No separate language check (`checkRecognitionSupport`, API 33+) runs first: the error says the same thing, one tap later, on every API level.
 - **Below 31:** on-device recognition isn't available, so the setting says so and points to Whisper.
 
 Whisper covers languages the phone can't do offline (Persian on most phones).
@@ -62,6 +61,8 @@ public enum class DictationError { NoPermission, NotAvailable, LanguageNotAvaila
 ```
 
 Recording for Whisper is the second capability: `VoiceRecorder` (same pattern) records AAC to a file the caller owns and exposes `level`. Raven turns its file into text with fal.
+
+`crow-system` doesn't declare `RECORD_AUDIO`: every app using it would then ask for the microphone. Raven declares it in `crow.jsonc`.
 
 The `RECORD_AUDIO` prompt uses the existing screen-level `rememberPermissionState`, because Android shows that dialog over an activity. `crow-system` only reads the status.
 
