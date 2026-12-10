@@ -15,6 +15,7 @@ import crow.style.style
 import crow.ui.Alignment
 import crow.ui.AnimatedVisibility
 import crow.ui.Arrangement
+import crow.ui.Box
 import crow.ui.Column
 import crow.ui.Dp
 import crow.ui.LocalContentColor
@@ -32,6 +33,7 @@ import crow.ui.dp
 import crow.ui.fillMaxWidth
 import crow.ui.interaction
 import crow.ui.minimumTouchTarget
+import crow.ui.padding
 import crow.ui.semantics
 import crow.ui.shimmer
 import crow.ui.weight
@@ -170,7 +172,7 @@ public fun TraceRowBase(
     @Once interaction: Interaction = Interaction(),
     @Once headerSpacing: Dp = 6.dp,
     @Once detailsSpacing: Dp = 6.dp,
-    @Once transition: VisibilityTransition = VisibilityTransition.Fade,
+    @Once transition: VisibilityTransition = VisibilityTransition.ExpandVertically,
     @Once icon: (@Ui (status: TraceStatus) -> Unit)? = null,
     @Once titleContent: (@Ui (title: String, shimmering: Boolean) -> Unit)? = null,
     @Once descriptionContent: (@Ui (description: String) -> Unit)? = null,
@@ -233,10 +235,7 @@ public fun TraceRowBase(
                 stateDescription { status.defaultAccessibilityLabel() }
             }
 
-    Column(
-        modifier = modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(detailsSpacing),
-    ) {
+    Column(modifier = modifier.fillMaxWidth()) {
         LocalContentColor(contentColor) {
             @Ui
             fun headerBody(showChevron: Boolean) {
@@ -304,7 +303,11 @@ public fun TraceRowBase(
         }
         if (details != null) {
             AnimatedVisibility(visible = canExpand && state.isExpanded, transition = transition) {
-                details()
+                if (detailsSpacing.value > 0f) {
+                    Box(Modifier.fillMaxWidth().padding(top = detailsSpacing)) { details() }
+                } else {
+                    details()
+                }
             }
         }
     }

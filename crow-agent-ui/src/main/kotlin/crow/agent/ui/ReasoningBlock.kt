@@ -80,7 +80,7 @@ public fun ReasoningBlockBase(
     @Once interaction: Interaction = Interaction(),
     @Once headerSpacing: Dp = 6.dp,
     @Once detailsSpacing: Dp = 6.dp,
-    @Once transition: VisibilityTransition = VisibilityTransition.Fade,
+    @Once transition: VisibilityTransition = VisibilityTransition.ExpandVertically,
     @Once runningTitle: String = "Thinking",
     @Once completedTitle: String = "Thought",
     @Once clock: () -> Long = System::currentTimeMillis,

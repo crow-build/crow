@@ -14,6 +14,7 @@ import crow.style.style
 import crow.ui.Alignment
 import crow.ui.AnimatedVisibility
 import crow.ui.Arrangement
+import crow.ui.Box
 import crow.ui.Column
 import crow.ui.Dp
 import crow.ui.LocalContentColor
@@ -30,6 +31,7 @@ import crow.ui.dp
 import crow.ui.fillMaxWidth
 import crow.ui.interaction
 import crow.ui.minimumTouchTarget
+import crow.ui.padding
 import crow.ui.semantics
 import crow.ui.shimmer
 import crow.ui.weight
@@ -121,7 +123,7 @@ public fun TaskCardBase(
     @Once headerStyle: Style = Style.None,
     @Once interaction: Interaction = Interaction(),
     @Once spacing: Dp = 8.dp,
-    @Once transition: VisibilityTransition = VisibilityTransition.Fade,
+    @Once transition: VisibilityTransition = VisibilityTransition.ExpandVertically,
     @Once statusIcon: (@Ui (status: TaskStatus) -> Unit)? = null,
     @Once titleContent: (@Ui (title: String, shimmering: Boolean) -> Unit)? = null,
     @Once summaryContent: (@Ui (summary: String) -> Unit)? = null,
@@ -186,10 +188,7 @@ public fun TaskCardBase(
             }
 
     LocalContentColor(contentColor) {
-        Column(
-            modifier = modifier.fillMaxWidth().style(containerStyle, interaction),
-            verticalArrangement = Arrangement.spacedBy(spacing),
-        ) {
+        Column(modifier = modifier.fillMaxWidth().style(containerStyle, interaction)) {
             @Ui
             fun headerBody(showChevron: Boolean) {
                 if (statusIcon != null) {
@@ -246,12 +245,20 @@ public fun TaskCardBase(
             }
 
             if (progressContent != null && (progress != null || status == TaskStatus.Running)) {
-                progressContent(progress, status)
+                if (spacing.value > 0f) {
+                    Box(Modifier.fillMaxWidth().padding(top = spacing)) {
+                        progressContent(progress, status)
+                    }
+                } else {
+                    progressContent(progress, status)
+                }
             }
 
             AnimatedVisibility(visible = canExpand && state.isExpanded, transition = transition) {
                 Column(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier =
+                        if (spacing.value > 0f) Modifier.fillMaxWidth().padding(top = spacing)
+                        else Modifier.fillMaxWidth(),
                     verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
                     if (steps.isNotEmpty()) {

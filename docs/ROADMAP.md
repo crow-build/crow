@@ -108,9 +108,9 @@ The founder used Raven on their phone. **Their rule from here on:** no new featu
    - The screen flickers while a reply's thinking streams.
    - Each is measured on the phone first (Perfetto, frame metrics), and fixes come with before and after numbers.
 2. **Bugs found:**
-   - Closing the "Thought" block fades it out, then removes it without animating its height (Gemini, `agent/reasoning-collapse`).
+   - **Fixed (2026-12-10, Gemini built, Claude reviewed):** closing the "Thought" block faded it out, then removed it without animating its height. `VisibilityTransition.ExpandVertically` animates the height both ways (clipped, reversible mid-flight, instant under reduced motion), and `DisclosureBase`, trace rows, task cards and the Lens accordion use it.
    - Text and thinking written after a generated image appear above the image (the reply bubble draws its text before its image); the run should continue in a new bubble below the image, as steering does.
-   - Notifications already in the shade aren't seen when their app is allowed afterwards, and an empty allow-list reads as "no notifications" (Gemini, `agent/notif-allow-active`).
+   - **Fixed (2026-12-10, Gemini built, Claude reviewed):** notifications already in the shade weren't seen when their app was allowed afterwards, and an empty allow-list read as "no notifications". Allowing an app now ingests its active notifications through the usual filters, and the tools say when no app is allowed yet.
    - With a per-app RTL locale, Lens Tabs draws its pill under the wrong tab, and changing the locale while the app runs leaves existing nodes laid out LTR (found on the emulator in R10e).
 3. **Voice dictation in the composer** (the founder: "I can't live without it"). This brings the voice item in [RAVEN.md](proposal/RAVEN.md) ("after version 1") forward for dictation only; speech replies stay later.
 4. **Clarify in the app:**

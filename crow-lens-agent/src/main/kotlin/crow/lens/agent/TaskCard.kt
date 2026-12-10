@@ -69,7 +69,7 @@ public fun TaskCard(
     steps: List<TaskStep> = emptyList(),
     @Once state: TraceState = TraceState(),
     @Once interaction: Interaction = Interaction(),
-    @Once transition: VisibilityTransition = VisibilityTransition.Fade,
+    @Once transition: VisibilityTransition = VisibilityTransition.ExpandVertically,
     @Once details: (@Ui () -> Unit)? = null,
 ) {
     TaskCardBase(
