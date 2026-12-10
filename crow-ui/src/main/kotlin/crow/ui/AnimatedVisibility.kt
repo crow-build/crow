@@ -81,7 +81,11 @@ public class VisibilityTransition(
  * content keeps its layout bounds until disposed and animates strictly in the layer phase. With
  * [VisibilityTransition.ExpandVertically] (or `expandVertically = true`), vertical height animates
  * smoothly between `0` and natural height on both enter and exit while clipping overflow so
- * following siblings follow every frame. [visible] is live and tracked; [transition] is `@Once`.
+ * following siblings follow every frame. To animate its height, the content is wrapped in one
+ * node: a `Column` (keeping the parent's alignment) when the parent is a `Column`, otherwise a
+ * `Box`, so give multi-child content outside a `Column` its own `Row` or `Column`. Height changes
+ * re-measure layout each frame, so keep it for short disclosures rather than large lists.
+ * [visible] is live and tracked; [transition] is `@Once`.
  * Must be called on the UI thread inside a `@Ui` scope.
  *
  * ```kotlin
