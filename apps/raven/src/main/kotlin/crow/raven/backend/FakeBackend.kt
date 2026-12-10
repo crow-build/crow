@@ -15,6 +15,7 @@ import java.util.concurrent.atomic.AtomicBoolean
  * - Prompt containing `trigger:network` → [ChatErrorKind.Network]
  * - Prompt containing `trigger:server` → [ChatErrorKind.Server]
  * - Prompt containing `trigger:refusal` → [ChatStreamEvent.Refused]
+ * - Prompt containing `trigger:think` → long reasoning in many small deltas, then a short answer
  * - Prompt containing `trigger:long` → long multi-paragraph reply for scroll-up / stick-to-bottom
  *   testing
  *
@@ -143,6 +144,17 @@ public class FakeBackend(
         if ("trigger:card" in lower) {
             // A `crow-ui` card for device checks: its buttons send, open a link and set an alarm.
             return DEMO_CARD.chunked(18).map { ChatStreamEvent.TextDelta(it) } + ChatStreamEvent.Completed("end_turn")
+        }
+        if ("trigger:think" in lower) {
+            // Long streamed reasoning, the way thinking models send it, for checking the reasoning
+            // block on a device: many small deltas, then a short answer.
+            val reasoning =
+                (1..40).joinToString(" ") { i ->
+                    "Step $i: weighing what the person asked against what I know so far, and checking it once more."
+                }
+            return reasoning.chunked(12).map { ChatStreamEvent.ThinkingDelta(it) } +
+                "Here's the answer after a long think.".chunked(12).map { ChatStreamEvent.TextDelta(it) } +
+                ChatStreamEvent.Completed("end_turn")
         }
         if ("trigger:refusal" in lower) {
             return listOf(
