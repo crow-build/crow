@@ -1,5 +1,6 @@
 package crow.raven
 
+import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.net.Uri
 import crow.agent.AgentDirectory
@@ -358,7 +359,7 @@ public fun conversationState(
                     androidContext.startActivity(
                         Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                     )
-                } catch (_: Throwable) {
+                } catch (_: ActivityNotFoundException) {
                     // No browser or handler available; stay in the conversation.
                 }
             }

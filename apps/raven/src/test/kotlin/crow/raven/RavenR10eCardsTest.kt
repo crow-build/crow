@@ -299,6 +299,33 @@ class RavenR10eCardsTest {
         }
     }
 
+    @Test
+    fun aStoppedTaintedReplyDeletedBeforeItsStopIsLoggedStaysDeleted() {
+        val rig = Rig(synchronous = false)
+        try {
+            rig.fake.scriptedResponses.addLast(listOf(ChatStreamEvent.TextDelta(card)))
+            headless(widthDp = 411, heightDp = 891, density = 1f, processHost = rig.process) { RavenRoot(rig.graph) }
+                .use { app ->
+                    app.settle()
+                    val conversationId = Ravens.conversationId(rig.ravens.list.peek().single().id)
+                    rig.graph.conversation.send(
+                        "Plan from this",
+                        attachedShare = AttachedShareContext(shareId = "s3", conversationId = conversationId, text = "Dinner ideas"),
+                    )
+                    app.await { app.onScreen("Book 7pm") != null }
+                    val replyId = rig.graph.conversation.messages.peek().last().id
+                    rig.graph.conversation.stop()
+                    // Retry deletes the stopped reply at once; the runner logs RunStopped after.
+                    rig.repo.deleteMessage(replyId)
+                    app.await { rig.logged.any { it is AgentEvent.RunStopped && it.tainted } }
+                    app.settle()
+                    assertNull(rig.repo.messages.byId(replyId), "the late taint doesn't save it back")
+                }
+        } finally {
+            rig.close()
+        }
+    }
+
     private fun ConversationRepository.cardStateCount(messageId: String): Int =
         cardStates.items.peek().count { it.messageId == messageId }
 

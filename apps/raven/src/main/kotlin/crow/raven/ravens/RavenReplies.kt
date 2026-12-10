@@ -860,7 +860,8 @@ public class RavenReplies(
                         ?: stoppingBubbles[ravenId]
                             ?.takeIf { it.runId == null || it.runId == event.runId }
                             ?.also { stoppingBubbles.remove(ravenId) }
-                if (event.tainted && stopped != null) {
+                // A stopped reply deleted meanwhile (Retry, or the person deleting it) stays deleted.
+                if (event.tainted && stopped != null && repository.messages.byId(stopped.message.id) != null) {
                     applyTaint(stopped.message, event.taintSources, flush = true)
                 }
                 activeLoggedRunId.remove(ravenId)

@@ -31,6 +31,10 @@ Device: Xiaomi `2201116SG` (Snapdragon 695, Android 13 / API 33), display at **1
 
 ## What it says
 
-1. **Streaming a 30-node native GenUI card is substantially lighter on the UI thread than streaming plain Markdown.** Median UI thread time is **1.24 ms** (range 1.22–1.26 ms) and p99 is **8.08 ms** (range 6.76–8.80 ms), compared to **5.70 ms / 18.77 ms** for the `markdown 400` control in the same interleaved runs — well inside the `< 5.0 / < 14.0 ms` target. Only 13.6% of frames miss the 8.33 ms 120 Hz deadline (vs 77.0% for Markdown) because each JSONL line mounts one keyed node without re-laying out sibling nodes or re-shaping long paragraphs.
+1. **Streaming a 30-node card fits the UI-thread budget:** 1.24 ms p50 and 8.08 ms p99 (runs 6.76–8.80 ms), against targets of 5.0 and 14.0 ms. Each card line mounts one keyed node and lays out no prose. The `markdown 400` row is a control on the same build and runs, not a like-for-like cost: the GenUI reply is 96% card lines (4,750 of 4,941 characters, 191 of prose), while the control lays out 3,851 characters of prose.
+   Whole frames don't fit 120 Hz for either reply:
+   - the card stream's total p90 and p99 are 19.45 and 32.22 ms (the control's: 24.39 and 30.47 ms);
+   - 13.6% of the card stream's frames miss the 8.33 ms deadline;
+   - RenderThread is the larger share while the card streams (4.88 ms p50).
 2. **Parser overhead is negligible on-device.** Even at the 80-node cap (`GenUiSpec.MAX_NODES`), per-line `GenUiStreamParser.append` + `crow-schema` validation takes **0.0155 ms** at p50 and **0.0754 ms** at p99.
 3. **Local interaction hits the UI p50 budget (1.74 ms vs < 2.0 ms) but misses the p99 budget (9.22 ms vs < 6.0 ms) during simultaneous `Tabs` subtree swaps.** Run 1 landed at 1.55 / 5.72 ms UI (total p50 11.35 ms, 2.0% missed), while runs 2–5 climbed to 1.68–1.92 / 8.59–10.91 ms UI and 5.62–7.83 ms RenderThread under sustained 16 ms ticks that simultaneously sweep `Slider` (`/budget`), animate the `Switch` spring, and swap the `Tabs` body (`StepList` ↔ `KeyValueList`) every 6th tick. Keeping inactive tab subtrees or profiling the RenderThread / tab-swap spikes with Perfetto is the clear follow-up if sub-6 ms p99 on tab switches is needed on mid-range hardware.
