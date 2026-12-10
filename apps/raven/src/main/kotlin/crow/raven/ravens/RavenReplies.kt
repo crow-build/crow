@@ -556,13 +556,17 @@ public class RavenReplies(
         val ravenId = Ravens.ravenIdOf(conversationId) ?: return
         val bubble = bubbles.remove(ravenId)
         if (bubble != null) {
-            stoppingBubbles[ravenId] = bubble
-            finishThinking(bubble)
-            endBubbleInProgress(bubble)
-            if (bubble.message.status.peek() == MessageStatus.Streaming) {
-                bubble.message.status.value = MessageStatus.Stopped
+            if (bubble.fromImageSplit && !bubble.message.hasVisibleContent()) {
+                dropEmptyBubble(ravenId, bubble, clearRunning = false)
+            } else {
+                stoppingBubbles[ravenId] = bubble
+                finishThinking(bubble)
+                endBubbleInProgress(bubble)
+                if (bubble.message.status.peek() == MessageStatus.Streaming) {
+                    bubble.message.status.value = MessageStatus.Stopped
+                }
+                persistMessage(bubble.message, flush = true)
             }
-            persistMessage(bubble.message, flush = true)
         }
         runningSignal(ravenId).value = false
         host.stop(ravenId)
@@ -681,13 +685,17 @@ public class RavenReplies(
         val ravenId = Ravens.ravenIdOf(conversationId) ?: return
         val bubble = bubbles.remove(ravenId)
         if (bubble != null) {
-            stoppingBubbles[ravenId] = bubble
-            finishThinking(bubble)
-            endBubbleInProgress(bubble)
-            if (bubble.message.status.peek() == MessageStatus.Streaming) {
-                bubble.message.status.value = MessageStatus.Stopped
+            if (bubble.fromImageSplit && !bubble.message.hasVisibleContent()) {
+                dropEmptyBubble(ravenId, bubble, clearRunning = false)
+            } else {
+                stoppingBubbles[ravenId] = bubble
+                finishThinking(bubble)
+                endBubbleInProgress(bubble)
+                if (bubble.message.status.peek() == MessageStatus.Streaming) {
+                    bubble.message.status.value = MessageStatus.Stopped
+                }
+                persistMessage(bubble.message, flush = true)
             }
-            persistMessage(bubble.message, flush = true)
         }
         runningSignal(ravenId).value = false
         clearedAfterLastUser += ravenId
@@ -761,12 +769,15 @@ public class RavenReplies(
             // Recovery after a kill (RAVEN-R6.md §2): drop partial text that never reached
             // events.wal, keep durable prior logged turns, rebuild durable steps, and show
             // "Resuming…" until new deltas arrive.
-            bubble.message.text.value = live.streamingText
+            val prior = priorRunBubbles(conversationId, event.runId, excludeId = bubble.message.id)
+            val ownText = stripPriorBubbleText(live.streamingText, prior)
+            bubble.message.text.value = ownText
             bubble.message.thinking.value = ""
             bubble.message.thinkingDurationSeconds.value = null
             bubble.thinkingStartedAtMs = null
-            bubble.newTurn = live.streamingText.isNotEmpty()
-            bubble.message.steps.value = rebuildSteps(live.toolCalls, currentRavenNames())
+            bubble.newTurn = ownText.isNotEmpty()
+            bubble.message.steps.value =
+                rebuildStepsForBubble(live.toolCalls, prior, currentRavenNames())
             bubble.confirmingJob?.cancel()
             bubble.confirmingJob = null
             bubble.approvalLookupJob?.cancel()
@@ -787,12 +798,19 @@ public class RavenReplies(
             bubble.approvalLookupJob = null
             bubble.message.approval.value = null
             bubble.pendingApproval = null
-            if (live != null && live.toolCalls.isNotEmpty()) {
-                bubble.message.steps.value = rebuildSteps(live.toolCalls, currentRavenNames())
-            }
-            if (bubble.message.text.peek().isEmpty() && live != null && live.streamingText.isNotEmpty()) {
-                bubble.message.text.value = live.streamingText
-                bubble.newTurn = true
+            if (live != null) {
+                val prior = priorRunBubbles(conversationId, event.runId, excludeId = bubble.message.id)
+                if (live.toolCalls.isNotEmpty()) {
+                    bubble.message.steps.value =
+                        rebuildStepsForBubble(live.toolCalls, prior, currentRavenNames())
+                }
+                if (bubble.message.text.peek().isEmpty() && live.streamingText.isNotEmpty()) {
+                    val ownText = stripPriorBubbleText(live.streamingText, prior)
+                    if (ownText.isNotEmpty()) {
+                        bubble.message.text.value = ownText
+                        bubble.newTurn = true
+                    }
+                }
             }
         } else {
             bubble.message.status.value = MessageStatus.Streaming
@@ -872,8 +890,28 @@ public class RavenReplies(
                 if (bubble.firstInboxSeen && bubble.message.hasVisibleContent()) {
                     // Only the person steers a run: messages from other ravens wait for the next
                     // run, so they never reach this split.
-                    splitForSteering(ravenId, bubble)
-                } else if (!bubble.firstInboxSeen) {
+                    splitRunBubble(ravenId, bubble, fromImageSplit = false)
+                } else if (bubble.firstInboxSeen) {
+                    // An empty continuation bubble opened before the steering message was saved
+                    // would sit above it; drop it and reopen below the user message.
+                    val convId = bubble.message.conversationId
+                    val runId = bubble.runId
+                    if (runId != null && repository.loadMessages(convId).lastOrNull()?.id != bubble.message.id) {
+                        val tainted = bubble.message.tainted.peek()
+                        val sources = bubble.message.taintSources.peek()
+                        dropEmptyBubble(ravenId, bubble, clearRunning = false)
+                        openContinuationBubble(
+                            ravenId = ravenId,
+                            conversationId = convId,
+                            runId = runId,
+                            tainted = tainted,
+                            taintSources = sources,
+                            fromImageSplit = false,
+                        )
+                    } else {
+                        bubble.fromImageSplit = false
+                    }
+                } else {
                     bubble.firstInboxSeen = true
                     // A message from another raven labels the reply it starts (`RAVEN-R8.md` §7).
                     val senderId =
@@ -943,6 +981,9 @@ public class RavenReplies(
                     reply.steps.value =
                         steps.toMutableList().also { it[idx] = it[idx].copy(state = state) }
                 }
+                if (!event.isError && bubble.imageCallId == event.callId && reply.image.peek() != null) {
+                    splitRunBubble(ravenId, bubble, fromImageSplit = true)
+                }
             }
             else -> return
         }
@@ -966,7 +1007,8 @@ public class RavenReplies(
                 when {
                     stored != null -> {
                         if (
-                            stored.status == MessageStatus.Stopped &&
+                            (stored.status == MessageStatus.Stopped ||
+                                stored.status == MessageStatus.Complete) &&
                                 result.status == AgentRunStatus.Stopped
                         ) {
                             return
@@ -1016,12 +1058,17 @@ public class RavenReplies(
                 reply.status.value = MessageStatus.Streaming
                 reply.resuming.value = false
                 if (live != null) {
+                    val prior = priorRunBubbles(conversationId, result.runId, excludeId = reply.id)
                     if (live.toolCalls.isNotEmpty()) {
-                        reply.steps.value = rebuildSteps(live.toolCalls, currentRavenNames())
+                        reply.steps.value =
+                            rebuildStepsForBubble(live.toolCalls, prior, currentRavenNames())
                     }
                     if (reply.text.peek().isEmpty() && live.streamingText.isNotEmpty()) {
-                        reply.text.value = live.streamingText
-                        bubble.newTurn = true
+                        val ownText = stripPriorBubbleText(live.streamingText, prior)
+                        if (ownText.isNotEmpty()) {
+                            reply.text.value = ownText
+                            bubble.newTurn = true
+                        }
                     }
                 }
                 bubbles.put(ravenId, bubble)?.takeIf { it !== bubble }?.let { prev ->
@@ -1061,16 +1108,24 @@ public class RavenReplies(
                 reply.approval.value = null
                 bubble.pendingApproval = null
                 if (reply.text.peek().isEmpty()) reply.text.value = result.finalText.orEmpty()
-                reply.errorKind.value = null
-                reply.errorMessage.value = null
-                reply.status.value = MessageStatus.Complete
-                settleBubble(ravenId, bubble, clearRunning = matchingActive)
+                if (bubble.fromImageSplit && !reply.hasVisibleContent()) {
+                    dropEmptyBubble(ravenId, bubble, clearRunning = matchingActive)
+                } else {
+                    reply.errorKind.value = null
+                    reply.errorMessage.value = null
+                    reply.status.value = MessageStatus.Complete
+                    settleBubble(ravenId, bubble, clearRunning = matchingActive)
+                }
             }
             AgentRunStatus.Stopped -> {
                 finishThinking(bubble)
                 endBubbleInProgress(bubble)
-                reply.status.value = MessageStatus.Stopped
-                settleBubble(ravenId, bubble, clearRunning = matchingActive)
+                if (bubble.fromImageSplit && !reply.hasVisibleContent()) {
+                    dropEmptyBubble(ravenId, bubble, clearRunning = matchingActive)
+                } else {
+                    reply.status.value = MessageStatus.Stopped
+                    settleBubble(ravenId, bubble, clearRunning = matchingActive)
+                }
             }
             AgentRunStatus.Failed -> {
                 finishThinking(bubble)
@@ -1194,13 +1249,28 @@ public class RavenReplies(
     private suspend fun makeImage(
         ravenId: String,
         runId: String,
+        callId: String,
         idempotencyKey: String,
         prompt: String,
     ): ToolExecutionResult {
         val store = images ?: return imageFailed("Images aren't available here.")
-        val bubble = bubbles[ravenId] ?: return imageFailed("The image couldn't be made.")
+        var bubble =
+            bubbles[ravenId]?.takeIf { it.runId == null || it.runId == runId }
+                ?: return imageFailed("The image couldn't be made.")
+        // If a second image tool call reaches scope before the previous call's ToolResult event
+        // drained from AgentHost's channel, split the completed image bubble first so each image
+        // gets its own bubble in order.
+        if (bubble.message.image.peek() != null) {
+            if (bubble.runId == null) {
+                bubble.runId = runId
+                bubble.message.runId.value = runId
+            }
+            splitRunBubble(ravenId, bubble, fromImageSplit = true)
+            bubble =
+                bubbles[ravenId]?.takeIf { it.runId == runId }
+                    ?: return imageFailed("The image couldn't be made.")
+        }
         val reply = bubble.message
-        if (reply.image.peek() != null) return imageFailed("This reply already has its image.")
         val mode = settings.backend.peek()
         val key = keys.fal.getKey()
         if (mode == BackendMode.OpenRouter && key.isBlank()) {
@@ -1259,6 +1329,7 @@ public class RavenReplies(
                                 createdAtMs = clock(),
                             )
                         store.media.add(item)
+                        bubble.imageCallId = callId
                         reply.image.value = item
                         outcome =
                             ToolExecutionResult(
@@ -1313,6 +1384,7 @@ public class RavenReplies(
                     makeImage(
                         ravenId = ravenId,
                         runId = context.runId,
+                        callId = context.callId,
                         idempotencyKey = context.idempotencyKey,
                         prompt = args.prompt.trim(),
                     )
@@ -1331,7 +1403,9 @@ public class RavenReplies(
             val artifact = imageArtifactFile(store, context.idempotencyKey)
             if (!artifact.isFile || artifact.length() == 0L) return null
             withContext(scopeDispatcher) {
-                val bubble = bubbles[ravenId] ?: return@withContext
+                val bubble =
+                    bubbles[ravenId]?.takeIf { it.runId == null || it.runId == context.runId }
+                        ?: return@withContext
                 val reply = bubble.message
                 if (reply.image.peek() == null) {
                     val existing =
@@ -1342,6 +1416,9 @@ public class RavenReplies(
                         reply.imagePrompt.value = existing.prompt
                         reply.image.value = existing
                     }
+                }
+                if (reply.image.peek() != null) {
+                    bubble.imageCallId = context.callId
                 }
             }
             return ToolExecutionResult(
@@ -1366,16 +1443,29 @@ public class RavenReplies(
         var confirmingJob: Job? = null
         var approvalLookupJob: Job? = null
         var firstInboxSeen: Boolean = false
+        /**
+         * `true` when this bubble was opened automatically after an image landed in the previous
+         * bubble of the same run; dropped on settle or stop if nothing arrives after the image.
+         */
+        var fromImageSplit: Boolean = false
+        /** Tool call id of the `generate_image` call whose image landed on this bubble. */
+        var imageCallId: String? = null
     }
 
     /**
-     * A running reply took in a message the person sent while it was going (mid-run steering).
-     * The bubble so far settles as complete and the rest of the run continues in a new bubble
-     * below that message, so the conversation reads in the order things happened, the message
-     * shows as seen once the new bubble starts, and each bubble keeps its own image (a reply has
-     * one image, so steering "now a dog" into the cat's bubble used to refuse the dog).
+     * Settles [bubble] as [MessageStatus.Complete] and opens a new streaming [RunBubble] for the
+     * same run below it, preserving the run's taint state.
+     *
+     * Used both for mid-run steering (so the new bubble sits below the person's steering message
+     * and marks it as seen) and right after a generated image lands ([fromImageSplit] = `true`, so
+     * subsequent reasoning, steps, text, or further images appear below the image in chronological
+     * order rather than above it inside the same bubble).
      */
-    private fun splitForSteering(ravenId: String, bubble: RunBubble) {
+    private fun splitRunBubble(
+        ravenId: String,
+        bubble: RunBubble,
+        fromImageSplit: Boolean,
+    ) {
         val runId = bubble.runId ?: return
         val done = bubble.message
         finishThinking(bubble)
@@ -1384,24 +1474,67 @@ public class RavenReplies(
         done.status.value = MessageStatus.Complete
         persistMessage(done, flush = false)
         notifyAttached(done)
+        openContinuationBubble(
+            ravenId = ravenId,
+            conversationId = done.conversationId,
+            runId = runId,
+            tainted = done.tainted.peek(),
+            taintSources = done.taintSources.peek(),
+            fromImageSplit = fromImageSplit,
+        )
+    }
+
+    private fun openContinuationBubble(
+        ravenId: String,
+        conversationId: String,
+        runId: String,
+        tainted: Boolean,
+        taintSources: List<String>,
+        fromImageSplit: Boolean,
+    ) {
         val next =
             LiveMessage(
                 id = ids(),
-                conversationId = done.conversationId,
+                conversationId = conversationId,
                 role = MessageRole.Assistant,
-                createdAtMs = nextTime(done.conversationId),
+                createdAtMs = nextTime(conversationId),
                 initialStatus = MessageStatus.Streaming,
                 initialRunId = runId,
+                initialTainted = tainted,
+                initialTaintSources = taintSources,
             )
-        val nextBubble = RunBubble(ravenId, next).apply { firstInboxSeen = true }
+        val nextBubble =
+            RunBubble(ravenId, next).apply {
+                firstInboxSeen = true
+                this.fromImageSplit = fromImageSplit
+            }
         bubbles[ravenId] = nextBubble
         persistMessage(next, flush = true)
         notifyAttached(next)
     }
 
+    /**
+     * Removes an empty continuation bubble opened after an image when the run finishes, stops, or
+     * receives a steering message before any post-image output lands in it.
+     */
+    private fun dropEmptyBubble(ravenId: String, bubble: RunBubble, clearRunning: Boolean) {
+        bubble.confirmingJob?.cancel()
+        bubble.confirmingJob = null
+        bubble.approvalLookupJob?.cancel()
+        bubble.approvalLookupJob = null
+        bubble.pendingApproval = null
+        if (clearRunning && bubbles[ravenId] === bubble) {
+            bubbles.remove(ravenId)
+            runningSignal(ravenId).value = false
+        }
+        repository.deleteMessage(bubble.message.id)
+        store.flushDisk()
+        notifyDropped(bubble.message.conversationId, bubble.message.id)
+    }
+
     private fun LiveMessage.hasVisibleContent(): Boolean =
-        text.peek().isNotEmpty() ||
-            thinking.peek().isNotEmpty() ||
+        text.peek().isNotBlank() ||
+            thinking.peek().isNotBlank() ||
             steps.peek().isNotEmpty() ||
             imagePrompt.peek() != null ||
             image.peek() != null
@@ -1480,10 +1613,12 @@ public class RavenReplies(
             // A message sent before recovery resumed this run opened a pending bubble, and the
             // resumed run took that message in as steering. The run keeps the bubble it already
             // has; the pending one was never saved, so only the open conversation drops it.
-            if (attachedConversationId == conversationId) onDroppedMessage?.invoke(current.message.id)
+            notifyDropped(conversationId, current.message.id)
         }
+        val settledImageBubble =
+            stored != null && stored.status == MessageStatus.Complete && stored.imagePrompt != null
         val live =
-            if (stored != null) {
+            if (stored != null && !settledImageBubble) {
                 liveFromStored(stored)
             } else {
                 LiveMessage(
@@ -1493,9 +1628,15 @@ public class RavenReplies(
                     createdAtMs = nextTime(conversationId),
                     initialStatus = MessageStatus.Streaming,
                     initialRunId = runId,
+                    initialTainted = stored?.tainted == true,
+                    initialTaintSources = stored?.taintSources.orEmpty(),
                 )
             }
         return RunBubble(ravenId, live).also { next ->
+            if (settledImageBubble) {
+                next.firstInboxSeen = true
+                next.fromImageSplit = true
+            }
             bubbles.put(ravenId, next)?.takeIf { it !== next }?.let { prev ->
                 prev.confirmingJob?.cancel()
                 prev.approvalLookupJob?.cancel()
@@ -1553,6 +1694,55 @@ public class RavenReplies(
         repository.loadMessages(conversationId).lastOrNull {
             it.role == MessageRole.Assistant && it.runId == runId
         }
+
+    private fun priorRunBubbles(
+        conversationId: String,
+        runId: String,
+        excludeId: String,
+    ): List<ChatMessage> {
+        if (runId.isEmpty()) return emptyList()
+        return repository.loadMessages(conversationId).filter {
+            it.role == MessageRole.Assistant && it.runId == runId && it.id != excludeId
+        }
+    }
+
+    private fun rebuildStepsForBubble(
+        toolCalls: List<AgentToolCallState>,
+        prior: List<ChatMessage>,
+        ravenNames: Map<String, String>,
+    ): List<ReplyStep> {
+        if (prior.isEmpty()) return rebuildSteps(toolCalls, ravenNames)
+        val lastPriorImageIdx = prior.indexOfLast { it.imagePrompt != null }
+        val (relevantCalls, priorStepCount) =
+            if (lastPriorImageIdx >= 0) {
+                val priorImageCount = prior.count { it.imagePrompt != null }
+                var seen = 0
+                val imageCallIdx =
+                    toolCalls.indexOfFirst {
+                        it.toolName == IMAGE_TOOL &&
+                            it.status == AgentToolCallStatus.Done &&
+                            ++seen == priorImageCount
+                    }
+                val calls = if (imageCallIdx >= 0) toolCalls.drop(imageCallIdx + 1) else toolCalls
+                val trailingSteps = prior.drop(lastPriorImageIdx + 1).sumOf { it.steps.size }
+                calls to trailingSteps
+            } else {
+                toolCalls to prior.sumOf { it.steps.size }
+            }
+        return rebuildSteps(relevantCalls, ravenNames).drop(priorStepCount)
+    }
+
+    private fun stripPriorBubbleText(streamingText: String, prior: List<ChatMessage>): String {
+        if (prior.isEmpty() || streamingText.isEmpty()) return streamingText
+        val priorPrefix = prior.mapNotNull { it.text.takeIf(String::isNotEmpty) }.joinToString("\n\n")
+        if (priorPrefix.isEmpty()) return streamingText
+        return when {
+            streamingText == priorPrefix -> ""
+            streamingText.startsWith("$priorPrefix\n\n") ->
+                streamingText.removePrefix("$priorPrefix\n\n")
+            else -> streamingText
+        }
+    }
 
     private fun liveFromStored(stored: ChatMessage): LiveMessage =
         LiveMessage.fromSnapshot(stored).also { live ->
@@ -1672,6 +1862,12 @@ public class RavenReplies(
     private fun notifyAttached(message: LiveMessage) {
         if (attachedConversationId == message.conversationId) {
             onAttachedMessage?.invoke(message)
+        }
+    }
+
+    private fun notifyDropped(conversationId: String, messageId: String) {
+        if (attachedConversationId == conversationId) {
+            onDroppedMessage?.invoke(messageId)
         }
     }
 
