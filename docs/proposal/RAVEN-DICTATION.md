@@ -68,7 +68,11 @@ The `RECORD_AUDIO` prompt uses the existing screen-level `rememberPermissionStat
 ## Raven
 
 - `DictationSettings`: the choice, saved like the other settings. The default is "On this phone".
-- `WhisperTranscriber`: one `POST` to fal's speech-to-text model (`fal-ai/wizper`, Whisper v3 large) with the audio as a data URI, through the same `HttpURLConnection` helpers `FalImageBackend` uses. It deletes the file in `finally`.
+- `WhisperTranscriber`: fal's queue API for `fal-ai/wizper` (Whisper v3 large), with the same `Authorization: Key` submit and poll that `FalImageBackend` uses.
+  - The input is `{"audio_url": "data:audio/mp4;base64,…", "task": "transcribe", "language": null}`. `language` must be sent as `null` to auto-detect, because fal's default is English.
+  - The output's `text` is the transcript.
+  - Recordings are AAC in MP4 (`.m4a`, one of fal's listed formats).
+  - It deletes the file in `finally`.
 - `ComposerDictation`: one state holder for the composer. It owns at most one session, merges partial text into the field at the cursor, and cancels on leave or send.
 
 ## Tests
