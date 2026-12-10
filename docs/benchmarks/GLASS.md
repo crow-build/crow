@@ -88,6 +88,38 @@ Then 4 interleaved rounds of `crow` before and after, `hooshone` and `kyant` (`r
 
 **Tried and dropped (2026-12-09): the blur without its wrapper layer.** A trace with frame timelines ([trace2.sh](glass-lab-phone-sd695-2026-12-09-replay/trace2.sh)) showed what the slow frames come from: Crow's RenderThread averaged 8.7 ms per frame against HooshOne's 8.3, so at 120 Hz (8.33 ms) Crow's pipeline backs up and the UI thread waits in `syncAndDrawFrame` (5.7 ms against 3.3); 738 of Crow's 1,186 frames then start late, without a vsync id, while HooshOne's never do. Crow renders 18 offscreen layers a frame for 6 glasses (blur, its wrapper, the lens), HooshOne 6; `flush layers` takes 3.6 ms against 1.2. A node with a RenderEffect already blurs at its own small size (HWUI filters the layer's image before drawing it), so the wrapper looked redundant, and without it the screenshots matched (max 2 levels per channel), the RenderThread average fell to 7.7 ms and late frames to 185. But in 4 interleaved rounds on the throttled phone ([no-blur-wrapper.jsonl](glass-lab-phone-sd695-2026-12-09-replay/no-blur-wrapper.jsonl)) GPU p50 rose from 4.91 to 5.66 ms and slow frames were 123–420 against main's 10–267 (HooshOne 6–13). Without the wrapper the blur runs while the main pass is drawn rather than before it, as with the lens-upscale attempt above, and on this tiled GPU that costs more than the layer saves. The wrapper stays; what separates Crow from HooshOne under throttling is the RenderThread p90 (7.8 ms against 6.3).
 
+## Raven at 120 Hz: glass on pages nobody sees (2026-12-10)
+
+The founder found scrolling a Raven chat laggy on their phone, most of all when scrolling slowly. Same phone (Snapdragon 695, 120 Hz), Raven `release` (R8, `compile -m speed`), the founder's real primary chat, 8 slow swipes up and 8 down (1.2 s each).
+
+**Cause.** Raven's home is a three-page `HorizontalPager` (ravens, chat, media) that keeps the neighbouring pages placed beside the current one. Their glass (status bar strip, pills, buttons) counted as visible because it was attached and laid out, so every frame of chat scrolling recorded, blurred and rendered the neighbours' layers too. A Perfetto trace of main showed 88 GPU ops tasks a frame and `renderLayersImpl` at 7.2 ms, close to the whole 8.33 ms frame.
+
+**Change.** A glass surface takes part in a frame only when its node reaches into the host. It wakes on the frame it comes inside, before that frame draws (`GlassOutsideHostTest`). Scaled glass keeps the old rule, because the position walk ignores scale.
+
+**Traces** (24 s, same scroll script, one each; raw summaries in [traces.jsonl](raven-scroll-phone-sd695-2026-12-10/traces.jsonl), made with [trace.sh](raven-scroll-phone-sd695-2026-12-10/trace.sh) and [summarize-trace.py](raven-scroll-phone-sd695-2026-12-10/summarize-trace.py)):
+
+| Build | Frames drawn | RenderThread `DrawFrames` p50 / p90 (ms) | Layer render per frame (ms) | Ops tasks per frame | UI `doFrame` p50 / p90 (ms) |
+|---|---:|---:|---:|---:|---:|
+| main | 1,563 | 10.97 / 11.93 | 7.16 | 88 | 9.00 / 11.29 |
+| glass outside the host sleeps | 1,996 | **8.32** / 9.31 | **4.71** | 51 | **3.99** / 8.16 |
+
+The UI thread had little of its own to do. Most of its 9 ms was `syncAndDrawFrame` waiting for the RenderThread (7.9 ms a frame before, 3.5 after).
+
+**Interleaved A/B** (5 rounds, `dumpsys gfxinfo`, raw output in [ab.jsonl](raven-scroll-phone-sd695-2026-12-10/ab.jsonl) from [ab.sh](raven-scroll-phone-sd695-2026-12-10/ab.sh)). The phone was charging and throttled the whole time (CPU cooling level 1–3):
+
+| Build | Frames per run | Janky frames | p50 / p90 / p99 (ms) |
+|---|---:|---:|---:|
+| main | 1,203–1,745 | 78–96% | 17–24 / 22–57 / 32–121 |
+| glass outside the host sleeps | 2,030–2,188 | **6.7–18.9%** | 13–14 / 15–19 / 25–53 |
+
+GPU p50 was 5 ms in every run of both builds, so the gain is on the RenderThread. Earlier the same day, before the phone heated up, an unrecorded run of the same A/B gave p50 13–14 against 12 ms and janky frames of 5.7–12.7% against 3.5–5.5%. Main's lead in janky frames grows as the CPU throttles.
+
+**What's left:** the chat's own eight glass surfaces still cost 4.7 ms of layer rendering a frame, with `DrawFrames` p50 at 8.32 ms against an 8.33 ms budget. Two experiments gave no gain:
+- **Grouping the top chrome into one `GlassGroup`:** p50 got worse.
+- **Capping the blur sigma at Skia's 4 px by shrinking further** (so Skia skips its own downsample passes): 38 ops tasks against 40, `DrawFrames` p50 8.83 against 8.32 ms.
+
+The two other layer experiments above (no blur wrapper, lens upscaling) were already measured and dropped for the glass lab.
+
 ## Emulator Smoke Data (NOT Performance Claims)
 
 > [!WARNING]

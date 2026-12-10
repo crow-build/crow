@@ -1,0 +1,2 @@
+{"variant": "main", "frames": 1563, "drawFramesP50Ms": 10.97, "drawFramesP90Ms": 11.93, "drawFramesP99Ms": 14.39, "renderLayersMsPerFrame": 7.16, "flushLayersMsPerFrame": 4.71, "opsTasksPerFrame": 88.1, "doFrameP50Ms": 9.0, "doFrameP90Ms": 11.29, "syncAndDrawFrameMsPerFrame": 7.88}
+{"variant": "offscreen-sleeps", "frames": 1996, "drawFramesP50Ms": 8.32, "drawFramesP90Ms": 9.31, "drawFramesP99Ms": 11.88, "renderLayersMsPerFrame": 4.71, "flushLayersMsPerFrame": 3.03, "opsTasksPerFrame": 51.0, "doFrameP50Ms": 3.99, "doFrameP90Ms": 8.16, "syncAndDrawFrameMsPerFrame": 3.48}

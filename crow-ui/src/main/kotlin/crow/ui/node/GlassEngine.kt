@@ -355,7 +355,12 @@ internal class GlassSurface(
         val w = node.measuredWidth
         val h = node.measuredHeight
         val wasActive = active
-        active = !drawnByGroup && w > 0 && h > 0 && isVisibleAndAttached()
+        active =
+            !drawnByGroup &&
+                w > 0 &&
+                h > 0 &&
+                isVisibleAndAttached() &&
+                (scaledOnTheWay() || insideHost(w, h))
         if (!active) return false
         if (!wasActive) {
             // Waking from dormant/hidden: HWUI may have discarded offscreen RenderNode display
@@ -504,6 +509,34 @@ internal class GlassSurface(
             n = n.parent ?: return n.host != null
         }
     }
+
+    private val hostScratch = FloatArray(2)
+
+    /**
+     * Whether any of the node lies inside its host. Glass placed wholly outside it (a pager's
+     * neighbouring pages, kept placed beside the current one) would otherwise record, blur and
+     * render its layers every frame while nothing of it shows: on a Snapdragon 695 Raven's two
+     * neighbouring pages took a third of the RenderThread's layer time while the chat scrolled
+     * (`docs/benchmarks/GLASS.md`). It wakes on the
+     * frame its node comes inside, before that frame draws. Only the node counts, not its shadow or
+     * the lens's reach past it, so a neighbouring page's full-width bar starting at the host's edge
+     * stays asleep. A scaled ancestor moves the node from where the walk puts it, so scaled glass
+     * (frost, cheap) is always kept.
+     */
+    private fun insideHost(w: Int, h: Int): Boolean {
+        val at = hostScratch
+        if (!positionInRoot(at)) return false
+        var root: LNode = node
+        while (true) root = root.parent ?: break
+        return at[0] < root.measuredWidth &&
+            at[0] + w > 0 &&
+            at[1] < root.measuredHeight &&
+            at[1] + h > 0
+    }
+
+    /** Whether the surface took part in the last frame (visible, attached and inside its host). */
+    internal val isActive: Boolean
+        get() = active
 
     private fun computeMargin(w: Int, h: Int): Int {
         // The backdrop and the blur sample past the edge by the blur's radius.
