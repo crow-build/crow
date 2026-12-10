@@ -136,10 +136,10 @@ public class ConversationState(
         val images = runner.images?.media?.items?.peek().orEmpty().associateBy { it.messageId }
         val loaded =
             repository.loadMessages(conversationId).map { snap ->
-                val matchesActive =
-                    activeLive != null &&
-                        (snap.id == activeLive.id ||
-                            (snap.runId != null && snap.runId == activeLive.runId.peek()))
+                // Match strictly by message id: a single run can span multiple bubbles (after
+                // steering or a generated image), so earlier settled bubbles must stay distinct
+                // from the active one.
+                val matchesActive = activeLive != null && snap.id == activeLive.id
                 if (matchesActive) {
                     activeLive
                 } else {
@@ -399,16 +399,10 @@ public class ConversationState(
     private fun syncLiveMessage(live: LiveMessage) {
         if (activeConversationId.peek() != live.conversationId) return
         val current = messages.peek()
-        val liveRunId = live.runId.peek()
-        // By id first. A run can span several bubbles (a steering message splits it), so the run
-        // id only finds a bubble to replace when it is the run's latest one and no message of the
-        // person's comes after it; otherwise the live bubble is new and goes at the end.
-        val idx =
-            current.indexOfFirst { it.id == live.id }.takeIf { it >= 0 }
-                ?: current.indexOfLast { liveRunId != null && it.runId.peek() == liveRunId }.takeIf { at ->
-                    at >= 0 && current.drop(at + 1).none { it.role == MessageRole.User }
-                }
-                ?: -1
+        // Match strictly by message id: a run can span several bubbles (after steering or a
+        // generated image), so a newly opened bubble for the same runId appends after earlier
+        // settled bubbles rather than replacing them.
+        val idx = current.indexOfFirst { it.id == live.id }
         if (idx >= 0) {
             if (current[idx] !== live) {
                 messages.value = current.toMutableList().also { it[idx] = live }
