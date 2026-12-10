@@ -760,7 +760,6 @@ public class RavenReplies(
     private fun onRunStarted(ravenId: String, event: AgentHostEvent.RunStarted) {
         val live = host.observe(ravenId).peek()
         val conversationId = Ravens.conversationId(ravenId)
-        val alreadyActive = bubbles[ravenId]?.let { it.runId == event.runId } == true
         val bubble = obtainBubbleForRun(ravenId, conversationId, event.runId)
         bubble.runId = event.runId
         bubble.message.runId.value = event.runId
@@ -799,7 +798,7 @@ public class RavenReplies(
             bubble.approvalLookupJob = null
             bubble.message.approval.value = null
             bubble.pendingApproval = null
-            if (!alreadyActive && live != null) {
+            if (live != null) {
                 val prior = priorRunBubbles(conversationId, event.runId, excludeId = bubble.message.id)
                 if (live.toolCalls.isNotEmpty()) {
                     bubble.message.steps.value =
@@ -1058,7 +1057,7 @@ public class RavenReplies(
                 val live = host.observe(ravenId).peek()
                 reply.status.value = MessageStatus.Streaming
                 reply.resuming.value = false
-                if (!matchingActive && live != null) {
+                if (live != null) {
                     val prior = priorRunBubbles(conversationId, result.runId, excludeId = reply.id)
                     if (live.toolCalls.isNotEmpty()) {
                         reply.steps.value =
@@ -1365,7 +1364,7 @@ public class RavenReplies(
         override val description: String =
             "Creates an image with an image model and shows it to the person in your reply. Call it whenever " +
                 "they ask for a picture, photo, drawing, illustration, logo, wallpaper or any other visual. " +
-                "Write one detailed prompt: subject, setting, style, lighting and composition."
+                "Write one detailed prompt: subject, setting, style, lighting and composition. One image per reply."
         override val parameters: Schema<ImageArgs> =
             Schemas.objectOf {
                 field("prompt", ImageArgs::prompt, Schemas.string().nonBlank())
@@ -1716,7 +1715,14 @@ public class RavenReplies(
         val lastPriorImageIdx = prior.indexOfLast { it.imagePrompt != null }
         val (relevantCalls, priorStepCount) =
             if (lastPriorImageIdx >= 0) {
-                val imageCallIdx = toolCalls.indexOfLast { it.toolName == IMAGE_TOOL }
+                val priorImageCount = prior.count { it.imagePrompt != null }
+                var seen = 0
+                val imageCallIdx =
+                    toolCalls.indexOfFirst {
+                        it.toolName == IMAGE_TOOL &&
+                            it.status == AgentToolCallStatus.Done &&
+                            ++seen == priorImageCount
+                    }
                 val calls = if (imageCallIdx >= 0) toolCalls.drop(imageCallIdx + 1) else toolCalls
                 val trailingSteps = prior.drop(lastPriorImageIdx + 1).sumOf { it.steps.size }
                 calls to trailingSteps

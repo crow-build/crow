@@ -1078,7 +1078,8 @@ class RavenRepliesTest {
     fun aRavensToolListIncludesShAndTimerToolsWithoutReorderingExistingTools() {
         val s = setup(listOf(ModelResponse(text = "Ready.")), withImages = true)
         s.send("Hi")
-        val toolNames = s.requests().single().tools.map { it.name }
+        val tools = s.requests().single().tools
+        val toolNames = tools.map { it.name }
         assertEquals(
             listOf(
                 "read",
@@ -1094,6 +1095,11 @@ class RavenRepliesTest {
                 "send_to_raven",
             ),
             toolNames,
+        )
+        val imageTool = tools.single { it.name == "generate_image" }
+        assertTrue(
+            imageTool.description.endsWith("One image per reply."),
+            "generate_image description must keep the one-image-per-reply instruction: ${imageTool.description}",
         )
     }
 
