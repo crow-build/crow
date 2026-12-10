@@ -101,6 +101,24 @@ Crow is developed in the open at `github.com/crow-build/crow` under Apache-2.0 (
 
 ## Next Phases
 
+### Now — Raven performance and the founder's phone feedback (founder, 2026-12-10)
+The founder used Raven on their phone. **Their rule from here on:** no new features except voice dictation unless they're already on this roadmap; performance comes first ("no one likes a laggy app, however many good features it has").
+1. **Performance (first):**
+   - Scrolling a Raven chat lags, most clearly when scrolling slowly, with or without cards or images.
+   - The screen flickers while a reply's thinking streams.
+   - Each is measured on the phone first (Perfetto, frame metrics), and fixes come with before and after numbers.
+2. **Bugs found:**
+   - Closing the "Thought" block fades it out, then removes it without animating its height (Gemini, `agent/reasoning-collapse`).
+   - Text and thinking written after a generated image appear above the image (the reply bubble draws its text before its image); the run should continue in a new bubble below the image, as steering does.
+   - Notifications already in the shade aren't seen when their app is allowed afterwards, and an empty allow-list reads as "no notifications" (Gemini, `agent/notif-allow-active`).
+   - With a per-app RTL locale, Lens Tabs draws its pill under the wrong tab, and changing the locale while the app runs leaves existing nodes laid out LTR (found on the emulator in R10e).
+3. **Voice dictation in the composer** (the founder: "I can't live without it"). This brings the voice item in [RAVEN.md](proposal/RAVEN.md) ("after version 1") forward for dictation only; speech replies stay later.
+4. **Clarify in the app:**
+   - "About you" (`USER.md`) is shared by every raven and kept by the primary raven and the person.
+   - "Memory" is each raven's own notes.
+   - The founder expected "update your memory" to change "About you".
+5. **Not planned (would be a new feature):** drafting an SMS straight into a contact's chat (`smsto:`). Today the raven uses the share sheet.
+
 ### Phase 1 — Building Blocks & Composable Behaviors (#1 Priority)
 Make Crow's underlying primitives so complete and effortless that any human or AI agent can compose a bespoke, 120 Hz native Android design system in hours:
 - **Composable interaction behaviors (`ui-sdk.dev`-inspired):** granular, signal-native behaviors for selection, roving focus, press/hold/drag, swipe-to-dismiss, detent anchors, drag-to-reorder, overlay/anchor/back-dismiss, scroll choreography, and typeahead/disclosure — all auto-wired to TalkBack and `crow-motion`. **Status (2026-12-09):** shipped: selection (`SelectionGroupState`), press/hold/drag, swipe-to-dismiss, detent anchors (`anchoredDraggable`, sheet detents), drag-to-reorder (`reorderableItem`), overlay/anchor/back-dismiss, scroll choreography, disclosure, and **roving focus and typeahead** (2026-12-09; Gemini built, Claude reviewed; [ROVING-FOCUS.md](proposal/ROVING-FOCUS.md)): `RovingFocusState`, `Modifier.rovingFocus` (eager and lazy lists, with a sentinel Tab stop for unmounted items), `Modifier.rovingItem`, `TypeaheadState` with Unicode label folding shared with the agent bridge, core `RadioGroup`, and `OverlayScope.openedFromKeyboard`; adopted by Lens (tabs, segmented control, tab bar, toolbar, menu) and Material 3 (tab rows, segmented buttons, dropdown menu, navigation bar and rail). Open: opening a closed menu with ArrowDown/ArrowUp on its trigger needs a trigger-side core seam (ignored repro tests in `LensRovingFocusTest` and `Material3RovingFocusTest`).
