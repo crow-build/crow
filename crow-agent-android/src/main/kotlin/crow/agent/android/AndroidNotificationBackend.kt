@@ -32,7 +32,7 @@ public class AndroidNotificationBackend(
     ): NotificationListOutcome {
         if (!store.listener.connected.peek()) return NotificationListOutcome.ListenerDisconnected
         return try {
-            NotificationListOutcome.Found(store.list(appFilter, sinceMillis, limit))
+            store.listOutcome(appFilter, sinceMillis, limit)
         } catch (ce: CancellationException) {
             throw ce
         } catch (_: Exception) {

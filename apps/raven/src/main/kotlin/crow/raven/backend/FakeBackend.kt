@@ -140,6 +140,10 @@ public class FakeBackend(
                 ChatStreamEvent.Completed("tool_calls"),
             )
         }
+        if ("trigger:card" in lower) {
+            // A `crow-ui` card for device checks: its buttons send, open a link and set an alarm.
+            return DEMO_CARD.chunked(18).map { ChatStreamEvent.TextDelta(it) } + ChatStreamEvent.Completed("end_turn")
+        }
         if ("trigger:refusal" in lower) {
             return listOf(
                 ChatStreamEvent.ThinkingDelta("Checking request against safety policy…"),
@@ -182,6 +186,29 @@ public class FakeBackend(
 
         val chunks = bodyText.chunked(18).map { ChatStreamEvent.TextDelta(it) }
         return thinking + chunks + ChatStreamEvent.Completed("end_turn")
+    }
+
+    internal companion object {
+        /** The `trigger:card` reply. */
+        val DEMO_CARD: String =
+            """
+            Here's tomorrow morning.
+
+            ```crow-ui
+            {"v":1,"op":"meta","title":"Morning","fallback":"Wake at 7:30, run at 8."}
+            {"op":"state","path":"/remind","value":true}
+            {"op":"state","path":"/day","value":"run"}
+            {"op":"node","id":"root","type":"Card","props":{"title":"Tomorrow","subtitle":"Wake 7:30 · Run 8:00"},"children":["tabs","remind","alarm","plan","route"]}
+            {"op":"node","id":"tabs","type":"Tabs","props":{"bind":"/day","tabs":[{"id":"run","label":"Run"},{"id":"rest","label":"Rest"}]},"children":["run","rest"]}
+            {"op":"node","id":"run","type":"Text","props":{"text":"5 km easy along the river."}}
+            {"op":"node","id":"rest","type":"Text","props":{"text":"Stretch for 15 minutes."}}
+            {"op":"node","id":"remind","type":"Toggle","props":{"bind":"/remind","label":"Remind me tonight"}}
+            {"op":"node","id":"alarm","type":"Button","props":{"label":"Set 7:30 alarm"},"on":{"click":{"action":"call_tool","tool":"set_alarm","args":{"hour":7,"minute":30,"label":"Run"}}}}
+            {"op":"node","id":"plan","type":"Button","props":{"label":"Plan the week","variant":"secondary"},"on":{"click":{"action":"send_message","text":"Plan the rest of the week"}}}
+            {"op":"node","id":"route","type":"Button","props":{"label":"See route","variant":"ghost"},"on":{"click":{"action":"open_url","url":"https://example.com/route?from=home"}}}
+            ```
+            """
+                .trimIndent()
     }
 
     override fun close() {

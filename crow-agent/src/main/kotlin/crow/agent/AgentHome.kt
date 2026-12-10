@@ -267,9 +267,14 @@ public class AgentDirectory(public val root: File) {
     /**
      * The system prompt for agent [id] ([AgentPrompt.compose]) with its provenance: untrusted when
      * `USER.md` or the agent's memory index is. The profile files are written only by the app from
-     * the person's input, so they're trusted. Each agent hears about the others.
+     * the person's input, so they're trusted. Each agent hears about the others. [extraSections]
+     * are the host's own trusted sections ([AgentPrompt.compose]).
      */
-    public fun prompt(id: String, workspaceTools: Boolean = true): TrustedText =
+    public fun prompt(
+        id: String,
+        workspaceTools: Boolean = true,
+        extraSections: List<String> = emptyList(),
+    ): TrustedText =
         synchronized(lock) {
             val home = home(id)
             val profile = home.readProfile()
@@ -282,6 +287,7 @@ public class AgentDirectory(public val root: File) {
                     memoryIndex = index.text,
                     others = list().filter { it.id != id },
                     workspaceTools = workspaceTools,
+                    extraSections = extraSections,
                 )
             val untrusted = user.untrusted || index.untrusted
             val sources =

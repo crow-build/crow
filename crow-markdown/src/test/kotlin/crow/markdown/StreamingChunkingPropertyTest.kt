@@ -152,6 +152,26 @@ class StreamingChunkingPropertyTest {
         }
     }
 
+    /**
+     * A finished stream numbers its blocks as a one-shot parse of the same text does, so a host can
+     * key state by block id and find it again when the message is drawn from storage (Raven keeps
+     * card answers by message and block id, `RAVEN-R10.md` R10e).
+     */
+    @Test
+    fun aFinishedStreamNumbersItsBlocksAsAOneShotParseDoes() {
+        val rng = Random(20261209)
+        for ((name, docText) in corpus) {
+            val oneShot = StreamingMarkdownState(initial = docText, finished = true).blocks.peek().map { it.id }
+            val schedules = listOf(chunkFixed(docText, 1), chunkFixed(docText, 2)) + List(30) { chunkRandom(docText, rng, 23) }
+            for ((i, chunks) in schedules.withIndex()) {
+                val state = StreamingMarkdownState()
+                for (chunk in chunks) state.append(chunk)
+                state.finish()
+                assertEquals(oneShot, state.blocks.peek().map { it.id }, "$name, schedule $i")
+            }
+        }
+    }
+
     @Test
     fun committedBlocksKeepStableIdsAndImmutableInstancesDuringStreaming() {
         val stream =

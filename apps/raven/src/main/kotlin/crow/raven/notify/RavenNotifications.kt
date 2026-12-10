@@ -16,6 +16,7 @@ import crow.agent.QuietHours
 import crow.agent.android.AgentHostEvent
 import crow.agent.android.AgentNotificationNames
 import crow.agent.android.AgentNotifier
+import crow.genui.GenUiSpec
 import crow.raven.conversation.ConversationState
 import crow.raven.data.ChatSettings
 import crow.raven.data.RavenNotificationOverride
@@ -321,7 +322,8 @@ public class RavenNotifications(
                 pendingApprovals.remove(key)?.let { approvalId ->
                     notifier.resolve(AgentNotifier.approvalKey(agentId, approvalId))
                 }
-                val finalText = result.finalText?.trim().orEmpty()
+                // A card shows as its fallback text in the notification shade.
+                val finalText = result.finalText?.let(GenUiSpec::extractFallbackText)?.trim().orEmpty()
                 if (result.runId.isNotEmpty() && finalText.isNotEmpty()) {
                     notifier.enqueue(
                         OutboxItem(

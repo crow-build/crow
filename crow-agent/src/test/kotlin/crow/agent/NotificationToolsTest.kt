@@ -859,4 +859,26 @@ class NotificationToolsTest {
         assertEquals(AgentRunStatus.Completed, done.status)
         assertEquals(2, backend.readCalls.size)
     }
+
+    @Test
+    fun listAndTriageNotificationsReportEmptyAllowListWithSettingsPath() {
+        val backend = FakeNotificationBackend().apply {
+            listOutcome = NotificationListOutcome.NoAppsAllowed
+        }
+
+        for (toolName in listOf("list_notifications", "triage_notifications")) {
+            val res = runTool(backend, toolName, "{}")
+            assertFalse(res.isError, "$toolName should report empty allow-list without failing the step")
+            assertEquals(Provenance.Trusted, res.provenance, "$toolName empty allow-list must stay Trusted")
+            assertNull(res.source)
+            assertTrue(
+                "no apps are allowed" in res.output.lowercase(),
+                "$toolName should state no apps are allowed yet: '${res.output}'",
+            )
+            assertTrue(
+                "Settings → Safety → Notification access" in res.output,
+                "$toolName should guide to Settings → Safety → Notification access: '${res.output}'",
+            )
+        }
+    }
 }

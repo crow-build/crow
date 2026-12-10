@@ -1,33 +1,34 @@
 package crow.raven.conversation
 
+import crow.agent.ApprovalKind
+import crow.agent.GrantDuration
+import crow.agent.Provenance
+import crow.agent.ui.ApprovalConfirmation
 import crow.agent.ui.MessageRole as AgentMessageRole
 import crow.agent.ui.MessageStatus as AgentMessageStatus
+import crow.agent.ui.TraceStatus
 import crow.lens.Button
 import crow.lens.ButtonSize
 import crow.lens.ButtonVariant
 import crow.lens.Lens
 import crow.lens.LensRadius
-import crow.agent.ApprovalKind
-import crow.agent.GrantDuration
-import crow.agent.Provenance
-import crow.agent.ui.ApprovalConfirmation
-import crow.agent.ui.TraceStatus
 import crow.lens.agent.AgentActionButton
 import crow.lens.agent.AgentMarkdown
+import crow.lens.agent.AgentMessage
 import crow.lens.agent.ApprovalCard
+import crow.lens.agent.LensGenUiCards
+import crow.lens.agent.MessageStatusIndicator
+import crow.lens.agent.ReasoningBlock
 import crow.lens.agent.TraceRow
 import crow.markdown.MarkdownComponents
 import crow.markdown.RemoteImagePolicy
-import crow.raven.data.StepState
-import crow.runtime.For
-import crow.lens.agent.AgentMessage
-import crow.lens.agent.MessageStatusIndicator
-import crow.lens.agent.ReasoningBlock
 import crow.raven.data.ChatErrorKind
 import crow.raven.data.MediaItem
 import crow.raven.data.MessageRole
 import crow.raven.data.MessageStatus
+import crow.raven.data.StepState
 import crow.raven.safety.PhonePermissions
+import crow.runtime.For
 import crow.runtime.LocalAppHost
 import crow.runtime.LocalProcessHost
 import crow.runtime.Once
@@ -35,14 +36,14 @@ import crow.runtime.Ui
 import crow.signals.Read
 import crow.signals.getValue
 import crow.signals.provideDelegate
-import crow.system.BiometricAvailability
-import crow.system.permissions
 import crow.symbols.Symbols
 import crow.symbols.rounded.Error
 import crow.symbols.rounded.ReceiptLong
 import crow.symbols.rounded.Refresh
 import crow.symbols.rounded.Schedule
 import crow.symbols.rounded.Send
+import crow.system.BiometricAvailability
+import crow.system.permissions
 import crow.ui.Alignment
 import crow.ui.Arrangement
 import crow.ui.Column
@@ -85,6 +86,11 @@ internal fun MessageRow(
     @Once onOpenReceipt: ((runId: String) -> Unit)? = null,
     @Once biometricAvailability: Read<BiometricAvailability>? = null,
     @Once onSetScreenLock: (() -> Unit)? = null,
+    /**
+     * The live `crow-ui` cards for this reply, marked tainted or not ([ReplyCards]); `null` draws
+     * card fences as code.
+     */
+    @Once cards: ((tainted: Boolean) -> LensGenUiCards)? = null,
 ) {
     if (message.role == MessageRole.User) {
         val userStatus by {
@@ -190,11 +196,23 @@ internal fun MessageRow(
             // code + math + Mermaid via crow-markdown with Lens theming; committed blocks never
             // re-render as new tokens stream into the tail.
             if (message.text.value.isNotEmpty()) {
-                AgentMarkdown(
-                    text = message.text.value,
-                    isStreaming = message.status.value == MessageStatus.Streaming,
-                    components = RavenMarkdownComponents,
-                )
+                // A reply learns it read outside content when its turn is logged: the Markdown is
+                // drawn again with tainted cards (their state is kept in ReplyCards).
+                if (message.tainted.value) {
+                    AgentMarkdown(
+                        text = message.text.value,
+                        isStreaming = message.status.value == MessageStatus.Streaming,
+                        components = RavenMarkdownComponents,
+                        genUi = cards?.invoke(true),
+                    )
+                } else {
+                    AgentMarkdown(
+                        text = message.text.value,
+                        isStreaming = message.status.value == MessageStatus.Streaming,
+                        components = RavenMarkdownComponents,
+                        genUi = cards?.invoke(false),
+                    )
+                }
             }
 
             // The model answered with its image tool: the image (or its progress) follows the text.

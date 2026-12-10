@@ -117,6 +117,12 @@ public sealed interface NotificationListOutcome {
     /** Listing succeeded with zero or more matching notification metadata records. */
     public data class Found(val notifications: List<NotificationMetadata>) : NotificationListOutcome
 
+    /**
+     * Notification access is enabled, but no apps are on the notification allow-list yet
+     * (`RAVEN-R8.md` §3.2).
+     */
+    public data object NoAppsAllowed : NotificationListOutcome
+
     /** Notification Access is not granted or the listener service is not connected. */
     public data object ListenerDisconnected : NotificationListOutcome
 
@@ -314,6 +320,7 @@ public class NotificationTools(
                         hiddenItems = SensitiveContentFilter.mergeHiddenItems(hidden),
                     )
                 }
+                NotificationListOutcome.NoAppsAllowed -> noAppsAllowedResult()
                 NotificationListOutcome.ListenerDisconnected -> disconnectedError()
                 NotificationListOutcome.Unavailable ->
                     trusted("Could not list recent notifications on this phone right now.", isError = true)
@@ -366,6 +373,7 @@ public class NotificationTools(
                     when (val listed = backend.list(appFilter = null, sinceMillis = null, limit = MAX_TRIAGE_ITEMS)) {
                         is NotificationListOutcome.Found ->
                             listed.notifications.map { it.id }.distinct().take(MAX_TRIAGE_ITEMS)
+                        NotificationListOutcome.NoAppsAllowed -> return noAppsAllowedResult()
                         NotificationListOutcome.ListenerDisconnected -> return disconnectedError()
                         NotificationListOutcome.Unavailable ->
                             return trusted("Could not list recent notifications for triage right now.", isError = true)
@@ -709,6 +717,12 @@ public class NotificationTools(
 
     private fun filterSource(packageName: String, appLabel: String): String =
         "${TaintSources.PREFIX_NOTIFICATION}${packageName.trim()} $appLabel".trim()
+
+    private fun noAppsAllowedResult(): ToolExecutionResult =
+        trusted(
+            "No apps are allowed for notifications yet; the person can choose them in " +
+                "Settings → Safety → Notification access.",
+        )
 
     private fun disconnectedError(): ToolExecutionResult =
         trusted(

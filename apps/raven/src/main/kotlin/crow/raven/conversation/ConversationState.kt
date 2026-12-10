@@ -2,6 +2,8 @@ package crow.raven.conversation
 
 import crow.agent.GrantDuration
 import crow.agent.PrivacyReceipt
+import crow.agent.Provenance
+import crow.lens.agent.LensGenUiCards
 import crow.raven.data.ChatErrorKind
 import crow.raven.data.ChatMessage
 import crow.raven.data.Conversation
@@ -15,6 +17,7 @@ import crow.signals.derived
 import crow.signals.signal
 import crow.system.BiometricAvailability
 import java.util.UUID
+import kotlinx.coroutines.CoroutineScope
 
 /**
  * The open conversation: its messages as one log, sending (including mid-run steering for ravens),
@@ -31,7 +34,43 @@ public class ConversationState(
     private val isRavenConversation: (conversationId: String) -> Boolean = { false },
     private val clock: () -> Long = System::currentTimeMillis,
     private val ids: () -> String = { UUID.randomUUID().toString() },
-) {
+    /** Opens an `https://` link outside the app. */
+    private val openUrl: (String) -> Unit = {},
+    /** Where card answers wait [ReplyCards.SAVE_DELAY_MS] before saving; `null` saves at once. */
+    cardScope: CoroutineScope? = null,
+) : CardActions {
+    private val cards = ReplyCards(repository, this, cardScope)
+
+    /** A card's action waiting for the person to confirm it, or `null` (`RAVEN-R10.md` §5). */
+    public val cardConfirm: Signal<CardConfirm?> = signal(null)
+
+    /** The live cards for [message]'s reply text ([ReplyCards]). */
+    internal fun cardsFor(message: LiveMessage, tainted: Boolean): LensGenUiCards = cards.cardsFor(message, tainted)
+
+    /** Does the confirmed card action, or drops it when [confirmed] is `false`. */
+    public fun answerCard(confirmed: Boolean) {
+        val request = cardConfirm.peek() ?: return
+        cardConfirm.value = null
+        if (confirmed) request.run()
+    }
+
+    override fun confirm(request: CardConfirm) {
+        cardConfirm.value = request
+    }
+
+    override fun sendFromCard(text: String, untrusted: Boolean) {
+        send(text, provenance = if (untrusted) Provenance.Untrusted else Provenance.Trusted)
+    }
+
+    override fun callToolFromCard(toolName: String, argumentsJson: String, tainted: Boolean, taintSources: List<String>) {
+        val id = activeConversationId.peek() ?: return
+        ravenReplies?.callTool(id, toolName, argumentsJson, tainted, taintSources)
+    }
+
+    override fun openUrlFromCard(url: String) {
+        openUrl(url)
+    }
+
     /** Saved conversations, newest first. */
     public val conversations: Read<List<Conversation>>
         get() = repository.conversations.items
@@ -75,6 +114,8 @@ public class ConversationState(
 
     /** Starts an empty new legacy chat; detaches from any raven without stopping its run. */
     public fun startNew() {
+        cards.clear()
+        cardConfirm.value = null
         runner.stop()
         ravenReplies?.detach()
         activeConversationId.value = null
@@ -86,6 +127,8 @@ public class ConversationState(
      * any active raven run so background ravens keep running (`RAVEN-R6.md` §1).
      */
     public fun open(conversationId: String) {
+        cards.clear()
+        cardConfirm.value = null
         runner.stop()
         activeConversationId.value = conversationId
         val raven = isRaven(conversationId)
@@ -137,11 +180,13 @@ public class ConversationState(
         val raven = isRaven(conversationId)
         if (wasOpen) {
             if (!raven) runner.stop() else ravenReplies?.detach()
+            cardConfirm.value = null
             activeConversationId.value = null
             messages.value = emptyList()
         }
         runner.images?.media?.deleteThread(conversationId)
         repository.deleteConversation(conversationId)
+        if (wasOpen) cards.clear()
         if (raven) {
             checkNotNull(ravenReplies).forget(conversationId, then)
         } else {
@@ -167,6 +212,8 @@ public class ConversationState(
         rawText: String,
         attachedScreen: AttachedScreenContext? = null,
         attachedShare: AttachedShareContext? = null,
+        /** [Provenance.Untrusted] for text a card built from outside content wrote (`RAVEN-R10.md` §5). */
+        provenance: Provenance = Provenance.Trusted,
     ): Boolean {
         val text = rawText.trim()
         val share = attachedShare?.takeIf { it.hasContent }
@@ -191,6 +238,7 @@ public class ConversationState(
                 attachedScreen = attachedScreen,
                 attachedShare = share,
                 includeUserMessage = text.isNotEmpty(),
+                provenance = provenance,
             )
         } else {
             replyLegacy(after = updated, at = now + 1L)
