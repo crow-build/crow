@@ -94,7 +94,23 @@ cleanup() {
     fi
     if [[ -n "$DAEMON_PID" ]] && kill -0 "$DAEMON_PID" 2>/dev/null; then
         kill "$DAEMON_PID" 2>/dev/null || true
+        # A daemon still shutting down writes into CROW_HOME while rm walks it,
+        # and the rm then fails with "Directory not empty" after a passing run.
+        for _ in $(seq 1 50); do
+            kill -0 "$DAEMON_PID" 2>/dev/null || break
+            sleep 0.2
+        done
+        kill -9 "$DAEMON_PID" 2>/dev/null || true
     fi
+    # Anything else still running from the stranger's CROW_HOME (a compiler
+    # daemon the crow daemon spawned) would keep writing there too.
+    pkill -f "$STRANGER_CROW_HOME" 2>/dev/null || true
+    # Gradle and the daemon can leave late writers behind; retry instead of
+    # failing a run whose checks all passed.
+    for _ in 1 2 3 4 5; do
+        rm -rf "$STRANGER_CROW_HOME" "$STRANGER_HOME" "$WORK_DIR" 2>/dev/null && return 0
+        sleep 1
+    done
     rm -rf "$STRANGER_CROW_HOME" "$STRANGER_HOME" "$WORK_DIR"
 }
 trap cleanup EXIT INT TERM
