@@ -113,7 +113,7 @@ The founder used Raven on their phone. **Their rule from here on:** no new featu
    - **Fixed (2026-12-10, Gemini built, Claude reviewed):** notifications already in the shade weren't seen when their app was allowed afterwards, and an empty allow-list read as "no notifications". Allowing an app now ingests its active notifications through the usual filters, and the tools say when no app is allowed yet.
    - With a per-app RTL locale, Lens Tabs draws its pill under the wrong tab, and changing the locale while the app runs leaves existing nodes laid out LTR (found on the emulator in R10e).
 3. **Voice dictation in the composer** (the founder: "I can't live without it"). This brings the voice item in [RAVEN.md](proposal/RAVEN.md) ("after version 1") forward for dictation only; speech replies stay later.
-4. **Clarify in the app:**
+4. **Clarify in the app (done 2026-12-10: the About you footer says who keeps it and that each raven also has its own memory):**
    - "About you" (`USER.md`) is shared by every raven and kept by the primary raven and the person.
    - "Memory" is each raven's own notes.
    - The founder expected "update your memory" to change "About you".
