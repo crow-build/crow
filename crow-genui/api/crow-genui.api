@@ -888,8 +888,8 @@ public final class crow/genui/GenUiStandardKt {
 }
 
 public final class crow/genui/GenUiStateRegistry {
-	public fun <init> (Lcrow/genui/GenUiCatalog;Lkotlin/jvm/functions/Function1;)V
-	public synthetic fun <init> (Lcrow/genui/GenUiCatalog;Lkotlin/jvm/functions/Function1;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public fun <init> (Lcrow/genui/GenUiCatalog;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;)V
+	public synthetic fun <init> (Lcrow/genui/GenUiCatalog;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public final fun edits ()Ljava/util/Map;
 	public final fun getCatalog ()Lcrow/genui/GenUiCatalog;
 	public final fun state (J)Lcrow/genui/GenUiStreamState;

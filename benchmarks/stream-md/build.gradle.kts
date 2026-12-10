@@ -48,4 +48,5 @@ dependencies {
     implementation(project(":crow-lens-agent"))
     implementation(project(":crow-agent-ui"))
     implementation(project(":crow-markdown"))
+    implementation(project(":crow-genui"))
 }

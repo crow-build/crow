@@ -17,6 +17,8 @@ import crow.agent.FileScopeStore
 import crow.agent.FileTimerStore
 import crow.agent.GrantDuration
 import crow.agent.InboxEvent
+import crow.agent.IntentBackend
+import crow.agent.IntentTools
 import crow.agent.InterAgentTools
 import crow.agent.LocationBackend
 import crow.agent.ModelErrorKind
@@ -37,8 +39,6 @@ import crow.agent.TaintSources
 import crow.agent.TimerBudget
 import crow.agent.TimerStore
 import crow.agent.TimerTools
-import crow.agent.IntentBackend
-import crow.agent.IntentTools
 import crow.agent.ToolCallContext
 import crow.agent.ToolExecutionResult
 import crow.agent.ToolRisk
@@ -53,6 +53,8 @@ import crow.agent.android.AgentRuntimeFactory
 import crow.agent.android.AgentToolCallState
 import crow.agent.android.AgentToolCallStatus
 import crow.agent.android.BiometricApprovalGate
+import crow.genui.GenUiPromptBuilder
+import crow.genui.GenUiStandard
 import crow.raven.backend.BackendModelProvider
 import crow.raven.backend.ChatBackends
 import crow.raven.backend.ChatRequest
@@ -215,6 +217,12 @@ public class RavenReplies(
      * only: a resumed run never takes a timer pill, since what led it was logged before the kill.
      */
     private val activeLoggedRunId = HashMap<String, String>()
+
+    /**
+     * Bubbles already marked [MessageStatus.Stopped] by [stop], waiting for [AgentEvent.RunStopped]
+     * to report whether the stopped run had read outside content.
+     */
+    private val stoppingBubbles = HashMap<String, RunBubble>()
 
     private var attachedConversationId: String? = null
     private var onAttachedMessage: ((LiveMessage) -> Unit)? = null
@@ -388,6 +396,7 @@ public class RavenReplies(
         attachedScreen: AttachedScreenContext? = null,
         attachedShare: AttachedShareContext? = null,
         includeUserMessage: Boolean = true,
+        provenance: Provenance = Provenance.Trusted,
     ) {
         val ravenId = Ravens.ravenIdOf(conversationId) ?: return
         val existingBubble = bubbles[ravenId]
@@ -408,7 +417,7 @@ public class RavenReplies(
                             InboxEvent.UserMessage(
                                 id = user.id,
                                 text = user.text.peek(),
-                                provenance = Provenance.Trusted,
+                                provenance = provenance,
                                 createdAtMillis = user.createdAtMs,
                             )
                         )
@@ -436,8 +445,49 @@ public class RavenReplies(
             screenEvent = screenEvent,
             shareEvent = shareEvent,
             includeLatestUserMessage = includeUserMessage,
+            latestProvenance = provenance,
         )
         notifyAttached(reply)
+    }
+
+    /**
+     * The person tapped a card button in [conversationId] that runs [toolName] with
+     * [argumentsJson] (`RAVEN-R10.md` R10e): the raven settles it like a call its model made (R7's
+     * approvals; a [tainted] card always asks, naming [taintSources]) and then answers. Joins the
+     * active run, or opens a reply for a new one.
+     */
+    public fun callTool(
+        conversationId: String,
+        toolName: String,
+        argumentsJson: String,
+        tainted: Boolean,
+        taintSources: List<String>,
+    ) {
+        val ravenId = Ravens.ravenIdOf(conversationId) ?: return
+        val now = clock()
+        val reply =
+            if (bubbles[ravenId] == null) {
+                if (!preflightOrFail(ravenId, conversationId, afterMs = now)) return
+                openPendingBubble(ravenId, conversationId, afterMs = now)
+            } else {
+                null
+            }
+        host.enqueue(
+            agentId = ravenId,
+            event =
+                InboxEvent.UiToolRequest(
+                    id = ids(),
+                    toolName = toolName,
+                    argumentsJson = argumentsJson,
+                    uiTainted = tainted,
+                    taintSources = taintSources,
+                    createdAtMillis = now,
+                ),
+            wake = true,
+            canStartForeground = process.isForeground.peek(),
+            interactive = true,
+        )
+        if (reply != null) notifyAttached(reply)
     }
 
     /**
@@ -506,6 +556,7 @@ public class RavenReplies(
         val ravenId = Ravens.ravenIdOf(conversationId) ?: return
         val bubble = bubbles.remove(ravenId)
         if (bubble != null) {
+            stoppingBubbles[ravenId] = bubble
             finishThinking(bubble)
             endBubbleInProgress(bubble)
             if (bubble.message.status.peek() == MessageStatus.Streaming) {
@@ -630,6 +681,7 @@ public class RavenReplies(
         val ravenId = Ravens.ravenIdOf(conversationId) ?: return
         val bubble = bubbles.remove(ravenId)
         if (bubble != null) {
+            stoppingBubbles[ravenId] = bubble
             finishThinking(bubble)
             endBubbleInProgress(bubble)
             if (bubble.message.status.peek() == MessageStatus.Streaming) {
@@ -658,6 +710,7 @@ public class RavenReplies(
         }
         clearedAfterLastUser.remove(ravenId)
         activeLoggedRunId.remove(ravenId)
+        stoppingBubbles.remove(ravenId)
         runningSignal(ravenId).value = false
         host.forget(ravenId, then)
     }
@@ -796,8 +849,21 @@ public class RavenReplies(
                 return
             }
             is AgentEvent.RunFinished,
-            is AgentEvent.RunStopped,
             is AgentEvent.RunFailed -> {
+                activeLoggedRunId.remove(ravenId)
+                return
+            }
+            is AgentEvent.RunStopped -> {
+                // A stopped tainted reply never logs AssistantMessage; keep its taint on the card.
+                val stopped =
+                    bubbleForRun(ravenId, event.runId)
+                        ?: stoppingBubbles[ravenId]
+                            ?.takeIf { it.runId == null || it.runId == event.runId }
+                            ?.also { stoppingBubbles.remove(ravenId) }
+                // A stopped reply deleted meanwhile (Retry, or the person deleting it) stays deleted.
+                if (event.tainted && stopped != null && repository.messages.byId(stopped.message.id) != null) {
+                    applyTaint(stopped.message, event.taintSources, flush = true)
+                }
                 activeLoggedRunId.remove(ravenId)
                 return
             }
@@ -839,7 +905,13 @@ public class RavenReplies(
                 return
             }
             is AgentEvent.AssistantMessage -> {
-                bubbleForRun(ravenId, event.runId)?.firstInboxSeen = true
+                val bubble = bubbleForRun(ravenId, event.runId) ?: return
+                bubble.firstInboxSeen = true
+                // One tainted turn taints the reply: its text, and any card in it, may carry what
+                // the outside content said (`RAVEN-R10.md` §5). Saved with the message.
+                if (event.tainted) {
+                    applyTaint(bubble.message, event.taintSources)
+                }
                 return
             }
             is AgentEvent.ToolCallRequested -> {
@@ -1108,7 +1180,9 @@ public class RavenReplies(
             provider = provider,
             tools = AgentToolRegistry(tools),
             systemPrompt = "",
-            systemPromptSource = { directory.prompt(profile.id) },
+            // Every raven can answer with cards (`RAVEN-R10.md` R10e): the section costs about
+            // 900 tokens a request and is built once.
+            systemPromptSource = { directory.prompt(profile.id, extraSections = listOf(CARD_PROMPT)) },
             reasoningEffort = effort,
             maxTokens = ChatRequest.DEFAULT_MAX_TOKENS,
             scopeStore = EnsuringScopeStore(scopeStore, profile),
@@ -1436,6 +1510,7 @@ public class RavenReplies(
         screenEvent: InboxEvent.ExternalEvent? = null,
         shareEvent: InboxEvent.ExternalEvent? = null,
         includeLatestUserMessage: Boolean = true,
+        latestProvenance: Provenance = Provenance.Trusted,
     ) {
         val lastSentIdx =
             history.indexOfLast { it.role == MessageRole.Assistant && it.runId.peek() != null }
@@ -1459,7 +1534,7 @@ public class RavenReplies(
                     InboxEvent.UserMessage(
                         id = msg.id,
                         text = msg.text.peek(),
-                        provenance = Provenance.Trusted,
+                        provenance = if (isLatest) latestProvenance else Provenance.Trusted,
                         createdAtMillis = msg.createdAtMs,
                     )
             }
@@ -1557,6 +1632,13 @@ public class RavenReplies(
         }
     }
 
+    private fun applyTaint(reply: LiveMessage, sources: List<String>, flush: Boolean = false) {
+        // Sources before the flag: MessageRow remounts cards when tainted flips and peeks sources.
+        reply.taintSources.value = TaintSources.collect(reply.taintSources.peek() + sources)
+        reply.tainted.value = true
+        persistMessage(reply, flush = flush)
+    }
+
     private fun settleBubble(ravenId: String, bubble: RunBubble, clearRunning: Boolean) {
         if (clearRunning && bubbles[ravenId] === bubble) {
             bubbles.remove(ravenId)
@@ -1638,6 +1720,9 @@ public class RavenReplies(
         }
 
     internal companion object {
+        /** The prompt section that teaches the model `crow-ui` cards from Lens's catalog. */
+        val CARD_PROMPT: String by lazy { GenUiPromptBuilder.build(GenUiStandard.catalog()) }
+
         const val STATUS_CHANNEL_ID: String = "raven:status"
         const val IMAGE_TOOL: String = "generate_image"
         const val DEBUG_BIOMETRIC_TOOL: String = "debug_biometric_check"

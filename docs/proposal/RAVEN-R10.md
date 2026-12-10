@@ -57,6 +57,24 @@ Asked after a survey of how the open projects do it: Vercel's json-render, Googl
 4. **`fromUi` is written only when true**, so a log without card taps is byte-identical to before.
 5. **`AgentPrompt.compose(extraSections = ...)`** appends host sections last, a blank line apart. Raven passes the catalog prompt in R10e.
 
+**R10e (2026-12-09, Claude + Gemini).** Built as the body and review decisions describe, with these choices:
+
+1. **Per-reply state registry (`ReplyCards`) and `genui_state` persistence:** each reply in the open conversation gets a `GenUiStateRegistry` keyed by `LocalMarkdownBlockId` (`StreamingChunkingPropertyTest` now asserts that a finished stream produces the exact same block ids as a one-shot parse from storage). `GenUiStateRegistry` gained `onEdit` (before `restoredEdits`, keeping the trailing-lambda restore form) so answers save to `ConversationRepository`'s `genui_state` collection 500 ms after the last edit and flush immediately when a card button is tapped. Corrupt rows are dropped cleanly; `deleteMessage` and `deleteConversation` (which `deleteRaven` calls) delete their `genui_state` rows in the same transaction, dismiss any open card confirmation dialog, and skip any late pending saves.
+2. **Taint propagation and fail-closed defaults:** `ChatMessage` and `LiveMessage` persist `tainted` and `taintSources` (`MessageCodec` fields 18–19); legacy records without field 18 fail closed (`tainted = true`) when they contain a `crow-ui` fence. Both `AgentEvent.AssistantMessage` and `AgentEvent.RunStopped` copy taint onto the reply (`stoppingBubbles` holds a bubble stopped by the user until `RunStopped` lands; a reply deleted meanwhile, by Retry or the person, is not saved back), setting `taintSources` before flipping `tainted`. Cards on streaming or mid-stream-failed (`MessageStatus.Error`) replies confirm like tainted cards until taint is known.
+3. **Actions and plain-text fallbacks:** clean `send_message` sends on tap (`Provenance.Trusted`), clean `open_url` launches `ACTION_VIEW` for `https://`, and tainted cards confirm exact message text or full URL via `AlertDialog` and send messages as `Provenance.Untrusted`. `call_tool` enters `RavenReplies.callTool` → `InboxEvent.UiToolRequest` so R7's approval ladder settles it. Copy, conversation previews (`Turns.preview`), and notification previews (`RavenNotifications`) replace `crow-ui` fences via `GenUiSpec.extractFallbackText`.
+4. **Catalog prompt:** `AgentDirectory.prompt` gained `extraSections`; `RavenReplies` passes `GenUiPromptBuilder.build(GenUiStandard.catalog())` for every raven. Per-raven UI toggle remains an optional follow-up.
+5. **120 Hz real-phone check ([`docs/benchmarks/GENUI.md`](../benchmarks/GENUI.md)):** measured on Xiaomi `2201116SG` (Snapdragon 695, API 33, 120 Hz, release R8 `-m speed`, warm process, median of 5 interleaved runs) via `benchmarks/stream-md/measure-genui.sh`. On-device 80-node JSONL parse: **0.0155 ms p50 / 0.0754 ms p99** per line (< 0.2 ms met). Streaming mixed Markdown + 30-node all-18-component Lens card at 400 chars/s: **1.24 ms UI p50 / 8.08 ms UI p99** (< 5.0 / < 14.0 ms met; whole frames don't fit 120 Hz: total p99 32.22 ms, 13.6% of frames miss the 8.33 ms deadline). Local interaction (`Slider` + `Switch` + `Tabs` swap @ 16 ms): **1.74 ms UI p50** (< 2.0 ms met), **9.22 ms UI p99** (over the 6.0 ms p99 target on tab subtree swaps under sustained 16 ms updates).
+6. **Emulator check (`CrowCheck`, offline `trigger:card`, the fake backend's card with a `set_alarm` button):**
+   - In a tainted conversation, the alarm button asks first. The approval shows the harness's own title, the "Untrusted source" badge and the sources, and offers Allow, Deny and Start fresh only. Allow opens Clock, sets the alarm, logs the step, and a model turn follows.
+   - The link button asks first and shows the full URL.
+   - TalkBack's tree names the tabs (with the selected one), the switch (with its state), every button and the source line.
+   - A tab answer survives a force-stop.
+   - Light and dark both draw correctly.
+   - RTL from a cold start mirrors the card.
+   Two crow-ui Android bugs remain, outside R10e:
+   - Lens Tabs draws its pill under the wrong tab when the card is restored with a per-app RTL locale (`layoutDirection()` reads LTR while the row lays out RTL).
+   - Changing the app's locale while it runs leaves existing nodes placed LTR.
+
 ## 1. Landscape and prior art
 
 Several strong systems tackle generative UI for agents. Each makes a distinct trade-off; Crow adopts the ideas that fit native 120 Hz Android and skips WebView/iframe overhead (new inspirations go into [ACKNOWLEDGMENTS.md](../../ACKNOWLEDGMENTS.md) when R10 lands):

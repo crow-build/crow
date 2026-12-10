@@ -211,6 +211,13 @@ public data class ChatMessage(
      * or `null` for normal replies. Shown as a `"From <senderLabel>"` tag above the reply text.
      */
     public val senderLabel: String? = null,
+    /**
+     * The raven wrote this reply after reading outside content (`RAVEN-R7.md` §4), so a card in it
+     * is marked with where it came from and confirms what it sends (`RAVEN-R10.md` §5).
+     */
+    public val tainted: Boolean = false,
+    /** Where that outside content came from ([crow.agent.TaintSources] labels), oldest first. */
+    public val taintSources: List<String> = emptyList(),
 )
 
 /** One thing a raven did while replying, shown above its answer. */

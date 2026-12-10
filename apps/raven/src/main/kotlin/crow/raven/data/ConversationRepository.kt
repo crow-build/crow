@@ -1,5 +1,9 @@
 package crow.raven.data
 
+import crow.genui.GenUiSpec
+import crow.genui.GenUiValue
+import crow.schema.JsonParser
+import crow.schema.JsonValue
 import crow.store.ReactiveStore
 import crow.store.StoreCodec
 import crow.store.StoreCodecs
@@ -22,6 +26,36 @@ public class ConversationRepository(private val store: ReactiveStore) {
     private val messagesByConversation: StoreIndex<String, ChatMessage> =
         messages.index("byConversation") { it.conversationId }
 
+    /** The person's answers on the cards in replies (`RAVEN-R10.md` §6), one record per card. */
+    internal val cardStates: StoreCollection<CardState> =
+        store.collection(CARD_STATES, idOf = { it.id }, codec = CardStateCodec)
+
+    private val cardStatesByMessage: StoreIndex<String, CardState> = cardStates.index("byMessage") { it.messageId }
+
+    private val cardStatesByConversation: StoreIndex<String, CardState> =
+        cardStates.index("byConversation") { it.conversationId }
+
+    /**
+     * The answers saved for the card in [messageId]'s Markdown block [blockId], or none. A record
+     * that doesn't parse is dropped, and the card starts over from its spec.
+     */
+    public fun cardEdits(messageId: String, blockId: Long): Map<String, GenUiValue> {
+        val record = cardStates.byId(CardState.id(messageId, blockId)) ?: return emptyMap()
+        val edits = CardState.decodeEdits(record.json)
+        if (edits == null) cardStates.delete(record.id)
+        return edits.orEmpty()
+    }
+
+    /** Saves [edits] as the answers on [messageId]'s card in block [blockId]; none deletes them. */
+    public fun saveCardEdits(conversationId: String, messageId: String, blockId: Long, edits: Map<String, GenUiValue>) {
+        val id = CardState.id(messageId, blockId)
+        if (edits.isEmpty()) {
+            cardStates.delete(id)
+        } else {
+            cardStates.upsert(CardState(id, conversationId, messageId, CardState.encodeEdits(edits)))
+        }
+    }
+
     /** The conversation with [id], or `null`. Untracked. */
     public fun conversation(id: String): Conversation? = conversations.byId(id)
 
@@ -42,14 +76,18 @@ public class ConversationRepository(private val store: ReactiveStore) {
         }
     }
 
-    /** Removes [messageId] (a failed reply being retried). */
+    /** Removes [messageId] (a failed reply being retried) and its cards' answers. */
     public fun deleteMessage(messageId: String) {
-        messages.delete(messageId)
+        store.transaction {
+            for (card in cardStatesByMessage.get(messageId).peek()) cardStates.delete(card.id)
+            messages.delete(messageId)
+        }
     }
 
-    /** Deletes [conversationId] and all of its messages in one transaction. */
+    /** Deletes [conversationId] with all of its messages and cards' answers in one transaction. */
     public fun deleteConversation(conversationId: String) {
         store.transaction {
+            for (card in cardStatesByConversation.get(conversationId).peek()) cardStates.delete(card.id)
             for (msg in messagesByConversation.get(conversationId).peek()) messages.delete(msg.id)
             conversations.delete(conversationId)
         }
@@ -62,6 +100,33 @@ public class ConversationRepository(private val store: ReactiveStore) {
     internal companion object {
         const val CONVERSATIONS: String = "conversations"
         const val MESSAGES: String = "messages"
+        const val CARD_STATES: String = "genui_state"
+    }
+}
+
+/** The answers on one card: [json] is its edits as one JSON object of path to value. */
+internal data class CardState(val id: String, val conversationId: String, val messageId: String, val json: String) {
+    companion object {
+        fun id(messageId: String, blockId: Long): String = "$messageId:$blockId"
+
+        fun encodeEdits(edits: Map<String, GenUiValue>): String =
+            JsonValue.Obj(edits.mapValues { (_, value) -> value.toJson() }).toJsonString()
+
+        /** The edits in [json], or `null` when it isn't an object of state values. */
+        fun decodeEdits(json: String): Map<String, GenUiValue>? {
+            val obj = JsonParser.parse(json).getOrNull() as? JsonValue.Obj ?: return null
+            return obj.fields.mapValues { (_, value) -> GenUiValue.fromJson(value) ?: return null }
+        }
+    }
+}
+
+internal object CardStateCodec : StoreCodec<CardState> {
+    override fun encode(value: CardState): String =
+        StoreCodecs.packFields(listOf(value.id, value.conversationId, value.messageId, value.json))
+
+    override fun decode(raw: String): CardState {
+        val f = StoreCodecs.unpackFields(raw)
+        return CardState(f.getOrElse(0) { "" }, f.getOrElse(1) { "" }, f.getOrElse(2) { "" }, f.getOrElse(3) { "" })
     }
 }
 
@@ -100,7 +165,10 @@ internal object ConversationCodec : StoreCodec<Conversation> {
  * 11 are retired (always empty), 10 held the parent message in schema 1. 13 holds the reply's steps,
  * one per line as `<state>|<title>`; 14 is `1` when the person started fresh after the message;
  * 15 holds the durable `runId` for raven runs; 16 holds the timer label when a timer woke the reply;
- * 17 holds the sender raven's name when another raven woke the reply (`RAVEN-R8.md` §7).
+ * 17 holds the sender raven's name when another raven woke the reply (`RAVEN-R8.md` §7); 18 is `1`
+ * when the reply was written after reading outside content and 19 lists where it came from, one per
+ * line (`RAVEN-R10.md` §6). A record from before 18 existed that holds a `crow-ui` card decodes as
+ * tainted: nothing recorded where its card came from, so it confirms like an outside one.
  */
 internal object MessageCodec : StoreCodec<ChatMessage> {
     override fun encode(value: ChatMessage): String =
@@ -124,6 +192,8 @@ internal object MessageCodec : StoreCodec<ChatMessage> {
                 value.runId.orEmpty(),
                 value.timerLabel.orEmpty(),
                 value.senderLabel.orEmpty(),
+                if (value.tainted) "1" else "0",
+                value.taintSources.joinToString("\n") { it.replace('\n', ' ') },
             )
         )
 
@@ -151,8 +221,14 @@ internal object MessageCodec : StoreCodec<ChatMessage> {
             runId = f.getOrNull(15)?.ifEmpty { null },
             timerLabel = f.getOrNull(16)?.ifEmpty { null },
             senderLabel = f.getOrNull(17)?.ifEmpty { null },
+            tainted = f.getOrNull(18)?.let { it == "1" } ?: hasCard(f.getOrElse(3) { "" }),
+            taintSources = f.getOrNull(19).orEmpty().lines().filter { it.isNotEmpty() },
         )
     }
+
+    private val cardFence = Regex("(?m)^ {0,3}(`{3,}|~{3,})[ \\t]*${GenUiSpec.FENCE_LANGUAGE}\\b")
+
+    private fun hasCard(text: String): Boolean = cardFence.containsMatchIn(text)
 
     private fun decodeSteps(packed: String): List<ReplyStep> =
         packed.lineSequence()

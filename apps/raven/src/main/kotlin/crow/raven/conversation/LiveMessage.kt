@@ -34,6 +34,8 @@ public class LiveMessage(
     initialFreshAfter: Boolean = false,
     initialTimerLabel: String? = null,
     initialSenderLabel: String? = null,
+    initialTainted: Boolean = false,
+    initialTaintSources: List<String> = emptyList(),
 ) {
     public val text: Signal<String> = signal(initialText)
     public val thinking: Signal<String> = signal(initialThinking)
@@ -67,6 +69,12 @@ public class LiveMessage(
 
     /** Display name of the raven that woke this reply, or `null` for normal replies (`RAVEN-R8.md` §7). */
     public val senderLabel: Signal<String?> = signal(initialSenderLabel)
+
+    /** The reply was written after reading outside content ([ChatMessage.tainted]). */
+    public val tainted: Signal<Boolean> = signal(initialTainted)
+
+    /** Where that content came from ([ChatMessage.taintSources]). */
+    public val taintSources: Signal<List<String>> = signal(initialTaintSources)
 
     /**
      * `true` while a recovered run is resuming after a process kill before new stream deltas arrive
@@ -108,6 +116,8 @@ public class LiveMessage(
             freshAfter = freshAfter.peek(),
             timerLabel = timerLabel.peek(),
             senderLabel = senderLabel.peek(),
+            tainted = tainted.peek(),
+            taintSources = taintSources.peek(),
         )
 
     public companion object {
@@ -128,6 +138,8 @@ public class LiveMessage(
                 initialFreshAfter = msg.freshAfter,
                 initialTimerLabel = msg.timerLabel,
                 initialSenderLabel = msg.senderLabel,
+                initialTainted = msg.tainted,
+                initialTaintSources = msg.taintSources,
             )
     }
 }

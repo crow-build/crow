@@ -265,7 +265,7 @@ internal fun SettingsScreen(
             ListGroup(
                 header = "DEBUG",
                 footer =
-                    "FakeBackend streams canned replies offline. Cues: trigger:long, trigger:image, trigger:auth, trigger:rate, trigger:refusal.",
+                    "FakeBackend streams canned replies offline. Cues: trigger:long, trigger:image, trigger:card, trigger:auth, trigger:rate, trigger:refusal.",
             ) {
                 ListRow(
                     title = "Use FakeBackend (offline)",

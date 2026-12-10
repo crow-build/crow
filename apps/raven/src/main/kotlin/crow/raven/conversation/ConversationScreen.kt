@@ -2,6 +2,8 @@ package crow.raven.conversation
 
 import crow.agent.AgentProfile
 import crow.agent.PrivacyReceipt
+import crow.genui.GenUiSpec
+import crow.lens.AlertDialog
 import crow.lens.Button
 import crow.lens.ButtonSize
 import crow.lens.ButtonVariant
@@ -248,7 +250,8 @@ internal fun ConversationScreen(
                             stickToBottom.jumpToBottom(animate = false)
                             state.retry(msg.id)
                         },
-                        onCopy = { context.copyToClipboard(msg.text.peek()) },
+                        // Cards copy as their fallback text, never as raw JSON lines.
+                        onCopy = { context.copyToClipboard(GenUiSpec.extractFallbackText(msg.text.peek())) },
                         onOpenSettings = onOpenSettings,
                         onOpenImage = onOpenImage,
                         onAnswer = { approved, duration ->
@@ -268,6 +271,7 @@ internal fun ConversationScreen(
                             haptics.perform(HapticType.Light)
                             state.openSecuritySettings()
                         },
+                        cards = { tainted -> state.cardsFor(msg, tainted) },
                     )
                     if (msg.freshAfter.value) FreshDivider()
                 }
@@ -379,6 +383,16 @@ internal fun ConversationScreen(
             loading = loadingReceipts,
             state = receiptSheet,
             onDismiss = { receiptSheet.hide() },
+        )
+
+        // A card built from outside content shows exactly what it would send or open first.
+        AlertDialog(
+            open = state.cardConfirm.value != null,
+            onDismissRequest = { state.answerCard(confirmed = false) },
+            title = state.cardConfirm.value?.title.orEmpty(),
+            message = state.cardConfirm.value?.body.orEmpty(),
+            confirm = state.cardConfirm.value?.confirm.orEmpty(),
+            onConfirm = { state.answerCard(confirmed = true) },
         )
     }
 }
