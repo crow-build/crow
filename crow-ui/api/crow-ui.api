@@ -3608,8 +3608,9 @@ public final class crow/ui/VerticalGradient {
 public final class crow/ui/VisibilityTransition {
 	public static final field Companion Lcrow/ui/VisibilityTransition$Companion;
 	public fun <init> ()V
-	public fun <init> (ZFFLcrow/motion/Spring;)V
-	public synthetic fun <init> (ZFFLcrow/motion/Spring;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public fun <init> (ZFFLcrow/motion/Spring;Z)V
+	public synthetic fun <init> (ZFFLcrow/motion/Spring;ZILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun getExpandVertically ()Z
 	public final fun getFade ()Z
 	public final fun getScaleFrom ()F
 	public final fun getSlideUpDp ()F
@@ -3617,6 +3618,7 @@ public final class crow/ui/VisibilityTransition {
 }
 
 public final class crow/ui/VisibilityTransition$Companion {
+	public final fun getExpandVertically ()Lcrow/ui/VisibilityTransition;
 	public final fun getFade ()Lcrow/ui/VisibilityTransition;
 	public final fun getPop ()Lcrow/ui/VisibilityTransition;
 	public final fun getRise ()Lcrow/ui/VisibilityTransition;

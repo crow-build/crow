@@ -325,7 +325,7 @@ public fun DisclosureBase(
     @Once modifier: Modifier = Modifier,
     @Once triggerStyle: Style = Style.None,
     @Once interaction: Interaction = Interaction(),
-    @Once transition: VisibilityTransition = VisibilityTransition.Fade,
+    @Once transition: VisibilityTransition = VisibilityTransition.ExpandVertically,
     trigger: @Ui (expanded: Boolean) -> Unit,
     content: @Ui () -> Unit,
 ) {
