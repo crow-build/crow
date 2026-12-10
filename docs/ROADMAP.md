@@ -104,7 +104,7 @@ Crow is developed in the open at `github.com/crow-build/crow` under Apache-2.0 (
 ### Now — Raven performance and the founder's phone feedback (founder, 2026-12-10)
 The founder used Raven on their phone. **Their rule from here on:** no new features except voice dictation unless they're already on this roadmap; performance comes first ("no one likes a laggy app, however many good features it has").
 1. **Performance (first):**
-   - Scrolling a Raven chat lags, most clearly when scrolling slowly, with or without cards or images.
+   - Scrolling a Raven chat lags, most clearly when scrolling slowly, with or without cards or images. **First fix (2026-12-10):** glass on the home pager's off-screen pages was rendered every frame. It now sleeps until it comes into view. On the phone, `DrawFrames` p50 went from 10.97 to 8.32 ms, and janky frames went from 78–96% to 7–19% on a throttled phone ([GLASS.md](benchmarks/GLASS.md)). Still open: the chat's own glass sits at the 8.33 ms budget.
    - The screen flickers while a reply's thinking streams.
    - Each is measured on the phone first (Perfetto, frame metrics), and fixes come with before and after numbers.
 2. **Bugs found:**

@@ -516,7 +516,8 @@ internal class GlassSurface(
      * Whether any of the node lies inside its host. Glass placed wholly outside it (a pager's
      * neighbouring pages, kept placed beside the current one) would otherwise record, blur and
      * render its layers every frame while nothing of it shows: on a Snapdragon 695 Raven's two
-     * neighbouring pages added six blurred layers to every frame of chat scrolling. It wakes on the
+     * neighbouring pages took a third of the RenderThread's layer time while the chat scrolled
+     * (`docs/benchmarks/GLASS.md`). It wakes on the
      * frame its node comes inside, before that frame draws. Only the node counts, not its shadow or
      * the lens's reach past it, so a neighbouring page's full-width bar starting at the host's edge
      * stays asleep. A scaled ancestor moves the node from where the walk puts it, so scaled glass
