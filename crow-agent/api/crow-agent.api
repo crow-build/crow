@@ -1855,6 +1855,13 @@ public final class crow/agent/NotificationListOutcome$ListenerDisconnected : cro
 	public fun toString ()Ljava/lang/String;
 }
 
+public final class crow/agent/NotificationListOutcome$NoAppsAllowed : crow/agent/NotificationListOutcome {
+	public static final field INSTANCE Lcrow/agent/NotificationListOutcome$NoAppsAllowed;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
 public final class crow/agent/NotificationListOutcome$Unavailable : crow/agent/NotificationListOutcome {
 	public static final field INSTANCE Lcrow/agent/NotificationListOutcome$Unavailable;
 	public fun equals (Ljava/lang/Object;)Z
