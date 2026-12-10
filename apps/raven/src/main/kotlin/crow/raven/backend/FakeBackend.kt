@@ -15,6 +15,10 @@ import java.util.concurrent.atomic.AtomicBoolean
  * - Prompt containing `trigger:network` → [ChatErrorKind.Network]
  * - Prompt containing `trigger:server` → [ChatErrorKind.Server]
  * - Prompt containing `trigger:refusal` → [ChatStreamEvent.Refused]
+ * - Prompt containing `trigger:think` → long reasoning in many small deltas, then a short answer
+ * - Prompt containing `trigger:image [prompt]` → thinking, lead-in text, `generate_image` tool
+ *   call, and (in [BackendModelProvider]) follow-up thinking and text below the image
+ * - Prompt containing `trigger:card` → inline `crow-ui` card demo
  * - Prompt containing `trigger:long` → long multi-paragraph reply for scroll-up / stick-to-bottom
  *   testing
  *
@@ -129,13 +133,15 @@ public class FakeBackend(
             )
         }
         if ("trigger:image" in lower && request.imageTool) {
-            // The model's side of an image turn: a little thinking, then the tool call.
+            // The model's side of a mid-reply image turn: thinking, lead-in text, then the tool
+            // call; BackendModelProvider follows the image result with more thinking and text.
             val prompt =
                 cueLine.replace("trigger:image", "", ignoreCase = true).trim().ifEmpty {
                     "a crow on a wire at dusk"
                 }
             return listOf(
                 ChatStreamEvent.ThinkingDelta("The user wants a picture; drawing it."),
+                ChatStreamEvent.TextDelta("Let me draw $prompt for you."),
                 ChatStreamEvent.ImageRequested(prompt),
                 ChatStreamEvent.Completed("tool_calls"),
             )
@@ -143,6 +149,17 @@ public class FakeBackend(
         if ("trigger:card" in lower) {
             // A `crow-ui` card for device checks: its buttons send, open a link and set an alarm.
             return DEMO_CARD.chunked(18).map { ChatStreamEvent.TextDelta(it) } + ChatStreamEvent.Completed("end_turn")
+        }
+        if ("trigger:think" in lower) {
+            // Long streamed reasoning, the way thinking models send it, for checking the reasoning
+            // block on a device: many small deltas, then a short answer.
+            val reasoning =
+                (1..40).joinToString(" ") { i ->
+                    "Step $i: weighing what the person asked against what I know so far, and checking it once more."
+                }
+            return reasoning.chunked(12).map { ChatStreamEvent.ThinkingDelta(it) } +
+                "Here's the answer after a long think.".chunked(12).map { ChatStreamEvent.TextDelta(it) } +
+                ChatStreamEvent.Completed("end_turn")
         }
         if ("trigger:refusal" in lower) {
             return listOf(

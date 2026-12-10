@@ -3,6 +3,7 @@ package crow.raven
 import crow.raven.backend.ChatBackend
 import crow.raven.backend.ChatRequest
 import crow.raven.backend.ChatStreamEvent
+import crow.raven.backend.ChatTurn
 import crow.raven.backend.FakeBackend
 import crow.raven.backend.StreamHandle
 import crow.raven.data.BackendMode
@@ -117,6 +118,25 @@ class ConversationStateTest {
         assertEquals("", reply.text.peek(), "the backend thread must not write the signal itself")
         flush()
         assertEquals("from a worker", reply.text.peek())
+    }
+
+    @Test
+    fun theThinkCueStreamsLongReasoningInSmallDeltasBeforeTheAnswer() {
+        val events = ArrayList<ChatStreamEvent>()
+        FakeBackend(synchronous = true).stream(
+            ChatRequest(
+                apiKey = "",
+                modelId = "fake",
+                effort = ChatEffort.High,
+                messages = listOf(ChatTurn(MessageRole.User, "trigger:think")),
+            )
+        ) { events += it }
+        val thinking = events.filterIsInstance<ChatStreamEvent.ThinkingDelta>()
+        assertTrue(thinking.size > 100, "a long think arrives in many deltas, not ${thinking.size}")
+        assertTrue(thinking.all { it.delta.length <= 12 })
+        val firstText = events.indexOfFirst { it is ChatStreamEvent.TextDelta }
+        assertTrue(firstText > events.indexOfLast { it is ChatStreamEvent.ThinkingDelta })
+        assertTrue(events.last() is ChatStreamEvent.Completed)
     }
 
     @Test

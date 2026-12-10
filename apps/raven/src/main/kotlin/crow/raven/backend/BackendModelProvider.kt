@@ -45,7 +45,19 @@ public class BackendModelProvider(private val backend: ChatBackend) : ModelProvi
     ): ModelResponse {
         handleTwoStepCue(request, onStream)?.let { return it }
         val last = request.messages.lastOrNull()
-        if (last?.role == ModelRole.Tool) return respond(ModelResponse("Done.", finishReason = "stop"), onStream)
+        if (last?.role == ModelRole.Tool) {
+            if (last.toolCallId == FAKE_IMAGE_CALL_ID) {
+                return respond(
+                    ModelResponse(
+                        text = "Here's the image above — let me know if you want any changes.",
+                        reasoning = "Checking the generated image before wrapping up.",
+                        finishReason = "stop",
+                    ),
+                    onStream,
+                )
+            }
+            return respond(ModelResponse("Done.", finishReason = "stop"), onStream)
+        }
         val remember = REMEMBER.find(last?.content.orEmpty().lines().lastOrNull { it.isNotBlank() }.orEmpty())
         val timer = TIMER.find(last?.content.orEmpty().lines().lastOrNull { it.isNotBlank() }.orEmpty())
         val biometric =
@@ -146,7 +158,7 @@ public class BackendModelProvider(private val backend: ChatBackend) : ModelProvi
         }
         val calls =
             imagePrompt?.let { prompt ->
-                listOf(ModelToolCall("fake_image", IMAGE_TOOL, JsonValue.Obj(mapOf("prompt" to JsonValue.Str(prompt))).toJsonString()))
+                listOf(ModelToolCall(FAKE_IMAGE_CALL_ID, IMAGE_TOOL, JsonValue.Obj(mapOf("prompt" to JsonValue.Str(prompt))).toJsonString()))
             }.orEmpty()
         val response = ModelResponse(text.toString(), reasoning.toString(), calls, if (calls.isEmpty()) "stop" else "tool_calls")
         onStream?.invoke(ModelStreamEvent.Completed(response))
@@ -211,6 +223,7 @@ public class BackendModelProvider(private val backend: ChatBackend) : ModelProvi
     }
 
     private fun respond(response: ModelResponse, onStream: ((ModelStreamEvent) -> Unit)?): ModelResponse {
+        if (response.reasoning.isNotEmpty()) onStream?.invoke(ModelStreamEvent.ReasoningDelta(response.reasoning))
         if (response.text.isNotEmpty()) onStream?.invoke(ModelStreamEvent.TextDelta(response.text))
         onStream?.invoke(ModelStreamEvent.Completed(response))
         return response
@@ -219,6 +232,7 @@ public class BackendModelProvider(private val backend: ChatBackend) : ModelProvi
     private companion object {
         val WIRE_FORMATTER: OpenRouterProvider = OpenRouterProvider(apiKeyProvider = { "" })
         const val IMAGE_TOOL = "generate_image"
+        const val FAKE_IMAGE_CALL_ID = "fake_image"
         const val DEBUG_BIOMETRIC_TOOL = "debug_biometric_check"
         const val STEP1_CALL_ID = "step1_call"
         const val STEP2_CALL_ID = "step2_call"
