@@ -115,6 +115,7 @@ The founder used Raven on their phone. **Their rule from here on:** no new featu
 3. **Voice dictation in the composer** (the founder: "I can't live without it"). This brings the voice item in [RAVEN.md](proposal/RAVEN.md) ("after version 1") forward for dictation only; speech replies stay later. **Decided (founder, 2026-12-10):** the person chooses the recognizer in settings.
    - **Default:** Android's on-device recognizer, because it needs no API key.
    - **Alternative:** Whisper on fal with the person's own fal key (record, then transcribe; covers languages the device can't do offline).
+   - **Done (2026-12-11, Claude, [RAVEN-DICTATION.md](proposal/RAVEN-DICTATION.md)):** `crow-system` gains `Dictation` (on-device `SpeechRecognizer`, API 31+) and `VoiceRecorder` (AAC), each with a fake. Raven's composer has a mic next to Send that types at the caret and never sends; Settings > Dictation picks the engine. Typing, sending or leaving ends the session, and a failure shows one line with its fix (allow the microphone, use Whisper, add the fal key). Checked on the emulator: permission prompt, on-device listening, "Nothing was heard.", and the Whisper path to "Add key", with the recording deleted.
 4. **Clarify in the app (done 2026-12-10: the About you footer says who keeps it and that each raven also has its own memory):**
    - "About you" (`USER.md`) is shared by every raven and kept by the primary raven and the person.
    - "Memory" is each raven's own notes.
