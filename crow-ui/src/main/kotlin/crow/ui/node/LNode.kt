@@ -3197,14 +3197,12 @@ public open class LNode(@JvmField public val kind: Int) : IntBindable {
                         ?: Unit
             val pe = p.ext
             if (pe != null) {
+                val chunked = markChunkDirty(pe, node)
                 if (pe.layer != null) {
                     markLayerDirty(p)?.let { it.hostInvalidateLayers(from.isInOverlayLayer(it)) }
                     return
                 }
-                val dirty = pe.chunkDirty
-                if (dirty != null) {
-                    val k = node.indexInParent / CHUNK_SIZE
-                    if (k < dirty.size) dirty[k] = true
+                if (chunked) {
                     hostOf(p)?.let {
                         it.hostInvalidateOnce(from.isInOverlayLayer(it))
                     } // chunks are recorded while the host records
@@ -3919,16 +3917,25 @@ public open class LNode(@JvmField public val kind: Int) : IntBindable {
             val p = node.parent ?: return node.host
             val pe = p.ext
             if (pe != null) {
+                val chunked = markChunkDirty(pe, node)
                 if (pe.layer != null) return markLayerDirty(p)
-                val dirty = pe.chunkDirty
-                if (dirty != null) {
-                    val k = node.indexInParent / CHUNK_SIZE
-                    if (k < dirty.size) dirty[k] = true
-                    return hostOf(p)
-                }
+                if (chunked) return hostOf(p)
             }
             node = p
         }
+    }
+
+    /**
+     * Marks the chunk holding [child] dirty when its parent (whose ext is [pe]) draws its children
+     * in chunks; false when it doesn't. A parent can be both a layer and chunked: re-recording the
+     * layer replays every clean chunk as it was, so the child's own chunk must be marked too, or a
+     * child that moved or redrew stays where and as it was first recorded.
+     */
+    private fun markChunkDirty(pe: NodeExt, child: LNode): Boolean {
+        val dirty = pe.chunkDirty ?: return false
+        val k = child.indexInParent / CHUNK_SIZE
+        if (k < dirty.size) dirty[k] = true
+        return true
     }
 
     private fun markLayerDirty(node: LNode): PlatformHost? {

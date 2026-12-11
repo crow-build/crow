@@ -387,7 +387,10 @@ internal fun AboutYouScreen(
         ) {
             ListGroup(
                 header = "WHAT YOUR RAVENS KNOW",
-                footer = "Every raven reads this with each message. Kept on this phone as USER.md.",
+                footer =
+                    "Every raven reads this with each message. You and your primary raven keep it " +
+                        "up to date. Each raven also has its own memory: notes it keeps for itself, " +
+                        "which other ravens don't read. Kept on this phone as USER.md.",
             ) {
                 Box(Modifier.fillMaxWidth().padding(16.dp)) {
                     TextArea(

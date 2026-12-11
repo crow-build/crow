@@ -1,0 +1,135 @@
+package crow.ui.node
+
+import android.graphics.RenderNode
+import crow.signals.getValue
+import crow.signals.setValue
+import crow.signals.signal
+import crow.ui.Alignment
+import crow.ui.Box
+import crow.ui.Column
+import crow.ui.Modifier
+import crow.ui.dp
+import crow.ui.drawBehind
+import crow.ui.fillMaxWidth
+import crow.ui.graphicsLayer
+import crow.ui.height
+import crow.ui.size
+import crow.ui.test.HeadlessApp
+import crow.ui.test.headless
+import crow.ui.width
+import kotlin.test.assertEquals
+import kotlin.test.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+/**
+ * A column with more than [LNode.CHUNK_SIZE] children records them in chunks, and when it is also a
+ * layer, re-recording the layer replays every clean chunk unchanged. A child that moves or redraws
+ * must mark its own chunk dirty as well as the layer, or it stays where and as it was first drawn:
+ * Raven's RTL tab pill, whose x follows its animated width, stayed at its first, zero-width x.
+ *
+ * Headless frames draw to a software bitmap, which bypasses layers and chunks, so the draw blocks
+ * here only count what the hardware recordings ([drawHardware]) record.
+ */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34])
+class ChunkedLayerInvalidationTest {
+
+    private fun HeadlessApp.drawHardware() {
+        val rn = RenderNode("chunked-layer-test-hw")
+        rn.setPosition(0, 0, widthPx, heightPx)
+        val c = rn.beginRecording()
+        try {
+            host.draw(c)
+        } finally {
+            rn.endRecording()
+        }
+    }
+
+    @Test
+    fun aChildMovedInsideAChunkedLayerIsRecordedAgain() {
+        var width by signal(10)
+        var holderDraws = 0
+        headless(widthDp = 200, heightDp = 400, density = 1f) {
+                Column(Modifier.fillMaxWidth().graphicsLayer { alpha = 0.99f }) {
+                    repeat(40) { i ->
+                        if (i == 35) {
+                            // Like the tab pill: an end-aligned layer whose x follows its width.
+                            Box(
+                                Modifier.fillMaxWidth().height(4.dp).drawBehind { if (canvas.isHardwareAccelerated) holderDraws++ },
+                                contentAlignment = Alignment.TopEnd,
+                            ) {
+                                Box(
+                                    Modifier.width { width.dp }
+                                        .height(4.dp)
+                                        .graphicsLayer { alpha = 0.99f }
+                                )
+                            }
+                        } else {
+                            Box(Modifier.size(4.dp))
+                        }
+                    }
+                }
+            }
+            .use { app ->
+                app.settle()
+                app.drawHardware()
+                app.drawHardware()
+                val column = app.root.child(0)
+                val mover = column.child(35).child(0)
+                assertTrue(column.extOrNull?.layer != null, "the column draws through a layer")
+                assertTrue(column.extOrNull?.chunkDirty != null, "the column draws its children in chunks")
+                assertTrue(mover.extOrNull?.layer != null, "the mover draws through its own layer")
+                assertEquals(190, mover.x)
+                val before = holderDraws
+
+                width = 60
+                app.settle()
+                app.drawHardware()
+
+                assertEquals(140, mover.x)
+                assertTrue(
+                    holderDraws > before,
+                    "the chunk holding the moved child must be recorded again",
+                )
+            }
+    }
+
+    @Test
+    fun aChildRedrawnInsideAChunkedLayerIsRecordedAgain() {
+        var color by signal(0xFF000000.toInt())
+        var drawnColor = 0
+        headless(widthDp = 200, heightDp = 400, density = 1f) {
+                Column(Modifier.fillMaxWidth().graphicsLayer { alpha = 0.99f }) {
+                    repeat(40) { i ->
+                        if (i == 35) {
+                            Box(Modifier.size(4.dp).drawBehind { if (canvas.isHardwareAccelerated) drawnColor = color })
+                        } else {
+                            Box(Modifier.size(4.dp))
+                        }
+                    }
+                }
+            }
+            .use { app ->
+                app.settle()
+                app.drawHardware()
+                app.drawHardware()
+                val column = app.root.child(0)
+                assertTrue(column.extOrNull?.layer != null, "the column draws through a layer")
+                assertTrue(column.extOrNull?.chunkDirty != null, "the column draws its children in chunks")
+                assertEquals(0xFF000000.toInt(), drawnColor)
+
+                color = 0xFFFF0000.toInt()
+                app.settle()
+                app.drawHardware()
+
+                assertEquals(
+                    0xFFFF0000.toInt(),
+                    drawnColor,
+                    "the chunk holding the redrawn child must be recorded again",
+                )
+            }
+    }
+}
