@@ -22,7 +22,7 @@ Settings → **Dictation** offers two choices:
 | Choice | How | Cost | Privacy |
 |---|---|---|---|
 | **On this phone** (default) | Android `SpeechRecognizer`, on-device only | Free, no key | Audio never leaves the phone |
-| **Whisper on fal** | Record, then transcribe with the person's own fal key (the one images use) | A fraction of a cent a minute | Audio goes to fal, like image prompts do |
+| **Whisper on fal** | Record, then transcribe with the person's own fal key (the one images use) | Billed to the person's fal account | Audio goes to fal, like image prompts do |
 
 "On this phone" never falls back to Android's network recognizer: that would send audio to Google without the person choosing it.
 - **API 31+:** it uses `SpeechRecognizer.createOnDeviceSpeechRecognizer`. A language the phone can't do offline comes back as an error from the recognizer (`ERROR_LANGUAGE_NOT_SUPPORTED` or `ERROR_LANGUAGE_UNAVAILABLE`), shown as "not available offline" with "Use Whisper". No separate language check (`checkRecognitionSupport`, API 33+) runs first: the error says the same thing, one tap later, on every API level.

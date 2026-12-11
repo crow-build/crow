@@ -158,6 +158,20 @@ public enum class GlassLook(public val label: String) {
     Clear("Clear"),
 }
 
+/**
+ * What turns the person's voice into composer text (Settings → Dictation). [OnDevice] is the
+ * default: free, no key, and the audio never leaves the phone. [Whisper] covers languages the phone
+ * can't do offline, with the person's own fal key.
+ */
+public enum class DictationEngine(public val label: String, public val description: String) {
+    OnDevice("On this phone", "Free, no key. Your voice never leaves the phone."),
+    Whisper(
+        "Whisper on fal",
+        "Records, then transcribes with your fal key, billed to your fal account. " +
+            "Works for languages this phone can't do offline.",
+    ),
+}
+
 /** Selects between OpenRouter and the offline FakeBackend (debug/demo). */
 public enum class BackendMode(public val label: String) {
     OpenRouter("OpenRouter"),

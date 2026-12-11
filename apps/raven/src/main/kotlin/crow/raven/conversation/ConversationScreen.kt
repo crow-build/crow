@@ -1,5 +1,8 @@
 package crow.raven.conversation
 
+import android.Manifest
+import android.os.Handler
+import android.os.Looper
 import crow.agent.AgentProfile
 import crow.agent.PrivacyReceipt
 import crow.genui.GenUiSpec
@@ -8,6 +11,8 @@ import crow.lens.Button
 import crow.lens.ButtonSize
 import crow.lens.ButtonVariant
 import crow.lens.Lens
+import crow.raven.backend.Transcriber
+import crow.raven.backend.WhisperTranscriber
 import crow.raven.chrome.GlassActionPill
 import crow.raven.chrome.GlassIconButton
 import crow.raven.chrome.StatusBarGlass
@@ -19,7 +24,10 @@ import crow.raven.notify.ApprovalFocusRequest
 import crow.raven.ravens.RavenAvatar
 import crow.raven.ravens.Ravens
 import crow.raven.safety.PrivacyReceiptSheet
+import crow.runtime.LocalAppHost
+import crow.runtime.LocalProcessHost
 import crow.runtime.Once
+import crow.runtime.PermissionStatus
 import crow.runtime.TextState
 import crow.runtime.Ui
 import crow.signals.Read
@@ -34,6 +42,9 @@ import crow.symbols.rounded.KeyboardArrowDown
 import crow.symbols.rounded.Menu
 import crow.symbols.rounded.PhotoLibrary
 import crow.symbols.rounded.RestartAlt
+import crow.system.dictation
+import crow.system.permissions
+import crow.system.voiceRecorder
 import crow.ui.Alignment
 import crow.ui.Arrangement
 import crow.ui.Box
@@ -74,6 +85,7 @@ import crow.ui.stickToBottom
 import crow.ui.weight
 import crow.ui.widthIn
 import crow.ui.windowInsets
+import java.io.File
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
@@ -104,6 +116,8 @@ internal fun ConversationScreen(
     @Once onOpenMedia: () -> Unit,
     @Once onOpenSettings: () -> Unit,
     @Once onOpenImage: (MediaItem) -> Unit,
+    /** Turns a Whisper recording into text; `null` uses Whisper on fal with [keys]' fal key. */
+    @Once transcriber: Transcriber? = null,
 ) {
     val haptics = hapticFeedback()
     val context = appContext()
@@ -111,6 +125,54 @@ internal fun ConversationScreen(
     val listState = LazyListState()
     val stickToBottom = StickToBottomState(listState)
     val composer = TextState("")
+    val process = LocalProcessHost.current
+    val appHost = LocalAppHost.current
+    val mainHandler = Handler(Looper.getMainLooper())
+    val dictation = process?.let {
+        ComposerDictation(
+            composer = composer,
+            dictation = it.dictation,
+            recorder = it.voiceRecorder,
+            transcriber = transcriber ?: WhisperTranscriber(apiKey = keys.fal::getKey),
+            engine = settings.dictationEngine,
+            audioFile = File(context.cacheDir, "dictation.m4a"),
+            post = { block -> mainHandler.post(block) },
+        )
+    }
+
+    /** The mic: asks for the microphone once if needed; a refusal shows as the problem line. */
+    fun onMic() {
+        val d = dictation ?: return
+        if (d.listening.peek()) {
+            haptics.perform(HapticType.Light)
+            d.stop()
+            return
+        }
+        haptics.perform(HapticType.Light)
+        val status = process?.permissions?.status(Manifest.permission.RECORD_AUDIO)?.peek()
+        if (status == PermissionStatus.Denied && appHost != null) {
+            appHost.requestPermission(Manifest.permission.RECORD_AUDIO) { d.start() }
+        } else {
+            d.start()
+        }
+    }
+
+    fun onDictationProblemAction(action: DictationProblemAction) {
+        dictation?.dismissProblem()
+        when (action) {
+            DictationProblemAction.AllowMicrophone -> {
+                val status = process?.permissions?.status(Manifest.permission.RECORD_AUDIO)?.peek()
+                if (status == PermissionStatus.PermanentlyDenied || appHost == null) {
+                    process?.permissions?.openAppSettings()
+                } else {
+                    onMic()
+                }
+            }
+            DictationProblemAction.UseWhisper,
+            DictationProblemAction.AddFalKey -> onOpenSettings()
+        }
+    }
+
     val composerFocusRequester = FocusRequester()
     var lastComposerFocusSeq = 0L
     val scope = currentCoroutineScope()
@@ -169,6 +231,7 @@ internal fun ConversationScreen(
 
     // Opening another thread (or a new one) lands on its newest message without a visible scroll.
     renderEffect({ state.activeConversationId.value }) { _, previous ->
+        if (previous != null) dictation?.cancel() // another conversation: this dictation ends
         if (previous != null || state.messages.peek().isNotEmpty())
             stickToBottom.jumpToBottom(animate = false)
     }
@@ -223,6 +286,9 @@ internal fun ConversationScreen(
         val attachedScreen =
             screenAttachment?.peek()?.takeIf { it.conversationId == openConvId }
         haptics.perform(HapticType.Light)
+        // Sending ends dictation. Clearing the field below cancels it too, except when the field
+        // is already empty (a share sent on its own), so cancel here.
+        dictation?.cancel()
         composer.setText("")
         stickToBottom.jumpToBottom(animate = false)
         if (state.send(text, attachedScreen = attachedScreen, attachedShare = attachedShare)) {
@@ -332,6 +398,9 @@ internal fun ConversationScreen(
                     },
                     composerFocusRequester = composerFocusRequester,
                     onComposerPlaced = ::tryFocusComposer,
+                    dictation = dictation,
+                    onMic = ::onMic,
+                    onDictationProblemAction = ::onDictationProblemAction,
                     onSend = ::submitComposer,
                     onStop = {
                         haptics.perform(HapticType.Medium)
