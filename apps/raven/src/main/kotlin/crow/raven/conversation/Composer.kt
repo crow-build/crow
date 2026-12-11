@@ -10,7 +10,10 @@ import crow.runtime.Ui
 import crow.signals.derived
 import crow.style.style
 import crow.symbols.Symbols
+import crow.symbols.rounded.Close
+import crow.symbols.rounded.Mic
 import crow.symbols.rounded.Send
+import crow.symbols.rounded.Stop
 import crow.ui.Alignment
 import crow.ui.Arrangement
 import crow.ui.Box
@@ -34,6 +37,7 @@ import crow.ui.dp
 import crow.ui.fillMaxWidth
 import crow.ui.focusRequester
 import crow.ui.glass
+import crow.ui.graphicsLayer
 import crow.ui.heightIn
 import crow.ui.minimumTouchTarget
 import crow.ui.onPlaced
@@ -60,6 +64,13 @@ internal fun ChatComposerBar(
     @Once onDismissShareImage: (workspaceRelativePath: String) -> Unit = {},
     @Once composerFocusRequester: FocusRequester? = null,
     @Once onComposerPlaced: () -> Unit = {},
+    /** The mic's dictation, or `null` for no mic button. */
+    @Once dictation: ComposerDictation? = null,
+    /**
+     * The mic was tapped: the screen checks the microphone permission, then toggles [dictation].
+     */
+    @Once onMic: () -> Unit = {},
+    @Once onDictationProblemAction: (DictationProblemAction) -> Unit = {},
     @Once onSend: () -> Unit,
     @Once onStop: () -> Unit,
 ) {
@@ -104,6 +115,14 @@ internal fun ChatComposerBar(
                 }
             }
         }
+        val problem = derived { dictation?.problem?.value }
+        if (dictation != null && problem.value != null) {
+            DictationProblemLine(
+                problem = problem.value ?: DictationProblem.Failed,
+                onAction = onDictationProblemAction,
+                onDismiss = dictation::dismissProblem,
+            )
+        }
         Row(
             Modifier.fillMaxWidth()
                 .glass(
@@ -139,6 +158,10 @@ internal fun ChatComposerBar(
                         )
                     },
                 )
+            }
+
+            if (dictation != null) {
+                MicButton(dictation = dictation, onClick = onMic)
             }
 
             if (showStop.value) {
@@ -192,6 +215,106 @@ internal fun ChatComposerBar(
                     )
                 }
             }
+        }
+    }
+}
+
+/**
+ * The composer's mic: a circle that starts dictation, turns into stop while listening (pulsing with
+ * the voice), and waits while Whisper transcribes.
+ */
+@Ui
+private fun MicButton(@Once dictation: ComposerDictation, @Once onClick: () -> Unit) {
+    val listening = dictation.listening
+    val transcribing = dictation.transcribing
+    ButtonBase(
+        onClick = onClick,
+        modifier =
+            Modifier.size(40.dp)
+                .minimumTouchTarget()
+                .contentDescription(
+                    when {
+                        listening.value -> "Stop dictation"
+                        transcribing.value -> "Transcribing"
+                        else -> "Dictate"
+                    }
+                )
+                .graphicsLayer {
+                    val pulse = 1f + 0.18f * dictation.level.value
+                    scaleX = pulse
+                    scaleY = pulse
+                }
+                .glass(
+                    style = {
+                        if (listening.value) LensGlass.prominent(Lens.colors.accent)
+                        else Lens.glass.control.copy(interactive = false)
+                    },
+                    shape = CircleShape,
+                ),
+        style =
+            style {
+                shape(CircleShape)
+                disabled { alpha(0.45f) }
+            },
+        enabled = !transcribing.value,
+    ) {
+        Icon(
+            symbol = if (listening.value) Symbols.Rounded.Stop else Symbols.Rounded.Mic,
+            size = 20.dp,
+            tint = if (listening.value) Lens.colors.onAccent else Lens.colors.label,
+            contentDescription = null,
+        )
+    }
+}
+
+/** One short line above the composer saying why dictation stopped, with what the person can do. */
+@Ui
+private fun DictationProblemLine(
+    problem: DictationProblem,
+    @Once onAction: (DictationProblemAction) -> Unit,
+    @Once onDismiss: () -> Unit,
+) {
+    Row(
+        Modifier.fillMaxWidth().padding(horizontal = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Text(
+            text = problem.message,
+            style = Lens.typography.footnote,
+            color = Lens.colors.mutedForeground,
+            modifier = Modifier.weight(1f),
+        )
+        if (problem.action != null) {
+            ButtonBase(
+                onClick = { problem.action?.let(onAction) },
+                modifier =
+                    Modifier.minimumTouchTarget()
+                        .glass(
+                            style = { Lens.glass.control },
+                            shape = RoundedCornerShape(10.dp),
+                        )
+                        .padding(horizontal = 12.dp, vertical = 6.dp),
+                style = style { shape(RoundedCornerShape(10.dp)) },
+            ) {
+                Text(
+                    text = problem.action?.label.orEmpty(),
+                    style = Lens.typography.footnote,
+                    color = Lens.colors.accent,
+                )
+            }
+        }
+        ButtonBase(
+            onClick = onDismiss,
+            modifier = Modifier.size(28.dp).minimumTouchTarget().contentDescription("Dismiss"),
+            style = style { shape(CircleShape) },
+        ) {
+            Icon(
+                symbol = Symbols.Rounded.Close,
+                size = 16.dp,
+                tint = Lens.colors.mutedForeground,
+                contentDescription = null,
+            )
         }
     }
 }

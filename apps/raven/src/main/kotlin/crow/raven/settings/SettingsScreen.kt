@@ -22,6 +22,7 @@ import crow.raven.data.ChatAccent
 import crow.raven.data.ChatEffort
 import crow.raven.data.ChatKeys
 import crow.raven.data.ChatSettings
+import crow.raven.data.DictationEngine
 import crow.raven.data.GlassLook
 import crow.raven.data.ImageModelOption
 import crow.raven.data.ThemeMode
@@ -166,6 +167,36 @@ internal fun SettingsScreen(
                                 RadioItem(
                                     selected = settings.imageModel.value == option,
                                     onClick = { settings.imageModel.value = option },
+                                    label = option.label,
+                                )
+                                Text(
+                                    text = option.description,
+                                    style = Lens.typography.caption1,
+                                    color = Lens.colors.mutedForeground,
+                                    modifier = Modifier.padding(start = 28.dp, bottom = 4.dp),
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Dictation: the composer's mic (on this phone by default; Whisper with the fal key)
+            ListGroup(
+                header = "DICTATION",
+                footer =
+                    "The mic in the composer types what you say. Nothing is sent until you send it.",
+            ) {
+                Box(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp)) {
+                    RadioGroup(Modifier.fillMaxWidth()) {
+                        for (option in DictationEngine.entries) {
+                            Column(
+                                Modifier.fillMaxWidth(),
+                                verticalArrangement = Arrangement.spacedBy(2.dp),
+                            ) {
+                                RadioItem(
+                                    selected = settings.dictationEngine.value == option,
+                                    onClick = { settings.dictationEngine.value = option },
                                     label = option.label,
                                 )
                                 Text(

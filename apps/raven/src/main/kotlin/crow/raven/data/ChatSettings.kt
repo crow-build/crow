@@ -66,6 +66,16 @@ public class ChatSettings(
     public val backend: Signal<BackendMode> =
         store.state(StoreKeys.enum("settings.backend", BackendMode.entries, defaultBackend))
 
+    /** What the composer's mic uses ([DictationEngine.OnDevice] by default: no key needed). */
+    public val dictationEngine: Signal<DictationEngine> =
+        store.state(
+            StoreKeys.enum(
+                "settings.dictationEngine",
+                DictationEngine.entries,
+                DictationEngine.OnDevice,
+            )
+        )
+
     /**
      * App-wide default proactive notification level per raven (`RAVEN-R6.md` §5): Muted (0),
      * Quiet (2), Balanced (6, default), or Chatty (20) alerts per 24 hours.

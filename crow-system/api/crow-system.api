@@ -249,6 +249,108 @@ public final class crow/system/CrowVoiceInteractionSessionService : android/serv
 	public fun onNewSession (Landroid/os/Bundle;)Landroid/service/voice/VoiceInteractionSession;
 }
 
+public abstract interface class crow/system/Dictation {
+	public abstract fun getAvailability ()Lcrow/signals/Read;
+	public abstract fun start (Lcrow/system/DictationRequest;)Lcrow/system/DictationSession;
+	public static synthetic fun start$default (Lcrow/system/Dictation;Lcrow/system/DictationRequest;ILjava/lang/Object;)Lcrow/system/DictationSession;
+}
+
+public final class crow/system/Dictation$DefaultImpls {
+	public static synthetic fun start$default (Lcrow/system/Dictation;Lcrow/system/DictationRequest;ILjava/lang/Object;)Lcrow/system/DictationSession;
+}
+
+public final class crow/system/DictationAvailability : java/lang/Enum {
+	public static final field OnDevice Lcrow/system/DictationAvailability;
+	public static final field Unavailable Lcrow/system/DictationAvailability;
+	public static fun getEntries ()Lkotlin/enums/EnumEntries;
+	public static fun valueOf (Ljava/lang/String;)Lcrow/system/DictationAvailability;
+	public static fun values ()[Lcrow/system/DictationAvailability;
+}
+
+public final class crow/system/DictationError : java/lang/Enum {
+	public static final field Busy Lcrow/system/DictationError;
+	public static final field LanguageNotAvailable Lcrow/system/DictationError;
+	public static final field NoPermission Lcrow/system/DictationError;
+	public static final field NoSpeech Lcrow/system/DictationError;
+	public static final field NotAvailable Lcrow/system/DictationError;
+	public static final field Other Lcrow/system/DictationError;
+	public static fun getEntries ()Lkotlin/enums/EnumEntries;
+	public static fun valueOf (Ljava/lang/String;)Lcrow/system/DictationError;
+	public static fun values ()[Lcrow/system/DictationError;
+}
+
+public final class crow/system/DictationKt {
+	public static final fun getDictation (Lcrow/runtime/ProcessHost;)Lcrow/system/Dictation;
+	public static final fun getDictationProcessKey ()Lcrow/runtime/ProcessKey;
+}
+
+public final class crow/system/DictationRequest {
+	public fun <init> ()V
+	public fun <init> (Ljava/lang/String;)V
+	public synthetic fun <init> (Ljava/lang/String;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun copy (Ljava/lang/String;)Lcrow/system/DictationRequest;
+	public static synthetic fun copy$default (Lcrow/system/DictationRequest;Ljava/lang/String;ILjava/lang/Object;)Lcrow/system/DictationRequest;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getLanguageTag ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public abstract interface class crow/system/DictationSession {
+	public abstract fun cancel ()V
+	public abstract fun getLevel ()Lcrow/signals/Read;
+	public abstract fun getState ()Lcrow/signals/Read;
+	public abstract fun getText ()Lcrow/signals/Read;
+	public abstract fun stop ()V
+}
+
+public abstract interface class crow/system/DictationState {
+}
+
+public final class crow/system/DictationState$Cancelled : crow/system/DictationState {
+	public static final field INSTANCE Lcrow/system/DictationState$Cancelled;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class crow/system/DictationState$Done : crow/system/DictationState {
+	public fun <init> (Ljava/lang/String;)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun copy (Ljava/lang/String;)Lcrow/system/DictationState$Done;
+	public static synthetic fun copy$default (Lcrow/system/DictationState$Done;Ljava/lang/String;ILjava/lang/Object;)Lcrow/system/DictationState$Done;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getText ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class crow/system/DictationState$Failed : crow/system/DictationState {
+	public fun <init> (Lcrow/system/DictationError;)V
+	public final fun component1 ()Lcrow/system/DictationError;
+	public final fun copy (Lcrow/system/DictationError;)Lcrow/system/DictationState$Failed;
+	public static synthetic fun copy$default (Lcrow/system/DictationState$Failed;Lcrow/system/DictationError;ILjava/lang/Object;)Lcrow/system/DictationState$Failed;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getError ()Lcrow/system/DictationError;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class crow/system/DictationState$Finishing : crow/system/DictationState {
+	public static final field INSTANCE Lcrow/system/DictationState$Finishing;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class crow/system/DictationState$Listening : crow/system/DictationState {
+	public static final field INSTANCE Lcrow/system/DictationState$Listening;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
 public final class crow/system/FakeAlarms : crow/system/Alarms, java/lang/AutoCloseable {
 	public fun <init> (Lcrow/runtime/ProcessHost;Z)V
 	public synthetic fun <init> (Lcrow/runtime/ProcessHost;ZILkotlin/jvm/internal/DefaultConstructorMarker;)V
@@ -295,6 +397,21 @@ public final class crow/system/FakeBiometrics : crow/system/Biometrics {
 	public final fun nextResults ([Lcrow/system/BiometricResult;)V
 	public fun openSecuritySettings ()Z
 	public final fun setAvailability (Lcrow/system/BiometricAvailability;)V
+}
+
+public final class crow/system/FakeDictation : crow/system/Dictation {
+	public fun <init> ()V
+	public final fun fail (Lcrow/system/DictationError;)V
+	public final fun finish (Ljava/lang/String;)V
+	public static synthetic fun finish$default (Lcrow/system/FakeDictation;Ljava/lang/String;ILjava/lang/Object;)V
+	public fun getAvailability ()Lcrow/signals/Read;
+	public final fun getCurrent ()Lcrow/system/DictationSession;
+	public final fun getRequests ()Ljava/util/List;
+	public final fun level (F)V
+	public final fun partial (Ljava/lang/String;)V
+	public final fun setAvailability (Lcrow/system/DictationAvailability;)V
+	public final fun setPermissionGranted (Z)V
+	public fun start (Lcrow/system/DictationRequest;)Lcrow/system/DictationSession;
 }
 
 public final class crow/system/FakeForeground : crow/system/Foreground, java/lang/AutoCloseable {
@@ -522,6 +639,18 @@ public final class crow/system/FakeShortcuts : crow/system/Shortcuts {
 }
 
 public final class crow/system/FakeShortcuts$Companion {
+}
+
+public final class crow/system/FakeVoiceRecorder : crow/system/VoiceRecorder {
+	public fun <init> ()V
+	public fun <init> ([BJ)V
+	public synthetic fun <init> ([BJILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun fail (Lcrow/system/DictationError;)V
+	public final fun getCurrent ()Lcrow/system/VoiceRecording;
+	public final fun getFiles ()Ljava/util/List;
+	public final fun level (F)V
+	public final fun setPermissionGranted (Z)V
+	public fun start (Ljava/io/File;)Lcrow/system/VoiceRecording;
 }
 
 public final class crow/system/FakeWork : crow/system/WorkScheduler, java/lang/AutoCloseable {
@@ -1292,6 +1421,63 @@ public final class crow/system/ThermalStatus : java/lang/Enum {
 	public static fun getEntries ()Lkotlin/enums/EnumEntries;
 	public static fun valueOf (Ljava/lang/String;)Lcrow/system/ThermalStatus;
 	public static fun values ()[Lcrow/system/ThermalStatus;
+}
+
+public abstract interface class crow/system/VoiceRecorder {
+	public abstract fun start (Ljava/io/File;)Lcrow/system/VoiceRecording;
+}
+
+public final class crow/system/VoiceRecorderKt {
+	public static final fun getVoiceRecorder (Lcrow/runtime/ProcessHost;)Lcrow/system/VoiceRecorder;
+	public static final fun getVoiceRecorderProcessKey ()Lcrow/runtime/ProcessKey;
+}
+
+public abstract interface class crow/system/VoiceRecording {
+	public abstract fun cancel ()V
+	public abstract fun getLevel ()Lcrow/signals/Read;
+	public abstract fun getState ()Lcrow/signals/Read;
+	public abstract fun stop ()V
+}
+
+public abstract interface class crow/system/VoiceRecordingState {
+}
+
+public final class crow/system/VoiceRecordingState$Cancelled : crow/system/VoiceRecordingState {
+	public static final field INSTANCE Lcrow/system/VoiceRecordingState$Cancelled;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class crow/system/VoiceRecordingState$Done : crow/system/VoiceRecordingState {
+	public fun <init> (Ljava/io/File;J)V
+	public final fun component1 ()Ljava/io/File;
+	public final fun component2 ()J
+	public final fun copy (Ljava/io/File;J)Lcrow/system/VoiceRecordingState$Done;
+	public static synthetic fun copy$default (Lcrow/system/VoiceRecordingState$Done;Ljava/io/File;JILjava/lang/Object;)Lcrow/system/VoiceRecordingState$Done;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getDurationMillis ()J
+	public final fun getFile ()Ljava/io/File;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class crow/system/VoiceRecordingState$Failed : crow/system/VoiceRecordingState {
+	public fun <init> (Lcrow/system/DictationError;)V
+	public final fun component1 ()Lcrow/system/DictationError;
+	public final fun copy (Lcrow/system/DictationError;)Lcrow/system/VoiceRecordingState$Failed;
+	public static synthetic fun copy$default (Lcrow/system/VoiceRecordingState$Failed;Lcrow/system/DictationError;ILjava/lang/Object;)Lcrow/system/VoiceRecordingState$Failed;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getError ()Lcrow/system/DictationError;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class crow/system/VoiceRecordingState$Recording : crow/system/VoiceRecordingState {
+	public static final field INSTANCE Lcrow/system/VoiceRecordingState$Recording;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
 }
 
 public final class crow/system/Work {

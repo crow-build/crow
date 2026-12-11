@@ -95,6 +95,14 @@ Needs `android.system.assistant: true` (emits `CrowVoiceInteractionService`, `Cr
 - **Copy-before-finish & security:** `CrowShareActivity` accepts only external `content://` URIs (blocking non-`content://` schemes, own-app authorities, and own-UID descriptors via `Os.fstat`), copies up to 8 streams (25 MB cap each) on `Dispatchers.IO` into `cacheDir/crow-shares/<id>/` with header magic-byte MIME sniffing before finishing, and forwards only a single-use `EXTRA_SHARE_TOKEN` to `CrowActivity` (never replayed on Recents or saved-state restore).
 - **Push-only API (`process.shares`):** `shares.onShare { share -> ... }` delivers cold and warm `IncomingShare` payloads (text capped at 64 KiB, subject at 512 chars, single `http(s)` `url` extraction, app-owned `streams: List<SharedStream>`, `droppedStreamCount`, `truncated`, Direct Share `shortcutId` with automatic `reportShortcutUsed`). Holds at most one undelivered share until a handler attaches, then delivers once. Call `share.release()` when done to delete cached files immediately (unreleased files are swept after 24 h). Test with `FakeShares` (`send`, `deliveredShares`, `releasedIds`, `heldUndeliveredShare`).
 
+## 6f. Dictation & Voice Recording (`process.dictation`, `process.voiceRecorder`)
+
+- **Manifest:** declare `android.permission.RECORD_AUDIO` in `crow.jsonc` and ask for it (`appHost.requestPermission`) before the first `start`; without it the session fails at once with `DictationError.NoPermission`.
+- **On-device speech (`process.dictation`):** `availability: Read<DictationAvailability>` (`OnDevice` on API 31+ with an on-device recognizer, else `Unavailable`; refreshed when the app returns to the foreground). `start(DictationRequest(languageTag = null))` returns a `DictationSession` with `text` (partial results so far), `level` (0..1 voice loudness), `state` (`Listening` → `Finishing` after `stop()` → `Done(text)` | `Failed(error)` | `Cancelled`), `stop()` (keep the words) and `cancel()` (drop them). One session at a time: a new `start` cancels the previous one. Errors: `NoPermission`, `NotAvailable`, `LanguageNotAvailable` (offer another engine), `NoSpeech`, `Busy`, `Other`. Audio never leaves the phone.
+- **Recording (`process.voiceRecorder`):** `start(file)` records mono AAC (`.m4a`) into a file the caller owns; `VoiceRecording.state` ends in `Done(file, durationMillis)`, `Failed(error)` (an empty recording is `NoSpeech`) or `Cancelled`; the file is deleted unless the state is `Done`. Use it to send audio to a transcription service.
+- **Effects from clicks:** `start` usually runs in a click handler, which has no owner; create the `effect`s that watch a session under the screen's owner (`runWithOwner(owner) { ... }`).
+- **Testing:** `FakeDictation` (`setAvailability`, `setPermissionGranted`, `partial`, `level`, `finish(text?)`, `fail`, `current`, `requests`) and `FakeVoiceRecorder(audio, durationMillis)` (`setPermissionGranted`, `level`, `fail`, `current`, `files`); install with `process.put(DictationProcessKey, fake)` / `process.put(VoiceRecorderProcessKey, fake)`.
+
 ## 7. Deterministic Testing with Fakes & `TestSystemClock`
 
 On a non-Android `ProcessHost` (e.g., `TestProcessHost`), `process.notifications`, `process.work`, `process.alarms`, `process.foreground`, and `process.permissions` auto-create fakes sharing one `TestSystemClock` (or pre-install them via `NotificationsProcessKey`, `WorkProcessKey`, `AlarmsProcessKey`, `ForegroundProcessKey`, `PermissionsProcessKey`):
@@ -121,6 +129,7 @@ interface Alarms
     fun cancel(name: String)
 val ProcessHost.assistant: Assistant
 val ProcessHost.biometrics: Biometrics
+val ProcessHost.dictation: Dictation
 class FakeAlarms
     constructor(process: ProcessHost, initialExactAllowed: Boolean = true)
     fun advanceBy(duration: Duration)
@@ -194,6 +203,7 @@ val ProcessHost.shortcuts: Shortcuts
 class TestSystemClock(initialTimeMillis: Long = DEFAULT_INITIAL_TIME_MILLIS)
     fun advanceBy(duration: Duration)
     fun advanceTo(epochMillis: Long)
+val ProcessHost.voiceRecorder: VoiceRecorder
 val ProcessHost.work: WorkScheduler
 data class Constraints(val network: Network = Network.None, val charging: Boolean = false, val batteryNotLow: Boolean = false)
 data class Work(val name: String, val handler: String, val payload: String = "", val schedule: WorkSchedule = WorkSchedule.Once(), val constraints: Constraints = Constraints())

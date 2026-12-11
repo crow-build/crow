@@ -27,7 +27,9 @@
       "android.permission.ACCESS_COARSE_LOCATION",
       "android.permission.ACCESS_FINE_LOCATION",
       "android.permission.READ_CONTACTS",
-      "android.permission.READ_CALENDAR"
+      "android.permission.READ_CALENDAR",
+      // The composer's mic (dictation); asked for on the first tap.
+      "android.permission.RECORD_AUDIO"
     ],
     // open_app finds installed apps by name (launcher apps only, never QUERY_ALL_PACKAGES).
     "queryLauncherApps": true,
