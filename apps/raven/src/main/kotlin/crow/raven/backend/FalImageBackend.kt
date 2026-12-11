@@ -1,5 +1,6 @@
 package crow.raven.backend
 
+import crow.raven.backend.FalQueue.optIntOrNull
 import crow.raven.data.ChatErrorKind
 import crow.raven.data.ImageSize
 import crow.schema.JsonValue
@@ -12,7 +13,6 @@ import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
-import org.json.JSONArray
 import org.json.JSONException
 import org.json.JSONObject
 
@@ -60,7 +60,9 @@ public class FalImageBackend(
                 future.cancel(true)
                 // Tell fal to drop the job too, so it isn't generated (and billed) for nothing.
                 cancelUrl.get()?.let { url ->
-                    pool.submit { runCatching { send("PUT", url, request.apiKey, body = null) } }
+                    pool.submit {
+                        runCatching { FalQueue.send("PUT", url, request.apiKey, body = null) }
+                    }
                 }
             }
         }
@@ -75,7 +77,7 @@ public class FalImageBackend(
     ) {
         try {
             val submitted =
-                call(
+                FalQueue.call(
                     "POST",
                     "$queueBase/${request.model}",
                     request.apiKey,
@@ -98,8 +100,14 @@ public class FalImageBackend(
             while (true) {
                 if (cancelled.get()) return
                 val polled =
-                    call("GET", statusUrl, request.apiKey, body = null, connection, cancelled)
-                        ?: return
+                    FalQueue.call(
+                        "GET",
+                        statusUrl,
+                        request.apiKey,
+                        body = null,
+                        connection,
+                        cancelled,
+                    ) ?: return
                 if (polled.status !in 200..299) {
                     emit(failureFor(polled, request.apiKey))
                     return
@@ -122,8 +130,14 @@ public class FalImageBackend(
             }
 
             val result =
-                call("GET", responseUrl, request.apiKey, body = null, connection, cancelled)
-                    ?: return
+                FalQueue.call(
+                    "GET",
+                    responseUrl,
+                    request.apiKey,
+                    body = null,
+                    connection,
+                    cancelled,
+                ) ?: return
             if (result.status !in 200..299) {
                 emit(failureFor(result, request.apiKey))
                 return
@@ -172,31 +186,6 @@ public class FalImageBackend(
         }
     }
 
-    private class Response(val status: Int, val body: String)
-
-    private fun call(
-        method: String,
-        url: String,
-        apiKey: String,
-        body: String?,
-        connectionRef: AtomicReference<HttpURLConnection?>,
-        cancelled: AtomicBoolean,
-    ): Response? {
-        if (cancelled.get()) return null
-        val c = open(method, url, apiKey, body != null)
-        connectionRef.set(c)
-        try {
-            if (body != null) c.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
-            val status = c.responseCode
-            val stream = if (status in 200..299) c.inputStream else c.errorStream
-            val text = stream?.use { it.bufferedReader(Charsets.UTF_8).readText() }.orEmpty()
-            return if (cancelled.get()) null else Response(status, text)
-        } finally {
-            connectionRef.compareAndSet(c, null)
-            c.disconnect()
-        }
-    }
-
     /**
      * Writes the image to a temporary file and renames it, so a cut-off download leaves nothing.
      */
@@ -212,8 +201,8 @@ public class FalImageBackend(
         val c = URL(url).openConnection() as HttpURLConnection
         connectionRef.set(c)
         try {
-            c.connectTimeout = CONNECT_TIMEOUT_MS
-            c.readTimeout = READ_TIMEOUT_MS
+            c.connectTimeout = FalQueue.CONNECT_TIMEOUT_MS
+            c.readTimeout = FalQueue.READ_TIMEOUT_MS
             if (c.responseCode !in 200..299)
                 throw IOException("image download failed with HTTP ${c.responseCode}")
             c.inputStream.use { input -> tmp.outputStream().use { input.copyTo(it) } }
@@ -236,10 +225,7 @@ public class FalImageBackend(
     }
 
     public companion object {
-        public const val DEFAULT_QUEUE_BASE: String = "https://queue.fal.run"
-
-        private const val CONNECT_TIMEOUT_MS = 15_000
-        private const val READ_TIMEOUT_MS = 60_000
+        public const val DEFAULT_QUEUE_BASE: String = FalQueue.DEFAULT_BASE
 
         /**
          * The submit body for [model]: every fal text-to-image model takes a `prompt`; the GPT
@@ -257,41 +243,13 @@ public class FalImageBackend(
             return JsonValue.Obj(fields).toJsonString()
         }
 
-        private fun open(
-            method: String,
-            url: String,
-            apiKey: String,
-            hasBody: Boolean,
-        ): HttpURLConnection =
-            (URL(url).openConnection() as HttpURLConnection).apply {
-                requestMethod = method
-                connectTimeout = CONNECT_TIMEOUT_MS
-                readTimeout = READ_TIMEOUT_MS
-                setRequestProperty("Authorization", "Key $apiKey")
-                setRequestProperty("Accept", "application/json")
-                if (hasBody) {
-                    doOutput = true
-                    setRequestProperty("Content-Type", "application/json")
-                }
-            }
-
-        private fun send(method: String, url: String, apiKey: String, body: String?) {
-            val c = open(method, url, apiKey, body != null)
-            try {
-                if (body != null) c.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
-                c.responseCode
-            } finally {
-                c.disconnect()
-            }
-        }
-
         /**
          * fal errors: 401/403 → the key; 422 whose `detail` holds `type: content_policy_violation`
          * → a refusal (the `detail` can be an array or a single object, and only `type` is
          * reliable, never `msg`); 429 and 5xx → retry; other 4xx → the request.
          */
-        private fun failureFor(response: Response, apiKey: String): ImageEvent {
-            val details = errorDetails(response.body)
+        private fun failureFor(response: FalQueue.Response, apiKey: String): ImageEvent {
+            val details = FalQueue.errorDetails(response.body)
             if (
                 response.status == 422 &&
                     details.any { it.optString("type") == "content_policy_violation" }
@@ -329,28 +287,5 @@ public class FalImageBackend(
                     )
             }
         }
-
-        private fun errorDetails(body: String): List<JSONObject> {
-            val parsed =
-                try {
-                    if (body.trimStart().startsWith("[")) JSONArray(body) else JSONObject(body)
-                } catch (_: JSONException) {
-                    return emptyList()
-                }
-            val detail: Any? =
-                when (parsed) {
-                    is JSONArray -> parsed
-                    is JSONObject -> parsed.opt("detail")
-                    else -> null
-                }
-            return when (detail) {
-                is JSONArray -> (0 until detail.length()).mapNotNull { detail.optJSONObject(it) }
-                is JSONObject -> listOf(detail)
-                else -> emptyList()
-            }
-        }
-
-        private fun JSONObject.optIntOrNull(key: String): Int? =
-            if (has(key) && !isNull(key)) optInt(key) else null
     }
 }
