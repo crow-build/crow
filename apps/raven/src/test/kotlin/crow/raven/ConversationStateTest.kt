@@ -6,6 +6,7 @@ import crow.raven.backend.ChatStreamEvent
 import crow.raven.backend.ChatTurn
 import crow.raven.backend.FakeBackend
 import crow.raven.backend.StreamHandle
+import crow.raven.conversation.LiveMessage
 import crow.raven.data.BackendMode
 import crow.raven.data.ChatEffort
 import crow.raven.data.ChatErrorKind
@@ -331,6 +332,44 @@ class ConversationStateTest {
             "a trailing assistant turn is stripped",
         )
         assertEquals("a\n\nb", turns.single().text)
+    }
+
+    @Test
+    fun checkingTheVisibleReceiptDoesNotWalkTheConversation() {
+        val chat = TestChat()
+        try {
+            val reply =
+                LiveMessage(
+                    "reply",
+                    "chat",
+                    MessageRole.Assistant,
+                    1L,
+                    initialStatus = MessageStatus.Streaming,
+                )
+            val user = LiveMessage("user", "chat", MessageRole.User, 0L)
+            val history =
+                object : AbstractList<LiveMessage>() {
+                    var reads = 0
+                    override val size = 10_000
+
+                    override fun get(index: Int): LiveMessage {
+                        reads++
+                        return when (index) {
+                            lastIndex -> reply
+                            lastIndex - 1 -> user
+                            else -> LiveMessage("old-$index", "chat", MessageRole.User, 0L)
+                        }
+                    }
+                }
+            chat.state.messages.value = history
+            history.reads = 0
+            assertFalse(chat.state.isUserMessageSeenAt(history.lastIndex - 1))
+            reply.thinking.value = "Thinking"
+            assertTrue(chat.state.isUserMessageSeenAt(history.lastIndex - 1))
+            assertEquals(2, history.reads, "one neighboring reply per check")
+        } finally {
+            chat.close()
+        }
     }
 
     @Test

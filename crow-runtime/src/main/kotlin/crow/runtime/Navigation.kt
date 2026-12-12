@@ -488,7 +488,15 @@ public class BackStack<R : Any>(
         val previous = list.peek()
         val keptInForward = forwardList.peek()
         list.value = next
-        for (entry in previous) if (entry !in next) {
+        // Push, pop and replace preserve the prefix. Only a reordered suffix needs a lookup.
+        var same = 0
+        while (same < previous.size && same < next.size && previous[same] === next[same]) same++
+        val retained =
+            if (same < previous.size && same < next.size) next.subList(same, next.size).toHashSet()
+            else emptySet()
+        for (i in same until previous.size) {
+            val entry = previous[i]
+            if (entry in retained) continue
             deliver(entry, null) // left without finishing
             // A screen that left the stack (and isn't parked in forward history) will never claim
             // restored values.
@@ -497,8 +505,10 @@ public class BackStack<R : Any>(
             }
         }
         // A result whose caller left the stack can never be delivered.
-        val alive = next.mapTo(HashSet()) { it.id }
-        undelivered.removeAll { it.callerId !in alive }
+        if (undelivered.isNotEmpty()) {
+            val alive = next.mapTo(HashSet()) { it.id }
+            undelivered.removeAll { it.callerId !in alive }
+        }
     }
 
     private fun deliver(entry: NavEntry<R>, result: Any?) {
@@ -1009,7 +1019,8 @@ public fun <R : Any> navHost(
         }
         // Keep the map and underlying UiRegions in stack order (mounting out of order or
         // transform/bringToFront).
-        if (mounted.keys.toList() != entries.filter { it in mounted }) {
+        val mountedOrder = mounted.keys.iterator()
+        if (entries.any { it in mounted && mountedOrder.next() !== it }) {
             val ordered = entries.mapNotNull { e -> mounted[e]?.let { e to it } }
             mounted.clear()
             for ((e, m) in ordered) mounted[e] = m

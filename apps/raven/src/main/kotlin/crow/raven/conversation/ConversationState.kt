@@ -367,10 +367,13 @@ public class ConversationState(
      * (`MissingKey`, `Network`, `InvalidRequest`, `Auth`). Tracked.
      */
     public fun isUserMessageSeen(userMessageId: String): Boolean {
-        val current = messages.value
-        val idx = current.indexOfFirst { it.id == userMessageId }
-        if (idx < 0) return false
-        val next = current.getOrNull(idx + 1) ?: return false
+        return isUserMessageSeenAt(messages.value.indexOfFirst { it.id == userMessageId })
+    }
+
+    // The list already knows the row's live index. Only its immediate successor can mark it seen.
+    internal fun isUserMessageSeenAt(index: Int): Boolean {
+        if (index < 0) return false
+        val next = messages.value.getOrNull(index + 1) ?: return false
         if (next.role != MessageRole.Assistant) return false
         return when (next.status.value) {
             MessageStatus.Complete,

@@ -1,5 +1,7 @@
 package crow.ui
 
+import crow.motion.FrameClock
+import crow.motion.Motion
 import crow.motion.Spring
 import crow.signals.flush
 import crow.signals.getValue
@@ -49,6 +51,64 @@ class AnimatedContentTest {
 
     private fun containerOf(app: crow.ui.test.HeadlessApp): LNode =
         app.host.root!!.children!!.single()
+
+    @Test
+    fun crossfadeDoesNotInstallClippingDrawCallbacks() {
+        var state by signal(false)
+        headless(widthDp = 300, heightDp = 300, density = 1f) {
+                Crossfade(state) { Box(Modifier.size(80.dp)) {} }
+            }
+            .use { app ->
+                val container = containerOf(app)
+                state = true
+                flush()
+                app.frame()
+                assertEquals(2, contentSlotsOf(container).size)
+                assertTrue(container.extOrNull?.drawWithContent == null)
+                assertTrue(contentSlotsOf(container).all { it.extOrNull?.drawWithContent == null })
+            }
+    }
+
+    @Test
+    fun subpixelSizeChangesLeaveLayoutCleanUntilAPixelChanges() {
+        var big by signal(false)
+        headless(widthDp = 300, heightDp = 300, density = 1f) {
+                AnimatedContent(
+                    targetState = big,
+                    transitionSpec = {
+                        fadeIn() togetherWith fadeOut() using
+                            SizeTransform { _, _ -> Spring(1000.milliseconds) }
+                    },
+                ) { larger ->
+                    Box(Modifier.size(if (larger) 81.dp else 80.dp)) {}
+                }
+            }
+            .use { app ->
+                val container = containerOf(app)
+                val previous = Motion.clock
+                var tick: ((Long) -> Unit)? = null
+                try {
+                    Motion.clock = FrameClock { tick = it }
+                    big = true
+                    flush()
+                    app.frame(0)
+                    assertFalse(container.isLayoutDirty)
+                    checkNotNull(tick)(1_000_000_000L)
+                    flush()
+                    assertFalse(container.isLayoutDirty)
+                    repeat(100) { frame ->
+                        val next = tick
+                        tick = null
+                        next?.invoke(1_000_000_000L + (frame + 1) * 16_666_667L)
+                    }
+                    assertTrue(container.isLayoutDirty)
+                    app.frame(0)
+                    assertEquals(81, container.measuredWidth)
+                } finally {
+                    Motion.clock = previous
+                }
+            }
+    }
 
     @Test
     fun firstFrameMountsImmediatelyWithoutAnimation() {

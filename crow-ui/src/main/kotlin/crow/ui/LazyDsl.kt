@@ -254,9 +254,10 @@ private class DslSnapshot(
     val entries: List<DslEntry>,
     val pinnedHeaders: List<PinnedHeaderEntry>,
     val emptySlot: EmptySlotEntry?,
+    val stickyIndices: List<Int>,
 ) {
     companion object {
-        val Empty = DslSnapshot(emptyList(), emptyList(), null)
+        val Empty = DslSnapshot(emptyList(), emptyList(), null, emptyList())
     }
 }
 
@@ -264,6 +265,7 @@ private class LazyListScopeImpl : LazyListScope {
     val entries = ArrayList<DslEntry>()
     val pinnedHeaders = ArrayList<PinnedHeaderEntry>()
     var emptySlot: EmptySlotEntry? = null
+    val stickyIndices = ArrayList<Int>()
 
     override fun pinnedHeader(key: Any?, content: @Ui PinnedHeaderScope.() -> Unit) {
         val k = key ?: AutoPinnedKey(pinnedHeaders.size, content.javaClass)
@@ -290,16 +292,13 @@ private class LazyListScopeImpl : LazyListScope {
         key: ((index: Int) -> Any)?,
         itemContent: @Ui (index: Int) -> Unit,
     ) {
-        val n = count.coerceAtLeast(0)
-        for (i in 0 until n) {
+        // All rows in one section use the same content. Only the payload varies by row.
+        val mount: (Read<Any?>, UiScope) -> Unit = { p, scope ->
+            invokeUi({ itemContent(p.value as Int) }, scope)
+        }
+        for (i in 0 until count) {
             val k = key?.invoke(i) ?: AutoSlotKey(entries.size, itemContent.javaClass)
-            entries +=
-                DslEntry(
-                    key = k,
-                    sticky = false,
-                    payload = i,
-                    mount = { p, scope -> invokeUi({ itemContent(p.value as Int) }, scope) },
-                )
+            entries += DslEntry(key = k, sticky = false, payload = i, mount = mount)
         }
     }
 
@@ -308,25 +307,18 @@ private class LazyListScopeImpl : LazyListScope {
         key: ((item: T) -> Any)?,
         itemContent: @Ui (item: T) -> Unit,
     ) {
+        val mount: (Read<Any?>, UiScope) -> Unit = { p, scope ->
+            invokeUi(
+                {
+                    @Suppress("UNCHECKED_CAST") // This section stores a T in every payload.
+                    itemContent(p.value as T)
+                },
+                scope,
+            )
+        }
         for (elem in items) {
             val k = key?.invoke(elem) ?: AutoSlotKey(entries.size, itemContent.javaClass)
-            entries +=
-                DslEntry(
-                    key = k,
-                    sticky = false,
-                    payload = elem,
-                    mount = { p, scope ->
-                        invokeUi(
-                            {
-                                @Suppress(
-                                    "UNCHECKED_CAST"
-                                ) // payload is always T for this items() entry.
-                                itemContent(p.value as T)
-                            },
-                            scope,
-                        )
-                    },
-                )
+            entries += DslEntry(key = k, sticky = false, payload = elem, mount = mount)
         }
     }
 
@@ -335,33 +327,24 @@ private class LazyListScopeImpl : LazyListScope {
         key: ((index: Int, item: T) -> Any)?,
         itemContent: @Ui (index: Int, item: T) -> Unit,
     ) {
+        val mount: (Read<Any?>, UiScope) -> Unit = { p, scope ->
+            invokeUi(
+                {
+                    @Suppress("UNCHECKED_CAST") // This section stores a Pair<Int, T> per row.
+                    itemContent((p.value as Pair<Int, T>).first, (p.value as Pair<Int, T>).second)
+                },
+                scope,
+            )
+        }
         for ((i, elem) in items.withIndex()) {
             val k = key?.invoke(i, elem) ?: AutoSlotKey(entries.size, itemContent.javaClass)
-            entries +=
-                DslEntry(
-                    key = k,
-                    sticky = false,
-                    payload = i to elem,
-                    mount = { p, scope ->
-                        invokeUi(
-                            {
-                                @Suppress(
-                                    "UNCHECKED_CAST"
-                                ) // payload is always Pair<Int, T> for this itemsIndexed() entry.
-                                itemContent(
-                                    (p.value as Pair<Int, T>).first,
-                                    (p.value as Pair<Int, T>).second,
-                                )
-                            },
-                            scope,
-                        )
-                    },
-                )
+            entries += DslEntry(key = k, sticky = false, payload = i to elem, mount = mount)
         }
     }
 
     override fun stickyHeader(key: Any?, content: @Ui StickyHeaderScope.() -> Unit) {
         val k = key ?: AutoSlotKey(entries.size, content.javaClass)
+        stickyIndices += entries.size
         entries +=
             DslEntry(
                 key = k,
@@ -428,12 +411,7 @@ private fun DslLazyList(
     val pinnedBarScope = PinnedHeaderScope(state)
     val stickyCrossPadding = crossAxisPadding(horizontal, contentPadding)
 
-    val stickyIndices = derived {
-        val list = snapshot.entries
-        val out = ArrayList<Int>()
-        for (i in list.indices) if (list[i].sticky) out += i
-        out
-    }
+    val stickyIndices = derived { snapshot.stickyIndices }
 
     // Active sticky header index once that header's leading edge crosses past the viewport start
     // (0px).
@@ -737,7 +715,7 @@ private fun DslLazyListCore(
     renderEffect({
         val builder = LazyListScopeImpl()
         builder.content()
-        DslSnapshot(builder.entries, builder.pinnedHeaders, builder.emptySlot)
+        DslSnapshot(builder.entries, builder.pinnedHeaders, builder.emptySlot, builder.stickyIndices)
     }) { snap, _ ->
         adapter.update(snap.entries)
         onSnapshot(snap)
@@ -853,7 +831,7 @@ private class DslLazyAdapter(
     }
 
     private fun mountEntry(entry: DslEntry): Mounted {
-        val wrapper = LNode(LNode.BOX).apply { if (fillCrossWidth) width = LNode.FILL }
+        val wrapper = lazyItemWrapper(fillCrossWidth)
         container.append(wrapper)
         nodes[entry.key] = wrapper
         val payloadSignal = signal(entry.payload)

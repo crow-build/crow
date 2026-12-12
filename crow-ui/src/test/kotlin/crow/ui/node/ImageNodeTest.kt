@@ -90,6 +90,29 @@ class ImageNodeTest {
     }
 
     @Test
+    fun animatedImagesPauseBehindLayerClipsAndFollowPlacementAndTranslation() {
+        val root = LNode(LNode.BOX).apply {
+            width = 200
+            height = 200
+        }
+        val image = ImageNode()
+        root.append(image)
+        image.setDrawable(FakeAnimatedDrawable())
+        layoutAndDraw(root)
+        assertTrue(image.isAnimating)
+        root.setLayerClip(0, 0, 0, 100)
+        image.setPlacementOffset(0, 100)
+        assertFalse(image.updateAnimation())
+        image.setLayerProperties(translationY = -0.5f)
+        assertTrue(image.updateAnimation())
+        image.setLayerProperties(alpha = 0f, translationY = -1f)
+        assertFalse(image.updateAnimation())
+        image.setLayerProperties()
+        root.setLayerClip(0, 0, 0, 0)
+        assertTrue(image.updateAnimation())
+    }
+
+    @Test
     fun animatedDrawableStartsWhenVisibleAndMeasuresFromIntrinsicSize() {
         val root =
             LNode(LNode.COLUMN).apply {

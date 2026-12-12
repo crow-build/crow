@@ -3986,6 +3986,56 @@ public open class LNode(@JvmField public val kind: Int) : IntBindable {
         return null
     }
 
+    // Intersect in each ancestor's local coordinates. A layer with rotation or scale can
+    // bring pixels back into view, so conservatively stop geometric culling at that point.
+    internal fun visibleRoot(includeMargins: Boolean): LNode? {
+        var left = if (includeMargins) 0f else marginLeft.toFloat()
+        var top = if (includeMargins) 0f else marginTop.toFloat()
+        var right = (measuredWidth - if (includeMargins) 0 else marginRight).toFloat()
+        var bottom = (measuredHeight - if (includeMargins) 0 else marginBottom).toFloat()
+        if (right <= left || bottom <= top) return null
+        var current = this
+        var transformed = false
+        while (true) {
+            if (
+                current.isHidden || current.isDormant || current.isUnplaced || current.isLayerInvisible
+            ) return null
+            val parent = current.parent
+            transformed = transformed || current.hasLayerScale
+            if (!transformed) {
+                val e = current.extOrNull
+                if (e != null && e.hasLayerClip) {
+                    left = maxOf(left, e.layerClipLeft.toFloat())
+                    top = maxOf(top, e.layerClipTop.toFloat())
+                    right = minOf(right, (current.measuredWidth - e.layerClipRight).toFloat())
+                    bottom = minOf(bottom, (current.measuredHeight - e.layerClipBottom).toFloat())
+                }
+                if (
+                    current !== this &&
+                        (parent == null || current.isScrollContainer || current.isClipped)
+                ) {
+                    left = maxOf(left, current.marginLeft.toFloat())
+                    top = maxOf(top, current.marginTop.toFloat())
+                    right = minOf(right, (current.measuredWidth - current.marginRight).toFloat())
+                    bottom = minOf(bottom, (current.measuredHeight - current.marginBottom).toFloat())
+                }
+                if (right <= left || bottom <= top) return null
+            }
+            if (parent == null) return current
+            if (!transformed) {
+                val dx = current.x + current.offsetX + current.layerTranslationX -
+                    (if (parent.offsetsChildrenX) parent.childScrollOffsetX else 0)
+                val dy = current.y + current.offsetY + current.layerTranslationY -
+                    (if (parent.offsetsChildrenY) parent.scrollY else 0)
+                left += dx
+                right += dx
+                top += dy
+                bottom += dy
+            }
+            current = parent
+        }
+    }
+
     /** Whether this node or an ancestor is hidden, dormant, or unplaced (0x0 / not laid out). */
     internal fun isUnshownInTree(): Boolean {
         var cur: LNode? = this

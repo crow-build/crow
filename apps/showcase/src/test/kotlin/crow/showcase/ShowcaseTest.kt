@@ -310,6 +310,33 @@ class ShowcaseTest {
     }
 
     @Test
+    fun parallaxKeepsTheSameReadingPositionWhenChangingBarMode() {
+        val graph = testGraph()
+        try {
+            headless(widthDp = 411, heightDp = 891, density = 1f) { ShowcaseRoot(graph = graph) }
+                .use { app ->
+                    app.settle()
+                    app.tap("Parallax & Collapsible Bar")
+                    app.settle()
+                    val title = "Collapsible vs Floating"
+                    val start = app.find("Integrated Parallax Hero").top
+                    app.drag(205f, 700f, 205f, 370f)
+                    app.settle()
+                    assertTrue(app.find("Integrated Parallax Hero").top < start - 200f)
+                    val before = app.find(title).top
+                    for (mode in listOf("FloatingCollapsible", "Collapsible")) {
+                        app.tap(mode)
+                        app.settle()
+                        assertEquals(before, app.find(title).top, 1f, mode)
+                    }
+                }
+        } finally {
+            graph.queryClient.close()
+            graph.close()
+        }
+    }
+
+    @Test
     fun exploreCardOpensParallaxStudioWithContainerTransformAndCollapsesBack() {
         val graph = testGraph()
         try {

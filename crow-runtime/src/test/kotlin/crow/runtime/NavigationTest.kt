@@ -158,6 +158,25 @@ class NavigationTest {
     }
 
     @Test
+    fun reorderingDeepHistoryReadsEachEntryABoundedNumberOfTimes() {
+        val stack = BackStack(0)
+        stack.set((0 until 512).toList())
+        val old = stack.entries
+        var reads = 0
+        stack.transform {
+            object : AbstractList<NavEntry<Int>>() {
+                override val size = old.size
+                override fun get(index: Int): NavEntry<Int> {
+                    reads++
+                    return old[old.lastIndex - index]
+                }
+            }
+        }
+        assertTrue(reads < 12 * old.size, "Reordering took $reads reads")
+        assertSame(old.first(), stack.top)
+    }
+
+    @Test
     fun coveredScreensKeepTheirStateAndAreDormant() {
         val stack = BackStack<Dest>(Page("home"))
         val ui = host(stack)

@@ -119,6 +119,21 @@ class StreamingChunkingPropertyTest {
         )
 
     @Test
+    fun finishingFullyCommittedTextKeepsThePublishedSnapshot() {
+        val parser = IncrementalMarkdownParser()
+        parser.append("# One\n\n# Two\n\n")
+        val committed = parser.committedBlocks
+        assertEquals(2, committed.size)
+        assertTrue(parser.tailBlocks.isEmpty())
+        parser.finish()
+        assertSame(committed, parser.committedBlocks)
+        parser.append("More")
+        parser.finish()
+        assertEquals(2, committed.size)
+        assertEquals(MarkdownParser.parse(parser.rawText), parser.toDocument())
+    }
+
+    @Test
     fun arbitraryChunkingProducesExactSameDocumentAsOneShot() {
         val rng = Random(20261204)
 

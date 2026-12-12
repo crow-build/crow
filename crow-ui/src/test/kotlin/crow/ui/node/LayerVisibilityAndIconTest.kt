@@ -1,5 +1,8 @@
 package crow.ui.node
 
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Paint
 import android.graphics.RenderNode
 import crow.signals.getValue
 import crow.signals.renderEffect
@@ -39,6 +42,63 @@ class LayerVisibilityAndIconTest {
         } finally {
             rn.endRecording()
         }
+    }
+
+    @Test
+    fun roundedCardScrimUsesOneRoundRectAndSkipsTransparentPixels() {
+        headless(widthDp = 100, heightDp = 100, density = 1f) {
+                Box(Modifier.size(100.dp).graphicsLayer { cornerRadius = 20f })
+            }
+            .use { app ->
+                app.settle()
+                app.drawHardware()
+                val card = app.root.child(0)
+                val pixels = Bitmap.createBitmap(100, 100, Bitmap.Config.ARGB_8888)
+                var rounds = 0
+                val canvas = object : Canvas(pixels) {
+                    override fun isHardwareAccelerated(): Boolean = true
+                    override fun drawRenderNode(node: RenderNode) = Unit
+
+                    override fun drawRoundRect(
+                        left: Float, top: Float, right: Float, bottom: Float,
+                        rx: Float, ry: Float, paint: Paint,
+                    ) {
+                        rounds++
+                        super.drawRoundRect(left, top, right, bottom, rx, ry, paint)
+                    }
+                }
+                fun draw(alpha: Float) {
+                    card.setLayerProperties(
+                        cornerTopStart = 20f, cornerTopEnd = 20f,
+                        cornerBottomStart = 20f, cornerBottomEnd = 20f,
+                        scrimAlpha = alpha,
+                    )
+                    card.draw(canvas, 0f, 0f)
+                }
+                draw(0.5f)
+                assertEquals(1, rounds)
+                assertEquals(0, pixels.getPixel(0, 0))
+                assertEquals(0x7F000000, pixels.getPixel(50, 50))
+                draw(0.001f)
+                assertEquals(1, rounds)
+            }
+    }
+
+    @Test
+    fun rerecordingAChildAlonePreservesItsTransitionElevation() {
+        headless(widthDp = 200, heightDp = 200, density = 1f) {
+                Box(Modifier.size(120.dp).graphicsLayer { shadowElevation = 18f })
+            }
+            .use { app ->
+                app.settle()
+                app.drawHardware()
+                val child = app.root.child(0)
+                val layer = checkNotNull(child.extOrNull?.layer)
+                assertEquals(18f, layer.elevation)
+                child.invalidateDraw()
+                child.recordLayerIfDirty()
+                assertEquals(18f, layer.elevation)
+            }
     }
 
     @Test

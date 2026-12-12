@@ -220,12 +220,15 @@ internal constructor(
         private val layerScope = LayerScope()
         private val poseContext = TransitionPose()
 
+        // Seeks apply synchronously, including changes to touch geometry at identical depth.
+        // The reactive flush only needs to deliver spring steps we have not already painted.
+        private var appliedDepth = 0f
         val stopApplying: () -> Unit = detachedRoot { dispose ->
-            renderEffect({ depth.value }) { d, _ -> apply(d) }
+            renderEffect({ depth.value }) { d, _ ->
+                if (d != appliedDepth) applyNow(d)
+            }
             dispose
         }
-
-        fun applyNow(d: Float) = apply(d)
 
         override fun cancel() {
             val end = done
@@ -236,7 +239,8 @@ internal constructor(
             end?.invoke()
         }
 
-        private fun apply(d: Float) {
+        fun applyNow(d: Float) {
+            appliedDepth = d
             region.depthSink?.invoke(d)
             nodes.clear()
             region.collectNodes(nodes)
@@ -274,6 +278,7 @@ internal constructor(
             ls.shadowElevation = 0f
             ls.edgeShadowAlpha = 0f
             ls.zIndex = 0f
+            ls.compositingStrategy = CompositingStrategy.Auto
 
             val pc = poseContext
             pc.depth = d
@@ -316,6 +321,7 @@ internal constructor(
                     shadowElevation = ls.shadowElevation,
                     edgeShadowAlpha = ls.edgeShadowAlpha,
                     zIndex = ls.zIndex,
+                    compositingStrategy = ls.compositingStrategy,
                 )
             }
         }
@@ -406,7 +412,7 @@ internal constructor(
                 finishSeekFlights(commit = initialDepth > 0f)
             }
         }
-        val appearing = targetDepth <= initialDepth && targetDepth >= 0f
+        val appearing = targetDepth == 0f || (targetDepth > 0f && targetDepth < initialDepth)
         val animSpring =
             when {
                 r.motion != null && targetDepth < 0f -> settle.commitSpring
@@ -434,16 +440,9 @@ internal constructor(
             motion.done = null
             it()
         }
-        if (existing == null) {
-            motion.depth.snapTo(initialDepth)
-            motion.applyNow(initialDepth)
-        }
-        // Keep lastEvent during commit/cancel settle when coming from a gesture (e.g., Material
-        // predictive back);
-        // clear it once settled or on fresh programmatic transitions.
-        if (existing == null) {
-            motion.lastEvent = null
-        }
+        // Retained screens reverse direction without losing velocity or the gesture geometry.
+        motion.appearing = appearing
+        if (existing == null) motion.depth.snapTo(initialDepth)
         motion.done = done
         motion.seekDepthPos = Float.NaN
 
@@ -454,6 +453,7 @@ internal constructor(
             val end = motion.done
             motion.done = null
             motion.lastEvent = null
+            motion.depth.snapTo(targetDepth)
             motion.applyNow(targetDepth)
             if (visibleDepth <= 1 || targetDepth < 0f) {
                 motion.stopApplying()
@@ -463,6 +463,7 @@ internal constructor(
             return
         }
 
+        if (existing == null) motion.applyNow(initialDepth)
         motion.depth.animateTo(targetDepth, animSpring) { finished ->
             if (!finished) return@animateTo
             val end = motion.done
@@ -515,16 +516,12 @@ internal constructor(
             (r.motion as CancellableMotion).cancel()
         }
         val appearing = baseDepth > 0f
-        val motion =
-            existing
-                ?: RegionMotion(r, modal, appearing).also {
-                    r.motion = it
-                    it.depth.snapTo(baseDepth)
-                }
+        val motion = existing ?: RegionMotion(r, modal, appearing).also { r.motion = it }
         motion.done?.let {
             motion.done = null
             it()
         }
+        motion.appearing = appearing
         motion.lastEvent = event
         val shift = if (isModalPeek) clamped * MODAL_PEEK else clamped
         val next = baseDepth - shift
@@ -883,13 +880,12 @@ private fun LNode.isWithinRegion(regionNodes: Set<LNode>): Boolean {
 
 private fun lerpFloat(a: Float, b: Float, t: Float): Float = a + (b - a) * t
 
-private fun lerpCorners(a: DisplayCorners, b: DisplayCorners, t: Float): DisplayCorners =
-    DisplayCorners(
-        topStart = lerpFloat(a.topStart, b.topStart, t),
-        topEnd = lerpFloat(a.topEnd, b.topEnd, t),
-        bottomEnd = lerpFloat(a.bottomEnd, b.bottomEnd, t),
-        bottomStart = lerpFloat(a.bottomStart, b.bottomStart, t),
-    )
+private fun LayerScope.interpolateCorners(from: DisplayCorners, radius: Float, t: Float) {
+    cornerTopStart = lerpFloat(from.topStart, radius, t)
+    cornerTopEnd = lerpFloat(from.topEnd, radius, t)
+    cornerBottomEnd = lerpFloat(from.bottomEnd, radius, t)
+    cornerBottomStart = lerpFloat(from.bottomStart, radius, t)
+}
 
 /**
  * Declares a zero-recomposition, hardware-layer spatial navigation transition in one pure pose
@@ -1022,12 +1018,17 @@ public fun StackedCardsTransition(
         settle = settle,
         displayCorners = displayCorners,
     ) { p ->
-        val cardCorners = DisplayCorners.uniform(p.dp(cardCornerDp))
+        val cardRadius = p.dp(cardCornerDp)
+        // Rounded cards already clip to their bounds. Cache their contents while the stack is
+        // between slots, then release the GPU buffers as each card settles.
+        if (cardRadius > 0f && p.depth % 1f != 0f && p.depth < visibleDepth) {
+            compositingStrategy = CompositingStrategy.Offscreen
+        }
         val topOffset = (visibleDepth - 1) * p.dp(stepOffsetDp)
         if (p.depth < 0f) {
             val t = -p.depth
             translationY = topOffset + t * p.heightPx
-            setCornerRadii(cardCorners)
+            cornerRadius = cardRadius
             shadowElevation = p.dp(24f)
             zIndex = visibleDepth + 2f
         } else {
@@ -1038,9 +1039,8 @@ public fun StackedCardsTransition(
             transformOriginX = 0.5f
             transformOriginY = 0f
             translationY = topOffset - d * p.dp(stepOffsetDp)
-            val cornerT = d.coerceIn(0f, 1f)
-            val startCorners = if (p.displayCorners.isZero) cardCorners else p.displayCorners
-            setCornerRadii(lerpCorners(startCorners, cardCorners, cornerT))
+            if (p.displayCorners.isZero) cornerRadius = cardRadius
+            else interpolateCorners(p.displayCorners, cardRadius, d.coerceIn(0f, 1f))
             scrimAlpha = (d * depthScrim).coerceIn(0f, 0.45f)
             shadowElevation = if (d < 0.5f) p.dp(16f) * (1f - d * 2f) else 0f
             // Fade cards cleanly once they move behind the last visible slot.
@@ -1082,7 +1082,6 @@ public fun MaterialPredictiveTransition(
     ) { p ->
         val ev = p.gestureEvent
         val marginPx = p.dp(8f)
-        val targetCorners = DisplayCorners.uniform(p.dp(cornerRadiusDp))
         if (ev != null) {
             if (p.depth <= 0f) {
                 val progress = (-p.depth).coerceIn(0f, 1f)
@@ -1101,7 +1100,7 @@ public fun MaterialPredictiveTransition(
                 val yFactor =
                     ((ev.touchY - ev.startY) / p.heightPx) * (progress * 3f).coerceAtMost(1f)
                 translationY = maxY * yFactor
-                setCornerRadii(lerpCorners(p.displayCorners, targetCorners, progress))
+                interpolateCorners(p.displayCorners, p.dp(cornerRadiusDp), progress)
                 shadowElevation = p.dp(12f) * progress
                 alpha =
                     if (progress > 0.75f) (1f - (progress - 0.75f) / 0.25f).coerceIn(0f, 1f) else 1f

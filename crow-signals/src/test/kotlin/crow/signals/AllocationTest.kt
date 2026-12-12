@@ -49,6 +49,24 @@ class AllocationTest {
     }
 
     @Test
+    fun orderedRenderBatchesReuseTheirStorage() = reactiveTest {
+        val source = signal(0)
+        val prop = IntProp { source.value }
+        val sink = Sink()
+        repeat(128) { bindInt(prop, sink) }
+        fun cycle() {
+            source.value = 1 - source.peek()
+            flush()
+        }
+        repeat(1000) { cycle() }
+        val start = allocated()
+        repeat(2000) { cycle() }
+        val bytes = (allocated() - start) / 2000
+        // Even one 128-reference snapshot costs over 512 bytes with compressed references.
+        assertTrue(bytes < 512, "Ordered flush allocated $bytes bytes per batch")
+    }
+
+    @Test
     fun bindingsAndEffectsStaySmall() {
         val source = signal("x")
         val count = signal(1)

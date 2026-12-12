@@ -1,0 +1,5 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <instrumentation
+        android:name="crow.raven.ReceiptBenchmark"
+        android:targetPackage="build.crow.raven.crowperf" />
+</manifest>

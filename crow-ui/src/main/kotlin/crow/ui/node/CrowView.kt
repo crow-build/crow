@@ -635,7 +635,9 @@ public open class CrowView(context: Context) : ViewGroup(context) {
     private var overlaySnapshot: Array<((Canvas) -> Unit)?> = emptyArray()
 
     /** Nodes whose own layer must be re-recorded before the next draw. */
-    internal val dirtyLayers: ArrayList<LNode> = ArrayList()
+    internal var dirtyLayers: ArrayList<LNode> = ArrayList()
+        private set
+    private var spareDirtyLayers = ArrayList<LNode>()
 
     /** Root node of the window's overlay layer (set by OverlayHost), above the main screen tree. */
     internal var overlayLayerRoot: LNode? = null
@@ -894,25 +896,39 @@ public open class CrowView(context: Context) : ViewGroup(context) {
      */
     internal val beforeDraw: ArrayList<() -> Unit> = ArrayList()
 
-    override fun onDraw(canvas: Canvas) {
-        if (dirtyLayers.isNotEmpty()) {
-            // Refresh dirty layers before beforeDraw so glass backdrops never record stale layers
-            // after a tab switch or animation step.
-            val layers = dirtyLayers.toTypedArray()
-            dirtyLayers.clear()
-            if (android.os.Build.VERSION.SDK_INT >= 29)
-                for (node in layers) node.recordLayerIfDirty()
+    private var hookSnapshot: Array<(() -> Unit)?> = emptyArray()
+
+    private fun recordDirtyLayers() {
+        val batch = dirtyLayers
+        if (batch.isEmpty()) return
+        // A recording can invalidate another layer. Queue those writes for the next pass.
+        dirtyLayers = spareDirtyLayers
+        spareDirtyLayers = batch
+        try {
+            if (android.os.Build.VERSION.SDK_INT >= 29) {
+                for (i in batch.indices) batch[i].recordLayerIfDirty()
+            }
+        } finally {
+            batch.clear()
         }
-        if (beforeDraw.isNotEmpty()) for (hook in beforeDraw.toTypedArray()) hook()
+    }
+
+    override fun onDraw(canvas: Canvas) {
+        // Glass sees fresh content. Hooks can add/remove hooks, or dirty more layers.
+        recordDirtyLayers()
+        val hookCount = beforeDraw.size
+        if (hookCount > 0) {
+            if (hookSnapshot.size < hookCount) hookSnapshot = arrayOfNulls(hookCount)
+            for (i in 0 until hookCount) hookSnapshot[i] = beforeDraw[i]
+            try {
+                for (i in 0 until hookCount) hookSnapshot[i]?.invoke()
+            } finally {
+                hookSnapshot.fill(null, 0, hookCount)
+            }
+        }
         drawRequested = false
         animationInvalidated = false
-        if (dirtyLayers.isNotEmpty()) {
-            // Recording or beforeDraw hooks can dirty layers again: flush before drawing root.
-            val layers = dirtyLayers.toTypedArray()
-            dirtyLayers.clear()
-            if (android.os.Build.VERSION.SDK_INT >= 29)
-                for (node in layers) node.recordLayerIfDirty()
-        }
+        recordDirtyLayers()
         val node = root
         if (
             android.os.Build.VERSION.SDK_INT >= 29 &&
@@ -2168,6 +2184,10 @@ public open class CrowView(context: Context) : ViewGroup(context) {
 
     override fun computeScroll() {
         val target = flingTarget ?: return
+        if (target.isUnshownInTree() || target.hostOf(target) !== this) {
+            cancelFling(target)
+            return
+        }
         if (!scroller.computeScrollOffset()) {
             flingTarget = null
             pendingDelta = 0f
@@ -2327,7 +2347,8 @@ public open class CrowView(context: Context) : ViewGroup(context) {
         scrollAncestors.clear()
         var node: LNode? = target
         while (node != null) {
-            scrollAncestors.add(node)
+            // Only connection owners participate in the outer-to-inner pre-scroll pass.
+            if (node.nestedScrollConnections != null) scrollAncestors.add(node)
             node = node.parent
         }
     }
@@ -2435,6 +2456,8 @@ public open class CrowView(context: Context) : ViewGroup(context) {
         // 3. Post-scroll & same-axis ancestor hand-off: innermost -> outermost.
         var runningConsumed = axisOffset(targetConsumedCompose, horizontal)
         var runningAvail = axisOffset(postAvailCompose, horizontal)
+        // A fully consumed step with no parent hooks has no post-scroll work.
+        if (!connectionInvoked && !externalNestedScrollActive && postAvailCompose == 0f) return 0f
         var node: LNode? = target
         while (node != null) {
             if (

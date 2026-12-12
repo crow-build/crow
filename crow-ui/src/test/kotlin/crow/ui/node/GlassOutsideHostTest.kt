@@ -50,6 +50,25 @@ class GlassOutsideHostTest {
         }
 
     @Test
+    fun aClippedSurfaceSleepsAndWakesAsSoonAsOnePixelIsVisible() {
+        headless(widthDp = 300, heightDp = 200, density = 1f) {
+                Box(Modifier.size(100.dp)) {
+                    Box(Modifier.offset { Offset(0f, 60f) }.size(40.dp).glass(style, RectangleShape))
+                }
+            }
+            .use { app ->
+                app.settle()
+                val surface = surfacesIn(app.root).single()
+                val parent = checkNotNull(surface.node.parent)
+                for (bottom in listOf(0, 40, 39, 100, 0)) {
+                    parent.setLayerClip(0, 0, 0, bottom)
+                    surface.prepare(1f / 60f, 0f)
+                    assertEquals(bottom < 40, surface.isActive, "bottom clip $bottom")
+                }
+            }
+    }
+
+    @Test
     fun onlyGlassReachingIntoTheHostIsActive() {
         headless(widthDp = 300, heightDp = 200, density = 1f) {
                 Box(Modifier.fillMaxSize()) {

@@ -83,6 +83,24 @@ class GlassBackdropReplayTest {
     }
 
     @Test
+    fun tintChangesKeepTheBlurRecordingButNewRadiiInvalidateIt() {
+        stackedGlass().use { app ->
+            val surface = app.prepared().first()
+            recordBackdrop(surface, generation = 1L)
+            val width = GlassSurface::class.java.getDeclaredField("contentW").apply {
+                isAccessible = true
+            }
+            val recorded = width.getInt(surface)
+            assertTrue(recorded > 0)
+            surface.style = style.copy(tint = 0x44000000)
+            assertEquals(recorded, width.getInt(surface))
+            // Both radii use quarter resolution, but need different blur kernels.
+            surface.style = style.copy(blur = 13.dp)
+            assertEquals(-1, width.getInt(surface))
+        }
+    }
+
+    @Test
     fun glassBeneathTwoOthersIsReplayedOncePerChangeNotOncePerGlass() {
         stackedGlass().use { app ->
             val (_, middle, top) = app.prepared()

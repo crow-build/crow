@@ -204,41 +204,11 @@ public class ImageNode : LNode(IMAGE) {
         if (isDormant || isHidden || isUnplaced) return false
         val o = owner
         if (o != null && (o.isDisposed || !o.isActive)) return false
-        var left = marginLeft
-        var top = marginTop
-        var right = measuredWidth - marginRight
-        var bottom = measuredHeight - marginBottom
-        if (right <= left || bottom <= top) return false
-        var curr: LNode = this
-        while (true) {
-            val p = curr.parent ?: break
-            if (p.isDormant || p.isHidden || p.isUnplaced) return false
-            val dx = curr.x - p.childScrollOffsetX
-            val dy = curr.y - (if (p.offsetsChildrenY) p.scrollY else 0)
-            left += dx
-            right += dx
-            top += dy
-            bottom += dy
-            if (p.isScrollContainer || p.isClipped) {
-                left = maxOf(left, p.marginLeft)
-                top = maxOf(top, p.marginTop)
-                right = minOf(right, p.measuredWidth - p.marginRight)
-                bottom = minOf(bottom, p.measuredHeight - p.marginBottom)
-                if (right <= left || bottom <= top) return false
-            }
-            curr = p
-        }
+        val curr = visibleRoot(includeMargins = false) ?: return false
         if (attachedRoot != null && curr !== attachedRoot) return false
         val rootHost = curr.host
         if (watchedHost != null && rootHost !== watchedHost) return false
         if (rootHost != null && rootHost.isAttachedToWindow && !rootHost.isShown) return false
-        if (curr !== this) {
-            left = maxOf(left, curr.marginLeft)
-            top = maxOf(top, curr.marginTop)
-            right = minOf(right, curr.measuredWidth - curr.marginRight)
-            bottom = minOf(bottom, curr.measuredHeight - curr.marginBottom)
-            if (right <= left || bottom <= top) return false
-        }
         return true
     }
 
@@ -375,9 +345,12 @@ public class ImageNode : LNode(IMAGE) {
     }
 
     override fun drawContent(canvas: Canvas, ox: Float, oy: Float) {
-        recordAttachment()
-        syncHostListeners()
-        updateAnimation()
+        // A static bitmap needs no per-frame host walk, including during shared-element flights.
+        if (drawable is Animatable) {
+            recordAttachment()
+            syncHostListeners()
+            updateAnimation()
+        }
         val left = ox + contentInsetLeft
         val top = oy + contentInsetTop
         val boxW = (measuredWidth - contentInsetLeft - contentInsetRight).toFloat()
