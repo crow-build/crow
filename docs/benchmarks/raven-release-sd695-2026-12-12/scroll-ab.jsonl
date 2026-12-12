@@ -1,0 +1,10 @@
+{"variant":"main","round":1,"cpufreqCooling":3,"batteryTenthsC":352,"frames":1885,"janky":897,"jankyPct":47.59,"p50Ms":15,"p90Ms":23,"p95Ms":30,"p99Ms":46,"gpuP50Ms":5,"gpuP90Ms":6,"gpuP99Ms":12}
+{"variant":"perf","round":1,"cpufreqCooling":4,"batteryTenthsC":355,"frames":2202,"janky":221,"jankyPct":10.04,"p50Ms":14,"p90Ms":15,"p95Ms":16,"p99Ms":22,"gpuP50Ms":5,"gpuP90Ms":6,"gpuP99Ms":11}
+{"variant":"main","round":2,"cpufreqCooling":3,"batteryTenthsC":358,"frames":2187,"janky":192,"jankyPct":8.78,"p50Ms":13,"p90Ms":15,"p95Ms":17,"p99Ms":26,"gpuP50Ms":5,"gpuP90Ms":6,"gpuP99Ms":10}
+{"variant":"perf","round":2,"cpufreqCooling":3,"batteryTenthsC":360,"frames":2207,"janky":153,"jankyPct":6.93,"p50Ms":13,"p90Ms":15,"p95Ms":16,"p99Ms":23,"gpuP50Ms":5,"gpuP90Ms":6,"gpuP99Ms":13}
+{"variant":"main","round":3,"cpufreqCooling":4,"batteryTenthsC":362,"frames":2212,"janky":114,"jankyPct":5.15,"p50Ms":13,"p90Ms":15,"p95Ms":16,"p99Ms":24,"gpuP50Ms":5,"gpuP90Ms":6,"gpuP99Ms":11}
+{"variant":"perf","round":3,"cpufreqCooling":4,"batteryTenthsC":364,"frames":2191,"janky":243,"jankyPct":11.09,"p50Ms":14,"p90Ms":15,"p95Ms":16,"p99Ms":23,"gpuP50Ms":5,"gpuP90Ms":6,"gpuP99Ms":12}
+{"variant":"main","round":4,"cpufreqCooling":4,"batteryTenthsC":365,"frames":2168,"janky":262,"jankyPct":12.08,"p50Ms":14,"p90Ms":16,"p95Ms":17,"p99Ms":26,"gpuP50Ms":5,"gpuP90Ms":6,"gpuP99Ms":11}
+{"variant":"perf","round":4,"cpufreqCooling":4,"batteryTenthsC":366,"frames":2126,"janky":574,"jankyPct":27.00,"p50Ms":14,"p90Ms":17,"p95Ms":18,"p99Ms":24,"gpuP50Ms":5,"gpuP90Ms":6,"gpuP99Ms":10}
+{"variant":"main","round":5,"cpufreqCooling":4,"batteryTenthsC":368,"frames":2158,"janky":380,"jankyPct":17.61,"p50Ms":14,"p90Ms":16,"p95Ms":17,"p99Ms":21,"gpuP50Ms":5,"gpuP90Ms":6,"gpuP99Ms":10}
+{"variant":"perf","round":5,"cpufreqCooling":4,"batteryTenthsC":369,"frames":2097,"janky":649,"jankyPct":30.95,"p50Ms":15,"p90Ms":17,"p95Ms":18,"p99Ms":22,"gpuP50Ms":5,"gpuP90Ms":6,"gpuP99Ms":10}

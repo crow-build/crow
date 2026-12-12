@@ -22,6 +22,20 @@ The JSONL files retain the five relevant raw `dumpsys gfxinfo ... framestats` ti
 
 A [separate collector check](collector-check-sd695-2026-12-11.jsonl) used four multi-turn round trips per block to validate the final script. Block 5 continued the running baseline. Block 6 relaunched the candidate and block 7 continued it. The median total was 12.17, 16.39 and 13.19 ms respectively. The different launch conditions show why the table uses the matched four-block sequence. Keep these validation runs separate when summarizing.
 
+## Release check on the founder's phone, December 12, 2026
+
+The numbers above come from debug builds. Claude repeated the Raven checks on release builds (R8, `compile -m speed`, debug-key signed, same package so the founder's real chat stays) of `main` `753f0d59` against this branch with all its commits, on the same phone at 120 Hz. The phone was charging and fully throttled (CPU cooling level 3–4, battery 35–38 °C) throughout, which raised every frame time well above the 12-10 numbers in [GLASS.md](GLASS.md).
+
+| Check | main | this branch |
+| --- | --- | --- |
+| Chat scroll, 16 slow swipes, A/B in A-B order, 5 rounds: p50 / p99 (ms) | 13–15 / 21–46 | 13–15 / 22–24 |
+| Same, in A-B-B-A order, 4 rounds: janky frames | 35–46% | 45–55% |
+| Perfetto, `DrawFrames` p50 (ms), two sessions | 12.51, 12.67 | 12.73, 13.06, 11.76, 12.23 |
+| Streaming Markdown at 400 chars/s, UI p50 (ms), 4 warm runs | 3.2–5.2 | 4.3–5.4 |
+| Streaming at 1,500 chars/s, UI p50 (ms) | 4.1–5.4 | 5.0–5.3 |
+
+Raven's chat scroll and streaming show no change either way: the spread between sessions on a hot phone (one build's `DrawFrames` p50 moved from 13.06 to 11.76 ms) is larger than any difference between the builds. Taking out the per-row display lists (`lazyItemWrapper`) made no difference to Raven either (12.53 and 12.58 ms against the branch's 11.76 and 12.23 in the same session), so they are kept for Showcase's gain. Raven's scroll is bound by the RenderThread (layer rendering 6.8–7.7 ms a frame, 52 GPU ops tasks), which this branch does not change. Raw data: [raven-release-sd695-2026-12-12/](raven-release-sd695-2026-12-12/) (`scroll-ab.jsonl` and `scroll-abba.jsonl` from [ab.sh](raven-scroll-phone-sd695-2026-12-10/ab.sh), `traces.jsonl` from [trace.sh](raven-scroll-phone-sd695-2026-12-10/trace.sh) and [summarize-trace.py](raven-scroll-phone-sd695-2026-12-10/summarize-trace.py), `stream-ab.jsonl` from [measure-ab.sh](../../benchmarks/stream-md/measure-ab.sh)).
+
 ## Raven receipt lookup
 
 The conversation already has the live row index. Checking the following reply directly avoids searching from the first message by ID for every visible user row. The ID-based entry point remains available to callers without an index.
