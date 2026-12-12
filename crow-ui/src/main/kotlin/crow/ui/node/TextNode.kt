@@ -1346,7 +1346,6 @@ public class TextNode constructor(text: CharSequence, style: TextNodeStyle) :
         // A stream delta can invalidate the layout after placement, before a layer records.
         // Shape at the last measured width just as caret queries do. Keep new lines inside the
         // current box until measure grows it, reusing this layout if the constraints still match.
-        val pendingMeasure = layout == null
         val l = editableLayout() ?: return
         // Lines StaticLayout put at its right edge (measureContent's linesAlignRight) in a box
         // narrower than the layout: shift left so they sit flush inside this node's box.
@@ -1366,8 +1365,8 @@ public class TextNode constructor(text: CharSequence, style: TextNodeStyle) :
         val saved = canvas.save()
         canvas.translate(drawX, by)
         try {
-            if (clipToBox || pendingMeasure) {
-                canvas.clipRect(0f, 0f, boxW.toFloat(), boxH.toFloat())
+            if (clipToBox || isLayoutDirty) {
+                canvas.clipRect(contentOffsetX, 0f, contentOffsetX + boxW, boxH.toFloat())
             }
             val runs =
                 if (

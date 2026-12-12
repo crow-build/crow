@@ -29,10 +29,20 @@ class StreamingTextDrawTest {
                 }
             }
             assertTrue(hasInk(), "initial multiline text")
-            reasoning.value += " carefully"
+            val bottom = app.find("Weighing options").bottom
+            reasoning.value += " carefully\nStep 2"
             flush()
             // A frame can record a dirty layer before the next traversal measures the new text.
             assertTrue(hasInk(), "streamed text disappeared between layout and draw")
+            repeat(2) {
+                assertTrue(hasInk())
+                assertTrue(
+                    (bottom.toInt() until image.height).all { y ->
+                        (0 until image.width).all { x -> image.getPixel(x, y) == 0 }
+                    },
+                    "a repeated recording must clip new lines to the measured box",
+                )
+            }
             app.frame()
             app.find("Weighing options carefully")
             assertTrue(hasInk())
