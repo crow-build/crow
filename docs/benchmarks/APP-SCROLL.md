@@ -1,0 +1,65 @@
+# Showcase and Raven scrolling, December 11, 2026
+
+On a Xiaomi 2201116SG (Snapdragon 695, Android 13, 1080 × 2400, 120 Hz), Showcase's median frame took 38% less time. Raven's median stayed close to baseline. The largest change was in a specific Raven operation, checking a read receipt near the end of a long chat.
+
+## Scrolling
+
+Gradle debug APKs, isolated package suffix `.crowperf`, baseline `753f0d59`, candidate `530f68e7`. Both builds used vector fallback icons. Each cell gives baseline → candidate for eight recorded round trips per build per screen. Each screen links to the raw frame timestamps.
+
+| Screen | Frames | Median draw (ms) | Median total (ms) | p95 total (ms) | Late / valid deadlines |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| [Showcase Explore](scroll-showcase-sd695-2026-12-11.jsonl) | 948 → 943 | 3.970 → 1.341 | 22.078 → 13.746 | 25.500 → 24.544 | 64/286 → 58/652 |
+| [Raven, one long reply](scroll-raven-sd695-2026-12-11.jsonl) | 944 → 943 | 1.493 → 1.609 | 13.386 → 13.224 | 21.682 → 17.928 | 18/870 → 27/920 |
+| [Raven, eight more short turns](scroll-raven-multi-sd695-2026-12-11.jsonl) | 944 → 944 | 1.532 → 1.530 | 14.114 → 13.695 | 21.157 → 21.893 | 14/778 → 24/832 |
+
+Crow now keeps a hardware display list for each mounted lazy item. The list replays unchanged rows at their new positions. This trades a RenderNode per mounted wrapper for fewer recordings. In the hardware recording test, 20 one-pixel scrolls previously recorded three rows 21, 21 and 20 times. Each now records once, and a subsequent color change records just its row again. Software rendering and Android versions below API 29 still draw inline.
+
+The clearest gain is in the gallery. Raven's single-reply median draw time rose by 0.116 ms, and the multi-turn p95 total rose by 0.736 ms. The two chat cases do not establish a consistent improvement in drawing time. This test covers settled scrolling, excludes model latency and startup, and does not establish a 100× app-wide speedup. Thermal state and CPU/GPU clocks were uncontrolled. Release builds and other devices may differ.
+
+For each screen we used four blocks in baseline, candidate, candidate, baseline order. Each block starts with a fresh app launch and one warm-up round trip, followed by four recorded round trips. Each trip swipes 870 px over 680 ms, waits 550 ms and reverses the gesture with the same wait. Raven starts at the bottom and Showcase at the top. The collector resets Android's gfxinfo counters before each measured trip and checks the foreground package before each swipe. Android keeps a bounded frame history, so the table describes the retained frames. One screenshot was taken during the third multi-turn block.
+
+The JSONL files retain the five relevant raw `dumpsys gfxinfo ... framestats` timestamps in ns. We pool completed, unflagged frames, compute draw as `SyncQueued - DrawStart`, total as `FrameCompleted - IntendedVsync`, and count frames completing after Android's `FrameDeadline`. The deadline can span more than one refresh interval. Some deadlines are negative Android sentinel values. Only deadlines later than the intended vsync and below 2⁶² ns enter the last column. The other columns use all completed samples. Coverage varies widely, especially for Showcase, so this subset cannot establish an overall jank rate. Among frames with usable deadlines, Raven missed slightly more often in both cases. The p95 uses inclusive linear interpolation.
+
+A [separate collector check](collector-check-sd695-2026-12-11.jsonl) used four multi-turn round trips per block to validate the final script. Block 5 continued the running baseline. Block 6 relaunched the candidate and block 7 continued it. The median total was 12.17, 16.39 and 13.19 ms respectively. The different launch conditions show why the table uses the matched four-block sequence. Keep these validation runs separate when summarizing.
+
+## Raven receipt lookup
+
+The conversation already has the live row index. Checking the following reply directly avoids searching from the first message by ID for every visible user row. The ID-based entry point remains available to callers without an index.
+
+[Raw measurements](raven-receipts-sd695-2026-12-11.jsonl) compare both methods in the same Raven debug APK on the same phone. The instrumentation uses an in-memory conversation with alternating user and completed assistant messages. Each batch rotates through the last eight user rows and verifies every result. Each path gets four warm-up batches and ten timed batches per size, alternating which goes first. The table compares median nanoseconds per batch divided by equal call counts, converted to microseconds. The ratio applies only to this lookup. It excludes list construction, layout, drawing and network work.
+
+| Messages | Calls per batch | By ID (µs) | By index (µs) | Ratio |
+| ---: | ---: | ---: | ---: | ---: |
+| 100 | 1,000 | 20.347 | 1.954 | 10.4× |
+| 1,000 | 100 | 198.057 | 1.112 | 178.1× |
+| 10,000 | 64 | 2,052.189 | 1.167 | 1,757.9× |
+
+## Reproduce
+
+Use [the benchmark tools](../../benchmarks/app-scroll/) from this revision. Run the following from the repository root with `ANDROID_SERIAL` set to a dedicated test phone. For baseline builds use the absolute path of this revision's init script. Keep the two sets of APKs separate. The init script adds an application ID suffix only to the two debug apps.
+
+```sh
+gradle -I benchmarks/app-scroll/isolated.gradle :apps:raven:assembleDebug :apps:showcase:assembleDebug
+adb -s "$ANDROID_SERIAL" install -r apps/showcase/build/outputs/apk/debug/showcase-debug.apk
+adb -s "$ANDROID_SERIAL" shell am start -W -n crow.showcase.crowperf/crow.showcase.CrowMainActivity
+python3 benchmarks/app-scroll/measure.py "$ANDROID_SERIAL" showcase after 2 > showcase-after-2.jsonl
+```
+
+For each block, install the appropriate APK with `-r`, open it, let the screen settle and supply the corresponding screen name, version (`before` or `after`) and block number. The swipe coordinates assume the phone dimensions above.
+
+For Raven, start with a fresh benchmark install. Use its offline debug link once, dismiss the notification prompt and wait until the reply finishes. On later launches omit the action and URI to reopen the same chat. For `raven-multi`, first append eight short turns with the same link, replacing `trigger:long` with `Offline+example+1` through `Offline+example+8`, allowing each to finish.
+
+```sh
+adb -s "$ANDROID_SERIAL" install -r apps/raven/build/outputs/apk/debug/raven-debug.apk
+adb -s "$ANDROID_SERIAL" shell "am start -W -n build.crow.raven.crowperf/crow.raven.CrowMainActivity -a android.intent.action.VIEW -d 'raven-debug://run?backend=fake&prompt=trigger:long'"
+python3 benchmarks/app-scroll/measure.py "$ANDROID_SERIAL" raven before 1 > raven-before-1.jsonl
+```
+
+For the receipt test, opt into the instrumentation with `-Preceipts`. The normal app build excludes the benchmark sources and manifest.
+
+```sh
+gradle -I benchmarks/app-scroll/isolated.gradle -Preceipts :apps:raven:assembleDebug
+adb -s "$ANDROID_SERIAL" install -r apps/raven/build/outputs/apk/debug/raven-debug.apk
+adb -s "$ANDROID_SERIAL" shell am instrument -w build.crow.raven.crowperf/crow.raven.ReceiptBenchmark | sed -n 's/^INSTRUMENTATION_STATUS: sample=//p' > receipts.jsonl
+python3 benchmarks/app-scroll/summarize.py docs/benchmarks/scroll-*-sd695-2026-12-11.jsonl docs/benchmarks/raven-receipts-sd695-2026-12-11.jsonl
+```

@@ -1,0 +1,16 @@
+// Opt in with -I. Keep both benchmark APKs separate from installed copies and their data.
+allprojects {
+    if (path in [':apps:raven', ':apps:showcase']) {
+        pluginManager.withPlugin('com.android.application') {
+            androidComponents.finalizeDsl { dsl ->
+                dsl.buildTypes.getByName('debug').applicationIdSuffix = ".crowperf"
+                if (path == ':apps:raven' && project.hasProperty('receipts')) {
+                    def bench = rootProject.file('benchmarks/app-scroll')
+                    def debug = dsl.sourceSets.getByName('debug')
+                    debug.kotlin.srcDir(new File(bench, 'receipts'))
+                    debug.manifest.srcFile(new File(bench, 'AndroidManifest.xml'))
+                }
+            }
+        }
+    }
+}
