@@ -50,6 +50,68 @@ class GlassLayersTest {
     }
 
     @Test
+    fun compatibleControlsShareOnlyTheBlurAndSplitWhenTheKernelChanges() {
+        headless(widthDp = 300, heightDp = 100, density = 1f) {
+            crow.ui.Box(Modifier.size(80.dp, 44.dp).glass(GlassStyle.Regular))
+            crow.ui.Box(Modifier.size(44.dp, 44.dp).glass(GlassStyle.Regular))
+        }.use { app ->
+            app.settle()
+            val controls = List(2) { checkNotNull(app.root.child(it).glassSurface) }
+            val (first, second) = controls
+            fun prepare() {
+                for (s in controls) s.prepare(1f / 60f, 0f)
+                GlassSurface.shareBlurs(controls, ArrayList())
+                for (s in controls) s.recordLensLayer()
+            }
+            prepare()
+            val layer = checkNotNull(first.blurLayer)
+            assertTrue(layer === second.blurLayer, "compatible controls must share a blur target")
+            assertEquals(82, first.lensLayerWidth)
+            assertEquals(46, second.lensLayerWidth)
+            prepare()
+            assertTrue(layer === first.blurLayer)
+            second.style = second.style.copy(blur = 4.dp)
+            prepare()
+            assertTrue(first.blurLayer !== second.blurLayer)
+        }
+    }
+
+    @Test
+    fun stripSlotsKeepDisjointKernelSupportAtOddSizesAndAfterReordering() {
+        headless(widthDp = 300, heightDp = 200, density = 1f) {
+            crow.ui.Box(Modifier.size(77.dp, 45.dp).glass())
+            crow.ui.Box(Modifier.size(55.dp, 63.dp).glass())
+            crow.ui.Box(Modifier.size(142.dp, 35.dp).glass())
+            crow.ui.Box(Modifier.size(49.dp, 44.dp).glass())
+        }.use { app ->
+            app.settle()
+            val controls = List(4) { checkNotNull(app.root.child(it).glassSurface) }
+            for (s in controls) s.prepare(1f / 60f, 0f)
+            GlassSurface.shareBlurs(controls, ArrayList())
+            for (s in controls) s.recordLensLayer()
+            assertTrue(controls.take(3).all { it.blurLayer === controls.first().blurLayer })
+            assertTrue(controls.last().blurLayer !== controls.first().blurLayer, "strip exceeded three lenses")
+            val random = kotlin.random.Random(695)
+            repeat(50) {
+                val radius = random.nextInt(2, 7)
+                val slots = controls.shuffled(random).take(random.nextInt(2, 4))
+                for (s in slots) {
+                    s.style = s.style.copy(blur = radius.dp)
+                    s.prepare(1f / 60f, 0f)
+                }
+                GlassSurface.shareBlurs(slots, ArrayList())
+                val support = kotlin.math.ceil(1.5 * radius).toInt() + 1
+                var end = 0
+                for (s in slots) {
+                    assertTrue(s.blurX - support >= end, "neighbouring kernels overlap")
+                    end = s.blurX + (s.node.measuredWidth + 2 * s.margin + 1) / 2 + support
+                    assertTrue(s.blurY >= 0)
+                }
+            }
+        }
+    }
+
+    @Test
     fun theLensLayerIsTheShapeNotTheBlursPadding() {
         glassApp(GlassStyle(blur = 12.dp, refractionAmount = 28.dp)).use { app ->
             val s = app.preparedSurface()
