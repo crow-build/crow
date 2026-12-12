@@ -61,6 +61,40 @@ class MotionTest {
     }
 
     @Test
+    fun callbacksCanCancelAndRestartLaterSpringsWithoutSteppingThemTwice() {
+        val random = kotlin.random.Random(17)
+        val fast = Spring(1.milliseconds)
+        repeat(32) {
+            val group = List(48) { Animatable(0f) }
+            val action = List(group.size) { random.nextInt(3) }
+            val completed = mutableListOf<Int>()
+            Animatable(0f).animateTo(1f, fast) {
+                for (i in group.indices.shuffled(random)) {
+                    if (action[i] == 0) continue
+                    group[i].snapTo(17f, velocity = 3f)
+                    if (action[i] == 2) group[i].animateTo(20f, fast)
+                }
+            }
+            for (i in group.indices) {
+                group[i].animateTo(1f, fast) { finished -> if (finished) completed += i }
+            }
+            clock.frames()
+            assertEquals(group.indices.filter { action[it] == 0 }, completed)
+            for (i in group.indices) {
+                if (action[i] == 0) continue
+                assertEquals(17f, group[i].value)
+                assertEquals(3f, group[i].velocity)
+                assertEquals(action[i] == 2, group[i].isRunning)
+            }
+            clock.frames()
+            for (i in group.indices) {
+                assertEquals(listOf(1f, 17f, 20f)[action[i]], group[i].value)
+            }
+            assertFalse(clock.hasFrameRequested)
+        }
+    }
+
+    @Test
     fun anAnimationKeepsRunningWhenTheClockIsSwappedBeforeItsFrameArrives() =
         crow.signals.root { dispose ->
             val anim = Animatable(0f)

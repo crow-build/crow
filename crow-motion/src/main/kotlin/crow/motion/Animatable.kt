@@ -86,6 +86,9 @@ public class Animatable(initial: Float, private val threshold: Float = 0.001f) :
     public var target: Float = initial
         private set
 
+    // Owned by Driver. A canceled animation immediately gives up its place in the current frame.
+    internal var driverIndex: Int = -1
+
     private var spring: Spring = Spring.Default
     private var startValue = 0.0
     private var startVelocity = 0.0
@@ -279,8 +282,8 @@ public fun animateFloat(
  * Ticks running animations once per frame, then flushes so their bindings apply in the same frame.
  */
 internal object Driver {
-    private val active = ArrayList<Animatable>()
-    private val scratchActive = ArrayList<Animatable>()
+    private val active = ArrayList<Animatable?>()
+    private var firstHole = Int.MAX_VALUE
 
     /**
      * The clock a frame was requested from, until it ticks. Remembering which clock (not just that
@@ -293,12 +296,30 @@ internal object Driver {
     private val onFrame: (Long) -> Unit = ::tick
 
     fun add(anim: Animatable) {
+        anim.driverIndex = active.size
         active += anim
         request()
     }
 
     fun remove(anim: Animatable) {
-        active.remove(anim)
+        val index = anim.driverIndex
+        if (index < 0) return
+        anim.driverIndex = -1
+        active[index] = null
+        firstHole = minOf(firstHole, index)
+    }
+
+    // Preserve callback order without shifting the tail once per completed spring.
+    private fun compact() {
+        if (firstHole == Int.MAX_VALUE) return
+        var write = firstHole
+        for (read in firstHole + 1 until active.size) {
+            val anim = active[read] ?: continue
+            anim.driverIndex = write
+            active[write++] = anim
+        }
+        while (active.size > write) active.removeAt(active.lastIndex)
+        firstHole = Int.MAX_VALUE
     }
 
     private fun request() {
@@ -314,33 +335,33 @@ internal object Driver {
             lastFrame = -1L
             return
         }
-        // Snapshot into a reused list: step()/finish() can remove or retarget entries mid-tick.
-        scratchActive.clear()
-        scratchActive.addAll(active)
-        if (Motion.timeScale <= 0f) {
-            // Reduced motion toggled on mid-flight: settle immediately instead of freezing at 0 dt.
-            for (i in 0 until scratchActive.size) scratchActive[i].finish()
-            scratchActive.clear()
-            lastFrame = -1L
-            flush()
-            return
-        }
         // The first frame of a run advances by one nominal frame, so motion starts at once.
         val dt =
             if (lastFrame < 0) FRAME_SECONDS
             else ((frameTimeNanos - lastFrame) / 1e9).coerceIn(0.0, MAX_STEP_SECONDS)
         lastFrame = frameTimeNanos
-        val scaled = dt * Motion.timeScale
-        for (i in 0 until scratchActive.size) scratchActive[i].step(scaled, scratch)
-        scratchActive.clear()
-        if (active.isNotEmpty()) request() else lastFrame = -1L
+        val scale = Motion.timeScale
+        val scaled = dt * scale
+        // Freeze the upper bound, not the entries. A callback can cancel a sibling before its
+        // turn. A restarted spring gets a new slot and first advances on the next frame.
+        val end = active.size
+        try {
+            for (i in 0 until end) {
+                val anim = active[i] ?: continue
+                if (scale <= 0f) anim.finish() else anim.step(scaled, scratch)
+            }
+        } finally {
+            compact()
+            if (active.isNotEmpty()) request() else lastFrame = -1L
+        }
         flush()
     }
 
     /** Test support: forget timing state between tests. */
     fun reset() {
+        for (anim in active) anim?.driverIndex = -1
         active.clear()
-        scratchActive.clear()
+        firstHole = Int.MAX_VALUE
         requestedOn = null
         lastFrame = -1L
     }
