@@ -1,5 +1,12 @@
 // Opt in with -I. Keep both benchmark APKs separate from installed copies and their data.
 allprojects {
+    if (path == ':benchmarks:stream-md') {
+        pluginManager.withPlugin('com.android.application') {
+            androidComponents.finalizeDsl { dsl ->
+                dsl.buildTypes.getByName('release').applicationIdSuffix = ".crowperf"
+            }
+        }
+    }
     if (path in [':apps:raven', ':apps:showcase']) {
         pluginManager.withPlugin('com.android.application') {
             androidComponents.finalizeDsl { dsl ->
