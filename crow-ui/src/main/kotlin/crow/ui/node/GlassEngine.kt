@@ -1277,6 +1277,8 @@ internal class GlassSurface(
                         !s.frostOnly &&
                         s.edge == EDGE_NONE &&
                         s.style.blur.value in 1.5f..6f &&
+                        // Strips are recorded at half resolution: only blurs drawn at that scale.
+                        GlassEffects.blurScale(s.style, s.density) == 0.5f &&
                         s.blurWidth() in 1..192 &&
                         s.blurHeight() in 1..128 &&
                         (first == null ||
