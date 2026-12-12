@@ -38,3 +38,24 @@ Device: Xiaomi `2201116SG` (Snapdragon 695, Android 13 / API 33), display at **1
    - RenderThread is the larger share while the card streams (4.88 ms p50).
 2. **Parser overhead is negligible on-device.** Even at the 80-node cap (`GenUiSpec.MAX_NODES`), per-line `GenUiStreamParser.append` + `crow-schema` validation takes **0.0155 ms** at p50 and **0.0754 ms** at p99.
 3. **Local interaction hits the UI p50 budget (1.74 ms vs < 2.0 ms) but misses the p99 budget (9.22 ms vs < 6.0 ms) during simultaneous `Tabs` subtree swaps.** Run 1 landed at 1.55 / 5.72 ms UI (total p50 11.35 ms, 2.0% missed), while runs 2–5 climbed to 1.68–1.92 / 8.59–10.91 ms UI and 5.62–7.83 ms RenderThread under sustained 16 ms ticks that simultaneously sweep `Slider` (`/budget`), animate the `Switch` spring, and swap the `Tabs` body (`StepList` ↔ `KeyValueList`) every 6th tick. Keeping inactive tab subtrees or profiling the RenderThread / tab-swap spikes with Perfetto is the clear follow-up if sub-6 ms p99 on tab switches is needed on mid-range hardware.
+
+## Returning to a card tab (2026-12-12)
+
+Lens now mounts a tab body on first selection and keeps one previous body dormant with Crow's
+`TabSetHost`. A return trip reuses the original nodes. The inactive tab contributes no semantics.
+The headless test switches by action and back by tap, checks the visible text and compares node
+identity. On CrowCheck, Raven's fake `trigger:card` switched Run → Rest → Run with the right text.
+
+[Raw runs](raven-sd695-2026-12-12/stream.jsonl) on Xiaomi 2201116SG, Android 13, 120 Hz,
+release R8, speed compiled. Each session used A–C–C–A, two runs per build. A was `f3618e0d`,
+C was `8f2f0cc2` including the [tall block experiment](STREAM.md) and text fix. The isolated
+stream-md process warmed up at 1500 chars/s, then streamed the 30-node card at 400 chars/s
+and ran 60 updates at 16 ms. Medians of run p99s in ms, CPU cooling 2–4 and 3–4 respectively.
+
+| Session | Interaction UI A → C | Interaction total A → C | Card stream total A → C |
+|---|---:|---:|---:|
+| 1 | 9.94 → 8.35 | 30.72 → 32.05 | 31.36 → 35.95 |
+| 2 | 9.94 → 7.38 | 30.94 → 24.32 | 28.06 → 27.89 |
+
+Interaction UI p99 fell in both sessions and still missed 6 ms. The test also moves a slider
+and flips a toggle. It cannot isolate tab cost. Neither total p99 improved consistently.

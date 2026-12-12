@@ -122,3 +122,26 @@ ANDROID_SERIAL=<serial> benchmarks/stream-md/measure.sh docs/benchmarks/stream-m
 To compare two builds, `benchmarks/stream-md/measure-ab.sh <a.apk> <b.apk> <out.jsonl> 5 [--warm]` alternates them run by run on one device.
 
 Keep the phone awake and unlocked for the whole run (about 3 minutes); a locked screen records 0 frames. Add `--no-install` when the APK is already installed (MIUI asks to confirm every USB install). To profile, build with `-PstreamProfile` (keeps names) and run `simpleperf record --app crow.bench.streammd -g` on the device while it streams.
+
+## Tall textures and thinking text (2026-12-12)
+
+**Dropped the height cutoff.** In the [two release sessions](GENUI.md#returning-to-a-card-tab-2026-12-12),
+each install also ran cold Markdown at 400 chars/s in its own process before the card test.
+C waited for measured bounds and skipped offscreen caching above 40% of the window height.
+[Raw A–C–C–A runs](raven-sd695-2026-12-12/stream.jsonl), two runs per build per session.
+
+| Session | RenderThread p50 A → C (ms) | Total p99 A → C (ms) | Median run maximum A → C (ms) |
+|---|---:|---:|---:|
+| 1 | 5.57 → 7.11 | 31.05 → 34.97 | 76.61 → 48.67 |
+| 2 | 6.32 → 6.92 | 35.96 → 35.46 | 54.21 → 51.51 |
+
+Median RenderThread time rose in both sessions. The maximum covers the whole stream and cannot
+identify the first buffer fill. Splitting the fill over frames remains open.
+
+**Thinking flicker.** On CrowCheck, Raven debug's fake `trigger:think` kept the panel painted but
+lost its text. A delta after placement cleared the multiline layout before recording. Crow now
+builds it at the last measured width, clipping to the old box until measure catches up. The headless
+test draws twice between a signal flush and the next measure. In two 450 × 1000 emulator recordings,
+a 360 × 100 crop at (44, 540) had panel background in 90 baseline and 192 candidate frames.
+22 and 0 respectively had no bright text pixels (grayscale peak below 70). This checks rendering
+only. The debug link is unavailable in release.
