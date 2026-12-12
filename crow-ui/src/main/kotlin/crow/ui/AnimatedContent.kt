@@ -494,7 +494,7 @@ public fun <S> animatedContent(
 ) {
     val parent: Owner? = currentOwner()
     val nodeScope = scope as UiNodeScope
-    val container = AnimatedContentNode(contentAlignment)
+    val container = AnimatedContentNode(contentAlignment, nodeScope.env)
     if (hasDrawModifier(modifier)) {
         val wrapper = LNode(LNode.BOX)
         emit(nodeScope, wrapper, modifier)
@@ -510,15 +510,6 @@ public fun <S> animatedContent(
     } else {
         emit(nodeScope, container, modifier)
     }
-    Modifier.drawWithContent {
-            if (container.clipToAnimatedBounds) {
-                clipRect { drawContent() }
-            } else {
-                drawContent()
-            }
-        }
-        .applyTo(container, nodeScope.env)
-
     val containerScope =
         UiNodeScope(
             container,
@@ -584,7 +575,7 @@ public fun <S> animatedContent(
         val order = ++mountOrder
         val before = findInsertBefore(zIndex, order)
         val entryRegion = rootRegion.openChild(before) as NodeRegion
-        val slot = ContentSlotNode()
+        val slot = ContentSlotNode(nodeScope.env)
         emit(entryRegion.scope as UiNodeScope, slot, Modifier)
         val slotScope =
             UiNodeScope(
@@ -602,7 +593,6 @@ public fun <S> animatedContent(
                 slot = slot,
                 zIndex = zIndex,
                 order = order,
-                env = nodeScope.env,
                 onExitSettled = { settled ->
                     if (settled.exiting && !settled.isAnimating) {
                         if (container.measuring) {
@@ -621,16 +611,12 @@ public fun <S> animatedContent(
         runWithOwner(parent) {
             root { d ->
                 entry.disposeOwner = d
+                slot.animationOwner = currentOwner()
                 entry.attachBindings()
                 content(state, slotScope)
             }
         }
         return entry
-    }
-
-    // Drive layout invalidation whenever the container's SizeTransform animatables tick.
-    renderEffect({ container.sizeAnimW.value + container.sizeAnimH.value }) { _, prev ->
-        if (prev != null && container.sizeAnimating) container.invalidateLayout()
     }
 
     renderEffect({ targetState() }) { nextState, _ ->
@@ -757,15 +743,80 @@ private fun hasDrawModifier(modifier: Modifier): Boolean {
 
 // --- Internal runtime nodes & per-entry animation state ----------------------------------
 
-private class AnimatedContentNode(private val alignment: Alignment) : LNode(BOX) {
-    var activeSlot: ContentSlotNode? = null
-    var clipToAnimatedBounds: Boolean = false
-        private set
+private class SizeChannels {
+    val width = Animatable(0f, threshold = 0.5f)
+    val height = Animatable(0f, threshold = 0.5f)
 
-    val sizeAnimW: Animatable = Animatable(0f, threshold = 0.5f)
-    val sizeAnimH: Animatable = Animatable(0f, threshold = 0.5f)
-    var sizeAnimating: Boolean = false
+    val running: Boolean
+        get() = width.isRunning || height.isRunning
+
+    fun stop() {
+        width.snapTo(width.target)
+        height.snapTo(height.target)
+    }
+}
+
+// Fades, slides and scales need only layer bindings. Create size springs and a clipping draw
+// reaction on first use, under the mounting owner even when first requested during measurement.
+private abstract class AnimatedBoundsNode(private val env: UiEnv) : LNode(BOX) {
+    var animationOwner: Owner? = currentOwner()
+    var channels: SizeChannels? = null
         private set
+    private var clipActive = false
+    private var clipDrawAttached = false
+
+    fun sizeChannels(): SizeChannels {
+        channels?.let { return it }
+        val size = SizeChannels()
+        channels = size
+        runWithOwner(animationOwner) {
+            renderEffect({
+                size.width.value
+                size.height.value
+            }) { _, prev ->
+                if (prev != null) {
+                    onSizeFrame(size.width.peek().roundToInt(), size.height.peek().roundToInt())
+                }
+            }
+        }
+        return size
+    }
+
+    protected abstract fun onSizeFrame(w: Int, h: Int)
+
+    fun setClipActive(active: Boolean) {
+        if (clipActive == active) return
+        clipActive = active
+        if (active && !clipDrawAttached) {
+            clipDrawAttached = true
+            runWithOwner(animationOwner) {
+                Modifier.drawWithContent {
+                        if (clipActive) clipRect { drawContent() } else drawContent()
+                    }
+                    .applyTo(this, env)
+            }
+        } else {
+            invalidateDraw()
+        }
+    }
+}
+
+private class AnimatedContentNode(private val alignment: Alignment, env: UiEnv) :
+    AnimatedBoundsNode(env) {
+    var activeSlot: ContentSlotNode? = null
+    private var sizeAnimating = false
+    private var lastMaxWidth = 0
+    private var lastMaxHeight = 0
+
+    override fun onSizeFrame(w: Int, h: Int) {
+        if (!sizeAnimating) return
+        if (
+            w.coerceIn(0, lastMaxWidth) != lastReportedSize.width ||
+                h.coerceIn(0, lastMaxHeight) != lastReportedSize.height
+        ) {
+            invalidateLayout()
+        }
+    }
 
     var measuring: Boolean = false
         private set
@@ -804,19 +855,12 @@ private class AnimatedContentNode(private val alignment: Alignment) : LNode(BOX)
     fun cancelSizeTransform() {
         sizeAnimating = false
         setClipActive(false)
-        sizeAnimW.snapTo(sizeAnimW.target)
-        sizeAnimH.snapTo(sizeAnimH.target)
-    }
-
-    private fun setClipActive(active: Boolean) {
-        if (clipToAnimatedBounds == active) return
-        clipToAnimatedBounds = active
-        invalidateDraw()
+        channels?.stop()
     }
 
     private fun onSizeChannelEnd(finished: Boolean) {
         if (!finished || launchingSize) return
-        if (!sizeAnimW.isRunning && !sizeAnimH.isRunning) {
+        if (channels?.running != true) {
             sizeAnimating = false
             setClipActive(false)
             invalidateLayout()
@@ -855,76 +899,47 @@ private class AnimatedContentNode(private val alignment: Alignment) : LNode(BOX)
             }
 
         val pending = pendingSizeTransform
-        if (pending != null) {
-            pendingSizeTransform = null
+        pendingSizeTransform = null
+        val retarget = sizeAnimating && (targetW != sizeTargetW || targetH != sizeTargetH)
+        if (pending != null || retarget) {
+            val transform = pending ?: activeSizeTransform
+            val target = IntSize(targetW, targetH)
             val canAnimate = hasMeasured && Motion.clock != null && Motion.timeScale > 0f
-            val startSize = lastReportedSize
-            val targetSize = IntSize(targetW, targetH)
-            if (canAnimate && (startSize != targetSize || sizeAnimating)) {
+            if (transform != null && canAnimate && (lastReportedSize != target || sizeAnimating)) {
+                val size = sizeChannels()
                 if (!sizeAnimating) {
-                    sizeAnimW.snapTo(startSize.width.toFloat())
-                    sizeAnimH.snapTo(startSize.height.toFloat())
+                    size.width.snapTo(lastReportedSize.width.toFloat())
+                    size.height.snapTo(lastReportedSize.height.toFloat())
                 }
-                val spring = pending.sizeAnimationSpec(startSize, targetSize)
+                val start =
+                    if (pending != null) lastReportedSize
+                    else IntSize(size.width.peek().roundToInt(), size.height.peek().roundToInt())
+                val spring = transform.sizeAnimationSpec(start, target)
                 sizeTargetW = targetW
                 sizeTargetH = targetH
                 sizeAnimating = true
-                setClipActive(pending.clip)
+                setClipActive(transform.clip)
                 launchingSize = true
                 try {
-                    sizeAnimW.animateTo(targetW.toFloat(), spring, ::onSizeChannelEnd)
-                    sizeAnimH.animateTo(targetH.toFloat(), spring, ::onSizeChannelEnd)
+                    size.width.animateTo(targetW.toFloat(), spring, ::onSizeChannelEnd)
+                    size.height.animateTo(targetH.toFloat(), spring, ::onSizeChannelEnd)
                 } finally {
                     launchingSize = false
                 }
-                if (!sizeAnimW.isRunning && !sizeAnimH.isRunning) {
+                if (!size.running) {
                     sizeAnimating = false
                     setClipActive(false)
                 }
             } else {
-                sizeAnimating = false
-                setClipActive(false)
-                sizeAnimW.snapTo(targetW.toFloat())
-                sizeAnimH.snapTo(targetH.toFloat())
-            }
-        } else if (sizeAnimating && (targetW != sizeTargetW || targetH != sizeTargetH)) {
-            val st = activeSizeTransform
-            if (st != null && Motion.clock != null && Motion.timeScale > 0f) {
-                val cur = IntSize(sizeAnimW.peek().roundToInt(), sizeAnimH.peek().roundToInt())
-                val next = IntSize(targetW, targetH)
-                val spring = st.sizeAnimationSpec(cur, next)
-                sizeTargetW = targetW
-                sizeTargetH = targetH
-                launchingSize = true
-                try {
-                    sizeAnimW.animateTo(targetW.toFloat(), spring, ::onSizeChannelEnd)
-                    sizeAnimH.animateTo(targetH.toFloat(), spring, ::onSizeChannelEnd)
-                } finally {
-                    launchingSize = false
-                }
-                if (!sizeAnimW.isRunning && !sizeAnimH.isRunning) {
-                    sizeAnimating = false
-                    setClipActive(false)
-                }
-            } else {
-                sizeAnimating = false
-                setClipActive(false)
-                sizeAnimW.snapTo(targetW.toFloat())
-                sizeAnimH.snapTo(targetH.toFloat())
+                cancelSizeTransform()
             }
         }
 
-        val outW: Int
-        val outH: Int
-        if (sizeAnimating) {
-            outW = sizeAnimW.peek().roundToInt().coerceIn(0, maxWidth)
-            outH = sizeAnimH.peek().roundToInt().coerceIn(0, maxHeight)
-        } else {
-            outW = targetW.coerceIn(0, maxWidth)
-            outH = targetH.coerceIn(0, maxHeight)
-            sizeAnimW.snapTo(outW.toFloat())
-            sizeAnimH.snapTo(outH.toFloat())
-        }
+        lastMaxWidth = maxWidth
+        lastMaxHeight = maxHeight
+        val size = if (sizeAnimating) channels else null
+        val outW = (size?.width?.peek()?.roundToInt() ?: targetW).coerceIn(0, maxWidth)
+        val outH = (size?.height?.peek()?.roundToInt() ?: targetH).coerceIn(0, maxHeight)
         contentWidth = outW
         contentHeight = outH
         lastReportedSize = IntSize(outW, outH)
@@ -950,7 +965,7 @@ private class AnimatedContentNode(private val alignment: Alignment) : LNode(BOX)
     }
 }
 
-private class ContentSlotNode : LNode(BOX) {
+private class ContentSlotNode(env: UiEnv) : AnimatedBoundsNode(env) {
     var naturalWidth: Int = 0
         private set
 
@@ -966,31 +981,17 @@ private class ContentSlotNode : LNode(BOX) {
     var animatedWidth: Int = 0
     var animatedHeight: Int = 0
     var changeSizeAlignment: Alignment = Alignment.TopStart
-    var clipActive: Boolean = false
-        private set
-
-    private var clipDrawAttached = false
-
     override val placesOwnChildren: Boolean
         get() = true
 
-    fun ensureClipDraw(env: UiEnv) {
-        if (clipDrawAttached) return
-        clipDrawAttached = true
-        Modifier.drawWithContent {
-                if (clipActive) {
-                    clipRect { drawContent() }
-                } else {
-                    drawContent()
-                }
-            }
-            .applyTo(this, env)
-    }
-
-    fun setClipActive(active: Boolean) {
-        if (clipActive == active) return
-        clipActive = active
-        invalidateDraw()
+    override fun onSizeFrame(w: Int, h: Int) {
+        if (!changeSizeActive) return
+        val nextW = w.coerceAtLeast(0)
+        val nextH = h.coerceAtLeast(0)
+        if (animatedWidth == nextW && animatedHeight == nextH) return
+        animatedWidth = nextW
+        animatedHeight = nextH
+        invalidateLayout()
     }
 
     override fun measureContent(maxWidth: Int, maxHeight: Int) {
@@ -1047,7 +1048,6 @@ private class MountedContentEntry<S>(
     val slot: ContentSlotNode,
     var zIndex: Float,
     var order: Long,
-    private val env: UiEnv,
     private val onExitSettled: (MountedContentEntry<S>) -> Unit,
 ) {
     var disposeOwner: (() -> Unit)? = null
@@ -1059,8 +1059,6 @@ private class MountedContentEntry<S>(
     private val scaleAnim = Animatable(1f, threshold = 0.001f)
     private val offsetXAnim = Animatable(0f, threshold = 0.5f)
     private val offsetYAnim = Animatable(0f, threshold = 0.5f)
-    private val expandWAnim = Animatable(0f, threshold = 0.5f)
-    private val expandHAnim = Animatable(0f, threshold = 0.5f)
 
     private var pendingEnterSlide: SlideSpec? = null
     private var pendingEnterSize: ChangeSizeSpec? = null
@@ -1073,13 +1071,11 @@ private class MountedContentEntry<S>(
                 scaleAnim.isRunning ||
                 offsetXAnim.isRunning ||
                 offsetYAnim.isRunning ||
-                expandWAnim.isRunning ||
-                expandHAnim.isRunning ||
+                slot.channels?.running == true ||
                 pendingExitSlide != null ||
                 pendingExitSize != null
 
     fun attachBindings() {
-        slot.ensureClipDraw(env)
         renderEffect({
             // Read all layer channels so any ticking animation updates only the slot's layer.
             alphaAnim.value
@@ -1088,16 +1084,6 @@ private class MountedContentEntry<S>(
             offsetYAnim.value
         }) { _, _ ->
             applyLayer()
-        }
-
-        renderEffect({
-            expandWAnim.value + expandHAnim.value
-        }) { _, prev ->
-            if (prev != null && slot.changeSizeActive) {
-                slot.animatedWidth = expandWAnim.peek().roundToInt().coerceAtLeast(0)
-                slot.animatedHeight = expandHAnim.peek().roundToInt().coerceAtLeast(0)
-                slot.invalidateLayout()
-            }
         }
     }
 
@@ -1110,8 +1096,7 @@ private class MountedContentEntry<S>(
         scaleAnim.snapTo(scaleAnim.target)
         offsetXAnim.snapTo(offsetXAnim.target)
         offsetYAnim.snapTo(offsetYAnim.target)
-        expandWAnim.snapTo(expandWAnim.target)
-        expandHAnim.snapTo(expandHAnim.target)
+        slot.channels?.stop()
     }
 
     private fun applyLayer() {
@@ -1128,7 +1113,7 @@ private class MountedContentEntry<S>(
 
     private fun onChannelEnd(finished: Boolean) {
         if (!finished || disposed || launchingChannels) return
-        if (!exiting && !expandWAnim.isRunning && !expandHAnim.isRunning && slot.changeSizeActive) {
+        if (!exiting && slot.changeSizeActive && slot.channels?.running != true) {
             slot.changeSizeActive = false
             slot.setClipActive(false)
             slot.invalidateLayout()
@@ -1241,10 +1226,11 @@ private class MountedContentEntry<S>(
             }
 
             if (slot.changeSizeActive) {
+                val size = slot.sizeChannels()
                 val sizeSpring = enter.changeSize?.spring ?: Spring.Default
-                expandWAnim.animateTo(slot.naturalWidth.toFloat(), sizeSpring, ::onChannelEnd)
-                expandHAnim.animateTo(slot.naturalHeight.toFloat(), sizeSpring, ::onChannelEnd)
-                if (!expandWAnim.isRunning && !expandHAnim.isRunning) {
+                size.width.animateTo(slot.naturalWidth.toFloat(), sizeSpring, ::onChannelEnd)
+                size.height.animateTo(slot.naturalHeight.toFloat(), sizeSpring, ::onChannelEnd)
+                if (!size.running) {
                     slot.changeSizeActive = false
                     slot.setClipActive(false)
                     slot.invalidateLayout()
@@ -1302,8 +1288,9 @@ private class MountedContentEntry<S>(
                     pendingExitSize = changeSize
                 }
             } else if (slot.changeSizeActive) {
-                expandWAnim.snapTo(expandWAnim.peek())
-                expandHAnim.snapTo(expandHAnim.peek())
+                val size = slot.sizeChannels()
+                size.width.snapTo(size.width.peek())
+                size.height.snapTo(size.height.peek())
             }
         } finally {
             launchingChannels = false
@@ -1356,16 +1343,16 @@ private class MountedContentEntry<S>(
     private fun launchEnterSize(spec: ChangeSizeSpec, w: Int, h: Int) {
         val start = spec.size(IntSize(w, h))
         slot.changeSizeAlignment = spec.alignment
-        if (spec.clip) slot.ensureClipDraw(env)
+        val size = slot.sizeChannels()
         slot.setClipActive(spec.clip)
         slot.changeSizeActive = true
         slot.animatedWidth = start.width.coerceAtLeast(0)
         slot.animatedHeight = start.height.coerceAtLeast(0)
-        expandWAnim.snapTo(slot.animatedWidth.toFloat())
-        expandHAnim.snapTo(slot.animatedHeight.toFloat())
-        expandWAnim.animateTo(w.toFloat(), spec.spring, ::onChannelEnd)
-        expandHAnim.animateTo(h.toFloat(), spec.spring, ::onChannelEnd)
-        if (!expandWAnim.isRunning && !expandHAnim.isRunning) {
+        size.width.snapTo(slot.animatedWidth.toFloat())
+        size.height.snapTo(slot.animatedHeight.toFloat())
+        size.width.animateTo(w.toFloat(), spec.spring, ::onChannelEnd)
+        size.height.animateTo(h.toFloat(), spec.spring, ::onChannelEnd)
+        if (!size.running) {
             slot.changeSizeActive = false
             slot.setClipActive(false)
         }
@@ -1374,16 +1361,16 @@ private class MountedContentEntry<S>(
     private fun launchExitSize(spec: ChangeSizeSpec, w: Int, h: Int) {
         val target = spec.size(IntSize(w, h))
         slot.changeSizeAlignment = spec.alignment
-        if (spec.clip) slot.ensureClipDraw(env)
+        val size = slot.sizeChannels()
         slot.setClipActive(spec.clip)
         if (!slot.changeSizeActive) {
             slot.changeSizeActive = true
             slot.animatedWidth = w
             slot.animatedHeight = h
-            expandWAnim.snapTo(w.toFloat())
-            expandHAnim.snapTo(h.toFloat())
+            size.width.snapTo(w.toFloat())
+            size.height.snapTo(h.toFloat())
         }
-        expandWAnim.animateTo(target.width.coerceAtLeast(0).toFloat(), spec.spring, ::onChannelEnd)
-        expandHAnim.animateTo(target.height.coerceAtLeast(0).toFloat(), spec.spring, ::onChannelEnd)
+        size.width.animateTo(target.width.coerceAtLeast(0).toFloat(), spec.spring, ::onChannelEnd)
+        size.height.animateTo(target.height.coerceAtLeast(0).toFloat(), spec.spring, ::onChannelEnd)
     }
 }
