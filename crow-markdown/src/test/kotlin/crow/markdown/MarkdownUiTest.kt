@@ -134,7 +134,8 @@ class MarkdownUiTest {
         headless(widthDp = 411, heightDp = 891) {
             StreamingMarkdown(state = state, modifier = Modifier.fillMaxWidth().padding(12.dp))
         }.use { app ->
-            state.append("# Heading\n\nFirst paragraph.\n\nTail")
+            val tall = "Long paragraph with wrapping text. ".repeat(100).trim()
+            state.append("# Heading\n\nFirst paragraph.\n\n$tall\n\nTail")
             app.settle()
 
             fun strategyOf(text: String): CompositingStrategy {
@@ -149,6 +150,7 @@ class MarkdownUiTest {
 
             assertEquals(CompositingStrategy.Offscreen, strategyOf("Heading"), "a finished block is cached while streaming")
             assertEquals(CompositingStrategy.Offscreen, strategyOf("First paragraph."))
+            assertEquals(CompositingStrategy.Auto, strategyOf(tall), "avoid filling a tall buffer in one frame")
             assertEquals(CompositingStrategy.Auto, strategyOf("Tail"), "the growing tail is never cached")
 
             state.finish()
