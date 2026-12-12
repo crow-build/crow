@@ -1,5 +1,6 @@
 package crow.ui.test
 
+import crow.signals.signal
 import crow.ui.Box
 import crow.ui.Collapsible
 import crow.ui.Column
@@ -12,6 +13,7 @@ import crow.ui.Pinned
 import crow.ui.ScrollAway
 import crow.ui.ScrollBehavior
 import crow.ui.ScrollCoordination
+import crow.ui.ScrollCoordinator
 import crow.ui.Text
 import crow.ui.clickable
 import crow.ui.collapsible
@@ -64,6 +66,35 @@ class ScrollChoreographyTest {
 
     private fun assertNear(expected: Float, actual: Float, what: String) =
         assertTrue(abs(expected - actual) <= 1f, "$what: expected $expected dp, got $actual dp")
+
+    @Test
+    fun removingTheLastBarClearsTheOffsetAndStillTracksTheList() {
+        val coordinator = ScrollCoordinator()
+        val visible = signal(true)
+        val header = Collapsible(snap = false)
+        headless(widthDp = 400, heightDp = 800) {
+                ScrollCoordination(Modifier.fillMaxSize(), coordinator) {
+                    LazyColumn((0 until 60).toList(), modifier = Modifier.fillMaxSize()) { i ->
+                        Text("Row $i", modifier = Modifier.fillMaxWidth().height(48.dp))
+                    }
+                    if (visible.value) {
+                        Box(Modifier.fillMaxWidth().height(200.dp).collapsible(header)) {}
+                    }
+                }
+            }
+            .use { app ->
+                app.settle()
+                app.drag(200f, 700f, 200f, 400f)
+                app.settle()
+                assertTrue(coordinator.topOffset > 0f)
+                visible.value = false
+                app.settle()
+                assertEquals(0f, coordinator.topOffset)
+                app.drag(200f, 150f, 200f, 700f)
+                app.settle()
+                assertTrue(coordinator.isAtStart)
+            }
+    }
 
     @Test
     fun aCollapsibleHeaderFollowsTheListExactlyAndStopsAtItsMinimum() {

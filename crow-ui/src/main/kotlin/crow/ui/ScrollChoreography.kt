@@ -214,6 +214,7 @@ internal class ChoreographyPart(
     val node: LNode,
     val env: UiEnv,
 ) {
+    var collapseLimit = 0f
     var hidden = 0f
     var collapse = 0f
     var floatAmount = 0f
@@ -287,6 +288,13 @@ public class ScrollCoordinator : NestedScrollConnection {
 
     internal fun unregister(part: ChoreographyPart) {
         parts.remove(part)
+        val float = part.behavior.float
+        if (float.isRunning) float.snapTo(float.peek())
+        if (parts.isEmpty()) {
+            pendingSettle = Float.NaN
+            if (settle.isRunning) settle.snapTo(settle.peek())
+            settleTarget = null
+        }
         partsVersion.value = partsVersion.peek() + 1
     }
 
@@ -412,7 +420,7 @@ public class ScrollCoordinator : NestedScrollConnection {
         // Collapses are position-driven: settle the outermost partly collapsed top part by
         // scrolling.
         val source = active ?: return
-        for (p in topStack()) {
+        for (p in stack(Edge.Top)) {
             val b = p.behavior
             if (!b.snap) continue
             val cMax = b.collapseRange(p.expanded(), p.minPx.toFloat())
@@ -438,25 +446,23 @@ public class ScrollCoordinator : NestedScrollConnection {
     private val topScratch = ArrayList<ChoreographyPart>()
     private val bottomScratch = ArrayList<ChoreographyPart>()
 
-    /** Top parts from the edge inward (by where they are laid out). */
-    private fun topStack(): ArrayList<ChoreographyPart> {
-        topScratch.clear()
-        for (p in parts) if (p.edge == Edge.Top) {
-            p.node.positionInRoot(p.position)
-            topScratch += p
+    // A single bar on an edge needs no root coordinates or sort.
+    private fun stack(edge: Edge): ArrayList<ChoreographyPart> {
+        val result = if (edge == Edge.Top) topScratch else bottomScratch
+        result.clear()
+        for (i in parts.indices) {
+            val part = parts[i]
+            if (part.edge == edge) result += part
         }
-        topScratch.sortBy { it.position[1] }
-        return topScratch
-    }
-
-    private fun bottomStack(): ArrayList<ChoreographyPart> {
-        bottomScratch.clear()
-        for (p in parts) if (p.edge == Edge.Bottom) {
-            p.node.positionInRoot(p.position)
-            bottomScratch += p
+        if (result.size > 1) {
+            for (i in result.indices) {
+                val part = result[i]
+                part.node.positionInRoot(part.position)
+            }
+            if (edge == Edge.Top) result.sortBy { it.position[1] }
+            else result.sortByDescending { it.position[1] }
         }
-        bottomScratch.sortByDescending { it.position[1] }
-        return bottomScratch
+        return result
     }
 
     /** The content's scrollable: the one scrolling, or the first vertical one in the region. */
@@ -469,23 +475,26 @@ public class ScrollCoordinator : NestedScrollConnection {
 
     /** Before each draw: the parts follow the content's position, in the frame it moved. */
     private fun tick() {
-        if (parts.isEmpty()) return
         val src = source()
         val s = (src?.scrollOffsetFromStart() ?: 0).toFloat()
+        val start = s <= 0.5f
+        if (atStart.peek() != start) atStart.value = start
         // Top: the collapse budget is the scroll position, spent from the edge inward, then floats.
-        val top = topStack()
+        val top = stack(Edge.Top)
         var budget = s
-        for (p in top) {
+        for (i in top.indices) {
+            val p = top[i]
             val b = p.behavior
-            val cMax = b.collapseRange(p.expanded(), p.minPx.toFloat())
-            p.collapse = min(cMax, budget)
+            val expanded = p.expanded()
+            p.collapseLimit = b.collapseRange(expanded, p.minPx.toFloat())
+            b.lastFloatRange = b.floatRange(expanded, p.minPx.toFloat())
+            p.collapse = min(p.collapseLimit, budget)
             budget -= p.collapse
         }
-        for (p in top) {
+        for (i in top.indices) {
+            val p = top[i]
             val b = p.behavior
-            val fMax = b.floatRange(p.expanded(), p.minPx.toFloat())
-            b.lastFloatRange = fMax
-            val f = b.float.peek().coerceIn(0f, fMax)
+            val f = b.float.peek().coerceIn(0f, b.lastFloatRange)
             p.floatAmount = min(f, budget)
             budget -= p.floatAmount
             // Never keep more float than can show: at the content's start the part is back.
@@ -493,7 +502,8 @@ public class ScrollCoordinator : NestedScrollConnection {
                 b.float.snapTo(p.floatAmount)
         }
         var cumulative = 0f
-        for (p in top) {
+        for (i in top.indices) {
+            val p = top[i]
             p.hidden = p.collapse + p.floatAmount
             val before = cumulative.roundToInt()
             val hidden = p.hidden.roundToInt()
@@ -511,21 +521,23 @@ public class ScrollCoordinator : NestedScrollConnection {
             b.publish(
                 p.collapse,
                 p.floatAmount,
-                b.collapseRange(p.expanded(), p.minPx.toFloat()),
+                p.collapseLimit,
                 b.lastFloatRange,
                 s > 0.5f,
             )
             cumulative += p.hidden
         }
         // Bottom: floats only, never limited by the position; each rides on the ones below it.
-        val bottom = bottomStack()
-        val canScrollOn = src?.canScroll(1) ?: false
+        val bottom = stack(Edge.Bottom)
+        val canScrollOn = bottom.isNotEmpty() && src?.canScroll(1) == true
         var below = 0f
-        for (p in bottom) {
+        for (i in bottom.indices) {
+            val p = bottom[i]
             val b = p.behavior
+            val expanded = p.expanded()
             val fMax =
-                b.floatRange(p.expanded(), p.minPx.toFloat()) +
-                    b.collapseRange(p.expanded(), p.minPx.toFloat())
+                b.floatRange(expanded, p.minPx.toFloat()) +
+                    b.collapseRange(expanded, p.minPx.toFloat())
             b.lastFloatRange = fMax
             p.floatAmount = b.float.peek().coerceIn(0f, fMax)
             p.hidden = p.floatAmount
@@ -535,8 +547,6 @@ public class ScrollCoordinator : NestedScrollConnection {
         }
         if (topHidden.peek() != cumulative) topHidden.value = cumulative
         if (bottomHidden.peek() != below) bottomHidden.value = below
-        val start = s <= 0.5f
-        if (atStart.peek() != start) atStart.value = start
         if (!pendingSettle.isNaN()) {
             val v = pendingSettle
             pendingSettle = Float.NaN
