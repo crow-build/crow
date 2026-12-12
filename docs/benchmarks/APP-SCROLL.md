@@ -63,3 +63,29 @@ adb -s "$ANDROID_SERIAL" install -r apps/raven/build/outputs/apk/debug/raven-deb
 adb -s "$ANDROID_SERIAL" shell am instrument -w build.crow.raven.crowperf/crow.raven.ReceiptBenchmark | sed -n 's/^INSTRUMENTATION_STATUS: sample=//p' > receipts.jsonl
 python3 benchmarks/app-scroll/summarize.py docs/benchmarks/scroll-*-sd695-2026-12-11.jsonl docs/benchmarks/raven-receipts-sd695-2026-12-11.jsonl
 ```
+
+## Regression checks for Showcase and Raven
+
+Collect fresh matched blocks with the same phone, refresh mode, fonts, app state and build
+settings on both revisions. Use the scrolling protocol above and the separate
+[stack protocol](STACK-MOTION.md). Include every scenario you want checked in one invocation.
+The following command replays historical data to verify the tool. The files cover different
+revision pairs, so they do not form a single baseline for a new build.
+
+```sh
+python3 -B -m unittest discover -s benchmarks/app-scroll
+python3 benchmarks/app-scroll/compare.py --tolerance 10 \
+  docs/benchmarks/scroll-*-sd695-2026-12-11.jsonl \
+  docs/benchmarks/stack-sd695-2026-12-12.jsonl
+```
+
+For each supplied scenario the checker pools total frame times and exits 1 when either
+the median or p95 rises more than the chosen percentage (default 10%). This is a review
+threshold. Repeat a flagged comparison to check for thermal or background load effects.
+Exit 2 indicates unusable input, including duplicate runs, incomplete four-run blocks,
+unequal block counts or different device models or build types. The collector does not
+record refresh mode or identify individual phones of the same model.
+
+The 60, 90 and 120 Hz columns count samples whose time from intended vsync to completion
+fits one refresh interval. Android can pipeline frames, so this measures latency and cannot
+establish sustained display FPS. Use `summarize.py` for Android-reported deadline misses.
