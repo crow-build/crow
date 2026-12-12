@@ -113,6 +113,61 @@ class SpatialTransitionsTest {
     // --- SettlePolicy velocity projection -------------------------------------------------------
 
     @Test
+    fun eachSeekAppliesOnePoseEvenWhenOnlyTouchGeometryChanges() {
+        val (region, _) = makeRegion(testEnv())
+        val samples = mutableListOf<Float?>()
+        val transition =
+            spatialTransition(visibleDepth = 3) { p -> samples += p.gestureEvent?.touchY }
+        for (y in listOf(120f, 150f, 160f)) {
+            transition.seekDepth(region, 0f, false, BackEvent(0.5f, touchY = y))
+            flush()
+            assertEquals(listOf<Float?>(y), samples)
+            samples.clear()
+        }
+        transition.reset(region)
+    }
+
+    @Test
+    fun retainedRegionUpdatesDirectionOnEnterCoverAndReveal() {
+        val (region, _) = makeRegion(testEnv())
+        val directions = mutableListOf<Boolean>()
+        val transition = spatialTransition(visibleDepth = 3) { p -> directions += p.appearing }
+        fun move(from: Float, to: Float, appearing: Boolean) {
+            directions.clear()
+            transition.animateDepth(region, to, from, false) {}
+            clock.settle()
+            assertEquals(listOf(appearing), directions.distinct())
+        }
+        move(-1f, 0f, true)
+        move(0f, 1f, false)
+        move(1f, 0f, true)
+        transition.reset(region)
+    }
+
+    @Test
+    fun containerSeekPublishesBothDepthsOnceIncludingLateReveal() {
+        val env = testEnv()
+        val (above, _) = makeRegion(env)
+        val (below, _) = makeRegion(env)
+        val top = mutableListOf<Float>()
+        val bottom = mutableListOf<Float>()
+        val transition = ContainerTransformNavTransition()
+        transition.bindDepth(above) { top += it }
+        transition.bindDepth(below) { bottom += it }
+        for (p in listOf(0.25f, 0.5f, 0.75f)) {
+            transition.seek(above, ScreenChange.Exit, false, BackEvent(p))
+            transition.seek(below, ScreenChange.Reveal, false, BackEvent(p))
+            assertEquals(listOf(1f - p), bottom)
+            flush()
+            assertEquals(listOf(-p), top)
+            assertEquals(listOf(1f - p), bottom)
+            top.clear()
+            bottom.clear()
+        }
+        transition.reset(above)
+    }
+
+    @Test
     fun settlePolicyProjectsVelocityAndHonorsFlickThresholds() {
         val policy =
             SettlePolicy(

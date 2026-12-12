@@ -191,6 +191,7 @@ public class ContainerTransformNavTransition(
         private var aboveHidden = false
         private var overlayRegistered = false
         private var finished = false
+        private var publishedProgress = Float.NaN
 
         // Reused per-frame scratch buffers (zero heap allocation in drawAt).
         private val posScratch = IntArray(2)
@@ -221,14 +222,15 @@ public class ContainerTransformNavTransition(
         }
 
         fun attachBelow(region: NodeRegion) {
-            if (below === region && sourceNode != null && isNodeAttached(sourceNode)) {
-                return
-            }
-            if (below != null && below !== region && below?.motion === this) {
+            // drawAt resolves late or detached sources. A repeated seek on the same region
+            // already received its depth from onProgress.
+            if (below === region) return
+            if (below?.motion === this) {
                 below?.motion = null
             }
             below = region
             region.motion = this
+            region.depthSink?.invoke(progress.peek().coerceIn(0f, 1f))
             resolveAndHideSource()
             host?.hostInvalidateLayers()
         }
@@ -276,6 +278,9 @@ public class ContainerTransformNavTransition(
 
         private fun onProgress(rawP: Float) {
             val p = rawP.coerceIn(0f, 1f)
+            // Synchronous seeks and the following render flush refer to the same frame.
+            if (p == publishedProgress) return
+            publishedProgress = p
             above.depthSink?.invoke(-(1f - p))
             below?.depthSink?.invoke(p)
             host?.hostInvalidateLayers()
@@ -613,8 +618,6 @@ public class ContainerTransformNavTransition(
                 prev()
             }
             existing.belowDone = done
-            // Re-resolve the source container now in case the revealed screen changed since push.
-            existing.attachBelow(r)
             return
         }
         val exitSession = pendingExitSession
@@ -647,7 +650,7 @@ public class ContainerTransformNavTransition(
                                 above = r,
                                 below = null,
                                 key = key,
-                                initialProgress = 1f,
+                                initialProgress = next,
                             )
                             .also {
                                 r.motion = it
