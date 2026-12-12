@@ -1343,7 +1343,11 @@ public class TextNode constructor(text: CharSequence, style: TextNodeStyle) :
             drawMeasured(canvas, bx, by, x, boxW.toFloat(), boxH.toFloat(), rtl)
             return
         }
-        val l = layout ?: return
+        // A stream delta can invalidate the layout after placement, before a layer records.
+        // Shape at the last measured width just as caret queries do. Keep new lines inside the
+        // current box until measure grows it, reusing this layout if the constraints still match.
+        val pendingMeasure = layout == null
+        val l = editableLayout() ?: return
         // Lines StaticLayout put at its right edge (measureContent's linesAlignRight) in a box
         // narrower than the layout: shift left so they sit flush inside this node's box.
         val drawX = if (linesAlignRight && boxW < l.width) x + (boxW - l.width).toFloat() else x
@@ -1362,7 +1366,7 @@ public class TextNode constructor(text: CharSequence, style: TextNodeStyle) :
         val saved = canvas.save()
         canvas.translate(drawX, by)
         try {
-            if (clipToBox) {
+            if (clipToBox || pendingMeasure) {
                 canvas.clipRect(0f, 0f, boxW.toFloat(), boxH.toFloat())
             }
             val runs =
