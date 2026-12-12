@@ -22,6 +22,8 @@ import crow.ui.test.headless
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
+import kotlin.coroutines.CoroutineContext
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import org.junit.Before
 import org.junit.Test
@@ -250,11 +252,14 @@ class TourTest {
                 step("missing", title = "Missing", targetTimeoutMs = 30L)
                 step("present", title = "Present", body = "Reached safely")
             }
+        // The polling loop resumes from `delay` on another thread. Crow's runtime is
+        // single-threaded, so run the loop on this thread, only when the test drains it.
+        val loop = TestThreadDispatcher()
         val controller =
             TourController(
                 tour = guide,
                 isRouteLoading = { routeLoading },
-                dispatcher = Dispatchers.Unconfined,
+                dispatcher = loop,
                 pollIntervalMs = 5L,
                 onStepSkipped = { step, _, reason -> skipped += step.id to reason },
                 onFinish = { finished = true },
@@ -273,14 +278,19 @@ class TourTest {
                 controller.start()
                 // While loading is true, waiting longer than targetTimeoutMs must NOT skip the
                 // step.
-                Thread.sleep(60)
+                loop.runFor(60)
                 app.settle()
                 assertEquals(0, controller.currentStepIndex)
                 assertTrue(skipped.isEmpty())
 
                 // Once loading settles, missing target times out and advances cleanly to "present".
                 routeLoading = false
-                Thread.sleep(80)
+                // The time spent loading didn't count: the step's 30 ms start only now.
+                loop.runFor(10)
+                app.settle()
+                assertEquals(0, controller.currentStepIndex)
+                assertTrue(skipped.isEmpty())
+                loop.runFor(80)
                 app.settle()
                 assertEquals(
                     listOf<Pair<Any, StepSkipReason>>(
@@ -337,5 +347,23 @@ class TourTest {
                 assertFalse(dialogDismissed)
                 controller.dispose()
             }
+    }
+}
+
+/** Queues dispatched work and runs it on the test thread for [runFor] wall-clock milliseconds. */
+private class TestThreadDispatcher : CoroutineDispatcher() {
+    private val queue = java.util.concurrent.ConcurrentLinkedQueue<Runnable>()
+
+    override fun dispatch(context: CoroutineContext, block: Runnable) {
+        queue.add(block)
+    }
+
+    fun runFor(millis: Long) {
+        val end = System.nanoTime() + millis * 1_000_000
+        while (true) {
+            while (true) (queue.poll() ?: break).run()
+            if (System.nanoTime() >= end) return
+            Thread.sleep(1)
+        }
     }
 }
