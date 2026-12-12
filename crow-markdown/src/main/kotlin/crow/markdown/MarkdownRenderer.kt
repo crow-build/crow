@@ -71,7 +71,6 @@ import crow.ui.semantics
 import crow.ui.verticalScroll
 import crow.ui.weight
 import crow.ui.width
-import crow.ui.windowSize
 
 /** Annotation tag attached to clickable inline citation spans inside built [AnnotatedText]. */
 public const val MARKDOWN_CITATION_TAG: String = "crow.markdown.citation"
@@ -183,8 +182,6 @@ public fun StreamingMarkdown(
                     modifier = modifier,
                     verticalArrangement = Arrangement.spacedBy(style.blockSpacing),
                 ) {
-                    val window = windowSize()
-                    val density = displayDensity()
                     For(state.committedBlocks.value, key = { it.id }) { entry ->
                         // While the reply streams, the list scrolls under it every frame; caching each
                         // finished block as its own offscreen layer turns its redraw into one texture
@@ -193,18 +190,12 @@ public fun StreamingMarkdown(
                         // its controls change on their own, and each change would redraw the buffer.
                         val custom =
                             codeBlockContent != null && untrack { entry.block } is MarkdownBlock.CodeBlock
-                        // Wait for real bounds before allocating a texture. Filling a tall block in
-                        // one pass can stall RenderThread (STREAM.md), even when later draws are cheap.
-                        var heightPx by signal(0)
                         Box(
-                            Modifier.onSizeChanged { _, height -> heightPx = height }
-                                .graphicsLayer {
-                                    compositingStrategy =
-                                        if (!custom && state.isStreaming.value && heightPx > 0 &&
-                                            heightPx <= window.height.value * density * 0.4f
-                                        ) CompositingStrategy.Offscreen
-                                        else CompositingStrategy.Auto
-                                }
+                            Modifier.graphicsLayer {
+                                compositingStrategy =
+                                    if (!custom && state.isStreaming.value) CompositingStrategy.Offscreen
+                                    else CompositingStrategy.Auto
+                            }
                         ) {
                             MarkdownBlockScope(untrack { entry.id }) {
                                 MarkdownBlockView(
