@@ -118,10 +118,12 @@ internal class GlassSurface(
     var style: GlassStyle = style
         set(value) {
             if (field == value) return
+            // Tint, lighting and lens uniforms do not change the blur kernel. updateContent
+            // checks the padded dimensions and shift separately after prepare recomputes them.
+            if (field.blur != value.blur) contentW = -1
             field = value
             effectDirty = true
             shadowsDirty = true
-            contentW = -1 // the blur may change: re-record the content
             node.invalidateDraw()
         }
 

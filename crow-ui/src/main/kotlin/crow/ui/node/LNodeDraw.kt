@@ -457,55 +457,54 @@ private fun LNode.drawLayer(canvas: Canvas, ox: Float, oy: Float) {
         val py = measuredHeight * e.layerPivotY
         canvas.scale(e.layerScaleX, e.layerScaleY, px, py)
         if (e.layerRotation != 0f) canvas.rotate(e.layerRotation, px, py)
-        if (e.hasLayerCorners) {
-            val rtl = effectiveRtl()
-            val tl = if (rtl) e.layerCornerTopEnd else e.layerCornerTopStart
-            val tr = if (rtl) e.layerCornerTopStart else e.layerCornerTopEnd
-            val br = if (rtl) e.layerCornerBottomStart else e.layerCornerBottomEnd
-            val bl = if (rtl) e.layerCornerBottomEnd else e.layerCornerBottomStart
-            val r = scratchLayerRadii
-            r[0] = tl
-            r[1] = tl
-            r[2] = tr
-            r[3] = tr
-            r[4] = br
-            r[5] = br
-            r[6] = bl
-            r[7] = bl
-            canvas.clipPath(
-                roundedPath(
-                    0f,
-                    0f,
-                    measuredWidth.toFloat(),
-                    measuredHeight.toFloat(),
-                    r,
-                    physical = true,
-                )
-            )
-        } else if (e.cornerRadii != null) {
-            canvas.clipPath(
-                roundedPath(
-                    0f,
-                    0f,
-                    measuredWidth.toFloat(),
-                    measuredHeight.toFloat(),
-                    e.cornerRadii,
-                )
-            )
-        }
-        drawLayerScrim(canvas, 0f, 0f, e)
+        drawLayerScrim(canvas, 0f, 0f, e, drawCorners = true)
         canvas.restoreToCount(scrimSaved)
     }
     canvas.restore()
 }
 
-private fun LNode.drawLayerScrim(canvas: Canvas, ox: Float, oy: Float, e: NodeExt) {
+private fun LNode.drawLayerScrim(
+    canvas: Canvas,
+    ox: Float,
+    oy: Float,
+    e: NodeExt,
+    drawCorners: Boolean = false,
+) {
     val alpha = (e.layerScrimAlpha * e.layerAlpha).coerceIn(0f, 1f)
     if (alpha <= 0f || measuredWidth <= 0 || measuredHeight <= 0) return
     val baseA = (e.layerScrimColor ushr 24) / 255f
     val finalA = (alpha * baseA * 255f).toInt().coerceIn(0, 255)
+    if (finalA == 0) return
     layerOverlayPaint.color = (finalA shl 24) or (e.layerScrimColor and 0x00FFFFFF)
-    canvas.drawRect(ox, oy, ox + measuredWidth, oy + measuredHeight, layerOverlayPaint)
+    val right = ox + measuredWidth
+    val bottom = oy + measuredHeight
+    // Software already clips the content and scrim together. On hardware the scrim is a
+    // separate draw above the RenderNode, so fill its shape directly without a path clip.
+    if (drawCorners && e.hasLayerCorners) {
+        val radius = e.layerCornerTopStart
+        if (
+            radius == e.layerCornerTopEnd &&
+                radius == e.layerCornerBottomEnd &&
+                radius == e.layerCornerBottomStart
+        ) {
+            canvas.drawRoundRect(ox, oy, right, bottom, radius, radius, layerOverlayPaint)
+            return
+        }
+        val r = scratchLayerRadii
+        r[0] = radius
+        r[1] = radius
+        r[2] = e.layerCornerTopEnd
+        r[3] = e.layerCornerTopEnd
+        r[4] = e.layerCornerBottomEnd
+        r[5] = e.layerCornerBottomEnd
+        r[6] = e.layerCornerBottomStart
+        r[7] = e.layerCornerBottomStart
+        canvas.drawPath(roundedPath(ox, oy, right, bottom, r), layerOverlayPaint)
+    } else if (drawCorners && e.cornerRadii != null) {
+        canvas.drawPath(roundedPath(ox, oy, right, bottom), layerOverlayPaint)
+    } else {
+        canvas.drawRect(ox, oy, right, bottom, layerOverlayPaint)
+    }
 }
 
 private fun LNode.drawLayerEdgeShadow(canvas: Canvas, ox: Float, oy: Float, e: NodeExt) {
