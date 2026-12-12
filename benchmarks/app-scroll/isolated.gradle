@@ -11,6 +11,9 @@ allprojects {
         pluginManager.withPlugin('com.android.application') {
             androidComponents.finalizeDsl { dsl ->
                 dsl.buildTypes.getByName('debug').applicationIdSuffix = ".crowperf"
+                if (path == ':apps:raven') {
+                    dsl.buildTypes.getByName('release').applicationIdSuffix = ".crowperf"
+                }
                 if (path == ':apps:raven' && project.hasProperty('receipts')) {
                     def bench = rootProject.file('benchmarks/app-scroll')
                     def debug = dsl.sourceSets.getByName('debug')

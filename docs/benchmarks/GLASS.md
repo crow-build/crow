@@ -120,6 +120,46 @@ GPU p50 was 5 ms in every run of both builds, so the gain is on the RenderThread
 
 The two other layer experiments above (no blur wrapper, lens upscaling) were already measured and dropped for the glass lab.
 
+## Raven at 120 Hz on an isolated fake chat (2026-12-12)
+
+[Raw trace summaries](raven-sd695-2026-12-12/scroll.jsonl) from a Xiaomi 2201116SG,
+Android 13, 120 Hz. Raven release R8 with the local debug signature and speed compilation,
+package `build.crow.raven.crowperf`. The isolated debug build seeded `trigger:long` once.
+Each session used two runs per build in A–candidate–candidate–A order, reinstalling over
+the same data. Each 30 s Perfetto trace covers eight 600 px swipes each way at 1.2 s per
+swipe, with lock and foreground checks before each gesture. A is `f3618e0d`. The table gives
+medians of the two run summaries in ms except the ops count. The JSONL's layer and op pairs
+are count and cumulative ms per frame for named RenderThread slices. Slice times can nest.
+
+| Session, cooling | Candidate | DrawFrames p50 | p90 | Layer rendering | prepareTree | Ops tasks/frame |
+|---|---|---:|---:|---:|---:|---:|
+| 1, 3–4 | B, pairs with stretched edges | 10.43 → 11.58 | 11.52 → 12.98 | 5.99 → 6.43 | 0.49 → 0.99 | 51.40 → 43.50 |
+| 2, 4–5 | D, six controls | 11.69 → 11.53 | 14.10 → 14.29 | 6.97 → 4.84 | 0.59 → 1.89 | 51.35 → 31.80 |
+| 3, 4–6 | E, up to three controls | 12.95 → 11.71 | 14.96 → 13.47 | 7.33 → 5.44 | 0.61 → 1.17 | 51.30 → 35.65 |
+| 4, 4 | E, up to three controls | 11.62 → 10.80 | 14.52 → 13.59 | 6.91 → 5.15 | 0.56 → 1.10 | 51.30 → 35.70 |
+
+The baseline drew almost eight blur targets, eight wrappers and eight lenses each frame.
+The only other named layers, cached shadows and overscroll, averaged at most 0.01 draws
+per frame each. B replayed each facing edge to fill the blur padding. Text ops went from
+about 21 to 26 per frame. D captured extra pixels in one replay instead. It cut layer cost,
+but HWUI traversed the six backdrops through each referencing lens. Both experiments were
+dropped after one session each.
+
+E packs small controls with matching blur and density into half-resolution strips of up to
+three, with a gutter on both sides of each slot. The lenses, shadows and backdrop order stay
+independent. Six controls now use two blur passes, with the composer and status bar separate.
+Each session still exceeds 8.33 ms. Compare within sessions only. The phone heated from
+37.0 °C to about 39 °C, and the gap between the two E runs in session 3 exceeded the median
+difference between builds.
+
+To reproduce, use the [isolated install](APP-SCROLL.md#reproduce) with
+`gradle -I benchmarks/app-scroll/isolated.gradle :apps:raven:assembleDebug :apps:raven:assembleRelease`.
+Sign both builds with the same test key. Check the APK application IDs before installing.
+Use copies of the [trace runner](raven-scroll-phone-sd695-2026-12-10/trace.sh) and
+[summarizer](raven-scroll-phone-sd695-2026-12-10/summarize-trace.py) with the isolated package
+above and the longer trace duration. E used the strip implementation in `5d704105` before
+a helper extraction and test cleanup. Both builds used the vector fallback for missing symbol fonts.
+
 ## Emulator Smoke Data (NOT Performance Claims)
 
 > [!WARNING]

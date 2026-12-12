@@ -203,12 +203,18 @@ class LensGenUiTest {
             }
         }.use { app ->
             app.settle()
+            val first = assertNotNull(app.textNode("Temples"))
             app.tap("Jump")
             app.settle()
             assertNotNull(app.findOrNull("Bamboo"))
             val lines = app.dump().lines()
             val selectedTab = lines.indexOfFirst { "role=tab" in it && "selected" in it }
             assertTrue(selectedTab >= 0 && "Day two" in lines[selectedTab + 1], "the rail shows Day two:\n" + lines.joinToString("\n"))
+            assertNull(app.findOrNull("Temples"))
+            app.tap("Day one")
+            app.settle()
+            assertNull(app.findOrNull("Bamboo"))
+            assertTrue(first === app.textNode("Temples"), "switching back rebuilt the tab body")
         }
     }
 
