@@ -69,8 +69,10 @@ internal object Runtime {
     @JvmField var maxFlushIterations: Int = 100
 
     @JvmField val localGraphQueue: ArrayList<LocalGraph> = ArrayList()
-    @JvmField val renderQueue: ArrayList<ReactionNode> = ArrayList()
-    @JvmField val effectQueue: ArrayList<ReactionNode> = ArrayList()
+    @JvmField var renderQueue: ArrayList<ReactionNode> = ArrayList()
+    @JvmField var effectQueue: ArrayList<ReactionNode> = ArrayList()
+    // flush is non-reentrant. Drain one queue while new writes accumulate in its spare.
+    @JvmField var spareReactions: ArrayList<ReactionNode> = ArrayList()
     @JvmField val settledQueue: ArrayList<SettledEntry> = ArrayList()
     @JvmField val revealQueue: ArrayList<LoadingBoundary> = ArrayList()
 
@@ -188,29 +190,39 @@ public fun flush() {
                 for (graph in batch) graph.runUpdate()
             }
             if (render.isNotEmpty()) {
-                val batch = drain(render)
-                for (e in batch) {
+                Runtime.renderQueue = Runtime.spareReactions
+                Runtime.spareReactions = render
+                orderReactions(render)
+                for (i in render.indices) {
+                    val e = render[i]
                     e.flags = e.flags and QUEUED.inv()
                     if (deferIfHeld(e)) continue
                     if (e.refreshTrack()) e.runBody()
                 }
+                render.clear()
             }
             if (effects.isNotEmpty()) {
-                val batch = drain(effects)
-                for (e in batch) {
+                Runtime.effectQueue = Runtime.spareReactions
+                Runtime.spareReactions = effects
+                orderReactions(effects)
+                for (i in effects.indices) {
+                    val e = effects[i]
                     e.flags = e.flags and QUEUED.inv()
                     if (deferIfHeld(e)) continue
                     if (e.refreshTrack()) e.bodyPending = true
                 }
-                for (e in batch) {
+                for (i in effects.indices) {
+                    val e = effects[i]
                     if (!e.bodyPending) continue
                     // Inside an inactive owner the body waits; it runs (with the latest value) on
                     // activation.
                     if (e.flags and INACTIVE != 0) e.defer(e) else e.runBody()
                 }
+                effects.clear()
             }
         }
     } finally {
+        Runtime.spareReactions.clear()
         Runtime.flushing = false
         endBatch()
         inspectFlushEnd(flushMark, rounds)
@@ -238,11 +250,14 @@ private fun deferIfHeld(e: ReactionNode): Boolean {
     return true
 }
 
-private fun drain(queue: ArrayList<ReactionNode>): List<ReactionNode> {
-    val batch = ArrayList(queue)
-    queue.clear()
-    batch.sortBy { it.id }
-    return batch
+// A single signal usually notifies subscribers in creation order.
+private fun orderReactions(batch: ArrayList<ReactionNode>) {
+    for (i in 1 until batch.size) {
+        if (batch[i - 1].id > batch[i].id) {
+            batch.sortBy { it.id }
+            return
+        }
+    }
 }
 
 /**
