@@ -7,6 +7,8 @@ import crow.runtime.Once
 import crow.runtime.Ui
 import crow.showcase.chrome.FloatingGlassBackPill
 import crow.signals.currentCoroutineScope
+import crow.signals.getValue
+import crow.signals.provideDelegate
 import crow.signals.signal
 import crow.symbols.Symbols
 import crow.symbols.rounded.Refresh
@@ -25,6 +27,7 @@ import crow.ui.HapticType
 import crow.ui.Icon
 import crow.ui.LazyColumn
 import crow.ui.Modifier
+import crow.ui.Offset
 import crow.ui.PaddingValues
 import crow.ui.PullToRefreshBase
 import crow.ui.PullToRefreshState
@@ -48,6 +51,7 @@ import crow.ui.graphicsLayer
 import crow.ui.hapticFeedback
 import crow.ui.height
 import crow.ui.navigationBarsPadding
+import crow.ui.offset
 import crow.ui.padding
 import crow.ui.size
 import crow.ui.statusBarsPadding
@@ -67,13 +71,13 @@ private val ScrollBeats =
         ScrollBeat(
             "01",
             "Integrated Parallax Hero",
-            "The full-bleed hero artwork IS the collapsible top bar — shrinking smoothly in RenderNode layers with zero relayout per frame.",
+            "The artwork and toolbar share a single header. Scroll up to shrink the artwork and pin the controls.",
             0xFF6366F1.toInt(),
         ),
         ScrollBeat(
             "02",
             "Multi-Plane Depth Speeds",
-            "Cosmos gradient shifts at 0.28×, aurora orb drifts at 0.48×, and horizon ring glides at 0.72× as the bar collapses.",
+            "The illustration fades as the bar collapses. The orb moves at 0.42× scroll speed and the ring at 0.72×.",
             0xFF8B5CF6.toInt(),
         ),
         ScrollBeat(
@@ -85,7 +89,7 @@ private val ScrollBeats =
         ScrollBeat(
             "04",
             "Collapsible vs Floating",
-            "Switch modes in the bottom dock at any scroll depth: Collapsible pins at 56 dp, while FloatingCollapsible glides off-screen and returns on any upward scroll.",
+            "Switch modes without losing your place. Collapsible pins the controls at 64 dp. FloatingCollapsible hides them until you scroll back.",
             0xFF10B981.toInt(),
         ),
         ScrollBeat(
@@ -118,10 +122,9 @@ private val ScrollBeats =
  * Full-bleed **Integrated Collapsing Parallax Hero TopBar & Pull-to-Refresh Studio**.
  *
  * - The full-bleed multi-plane parallax hero artwork IS the single collapsing top bar
- *   (`ScrollCoordination` + `Modifier.collapsible(..., CollapseMode.Shrink, minHeight = 56.dp)`).
+ *   (`ScrollCoordination` + `Modifier.collapsible(..., CollapseMode.Shrink, minHeight = 64.dp)`).
  * - Zero blur rectangle behind the top bar: only floating interactive pills use Liquid Glass.
- * - Mode switcher (`Collapsible` vs `FloatingCollapsible`) lives in a persistent bottom dock
- *   outside the `when` branch so its sliding `SegmentedControl` indicator never disappears.
+ * - Switching modes preserves the list position and any in-progress refresh.
  */
 @Ui
 internal fun ParallaxScrollStudio(@Once onBack: () -> Unit) {
@@ -129,23 +132,8 @@ internal fun ParallaxScrollStudio(@Once onBack: () -> Unit) {
     val barMode = signal(0) // 0 = Collapsible, 1 = FloatingCollapsible
 
     Box(Modifier.fillMaxSize().background(Lens.colors.background)) {
-        when {
-            barMode.value == 0 ->
-                IntegratedParallaxViewport(
-                    behavior = Collapsible(),
-                    modeLabel = "Collapsible (pins at 56 dp)",
-                    onBack = onBack,
-                )
-            else ->
-                IntegratedParallaxViewport(
-                    behavior = FloatingCollapsible(),
-                    modeLabel = "FloatingCollapsible (hides & returns)",
-                    onBack = onBack,
-                )
-        }
+        IntegratedParallaxViewport(floating = barMode.value == 1, onBack = onBack)
 
-        // Persistent mode switcher dock outside the `when` branch — SegmentedControl stays mounted
-        // and slides its pill smoothly at 120 Hz every time without ever losing its indicator!
         Box(
             Modifier.align(Alignment.BottomCenter)
                 .fillMaxWidth()
@@ -167,12 +155,14 @@ internal fun ParallaxScrollStudio(@Once onBack: () -> Unit) {
 
 @Ui
 private fun IntegratedParallaxViewport(
-    @Once behavior: ScrollBehavior,
-    @Once modeLabel: String,
+    floating: Boolean,
     @Once onBack: () -> Unit,
 ) {
     val haptics = hapticFeedback()
     val scope = currentCoroutineScope()
+    val pinnedBar = Collapsible()
+    val floatingBar = FloatingCollapsible()
+    val behavior by { if (floating) floatingBar else pinnedBar }
     val ptrState = PullToRefreshState()
     val refreshing = signal(false)
     val refreshCount = signal(0)
@@ -331,134 +321,145 @@ private fun IntegratedParallaxViewport(
             }
         }
 
-        // ONE INTEGRATED FULL-BLEED COLLAPSING PARALLAX HERO + FLOATING ROUNDED LIQUID GLASS PILLS
-        // Zero solid bar background, zero blur rectangle — the parallax hero collapses away cleanly
-        // while the rounded glass [← Parallax Header] & [%] pills float over scrolling cards!
+        // Only the mounted header changes. The list, refresh job and telemetry stay live.
+        if (floating) {
+            ParallaxHero(floatingBar, "FloatingCollapsible (hides & returns)", onBack)
+        } else {
+            ParallaxHero(pinnedBar, "Collapsible (pins at 64 dp)", onBack)
+        }
+    }
+}
+
+@Ui
+private fun ParallaxHero(
+    @Once behavior: ScrollBehavior,
+    @Once modeLabel: String,
+    @Once onBack: () -> Unit,
+) {
+    Box(
+        Modifier.align(Alignment.TopCenter)
+            .fillMaxWidth()
+            .collapsible(
+                behavior = behavior,
+                edge = Edge.Top,
+                mode = CollapseMode.Shrink,
+                minHeight = 64.dp,
+                keepInsets = WindowInsetsType.StatusBars,
+            )
+    ) {
+        // Fade the artwork separately so the controls stay visible at full collapse.
         Box(
-            Modifier.align(Alignment.TopCenter)
-                .fillMaxWidth()
-                .collapsible(
-                    behavior = behavior,
-                    edge = Edge.Top,
-                    mode = CollapseMode.Shrink,
-                    minHeight = 64.dp,
-                    keepInsets = WindowInsetsType.StatusBars,
+            Modifier.fillMaxWidth()
+                .statusBarsPadding()
+                .height(272.dp)
+                .graphicsLayer {
+                    val f = behavior.collapsedFraction
+                    alpha = (1f - ((f - 0.65f) / 0.35f).coerceIn(0f, 1f))
+                }
+                .background(
+                    Brush.linearGradient(
+                        listOf(0xFF090D1A.toInt(), 0xFF1E1B4B.toInt(), 0xFF0E7490.toInt())
+                    )
                 )
         ) {
-            // Collapsing parallax hero artwork — fades cleanly out as it reaches 100% collapse so
-            // NO solid bar rectangle sits behind the floating glass pills!
+            // Plane 1: Distant luminous aurora orb — moves at 0.42× collapse offset
             Box(
-                Modifier.fillMaxWidth()
-                    .statusBarsPadding()
-                    .height(272.dp)
+                Modifier.align(Alignment.TopEnd)
+                    .padding(top = 12.dp, end = 20.dp)
+                    .size(190.dp)
                     .graphicsLayer {
+                        val off = behavior.collapseOffset
                         val f = behavior.collapsedFraction
-                        alpha = (1f - ((f - 0.65f) / 0.35f).coerceIn(0f, 1f))
+                        translationY = -off * 0.42f
+                        translationX = off * 0.12f
+                        scale = 1f - f * 0.22f
+                        alpha = (1f - f * 1.15f).coerceIn(0f, 1f)
                     }
                     .background(
-                        Brush.linearGradient(
-                            listOf(0xFF090D1A.toInt(), 0xFF1E1B4B.toInt(), 0xFF0E7490.toInt())
-                        )
+                        Brush.linearGradient(listOf(Lens.colors.accent, 0xFFEC4899.toInt())),
+                        CircleShape,
                     )
+            )
+
+            // Plane 2: Mid-ground horizon lens arc — moves faster (0.72×) for optical parallax
+            Box(
+                Modifier.align(Alignment.BottomStart)
+                    .padding(start = 18.dp, bottom = 30.dp)
+                    .size(240.dp, 124.dp)
+                    .graphicsLayer {
+                        val off = behavior.collapseOffset
+                        val f = behavior.collapsedFraction
+                        translationY = -off * 0.72f
+                        translationX = -off * 0.08f
+                        alpha = (1f - f * 1.35f).coerceIn(0f, 1f)
+                    }
+                    .background(0x3006B6D4, RoundedCornerShape(999.dp))
+                    .border(1.dp, 0x4DFFFFFF, RoundedCornerShape(999.dp))
+            )
+
+            // Expanded hero typography riding smoothly up & fading out as the hero collapses
+            Column(
+                Modifier.align(Alignment.BottomStart)
+                    .padding(start = 20.dp, end = 20.dp, bottom = 22.dp)
+                    .graphicsLayer {
+                        val off = behavior.collapseOffset
+                        val f = behavior.collapsedFraction
+                        translationY = -off
+                        alpha = (1f - f * 1.55f).coerceIn(0f, 1f)
+                        scale = 1f - f * 0.10f
+                    },
+                verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                // Plane 1: Distant luminous aurora orb — moves at 0.42× collapse offset
-                Box(
-                    Modifier.align(Alignment.TopEnd)
-                        .padding(top = 12.dp, end = 20.dp)
-                        .size(190.dp)
-                        .graphicsLayer {
-                            val off = behavior.collapseOffset
-                            val f = behavior.collapsedFraction
-                            translationY = -off * 0.42f
-                            translationX = off * 0.12f
-                            scale = 1f - f * 0.22f
-                            alpha = (1f - f * 1.15f).coerceIn(0f, 1f)
-                        }
-                        .background(
-                            Brush.linearGradient(listOf(Lens.colors.accent, 0xFFEC4899.toInt())),
-                            CircleShape,
-                        )
+                Text(
+                    modeLabel.uppercase(),
+                    style = TextStyle(fontSizeSp = 10f, fontWeight = FontWeight.Bold),
+                    color = 0xCCFFFFFF.toInt(),
                 )
-
-                // Plane 2: Mid-ground horizon lens arc — moves faster (0.72×) for optical parallax
-                Box(
-                    Modifier.align(Alignment.BottomStart)
-                        .padding(start = 18.dp, bottom = 30.dp)
-                        .size(240.dp, 124.dp)
-                        .graphicsLayer {
-                            val off = behavior.collapseOffset
-                            val f = behavior.collapsedFraction
-                            translationY = -off * 0.72f
-                            translationX = -off * 0.08f
-                            alpha = (1f - f * 1.35f).coerceIn(0f, 1f)
-                        }
-                        .background(0x3006B6D4, RoundedCornerShape(999.dp))
-                        .border(1.dp, 0x4DFFFFFF, RoundedCornerShape(999.dp))
+                Text(
+                    "Parallax Header",
+                    style =
+                        TextStyle(
+                            fontSizeSp = 34f,
+                            fontWeight = FontWeight.Bold,
+                            lineHeightSp = 38f,
+                        ),
+                    color = 0xFFFFFFFF.toInt(),
                 )
-
-                // Expanded hero typography riding smoothly up & fading out as the hero collapses
-                Column(
-                    Modifier.align(Alignment.BottomStart)
-                        .padding(start = 20.dp, end = 20.dp, bottom = 22.dp)
-                        .graphicsLayer {
-                            val off = behavior.collapseOffset
-                            val f = behavior.collapsedFraction
-                            translationY = -off * 0.25f
-                            alpha = (1f - f * 1.55f).coerceIn(0f, 1f)
-                            scale = 1f - f * 0.10f
-                        },
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    Text(
-                        modeLabel.uppercase(),
-                        style = TextStyle(fontSizeSp = 10f, fontWeight = FontWeight.Bold),
-                        color = 0xCCFFFFFF.toInt(),
-                    )
-                    Text(
-                        "Parallax Header",
-                        style =
-                            TextStyle(
-                                fontSizeSp = 34f,
-                                fontWeight = FontWeight.Bold,
-                                lineHeightSp = 38f,
-                            ),
-                        color = 0xFFFFFFFF.toInt(),
-                    )
-                    Text(
-                        "Scroll up to collapse smoothly · Pull down to refresh",
-                        style = TextStyle(fontSizeSp = 13f),
-                        color = 0xD9FFFFFF.toInt(),
-                    )
-                }
+                Text(
+                    "Scroll up to collapse smoothly · Pull down to refresh",
+                    style = TextStyle(fontSizeSp = 13f),
+                    color = 0xD9FFFFFF.toInt(),
+                )
             }
+        }
 
-            // Floating rounded Liquid Glass pills (Back + Title pill on left, % badge pill on
-            // right) — always floating, ZERO bar background behind them!
-            Row(
-                Modifier.align(Alignment.TopStart)
-                    .fillMaxWidth()
-                    .statusBarsPadding()
-                    .height(64.dp)
-                    .padding(horizontal = 16.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
+        // Slide the controls with the floating edge instead of clipping through the labels.
+        Row(
+            Modifier.align(Alignment.TopStart)
+                .fillMaxWidth()
+                .statusBarsPadding()
+                .height(64.dp)
+                .offset { Offset(0f, -behavior.floatOffset) }
+                .graphicsLayer { alpha = 1f - behavior.floatedFraction }
+                .padding(horizontal = 16.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            FloatingGlassBackPill(
+                title = "Parallax Header",
+                onBack = onBack,
+                forceLightForeground = true,
+            )
+
+            Box(
+                Modifier.size(44.dp).glass(style = { LensGlass.Chrome }, shape = CircleShape),
+                contentAlignment = Alignment.Center,
             ) {
-                FloatingGlassBackPill(
-                    title = "Parallax Header",
-                    onBack = onBack,
-                    forceLightForeground = true,
+                Text(
+                    "${(behavior.collapsedFraction * 100).toInt()}%",
+                    style = TextStyle(fontSizeSp = 12f, fontWeight = FontWeight.Bold),
+                    color = 0xFFFFFFFF.toInt(),
                 )
-
-                Box(
-                    Modifier.size(44.dp).glass(style = { LensGlass.Chrome }, shape = CircleShape),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Text(
-                        "${(behavior.collapsedFraction * 100).toInt()}%",
-                        style = TextStyle(fontSizeSp = 12f, fontWeight = FontWeight.Bold),
-                        color = 0xFFFFFFFF.toInt(),
-                    )
-                }
             }
         }
     }
