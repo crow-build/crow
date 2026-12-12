@@ -85,6 +85,23 @@ class LayerVisibilityAndIconTest {
     }
 
     @Test
+    fun rerecordingAChildAlonePreservesItsTransitionElevation() {
+        headless(widthDp = 200, heightDp = 200, density = 1f) {
+                Box(Modifier.size(120.dp).graphicsLayer { shadowElevation = 18f })
+            }
+            .use { app ->
+                app.settle()
+                app.drawHardware()
+                val child = app.root.child(0)
+                val layer = checkNotNull(child.extOrNull?.layer)
+                assertEquals(18f, layer.elevation)
+                child.invalidateDraw()
+                child.recordLayerIfDirty()
+                assertEquals(18f, layer.elevation)
+            }
+    }
+
+    @Test
     fun dormantAndHiddenOnPromotedChildDirtiesEnclosingLayerAndSkipsDormantRecording() {
         headless(widthDp = 200, heightDp = 200, density = 1f) {
                 Box(Modifier.size(200.dp).graphicsLayer { alpha = 0.99f }) {

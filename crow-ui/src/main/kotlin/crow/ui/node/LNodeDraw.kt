@@ -284,27 +284,14 @@ internal fun LNode.recordLayerIfDirty() {
 private fun LNode.recordLayer(l: RenderNode) {
     set(LNode.F_LAYER_DIRTY, false)
     l.setPosition(0, 0, measuredWidth, measuredHeight)
-    val elevation = extOrNull?.elevation ?: 0f
-    l.setElevation(elevation)
-    if (elevation > 0f) {
-        // The shadow follows the background's shape at the shadow modifier's stage in the chain.
-        val outline = Outline()
-        val e = extOrNull
-        val stage = if (e != null && e.shadowStage >= 0) e.shadowStage else (e?.bgStage ?: -1)
-        val ml = stageLeft(e, stage).toFloat()
-        val mt = stageTop(e, stage).toFloat()
-        val mr = stageRight(e, stage).toFloat()
-        val mb = stageBottom(e, stage).toFloat()
-        when (backgroundShape) {
-            LNode.SHAPE_CIRCLE -> outline.setOval(ml.toInt(), mt.toInt(), mr.toInt(), mb.toInt())
-            LNode.SHAPE_ROUNDED -> {
-                @Suppress("DEPRECATION")
-                if (Build.VERSION.SDK_INT >= 30) outline.setPath(roundedPath(ml, mt, mr, mb))
-                else outline.setConvexPath(roundedPath(ml, mt, mr, mb))
-            }
-            else -> outline.setRect(ml.toInt(), mt.toInt(), mr.toInt(), mb.toInt())
-        }
-        l.setOutline(outline)
+    // Property setters update the live RenderNode immediately. Only a new recording needs
+    // to reapply size-dependent pivots, clipping and outlines, even when its parent stays clean.
+    val e = ext()
+    if (e.hasLayerProps) {
+        applyLayerPropertiesAndroid(l, e)
+    } else {
+        l.setElevation(e.elevation)
+        if (e.elevation > 0f) applyStaticElevationOutline(l, e)
     }
     val c = l.beginRecording()
     val replaying = GlassSurface.pauseReplay()
@@ -426,7 +413,6 @@ private fun LNode.drawLayer(canvas: Canvas, ox: Float, oy: Float) {
             l.height != measuredHeight
     )
         recordLayer(l)
-    applyLayerPropertiesAndroid(l, e)
     canvas.save()
     canvas.translate(ox, oy)
     if (e.layerEdgeShadowAlpha > 0f) {

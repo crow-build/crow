@@ -47,6 +47,25 @@ class NestedScrollTest {
     private val Body = TextStyle(fontSizeSp = 15f, color = 0xFF1B1B1F.toInt())
 
     @Test
+    fun aFlingStopsWhenItsParentGoesDormant() {
+        headless(widthDp = 300, heightDp = 400, density = 1f) {
+                Box(Modifier.fillMaxSize()) {
+                    VerticalScroll(Modifier.fillMaxSize()) {
+                        Box(Modifier.fillMaxWidth().height(5000.dp))
+                    }
+                }
+            }
+            .use { app ->
+                val scroll = findFirst(app.root) { it.kind == LNode.SCROLL }
+                app.fling(150f, 320f, 150f, 120f)
+                val atRest = scroll.scrollY
+                checkNotNull(scroll.parent).isDormant = true
+                app.frames(12)
+                assertEquals(atRest, scroll.scrollY)
+            }
+    }
+
+    @Test
     fun offsetAndVelocityPackUnpackAndNormalizeNegativeZero() {
         val o = Offset(12.5f, -34.25f)
         assertEquals(12.5f, o.x)
