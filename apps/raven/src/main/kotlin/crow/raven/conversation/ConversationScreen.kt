@@ -303,14 +303,14 @@ internal fun ConversationScreen(
             state = listState,
             contentPadding = listPadding,
         ) {
-            items(state.messages.value, key = { it.id }) { msg ->
+            itemsIndexed(state.messages.value, key = { _, msg -> msg.id }) { index, msg ->
                 Column {
                     MessageRow(
                         message = msg,
                         isStreaming = state.isStreaming.value,
                         canRetry =
                             !state.isStreaming.value && state.messages.value.lastOrNull()?.id == msg.id,
-                        isSeen = state.isUserMessageSeen(msg.id),
+                        isSeen = state.isUserMessageSeenAt(index),
                         onRetry = {
                             haptics.perform(HapticType.Light)
                             stickToBottom.jumpToBottom(animate = false)

@@ -406,22 +406,24 @@ internal fun GesturesChatStudio(@Once onBack: () -> Unit) {
                                 color = Lens.colors.mutedForeground,
                             )
 
+                            // Each send publishes a new list, so a reversed view stays stable
+                            // for the lifetime of this snapshot without copying its messages.
                             LazyColumn(
+                                items = messages.value.asReversed(),
+                                key = { it.id },
                                 modifier = Modifier.fillMaxWidth().weight(1f),
                                 state = listState,
                                 reverseLayout = true,
-                            ) {
-                                items(messages.value.reversed(), key = { it.id }) { msg ->
-                                    val bShape = RoundedCornerShape(18.dp)
-                                    Box(
-                                        Modifier.fillMaxWidth()
-                                            .padding(bottom = 8.dp)
-                                            .background(Lens.colors.card, bShape)
-                                            .border(1.dp, Lens.colors.border, bShape)
-                                            .padding(horizontal = 14.dp, vertical = 10.dp)
-                                    ) {
-                                        Text(msg.text, style = Lens.typography.subheadline)
-                                    }
+                            ) { msg ->
+                                val bShape = RoundedCornerShape(18.dp)
+                                Box(
+                                    Modifier.fillMaxWidth()
+                                        .padding(bottom = 8.dp)
+                                        .background(Lens.colors.card, bShape)
+                                        .border(1.dp, Lens.colors.border, bShape)
+                                        .padding(horizontal = 14.dp, vertical = 10.dp)
+                                ) {
+                                    Text(msg.text, style = Lens.typography.subheadline)
                                 }
                             }
 
@@ -461,8 +463,7 @@ internal fun GesturesChatStudio(@Once onBack: () -> Unit) {
                                                 messages.value =
                                                     messages.peek() + ChatMsg(nextMsgId++, txt)
                                                 composer.edit { replace(0, length, "") }
-                                                // With reverseLayout=true and reversed() items,
-                                                // index 0 is the newest message at visual bottom.
+                                                // Index 0 is the newest message at the bottom.
                                                 listState.animateScrollToItem(0)
                                             }
                                         },
