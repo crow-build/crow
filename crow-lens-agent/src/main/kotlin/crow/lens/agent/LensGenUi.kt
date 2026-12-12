@@ -37,6 +37,7 @@ import crow.markdown.LocalMarkdownBlockId
 import crow.markdown.MarkdownBlock
 import crow.runtime.For
 import crow.runtime.Once
+import crow.runtime.TabSet
 import crow.runtime.TextState
 import crow.runtime.Ui
 import crow.signals.getValue
@@ -79,6 +80,7 @@ import crow.ui.Modifier
 import crow.ui.Row
 import crow.ui.SelectionGroupState
 import crow.ui.Symbol
+import crow.ui.TabSetHost
 import crow.ui.Text
 import crow.ui.TextOverflow
 import crow.ui.TextStyle
@@ -90,6 +92,7 @@ import crow.ui.padding
 import crow.ui.semantics
 import crow.ui.size
 import crow.ui.weight
+import crow.ui.wrapContentHeight
 import kotlin.math.roundToInt
 
 /**
@@ -673,11 +676,16 @@ private fun LensTabs(
         TabList(Modifier.fillMaxWidth()) {
             For(props.tabs) { tab -> TabTrigger(tab.id) { Text(context.text(tab.label)) } }
         }
-        // Child N is tab N's content; only the selected one is mounted.
+        // Mount on first selection. Keep the previous body dormant for a return trip, with
+        // no layout, input or semantics while hidden. A selected child may still be streaming in.
         val index by { props.tabs.indexOfFirst { it.id == selected } }
         val shown by { context.childIds.getOrNull(index) }
-        Box(Modifier.fillMaxWidth().padding(top = 10.dp)) {
-            For(listOfNotNull(shown), key = { it }) { id -> child(id) }
+        val bodies = TabSet<String, String>(maxAlive = 2)
+        renderEffect({ shown }) { id, _ ->
+            if (id == null) bodies.closeAll() else bodies.open(id, id)
+        }
+        TabSetHost(bodies, Modifier.fillMaxWidth().padding(top = 10.dp).wrapContentHeight(unbounded = true)) {
+            id, _ -> child(id)
         }
     }
 }
