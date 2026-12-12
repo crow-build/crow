@@ -1156,6 +1156,15 @@ public fun <T> LazyVerticalGrid(
     }
 }
 
+// The container moves these wrappers every scroll frame. Record each mounted item once in
+// local coordinates so moving it only replays its display list. The normal layer path handles
+// child invalidations and size changes, and still draws inline on software and before API 29.
+internal fun lazyItemWrapper(fillCrossWidth: Boolean): LNode =
+    LNode(LNode.BOX).apply {
+        if (fillCrossWidth) width = LNode.FILL
+        set(LNode.F_PROMOTE, true)
+    }
+
 /** Mounts a lazy container's items on demand, keyed, each in its own owner and wrapper node. */
 private class LazyAdapter<T>(
     private val container: LNode,
@@ -1223,7 +1232,7 @@ private class LazyAdapter<T>(
     private fun mountItem(index: Int, key: Any?): Mounted<T> {
         // Mounted while the container is measured: the host flushed before measuring and no other
         // mount is in progress, so the item builds from a scope of its own at depth 0.
-        val wrapper = LNode(LNode.BOX).apply { if (fillCrossWidth) width = LNode.FILL }
+        val wrapper = lazyItemWrapper(fillCrossWidth)
         container.append(wrapper)
         nodes[key] = wrapper
         val item = signal(values[index])
