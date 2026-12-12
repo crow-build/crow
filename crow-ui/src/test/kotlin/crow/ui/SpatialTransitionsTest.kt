@@ -113,6 +113,31 @@ class SpatialTransitionsTest {
     // --- SettlePolicy velocity projection -------------------------------------------------------
 
     @Test
+    fun spatialPosesCanRequestACompositingLayerAndReleaseItOnTheNextSample() {
+        val (region, node) = makeRegion(testEnv())
+        val transition = spatialTransition { p ->
+            if (p.depth < -0.25f) compositingStrategy = CompositingStrategy.Offscreen
+        }
+        transition.seekDepth(region, 0f, false, BackEvent(0.5f))
+        assertTrue(node.extOrNull?.layerOffscreen == true)
+        transition.seekDepth(region, 0f, false, BackEvent(0.1f))
+        assertFalse(node.extOrNull?.layerOffscreen == true)
+        transition.reset(region)
+    }
+
+    @Test
+    fun roundedStackedCardsReleaseTheirBufferWhenSettled() {
+        val (region, node) = makeRegion(testEnv())
+        val transition = StackedCardsTransition()
+        transition.seekDepth(region, 1f, false, BackEvent(0.5f))
+        assertTrue(node.extOrNull?.layerOffscreen == true)
+        transition.animateDepth(region, 0f, 1f, false) {}
+        clock.settle()
+        assertFalse(node.extOrNull?.layerOffscreen == true)
+        transition.reset(region)
+    }
+
+    @Test
     fun eachSeekAppliesOnePoseEvenWhenOnlyTouchGeometryChanges() {
         val (region, _) = makeRegion(testEnv())
         val samples = mutableListOf<Float?>()

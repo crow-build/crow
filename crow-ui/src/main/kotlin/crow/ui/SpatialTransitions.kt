@@ -278,6 +278,7 @@ internal constructor(
             ls.shadowElevation = 0f
             ls.edgeShadowAlpha = 0f
             ls.zIndex = 0f
+            ls.compositingStrategy = CompositingStrategy.Auto
 
             val pc = poseContext
             pc.depth = d
@@ -320,6 +321,7 @@ internal constructor(
                     shadowElevation = ls.shadowElevation,
                     edgeShadowAlpha = ls.edgeShadowAlpha,
                     zIndex = ls.zIndex,
+                    compositingStrategy = ls.compositingStrategy,
                 )
             }
         }
@@ -1017,6 +1019,11 @@ public fun StackedCardsTransition(
         displayCorners = displayCorners,
     ) { p ->
         val cardRadius = p.dp(cardCornerDp)
+        // Rounded cards already clip to their bounds. Cache their contents while the stack is
+        // between slots, then release the GPU buffers as each card settles.
+        if (cardRadius > 0f && p.depth % 1f != 0f && p.depth < visibleDepth) {
+            compositingStrategy = CompositingStrategy.Offscreen
+        }
         val topOffset = (visibleDepth - 1) * p.dp(stepOffsetDp)
         if (p.depth < 0f) {
             val t = -p.depth
