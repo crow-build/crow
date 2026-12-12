@@ -7,6 +7,7 @@ import time
 
 PACKAGES = {
     "showcase": "crow.showcase.crowperf",
+    "stack": "crow.showcase.crowperf",
     "raven": "build.crow.raven.crowperf",
     "raven-multi": "build.crow.raven.crowperf",
 }
@@ -40,23 +41,34 @@ def main():
 
     device = shell("getprop ro.product.model")
     a, b = (1630, 760) if args.screen == "showcase" else (760, 1630)
+    if args.screen == "stack":
+        # Start on the 3D Stack tab at depth 3 on a 1080 x 2400 display. Capture each
+        # action separately so the second animation cannot evict the first from gfxinfo.
+        groups = [
+            ("stack-push", [("tap 310 2055", 1.0)]),
+            ("stack-drag", [("swipe 530 610 530 1820 520", 1.0)]),
+        ]
+    else:
+        actions = [(f"swipe 535 {start} 535 {end} 680", 0.55) for start, end in [(a, b), (b, a)]]
+        groups = [(args.screen, actions)]
     for run in range(5):
-        check_focus()
-        if run:
-            shell(f"dumpsys gfxinfo {package} reset > /dev/null")
-        for start, end in [(a, b), (b, a)]:
+        for screen, actions in groups:
             check_focus()
-            shell(f"input swipe 535 {start} 535 {end} 680")
-            time.sleep(0.55)
-        check_focus()
-        if run == 0:
-            continue
-        frames = list(frame_rows(shell(f"dumpsys gfxinfo {package} framestats")))
-        if len(frames) <= 30:
-            raise SystemExit("Too few completed frames. Check the selected screen.")
-        sample = dict(screen=args.screen, build="debug", version=args.version, device=device,
-                      block=args.block, run=run, columns=COLUMNS, frames=frames)
-        print(json.dumps(sample, separators=(",", ":")), flush=True)
+            if run:
+                shell(f"dumpsys gfxinfo {package} reset > /dev/null")
+            for action, pause in actions:
+                check_focus()
+                shell(f"input {action}")
+                time.sleep(pause)
+            check_focus()
+            if run == 0:
+                continue
+            frames = list(frame_rows(shell(f"dumpsys gfxinfo {package} framestats")))
+            if len(frames) <= 30:
+                raise SystemExit("Too few completed frames. Check the selected screen.")
+            sample = dict(screen=screen, build="debug", version=args.version, device=device,
+                          block=args.block, run=run, columns=COLUMNS, frames=frames)
+            print(json.dumps(sample, separators=(",", ":")), flush=True)
 
 
 if __name__ == "__main__":
