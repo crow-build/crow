@@ -152,7 +152,10 @@ public class IncrementalMarkdownParser(
     /** Builds a [MarkdownDocument] snapshot from the current committed + tail state. */
     public fun toDocument(): MarkdownDocument =
         MarkdownDocument(
-            blocks = blocks.map { it.block },
+            blocks = buildList(_committedEntries.size + _tailEntries.size) {
+                for (entry in _committedEntries) add(entry.block)
+                for (entry in _tailEntries) add(entry.block)
+            },
             linkReferences = (finishedLinkReferences ?: safeLinkReferences).toMap(),
             footnotes = (finishedFootnotes ?: safeFootnotes).toMap(),
         )
@@ -386,10 +389,9 @@ public class IncrementalMarkdownParser(
     }
 
     private fun reparseFinished() {
-        // First advance the safe watermark as far as definitively closed blocks allow.
-        if (!pendingCarriageReturn) {
-            reparseStreaming(forcePublishCommitted = false)
-        }
+        // append already advanced the safe watermark. Parse the open tail exactly once, with
+        // speculation off, and retain the published prefix for readers holding a snapshot.
+        openFenceTail = null
 
         // Parse any remaining unclosed tail using scratch reference tables so the safe watermark
         // stays untouched if append() is later called after finish() (P0-1).
@@ -404,7 +406,6 @@ public class IncrementalMarkdownParser(
             }
 
         if (tailRaw.isEmpty()) {
-            _committedEntries = safeCommittedRecords.map { it.entry }
             _tailEntries = emptyList()
             finishedLinkReferences = safeLinkReferences.toMap()
             finishedFootnotes = safeFootnotes.toMap()
@@ -425,7 +426,7 @@ public class IncrementalMarkdownParser(
                     if (updated == rec.entry.block) rec.entry else MarkdownBlockEntry(rec.id, updated)
                 }
             } else {
-                safeCommittedRecords.map { it.entry }
+                _committedEntries
             }
 
         val combined = ArrayList<MarkdownBlockEntry>(baseEntries.size + resolvedTail.size)
